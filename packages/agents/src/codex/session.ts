@@ -24,6 +24,7 @@ import type { TurnStartResponse } from "./protocol/v2/TurnStartResponse.ts";
 import { describeAsk, ownSettingsRefusal } from "./requests.ts";
 import { handshake, NoAnswerError, Rpc, type RpcId } from "./rpc.ts";
 import { Secrets } from "./scrub.ts";
+import { OwnSettings } from "../settings-files.ts";
 import { notificationEffect } from "./notifications.ts";
 import type { CodexProcess } from "./transport.ts";
 import { newTurn, type Turn } from "./turn.ts";
@@ -39,6 +40,8 @@ export class CodexSession implements AgentSession {
   readonly #open = new OpenWork();
   readonly #asks = new OpenAsks();
   readonly #secrets: Secrets;
+  /** The bot's own settings files, looked up when asking: again at each turn's start. */
+  readonly #own: OwnSettings | undefined;
   readonly #endedTurns = new Set<string>();
   #state: SessionEvent = { type: "session", status: "starting" };
   #threadId: string | null = null;
@@ -53,6 +56,7 @@ export class CodexSession implements AgentSession {
     this.#process = process;
     this.#input = input;
     this.#secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);
+    this.#own = input.permissionMode === "ask" ? new OwnSettings(input.cwd) : undefined;
     this.#rpc = new Rpc(
       process.transport,
       {
@@ -99,6 +103,8 @@ export class CodexSession implements AgentSession {
     if (this.#turn) throw new Error(`turn ${this.#turn.id} is still running`);
     const turn = newTurn(input.turnId);
     this.#turn = turn;
+    // A command allowed in an earlier turn may have moved a link on the way to a listed place.
+    this.#own?.refresh();
     const { cwd, model, effort, fast, permissionMode } = this.#input;
     const choice = input.choice ?? {
       ...(model ? { model } : {}),
@@ -239,10 +245,11 @@ export class CodexSession implements AgentSession {
     // Nobody can answer a request outside the running turn, so it is declined at once.
     if (!turn || elsewhere) return this.#rpc.respond(rpcId, ask.reply(ask.parts.map(() => null)));
     // In ask, a change to the bot's own settings files is refused before the person sees it.
+    const own = this.#own;
     const refused =
-      this.#input.permissionMode === "ask"
-        ? ownSettingsRefusal(method, params, this.#input.cwd, (id) => turn.changes.get(id))
-        : undefined;
+      own === undefined
+        ? undefined
+        : ownSettingsRefusal(method, params, own, this.#input.cwd, (id) => turn.changes.get(id));
     if (refused !== undefined) return this.#rpc.respond(rpcId, refused);
     for (const event of this.#asks.add(rpcId, ask, turn)) this.#emit(event);
   }

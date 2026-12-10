@@ -3,7 +3,7 @@
 // be put to the person, who is told nothing, and the bot is told `OWN_SETTINGS_REFUSAL`. A file is
 // one of them by where it really is, not by how a path spells it (`systemPath` in `paths.ts`).
 
-import { isAbsolute, join, sep } from "node:path";
+import { basename, isAbsolute, join, sep } from "node:path";
 import { type Lookups, SYSTEM_LOOKUPS, sameEntry, systemPath } from "./paths.ts";
 
 /** What the bot is told when it tries. */
@@ -32,21 +32,113 @@ export const OWN_SETTINGS: readonly (readonly string[])[] = [
   [".claude"],
 ];
 
-/** A check of absolute paths against the listed files of the bot in `folder`. */
-export function ownSettings(
-  folder: string,
-  look: Lookups = SYSTEM_LOOKUPS,
-): (path: string) => boolean {
-  const places = OWN_SETTINGS.map((parts) => systemPath(join(folder, ...parts), look));
-  return (path) => {
-    const at = systemPath(path, look);
-    return places.some((place) => sameEntry(at, place, look));
-  };
-}
-
 /** `path` read from `cwd`, kept as written (`..`, `.` and links are for `systemPath`). */
 export const fromFolder = (cwd: string, path: string): string =>
   isAbsolute(path) ? path : `${cwd}${sep}${path}`;
+
+/** A command longer than this is not looked into: it is asked about as any command is. */
+export const COMMAND_MAX_CHARS = 16_384;
+
+/** The most look-ups one command's check makes; past them it is asked about as any command is. */
+export const COMMAND_LOOKUPS = 4_096;
+
+/** What a command's check found: a word naming a listed place, none, or too much to look into. */
+export type CommandCheck = "named" | "none" | "unchecked";
+
+/** A name as compared: one Unicode form, one case. */
+const folded = (name: string): string => name.normalize("NFC").toLowerCase();
+
+/** Thrown when a command's look-ups run out. */
+const SPENT = Symbol("spent");
+
+/**
+ * The listed places of one bot's folder, looked up once and checked against paths and commands.
+ * The places are looked up again by `refresh`, which each adapter calls at a turn's first check: a
+ * command allowed in an earlier turn may have moved a link on the way to one.
+ */
+export class OwnSettings {
+  readonly #folder: string;
+  readonly #look: Lookups;
+  /** The listed places as `systemPath` gave them. */
+  #places: readonly string[] = [];
+  /** The file system's ids of the listed places that exist, for a second name of one. */
+  #ids = new Set<string>();
+  /** The last names of the listed places, folded. */
+  readonly #names = new Set(OWN_SETTINGS.map((parts) => folded(parts.at(-1) as string)));
+
+  constructor(folder: string, look: Lookups = SYSTEM_LOOKUPS) {
+    this.#folder = folder;
+    this.#look = look;
+    this.refresh();
+  }
+
+  refresh(): void {
+    this.#places = OWN_SETTINGS.map((parts) =>
+      systemPath(join(this.#folder, ...parts), this.#look),
+    );
+    this.#ids = new Set(
+      this.#places.flatMap((place) => {
+        const entry = this.#look.entry(place);
+        return entry === undefined ? [] : [`${entry.dev}:${entry.ino}`];
+      }),
+    );
+  }
+
+  /** Whether the absolute `path`, as resolved (`systemPath`), reaches a listed place. */
+  path(path: string, look: Lookups = this.#look): boolean {
+    const at = systemPath(path, look);
+    return this.#places.some((place) => sameEntry(at, place, look));
+  }
+
+  /**
+   * Whether a command's text names a listed place as a path, each word read from each of `cwds`.
+   * Only a word that could be one is looked up whole: its last part is a listed place's last name
+   * in any case or Unicode form, or is `.` or `..`, or the entry it names is a link or a second
+   * name of a listed file (one look-up). A command over `COMMAND_MAX_CHARS`, or one needing more
+   * than `COMMAND_LOOKUPS` look-ups, is not looked into. One that reaches a listed place without
+   * naming it is not caught: it is put to the person as any command is.
+   */
+  command(command: string, cwds: readonly string[]): CommandCheck {
+    if (command.length > COMMAND_MAX_CHARS) return "unchecked";
+    let used = 0;
+    const spend = () => {
+      used += 1;
+      if (used > COMMAND_LOOKUPS) throw SPENT;
+    };
+    const look: Lookups = {
+      entry: (path) => {
+        spend();
+        return this.#look.entry(path);
+      },
+      target: (path) => {
+        spend();
+        return this.#look.target(path);
+      },
+    };
+    try {
+      for (const word of commandWords(command)) {
+        for (const cwd of new Set(cwds)) {
+          if (this.#named(fromFolder(cwd, word), look)) return "named";
+        }
+      }
+      return "none";
+    } catch (error) {
+      if (error === SPENT) return "unchecked";
+      throw error;
+    }
+  }
+
+  /** One word's path: looked up whole only when it could be a listed place (see `command`). */
+  #named(path: string, look: Lookups): boolean {
+    const last = basename(path);
+    if (this.#names.has(folded(last)) || last === "." || last === "..")
+      return this.path(path, look);
+    const entry = look.entry(path);
+    if (entry === undefined) return false;
+    if (this.#ids.has(`${entry.dev}:${entry.ino}`)) return true;
+    return entry.isSymbolicLink() && this.path(path, look);
+  }
+}
 
 /** Where a word ends in a command, outside quotes. */
 const BREAK = /[\s;|&<>()`]/u;
@@ -123,19 +215,4 @@ export function commandWords(command: string, depth = 0): string[] {
       for (const each of commandWords(part, depth + 1)) words.add(each);
   }
   return [...words];
-}
-
-/**
- * Whether a command's text names one of the bot's own settings files or its settings folder as a
- * path, each word read from `cwd`, the folder the command runs in. A command that reaches one
- * without naming it is not caught here: it is put to the person as any command is.
- */
-export function namesOwnSettings(
-  command: string,
-  cwd: string,
-  folder: string,
-  look: Lookups = SYSTEM_LOOKUPS,
-): boolean {
-  const listed = ownSettings(folder, look);
-  return commandWords(command).some((word) => listed(fromFolder(cwd, word)));
 }

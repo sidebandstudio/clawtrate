@@ -7,12 +7,7 @@
 import type { CanUseTool, PermissionResult } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentEvent, RequestAnswer, RequestEvent, RequestOption } from "../adapter.ts";
 import { isFileInside } from "../paths.ts";
-import {
-  fromFolder,
-  namesOwnSettings,
-  OWN_SETTINGS_REFUSAL,
-  ownSettings,
-} from "../settings-files.ts";
+import { fromFolder, OWN_SETTINGS_REFUSAL, OwnSettings } from "../settings-files.ts";
 import { graphemes, NOT_ONE_LINE } from "../text.ts";
 import { ASK_TOOL } from "./events.ts";
 
@@ -41,6 +36,9 @@ const WRITE_TOOLS: ReadonlyMap<string, string> = new Map([
   ["NotebookEdit", "notebook_path"],
 ]);
 
+/** What the check found for a tool call: a refusal, or a command too much to look into. */
+type Found = "refused" | "unchecked" | undefined;
+
 interface Waiting {
   readonly event: RequestEvent;
   readonly freeText: boolean;
@@ -57,6 +55,9 @@ export class Asks {
   readonly #asking: boolean;
   readonly #filesFolder: string | undefined;
   readonly #folder: string | undefined;
+  readonly #own: OwnSettings | undefined;
+  /** The turn the listed places were last looked up for. */
+  #ownTurn: string | null | undefined;
   readonly #waiting = new Map<string, Waiting>();
 
   /**
@@ -73,6 +74,7 @@ export class Asks {
     this.#asking = asking;
     this.#filesFolder = filesFolder;
     this.#folder = folder;
+    this.#own = asking && folder !== undefined ? new OwnSettings(folder) : undefined;
   }
 
   /** Answers Claude Code's permission callback for a tool call of the turn `turnId`. */
@@ -112,7 +114,7 @@ export class Asks {
     if (!this.#asking || this.#readsHanded(toolName, input)) {
       return { behavior: "allow", updatedInput: input, toolUseID };
     }
-    if (this.#changesSettings(toolName, input)) {
+    if (this.#refusal(turnId, toolName, input) === "refused") {
       return { behavior: "deny", message: OWN_SETTINGS_REFUSAL, toolUseID };
     }
     const always = (options.suggestions?.length ?? 0) > 0 && !options.suppressAlwaysAllowRule;
@@ -169,17 +171,34 @@ export class Asks {
   }
 
   /**
-   * A write by a file-writing tool to one of the bot's own settings files, or a command whose text
-   * names one; a relative path is read from the bot's folder, where the session starts.
+   * The check of the callback, when asking: a write by a file-writing tool to one
+   * of the bot's own settings files, or a command whose text names one, is refused. A relative path
+   * is read from the bot's folder and from `cwd`, the folder Claude Code says it is in. The listed
+   * places are looked up again at a turn's first check.
    */
-  #changesSettings(toolName: string, input: Record<string, unknown>): boolean {
+  #refusal(
+    turnId: string | null,
+    toolName: string,
+    input: Record<string, unknown>,
+    cwd?: string,
+  ): Found {
+    const own = this.#own;
     const folder = this.#folder;
-    if (folder === undefined) return false;
+    if (own === undefined || folder === undefined) return undefined;
+    if (turnId !== this.#ownTurn) {
+      this.#ownTurn = turnId;
+      own.refresh();
+    }
+    const cwds = cwd === undefined || cwd === folder ? [folder] : [folder, cwd];
     const field = WRITE_TOOLS.get(toolName);
     const path = field === undefined ? undefined : input[field];
-    if (typeof path === "string" && ownSettings(folder)(fromFolder(folder, path))) return true;
+    if (typeof path === "string" && cwds.some((at) => own.path(fromFolder(at, path)))) {
+      return "refused";
+    }
     const { command } = input;
-    return typeof command === "string" && namesOwnSettings(command, folder, folder);
+    if (typeof command !== "string") return undefined;
+    const found = own.command(command, cwds);
+    return found === "named" ? "refused" : found === "unchecked" ? "unchecked" : undefined;
   }
 
   /** Emits the answered request; Claude Code gets its result once every part is answered. */

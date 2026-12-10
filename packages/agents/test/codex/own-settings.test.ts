@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import type { Recording } from "../../src/index.ts";
 import { ownSettingsRefusal } from "../../src/codex/requests.ts";
-import { OWN_SETTINGS_REFUSAL } from "../../src/settings-files.ts";
+import { OWN_SETTINGS_REFUSAL, OwnSettings } from "../../src/settings-files.ts";
 import { loadRecording } from "../recordings.ts";
 import { closed, ended, playCodex, recordedText } from "./replay.ts";
 
@@ -97,15 +97,16 @@ describe("in ask, the Codex adapter", () => {
   it("tells the older requests why", () => {
     const folder = botFolder();
     const none = () => undefined;
+    const own = new OwnSettings(folder);
     const denied = { decision: { denied: { rejection: OWN_SETTINGS_REFUSAL } } };
     const patch = (fileChanges: Record<string, unknown>) =>
-      ownSettingsRefusal("applyPatchApproval", { fileChanges }, folder, none);
+      ownSettingsRefusal("applyPatchApproval", { fileChanges }, own, folder, none);
     const moved = { type: "update", unified_diff: "", move_path: join(folder, ".mcp.json") };
     expect(patch({ [join(folder, "draft.json")]: moved })).toEqual(denied);
     expect(patch({ [join(folder, "bot.json")]: { type: "delete", content: "" } })).toEqual(denied);
     expect(patch({ [join(folder, "notes.txt")]: { type: "add", content: "" } })).toBeUndefined();
     const exec = (command: string[]) =>
-      ownSettingsRefusal("execCommandApproval", { command, cwd: folder }, folder, none);
+      ownSettingsRefusal("execCommandApproval", { command, cwd: folder }, own, folder, none);
     expect(exec(["bash", "-lc", "rm -rf ./.claude"])).toEqual(denied);
     expect(exec(["bash", "-lc", "ls"])).toBeUndefined();
   });

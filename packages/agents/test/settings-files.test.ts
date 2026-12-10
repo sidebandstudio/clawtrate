@@ -12,12 +12,42 @@ import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { Lookups } from "../src/paths.ts";
 import {
+  COMMAND_LOOKUPS,
+  COMMAND_MAX_CHARS,
   commandWords,
-  namesOwnSettings,
   OWN_SETTINGS,
   OWN_SETTINGS_REFUSAL,
-  ownSettings,
+  OwnSettings,
 } from "../src/settings-files.ts";
+import { SYSTEM_LOOKUPS } from "../src/paths.ts";
+
+/** A check of paths against the bot in `folder`'s listed places. */
+const ownSettings = (folder: string, look?: Lookups) => {
+  const own = new OwnSettings(folder, look);
+  return (path: string) => own.path(path);
+};
+
+/** Whether a command run in `cwd` names one of the listed places of the bot in `folder`. */
+const namesOwnSettings = (command: string, cwd: string, folder: string) =>
+  new OwnSettings(folder).command(command, [cwd]) === "named";
+
+/** The file system's lookups, counted. */
+function counted(): { look: Lookups; count: () => number } {
+  let count = 0;
+  return {
+    look: {
+      entry: (path) => {
+        count += 1;
+        return SYSTEM_LOOKUPS.entry(path);
+      },
+      target: (path) => {
+        count += 1;
+        return SYSTEM_LOOKUPS.target(path);
+      },
+    },
+    count: () => count,
+  };
+}
 
 /**
  * A bot's folder with its `bot.json` and Claude Code's project settings (its local settings and
@@ -218,5 +248,37 @@ describe("a command's text", () => {
     }
     // From another folder, the same name is another file.
     expect(names("echo x > bot.json", other)).toBe(false);
+  });
+});
+
+describe("the check's cost and its edges", () => {
+  it("looks into no command past its size, and spends a bounded number of look-ups on one", () => {
+    const { bot } = folders();
+    const { look, count } = counted();
+    const own = new OwnSettings(bot, look);
+    const before = count();
+    const huge = Array.from({ length: 20_000 }, (_, n) => `w${n}`).join(" ");
+    expect(huge.length).toBeGreaterThan(COMMAND_MAX_CHARS);
+    expect(own.command(`${huge} > bot.json`, [bot])).toBe("unchecked");
+    expect(count()).toBe(before);
+    // Words that can't name a listed place cost one look-up each.
+    const plain = Array.from({ length: 2_000 }, (_, n) => `w${n}`).join(" ");
+    expect(own.command(plain, [bot])).toBe("none");
+    expect(count() - before).toBe(2_000);
+    // Words that must be looked up whole stop at the bound and are put to the person.
+    const deep = Array.from({ length: 1_000 }, (_, n) => `d${n}/bot.json`).join(" ");
+    expect(deep.length).toBeLessThan(COMMAND_MAX_CHARS);
+    const spent = count();
+    expect(own.command(deep, [bot])).toBe("unchecked");
+    expect(count() - spent).toBeLessThanOrEqual(COMMAND_LOOKUPS + 1);
+  });
+
+  it("finds in a command a link to a listed file, or a second name of one, by any name", () => {
+    const { root, bot } = folders();
+    symlinkSync(join(bot, "bot.json"), join(bot, "about.txt"));
+    linkSync(join(bot, ".claude", "settings.json"), join(root, "copy.txt"));
+    expect(namesOwnSettings("echo x > about.txt", bot, bot)).toBe(true);
+    expect(namesOwnSettings("cp evil ../copy.txt", bot, bot)).toBe(true);
+    expect(namesOwnSettings("echo x > notes.txt", bot, bot)).toBe(false);
   });
 });

@@ -2,12 +2,7 @@
 // be declined. An approval's option ids are Codex's own decisions, passed through unchanged.
 
 import type { RequestAnswer, RequestOption } from "../adapter.ts";
-import {
-  fromFolder,
-  namesOwnSettings,
-  OWN_SETTINGS_REFUSAL,
-  ownSettings,
-} from "../settings-files.ts";
+import { fromFolder, OWN_SETTINGS_REFUSAL, type OwnSettings } from "../settings-files.ts";
 import type { ApplyPatchApprovalParams } from "./protocol/ApplyPatchApprovalParams.ts";
 import type { ExecCommandApprovalParams } from "./protocol/ExecCommandApprovalParams.ts";
 import type { CommandExecutionRequestApprovalParams } from "./protocol/v2/CommandExecutionRequestApprovalParams.ts";
@@ -62,7 +57,7 @@ const approval = (prompt: string, options: RequestOption[]): AskPart => ({
 
 /**
  * The reply that refuses a request for approval, without asking, when it would change one of the
- * bot's own settings files in `folder`: a file change that names one (a request names its change
+ * bot's own settings files (`own`, its listed places, in `folder`): a file change that names one (a request names its change
  * by item id, whose paths came with the item: `changed`; the older request names its paths), or a
  * command whose text names one, read from the folder it runs in. The older requests carry the
  * reason; the newer ones only decline. Undefined for any other request.
@@ -70,13 +65,16 @@ const approval = (prompt: string, options: RequestOption[]): AskPart => ({
 export function ownSettingsRefusal(
   method: string,
   params: unknown,
+  own: OwnSettings,
   folder: string,
   changed: (itemId: string) => readonly string[] | undefined,
 ): unknown {
   const declined = { decision: DECLINE };
   const denied = { decision: { denied: { rejection: OWN_SETTINGS_REFUSAL } } };
   const listed = (paths: readonly string[]) =>
-    paths.some((path) => ownSettings(folder)(fromFolder(folder, path)));
+    paths.some((path) => own.path(fromFolder(folder, path)));
+  const named = (command: string, cwd: string | null | undefined) =>
+    own.command(command, cwd === null || cwd === undefined ? [folder] : [folder, cwd]) === "named";
   switch (method) {
     case "item/fileChange/requestApproval": {
       const { itemId } = params as FileChangeRequestApprovalParams;
@@ -93,12 +91,11 @@ export function ownSettingsRefusal(
     }
     case "item/commandExecution/requestApproval": {
       const { command, cwd } = params as CommandExecutionRequestApprovalParams;
-      const names = typeof command === "string" && namesOwnSettings(command, cwd ?? folder, folder);
-      return names ? declined : undefined;
+      return typeof command === "string" && named(command, cwd) ? declined : undefined;
     }
     case "execCommandApproval": {
       const { command, cwd } = params as ExecCommandApprovalParams;
-      return namesOwnSettings(command.join(" "), cwd, folder) ? denied : undefined;
+      return named(command.join(" "), cwd) ? denied : undefined;
     }
     default:
       return undefined;
