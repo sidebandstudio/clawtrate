@@ -276,9 +276,12 @@ import {
   engineLink,
   engineSent,
   engineSkill,
+  engineSkills,
   engineSubscription,
   engineTask,
   HANDED,
+  OWN_SKILL,
+  SKILLS_IN_THE_WAY,
   refusedLink,
   revokeDevices,
 } from "./engine-fixture.ts";
@@ -11810,6 +11813,116 @@ describe("the iOS app", () => {
         ]);
         await shoot("engine-new-bot-setup-ask", "dark");
       } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
+    "on the engine: skill lines and marks: a chat shows what the bot's skills left as it was, a line for each and one for the rest; the \"/\" menu marks the bot's own skill with its name and \"'s own\" at both text sizes, and the agent's skill and command not at all, and a chosen skill's chip reads Skill",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      // Long enough that the largest text size cuts it in the mark.
+      const name = "Wilhelmina Featherstonehaugh";
+      const [bot] = await engineBots(engine.url, engine.credential, [name]);
+      const key = await engineSkills(engine.url, engine.credential, bot!);
+      const task = { id: `task-${lit(key)}` };
+      // VoiceOver's words for each row: the bot's own skill marked, the agent's rows not.
+      const own = {
+        id: "composer-menu-row",
+        text: lit(`/${OWN_SKILL}, ${name}'s own, Turn the compost heap.`),
+      };
+      const agentSkill = { id: "composer-menu-row", text: lit("/weeding, Pull the weeds.") };
+      const agentCommand = { id: "composer-menu-row", text: lit("/review, Review the changes") };
+      const chip = { id: "token-chip", text: lit(`Skill, /${OWN_SKILL}`) };
+      // The last of the five lines a turn says, by its path, and the one that counts the rest.
+      const last = SKILLS_IN_THE_WAY[4]!;
+      const inTheWay = {
+        id: "engine-line",
+        text: lit(
+          `The skill "${last}" isn't set up: something at .claude/skills/${last} is in the way. It was left as it is.`,
+        ),
+      };
+      const more = { id: "engine-line", text: lit("1 more couldn't be set up.") };
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        for (const size of ["large", "accessibility-extra-extra-extra-large"] as const) {
+          const tag = size === "large" ? "default" : "ax5";
+          textSize(size);
+          launch({ fresh: true, engine: true });
+          await steps(`engine-skill-lines-${tag}`, [
+            waitFor({ id: "home" }, 120_000),
+            waitFor({ id: `bot-${bot}` }, 60_000),
+            ...openBotTasks(bot!),
+            waitFor(task, 60_000),
+            tap(task),
+            waitFor({ id: "composer-field" }, 60_000),
+            // At the largest size the chat can open above its newest rows.
+            { tapOn: { id: "jump-to-latest", optional: true } },
+            waitGone({ id: "jump-to-latest" }, 20_000),
+            waitFor(more, 60_000),
+            see(inTheWay),
+          ]);
+          await shoot(`engine-skill-lines-${tag}`, "dark");
+          if (size !== "large") {
+            // At this size one line fills the screen and its start is under the header: it is
+            // brought down to just below the header, slowly, so the chat doesn't glide on.
+            const boxes = await layout();
+            const header =
+              boxes.get("chat-header-overlay")?.[0] ?? boxes.get("chat-header-compact")?.[0];
+            const line = boxes
+              .get("engine-line")
+              ?.find(({ text }) => typeof text === "string" && text.includes(`skills/${last} `));
+            if (!header || !line)
+              throw new Error("The header or the last skill line isn't on screen.");
+            const x = Math.round((line.x1 + line.x2) / 2);
+            const from = Math.round(header.y2 + 40);
+            const to = Math.round(from + Math.max(0, header.y2 + 12 - line.y1));
+            await steps("engine-skill-lines-ax5-scroll", [
+              { swipe: { start: `${x},${from}`, end: `${x},${to}`, duration: 1500 } },
+              still,
+              see(inTheWay),
+            ]);
+            await shoot("engine-skill-lines-ax5-start", "dark");
+          }
+          await steps(`engine-skill-marks-${tag}`, [
+            typeInto("composer-field", "/"),
+            waitFor(own, 60_000),
+            // At the largest size the list shows only its first row; the agent's are below it.
+            ...(size === "large" ? [see(agentSkill), see(agentCommand)] : []),
+            notSee({ id: "composer-menu-row", text: `/weeding, .*${lit("'s own")}.*` }),
+            notSee({ id: "composer-menu-row", text: `/review, .*${lit("'s own")}.*` }),
+          ]);
+          if (size !== "large") {
+            // The heading fills the list at this size: the row is brought up to the list's top,
+            // within the list, so its mark shows.
+            const boxes = await layout();
+            const list = boxes.get("composer-menu-list")?.[0];
+            const row = boxes
+              .get("composer-menu-row")
+              ?.find(({ text }) => typeof text === "string" && text.startsWith(`/${OWN_SKILL},`));
+            if (!list || !row) throw new Error("The menu or its own skill's row isn't on screen.");
+            const x = Math.round((list.x1 + list.x2) / 2);
+            const from = Math.round(list.y2 - 8);
+            const to = Math.round(Math.max(list.y1 + 8, from - (row.y1 - list.y1)));
+            await steps("engine-skill-marks-ax5-scroll", [
+              { swipe: { start: `${x},${from}`, end: `${x},${to}`, duration: 900 } },
+              still,
+              see(own),
+            ]);
+          }
+          await shoot(`engine-skill-marks-${tag}`, "dark");
+          if (size !== "large") continue;
+          await steps("engine-skill-chip", [
+            ...tapUntilShown(own, chip, "Choose the bot's own skill"),
+            notSee({ id: "composer-menu" }),
+          ]);
+          await shoot("engine-skill-chip", "dark");
+        }
+      } finally {
+        textSize("large");
         simctlOnce(["ui", env.device, "appearance", "light"]);
       }
     },

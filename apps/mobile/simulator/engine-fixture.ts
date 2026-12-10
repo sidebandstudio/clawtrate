@@ -8,6 +8,8 @@ import { dirname, join } from "node:path";
 import { WebSocket } from "ws";
 import {
   ScriptedAgent,
+  type AgentCommand,
+  type AgentEvent,
   type AgentLook,
   type AgentModel,
   type AgentSession,
@@ -74,6 +76,37 @@ export const HANDED = {
   "notes.md": Buffer.from("# Beds\n\nTomatoes first, then the beans.\n"),
 };
 
+/** A task's message that has its bot's agent set up the bot's skills and offer `OFFERED` in "/". */
+export const ENGINE_SET_UP_SKILLS = "Set up the garden skills";
+/** The bot's own skill the agent offers; the bot's folder holds it. */
+export const OWN_SKILL = "compost";
+/** The bot's skills something is in the way of: one more than the five lines a turn says. */
+export const SKILLS_IN_THE_WAY = ["beans", "herbs", "leeks", "peas", "roses", "tulips"];
+/** What the agent offers in "/": the bot's own skill, a skill of its own and a command. */
+export const OFFERED: readonly AgentCommand[] = [
+  { name: OWN_SKILL, kind: "skill", description: "Turn the compost heap." },
+  { name: "weeding", kind: "skill", description: "Pull the weeds." },
+  { name: "review", kind: "command", description: "Review the changes" },
+];
+
+/**
+ * Gives the bot's folder `cwd` its skills, `OWN_SKILL` and `SKILLS_IN_THE_WAY`, with a file in the
+ * way of each of the latter where the engine links a skill for the agent, as the engine's own tests
+ * do: the turn's end links them and says what it left as it was.
+ */
+function leaveSkills(cwd: string) {
+  for (const name of [OWN_SKILL, ...SKILLS_IN_THE_WAY]) {
+    mkdirSync(join(cwd, "skills", name), { recursive: true });
+    writeFileSync(
+      join(cwd, "skills", name, "SKILL.md"),
+      `---\nname: ${name}\ndescription: Looks after the ${name}.\n---\nLook after the ${name}.\n`,
+    );
+  }
+  mkdirSync(join(cwd, ".claude", "skills"), { recursive: true });
+  for (const name of SKILLS_IN_THE_WAY)
+    writeFileSync(join(cwd, ".claude", "skills", name), "in the way");
+}
+
 /** Each pause's wake, in the order they began: a hand-over ends its own turn's pause. */
 const pauses: Array<() => void> = [];
 
@@ -104,7 +137,8 @@ async function handOver(cwd: string, server: ToolServer) {
 /**
  * A scripted agent whose program a look finds signed in, with its models. A session of a bot with
  * the talker's job runs the talker's script instead. A turn asked for `ENGINE_HAND_OVER` hands its
- * files over while its pause holds it, then goes on to its end.
+ * files over while its pause holds it, then goes on to its end. One asked for
+ * `ENGINE_SET_UP_SKILLS` leaves the bot its skills (`leaveSkills`) and offers `OFFERED`.
  */
 class LookedAgent extends ScriptedAgent {
   readonly #talker = new ScriptedAgent({
@@ -125,8 +159,23 @@ class LookedAgent extends ScriptedAgent {
     const session = await super.openSession(input);
     const server = input?.toolServer;
     if (input === undefined || server === undefined) return session;
+    // Who listens to the session, so the list it offers goes to them as a program's would.
+    const listeners = new Set<(event: AgentEvent) => void>();
+    const subscribe = session.subscribe.bind(session);
+    session.subscribe = (listener) => {
+      listeners.add(listener);
+      const stop = subscribe(listener);
+      return () => {
+        listeners.delete(listener);
+        stop();
+      };
+    };
     const start = session.startTurn.bind(session);
     session.startTurn = async (turn) => {
+      if (turn.text.includes(ENGINE_SET_UP_SKILLS)) {
+        leaveSkills(input.cwd);
+        for (const listener of listeners) listener({ type: "commands", commands: OFFERED });
+      }
       const before = pauses.length;
       await start(turn);
       // The turn's pause began as it started: only that one is ended.
@@ -364,6 +413,27 @@ export function engineHandedFiles(url: string, credential: string, botId: string
         items.some((item) => (item.files?.length ?? 0) > 0) &&
         runs(state)[1]?.state === "completed"
       );
+    });
+    return key;
+  });
+}
+
+/**
+ * A task of the bot's in which its agent was asked for `ENGINE_SET_UP_SKILLS`: resolves with its key once
+ * the engine wrote both kinds of its skill lines in it.
+ */
+export function engineSkills(url: string, credential: string, botId: string) {
+  return asOwner(url, credential, async (client, session) => {
+    const { key } = await session.apply({
+      type: "createTask",
+      botId,
+      text: ENGINE_SET_UP_SKILLS,
+      label: null,
+    });
+    await session.apply({ type: "openSession", key });
+    await settled(client, "the skill lines", (state) => {
+      const kinds = (state.transcripts[key]?.items ?? []).map((item) => item.engineLine?.kind);
+      return kinds.includes("skill-left") && kinds.includes("skills-left");
     });
     return key;
   });
