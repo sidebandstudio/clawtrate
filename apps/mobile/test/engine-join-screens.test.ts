@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { initialState } from "@clawtrate/core";
 import { KeyboardPadding } from "../src/components/KeyboardPadding.tsx";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
-import { SessionEnded, SetupCodeEntry, Welcome } from "../src/screens/Connect.tsx";
+import { ForgetComputer, SessionEnded, SetupCodeEntry, Welcome } from "../src/screens/Connect.tsx";
 import { ENGINE_CODE_WORDS, SETUP_CODE_WORDS } from "../src/presentation/connect-words.ts";
 import { accessWords, engineVersionWords } from "../src/presentation/gateway-state.ts";
 import { parseEngineLink } from "../src/engine-link.ts";
@@ -495,5 +495,37 @@ describe("joining an engine, on screen", () => {
     await press(renderer, "forget-computer");
     await act(async () => sheets.shown[1]!.chosen(0));
     expect(forget).toHaveBeenCalledOnce();
+  });
+
+  it("says a refused Forget left the computer saved, and Forget tries again (#2242)", async () => {
+    const forget = vi
+      .fn<() => Promise<void>>()
+      .mockRejectedValueOnce(new Error("The Keychain refused the delete."))
+      .mockResolvedValueOnce();
+    const renderer = await draw(createElement(ForgetComputer, { computer: "Garden Mac" }), {
+      engine: true,
+      engineSession: {
+        computer: "Garden Mac",
+        host: "garden.example.com:443",
+        name: "iPhone 17",
+        forget,
+      },
+    });
+    const failure = () => renderer.root.findAll((node) => node.props.testID === "forget-error");
+    expect(failure()).toEqual([]);
+    await press(renderer, "forget-computer");
+    await act(async () => sheets.shown[0]!.chosen(0));
+    expect(failure()).not.toEqual([]);
+    expect(texts(renderer)).toEqual(
+      expect.arrayContaining([
+        "Could not forget this computer",
+        "Garden Mac is still saved on this iPhone. Tap Forget this computer to try again.",
+      ]),
+    );
+    const again = buttons(renderer).find((button) => button.props.testID === "forget-computer");
+    expect(again?.props.accessibilityLabel).toBe("Forget this computer");
+    await press(renderer, "forget-computer");
+    await act(async () => sheets.shown[1]!.chosen(0));
+    expect(forget).toHaveBeenCalledTimes(2);
   });
 });

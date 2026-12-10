@@ -47,6 +47,8 @@ const host = vi.hoisted(() => ({
   opened: [] as string[],
   session: null as EngineSession | null,
   forgetFails: false,
+  /** What the next Keychain delete waits on, once. */
+  forgetHeld: undefined as Promise<void> | undefined,
 }));
 
 vi.mock("react-native", () => ({ Settings: { get: () => undefined, set: () => {} } }));
@@ -79,6 +81,9 @@ vi.mock("../src/host/index.ts", () => {
         host.session = session;
       },
       forget: async () => {
+        const held = host.forgetHeld;
+        host.forgetHeld = undefined;
+        await held;
         if (host.forgetFails) throw new Error("The Keychain refused the delete.");
         host.session = null;
       },
@@ -449,6 +454,58 @@ describe("joining an engine by its link", () => {
       host.forgetFails = false;
       runtime.client.stop();
       host.session = null;
+      host.opened = [];
+      vi.resetModules();
+    }
+  });
+
+  it("lets go of a session the engine ended while a Forget the Keychain then refused was pending (#2242)", async () => {
+    const { setup, joined } = codes();
+    expect(await redeem(setup, await newLink())).toBe("paired");
+    host.session = joined[0]!;
+    const { startRuntime } = await import("../src/runtime.ts");
+    const runtime = startRuntime();
+    let refuse!: (error: Error) => void;
+    host.forgetHeld = new Promise((_, reject) => (refuse = reject));
+    try {
+      await whenState(runtime.client.store, (state) => state.connection.status === "connected");
+      const forgetting = runtime.engineSession!.forget();
+      await asOwner((owner) => owner.call("device.revoke", { deviceId: joined[0]!.id }));
+      await whenState(
+        runtime.client.store,
+        (state) => state.connection.error?.code === DEVICE_SESSION_ENDED,
+      );
+      expect(host.session).toEqual(joined[0]);
+      refuse(new Error("The Keychain refused the delete."));
+      await expect(forgetting).rejects.toThrow("The Keychain refused");
+      await vi.waitFor(() => expect(host.session).toBeNull());
+    } finally {
+      host.forgetHeld = undefined;
+      runtime.client.stop();
+      host.session = null;
+      host.opened = [];
+      vi.resetModules();
+    }
+  });
+
+  it("revokes a session Forget let go of even when showing the next screen throws (#2242)", async () => {
+    const { setup, joined } = codes();
+    expect(await redeem(setup, await newLink())).toBe("paired");
+    host.session = joined[0]!;
+    const { startRuntime, shownRuntime } = await import("../src/runtime.ts");
+    const runtime = startRuntime();
+    const unsubscribe = shownRuntime.subscribe(() => {
+      throw new Error("A screen failed to draw.");
+    });
+    try {
+      await whenState(runtime.client.store, (state) => state.connection.status === "connected");
+      await expect(runtime.engineSession!.forget()).rejects.toThrow("A screen failed to draw.");
+      expect(host.session).toBeNull();
+      await vi.waitFor(async () => expect(await devices()).toEqual([]));
+    } finally {
+      unsubscribe();
+      shownRuntime.get().client.stop();
+      runtime.client.stop();
       host.opened = [];
       vi.resetModules();
     }

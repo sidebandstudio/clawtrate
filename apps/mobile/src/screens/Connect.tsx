@@ -403,7 +403,7 @@ export function ForgetComputer({
 }) {
   const { engineSession } = useRuntime();
   const { scheme } = useTheme();
-  const [forgetting, setForgetting] = useState(false);
+  const [status, setStatus] = useState<"idle" | "forgetting" | "failed">("idle");
   const sheet = useRef({});
   useEffect(() => {
     const owner = sheet.current;
@@ -411,14 +411,15 @@ export function ForgetComputer({
   }, []);
   if (!engineSession) return null;
   const forget = async () => {
-    setForgetting(true);
+    setStatus("forgetting");
     try {
       // Once forgotten, the app is on a gateway and this button is gone.
       await engineSession.forget();
     } catch {
-      setForgetting(false);
+      setStatus("failed");
     }
   };
+  const forgetting = status === "forgetting";
   const confirm = () =>
     showSheet(
       sheet.current,
@@ -442,14 +443,19 @@ export function ForgetComputer({
     onPress: confirm,
   };
   return (
-    <Button
-      {...action}
-      variant={pill || destructive ? "default" : "quiet"}
-      {...(destructive && { labelColor: "danger" as const })}
-      large={!pill && !destructive}
-      small={pill}
-      style={pill && { flex: 1, alignSelf: "stretch" }}
-    />
+    <View style={{ gap: S["space-2"], ...(pill && { flex: 1 }) }}>
+      {status === "failed" && (
+        <Failure testID="forget-error" title={E.forgetFailed} message={E.forgetAgain(computer)} />
+      )}
+      <Button
+        {...action}
+        variant={pill || destructive ? "default" : "quiet"}
+        {...(destructive && { labelColor: "danger" as const })}
+        large={!pill && !destructive}
+        small={pill}
+        style={pill && { alignSelf: "stretch" }}
+      />
+    </View>
   );
 }
 

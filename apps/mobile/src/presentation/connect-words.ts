@@ -120,6 +120,9 @@ export const ENGINE_CODE_WORDS = {
   forgetMessage: "This iPhone will need a new setup code to connect again.",
   forgetChoice: "Forget",
   forgetting: "Forgetting…",
+  forgetFailed: "Could not forget this computer",
+  forgetAgain: (computer: string) =>
+    `${computer} is still saved on this iPhone. Tap Forget this computer to try again.`,
 } as const;
 
 /** What a setup code's problem says: an engine's in its own words where they differ. */
