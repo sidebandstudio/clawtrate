@@ -576,6 +576,11 @@ export type PhoneCodeResult =
       /** When the code ends, as an ISO 8601 time. */
       readonly expiresAt: string;
       readonly phone: PhoneAddress;
+      /**
+       * The code's id, as the engine's `device.paired` names it when the code is redeemed; absent
+       * when the engine is too old to give one.
+       */
+      readonly codeId?: string;
     }
   | { readonly state: "no-phone" }
   | { readonly state: "not-installed" }

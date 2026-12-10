@@ -54,6 +54,8 @@ export function hostName(value: unknown): string | undefined {
 }
 
 interface Code {
+  /** A fresh random id, not made from the code: it names the code in what is said of it later. */
+  id: string;
   hash: Buffer;
   expiresAt: number;
   host: string | null;
@@ -97,12 +99,18 @@ export interface Via {
 }
 
 export interface Devices {
-  /** A new code, good once, for `PAIR_CODE_TTL_MS`. Sharing is on from now. */
-  makeCode(host: string | null): { code: string; expiresAt: number };
+  /**
+   * A new code, good once, for `PAIR_CODE_TTL_MS`, with its `codeId`, which `device.paired` names
+   * when it is redeemed. Sharing is on from now.
+   */
+  makeCode(host: string | null): { code: string; codeId: string; expiresAt: number };
   /** The live code `given` is, when it may be redeemed through `via`, or undefined. */
   findCode(given: string, via: Via): Code | undefined;
   /** Uses `code` up and opens a session for the device that gave it. */
-  redeem(code: Code, name: string): { id: string; token: string; scopes: Scope[] };
+  redeem(
+    code: Code,
+    name: string,
+  ): { id: string; token: string; scopes: Scope[]; codeId: string; createdAt: number };
   /**
    * The session `token` belongs to, while sharing is on, it has not expired and `via` is its
    * host; a use of it.
@@ -243,10 +251,12 @@ export function createDevices(options: DevicesOptions): Devices {
       const bytes = randomBytes(CODE_CHARS);
       const code = [...bytes].map((byte) => CODE_ALPHABET[byte & 31]).join("");
       const expiresAt = now() + PAIR_CODE_TTL_MS;
-      codes = [...liveCodes(), { hash: digest(code), expiresAt, host }].slice(-MAX_LIVE_CODES);
+      const codeId = randomUUID();
+      const made = { id: codeId, hash: digest(code), expiresAt, host };
+      codes = [...liveCodes(), made].slice(-MAX_LIVE_CODES);
       if (!sharing) rows.setSharing((sharing = true));
       tell();
-      return { code, expiresAt };
+      return { code, codeId, expiresAt };
     },
     findCode(given, via) {
       const hash = digest(given.toUpperCase());
@@ -275,7 +285,7 @@ export function createDevices(options: DevicesOptions): Devices {
       sessions.set(session.id, session);
       schedule();
       tell();
-      return { id: session.id, token, scopes: [...session.scopes] };
+      return { id: session.id, token, scopes: [...session.scopes], codeId: code.id, createdAt: at };
     },
     authenticate(token, via) {
       if (!sharing) return undefined;

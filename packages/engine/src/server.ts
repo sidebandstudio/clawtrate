@@ -24,7 +24,7 @@ import {
   type Scope,
   type ServerFrame,
 } from "./wire/protocol.ts";
-import type { Sharing, ShellLan, ShellTunnel } from "./wire/frames.ts";
+import type { DevicePaired, Sharing, ShellLan, ShellTunnel } from "./wire/frames.ts";
 import {
   callScope,
   commandScope,
@@ -479,9 +479,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const code = devices.findCode(frame.pair.code, via);
       if (code === undefined) return refuse(connection, "credential");
       if (frame.protocol !== ENGINE_PROTOCOL) return refuse(connection, "protocol");
-      const { id, token, scopes } = devices.redeem(code, frame.pair.name);
+      const { name } = frame.pair;
+      const { id, token, scopes, codeId, createdAt } = devices.redeem(code, name);
       sessionsChanged?.();
-      return welcome(connection, scopes, id, { id, token });
+      welcome(connection, scopes, id, { id, token });
+      return paired({ codeId, deviceId: id, name, pairedAt: createdAt });
     }
     // The owner comes in only by the hosts it was given.
     const owned = connection.deviceHost
@@ -493,6 +495,22 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (given === undefined) return refuse(connection, "credential");
     if (frame.protocol !== ENGINE_PROTOCOL) return refuse(connection, "protocol");
     welcome(connection, given, session?.id);
+  };
+
+  /**
+   * A code was redeemed: told, as the shell's changes are, to the connections that follow the
+   * shell, but only those that hold `manage` (what `devices.list` needs), so never a device that
+   * may only read or operate, nor the one that paired, which follows nothing yet.
+   */
+  const paired = (notice: DevicePaired): void => {
+    let text: string | undefined;
+    for (const connection of connections) {
+      const { shell, refused, scopes, deviceId } = connection;
+      if (!shell || refused || scopes?.includes("manage") !== true) continue;
+      if (deviceId === notice.deviceId) continue;
+      text ??= JSON.stringify({ t: "device.paired", ...notice } satisfies ServerFrame);
+      sendText(connection, text);
+    }
   };
 
   const welcome = (
