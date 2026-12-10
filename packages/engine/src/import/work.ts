@@ -830,6 +830,8 @@ export function importEffectHandlers(options: {
           });
           botId = made.receipt.made[0];
           if (botId === undefined) return add(result.left, "botsRefused");
+          // Made by this run, so its Undo removes it; a bot found here is left out of that.
+          if (made.events.some((event) => event.kind === "import.bot")) result.made = true;
         }
         const row = await settled(botId);
         if (row?.status !== "ready")
