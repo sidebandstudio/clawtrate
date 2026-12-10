@@ -2,9 +2,11 @@
 // brings over carries the source id it came from, and `imported_files` keeps the hash of each
 // file as it was copied, so a second run adds only what is new. Only `import.start` and
 // `import.stop` are on the wire; the rest are the import's own, written by its effect.
+import { isAbsolute, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { NOT_ONE_LINE } from "@clawtrate/agents/text";
 import { AGENTS } from "../bots/bot.ts";
-import { createBot } from "../bots/record.ts";
+import { botWorkWaitingSql, createBot } from "../bots/record.ts";
 import type { Decider, Decision, NewEvent, Payload, Projector } from "../types.ts";
 import type { ImportProgress, ShellImport, TaskLine } from "../wire/frames.ts";
 
@@ -16,6 +18,19 @@ export type ImportStatus = "running" | "done" | "failed" | "stopped";
 
 /** A home as the reads name it: its product and a hash of its folder. */
 export const HOME_ID = /^(openclaw|hermes)-[0-9a-f]{16}$/;
+/** The longest path of a folder the person chooses as a home. */
+export const CHOSEN_PATH_MAX_CHARS = 4096;
+/** Why a chosen folder is refused, whichever check it failed. */
+export const CHOSEN_REFUSED = "That folder isn't an OpenClaw or Hermes home of yours.";
+
+/** A chosen folder's path as text the engine takes: absolute, resolved, one printable line. */
+export const isChosenPath = (path: unknown): path is string =>
+  typeof path === "string" &&
+  path.length <= CHOSEN_PATH_MAX_CHARS &&
+  isAbsolute(path) &&
+  resolve(path) === path &&
+  !NOT_ONE_LINE.test(path);
+
 /** The most bots one import may name. */
 export const MAX_IMPORT_BOTS = 500;
 const MAX_SOURCE_CHARS = 512;
@@ -77,6 +92,8 @@ export interface ImportedBot {
   source: string;
   /** The bot here, once it is made or found. */
   botId: string | null;
+  /** True when this run made the bot (its own `import.bot`); absent when it filled one already here. */
+  made?: true;
   came: Counts;
   left: Counts;
 }
@@ -104,8 +121,12 @@ export type ChatEntry =
 export interface ImportView {
   importRow(id: string): ImportRow | undefined;
   runningImport(): ImportRow | undefined;
-  /** The bot brought over from `source`, whatever its status. */
+  /**
+   * The bot brought over from `source` while it holds it: a removed bot's source is free once its
+   * bot work has settled, so a bot still being removed or put back holds it.
+   */
   botOfSource(source: string): string | undefined;
+  /** The task brought over from `source`, while its bot holds its source. */
   taskOfSource(source: string): string | undefined;
   /** Whether the task is an imported chat's own, rather than one a person talks in that holds one. */
   isImportedTask(taskId: string): boolean;
@@ -147,6 +168,9 @@ const toImport = (row: Row): ImportRow => {
 
 const RUNNING = "SELECT * FROM imports WHERE status = 'running' ORDER BY rowid LIMIT 1";
 
+/** Whether the row of `bots` holds its source: it is not removed, or its bot work is waiting. */
+const HOLDS_SOURCE = `(bots.status <> 'removed' OR ${botWorkWaitingSql("bots.id")})`;
+
 export function importView(db: DatabaseSync): ImportView {
   const one = (sql: string, ...values: string[]): Row | undefined => db.prepare(sql).get(...values);
   return {
@@ -158,8 +182,14 @@ export function importView(db: DatabaseSync): ImportView {
       const row = one(RUNNING);
       return row === undefined ? undefined : toImport(row);
     },
-    botOfSource: (source) => one("SELECT id FROM bots WHERE source = ?", source)?.id as string,
-    taskOfSource: (source) => one("SELECT id FROM tasks WHERE source = ?", source)?.id as string,
+    botOfSource: (source) =>
+      one(`SELECT id FROM bots WHERE source = ? AND ${HOLDS_SOURCE}`, source)?.id as string,
+    taskOfSource: (source) =>
+      one(
+        `SELECT tasks.id FROM tasks JOIN bots ON bots.id = tasks.bot_id
+         WHERE tasks.source = ? AND ${HOLDS_SOURCE}`,
+        source,
+      )?.id as string,
     isImportedTask: (taskId) =>
       one("SELECT imported FROM tasks WHERE id = ?", taskId)?.imported === 1,
     needsLine: (taskId) =>
@@ -296,8 +326,10 @@ export function newEntries(
 /** The wire's import commands. */
 export const IMPORT_DECIDERS: Record<string, Decider> = {
   "import.start"(state, command, newId) {
-    const { home, bots, agent } = command.payload;
+    const { home, path, bots, agent } = command.payload;
     if (typeof home !== "string" || !HOME_ID.test(home)) return { refused: "No such home." };
+    // A chosen folder is checked on the disk when the import runs, as a found home is looked for.
+    if (path !== undefined && !isChosenPath(path)) return { refused: CHOSEN_REFUSED };
     if (
       !Array.isArray(bots) ||
       bots.length === 0 ||
@@ -316,7 +348,13 @@ export const IMPORT_DECIDERS: Record<string, Decider> = {
       effects: [
         {
           kind: "import.run",
-          payload: { importId, home, bots: [...new Set(bots)], agent },
+          payload: {
+            importId,
+            home,
+            ...(path === undefined ? {} : { path }),
+            bots: [...new Set(bots)],
+            agent,
+          },
           diesWithAgent: true,
         },
       ],
@@ -538,7 +576,18 @@ export const IMPORT_PROJECTORS: Record<string, Projector> = {
   },
   "import.bot"(db, event) {
     const botId = String(event.payload.botId);
-    db.prepare("UPDATE bots SET source = ? WHERE id = ?").run(String(event.payload.source), botId);
+    const source = String(event.payload.source);
+    // A bot still holding the source is a removed one whose work has settled (the decider found no
+    // holder): it gives the source up, with its chats' and its routines', so the bot made again
+    // holds them alone. Put back later, it comes back without them.
+    const held = "SELECT id FROM bots WHERE source = ? AND id <> ?";
+    db.prepare(`UPDATE tasks SET source = NULL WHERE bot_id IN (${held})`).run(source, botId);
+    db.prepare(`UPDATE check_ins SET source_id = NULL WHERE bot_id IN (${held})`).run(
+      source,
+      botId,
+    );
+    db.prepare("UPDATE bots SET source = NULL WHERE source = ? AND id <> ?").run(source, botId);
+    db.prepare("UPDATE bots SET source = ? WHERE id = ?").run(source, botId);
     // Hashes kept for a bot of this id that was deleted are not this one's.
     db.prepare("DELETE FROM imported_files WHERE bot_id = ?").run(botId);
   },

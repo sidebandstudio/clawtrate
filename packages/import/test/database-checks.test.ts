@@ -80,7 +80,8 @@ describe.each(Object.entries(PRODUCTS))("a %s database", (_, product) => {
   it("reads the schema number from its table in other letter case", () => {
     const { version } = product;
     const sql = `DROP TABLE ${version.table}; ${version.create} ${version.newer};`;
-    expect(open(product, sql)).toBe(WHY.newer);
+    // A newer OpenClaw database with every column the reader reads is read; a newer Hermes is not.
+    expect(open(product, sql)).toBe(product.kind === "hermes" ? WHY.newer : "opened");
   });
 
   it("is refused when a file beside it is a link", () => {
@@ -92,6 +93,46 @@ describe.each(Object.entries(PRODUCTS))("a %s database", (_, product) => {
     if (!("why" in opened)) opened.db.close();
     expect("why" in opened ? opened.why : "opened").toBe(WHY.unreadable);
   });
+});
+
+describe("an OpenClaw database newer than the reader knows", () => {
+  const newer = (kind: "state" | "agent", sql: string): string => {
+    const dir = tempDir("db-check-");
+    const path = join(dir, "data.sqlite");
+    if (kind === "state") makeStateDatabase(path, 43);
+    else agentDatabase(path, 48).close();
+    const writer = new DatabaseSync(path);
+    writer.exec(sql);
+    writer.close();
+    const opened = openDatabase(dir, "data.sqlite", kind);
+    if ("why" in opened) return opened.why;
+    opened.db.close();
+    return "opened";
+  };
+
+  it("is read when it has every table and column the reader reads, and other ones besides", () => {
+    expect(newer("agent", "ALTER TABLE session_nodes ADD COLUMN later_field TEXT;")).toBe("opened");
+    expect(newer("state", "CREATE TABLE later_table (id TEXT);")).toBe("opened");
+  });
+
+  it("counts the content version of the shared database as its schema", () => {
+    const sql = `UPDATE schema_meta SET schema_version = 42; PRAGMA user_version = 42;
+      INSERT INTO config_machine_state VALUES ('state.schema.contentVersion', '43', 1);
+      ALTER TABLE cron_jobs DROP COLUMN sort_order;`;
+    expect(newer("state", sql)).toBe(WHY.newer);
+  });
+
+  it.each([
+    ["agent", "ALTER TABLE session_windows DROP COLUMN created_at;"],
+    ["agent", "ALTER TABLE session_nodes RENAME COLUMN label TO title;"],
+    ["agent", "DROP TABLE session_transcript_cold_archive_chunks;"],
+    ["state", "ALTER TABLE cron_jobs DROP COLUMN job_json;"],
+  ] as const)(
+    "is refused as newer when the %s database lacks a table or column it reads: %s",
+    (kind, sql) => {
+      expect(newer(kind, sql)).toBe(WHY.newer);
+    },
+  );
 });
 
 describe("the first product's shared database", () => {

@@ -8,6 +8,7 @@
     - heading "Phones and other apps" [level=4]
     - text: Connecting a phone isn't available yet.
     - button "Details"
+    - button "Remove Clawtrate from homelab…"
   - status
 - region "Conversation":
   - button "Back to bots"

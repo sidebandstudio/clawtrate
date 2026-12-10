@@ -1950,6 +1950,7 @@ const routine = object<Routine>()({
   lastError: text(MAX_ROUTINE_RUN_TEXT_CHARS),
   lastTurn: ENUM,
   madeBy: ENUM,
+  importedFrom: ENUM,
   runningAt: NUMBER,
   deleteAfterRun: FLAG,
   gated: FLAG,

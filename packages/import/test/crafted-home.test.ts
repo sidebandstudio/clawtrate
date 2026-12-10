@@ -57,9 +57,16 @@ describe("a workspace or agent folder the settings point at", () => {
     if (rel === ".") write(join(dir, "IDENTITY.md"), `- Name: ${DECOY}\n`);
     else decoyFolder(target);
     const result = readOpenClawHome(dir);
-    expect(result.bots).toEqual([]);
+    // The bot comes, with nothing from the folder.
+    expect(
+      result.bots.map(({ id, workspace, files, skills }) => ({ id, workspace, files, skills })),
+    ).toEqual([{ id: "main", workspace: undefined, files: [], skills: [] }]);
     expect(result.skipped).toContainEqual(
-      expect.objectContaining({ what: "bot workspace", why: "a folder that is never read" }),
+      expect.objectContaining({
+        what: "bot workspace",
+        why: "a folder that is never read",
+        left: "workspacesNotFound",
+      }),
     );
     await nothingFrom(result);
   });
@@ -93,6 +100,9 @@ describe("a folder the reader finds by its own name", () => {
       what: "bot workspace",
       where: join(dir, "workspace"),
       why: "a link",
+      left: "workspacesNotFound",
+      count: 1,
+      bot: "main",
     });
     await nothingFrom(result);
   });
