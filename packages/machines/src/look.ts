@@ -12,7 +12,9 @@ export const ENGINE_PROGRAM = ".clawtrate-engine/program/current/bin/clawtrate-e
  * The look's script. One line, with no `'`, so `shellQuote` leaves it whole and every shell a
  * person signs in with (sh, bash, zsh, fish, csh) hands it to `sh` unchanged. Each value is
  * printed after its length, so a value holding a newline cannot pass for a line of its own.
- * - `system`, `machine`: `uname -s`, `uname -m`.
+ * - `system`, `machine`: `uname -s`, `uname -m`: the kernel's.
+ * - `bits`: `getconf LONG_BIT`, the programs' own word size. A 64-bit kernel can run 32-bit
+ *   programs and still say `aarch64`; the engine's program needs `64`.
  * - `uid`, `user`, `home`: `id -u`, `id -un`, `$HOME`.
  * - `glibc`, on Linux only: `getconf GNU_LIBC_VERSION`, a standard tool, which prints `glibc`
  *   and its version where the C library is GNU's and fails or prints nothing elsewhere (musl).
@@ -24,6 +26,7 @@ export const LOOK_SCRIPT = [
   `put() { printf "%s=%s:%s\\n" "$1" "\${#2}" "$2"; }`,
   `put system "$(uname -s)"`,
   `put machine "$(uname -m)"`,
+  `put bits "$(getconf LONG_BIT 2>/dev/null)"`,
   `put uid "$(id -u)"`,
   `put user "$(id -un)"`,
   `put home "$HOME"`,
@@ -88,8 +91,10 @@ export async function look(
 
   const os = SYSTEMS[system];
   const arch = MACHINES[lines.get("machine") ?? ""];
-  if (lines.get("machine") === undefined) return { state: "look-failed" };
-  if (os === undefined || arch === undefined) return { state: "unsupported-system" };
+  const bits = lines.get("bits");
+  if (lines.get("machine") === undefined || bits === undefined) return { state: "look-failed" };
+  if (os === undefined || arch === undefined || bits !== "64")
+    return { state: "unsupported-system" };
   if (os === "linux") {
     const glibc = lines.get("glibc");
     if (glibc === undefined) return { state: "look-failed" };

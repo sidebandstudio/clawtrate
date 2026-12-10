@@ -13,6 +13,7 @@ import { fakeTransport, lines } from "./fake.ts";
 const MAC = {
   system: "Darwin",
   machine: "arm64",
+  bits: "64",
   uid: "501",
   user: "sam",
   home: "/var/people/sam",
@@ -146,6 +147,9 @@ describe("look", () => {
       { ...LINUX, glibc: "" },
       { ...LINUX, glibc: "glibc 2.17" },
       { ...LINUX, glibc: "musl" },
+      { ...LINUX, machine: "aarch64", bits: "32" },
+      { ...LINUX, bits: "" },
+      { ...MAC, bits: "64 " },
     ]) {
       expect(await lookAt(lines(values)).result, JSON.stringify(values)).toEqual({
         state: "unsupported-system",
@@ -167,6 +171,7 @@ describe("look", () => {
       ["no uid", lines(MAC).replace(/^uid=.*\n/m, "")],
       ["no engine", lines(MAC).replace(/^engine=.*\n/m, "")],
       ["no machine", lines(MAC).replace(/^machine=.*\n/m, "")],
+      ["no bits", lines(MAC).replace(/^bits=.*\n/m, "")],
       ["no glibc on Linux", lines(LINUX).replace(/^glibc=.*\n/m, "")],
       ["a home with a quote", lines({ ...MAC, home: "/var/people/a'b" })],
       ["a home with a dollar", lines({ ...MAC, home: "/var/people/$(reboot)" })],

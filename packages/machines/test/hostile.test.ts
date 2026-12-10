@@ -34,6 +34,7 @@ const tables: Table[] = [
           lines({
             system: "Linux",
             machine: "x86_64",
+            bits: "64",
             uid: "7",
             user: "sam",
             home: `/${MARK}`,
