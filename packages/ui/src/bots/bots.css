@@ -236,6 +236,20 @@
   text-align: center;
 }
 
+/* Its refusal, under it, centred as the name is. */
+.b-name + .b-field-error {
+  margin-top: 4px;
+  text-align: center;
+}
+
+/* A name the engine refused: its ring in the error colour until the name is edited. */
+.b-name[aria-invalid="true"]:focus,
+.b-copy-name[aria-invalid="true"]:focus {
+  box-shadow:
+    0 0 0 2px var(--bg),
+    0 0 0 4px var(--danger);
+}
+
 /* new: a bot's job in its Settings: one row whose text wraps, changed in place. */
 .b-job-fact > div {
   flex-wrap: wrap;
@@ -744,6 +758,10 @@ button.b-choice[data-state="unready"]:hover {
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
   gap: 8px;
+}
+
+.b-pair[data-alone] {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .b-select {
