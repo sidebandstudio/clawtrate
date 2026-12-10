@@ -71,6 +71,7 @@ const CHECKS: Record<string, (frame: Members) => boolean> = {
     (f.task === null || isObject(f.task)) &&
     arrays(f, ["messages", "turns", "items", "requests"]),
   "task.live": (f) => strings(f, ["taskId", "turnId", "messageId", "text"]),
+  "device.paired": (f) => strings(f, ["codeId", "deviceId", "name"]) && numbers(f, ["pairedAt"]),
   pong: () => true,
 };
 

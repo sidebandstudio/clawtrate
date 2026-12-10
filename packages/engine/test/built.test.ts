@@ -190,6 +190,7 @@ async function servesAndEnds(home: string, serving: Awaited<ReturnType<typeof se
   expect(paired).toMatchObject({ code: 0, stderr: "" });
   expect(JSON.parse(paired.stdout)).toEqual({
     code: expect.any(String),
+    codeId: expect.stringMatching(/^[0-9a-f-]{36}$/),
     host: "box.tailnet.example",
     expiresAt: expect.any(String),
   });

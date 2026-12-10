@@ -874,6 +874,30 @@ export interface DeviceSummary {
   connected: boolean;
 }
 
+/**
+ * A code `device.code.create` made, as it answers it. `codeId` is a fresh random id, not made from
+ * the code, which `device.paired` names when the code is redeemed. `host` is null for a code for
+ * the engine's computer itself; `pin` is there for a code for the local network.
+ */
+export interface DeviceCode {
+  code: string;
+  codeId: string;
+  expiresAt: number;
+  host: string | null;
+  pin?: string;
+}
+
+/**
+ * A code was redeemed: its `codeId`, and the new device's id and name as `devices.list` gives them,
+ * with when it paired (its `createdAt` there). Never the code.
+ */
+export interface DevicePaired {
+  codeId: string;
+  deviceId: string;
+  name: string;
+  pairedAt: number;
+}
+
 /** The most characters of a device's name. */
 export const DEVICE_NAME_MAX_CHARS = 60;
 
@@ -975,6 +999,12 @@ export type ServerFrame =
       earlier: boolean;
     }
   | ({ t: "task.live" } & LivePiece)
+  /**
+   * A code was redeemed, sent as it happens to every connection that follows the shell and holds
+   * `manage` (the owner's among them), never to the device that paired. Not kept: a client not
+   * connected then reads `devices.list`.
+   */
+  | ({ t: "device.paired" } & DevicePaired)
   | { t: "pong" };
 
 export class MalformedFrameError extends Error {

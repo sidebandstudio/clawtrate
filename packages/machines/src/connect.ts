@@ -29,6 +29,8 @@ export const PHONE_CODE_TIMEOUT_MS = 3 * 60_000;
 
 /** An engine's id: a UUID, as its record makes one. */
 export const ENGINE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** A pairing code's id: a UUID, as the engine makes one for each code. */
+export const CODE_ID_PATTERN = ENGINE_ID_PATTERN;
 /** A pairing code: 20 of the engine's code letters (A to Z and 2 to 7). */
 export const CODE_PATTERN = /^[A-Z2-7]{20}$/;
 /** When a code ends: an ISO 8601 time as `Date` writes it. */
@@ -139,8 +141,10 @@ const HTTPS_PORT = 443;
  * (`host: null`); `no-engine` is `not-running`. Every other word (`busy`, `root`, `platform`,
  * `settings`, `failed` and the rest) is `phone-code-failed` at `pair`. The host the engine
  * gives is `<name>` or `<name>:<port>`, as its tunnel writes it: 443 when no port is given.
- * The code is returned in `made` alone; the caller shows it and keeps it nowhere. An abort rejects
- * with the signal's reason, and no code is returned.
+ * The code is returned in `made` alone; the caller shows it and keeps it nowhere. `made` carries
+ * the code's `codeId` when the engine gave one that is a UUID, which the engine's `device.paired`
+ * names when the code is redeemed; an older engine gives none, and the code is still made. An
+ * abort rejects with the signal's reason, and no code is returned.
  */
 export async function phoneCode(
   transport: Transport,
@@ -171,7 +175,11 @@ export async function phoneCode(
   if (!CODE_PATTERN.test(code) || !EXPIRES_PATTERN.test(expiresAt) || phone === null) {
     return { state: "phone-code-failed", at: "pair" };
   }
-  return { state: "made", code, expiresAt, phone };
+  const codeId = typeof said?.codeId === "string" ? said.codeId : "";
+  if (said?.codeId !== undefined && !CODE_ID_PATTERN.test(codeId)) {
+    return { state: "phone-code-failed", at: "pair" };
+  }
+  return { state: "made", code, expiresAt, phone, ...(codeId !== "" && { codeId }) };
 }
 
 /** `<name>` or `<name>:<port>`, as the engine's tunnel writes its host, checked by `phoneAddressOf`. */

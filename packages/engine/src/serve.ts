@@ -315,14 +315,15 @@ async function ask(
 
 /**
  * Makes a code and prints it with the address and the link a phone opens; with `--json`, one
- * object: `{ code, host, expiresAt }`, `host` null for a code for this computer itself, and `pin`
- * for a code for the local network. With no `--host`, `--tailscale` or kept host, the code carries the
- * host the engine's tunnel serves it at, else it is for the local network while the engine listens
- * there; `--lan` asks for one for the local network on purpose. Its link carries the engine's pin.
- * `--here` makes a code for this computer itself: for a client that reaches the engine on its own
- * loopback (through a forward from another computer, say). It prints only the code and when it
- * ends, with `--json` `{ code, expiresAt, port, engineId }` (the port and id of the engine that
- * made the code, from the same answer), and writes nothing to the engine's settings.
+ * object: `{ code, codeId, host, expiresAt }`, `host` null for a code for this computer itself, and
+ * `pin` for a code for the local network. With no `--host`, `--tailscale` or kept host, the code
+ * carries the host the engine's tunnel serves it at, else it is for the local network while the
+ * engine listens there; `--lan` asks for one for the local network on purpose. Its link carries the
+ * engine's pin. `--here` makes a code for this computer itself: for a client that reaches the
+ * engine on its own loopback (through a forward from another computer, say). It prints only the
+ * code and when it ends, with `--json` `{ code, codeId, expiresAt, port, engineId }` (the port and
+ * id of the engine that made the code, from the same answer), and writes nothing to the engine's
+ * settings.
  */
 export async function runPair(options: ControlCommandOptions): Promise<void> {
   const values = parseControlArgs(options.argv, true, true);
@@ -390,7 +391,8 @@ function printCode(answer: ControlAnswer & { ok: true }, json: boolean, stdout: 
   const pin = typeof answer.pin === "string" ? answer.pin : undefined;
   if (json) {
     const expiresAt = new Date(answer.expiresAt as number).toISOString();
-    const made = { code, host: answer.host ?? null, expiresAt, ...(pin && { pin }) };
+    const { codeId } = answer;
+    const made = { code, codeId, host: answer.host ?? null, expiresAt, ...(pin && { pin }) };
     stdout.write(`${JSON.stringify(made)}\n`);
     return;
   }
@@ -439,10 +441,9 @@ async function pairHere(
   const code = answer.code as string;
   const expiresAt = new Date(answer.expiresAt as number);
   if (values.json === true) {
-    const { port, engineId } = answer;
-    options.stdout.write(
-      `${JSON.stringify({ code, expiresAt: expiresAt.toISOString(), port, engineId })}\n`,
-    );
+    const { codeId, port, engineId } = answer;
+    const made = { code, codeId, expiresAt: expiresAt.toISOString(), port, engineId };
+    options.stdout.write(`${JSON.stringify(made)}\n`);
     return;
   }
   const expires = expiresAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
