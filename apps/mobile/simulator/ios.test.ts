@@ -184,7 +184,6 @@ import {
   moves,
   near,
   notSee,
-  openSystemSettings,
   openclaw,
   operator,
   relay,
@@ -256,7 +255,6 @@ import { PAIRING, startsOnItsOwn } from "./jobs.ts";
 import { serveScriptedDesktop } from "./desktop-fixture.ts";
 import { linkOnSimulator, opensInSafari, SAFARI } from "./link-tap.ts";
 import { instanceReads, ranOn } from "./openclaw-version.ts";
-import { coverWhileBlocked } from "./switcher-block.ts";
 import { checkNameSaves } from "./profile-rename.ts";
 import { checkPictureSaves, pictureRelay } from "./profile-picture.ts";
 
@@ -648,33 +646,33 @@ const openConversationSettings = [
  */
 const SHARE_SHEET_MS = 180_000;
 
-function expectSwitcherCover({
-  data,
-  width,
-  height,
-}: Awaited<ReturnType<typeof switcherSnapshot>>) {
+/**
+ * How far a switcher snapshot is from the privacy cover: its pixels off the background, at the
+ * mark's rounded edge and inside the mark. Null when its corner is neither cover background.
+ */
+function fromCover({ data, width, height }: Awaited<ReturnType<typeof switcherSnapshot>>) {
   // SplashBoard can save either appearance's snapshot.
   const corner = [data[0]!, data[1]!, data[2]!];
   const bg = [rgb(LIGHT.bg), rgb(DARK.bg)].find((color) => near(corner, color, 4));
-  if (!bg) throw new Error("The snapshot corner does not match either cover background.");
+  if (!bg) return null;
   const mark = decodePng(readFileSync(join(import.meta.dirname, "../assets/logo-mark.png")));
   const left = Math.floor((width - mark.width) / 2);
   const top = Math.floor((height - mark.height) / 2);
   // UIKit rounds the 56-point mark with a 16-point corner radius.
   const radius = (16 / 56) * mark.width;
-  let backgroundMismatch = 0;
-  let edgeMismatch = 0;
-  let markMismatch = 0;
+  let background = 0;
+  let edge = 0;
+  let inMark = 0;
   for (let i = 0; i < data.length; i += 4) {
     const color = [data[i]!, data[i + 1]!, data[i + 2]!];
     const x = ((i / 4) % width) - left;
     const y = Math.floor(i / 4 / width) - top;
     if (data[i + 3] !== 255) {
-      backgroundMismatch += 1;
+      background += 1;
       continue;
     }
     if (x < 0 || y < 0 || x >= mark.width || y >= mark.height) {
-      if (!near(color, bg, 4)) backgroundMismatch += 1;
+      if (!near(color, bg, 4)) background += 1;
       continue;
     }
     const offset = (y * mark.width + x) * 4;
@@ -682,10 +680,10 @@ function expectSwitcherCover({
     const cornerY = Math.max(radius - y - 0.5, y + 0.5 - (mark.height - radius), 0);
     const distance = Math.hypot(cornerX, cornerY) - radius;
     if (distance >= 2) {
-      if (!near(color, bg, 4)) backgroundMismatch += 1;
+      if (!near(color, bg, 4)) background += 1;
       continue;
     }
-    const delta = bg.map((background, channel) => mark.data[offset + channel]! - background);
+    const delta = bg.map((value, channel) => mark.data[offset + channel]! - value);
     const alpha = mark.data[offset + 3]! / 255;
     if (distance > -2) {
       // UIKit varies the coverage of antialiased edges. Fit one alpha for all
@@ -696,17 +694,29 @@ function expectSwitcherCover({
         0,
       );
       const coverage = contrast === 0 ? 0 : Math.max(0, Math.min(alpha, projection / contrast));
-      const blended = bg.map((background, channel) => background + delta[channel]! * coverage);
-      if (!near(color, blended, 16)) edgeMismatch += 1;
+      const blended = bg.map((value, channel) => value + delta[channel]! * coverage);
+      if (!near(color, blended, 16)) edge += 1;
       continue;
     }
-    const blended = bg.map((background, channel) => background + delta[channel]! * alpha);
-    if (!near(color, blended, 16)) markMismatch += 1;
+    const blended = bg.map((value, channel) => value + delta[channel]! * alpha);
+    if (!near(color, blended, 16)) inMark += 1;
   }
-  expect(backgroundMismatch).toBe(0);
-  expect(edgeMismatch).toBe(0);
+  return { background, edge, inMark, markPixels: mark.width * mark.height };
+}
+
+function expectSwitcherCover(snapshot: Awaited<ReturnType<typeof switcherSnapshot>>) {
+  const off = fromCover(snapshot);
+  if (!off) throw new Error("The snapshot corner does not match either cover background.");
+  expect(off.background).toBe(0);
+  expect(off.edge).toBe(0);
   // The snapshot's colour conversion can change a few pixels inside the mark.
-  expect(markMismatch).toBeLessThan(mark.width * mark.height * 0.002);
+  expect(off.inMark).toBeLessThan(off.markPixels * 0.002);
+}
+
+/** The snapshot shows the app, not the cover: far more than the mark differs from a blank page. */
+function expectNoCover(snapshot: Awaited<ReturnType<typeof switcherSnapshot>>) {
+  const off = fromCover(snapshot);
+  if (off) expect(off.background).toBeGreaterThan(snapshot.width * snapshot.height * 0.01);
 }
 
 let proxy: Proxy;
@@ -779,7 +789,6 @@ const browser = createServer((req, res) => {
   res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
   res.end("Clawtrate link check");
 });
-const switcherProbe = new WebSocketServer({ server: browser });
 
 beforeAll(async () => {
   keepAppWarnings();
@@ -806,8 +815,6 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  for (const socket of switcherProbe.clients) socket.terminate();
-  await new Promise<void>((resolve) => switcherProbe.close(() => resolve()));
   textSize("large");
   await proxy?.stop();
   await five?.close();
@@ -880,7 +887,6 @@ describe("the iOS app", () => {
     launch({
       fresh: true,
       devGateway: gateway,
-      switcherProbePort: Number(new URL(browserUrl).port),
     });
     await steps("welcome", [
       waitFor({ id: "welcome" }),
@@ -1384,83 +1390,48 @@ describe("the iOS app", () => {
     });
   }
 
-  it("on iPhone, the app switcher shows the privacy cover after leaving Home", async ({
-    annotate,
-  }) => {
-    // The app switcher's picture of the app is the cover: the background and the mark.
-    const left = leaving();
-    await steps("to-home-screen", [{ pressKey: "home" }]);
-    expectSwitcherCover(await switcherSnapshot(left.since));
-    const noProcess = activate({ checked: true });
-    // When Home doesn't show, the device is asked why, and a running app is launched once more.
-    await backInFront((name) => steps(name, [waitFor({ id: "home" }, 30_000)]), {
-      ...left,
-      noProcess,
-      annotate,
-    });
-  });
-
-  it("on iPhone, the app switcher covers Settings: gateway details stay private while JavaScript is blocked", async ({
-    annotate,
-  }) => {
-    await steps("settings-before-block", [
-      waitFor({ id: "home" }, 30_000),
-      ...openSettings,
-      ...gatewayDetails,
-      see({ id: "gateway-address", text: lit(addressWords(gateway)) }),
-    ]);
-
-    /** Block JavaScript for `holdMs`, send the app to the background, and read the snapshot. */
-    const blockAndLeave = async (holdMs: number) => {
-      // The newest socket: the app opens another when one closes while it is away.
-      const js = await until("the Simulator JS probe", async () =>
-        [...switcherProbe.clients].at(-1),
-      );
-      let blocked: { startedAt: number; unblockAt: number } | undefined;
-      let resumed = false;
-      js.on("message", (message) => {
-        const text = String(message);
-        if (text === "resumed") resumed = true;
-        else blocked = JSON.parse(text) as typeof blocked;
+  it("on iPhone, the app switcher shows Home and covers a setup code", async ({ annotate }) => {
+    const shots = await shoot();
+    for (const appearance of shots ? (["light", "dark"] as const) : (["light"] as const)) {
+      if (shots) simctlOnce(["ui", env.device, "appearance", appearance]);
+      // Home holds nothing private, so the switcher's picture is Home itself (#2185).
+      const fromHome = leaving();
+      await steps(`switcher-home-${appearance}`, [{ pressKey: "home" }]);
+      const home = await switcherSnapshot(fromHome.since);
+      expectNoCover(home);
+      await shoot("switcher-home", appearance, home.path);
+      await backInFront((name) => steps(name, [waitFor({ id: "home" }, 30_000)]), {
+        ...fromHome,
+        noProcess: activate({ checked: true }),
+        annotate,
       });
-      js.send(`block ${holdMs}`);
-      const { startedAt, unblockAt } = await until("the JS callback to block", async () => blocked);
-      const backgroundedAt = Date.now();
-      expect(backgroundedAt).toBeGreaterThanOrEqual(startedAt);
-      openSystemSettings();
-      // A snapshot is in time until the block ends, and one up to a minute after that, or after the
-      // launch returns if that is later, is still read, to say how late it was.
-      const snapshotMs = Math.max(0, unblockAt - Date.now()) + 60_000;
-      const snapshot = await switcherSnapshot(backgroundedAt, snapshotMs);
-      return { startedAt, unblockAt, snapshot, resumed: () => resumed };
-    };
-    /** Bring the app back to the front and wait for its block to end. */
-    const backAfter = async ({ unblockAt, resumed }: Awaited<ReturnType<typeof blockAndLeave>>) => {
-      activate();
-      const resumeTimeout = Math.max(0, unblockAt - Date.now()) + 30_000;
-      await until(
-        "the blocked JS callback to return",
-        async () => resumed() || null,
-        resumeTimeout,
-      );
-    };
-
-    const compared = await coverWhileBlocked(blockAndLeave, {
-      again: async (late) => {
-        await backAfter(late);
-        await steps("settings-before-block-again", [waitFor({ id: "gateway-details" }, 20_000)]);
-      },
-      cover: expectSwitcherCover,
-      annotate,
-    });
-
-    await backAfter(compared);
-    await steps("settings-after-block", [
-      waitFor({ id: "gateway-details" }, 20_000),
-      see({ id: "gateway-address", text: lit(addressWords(gateway)) }),
-      tap({ id: "settings-close" }),
-      waitFor({ id: "home" }, 20_000),
-    ]);
+      await steps(`switcher-code-open-${appearance}`, [
+        ...openSavedGateways,
+        tap({ id: "add-gateway" }),
+        waitFor({ id: "add-gateway-choices" }),
+        tap({ id: "paste-setup-code" }),
+        waitFor({ id: "setup-code-field" }),
+      ]);
+      // A setup code is a credential, so its page is covered before iOS saves the picture.
+      const fromCode = leaving();
+      await steps(`switcher-code-${appearance}`, [{ pressKey: "home" }]);
+      const code = await switcherSnapshot(fromCode.since);
+      expectSwitcherCover(code);
+      await shoot("switcher-setup-code", appearance, code.path);
+      // Leaving ends the code attempt, so the app comes back to Add gateway's choices.
+      await backInFront((name) => steps(name, [waitFor({ id: "add-gateway-choices" }, 30_000)]), {
+        ...fromCode,
+        noProcess: activate({ checked: true }),
+        annotate,
+      });
+      await steps(`switcher-code-back-${appearance}`, [
+        { swipe: { start: "1%,50%", end: "80%,50%", duration: 400 } },
+        waitFor({ id: "gateways" }),
+        tap({ id: "gateways-back" }),
+        waitFor({ id: "home" }),
+      ]);
+    }
+    if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
   });
 
   it("F-015 F-017 F-019 F-562: on iPhone, Home lists the Main Bot first, then other bots by latest activity with their avatar, name, label, preview and time", async () => {
@@ -2195,7 +2166,7 @@ describe("the iOS app", () => {
     }
     await steps("bubbles-close", closeChooser);
     await checkChat("neutral", "bubbles-neutral");
-    launch({ devGateway: gateway, switcherProbePort: Number(new URL(browserUrl).port) });
+    launch({ devGateway: gateway });
     await steps("bubbles-relaunch", [waitFor({ id: "home" }, 120_000)]);
     await checkChat("neutral", "bubbles-kept");
     await steps("bubbles-choose-accent", [
@@ -3849,7 +3820,7 @@ describe("the iOS app", () => {
         ...gatewayDetails,
         waitFor({ id: "reconnect", text: "Reconnect" }),
       ]);
-      launch({ devGateway: gateway, switcherProbePort: Number(new URL(browserUrl).port) });
+      launch({ devGateway: gateway });
       await steps("gateway-name-relaunch", [
         waitFor({ id: "reconnect-saved", text: lit(`Reconnect to ${name}`) }),
         tap({ id: "connect-gateways" }),
@@ -11503,7 +11474,6 @@ async function pairedSession(): Promise<void> {
   launch({
     fresh: true,
     devGateway: gateway,
-    switcherProbePort: Number(new URL(browserUrl).port),
   });
   await steps("session-connect", [
     waitFor({ id: "welcome" }),
