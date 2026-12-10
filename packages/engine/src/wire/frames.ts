@@ -805,14 +805,15 @@ export type LanReason = "port-taken" | "no-certificate" | "failed";
 
 /**
  * The engine on the local network. `on` as a person last set it, kept across restarts; `listening`
- * while its TLS listener is open; `port` the one it keeps there, once it had one; `addresses` the
- * computer's private IPv4 addresses while it listens; `reason` while it is on and does not listen.
+ * while its TLS listener is open. Only to the owner and to a device on the local network: `port`,
+ * the one it keeps there once it had one; `addresses`, the computer's private IPv4 addresses while it
+ * listens; `reason`, while it is on and does not listen. Any other device gets `on` and `listening`.
  */
 export interface ShellLan {
   on: boolean;
   listening: boolean;
   port?: number;
-  addresses: string[];
+  addresses?: string[];
   reason?: LanReason;
 }
 

@@ -3,14 +3,32 @@
 // listens on 127.0.0.1 alone, in a temporary home, and Bonjour is a stand-in that only records what
 // would be published. The system's `openssl` runs only inside those homes.
 import { createHash, createPublicKey, X509Certificate } from "node:crypto";
-import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
-import { createServer } from "node:net";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { connect as connectTcp, createServer, type Socket } from "node:net";
+import { PassThrough } from "node:stream";
 import type { TLSSocket } from "node:tls";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { CALL_SCOPES, ENGINE_PROTOCOL, startEngine, type Engine } from "../src/index.ts";
+import { runEngine } from "../src/bin.ts";
+import {
+  CALL_SCOPES,
+  ENGINE_PROTOCOL,
+  MAX_PENDING_SOCKETS,
+  startEngine,
+  type Engine,
+} from "../src/index.ts";
 import { isPrivateIpv4, LAN_ADDRESS_LOOK_MS, privateAddresses } from "../src/lan/addresses.ts";
 import { BONJOUR_TYPE, type Bonjour, type BonjourService } from "../src/lan/bonjour.ts";
 import {
@@ -25,10 +43,15 @@ import {
   PIN_PATTERN,
   pinOf,
 } from "../src/lan/key.ts";
+import { LAN_NOT_PRIVATE_LINE } from "../src/lan/key.ts";
 import {
+  DEFAULT_LAN_PORT,
+  LAN_NO_ADDRESS,
   LAN_NO_CERT_LINE,
   LAN_NOT_AVAILABLE,
+  LAN_TURNED_OFF,
   lanPortTaken,
+  MAX_LAN_CONNECTIONS,
   type LanSetUp,
 } from "../src/lan/lan.ts";
 import type { ShellLan } from "../src/wire/frames.ts";
@@ -77,33 +100,43 @@ interface Started {
   me: Peer;
   stand: Stand;
   lines: string[];
+  clock: ReturnType<typeof manualClock>;
 }
 
 /** The engine in `home`, its local network on 127.0.0.1 alone, `addresses` its addresses. */
 async function engineIn(
   home: string,
-  options: { openssl?: string; addresses?: () => string[]; platform?: NodeJS.Platform } = {},
+  options: {
+    openssl?: string;
+    addresses?: () => string[];
+    platform?: NodeJS.Platform;
+    firstPort?: number;
+    bonjour?: Stand;
+  } = {},
 ): Promise<Started> {
-  const stand = standInBonjour();
+  const stand = options.bonjour ?? standInBonjour();
   const lines: string[] = [];
   const lan: LanSetUp = {
     openssl: () => options.openssl ?? OPENSSL,
     bonjour: stand.bonjour,
     addresses: options.addresses ?? (() => ["127.0.0.1"]),
     bindHost: "127.0.0.1",
+    // The system picks it, so tests never meet on the default.
+    firstPort: options.firstPort ?? 0,
     ...(options.platform && { platform: options.platform }),
   };
+  const clock = manualClock();
   const engine = await startEngine({
     home,
     ownerSecret: SECRET,
     agents: new Map(),
     env: {},
-    clock: manualClock(),
+    clock,
     lan,
     log: (line) => lines.push(line),
   });
   onTestFinished(() => engine.close());
-  return { engine, me: await owner(engine.port), stand, lines };
+  return { engine, me: await owner(engine.port), stand, lines, clock };
 }
 
 let ids = 0;
@@ -118,8 +151,8 @@ async function ask(peer: Peer, kind: string, payload: Frame = {}) {
 }
 
 type Shown = { port: number; pin: string; addresses: string[] };
-const turnOn = async (peer: Peer): Promise<Shown> => {
-  const on = await ask(peer, "lan.on");
+const turnOn = async (peer: Peer, payload: Frame = {}): Promise<Shown> => {
+  const on = await ask(peer, "lan.on", payload);
   expect(on).toHaveProperty("value");
   return (on as { value: Shown }).value;
 };
@@ -300,6 +333,7 @@ describe("without openssl", () => {
         bonjour: stand.bonjour,
         addresses: () => ["127.0.0.1"],
         bindHost: "127.0.0.1",
+        firstPort: 0,
       },
     });
     onTestFinished(() => engine.close());
@@ -333,8 +367,8 @@ describe("without openssl", () => {
     expect(await ask(me, "lan.on")).toEqual(LAN_NOT_AVAILABLE);
     expect(await ask(me, "lan.off")).toEqual(LAN_NOT_AVAILABLE);
     expect(await shellLan(me)).toBeUndefined();
-    expect(CALL_SCOPES["lan.on"]).toBe("manage");
-    expect(CALL_SCOPES["lan.off"]).toBe("manage");
+    expect(CALL_SCOPES["lan.on"]).toBe("owner");
+    expect(CALL_SCOPES["lan.off"]).toBe("owner");
   });
 });
 
@@ -463,6 +497,7 @@ describe("the listener on the local network", () => {
         bonjour: standInBonjour().bonjour,
         addresses: () => addresses,
         bindHost: "127.0.0.1",
+        firstPort: 0,
       },
     });
     onTestFinished(() => engine.close());
@@ -580,12 +615,224 @@ describe("the computer's addresses", () => {
     expect(
       privateAddresses({
         lo0: [info("127.0.0.1", "IPv4", true)],
-        en0: [info("fe80::1", "IPv6"), info(dotted(192, 168, 1, 20))],
+        en0: [info(["fe80", "", "1"].join(":"), "IPv6"), info(dotted(192, 168, 1, 20))],
         utun4: [info(dotted(100, 100, 1, 2)), info(dotted(10, 8, 0, 2))],
         docker0: [info(dotted(172, 17, 0, 1))],
         en1: [info(dotted(10, 0, 0, 7)), info(dotted(192, 168, 1, 20))],
         en2: [info(dotted(203, 0, 113, 5))],
       } as never),
     ).toEqual([dotted(192, 168, 1, 20), dotted(10, 0, 0, 7)]);
+  });
+});
+
+/** A port nothing listens on just now. */
+async function freePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as { port: number };
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+}
+
+/** The next shell frame whose `lan` matches. */
+async function lanUntil(peer: Peer, match: (lan: ShellLan) => boolean): Promise<ShellLan> {
+  for (;;) {
+    const frame = await peer.next();
+    if (frame.t === "shell" && match(frame.lan as ShellLan)) return frame.lan as ShellLan;
+  }
+}
+
+describe("the follow-ups", () => {
+  it("a peer on the local network never fills loopback's places, and has a cap of its own", async () => {
+    const { engine, me } = await engineIn(join(tempDir("lan-"), "home"));
+    const on = await turnOn(me);
+    // Sockets that never say hello: the engine's clock does not move, so none is cut.
+    for (let at = 0; at < MAX_PENDING_SOCKETS; at += 1) await lanConnect(on.port, on.pin);
+    await expect(lanConnect(on.port, on.pin)).rejects.toThrow("503");
+    const local = await connect(engine.port);
+    local.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+    expect(await local.next()).toMatchObject({ t: "welcome" });
+
+    // Past its cap of open connections, the listener closes what comes; loopback still answers.
+    const held: Socket[] = [];
+    onTestFinished(() => held.forEach((socket) => socket.destroy()));
+    for (let at = MAX_PENDING_SOCKETS; at < MAX_LAN_CONNECTIONS; at += 1) {
+      const socket = connectTcp(on.port, "127.0.0.1");
+      held.push(socket);
+      await new Promise((resolve) => socket.once("connect", resolve));
+    }
+    await expect(lanConnect(on.port, on.pin)).rejects.toThrow();
+    const again = await connect(engine.port);
+    again.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+    expect(await again.next()).toMatchObject({ t: "welcome" });
+  });
+
+  it("tells a device that is not on the local network only whether it is on", async () => {
+    const { engine, me } = await engineIn(join(tempDir("lan-"), "home"));
+    const on = await turnOn(me);
+    const code = codeOf(await ask(me, "device.code.create", { host: null }));
+    const away = await connect(engine.port);
+    away.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name: "Away" } });
+    expect(await away.next()).toMatchObject({ t: "welcome" });
+    expect(await shellLan(away)).toEqual({ on: true, listening: true });
+    // The owner and a device on the local network see the port and the addresses.
+    expect(await shellLan(me)).toMatchObject({ port: on.port, addresses: ["127.0.0.1"] });
+    const lanCode = codeOf(await ask(me, "device.code.create"));
+    const { device } = await pairOver(on.port, on.pin, lanCode);
+    expect(await shellLan(device as unknown as Peer)).toMatchObject({
+      port: on.port,
+      addresses: ["127.0.0.1"],
+    });
+    // A paired device may not turn it on or off: the owner's own app alone.
+    expect(await ask(away, "lan.off")).toEqual({ refused: "not allowed" });
+    expect(await ask(away, "lan.on")).toEqual({ refused: "not allowed" });
+  });
+
+  it("is first tried on its default port, and --port listens on another and keeps it", async () => {
+    // Held here when nothing else holds it already: either way the default is taken.
+    const blocker = createServer();
+    await new Promise<void>((resolve) => {
+      blocker.once("error", () => resolve());
+      blocker.listen(DEFAULT_LAN_PORT, "127.0.0.1", resolve);
+    });
+    onTestFinished(() => new Promise<void>((resolve) => blocker.close(() => resolve())));
+    const home = join(tempDir("lan-"), "home");
+    const first = await engineIn(home, { firstPort: DEFAULT_LAN_PORT });
+    expect(DEFAULT_LAN_PORT).toBe(4791);
+    expect(await ask(first.me, "lan.on")).toEqual({ refused: lanPortTaken(DEFAULT_LAN_PORT) });
+    expect(await ask(first.me, "lan.on", { port: 0 })).toHaveProperty("refused");
+    const chosen = await freePort();
+    expect(await turnOn(first.me, { port: chosen })).toMatchObject({ port: chosen });
+    // Another port while it listens is refused; the same, or none, answers as it is.
+    expect(await ask(first.me, "lan.on", { port: chosen + 1 })).toHaveProperty("refused");
+    expect(await turnOn(first.me)).toMatchObject({ port: chosen });
+    expect(await ask(first.me, "lan.off")).toEqual({ value: { on: false } });
+    expect(await turnOn(first.me)).toMatchObject({ port: chosen });
+    await first.engine.close();
+    const second = await engineIn(home, { firstPort: DEFAULT_LAN_PORT });
+    expect(await shellLan(second.me)).toMatchObject({ listening: true, port: chosen });
+  });
+
+  it("tries a kept port another program held at the start again on its timer", async () => {
+    const home = join(tempDir("lan-"), "home");
+    const first = await engineIn(home);
+    const on = await turnOn(first.me);
+    await first.engine.close();
+    const other = createServer();
+    await new Promise<void>((resolve) => other.listen(on.port, "127.0.0.1", resolve));
+    const second = await engineIn(home);
+    expect(await shellLan(second.me)).toMatchObject({ listening: false, reason: "port-taken" });
+    await new Promise((resolve) => other.close(resolve));
+    second.clock.advance(LAN_ADDRESS_LOOK_MS);
+    expect(await lanUntil(second.me, (lan) => lan.listening)).toMatchObject({ port: on.port });
+  });
+
+  it("sharing off answers at once, past a turn on under way and a withdrawal that never ends", async () => {
+    // An `openssl` that takes a moment, then makes the certificate as the system's does.
+    const folder = tempDir("lan-slow-");
+    const slow = join(folder, "openssl");
+    writeFileSync(slow, `#!/bin/sh\n/bin/sleep 1\nexec ${OPENSSL} "$@"\n`);
+    chmodSync(slow, 0o755);
+    const stand = standInBonjour();
+    const { me } = await engineIn(join(tempDir("lan-"), "home"), { openssl: slow, bonjour: stand });
+    const id = "slow-on";
+    me.send({ t: "call", id, kind: "lan.on", payload: {} });
+    // While its `openssl` runs, which takes a second.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const asked = Date.now();
+    expect(await ask(me, "sharing.off")).toEqual({ value: null });
+    expect(Date.now() - asked).toBeLessThan(500);
+    for (;;) {
+      const frame = await me.next();
+      if (frame.t === "answer" && frame.id === id) {
+        expect(frame).toMatchObject({ ok: false, reason: LAN_TURNED_OFF });
+        break;
+      }
+    }
+    expect(await shellLan(me)).toMatchObject({ on: false, listening: false });
+    expect(stand.published).toEqual([]);
+
+    // A withdrawal from Bonjour that never ends holds nothing up.
+    stand.bonjour.publish = async (service) => {
+      stand.published.push({ service, ended: false });
+      return { hostname: () => service.name, end: () => new Promise(() => {}) };
+    };
+    await turnOn(me);
+    expect(await ask(me, "sharing.off")).toEqual({ value: null });
+    expect(await ask(me, "lan.off")).toEqual({ value: { on: false } });
+  });
+
+  it("puts the key's and folder's modes right at a start, and refuses a key that is a link", async () => {
+    const home = join(tempDir("lan-"), "home");
+    const first = await engineIn(home);
+    await turnOn(first.me);
+    await first.engine.close();
+    const folder = join(home, LAN_FOLDER);
+    chmodSync(folder, 0o755);
+    chmodSync(join(folder, LAN_KEY_FILE), 0o644);
+    chmodSync(join(folder, LAN_CERT_FILE), 0o644);
+    const second = await engineIn(home);
+    expect(await shellLan(second.me)).toMatchObject({ listening: true });
+    expect(statSync(folder).mode & 0o777).toBe(0o700);
+    expect(statSync(join(folder, LAN_KEY_FILE)).mode & 0o777).toBe(0o600);
+    expect(statSync(join(folder, LAN_CERT_FILE)).mode & 0o777).toBe(0o600);
+    await second.engine.close();
+
+    const elsewhere = join(tempDir("lan-key-"), "key.pem");
+    copyFileSync(join(folder, LAN_KEY_FILE), elsewhere);
+    rmSync(join(folder, LAN_KEY_FILE));
+    symlinkSync(elsewhere, join(folder, LAN_KEY_FILE));
+    const third = await engineIn(home);
+    expect(third.lines).toContain(LAN_NOT_PRIVATE_LINE);
+    expect(await shellLan(third.me)).toMatchObject({ listening: false, reason: "failed" });
+  });
+
+  it("makes a code for it on purpose, and never one with no host when it is off", async () => {
+    const { me } = await engineIn(join(tempDir("lan-"), "home"));
+    expect(await ask(me, "device.code.create", { lan: true })).toEqual({ refused: LAN_NO_ADDRESS });
+    expect(
+      await ask(me, "device.code.create", { lan: true, host: "a.example:443" }),
+    ).toHaveProperty("refused");
+    const on = await turnOn(me);
+    expect(await ask(me, "device.code.create", { lan: true })).toMatchObject({
+      value: { host: `127.0.0.1:${on.port}`, pin: on.pin },
+    });
+  });
+});
+
+describe("the engine the app starts", () => {
+  it("listens on the local network once its owner turns it on", async () => {
+    const folder = tempDir("lan-app-");
+    writeFileSync(join(folder, "secret"), `${SECRET}\n`);
+    const stdout = new PassThrough();
+    const stdin = new PassThrough();
+    const running = await runEngine({
+      argv: [
+        "--home",
+        join(folder, "home"),
+        "--secret-fd",
+        String(openSync(join(folder, "secret"), "r")),
+      ],
+      agents: new Map(),
+      env: {},
+      stdin,
+      stdout,
+      lan: {
+        openssl: () => OPENSSL,
+        bonjour: standInBonjour().bonjour,
+        addresses: () => ["127.0.0.1"],
+        bindHost: "127.0.0.1",
+        firstPort: 0,
+      },
+    });
+    onTestFinished(() => running.engine.close());
+    const me = await owner(running.engine.port);
+    const on = await turnOn(me);
+    const code = codeOf(await ask(me, "device.code.create"));
+    expect((await pairOver(on.port, on.pin, code)).frame).toMatchObject({ t: "welcome" });
+    // Its standard output carries the one line the app reads, and nothing else.
+    expect(String(stdout.read())).toBe(
+      `${JSON.stringify({ port: running.engine.port, engineId: running.engine.engineId })}\n`,
+    );
   });
 });

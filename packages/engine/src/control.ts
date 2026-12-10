@@ -43,12 +43,14 @@ export function checkControlPath(path: string, platform: NodeJS.Platform): void 
 
 export type ControlRequest =
   /** With `host` null, a code for this computer itself, which `pair --here` asks for. */
-  | { request: "code"; host?: string | null }
+  /** With `lan` true, a code for the local network, refused when the engine does not listen there. */
+  | { request: "code"; host?: string | null; lan?: true }
   | { request: "status" }
   | { request: "sharing-off" }
   | { request: "tunnel-on" }
   | { request: "tunnel-off" }
-  | { request: "lan-on" }
+  /** `port`, a port to listen on and keep, in place of the kept one. */
+  | { request: "lan-on"; port?: number }
   | { request: "lan-off" };
 
 /**
@@ -99,12 +101,13 @@ export async function answerControl(
   const { request: kind, ...rest } = request as Record<string, unknown>;
   const keys = Object.keys(rest);
   const owner = engine.owner;
-  if (kind === "code" && keys.every((key) => key === "host")) {
+  const lanAsked = rest.lan === true && rest.host === undefined;
+  if (kind === "code" && keys.every((key) => key === "host" || key === "lan")) {
+    if (rest.lan !== undefined && !lanAsked) return { ok: false, reason: "malformed" };
     let payload = rest;
-    // While the engine listens on the local network, a code with no host is for it.
-    const lan = owner.lan();
-    if (rest.host === undefined && !(lan?.listening === true && lan.addresses.length > 0)) {
-      // The address the engine's own tunnel serves it at: a code no device could reach is never made.
+    if (rest.host === undefined && !lanAsked) {
+      // The address the engine's own tunnel serves it at, which reaches it from anywhere; else the
+      // local network while it listens there. A code no device could reach is never made.
       let cancel = (): void => {};
       const late = new Promise<"slow">((resolve) => {
         cancel = clock.after(TUNNEL_REQUEST_MS, () => resolve("slow"));
@@ -112,8 +115,11 @@ export async function answerControl(
       const found = await Promise.race([owner.tunnelHost().then((host) => ({ host })), late]);
       cancel();
       if (found === "slow") return { ok: false, reason: "slow" };
-      if (found.host === undefined) return { ok: false, reason: "no-address" };
-      payload = { host: found.host };
+      const lan = owner.lan();
+      const onLan = lan?.listening === true && (lan.addresses?.length ?? 0) > 0;
+      if (found.host === undefined && !onLan) return { ok: false, reason: "no-address" };
+      // The choice is passed on as made: a local network gone meanwhile refuses the code.
+      payload = found.host === undefined ? { lan: true } : { host: found.host };
     }
     // A caller gone while the host was looked for is made no code.
     if (signal.aborted) return { ok: false, reason: "gone" };
@@ -148,8 +154,9 @@ export async function answerControl(
     if ("refused" in answered) return { ok: false, reason: answered.refused };
     return { ok: true, ...(answered.value as Record<string, unknown>) };
   }
-  if ((kind === "lan-on" || kind === "lan-off") && keys.length === 0) {
-    const answered = await owner.call(kind === "lan-on" ? "lan.on" : "lan.off", {}, signal);
+  const lanOn = kind === "lan-on" && keys.every((key) => key === "port");
+  if (lanOn || (kind === "lan-off" && keys.length === 0)) {
+    const answered = await owner.call(kind === "lan-on" ? "lan.on" : "lan.off", rest, signal);
     if ("refused" in answered) return { ok: false, reason: answered.refused };
     return { ok: true, ...(answered.value as Record<string, unknown>) };
   }

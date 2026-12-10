@@ -10,7 +10,13 @@ import type { TurnClock } from "../turns/runner.ts";
 import type { ShellLan } from "../wire/frames.ts";
 import { LAN_ADDRESS_LOOK_MS, privateAddresses } from "./addresses.ts";
 import { BONJOUR_TYPE, bonjourName, type Bonjour, type BonjourPublished } from "./bonjour.ts";
-import { LAN_NOT_ON_WINDOWS, makeLanMaterial, readLanMaterial, type LanMaterial } from "./key.ts";
+import {
+  LAN_NOT_ON_WINDOWS,
+  LAN_NOT_PRIVATE_LINE,
+  makeLanMaterial,
+  readLanMaterial,
+  type LanMaterial,
+} from "./key.ts";
 
 /**
  * The host a code or a device session for the local network carries, whichever address it came in
@@ -30,10 +36,23 @@ export const LAN_BONJOUR_FAILED_LINE = "The engine could not be published on Bon
 /** The local network's port is taken: it does not move, since a device points at it. */
 export const lanPortTaken = (port: number): string =>
   `Port ${port} is in use by another program; the engine keeps its local network port for its devices.`;
+export const LAN_BAD_PORT = "The port is a number from 1 to 65535.";
+export const LAN_TURNED_OFF = "The local network was turned off meanwhile.";
+/** `lan.on` with another port while it listens. */
+export const lanListensOn = (port: number): string =>
+  `The engine already listens on the local network on port ${port}; turn it off first to choose another.`;
 
 const CLOSING = { refused: "The engine is closing." };
 
-/** How long a turn off or a close waits for Bonjour's publish or withdrawal; it goes on after. */
+/**
+ * The port the local network is first tried on, kept after: fixed, beside `serve`'s 4790, and below
+ * every system's range of ports handed out at random (macOS from 49152, Linux from 32768), so no
+ * outgoing connection holds it by chance and a firewall rule can name it.
+ */
+export const DEFAULT_LAN_PORT = 4791;
+/** The listener's open connections at most, the ones still in their TLS handshake included. */
+export const MAX_LAN_CONNECTIONS = 64;
+/** How long a close waits for Bonjour's publish or withdrawal; it goes on after. */
 export const BONJOUR_WAIT_MS = 5_000;
 
 /** What a device that came in over the local network is told in its `welcome`. */
@@ -61,6 +80,8 @@ export interface LanSetUp {
   addresses?: () => string[];
   /** Where the listener binds: every IPv4 address by default. */
   bindHost?: string;
+  /** The port tried the first time, `DEFAULT_LAN_PORT` by default; 0 lets the system pick. */
+  firstPort?: number;
   platform?: NodeJS.Platform;
 }
 
@@ -80,10 +101,14 @@ export interface Lan {
   hosts(): string[];
   /** While it listens: the port, the pin and the addresses. */
   shown(): LanShown | undefined;
-  shell(): ShellLan;
+  /** `full` for the owner and a device on the local network; any other gets `on` and `listening`. */
+  shell(full: boolean): ShellLan;
   subscribe(listener: () => void): () => void;
-  /** Turns it off: `sharing.off` does. */
-  off(): Promise<void>;
+  /**
+   * Turns it off at once, as `sharing.off` and `lan.off` do: a turn on under way is let go, and the
+   * withdrawal from Bonjour goes on in the background.
+   */
+  off(): void;
   readonly callers: Readonly<Record<string, DirectCall>>;
   close(): Promise<void>;
 }
@@ -107,22 +132,33 @@ interface Listening {
   cancelLook: () => void;
 }
 
+const validPort = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 65_535;
+
 export function createLan(options: LanOptions): Lan {
   const { setUp, home, record, engineId, clock, log } = options;
   const platform = setUp.platform ?? process.platform;
   const readAddresses = setUp.addresses ?? (() => privateAddresses());
   const bindHost = setUp.bindHost ?? "0.0.0.0";
+  const firstPort = setUp.firstPort ?? DEFAULT_LAN_PORT;
   const closing = new AbortController();
   const listeners = new Set<() => void>();
   let door: LanDoor | undefined;
   let listening: Listening | undefined;
   let reason: ShellLan["reason"];
   let addresses: string[] = [];
-  /** One turn on or off at a time. */
+  /** One turn on at a time. */
   let queue: Promise<unknown> = Promise.resolve();
+  /** Moves at each turn off: a turn on begun before it lets go of what it made. */
+  let epoch = 0;
+  /** Withdrawals from Bonjour still going on, which a close waits for. */
+  const withdrawing = new Set<Promise<void>>();
+  /** A kept port another program held at the start, tried again on the address timer. */
+  let cancelRetry: (() => void) | undefined;
 
-  const shell = (): ShellLan => {
+  const shell = (full: boolean): ShellLan => {
     const { on, port } = record.lanKept();
+    if (!full) return { on, listening: listening !== undefined };
     return {
       on,
       listening: listening !== undefined,
@@ -136,7 +172,7 @@ export function createLan(options: LanOptions): Lan {
     if (closing.signal.aborted) return;
     let now: string;
     try {
-      now = JSON.stringify(shell());
+      now = JSON.stringify(shell(true));
     } catch {
       return; // The record was closed: there is nothing more to tell.
     }
@@ -145,12 +181,15 @@ export function createLan(options: LanOptions): Lan {
     for (const listener of [...listeners]) listener();
   };
 
-  /** `work`, waited for `ms` at most. */
+  /** `work`, waited for `ms` at most of the computer's own time: the network's, not the engine's. */
   const within = async (work: Promise<unknown>, ms: number): Promise<void> => {
-    let cancel = (): void => {};
-    const late = new Promise<void>((resolve) => (cancel = clock.after(ms, resolve)));
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, ms);
+      timer.unref();
+    });
     await Promise.race([work, late]);
-    cancel();
+    clearTimeout(timer);
   };
 
   /** The addresses read now; the shell is told when they changed. */
@@ -183,6 +222,8 @@ export function createLan(options: LanOptions): Lan {
         // Nothing but the socket is served here.
         (_request, response) => void response.writeHead(404, { Connection: "close" }).end(),
       );
+      // Past it, a connection is closed as it comes: a peer can't hold every socket of the process.
+      server.maxConnections = MAX_LAN_CONNECTIONS;
       // Only a connection to one of the computer's private addresses now; any other is cut.
       server.on("connection", (socket: Duplex & { localAddress?: string }) => {
         const local = (socket.localAddress ?? "").replace(/^::ffff:/i, "");
@@ -227,10 +268,12 @@ export function createLan(options: LanOptions): Lan {
         },
       );
 
-  /** Listens with `material` on the kept port, or one the system picks; the reason when it can't. */
-  const open = async (material: LanMaterial): Promise<"taken" | "failed" | number> => {
-    const kept = record.lanKept().port;
-    const server = await listen(material, kept ?? 0);
+  /** Listens with `material` on `port`; the reason when it can't. */
+  const open = async (
+    material: LanMaterial,
+    port: number,
+  ): Promise<"taken" | "failed" | number> => {
+    const server = await listen(material, port);
     if (typeof server === "string") return server;
     const address = server.address();
     if (address === null || typeof address === "string") {
@@ -251,21 +294,24 @@ export function createLan(options: LanOptions): Lan {
     return address.port;
   };
 
-  /** Stops listening, closes what came in by it and withdraws the publish. */
-  const stop = async (): Promise<void> => {
+  /**
+   * Stops listening and closes what came in by it, at once; what it resolves is the withdrawal
+   * from Bonjour and the listener's close, which go on after.
+   */
+  const stop = (): Promise<void> => {
     const held = listening;
-    if (held === undefined) return;
+    if (held === undefined) return Promise.resolve();
     listening = undefined;
     addresses = [];
     held.cancelLook();
     const stopped = new Promise<void>((resolve) => held.server.close(() => resolve()));
     held.server.closeAllConnections();
     door?.closed();
-    await within(
-      held.published.then((published) => published?.end()).catch(() => {}),
-      BONJOUR_WAIT_MS,
-    );
-    await stopped;
+    const withdrawn = held.published.then((published) => published?.end()).catch(() => {});
+    const done = Promise.all([withdrawn, stopped]).then(() => {});
+    withdrawing.add(done);
+    void done.then(() => withdrawing.delete(done));
+    return done;
   };
 
   const inTurn = <T>(work: () => Promise<T>): Promise<T | typeof CLOSING> => {
@@ -281,29 +327,69 @@ export function createLan(options: LanOptions): Lan {
       ? undefined
       : { port: listening.port, pin: listening.material.pin, addresses: [...addresses] };
 
-  const turnOn = async (): Promise<{ value: LanShown } | { refused: string }> => {
+  /** The kept port, tried again on the address timer while another program holds it. */
+  const retryLater = (): void => {
+    cancelRetry?.();
+    const mine = epoch;
+    cancelRetry = clock.after(LAN_ADDRESS_LOOK_MS, () => {
+      cancelRetry = undefined;
+      void inTurn(async () => {
+        const { on, port } = record.lanKept();
+        if (mine !== epoch || !on || listening !== undefined || port === undefined) return;
+        const material = readLanMaterial(home);
+        if (typeof material === "string") {
+          reason = material === "missing" ? "no-certificate" : "failed";
+          return changed();
+        }
+        const opened = await open(material, port);
+        if (opened === "taken") retryLater();
+        else if (opened === "failed") reason = "failed";
+        changed();
+      });
+    });
+  };
+
+  /** `mine`: the turns off so far when it was asked for; one after it lets go of what it made. */
+  const turnOn = async (payload: Record<string, unknown>, mine: number) => {
+    if (Object.keys(payload).some((key) => key !== "port")) return { refused: LAN_BAD_PORT };
+    if (payload.port !== undefined && !validPort(payload.port)) return { refused: LAN_BAD_PORT };
     if (platform === "win32") return { refused: LAN_NOT_ON_WINDOWS };
-    if (listening !== undefined) return { value: shown()! };
+    if (mine !== epoch) return { refused: LAN_TURNED_OFF };
+    const kept = record.lanKept().port;
+    const port = payload.port ?? kept ?? firstPort;
+    if (listening !== undefined) {
+      return payload.port === undefined || payload.port === listening.port
+        ? { value: shown()! }
+        : { refused: lanListensOn(listening.port) };
+    }
     const material = await makeLanMaterial({
       home,
       openssl: () => setUp.openssl(),
       signal: closing.signal,
     });
-    if ("refused" in material) return material;
     if (closing.signal.aborted) return CLOSING;
-    const opened = await open(material);
-    if (opened === "taken") {
-      const port = record.lanKept().port;
-      return { refused: port === undefined ? LAN_FAILED : lanPortTaken(port) };
-    }
+    if (mine !== epoch) return { refused: LAN_TURNED_OFF };
+    if ("refused" in material) return material;
+    const opened = await open(material, port);
+    if (opened === "taken") return { refused: lanPortTaken(port) };
     if (opened === "failed") return { refused: LAN_FAILED };
+    // Turned off while it opened: what it opened goes.
+    if (mine !== epoch) {
+      void stop();
+      return { refused: LAN_TURNED_OFF };
+    }
+    cancelRetry?.();
+    cancelRetry = undefined;
     record.keepLan(true, opened);
     changed();
     return { value: shown()! };
   };
 
-  const turnOff = async (): Promise<void> => {
-    await stop();
+  const off = (): void => {
+    epoch += 1;
+    cancelRetry?.();
+    cancelRetry = undefined;
+    void stop();
     reason = undefined;
     try {
       record.keepLan(false);
@@ -313,36 +399,29 @@ export function createLan(options: LanOptions): Lan {
     changed();
   };
 
-  const call =
-    (work: () => Promise<{ value: unknown } | { refused: string }>): DirectCall =>
-    async () => {
-      try {
-        const answer = await inTurn(work);
-        return closing.signal.aborted ? CLOSING : answer;
-      } catch {
-        return closing.signal.aborted ? CLOSING : { refused: LAN_FAILED };
-      }
-    };
-
   return {
     attach(given) {
       door = given;
     },
     async start() {
-      lastShown = JSON.stringify(shell());
+      lastShown = JSON.stringify(shell(true));
       const { on, port } = record.lanKept();
       if (!on || platform === "win32") return;
       // In turn, so a `lan.on` that comes meanwhile waits for it.
       await inTurn(async () => {
         const material = readLanMaterial(home);
-        if (material === undefined) {
+        if (material === "missing") {
           reason = "no-certificate";
           log?.(LAN_NO_CERT_LINE);
+        } else if (material === "not-private") {
+          reason = "failed";
+          log?.(LAN_NOT_PRIVATE_LINE);
         } else {
-          const opened = await open(material);
+          const opened = await open(material, port ?? firstPort);
           if (typeof opened === "string") {
             reason = opened === "taken" ? "port-taken" : "failed";
             log?.(opened === "taken" && port !== undefined ? lanPortTaken(port) : LAN_FAILED);
+            if (opened === "taken") retryLater();
           }
         }
         changed();
@@ -360,20 +439,29 @@ export function createLan(options: LanOptions): Lan {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    async off() {
-      await inTurn(turnOff);
-    },
+    off,
     callers: {
-      "lan.on": call(turnOn),
-      "lan.off": call(async () => {
-        await turnOff();
+      async "lan.on"(payload) {
+        try {
+          const mine = epoch;
+          const answer = await inTurn(() => turnOn(payload, mine));
+          return closing.signal.aborted ? CLOSING : answer;
+        } catch {
+          return closing.signal.aborted ? CLOSING : { refused: LAN_FAILED };
+        }
+      },
+      async "lan.off"() {
+        if (closing.signal.aborted) return CLOSING;
+        off();
         return { value: { on: false } };
-      }),
+      },
     },
     async close() {
       closing.abort();
+      cancelRetry?.();
       await queue;
-      await stop();
+      void stop();
+      await within(Promise.all([...withdrawing]), BONJOUR_WAIT_MS);
       await within(
         setUp.bonjour.close().catch(() => {}),
         BONJOUR_WAIT_MS,

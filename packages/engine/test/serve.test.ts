@@ -46,6 +46,7 @@ import {
   SERVE_FILE,
 } from "../src/serve.ts";
 import { findOpenssl, LAN_NO_OPENSSL } from "../src/lan/key.ts";
+import { LAN_NO_ADDRESS } from "../src/lan/lan.ts";
 import type { LanSetUp } from "../src/lan/lan.ts";
 import { exitCodeOf, PORT_TAKEN_EXIT } from "../src/bin.ts";
 import { PortTakenError, startEngine } from "../src/start.ts";
@@ -914,6 +915,7 @@ describe("the local network through the control socket", () => {
       },
       addresses: () => ["127.0.0.1"],
       bindHost: "127.0.0.1",
+      firstPort: 0,
     };
     return { lan, published };
   };
@@ -921,10 +923,11 @@ describe("the local network through the control socket", () => {
     run: typeof runLanOn,
     personHome: string,
     home: string,
+    ...more: string[]
   ): Promise<string> => {
     const out = output();
     await run({
-      argv: ["--home", home],
+      argv: ["--home", home, ...more],
       personHome,
       platform: process.platform,
       stdout: out.stream,
@@ -951,8 +954,7 @@ describe("the local network through the control socket", () => {
     expect(said).toBe(
       `The engine listens on the local network at ${host}.\nTo let a device in, run: clawtrate-engine pair --home ${home}\n`,
     );
-    // A kept host is passed over while the engine listens on the local network.
-    await pairIn(personHome, ["--home", home, "--host", HOST]);
+    // With no tunnel and no host kept, a code is for the local network.
     const made = JSON.parse(await pairIn(personHome, ["--home", home, "--json"])) as {
       code: string;
       host: string;
@@ -979,6 +981,63 @@ describe("the local network through the control socket", () => {
     expect(await ask("lan-on")).toMatchObject({ ok: true, port: shown.port, pin: made.pin });
     expect(await ask("sharing-off")).toEqual({ ok: true });
     expect((await ask("status")).lan).toMatchObject({ on: false, listening: false });
+    // Off, a code for it is refused, and never made for no host.
+    await expect(pairIn(personHome, ["--home", home, "--lan"])).rejects.toThrow(LAN_NO_ADDRESS);
+    await expect(pairIn(personHome, ["--home", home])).rejects.toThrow(
+      "This engine can only be reached from this computer.",
+    );
+    // --port listens on another and keeps it.
+    const other = await freePort();
+    expect(await command(runLanOn, personHome, home, "--port", String(other))).toContain(
+      `127.0.0.1:${other}.`,
+    );
+    expect((await ask("status")).lan).toMatchObject({ listening: true, port: other });
+  });
+
+  it("gives a code with no host the tunnel's host first; --lan asks for the local network", async () => {
+    const { personHome, home } = homes();
+    const stand = tunnelStand();
+    const { lan } = lanStand();
+    await serveIn(
+      personHome,
+      ["--home", home, "--port", String(await freePort())],
+      stand.starter,
+      lan,
+    );
+    await command(runLanOn, personHome, home);
+    await pairIn(personHome, ["--home", home, "--tailscale"]);
+    const json = async (...argv: string[]) =>
+      JSON.parse(await pairIn(personHome, ["--home", home, ...argv, "--json"])) as {
+        host: string;
+        pin?: string;
+      };
+    // Both on: the tunnel, which reaches the engine from anywhere.
+    expect(await json()).toEqual({
+      code: expect.any(String),
+      host: HOST,
+      expiresAt: expect.any(String),
+    });
+    const onLan = await json("--lan");
+    expect(onLan.host).toMatch(/^127\.0\.0\.1:\d+$/);
+    expect(onLan.pin).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    await expect(pairIn(personHome, ["--home", home, "--lan", "--host", HOST])).rejects.toThrow(
+      "--lan can't be given",
+    );
+    // The tunnel off: the local network.
+    await runTunnelOff({
+      argv: ["--home", home],
+      personHome,
+      platform: process.platform,
+      stdout: output().stream,
+    });
+    expect(await json()).toMatchObject({ host: onLan.host, pin: onLan.pin });
+    // A host given, or kept, still comes first.
+    expect((await json("--host", "other.example:8443")).host).toBe("other.example:8443");
+    expect(await json()).toEqual({
+      code: expect.any(String),
+      host: "other.example:8443",
+      expiresAt: expect.any(String),
+    });
   });
 
   it("lan on without openssl says why, and the engine serves on", async () => {
@@ -1117,6 +1176,44 @@ describe("how long a request waits", () => {
     host.open();
     expect(await left).toEqual({ ok: false, reason: "gone" });
     expect(late.made).toEqual([]);
+  });
+
+  it("passes on the choice of the local network as made, so a code is never for no host", async () => {
+    const stand = ownerStand(Promise.resolve(undefined));
+    // The local network listened when it was looked at, and is gone when the code is made.
+    stand.engine.owner.lan = () => ({
+      on: true,
+      listening: true,
+      port: 4791,
+      addresses: ["127.0.0.1"],
+    });
+    stand.engine.owner.call = async (_kind, payload) => {
+      stand.made.push(payload);
+      return { refused: LAN_NO_ADDRESS };
+    };
+    const clock = manualClock();
+    const answer = await answerControl(
+      stand.engine,
+      JSON.stringify({ request: "code" }),
+      new AbortController().signal,
+      clock,
+    );
+    expect(stand.made).toEqual([{ lan: true }]);
+    expect(answer).toEqual({ ok: false, reason: LAN_NO_ADDRESS });
+    // With neither, nothing is asked for.
+    stand.engine.owner.lan = () => ({ on: false, listening: false, addresses: [] });
+    expect(
+      await answerControl(stand.engine, '{"request":"code"}', new AbortController().signal, clock),
+    ).toEqual({ ok: false, reason: "no-address" });
+    expect(stand.made).toHaveLength(1);
+    expect(
+      await answerControl(
+        stand.engine,
+        '{"request":"code","lan":true,"host":"a.example"}',
+        new AbortController().signal,
+        clock,
+      ),
+    ).toEqual({ ok: false, reason: "malformed" });
   });
 
   it("is longer for the client than for the engine, for each kind", async () => {

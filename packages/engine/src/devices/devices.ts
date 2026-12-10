@@ -368,6 +368,7 @@ export type DeviceCall = (payload: Payload, caller: Caller) => Answered | Promis
 
 const NO_SUCH_DEVICE = "No such device.";
 const DEVICE_OWN_HOST = "A device can only name the host it came in by.";
+const HOST_OR_LAN = "A host or the local network may be asked for, not both.";
 const PUSH_NO_DEVICE = "Only a paired device can keep a push address.";
 const PUSH_BAD_ADDRESS = "That push address can't be used.";
 
@@ -380,14 +381,16 @@ export const isPushAddress = (value: unknown): value is string =>
 /** The engine's listener on the local network, as the calls on devices see it. */
 export interface DevicesLan {
   shown(): LanShown | undefined;
-  off(): Promise<void>;
+  /** Turns it off at once. */
+  off(): void;
 }
 
 /**
  * The calls on devices. `closeAll` closes every socket of a device, whether or not its session is
  * held; `ownHost` is the host a code the owner makes without naming one carries, when there is
- * one: a `host` of null names none. While `lan` listens, such a code is for the local network
- * instead: its answer names the first private address with the listener's port, and the pin.
+ * one: a `host` of null names none. With no tunnel host, a code the owner makes without one is for
+ * the local network while `lan` listens there, as is one asked for with `lan: true`: its answer
+ * names the first private address with the listener's port, and the pin.
  */
 export function deviceCalls(
   devices: Devices,
@@ -400,7 +403,12 @@ export function deviceCalls(
   return {
     "device.code.create"(payload, caller) {
       const keys = Object.keys(payload);
-      if (keys.some((key) => key !== "host")) return { refused: "Only a host may be given." };
+      if (keys.some((key) => key !== "host" && key !== "lan")) {
+        return { refused: "Only a host may be given." };
+      }
+      if (payload.lan !== undefined && (payload.lan !== true || payload.host !== undefined)) {
+        return { refused: HOST_OR_LAN };
+      }
       const make = (host: string | null): Answered => ({
         value: { ...devices.makeCode(host), host },
       });
@@ -411,6 +419,14 @@ export function deviceCalls(
         const host = `${first}:${shown.port}`;
         return { value: { ...devices.makeCode(LAN_HOST), host, pin: shown.pin } };
       };
+      // A code for the local network, asked for on purpose: refused, never made for another host,
+      // when the engine does not listen there now.
+      if (payload.lan === true) {
+        if (caller.deviceId !== undefined && caller.host !== LAN_HOST) {
+          return { refused: DEVICE_OWN_HOST };
+        }
+        return makeLan(lan?.shown());
+      }
       // The owner's code for this computer itself.
       if (payload.host === null && caller.deviceId === undefined) return make(null);
       let host: string | null = null;
@@ -426,12 +442,15 @@ export function deviceCalls(
         if (host !== null && host !== caller.host) return { refused: DEVICE_OWN_HOST };
         return make(caller.host);
       }
-      const lanShown = payload.host === undefined ? lan?.shown() : undefined;
-      if (lanShown !== undefined && lanShown.addresses.length > 0) return makeLan(lanShown);
-      if (payload.host === undefined && ownHost !== undefined) {
-        return ownHost().then((own) => make(own ?? null));
-      }
-      return make(host);
+      if (payload.host !== undefined) return make(host);
+      // The owner's with none: the tunnel's host while it serves the engine, which reaches it from
+      // anywhere; else the local network while the engine listens there; else none.
+      const lanOrNone = (): Answered => {
+        const shown = lan?.shown();
+        return shown !== undefined && shown.addresses.length > 0 ? makeLan(shown) : make(null);
+      };
+      if (ownHost === undefined) return lanOrNone();
+      return ownHost().then((own) => (own === undefined ? lanOrNone() : make(own)));
     },
     "device.revoke"(payload) {
       const id = deviceId(payload);
@@ -457,10 +476,11 @@ export function deviceCalls(
       if (!devices.setPush(caller.deviceId, null)) return { refused: NO_SUCH_DEVICE };
       return { value: null };
     },
-    async "sharing.off"() {
+    "sharing.off"() {
       devices.off();
       closeAll();
-      await lan?.off();
+      // At once: a turn on under way is let go, and Bonjour's withdrawal goes on in the background.
+      lan?.off();
       return { value: null };
     },
   };

@@ -51,7 +51,10 @@ export const MIN_SECRET_CHARS = 32;
 export const MIN_SECRET_DISTINCT_CHARS = 16;
 /** A socket that has not said `hello` by then is closed. */
 export const HELLO_DEADLINE_MS = 10_000;
-/** Sockets that have not said `hello` yet; past this, an upgrade is answered 503. */
+/**
+ * Sockets that have not said `hello` yet, for each way in (loopback and the tunnel, then the local
+ * network's listener); past this, an upgrade by that way is answered 503.
+ */
 export const MAX_PENDING_SOCKETS = 16;
 /** An answer to a read longer than this is not sent; the client is told it is too large. */
 export const MAX_ANSWER_BYTES = 4 * 1024 * 1024;
@@ -320,14 +323,20 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     connection.socket.close(1008);
     clock.after(CLOSE_GRACE_MS, () => connection.socket.terminate());
   };
-  const shellFrame = (): ServerFrame => ({
+  /**
+   * The shell; `full` for the owner and a device on the local network, which are told its port and
+   * the computer's addresses there. Any other device is told only whether it is on.
+   */
+  const shellFrame = (full: boolean): ServerFrame => ({
     t: "shell",
     ...record.shell(clock.now()),
     ...(programs === undefined ? {} : { agents: programs.list() }),
     sharing: devices.sharing(),
     ...(tunnel === undefined ? {} : { tunnel: tunnel.shell() }),
-    ...(lan === undefined ? {} : { lan: lan.shell() }),
+    ...(lan === undefined ? {} : { lan: lan.shell(full) }),
   });
+  const seesLan = (connection: Connection): boolean =>
+    connection.deviceId === undefined || connection.lan;
 
   // One shell frame after a commit's events, however many there were.
   let shellQueued = false;
@@ -338,13 +347,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       shellQueued = false;
       const followers = [...connections].filter((connection) => connection.shell);
       if (followers.length === 0 || closing !== undefined) return;
-      let text: string;
+      const texts = new Map<boolean, string>();
       try {
-        text = JSON.stringify(shellFrame());
+        for (const full of new Set(followers.map(seesLan))) {
+          texts.set(full, JSON.stringify(shellFrame(full)));
+        }
       } catch {
         return; // The record was closed after the commit: there is nothing more to tell.
       }
-      for (const connection of followers) sendText(connection, text);
+      for (const connection of followers) sendText(connection, texts.get(seesLan(connection))!);
     });
   };
 
@@ -424,7 +435,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const follow = (connection: Connection, frame: ClientFrame & { t: "follow" }): void => {
     if (frame.stream === "shell") {
       connection.shell = true;
-      send(connection, shellFrame());
+      send(connection, shellFrame(seesLan(connection)));
       tunnel?.followed();
       return programs?.followed();
     }
@@ -637,8 +648,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (path === undefined) return answerAndClose(socket, 400);
     if (path !== "/ws") return answerAndClose(socket, 404);
     if (!door.origin()) return answerAndClose(socket, 403);
+    // Each way in has its own limit: a peer on the local network never fills loopback's or the
+    // tunnel's.
     const pending = [...connections].filter(
-      (connection) => connection.scopes === undefined && !connection.refused,
+      (connection) =>
+        connection.scopes === undefined && !connection.refused && connection.lan === door.lan,
     );
     if (pending.length >= MAX_PENDING_SOCKETS) return answerAndClose(socket, 503);
     sockets.handleUpgrade(request, socket, head, (ws) =>
@@ -888,7 +902,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       sharing: () => devices.sharing(),
       tunnel: () => tunnel?.shell(),
       tunnelHost: async () => tunnel?.freshHost(),
-      lan: () => lan?.shell(),
+      lan: () => lan?.shell(true),
     },
   };
 }

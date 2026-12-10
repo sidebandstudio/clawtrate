@@ -16,6 +16,7 @@ import {
   chmodSync,
   closeSync,
   constants,
+  existsSync,
   fstatSync,
   lstatSync,
   mkdirSync,
@@ -188,21 +189,65 @@ function certFits(key: KeyObject, keyText: string, cert: string | undefined): bo
   }
 }
 
+/** Said at a start whose key, certificate or their folder can't be made this user's alone. */
+export const LAN_NOT_PRIVATE_LINE =
+  "The engine's key for the local network is not this user's alone; it does not listen there.";
+
+/**
+ * Puts the folder at 0700 and the key and certificate (when there is one) at 0600. False when one is
+ * a link or not a plain file or folder, belongs to another user, or can't be changed.
+ */
+function keepPrivate(folder: string): boolean {
+  const uid = process.getuid?.();
+  const entries: [string, number, boolean][] = [
+    [folder, 0o700, true],
+    [join(folder, LAN_KEY_FILE), 0o600, false],
+    [join(folder, LAN_CERT_FILE), 0o600, false],
+  ];
+  try {
+    for (const [path, mode, isFolder] of entries) {
+      let found;
+      try {
+        found = lstatSync(path);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT" && path.endsWith(LAN_CERT_FILE)) {
+          continue;
+        }
+        throw error;
+      }
+      if (found.isSymbolicLink() || (isFolder ? !found.isDirectory() : !found.isFile())) {
+        return false;
+      }
+      if (uid !== undefined && found.uid !== uid) return false;
+      if ((found.mode & 0o777) !== mode) chmodSync(path, mode);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The key and the certificate kept in `home`, when both are there and fit: what a start listens
- * with. Nothing is made and nothing is run.
+ * with, their modes put right first (`not-private` when they can't be). Nothing is made and nothing
+ * is run.
  */
-export function readLanMaterial(home: string): LanMaterial | undefined {
+export function readLanMaterial(home: string): LanMaterial | "missing" | "not-private" {
   const folder = join(home, LAN_FOLDER);
   try {
-    const keyText = readPlain(join(folder, LAN_KEY_FILE));
-    if (keyText === undefined) return undefined;
+    if (readPlain(join(folder, LAN_KEY_FILE)) === undefined) return "missing";
+  } catch {
+    return "not-private";
+  }
+  if (!keepPrivate(folder)) return "not-private";
+  try {
+    const keyText = readPlain(join(folder, LAN_KEY_FILE))!;
     const key = keptKey(folder)!;
     const cert = readPlain(join(folder, LAN_CERT_FILE));
-    if (!certFits(key, keyText, cert)) return undefined;
+    if (!certFits(key, keyText, cert)) return "missing";
     return { key: keyText, cert: cert!, pin: pinOf(key) };
   } catch {
-    return undefined;
+    return "missing";
   }
 }
 
@@ -242,6 +287,9 @@ export async function makeLanMaterial(
   const { home, signal } = options;
   const folder = join(home, LAN_FOLDER);
   ownFolder(folder);
+  if (!keepPrivate(folder) && existsSync(join(folder, LAN_KEY_FILE))) {
+    return { refused: LAN_NOT_PRIVATE_LINE };
+  }
   const keyPath = join(folder, LAN_KEY_FILE);
   let key: KeyObject | undefined;
   try {

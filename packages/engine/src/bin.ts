@@ -36,6 +36,7 @@ import type { Computer } from "./situation.ts";
 import { tailscaleStarter } from "./tunnel/tunnel.ts";
 import { ciaoBonjour } from "./lan/ciao.ts";
 import { findOpenssl } from "./lan/key.ts";
+import type { LanSetUp } from "./lan/lan.ts";
 import { PortTakenError, startEngine, type Engine } from "./start.ts";
 import { runUpdate, UPDATE_FEED } from "./update.ts";
 import { UPDATE_KEYS } from "./update-keys.ts";
@@ -123,6 +124,8 @@ export interface RunEngineOptions {
   computer?: Computer;
   /** The notifications' sender; none sends nothing. */
   pushUrl?: string;
+  /** What lets the engine listen on the local network once the owner's app turns it on. */
+  lan?: LanSetUp;
 }
 
 export interface RunningEngine {
@@ -135,7 +138,7 @@ export interface RunningEngine {
 export async function runEngine(options: RunEngineOptions): Promise<RunningEngine> {
   const { home, secretFd } = parseEngineArgs(options.argv);
   const ownerSecret = await readSecret(secretFd);
-  const { agents, env, importFrom, stdin, computer, pushUrl } = options;
+  const { agents, env, importFrom, stdin, computer, pushUrl, lan } = options;
   const engine = await startEngine({
     home,
     ownerSecret,
@@ -144,6 +147,7 @@ export async function runEngine(options: RunEngineOptions): Promise<RunningEngin
     ...(importFrom === undefined ? {} : { importFrom }),
     ...(computer && { computer }),
     ...(pushUrl === undefined ? {} : { pushUrl }),
+    ...(lan && { lan }),
   });
   const { port, engineId } = engine;
   options.stdout.write(`${JSON.stringify({ port, engineId })}\n`);
@@ -177,6 +181,16 @@ const failFor =
     process.exit(exitCodeOf(error));
   };
 
+/**
+ * The local network, listened on and published only once a person turns it on; `openssl` is looked
+ * for, and run, only when a certificate must be made then.
+ */
+const realLan = (platform: NodeJS.Platform): LanSetUp => ({
+  openssl: () => findOpenssl(process.env.PATH ?? "", platform),
+  bonjour: ciaoBonjour(),
+  platform,
+});
+
 /** `serve`, `pair`, `status` or `sharing off`, run for the person at this computer. */
 async function personCommand(command: string, argv: readonly string[]): Promise<void> {
   const { platform } = process;
@@ -197,13 +211,7 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
       ...real,
       // The person's own tunnel program, looked at and changed only when they ask.
       tunnel: tailscaleStarter(real.env),
-      // The local network, listened on and published only once they turn it on; `openssl` is
-      // looked for, and run, only when a certificate must be made then.
-      lan: {
-        openssl: () => findOpenssl(process.env.PATH ?? "", platform),
-        bonjour: ciaoBonjour(),
-        platform,
-      },
+      lan: realLan(platform),
       personHome,
       platform,
       setUp: { start: spawnSetUpProgram, home: personHome },
@@ -351,6 +359,8 @@ async function main(): Promise<void> {
   const running = (started.running = runEngine({
     argv: process.argv.slice(2),
     ...realEngineOptions(process.env),
+    // As `serve` has it: the owner's app turns it on from its own socket.
+    lan: realLan(process.platform),
     stdin: process.stdin,
     stdout: process.stdout,
   }));
