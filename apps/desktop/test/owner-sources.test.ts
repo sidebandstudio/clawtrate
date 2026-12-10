@@ -392,6 +392,12 @@ const ALLOWED: Record<string, string> = {
     "one forward process's listener from its supervisor, gone with the process",
   "apps/desktop/src/main/ssh/transport.ts:startForward>exits":
     "one forward process's listener from its supervisor, gone with the process",
+  "apps/desktop/src/main/machines/transport.ts:settingsText>files":
+    "one call's settings files, at most 64, handed to the caller when it ends",
+  "apps/desktop/src/main/machines/transport.ts:settingsText>seen":
+    "one call's paths already read, at most 64, gone when it ends",
+  "apps/desktop/src/main/machines/transport.ts:<anonymous>>chunks":
+    "one program's output stream, at most its limit in bytes, gone when it ends",
   // The avatar spec (avatar.ts): constant part lists, geometry and keyframes, and one bounded cache.
   "packages/core/src/avatar.ts:BEFORE_PALETTE": "static, eight PNG chunk types",
   "packages/core/src/avatar.ts:BEFORE_DATA": "static, six PNG chunk types",
