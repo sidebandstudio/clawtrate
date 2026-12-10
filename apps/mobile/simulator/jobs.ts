@@ -109,12 +109,12 @@ export const JOBS: readonly (readonly string[])[] = [
 ];
 
 export const DUO_CHECKS = [
-  "F-622:",
+  "on the engine: F-622:",
   "F-622 F-665:",
-  "F-622 F-668:",
+  "on the engine: F-622 F-668:",
   "F-622 F-693:",
-  "F-666:",
-  "F-667:",
+  "on the engine: F-666:",
+  "on the engine: F-667:",
   "F-675:",
   "F-678:",
   "F-684:",
@@ -226,6 +226,8 @@ export const OWN_START: readonly string[] = [
   "on the engine: New bot's set-up ask:", // runs on an engine, with no gateway
   "on the engine: the bot profile:", // runs on an engine, with no gateway
   "on the engine: skill lines and marks:", // runs on an engine, with no gateway
+  "on the engine: F-666:", // runs on an engine, with no gateway
+  "on the engine: F-667:", // runs on an engine, with no gateway
   "on the engine: on iPhone, the app switcher shows the privacy cover", // runs on an engine, with no gateway
   "on the engine: F-427:", // runs on an engine, with no gateway
   "on the engine: on iPhone, a bot's Tasks list", // runs on an engine, with no gateway

@@ -16,7 +16,7 @@ import {
   type OpenSessionInput,
   type ToolServer,
 } from "../../../packages/agents/src/index.ts";
-import type { BridgeSession, ClawtrateState } from "@clawtrate/core";
+import { isTerminal, type BridgeSession, type ClawtrateState } from "@clawtrate/core";
 import {
   createEngineClient,
   createEngineSession,
@@ -289,9 +289,31 @@ async function asOwner<T>(
   }
 }
 
+/** A task's status while its bot works on it. */
+const WORKING: readonly string[] = ["queued", "running", "waiting"];
+
+/** Stops each reply the bot is working on, as its owner does, since the engine keeps a working bot. */
+async function stopTurns(client: EngineClient, session: BridgeSession, botId: string) {
+  const working = (state: ClawtrateState, key: string) =>
+    WORKING.includes(state.tasksByBot[botId]?.find((task) => task.key === key)?.status ?? "");
+  for (const { key } of client.state.tasksByBot[botId] ?? []) {
+    if (!working(client.state, key)) continue;
+    await session.apply({ type: "openSession", key });
+    const runs = await settled(
+      client,
+      "the working task's history",
+      (state) => state.transcripts[key]?.status === "ready" && state.transcripts[key]!.runs,
+    );
+    for (const run of runs.filter((each) => !isTerminal(each.state)))
+      await session.apply({ type: "stopRun", key, runId: run.id });
+    await settled(client, "the task to stop", (state) => !working(state, key));
+  }
+}
+
 /**
  * Makes a bot for each name on the engine, as its owner, and resolves with their ids in order.
- * Each looks after the garden, unless `job` says otherwise.
+ * Each looks after the garden, unless `job` says otherwise. The checks share one engine, which
+ * gives a name to one bot at a time: an earlier check's bot of that name is removed first.
  */
 export function engineBots(
   url: string,
@@ -300,8 +322,18 @@ export function engineBots(
   job?: string,
 ) {
   return asOwner(url, credential, async (client, session) => {
+    await settled(client, "the engine's bots", (state) => state.discovery.status === "ready");
     const ids: string[] = [];
     for (const name of names) {
+      for (const { id } of client.state.bots.filter(
+        (bot) => bot.name.toLowerCase() === name.toLowerCase(),
+      )) {
+        await stopTurns(client, session, id);
+        await client.command("bot.remove", { botId: id });
+        await settled(client, `${name}'s removal`, (state) =>
+          state.bots.every((bot) => bot.id !== id),
+        );
+      }
       const { gatewayId, target } = client.state.connection;
       const { botId } = await session.apply({
         type: "createBot",
