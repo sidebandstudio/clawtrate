@@ -41,6 +41,7 @@
     "test/engine-join-screens.test.ts",
     "test/task-info.test.ts",
     "test/engine-models.test.ts",
+    "test/sample-runtime.test.ts",
     "src/env.d.ts"
   ]
 }

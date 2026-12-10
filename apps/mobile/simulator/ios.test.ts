@@ -10502,6 +10502,16 @@ describe("the iOS app", () => {
       // The chat started with one bot bubble and a send should add just one.
       expect((await layout()).get("turn-bot")).toHaveLength(2);
       await take("chat");
+      if (pictures && !duo) {
+        textSize("accessibility-extra-extra-extra-large");
+        await steps("sample-chat-ax5", [
+          still,
+          scrollTo({ text: lit(SAMPLE_REPLY) }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+        ]);
+        await shoot("sample-chat-iphone-ax5", "dark");
+        textSize("large");
+        await steps("sample-chat-large", [still]);
+      }
       await steps("sample-task-send", [
         tap({ id: "back", text: "Back to bots" }),
         waitFor({ id: "home" }),
@@ -10549,9 +10559,11 @@ describe("the iOS app", () => {
         notSee({ id: "t3-code-row" }),
       ]);
       await take("settings");
+      // As on the engine, Usage reads only the limits, which the sample doesn't have.
       await steps("sample-usage", [
         tap({ id: "usage-open" }),
-        waitFor(lit("This gateway doesn't report usage.")),
+        waitFor(lit("This gateway doesn't report provider limits.")),
+        notSee(lit("This gateway doesn't report usage.")),
       ]);
       launch({ devGateway: gateway });
       await steps("sample-relaunch-and-leave", [

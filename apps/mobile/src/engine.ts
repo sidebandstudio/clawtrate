@@ -53,7 +53,10 @@ const refuseRead = async (): Promise<never> => refuse();
  * The links of these tasks, for a chip, from the client's own list: the rule of the engine
  * client's `linkTasks` handler (`LINK_COMMANDS` in its links.ts), whose send checks them again.
  */
-function linkedOn(engine: EngineClient, keys: readonly string[]): LinkedThread[] {
+export function linkedOn(
+  engine: Pick<EngineClient, "state">,
+  keys: readonly string[],
+): LinkedThread[] {
   const { connection, tasksByBot } = engine.state;
   const engineId = connection.gatewayId;
   if (connection.status !== "connected" || engineId === null) return [];

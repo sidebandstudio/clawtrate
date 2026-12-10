@@ -1,8 +1,15 @@
-import { botMainConversation, callFromStep, splitDrafts } from "@clawtrate/core";
+import {
+  botMainConversation,
+  callFromStep,
+  ClawtrateClient,
+  gatewayStamp,
+  splitDrafts,
+} from "@clawtrate/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { canWrite } from "../../../packages/ui/src/access.ts";
 import { DRAFTS_KEY } from "../src/drafts.ts";
 import { homeModel, taskRows } from "../src/lists.ts";
+import { engineReadOnly } from "../src/presentation/access.ts";
 import { withQuestions } from "../src/presentation/questions.ts";
 import { withRunActivity } from "../src/presentation/run-activity.ts";
 import { createSampleBots, SAMPLE_READ_ONLY, SAMPLE_REPLY } from "../src/sample-bots.ts";
@@ -165,5 +172,39 @@ describe("sample bots", () => {
     expect(picnic?.card).toMatchObject({ status: "answered", answers: { time: ["Lunch"] } });
     const draft = rows("marlow", "Write a garden note", "Marlow").find((row) => row.kind === "bot");
     expect(splitDrafts(draft!.text).some(({ type }) => type === "draft")).toBe(true);
+  });
+
+  it("F-675: runs on a client in the engine's shape, which reads as a session that may only read", async () => {
+    const socket = vi.fn();
+    vi.stubGlobal("WebSocket", socket);
+    const sample = createSampleBots();
+    const { client, session } = sample;
+    expect(client).not.toBeInstanceOf(ClawtrateClient);
+    const { connection } = client.state;
+    expect(connection).toMatchObject({ engine: true, computer: "Sample bots", scopes: ["read"] });
+    expect(engineReadOnly(connection)).toBe(true);
+    expect(client.store.get()).toBe(client.state);
+    // The session answers what the screens send, as the engine's does.
+    expect((await session.apply({ type: "readBotJob", botId: "pip" })).job).toBeTruthy();
+    expect(session.openTasks().size).toBe(0);
+    expect(session.computerViewer()).toBeNull();
+    const key = main(sample);
+    // The engine's rule for a link: the sample's id is no engine's, so no chip links a task.
+    expect(client.linkTasks([key])).toEqual([]);
+    const stamp = gatewayStamp(connection);
+    await expect(client.connect({ url: "ws://example.test" })).rejects.toThrow(SAMPLE_READ_ONLY);
+    await expect(client.readComposerMenu(key, "/")).rejects.toThrow(SAMPLE_READ_ONLY);
+    await expect(
+      client.readProfileModel("otto", stamp, { provider: "openai", model: "gpt", account: null }),
+    ).rejects.toThrow(SAMPLE_READ_ONLY);
+    expect(() => client.peekTakeBack(key, "message")).toThrow(SAMPLE_READ_ONLY);
+    await expect(
+      client.readUsage({ botId: null, period: "week", timeZone: "UTC", detail: false }),
+    ).rejects.toThrow("Unsupported method");
+    await expect(session.apply({ type: "readUsageLimits", stamp })).rejects.toThrow(
+      "Unsupported method",
+    );
+    expect(await client.readProfileSettings("otto", stamp)).toMatchObject({ hasOwnModel: false });
+    expect(socket).not.toHaveBeenCalled();
   });
 });
