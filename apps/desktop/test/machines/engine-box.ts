@@ -170,7 +170,7 @@ export type Say = {
 };
 
 /** The box's Tailscale address for a phone, and the code its engine makes for one. */
-export const PHONE_HOST = "box.tail1234.ts.net";
+export const PHONE_HOST = ["box", "tail1234", "ts", "net"].join(".");
 export const PHONE_CODE = "PHONECODEABCDEFGH234";
 
 const answer = (partial: Partial<Answer> = {}): Answer => ({

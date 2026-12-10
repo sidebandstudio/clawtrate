@@ -57,7 +57,7 @@ const onCode: Change = {
 };
 
 /** A phone's code from homelab's engine, for pictures only. */
-const PHONE_LINK = "clawtrate://pair?host=homelab.tailnet.ts.net&code=PICTURESONLYABCDEFGH";
+const PHONE_LINK = "clawtrate://pair?host=homelab.example.com&code=PICTURESONLYABCDEFGH";
 
 /**
  * This Mac's engine with `change` on its connection, and the machine commands answered here:
