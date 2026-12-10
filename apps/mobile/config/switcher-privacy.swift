@@ -1,10 +1,7 @@
   private var privacyCover: UIView?
 
-  override func sceneWillResignActive(_ scene: UIScene) {
-    showPrivacyCover()
-    super.sceneWillResignActive(scene)
-  }
-
+  // Only on leaving the app, not on resigning active: Control Center, Notification Center, a call
+  // banner or a system prompt leave the app in view, so it isn't covered behind them.
   override func sceneDidEnterBackground(_ scene: UIScene) {
     showPrivacyCover()
     super.sceneDidEnterBackground(scene)
