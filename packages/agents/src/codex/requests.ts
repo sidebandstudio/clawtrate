@@ -1,7 +1,10 @@
 // Codex's requests to the person: what each asks, and the reply each answer becomes. Every one can
 // be declined. An approval's option ids are Codex's own decisions, passed through unchanged.
 
+import { isAbsolute } from "node:path";
 import type { RequestAnswer, RequestOption } from "../adapter.ts";
+import { fromFolder, OWN_SETTINGS_REFUSAL, type OwnSettings } from "../settings-files.ts";
+import { shownPath } from "../text.ts";
 import type { ApplyPatchApprovalParams } from "./protocol/ApplyPatchApprovalParams.ts";
 import type { ExecCommandApprovalParams } from "./protocol/ExecCommandApprovalParams.ts";
 import type { CommandExecutionRequestApprovalParams } from "./protocol/v2/CommandExecutionRequestApprovalParams.ts";
@@ -9,6 +12,7 @@ import type { FileChangeRequestApprovalParams } from "./protocol/v2/FileChangeRe
 import type { McpServerElicitationRequestParams } from "./protocol/v2/McpServerElicitationRequestParams.ts";
 import type { PermissionsRequestApprovalParams } from "./protocol/v2/PermissionsRequestApprovalParams.ts";
 import type { PermissionsRequestApprovalResponse } from "./protocol/v2/PermissionsRequestApprovalResponse.ts";
+import type { RequestPermissionProfile } from "./protocol/v2/RequestPermissionProfile.ts";
 import type { ToolRequestUserInputParams } from "./protocol/v2/ToolRequestUserInputParams.ts";
 import type { ToolRequestUserInputResponse } from "./protocol/v2/ToolRequestUserInputResponse.ts";
 
@@ -44,6 +48,9 @@ const LEGACY_OPTIONS: RequestOption[] = [
   { id: "abort", label: "Decline and stop" },
 ];
 
+/** The answers that grant for the rest of the session. */
+const notForSession = (option: RequestOption) =>
+  option.id !== "acceptForSession" && option.id !== "approved_for_session";
 const chosen = (answer: RequestAnswer | null | undefined, declined: string) =>
   answer && "optionId" in answer ? answer.optionId : declined;
 const lines = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join("\n");
@@ -54,16 +61,139 @@ const approval = (prompt: string, options: RequestOption[]): AskPart => ({
   freeText: false,
 });
 
-/** What a request from Codex asks, or null for a method this adapter does not answer. */
-export function describeAsk(method: string, params: unknown): CodexAsk | null {
+/**
+ * The reply that refuses a request, without asking, when it would change one of the bot's own
+ * settings files (`own`, its listed places): a file change that names one (a request names its
+ * change by item id, whose paths came with the item: `changed`; the older request names its
+ * paths), a command whose text names one, read from the folder it runs in, or a grant of more
+ * access that would let the bot write one (`grantsOwnSettings`), which would last at least the
+ * turn and so let later changes run unasked. The older requests carry the reason; the newer ones
+ * only decline. Undefined for any other request.
+ */
+export function ownSettingsRefusal(
+  method: string,
+  params: unknown,
+  own: OwnSettings,
+  folder: string,
+  changed: (itemId: string) => readonly string[] | undefined,
+): unknown {
+  const declined = { decision: DECLINE };
+  const denied = { decision: { denied: { rejection: OWN_SETTINGS_REFUSAL } } };
+  const listed = (paths: readonly string[]) =>
+    paths.some((path) => own.path(fromFolder(folder, path)));
+  const named = (command: string, cwd: string | null | undefined) =>
+    own.command(command, cwd === null || cwd === undefined ? [folder] : [folder, cwd]) === "named";
+  switch (method) {
+    case "item/fileChange/requestApproval": {
+      const { itemId } = params as FileChangeRequestApprovalParams;
+      return listed(changed(itemId) ?? []) ? declined : undefined;
+    }
+    case "applyPatchApproval": {
+      const paths = Object.entries((params as ApplyPatchApprovalParams).fileChanges).flatMap(
+        ([path, change]) =>
+          change?.type === "update" && change.move_path !== null
+            ? [path, change.move_path]
+            : [path],
+      );
+      return listed(paths) ? denied : undefined;
+    }
+    case "item/commandExecution/requestApproval": {
+      const { command, cwd } = params as CommandExecutionRequestApprovalParams;
+      return typeof command === "string" && named(command, cwd) ? declined : undefined;
+    }
+    case "execCommandApproval": {
+      const { command, cwd } = params as ExecCommandApprovalParams;
+      return named(command.join(" "), cwd) ? denied : undefined;
+    }
+    case "item/permissions/requestApproval": {
+      const p = params as PermissionsRequestApprovalParams;
+      if (!grantsOwnSettings(p.permissions, p.cwd || folder, own)) return undefined;
+      return { permissions: {}, scope: "turn" } satisfies PermissionsRequestApprovalResponse;
+    }
+    default:
+      return undefined;
+  }
+}
+
+/** Where a profile asks to write: each path, pattern and special place with write access. */
+function writes(profile: RequestPermissionProfile): { path?: string; other?: string }[] {
+  const fileSystem = profile.fileSystem;
+  if (fileSystem === null) return [];
+  const entries = (fileSystem.entries ?? []).filter((entry) => entry.access === "write");
+  return [
+    ...(fileSystem.write ?? []).map((path) => ({ path })),
+    ...entries.map(({ path: at }) =>
+      at.type === "path"
+        ? { path: at.path }
+        : { other: at.type === "glob_pattern" ? at.pattern : at.value.kind },
+    ),
+  ];
+}
+
+/**
+ * Whether a grant of `profile` would let the bot write one of its own settings files: a path to
+ * write is a listed place, the bot's folder or a folder above it; a pattern or a special place,
+ * whose reach can't be told from its shape, counts as one.
+ */
+export function grantsOwnSettings(
+  profile: RequestPermissionProfile,
+  cwd: string,
+  own: OwnSettings,
+): boolean {
+  return writes(profile).some(({ path }) =>
+    path === undefined ? true : own.covers(fromFolder(cwd, path)),
+  );
+}
+
+/** At most this many places a request for more access names on its card; the rest are counted. */
+export const PERMISSION_PLACES_SHOWN = 8;
+
+/** The places a request for more access asks for, one a line, as an approval names a path. */
+function permissionLines(profile: RequestPermissionProfile): string[] {
+  const fileSystem = profile.fileSystem;
+  const places = [
+    ...(fileSystem?.read ?? []).map((path) => `Read: ${shownPath(path) ?? "a path"}`),
+    ...(fileSystem?.write ?? []).map((path) => `Write: ${shownPath(path) ?? "a path"}`),
+    ...(fileSystem?.entries ?? []).map(({ path: at, access }) => {
+      const what =
+        at.type === "path"
+          ? shownPath(at.path)
+          : at.type === "glob_pattern"
+            ? shownPath(at.pattern)
+            : at.value.kind;
+      return `${access[0]!.toUpperCase()}${access.slice(1)}: ${what ?? "a path"}`;
+    }),
+  ];
+  const more = places.length - PERMISSION_PLACES_SHOWN;
+  return [
+    ...(profile.network?.enabled ? ["Network"] : []),
+    ...places.slice(0, PERMISSION_PLACES_SHOWN),
+    ...(more > 0 ? [`And ${more} more.`] : []),
+  ];
+}
+
+/**
+ * What a request from Codex asks, or null for a method this adapter does not answer. With `own`
+ * (asking, the bot's listed places), a root to grant that would let the bot write one is not
+ * offered for the session: the change is allowed once.
+ */
+export function describeAsk(method: string, params: unknown, own?: OwnSettings): CodexAsk | null {
+  const grantsOwn = (root: string | null | undefined) =>
+    own !== undefined &&
+    typeof root === "string" &&
+    root !== "" &&
+    (!isAbsolute(root) || own.covers(root));
   switch (method) {
     case "item/commandExecution/requestApproval":
     case "item/fileChange/requestApproval": {
       const p = params as CommandExecutionRequestApprovalParams & FileChangeRequestApprovalParams;
       const what = method === "item/fileChange/requestApproval" ? "Change files" : p.command;
+      const options = grantsOwn(p.grantRoot)
+        ? APPROVAL_OPTIONS.filter(notForSession)
+        : APPROVAL_OPTIONS;
       return {
         codexTurnId: p.turnId,
-        parts: [approval(lines(p.reason, what) || "Run a command", APPROVAL_OPTIONS)],
+        parts: [approval(lines(p.reason, what) || "Run a command", options)],
         reply: ([answer]) => ({ decision: chosen(answer, DECLINE) }),
       };
     }
@@ -72,7 +202,12 @@ export function describeAsk(method: string, params: unknown): CodexAsk | null {
       const options = APPROVAL_OPTIONS.slice(0, 3);
       return {
         codexTurnId: p.turnId,
-        parts: [approval(p.reason || "Allow more access", options)],
+        parts: [
+          approval(
+            lines(p.reason, ...permissionLines(p.permissions)) || "Allow more access",
+            options,
+          ),
+        ],
         reply: ([answer]): PermissionsRequestApprovalResponse => {
           const decision = chosen(answer, DECLINE);
           if (decision === DECLINE) return { permissions: {}, scope: "turn" };
@@ -141,9 +276,12 @@ export function describeAsk(method: string, params: unknown): CodexAsk | null {
         method === "execCommandApproval"
           ? p.command.join(" ")
           : Object.keys(p.fileChanges).join(", ");
+      const options = grantsOwn(p.grantRoot)
+        ? LEGACY_OPTIONS.filter(notForSession)
+        : LEGACY_OPTIONS;
       return {
         codexTurnId: null,
-        parts: [approval(lines(p.reason, what) || "Allow this", LEGACY_OPTIONS)],
+        parts: [approval(lines(p.reason, what) || "Allow this", options)],
         reply: ([answer]) => {
           const decision = chosen(answer, "denied");
           if (decision !== "denied") return { decision };

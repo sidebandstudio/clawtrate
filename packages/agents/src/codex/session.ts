@@ -21,9 +21,10 @@ import { codexTurnChoice } from "./models.ts";
 import { permissionPolicy } from "./permissions.ts";
 import type { RateLimitSnapshot } from "./protocol/v2/RateLimitSnapshot.ts";
 import type { TurnStartResponse } from "./protocol/v2/TurnStartResponse.ts";
-import { describeAsk } from "./requests.ts";
+import { describeAsk, ownSettingsRefusal } from "./requests.ts";
 import { handshake, NoAnswerError, Rpc, type RpcId } from "./rpc.ts";
 import { Secrets } from "./scrub.ts";
+import { OwnSettings } from "../settings-files.ts";
 import { notificationEffect } from "./notifications.ts";
 import type { CodexProcess } from "./transport.ts";
 import { newTurn, type Turn } from "./turn.ts";
@@ -39,6 +40,8 @@ export class CodexSession implements AgentSession {
   readonly #open = new OpenWork();
   readonly #asks = new OpenAsks();
   readonly #secrets: Secrets;
+  /** The bot's own settings files, looked up when asking: again at each turn's start. */
+  readonly #own: OwnSettings | undefined;
   readonly #endedTurns = new Set<string>();
   #state: SessionEvent = { type: "session", status: "starting" };
   #threadId: string | null = null;
@@ -53,6 +56,7 @@ export class CodexSession implements AgentSession {
     this.#process = process;
     this.#input = input;
     this.#secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);
+    this.#own = input.permissionMode === "ask" ? new OwnSettings(input.cwd) : undefined;
     this.#rpc = new Rpc(
       process.transport,
       {
@@ -99,6 +103,8 @@ export class CodexSession implements AgentSession {
     if (this.#turn) throw new Error(`turn ${this.#turn.id} is still running`);
     const turn = newTurn(input.turnId);
     this.#turn = turn;
+    // A command allowed in an earlier turn may have moved a link on the way to a listed place.
+    this.#own?.refresh();
     const { cwd, model, effort, fast, permissionMode } = this.#input;
     const choice = input.choice ?? {
       ...(model ? { model } : {}),
@@ -232,12 +238,19 @@ export class CodexSession implements AgentSession {
   }
 
   #onRequest(rpcId: RpcId, method: string, params: unknown) {
-    const ask = describeAsk(method, params);
+    const own = this.#own;
+    const ask = describeAsk(method, params, own);
     if (!ask) return this.#rpc.respondError(rpcId, -32601, `${method} is not supported`);
     const turn = this.#turn;
     const elsewhere = ask.codexTurnId && turn?.codexId && ask.codexTurnId !== turn.codexId;
     // Nobody can answer a request outside the running turn, so it is declined at once.
     if (!turn || elsewhere) return this.#rpc.respond(rpcId, ask.reply(ask.parts.map(() => null)));
+    // In ask, a change to the bot's own settings files is refused before the person sees it.
+    const refused =
+      own === undefined
+        ? undefined
+        : ownSettingsRefusal(method, params, own, this.#input.cwd, (id) => turn.changes.get(id));
+    if (refused !== undefined) return this.#rpc.respond(rpcId, refused);
     for (const event of this.#asks.add(rpcId, ask, turn)) this.#emit(event);
   }
 

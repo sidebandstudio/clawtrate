@@ -143,6 +143,7 @@ export class ClaudeSession implements AgentSession {
       (event) => this.#emit(event),
       input.permissionMode === "ask",
       input.filesFolder,
+      input.cwd,
     );
     const resumed = input.resumeSessionId;
     this.#resuming = resumed !== undefined;
@@ -296,6 +297,7 @@ export class ClaudeSession implements AgentSession {
     const options = queryOptions(input, this.#deps.executable, {
       canUseTool: (toolName, toolInput, options) =>
         this.#asks.decide(this.#turn?.id ?? null, toolName, toolInput, options),
+      beforeTool: (hookInput) => this.#asks.beforeTool(this.#turn?.id ?? null, hookInput),
       stderr: (data) => (this.#stderr = (this.#stderr + data).slice(-STDERR_TAIL)),
     });
     this.#prompts = new AsyncQueue<SDKUserMessage>();

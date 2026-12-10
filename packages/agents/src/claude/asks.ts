@@ -1,12 +1,24 @@
 // Claude Code's permission callback: a question to the person (the AskUserQuestion tool) becomes a
 // question request, answered as that tool's result; in the asking mode any other tool call becomes
-// an approval request, but for a read of a file handed to the task. Every request can be declined.
-// Outside the asking mode tools just run.
+// an approval request, but for a read of a file handed to the task, and for a write to one of the
+// bot's own settings files, which is refused without one. Every request can be declined. Outside
+// the asking mode tools just run.
+// In the asking mode the same refusal also runs in a hook before each tool is used (`beforeTool`),
+// which Claude Code calls before any permission rule or mode decides, for a sub-agent's tool too:
+// a rule the person or "Always allow" added never lets such a write past it.
 
-import type { CanUseTool, PermissionResult } from "@anthropic-ai/claude-agent-sdk";
+import type {
+  CanUseTool,
+  HookInput,
+  HookJSONOutput,
+  PermissionResult,
+  PermissionRuleValue,
+  PermissionUpdate,
+} from "@anthropic-ai/claude-agent-sdk";
 import type { AgentEvent, RequestAnswer, RequestEvent, RequestOption } from "../adapter.ts";
 import { isFileInside } from "../paths.ts";
-import { graphemes, NOT_ONE_LINE } from "../text.ts";
+import { fromFolder, OWN_SETTINGS_REFUSAL, OwnSettings } from "../settings-files.ts";
+import { shownPath } from "../text.ts";
 import { ASK_TOOL } from "./events.ts";
 
 type ToolOptions = Parameters<CanUseTool>[2];
@@ -16,11 +28,30 @@ const DECLINE_OPTION: RequestOption = { id: DECLINE, label: "Decline" };
 const ALLOW_ONCE: RequestOption = { id: "allow_once", label: "Allow" };
 const ALWAYS_ALLOW: RequestOption = { id: "always_allow", label: "Always allow" };
 
-/** The longest file path an approval names; a longer one is cut in the middle. */
-export const APPROVAL_PATH_MAX_CHARS = 1024;
+export { APPROVAL_PATH_MAX_CHARS } from "../text.ts";
 
 /** Claude Code's tool that reads one file, by its absolute `file_path`. */
 const READ_TOOL = "Read";
+
+/**
+ * Claude Code's tools that write a file, by the input that names it: `Write`, `Edit` and
+ * `NotebookEdit` of the SDK's `BUILTIN_TOOL_NAMES`, and `MultiEdit` of earlier versions. A tool
+ * that runs a command (`Bash`, `PowerShell`, `Monitor`) is read by its `command`.
+ */
+const WRITE_TOOLS: ReadonlyMap<string, string> = new Map([
+  ["Write", "file_path"],
+  ["Edit", "file_path"],
+  ["MultiEdit", "file_path"],
+  ["NotebookEdit", "notebook_path"],
+]);
+
+/** Tools whose rule "Always allow" may hand back when asking: they write no file. */
+const READING_TOOLS = new Set(["Read", "Glob", "Grep", "WebFetch", "WebSearch"]);
+/** Tools whose rule names a command: handed back only for one exact command. */
+const SHELL_TOOLS = new Set(["Bash", "PowerShell"]);
+
+/** What the shared check found for a tool call: a refusal, or a command too much to look into. */
+type Found = "refused" | "unchecked" | undefined;
 
 interface Waiting {
   readonly event: RequestEvent;
@@ -37,13 +68,64 @@ export class Asks {
   readonly #emit: (event: AgentEvent) => void;
   readonly #asking: boolean;
   readonly #filesFolder: string | undefined;
+  readonly #folder: string | undefined;
+  readonly #own: OwnSettings | undefined;
+  /** The turn the listed places were last looked up for. */
+  #ownTurn: string | null | undefined;
   readonly #waiting = new Map<string, Waiting>();
 
-  /** `filesFolder`: the task's handed files, which a read takes without asking. */
-  constructor(emit: (event: AgentEvent) => void, asking: boolean, filesFolder?: string) {
+  /**
+   * `filesFolder`: the task's handed files, which a read takes without asking. `folder`: the bot's
+   * own, the session's `cwd`, whose settings files it may not change when asking.
+   */
+  constructor(
+    emit: (event: AgentEvent) => void,
+    asking: boolean,
+    filesFolder?: string,
+    folder?: string,
+  ) {
     this.#emit = emit;
     this.#asking = asking;
     this.#filesFolder = filesFolder;
+    this.#folder = folder;
+    this.#own = asking && folder !== undefined ? new OwnSettings(folder) : undefined;
+  }
+
+  /**
+   * Answers the hook Claude Code calls before a tool is used (and before a skill's shell command
+   * runs), in the asking mode only: a write to one of the bot's own settings files, or a command
+   * naming one, is denied with `OWN_SETTINGS_REFUSAL`, whatever rules or modes would allow it. A
+   * command too much to look into is put to the person (`ask`) even when a rule allows it.
+   */
+  async beforeTool(turnId: string | null, input: HookInput): Promise<HookJSONOutput> {
+    const event = input.hook_event_name;
+    if (event !== "PreToolUse" && event !== "PreSkillShellCommand") return {};
+    const given = input.tool_input;
+    const toolInput = typeof given === "object" && given !== null ? given : {};
+    let found: Found;
+    try {
+      found = this.#refusal(
+        turnId,
+        input.tool_name,
+        toolInput as Record<string, unknown>,
+        input.cwd,
+      );
+    } catch {
+      found = "unchecked";
+    }
+    if (found === "refused") {
+      return {
+        hookSpecificOutput: {
+          hookEventName: event,
+          permissionDecision: "deny",
+          permissionDecisionReason: OWN_SETTINGS_REFUSAL,
+        },
+      };
+    }
+    if (found === "unchecked" && event === "PreToolUse") {
+      return { hookSpecificOutput: { hookEventName: event, permissionDecision: "ask" } };
+    }
+    return {};
   }
 
   /** Answers Claude Code's permission callback for a tool call of the turn `turnId`. */
@@ -83,7 +165,11 @@ export class Asks {
     if (!this.#asking || this.#readsHanded(toolName, input)) {
       return { behavior: "allow", updatedInput: input, toolUseID };
     }
-    const always = (options.suggestions?.length ?? 0) > 0 && !options.suppressAlwaysAllowRule;
+    if (this.#refusal(turnId, toolName, input) === "refused") {
+      return { behavior: "deny", message: OWN_SETTINGS_REFUSAL, toolUseID };
+    }
+    const lasting = this.#lasting(turnId, options.suggestions ?? []);
+    const always = lasting.length > 0 && !options.suppressAlwaysAllowRule;
     const choices = always
       ? [ALLOW_ONCE, ALWAYS_ALLOW, DECLINE_OPTION]
       : [ALLOW_ONCE, DECLINE_OPTION];
@@ -108,7 +194,7 @@ export class Asks {
       return {
         behavior: "allow",
         updatedInput: input,
-        updatedPermissions: options.suggestions ?? [],
+        updatedPermissions: lasting,
         toolUseID,
         decisionClassification: "user_permanent",
       };
@@ -133,6 +219,65 @@ export class Asks {
       folder !== undefined &&
       typeof path === "string" &&
       isFileInside(folder, path)
+    );
+  }
+
+  /**
+   * The one check of the callback and the hook, when asking: a write by a file-writing tool to one
+   * of the bot's own settings files, or a command whose text names one, is refused. A relative path
+   * is read from the bot's folder and from `cwd`, the folder Claude Code says it is in. The listed
+   * places are looked up again at a turn's first check.
+   */
+  #refusal(
+    turnId: string | null,
+    toolName: string,
+    input: Record<string, unknown>,
+    cwd?: string,
+  ): Found {
+    const own = this.#own;
+    const folder = this.#folder;
+    if (own === undefined || folder === undefined) return undefined;
+    if (turnId !== this.#ownTurn) {
+      this.#ownTurn = turnId;
+      own.refresh();
+    }
+    const cwds = cwd === undefined || cwd === folder ? [folder] : [folder, cwd];
+    const field = WRITE_TOOLS.get(toolName);
+    const path = field === undefined ? undefined : input[field];
+    if (typeof path === "string" && cwds.some((at) => own.path(fromFolder(at, path)))) {
+      return "refused";
+    }
+    const { command } = input;
+    if (typeof command !== "string") return undefined;
+    const found = own.command(command, cwds);
+    return found === "named" ? "refused" : found === "unchecked" ? "unchecked" : undefined;
+  }
+
+  /**
+   * What "Always allow" hands back: Claude Code's suggestions as they are, but when asking only
+   * those that add rules, each one unable to allow a write to a settings file or a command naming
+   * one. A change of mode (accepting edits, bypassing), a removal or replacement of rules, and a
+   * rule for a tool that writes or runs anything wider are never handed back; when nothing is
+   * left, "Always allow" is not offered.
+   */
+  #lasting(turnId: string | null, suggestions: readonly PermissionUpdate[]): PermissionUpdate[] {
+    if (!this.#asking) return [...suggestions];
+    return suggestions.filter(
+      (update) =>
+        update.type === "addRules" &&
+        (update.behavior !== "allow" || update.rules.every((rule) => this.#safeRule(turnId, rule))),
+    );
+  }
+
+  /** A rule that allows a reading tool, or one exact command (no wildcard) that names no listed place. */
+  #safeRule(turnId: string | null, rule: PermissionRuleValue): boolean {
+    if (READING_TOOLS.has(rule.toolName)) return true;
+    const content = rule.ruleContent?.trim() ?? "";
+    return (
+      SHELL_TOOLS.has(rule.toolName) &&
+      content !== "" &&
+      !content.includes("*") &&
+      this.#refusal(turnId, rule.toolName, { command: content }) === undefined
     );
   }
 
@@ -203,20 +348,6 @@ function readQuestions(input: Record<string, unknown>): Question[] {
       .filter((label): label is string => typeof label === "string");
     return [{ question, labels }];
   });
-}
-
-/**
- * A file's path as an approval names it: as given, or with its middle cut to "…" when it is
- * longer than `APPROVAL_PATH_MAX_CHARS`, so its start and its file's name both show. None for a
- * path that is blank or holds a control character or a line break: it cannot be shown as it is.
- */
-function shownPath(path: unknown): string | undefined {
-  if (typeof path !== "string" || path.trim() === "" || NOT_ONE_LINE.test(path)) return undefined;
-  const chars = graphemes(path);
-  if (chars.length <= APPROVAL_PATH_MAX_CHARS) return path;
-  const head = Math.ceil((APPROVAL_PATH_MAX_CHARS - 1) / 2);
-  const tail = APPROVAL_PATH_MAX_CHARS - 1 - head;
-  return `${chars.slice(0, head).join("")}…${chars.slice(-tail).join("")}`;
 }
 
 /**

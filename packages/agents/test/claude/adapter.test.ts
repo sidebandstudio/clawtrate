@@ -230,12 +230,18 @@ describe("the Claude Code adapter, against recordings", () => {
       kind: "approval",
       status: "open",
       prompt: "Write: /tmp/claude-replay-tool_call_denied_write/.claude-denied-write.txt",
+      // Claude Code's only suggestion is to accept edits for the session, which asking never
+      // hands back, so "Always allow" is not offered.
       options: [
         { id: "allow_once", label: "Allow" },
-        { id: "always_allow", label: "Always allow" },
         { id: "decline", label: "Decline" },
       ],
     });
+    // The hook before each tool is used is installed, for tools and skills' shell commands.
+    expect(Object.keys(played.replay.opened[0]!.hooks ?? {})).toEqual([
+      "PreToolUse",
+      "PreSkillShellCommand",
+    ]);
     await watched.session.respond({
       requestId: (asked as { id: string }).id,
       answer: { optionId: "decline" },
