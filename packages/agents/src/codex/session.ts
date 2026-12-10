@@ -10,6 +10,7 @@ import type {
   TurnFailure,
   TurnInput,
 } from "../adapter.ts";
+import { UNHEARD_NOTICES } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
 import { OpenWork } from "../settle.ts";
 import type { ProgramExit } from "../transport.ts";
@@ -29,9 +30,6 @@ import { OwnSettings } from "../settings-files.ts";
 import { notificationEffect } from "./notifications.ts";
 import type { CodexProcess } from "./transport.ts";
 import { newTurn, type Turn } from "./turn.ts";
-
-/** At most this many notices are kept for a session's first listener. */
-const UNHEARD_NOTICES = 16;
 
 export class CodexSession implements AgentSession {
   readonly #process: CodexProcess;
