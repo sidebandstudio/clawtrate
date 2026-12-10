@@ -11374,24 +11374,38 @@ describe("the iOS app", () => {
       }).toString("base64")}`;
       const shellfolk = firstChoice("shellfolk", "orchid");
       const lantern = firstChoice("lantern", "sky");
-      const [otto, pip, marlow] = await engineBots(url, credential, ["Wren", "Lark", "Moss"]);
+      const [otto, pip, marlow, fern] = await engineBots(url, credential, [
+        "Wren",
+        "Lark",
+        "Moss",
+        "Fern",
+      ]);
       await enginePicture(url, credential, otto!, pictureWithChoice(photo, shellfolk)!);
       await enginePicture(url, credential, pip!, pictureWithChoice(photo, lantern)!);
       await enginePicture(url, credential, marlow!, photo);
-      await engineTask(url, credential, otto!, "What is eating the space?", "Earlier reply");
-      const latest = await engineTask(
+      const earlier = await engineTask(
         url,
         credential,
         otto!,
-        "Did the backup run?",
-        "Latest reply",
+        "What is eating the space?",
+        "Earlier reply",
       );
-      const shown = (await engineTasks(url, credential, otto!, 3)).find((t) => t.key === latest)!;
+      // The latest task's second reply starts and is stopped: its last message is one the earlier
+      // task, answered once, doesn't have.
+      const latest = await engineWorking(url, credential, otto!);
+      await engineStop(url, credential, latest);
+      const tasks = await engineTasks(url, credential, otto!, 3);
+      const shown = tasks.find((task) => task.key === latest)!;
+      const before = tasks.find((task) => task.key === earlier)!;
+      const source = plainPreview(shown.preview);
+      expect(source).not.toBeNull();
+      expect(source).not.toBe(plainPreview(before.preview));
+      expect(shown.updatedAt).toBeGreaterThan(before.updatedAt ?? 0);
       launch({ fresh: true, engine: true });
       await steps("engine-home-interaction", [
         waitFor({ id: "home" }, 120_000),
         waitFor({ id: `bot-name-${otto}`, text: "Wren" }, 60_000),
-        waitFor({ id: `bot-preview-${otto}`, text: `${lit(ENGINE_REPLY)}.*` }, 60_000),
+        waitFor({ id: `bot-preview-${otto}`, text: `${lit(source!.slice(0, 20))}.*` }, 60_000),
       ]);
       await shoot("engine-home-interaction");
       const earliestClock = Date.now() - 30_000;
@@ -11401,8 +11415,11 @@ describe("the iOS app", () => {
       const expectedTimes = [earliestClock, Date.now()].map((now) =>
         rowTime(shown.updatedAt, now).replace(/\s+/g, " "),
       );
+      const line = preview.text.replace(/…$/, "");
       const time = stamp.text.replace(/\s+/g, " ");
       await annotate(`Home preview "${preview.text}", time "${time}".`);
+      // The line is the latest task's, not the earlier one's.
+      expect(source!.startsWith(line), `expected "${source}", saw "${line}"`).toBe(true);
       expect(expectedTimes).toContain(time);
       expect(preview.y2 - preview.y1).toBeLessThan(2 * SIZE_TOKENS["text-md"]);
       expect(stamp.x1).toBeGreaterThan(home.get(`bot-name-${otto}`)![0]!.x2);
@@ -11436,8 +11453,9 @@ describe("the iOS app", () => {
       await steps("engine-avatars-choices", [
         see({ id: `bot-name-${pip}`, text: "Lark" }),
         see({ id: `bot-name-${marlow}`, text: "Moss" }),
+        see({ id: `bot-name-${fern}`, text: "Fern" }),
         // The bots probed below are at rest, so each is drawn in its idle pose.
-        ...[otto, pip].map((id) => notSee({ id: "state-.*", childOf: { id: `bot-${id}` } })),
+        ...[otto, pip, fern].map((id) => notSee({ id: "state-.*", childOf: { id: `bot-${id}` } })),
       ]);
       await shoot("engine-avatars-choices");
       const positions = await layout();
@@ -11450,6 +11468,13 @@ describe("the iOS app", () => {
       expectPaint(positions, read, pip!, lantern, [
         [20, 32, AVATAR_COLORS.sky],
         [30.6, 10.2, AVATAR_BALL],
+      ]);
+      // Fern has no picture: its own clawling, its body in its colour on the screen's background.
+      const clawling = defaultAvatar(fern!);
+      const { neck } = avatarScene(clawling, "idle", avatarVariation(fern!)).sockets;
+      expectPaint(positions, read, fern!, clawling, [
+        [neck!.x, neck!.y, AVATAR_COLORS[clawling.color]],
+        [2, 2, LIGHT.bg],
       ]);
       const [x, y] = avatarBounds(positions, marlow!);
       expect(near(read(x + side / 2, y + side / 2), rgb(photoColor))).toBe(true);

@@ -447,7 +447,7 @@ export function engineWorking(url: string, credential: string, botId: string) {
   });
 }
 
-/** Stops the task's running reply, as its owner does. */
+/** Stops the task's running reply, as its owner does, and resolves once the task has stopped. */
 export function engineStop(url: string, credential: string, key: string) {
   return asOwner(url, credential, async (client, session) => {
     await session.apply({ type: "openSession", key });
@@ -455,6 +455,11 @@ export function engineStop(url: string, credential: string, key: string) {
       state.transcripts[key]?.runs.find((each) => each.state === "running"),
     );
     await session.apply({ type: "stopRun", key, runId: run.id });
+    await settled(client, "the reply to stop", (state) =>
+      Object.values(state.tasksByBot)
+        .flat()
+        .some((task) => task.key === key && task.status !== "running"),
+    );
   });
 }
 
