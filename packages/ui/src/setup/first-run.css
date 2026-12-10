@@ -385,7 +385,7 @@
   }
 }
 
-/* Where your bots live: the machines' rows, and adding one. */
+/* Where your bots live: the machines' rows, setup a step at a time, and what stopped it. */
 .wbl-mark {
   display: grid;
   flex: none;
@@ -425,6 +425,87 @@
   color: var(--text-faint);
 }
 
+.fr-part.wbl-first {
+  margin-top: 0;
+}
+
+h2.wbl-part {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-strong);
+  color: var(--text-muted);
+}
+
+h2.wbl-part:focus,
+h2.wbl-title:focus {
+  outline: none;
+}
+
+h2.wbl-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: var(--text-md);
+}
+
+.fr-line code {
+  font-family: var(--font-mono);
+  color: var(--text);
+}
+
+.fr-line.wbl-fine {
+  margin: 12px 4px 0;
+  color: var(--text-faint);
+}
+
+.fr-card + .fr-part,
+.fr-card[data-testid="machine-linger"] {
+  margin-top: 12px;
+}
+
+.fr-row.wbl-top {
+  align-items: flex-start;
+}
+
+/* "Show what runs": words that unfold in place, with a small chevron that turns. */
+.fr-link.wbl-unfold {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  font-size: var(--text-sm);
+}
+
+.wbl-unfold .icon {
+  width: 12px;
+  height: 12px;
+  transition: transform 160ms var(--ease-out);
+}
+
+.wbl-unfold[aria-expanded="true"] .icon {
+  transform: rotate(90deg);
+}
+
+.wbl-runs {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 2px;
+  padding: 10px 12px;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-inset);
+}
+
+.wbl-runs code {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+}
+
 /* Add a machine: the way to a setup code on the left, Add on the right. */
 .b-actions.wbl-add-foot {
   justify-content: space-between;
@@ -440,6 +521,16 @@
 .wbl-code .icon {
   width: 12px;
   height: 12px;
+}
+
+[data-motion="reduce"] .wbl-unfold .icon {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wbl-unfold .icon {
+    transition: none;
+  }
 }
 
 /* What the Add sheet says of a machine Clawtrate can't run bots on: words, not a refusal. */
