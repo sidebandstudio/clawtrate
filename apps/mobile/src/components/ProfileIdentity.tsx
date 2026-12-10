@@ -47,9 +47,8 @@ export function ProfileIdentity({
 }) {
   const [opened, setOpened] = useState<Opened | null>(null);
   if (opened?.field === "name" && (!shown || !sameShown(opened.shown, shown))) setOpened(null);
-  const { redact, engine } = useRuntime();
-  // The engine client gives no bot picture yet, so a picture saved here could never be shown.
-  const canPicture = shown !== null && !engine;
+  const { redact } = useRuntime();
+  const canPicture = shown !== null;
   const safeBot =
     bot.avatarUrl && redact(bot.avatarUrl) !== bot.avatarUrl ? { ...bot, avatarUrl: null } : bot;
   const picture = <Avatar bot={safeBot} size={S["avatar-hero"]} primary={bot.isDefault} centred />;
@@ -107,7 +106,7 @@ function Editor({
   close: () => void;
 }) {
   const { bot, field, name, shown } = opened;
-  const { client, send, redact, profilePictures } = useRuntime();
+  const { client, send, redact, profilePictures, engine } = useRuntime();
   const { c, scheme } = useTheme();
   const sheet = useSheetAnimation();
   const stackTitle = stacked(useWindowDimensions().fontScale);
@@ -188,6 +187,8 @@ function Editor({
         avatar,
         expected: pictureDigest(current.picture),
         stamp: current.stamp,
+        // The engine saves only while its file is still the picture checked above.
+        ...(engine ? { read: pictureDigest(current.picture) } : {}),
       });
       if (!result.confirmed) throw new Error("The gateway hasn't confirmed this picture yet.");
       profilePictures.update((saves) => saves.filter((entry) => entry !== attempt));

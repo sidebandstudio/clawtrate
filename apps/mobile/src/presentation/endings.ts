@@ -34,6 +34,7 @@ import {
   stoppedWithLines,
   turnErrorOf,
   type RunEnding,
+  type TurnErrorEnding,
 } from "../../../../packages/ui/src/live.ts";
 import { createKept } from "./kept.ts";
 
@@ -188,6 +189,25 @@ function stopNote(
   return note("stopped", said[0]!, said[1]!, lines);
 }
 
+/**
+ * What a failed turn's card says and sends, as the desktop's (`RunEnding`). On the engine, Try
+ * again sends the run's own message again, with its links and files, from what the engine holds:
+ * what this device still holds of it doesn't matter there (`again`).
+ */
+export function turnErrorPlan(
+  run: Run,
+  ending: TurnErrorEnding,
+  transcript: Transcript,
+  bot: string,
+  engine: boolean,
+) {
+  const said = turnErrorOf(run, ending, transcript, transcript.sessionKey, bot);
+  const again = engine && run.anchorItemId ? run.anchorItemId : null;
+  return again === null
+    ? said
+    : { ...said, resend: { kind: "again", messageId: again } as const, retry: null };
+}
+
 /** A failed turn's card, as the desktop's says it; null where it draws none. */
 function turnError(
   run: Run,
@@ -196,6 +216,7 @@ function turnError(
   bot: string,
   bots: readonly Pick<Bot, "id" | "name">[],
   writes: boolean,
+  engine: boolean,
 ): TurnErrorRow | null {
   if (
     ending.kind === "stopped" ||
@@ -205,7 +226,7 @@ function turnError(
     return null;
   // A send the gateway refused already says so under your message.
   if (run.error?.kind === "not-started") return null;
-  const said = turnErrorOf(run, ending, transcript, transcript.sessionKey, bot);
+  const said = turnErrorPlan(run, ending, transcript, bot, engine);
   if (said.resentAway) return null;
   const W = ENDING_WORDS;
   const retry = said.retry;
@@ -239,7 +260,12 @@ function turnError(
     details,
     raw: requestId !== null || run.error?.raw !== undefined || details !== null,
     rawEvent: ending.kind === "failed" && run.error?.raw !== undefined,
-    releases: said.notRun !== null && (retry?.kind === "retained" || retry?.kind === "again"),
+    // On the engine, a message that never ran is removed with its card.
+    releases:
+      said.notRun !== null &&
+      ((engine && said.resend?.kind === "again") ||
+        retry?.kind === "retained" ||
+        retry?.kind === "again"),
   };
 }
 
@@ -283,7 +309,8 @@ const NO_BOTS: readonly Pick<Bot, "id" | "name">[] = [];
 /**
  * How a run ended, in its rows: the stop's note or the failed turn's card, then the run line.
  * None while it goes on. `writes`: Try again is offered, where the connection writes to the
- * gateway the chat was opened on. `bots` name the other bots' runs a stop stopped.
+ * gateway the chat was opened on. `bots` name the other bots' runs a stop stopped. `engine`: the
+ * chat is on the engine (`turnErrorPlan`).
  */
 export function endingRows(
   run: Run,
@@ -291,6 +318,7 @@ export function endingRows(
   bot: string,
   writes: boolean,
   bots: readonly Pick<Bot, "id" | "name">[] = NO_BOTS,
+  engine = false,
 ): EndingRow[] {
   if (!isTerminal(run.state)) return [];
   const ending = endingOf(run, transcript);
@@ -301,6 +329,7 @@ export function endingRows(
     bot,
     writes,
     bots,
+    engine,
     transcript.sessionKey,
     transcript.items,
     transcript.outbox,
@@ -319,7 +348,7 @@ export function endingRows(
     if (ending) {
       const said =
         stopNote(run, ending, transcript, bot, bots) ??
-        turnError(run, ending, transcript, bot, bots, writes);
+        turnError(run, ending, transcript, bot, bots, writes, engine);
       if (said) rows.push(said);
     }
     if (unansweredMessage(run, transcript) !== null)

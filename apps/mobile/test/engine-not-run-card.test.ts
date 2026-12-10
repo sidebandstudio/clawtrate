@@ -1,0 +1,216 @@
+// The presses of a failed turn's card in a chat on iPhone on the engine, from a task record as the
+// engine serves it: Try again sends the run's own message again by its id (`sendAgain`), or, for a
+// message that never ran, `retryNotRun` on the engine it is on now; Dismiss removes the message
+// that never ran, held to the engine the chat was opened on. What the engine does with each is in
+// engine-not-run.test.ts. Every name and text is invented.
+
+import { initialState, type BridgeCommand, type ClawtrateState } from "@clawtrate/core";
+import { createElement } from "react";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fromSnapshot } from "../../../packages/engine-client/src/fold/record.ts";
+import { transcriptOf } from "../../../packages/engine-client/src/fold/transcript.ts";
+import { TurnError } from "../src/components/RunEnd.tsx";
+import { endingRows, type TurnErrorRow } from "../src/presentation/endings.ts";
+import type * as MobileRuntime from "../src/runtime.ts";
+import { ThemeContext, themeFor } from "../src/theme/index.ts";
+
+const { runtime } = vi.hoisted(() => ({ runtime: vi.fn() }));
+vi.mock("react-native", async () => {
+  const { createElement, forwardRef } = await import("react");
+  const motion = (await import("./animated-native.ts")).animatedNative();
+  return {
+    ...motion,
+    View: "View",
+    Keyboard: { dismiss: () => {}, addListener: () => ({ remove: () => {} }) },
+    StyleSheet: { absoluteFill: {} },
+    PanResponder: { create: (panHandlers: object) => ({ panHandlers }) },
+    Text: "Text",
+    ScrollView: "ScrollView",
+    Pressable: forwardRef<unknown, object>((props, ref) =>
+      createElement("Pressable", { ...props, ref }),
+    ),
+    Image: "Image",
+    Modal: "Modal",
+    TextInput: "TextInput",
+    Linking: { openURL: async () => {} },
+    useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1, scale: 3 }),
+    ActionSheetIOS: { showActionSheetWithOptions: () => {}, dismissActionSheet: () => {} },
+    AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+    findNodeHandle: () => null,
+    AccessibilityInfo: {
+      ...motion.AccessibilityInfo,
+      announceForAccessibilityWithOptions: () => {},
+      setAccessibilityFocus: () => {},
+      addEventListener: () => ({ remove: () => {} }),
+      isReduceMotionEnabled: async () => false,
+    },
+  };
+});
+vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
+vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
+vi.mock("../src/host/index.ts", () => ({}));
+vi.mock("../src/runtime.ts", async (load) => ({
+  ...(await load<typeof MobileRuntime>()),
+  useRuntime: runtime,
+}));
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+type Turn = Parameters<typeof transcriptOf>[1]["turns"][number];
+const KEY = "t1";
+const OPENED = { gatewayId: "engine-1", target: 1 };
+const TASK = {
+  id: KEY,
+  botId: "ada",
+  title: "Plan",
+  status: "idle",
+  waitingFor: null,
+  agentSessionId: null,
+  agentSubscription: null,
+  titleSource: "person",
+  pinned: false,
+  unread: false,
+  archivedAt: null,
+  startedBy: null,
+  isMain: false,
+  model: null,
+  effort: null,
+  fast: null,
+  fastUnavailable: false,
+  createdAt: 1,
+  updatedAt: 2,
+  lastSequence: 3,
+};
+
+/** A task whose one message, with a file, started a turn that failed; `handed` as the engine says. */
+function stateWith(handed: boolean): ClawtrateState {
+  const turn: Turn = {
+    id: "u1",
+    taskId: KEY,
+    messageId: "m1",
+    status: "failed",
+    canSteer: false,
+    stopRequested: false,
+    createdAt: 10,
+    startedAt: 11,
+    endedAt: 12,
+    failureKind: "other",
+    failureMessage: "It broke.",
+    resetsAt: null,
+    stopReason: null,
+    handed,
+  };
+  const record = fromSnapshot({
+    t: "task.snapshot",
+    taskId: KEY,
+    sequence: 3,
+    task: TASK,
+    messages: [
+      {
+        id: "m1",
+        taskId: KEY,
+        role: "person",
+        text: "Look at these",
+        status: "sent",
+        turnId: null,
+        fromBot: null,
+        file: null,
+        files: [{ id: "f1", name: "notes.txt", type: "text/plain", size: 27 }],
+        links: [],
+        checkInId: null,
+        line: null,
+        reactions: [],
+        createdAt: 10,
+        ordinal: 1,
+      },
+    ],
+    turns: [turn],
+    items: [],
+    requests: [],
+    earlier: false,
+  } as Parameters<typeof fromSnapshot>[0]);
+  const now = { ...OPENED, connectedAt: 5 };
+  return {
+    ...initialState,
+    connection: {
+      ...initialState.connection,
+      ...now,
+      status: "connected",
+      canWrite: true,
+      engine: true,
+    },
+    discovery: { ...initialState.discovery, tasksRead: now },
+    transcripts: { [KEY]: transcriptOf(KEY, record, 1) },
+  };
+}
+
+let view: ReactTestRenderer | undefined;
+afterEach(async () => {
+  await act(async () => view?.unmount());
+  view = undefined;
+});
+
+/** The card drawn on the engine, and what its presses send. */
+async function drawn(handed: boolean) {
+  const state = stateWith(handed);
+  const transcript = state.transcripts[KEY]!;
+  const row = endingRows(transcript.runs[0]!, transcript, "Ada", true, [], true).find(
+    (each): each is TurnErrorRow => each.kind === "turn-error",
+  )!;
+  const sent: BridgeCommand[] = [];
+  runtime.mockReturnValue({
+    client: { store: { get: () => state } },
+    send: async (command: BridgeCommand) => {
+      sent.push(command);
+    },
+    redact: (text: string) => text,
+    engine: true,
+  });
+  await act(async () => {
+    view = create(
+      createElement(
+        ThemeContext.Provider,
+        { value: themeFor("dark") },
+        createElement(TurnError, {
+          row,
+          env: { taskKey: KEY, bot: "Ada", opened: OPENED },
+          onToggle() {},
+        }),
+      ),
+    );
+  });
+  const press = (id: string) =>
+    act(async () =>
+      view!.root
+        .find((node) => typeof node.type === "string" && node.props.testID === id)
+        .props.onPress({ nativeEvent: {} }),
+    );
+  return { sent, press };
+}
+
+describe("a failed turn's card on the engine, on iPhone: its presses", () => {
+  it("Try again sends the message the engine handed on again, by its id", async () => {
+    const { sent, press } = await drawn(true);
+    await press("turn-error-retry");
+    expect(sent).toEqual([{ type: "sendAgain", key: KEY, messageId: "m1" }]);
+  });
+
+  it("Try again sends a message that never ran again on the engine it is on now", async () => {
+    const { sent, press } = await drawn(false);
+    await press("turn-error-retry");
+    expect(sent).toEqual([{ type: "retryNotRun", key: KEY, runId: "u1", stamp: OPENED }]);
+  });
+
+  it("Dismiss removes a message that never ran, held to the engine the chat was opened on", async () => {
+    const { sent, press } = await drawn(false);
+    await press("turn-error-dismiss");
+    expect(sent).toEqual([{ type: "dismissNotRun", key: KEY, runId: "u1", stamp: OPENED }]);
+  });
+
+  it("Dismiss of a turn the engine handed on removes nothing", async () => {
+    const { sent, press } = await drawn(true);
+    await press("turn-error-dismiss");
+    expect(sent).toEqual([]);
+  });
+});

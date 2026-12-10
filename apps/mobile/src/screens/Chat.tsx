@@ -1111,6 +1111,7 @@ export function Chat({
             showThinking: thinkingHere,
             writes: sends,
             bots: state.bots,
+            engine: runtime.engine === true,
             modelChanges: visibleChanges,
           }),
           transcript,
@@ -1119,6 +1120,7 @@ export function Chat({
           sends,
           here,
           state.bots,
+          runtime.engine === true,
         ).map((row) =>
           scrubbed(row, generation, [], () => redactRow(row, redact, cards?.ctx, redactExcerpt)),
         ),
