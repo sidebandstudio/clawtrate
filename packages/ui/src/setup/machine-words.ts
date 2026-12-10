@@ -264,3 +264,34 @@ export function stopWords(
       return unknownStop(name);
   }
 }
+
+/**
+ * Settings › Machines on the engine: where the bots live, the other machines, and a machine's page.
+ * `here` is this computer as the app says it.
+ */
+export const MACHINES_WORDS = {
+  name: "Machines",
+  line: "Where your bots live, other machines, and phones",
+  /** What else search finds the section by. */
+  foundBy: ["computer", "machine", "server", "SSH", "phone", "pair", "devices"],
+  yourBots: "Your bots",
+  how: { ssh: "over SSH", tailscale: "over Tailscale", code: "with a setup code" },
+  connected: (how: string) => `Connected · ${how}`,
+  /** The words at a row's end, as the rail says them. */
+  connectedWord: "Connected",
+  notConnected: "Not connected",
+  /** This computer's own line: where the bots live, and where they don't yet. */
+  hereOn: (here: string) => `Bots work while ${here} is on.`,
+  hereOff: (here: string) => `Bots here work while ${here} is on.`,
+  /** Before the line above, while the bots live here and there are none. */
+  noBots: "No bots yet.",
+  /** A machine added over SSH that the app isn't working with, and that didn't let it go. */
+  notInUse: "Not in use",
+  switch: "Switch",
+  add: "Add a machine",
+  addLine: "Over SSH, or with a setup code",
+  phonesLine: (name: string) => `Connect a phone to ${name}`,
+  /** Said as a thing the engine doesn't have yet. */
+  phoneLater: "Connecting a phone",
+  details: "Details",
+} as const;

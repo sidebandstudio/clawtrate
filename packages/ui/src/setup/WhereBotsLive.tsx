@@ -28,7 +28,7 @@ import "./first-run.css";
 const HERO = firstChoice("clawling", "blue");
 
 /** A name ssh reaches over Tailscale: found there, or a Tailscale address. */
-const tailscaleName = (name: string, found: readonly FoundMachine[]) =>
+export const tailscaleName = (name: string, found: readonly FoundMachine[]) =>
   isTailscaleHost(name) ||
   found.some((each) => each.name === name && each.from.includes("tailscale"));
 
@@ -471,25 +471,34 @@ type View = { at: "list" } | { at: "add"; name: string } | { at: "run"; name: st
 /**
  * Panels 1, 2, 4 and 5, until a run is done. `run` is the connection's; `here` is this computer
  * as the app says it. Use this Mac goes on to the first run here; Skip for now closes it.
+ * `adding`: Settings › Machines' Add a machine, which opens on the Add sheet and closes once the
+ * run is done or the sheet is closed.
  */
 export function WhereBotsLive({
   here,
   run,
-  onThisMac,
+  adding = false,
+  onThisMac = () => {},
   onClose,
 }: {
   here: string;
   run: MachineRun | null;
-  onThisMac: () => void;
+  adding?: boolean;
+  onThisMac?: () => void;
   onClose: () => void;
 }) {
   const bridge = useBridge();
   const openSetupCode = useOpenOtherComputer();
   const [found, setFound] = useState<readonly FoundMachine[]>([]);
   // A run under way when the page opens is shown as it goes.
-  const [view, setView] = useState<View>(
-    run?.status === "running" ? { at: "run", name: run.name } : { at: "list" },
+  const [view, setShown] = useState<View>(
+    adding
+      ? { at: "add", name: "" }
+      : run?.status === "running"
+        ? { at: "run", name: run.name }
+        : { at: "list" },
   );
+  const setView = (next: View) => (adding && next.at === "list" ? onClose() : setShown(next));
   // Listed once, from the person's own settings: nothing is dialled.
   useEffect(() => {
     let current = true;
@@ -508,6 +517,10 @@ export function WhereBotsLive({
     void bridge.send({ type: "machineAdd", name: given });
   };
   const mine = view.at === "run" && run?.name === view.name ? run : null;
+  const done = adding && mine?.status === "done";
+  useEffect(() => {
+    if (done) onClose();
+  }, [done, onClose]);
   const stop = mine?.status === "stopped" ? stoppedAt(mine) : null;
   const words =
     mine?.status !== "stopped"
@@ -559,7 +572,7 @@ export function WhereBotsLive({
             )}
           </div>
         </Dialog>
-      ) : (
+      ) : adding ? null : (
         <Dialog
           key="list"
           kind="page"
