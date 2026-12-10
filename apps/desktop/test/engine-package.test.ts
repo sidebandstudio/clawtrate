@@ -135,7 +135,7 @@ function elf(options: {
 }
 
 /** A thin 64-bit Mach-O header with one LC_BUILD_VERSION for macOS `major.minor`, then `tail`. */
-function machO(major: number, minor: number, tail = ""): Buffer {
+function machO(major: number, minor: number, tail = "", patch = 0): Buffer {
   const out = Buffer.alloc(32 + 24);
   out.writeUInt32LE(0xfeedfacf, 0);
   out.writeUInt32LE(0x0100000c, 4);
@@ -145,7 +145,7 @@ function machO(major: number, minor: number, tail = ""): Buffer {
   out.writeUInt32LE(LC_BUILD_VERSION, 32);
   out.writeUInt32LE(24, 36);
   out.writeUInt32LE(1, 40);
-  out.writeUInt32LE((major << 16) | (minor << 8), 44);
+  out.writeUInt32LE((major << 16) | (minor << 8) | patch, 44);
   out.writeUInt32LE(26 << 16, 48);
   return Buffer.concat([out, Buffer.from(tail)]);
 }
@@ -1120,6 +1120,8 @@ describe("the macOS floor", () => {
       `darwin-arm64: Node.js ${ENGINE_NODE_VERSION} needs macOS 14.0 (its minos), newer than the floor of macOS 13.5 that MACOS_OLDEST sets.`,
     );
     expect(() => holdMacFloor("darwin-x64", machO(13, 6))).toThrow("needs macOS 13.6");
+    // 13.5 is 13.5.0, so a patch release of it is above the floor.
+    expect(() => holdMacFloor("darwin-arm64", machO(13, 5, "", 1))).toThrow("needs macOS 13.5.1");
   });
 
   it("refuses a fat file, a file that is not Mach-O, and one with no LC_BUILD_VERSION", () => {

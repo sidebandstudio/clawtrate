@@ -366,14 +366,21 @@ export function holdMacFloor(
   node: Uint8Array,
   floor: { major: number; minor: number } = MACOS_OLDEST,
 ): string {
-  let minos: { major: number; minor: number };
+  let minos: { major: number; minor: number; patch: number };
   try {
     minos = machOMinos(node);
   } catch (error) {
     stop(`${target}: Node.js ${(error as Error).message}.`);
   }
-  const found = `${minos.major}.${minos.minor}`;
-  if (minos.major > floor.major || (minos.major === floor.major && minos.minor > floor.minor))
+  const found = `${minos.major}.${minos.minor}${minos.patch ? `.${minos.patch}` : ""}`;
+  // The floor is a release's first build (13.5 is 13.5.0): a later patch is newer than it.
+  const above =
+    minos.major !== floor.major
+      ? minos.major > floor.major
+      : minos.minor !== floor.minor
+        ? minos.minor > floor.minor
+        : minos.patch > 0;
+  if (above)
     stop(
       `${target}: Node.js ${ENGINE_NODE_VERSION} needs macOS ${found} (its minos), newer than the floor of macOS ${floor.major}.${floor.minor} that MACOS_OLDEST sets.`,
     );
