@@ -33,11 +33,39 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   "rename_bot",
   // Changes the bot's own picture.
   "set_bot_picture",
-  // Starts a task of the bot's own, whose turns ask first as this one's do.
+  // Starts a task of the bot's own, whose turns ask first as this one's do: only the first in a
+  // turn (`FREE_TASKS_A_TURN`), so one message cannot fan out unasked.
   "start_task",
   // Reads a task the engine lets this bot read; it changes nothing.
   "read_task",
 ]);
+
+/** A turn's first task of the bot's own runs with no card; any more in that same turn ask. */
+export const FREE_TASKS_A_TURN = 1;
+
+/**
+ * Whether a call of the engine's `tool` runs with no card when asking. `count`, for `start_task`:
+ * how many of its calls the running turn has made, let through or asked, this one included.
+ */
+export const runsWithNoCard = (tool: string, count = 0): boolean =>
+  OWN_TOOLS.has(tool) && (tool !== "start_task" || count <= FREE_TASKS_A_TURN);
+
+/** 1st, 2nd, 3rd, 4th, … 11th, 12th, 13th, … 21st. */
+export function ordinal(n: number): string {
+  const tens = n % 100;
+  const ones = n % 10;
+  const suffix =
+    tens >= 11 && tens <= 13
+      ? "th"
+      : ones === 1
+        ? "st"
+        : ones === 2
+          ? "nd"
+          : ones === 3
+            ? "rd"
+            : "th";
+  return `${n}${suffix}`;
+}
 
 /** A card names a bot, a routine's time or a field at most this many characters long. */
 export const CARD_NAME_MAX_CHARS = 80;
@@ -94,13 +122,19 @@ const readable = (tool: string) => {
  * What a card says the bot wants to do with one of the engine's tools, built from the call's own
  * input, cleaned and bounded: never the tool's bare title. `known.botName`: the current name of
  * the bot a message goes to, as the engine resolves it; without it the bot is named as typed.
+ * `known.count`: which `start_task` of its turn this one is.
  */
 export function engineToolPrompt(
   tool: string,
   input: Record<string, unknown>,
-  known: { readonly botName?: string } = {},
+  known: { readonly botName?: string; readonly count?: number | undefined } = {},
 ): string {
   switch (tool) {
+    case "start_task": {
+      if (known.count === undefined) break;
+      const head = `Start a ${ordinal(known.count)} task of its own this turn`;
+      return joined(head, firstWords(input.title) ?? firstWords(input.message));
+    }
     case "message_bot": {
       const to = named(known.botName) ?? quoted(input.bot) ?? "a bot";
       return joined(`Message ${to}`, firstWords(input.message));
@@ -123,13 +157,11 @@ export function engineToolPrompt(
         .filter((part) => part !== undefined)
         .join(", ");
     }
-    default: {
-      const text = firstWords(Object.values(input).find((value) => firstWords(value)));
-      return text === undefined
-        ? `${readable(tool)}, with nothing given`
-        : `${readable(tool)}: ${text}`;
-    }
   }
+  const text = firstWords(Object.values(input).find((value) => firstWords(value)));
+  return text === undefined
+    ? `${readable(tool)}, with nothing given`
+    : `${readable(tool)}: ${text}`;
 }
 
 /** A card's words for a call of the engine's tool: the engine's own when it gives any. */
@@ -137,4 +169,5 @@ export const engineCard = (
   server: EngineServer,
   tool: string,
   input: Record<string, unknown>,
-): string => server.card?.(tool, input) ?? engineToolPrompt(tool, input);
+  count?: number,
+): string => server.card?.(tool, input) ?? engineToolPrompt(tool, input, { count });

@@ -24,7 +24,7 @@ import type { TurnStartResponse } from "./protocol/v2/TurnStartResponse.ts";
 import { APPROVE_TOOL_CALL, describeAsk, engineToolCall, ownSettingsRefusal } from "./requests.ts";
 import { handshake, NoAnswerError, Rpc, type RpcId } from "./rpc.ts";
 import { Secrets } from "./scrub.ts";
-import { engineServer, OWN_TOOLS, type EngineServer } from "../engine-tools.ts";
+import { engineServer, runsWithNoCard, type EngineServer } from "../engine-tools.ts";
 import { OwnSettings } from "../settings-files.ts";
 import { notificationEffect } from "./notifications.ts";
 import type { CodexProcess } from "./transport.ts";
@@ -255,12 +255,15 @@ export class CodexSession implements AgentSession {
         ? undefined
         : ownSettingsRefusal(method, params, own, this.#input.cwd, (id) => turn.changes.get(id));
     if (refused !== undefined) return this.#rpc.respond(rpcId, refused);
-    // In ask, the engine's own tools that reach only the person or the bot run with no card.
+    // In ask, the engine's own tools that reach only the person or the bot run with no card; a
+    // turn's tasks of its own past the first ask, saying which one each is.
     const call = own === undefined ? undefined : engineToolCall(method, params, this.#engine?.name);
-    if (call !== undefined && OWN_TOOLS.has(call.tool)) {
+    const count = call?.tool === "start_task" ? ++turn.startedTasks : undefined;
+    if (call !== undefined && runsWithNoCard(call.tool, count)) {
       return this.#rpc.respond(rpcId, APPROVE_TOOL_CALL);
     }
-    for (const event of this.#asks.add(rpcId, ask, turn)) this.#emit(event);
+    const shown = count === undefined ? ask : describeAsk(method, params, own, this.#engine, count);
+    for (const event of this.#asks.add(rpcId, shown ?? ask, turn)) this.#emit(event);
   }
 
   #onExit(exit: ProgramExit) {

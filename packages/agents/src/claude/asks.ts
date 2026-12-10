@@ -23,7 +23,7 @@ import type {
 import type { AgentEvent, RequestAnswer, RequestEvent, RequestOption } from "../adapter.ts";
 import { isFileInside } from "../paths.ts";
 import { fromFolder, OWN_SETTINGS_REFUSAL, OwnSettings } from "../settings-files.ts";
-import { engineCard, OWN_TOOLS, type EngineServer } from "../engine-tools.ts";
+import { engineCard, runsWithNoCard, type EngineServer } from "../engine-tools.ts";
 import { shownPath } from "../text.ts";
 import { ASK_TOOL } from "./events.ts";
 
@@ -79,6 +79,8 @@ export class Asks {
   readonly #engine: EngineServer | undefined;
   /** The turn the listed places were last looked up for. */
   #ownTurn: string | null | undefined;
+  /** The running turn's `start_task` calls, let through or asked; a new turn starts again. */
+  #tasks: { turnId: string; count: number } | undefined;
   readonly #waiting = new Map<string, Waiting>();
 
   /**
@@ -179,7 +181,8 @@ export class Asks {
       return { behavior: "deny", message: OWN_SETTINGS_REFUSAL, toolUseID };
     }
     const engineTool = this.#engineTool(toolName, options);
-    if (engineTool !== undefined && OWN_TOOLS.has(engineTool)) {
+    const count = engineTool === "start_task" ? this.#startedTask(turnId) : undefined;
+    if (engineTool !== undefined && runsWithNoCard(engineTool, count)) {
       return { behavior: "allow", updatedInput: input, toolUseID };
     }
     const lasting = this.#lasting(turnId, options.suggestions ?? []);
@@ -193,7 +196,7 @@ export class Asks {
       "approval",
       engineTool === undefined
         ? approvalPrompt(toolName, input, options)
-        : engineCard(this.#engine!, engineTool, input),
+        : engineCard(this.#engine!, engineTool, input, count),
       choices,
     );
     const answer = await this.#wait(event, false, options.signal);
@@ -233,6 +236,12 @@ export class Asks {
     if (server === undefined || !toolName.startsWith(prefix)) return undefined;
     if (options.mcpServer !== undefined && options.mcpServer.name !== server) return undefined;
     return toolName.slice(prefix.length);
+  }
+
+  /** Counts one more `start_task` call of the turn `turnId`; the count with it. */
+  #startedTask(turnId: string): number {
+    if (this.#tasks?.turnId !== turnId) this.#tasks = { turnId, count: 0 };
+    return ++this.#tasks.count;
   }
 
   /**
