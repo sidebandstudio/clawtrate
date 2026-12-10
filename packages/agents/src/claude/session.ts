@@ -143,6 +143,7 @@ export class ClaudeSession implements AgentSession {
       (event) => this.#emit(event),
       input.permissionMode === "ask",
       input.filesFolder,
+      input.cwd,
     );
     const resumed = input.resumeSessionId;
     this.#resuming = resumed !== undefined;

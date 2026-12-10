@@ -1,11 +1,18 @@
 // Claude Code's permission callback: a question to the person (the AskUserQuestion tool) becomes a
 // question request, answered as that tool's result; in the asking mode any other tool call becomes
-// an approval request, but for a read of a file handed to the task. Every request can be declined.
-// Outside the asking mode tools just run.
+// an approval request, but for a read of a file handed to the task, and for a write to one of the
+// bot's own settings files, which is refused without one. Every request can be declined. Outside
+// the asking mode tools just run.
 
 import type { CanUseTool, PermissionResult } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentEvent, RequestAnswer, RequestEvent, RequestOption } from "../adapter.ts";
 import { isFileInside } from "../paths.ts";
+import {
+  fromFolder,
+  namesOwnSettings,
+  OWN_SETTINGS_REFUSAL,
+  ownSettings,
+} from "../settings-files.ts";
 import { graphemes, NOT_ONE_LINE } from "../text.ts";
 import { ASK_TOOL } from "./events.ts";
 
@@ -22,6 +29,18 @@ export const APPROVAL_PATH_MAX_CHARS = 1024;
 /** Claude Code's tool that reads one file, by its absolute `file_path`. */
 const READ_TOOL = "Read";
 
+/**
+ * Claude Code's tools that write a file, by the input that names it: `Write`, `Edit` and
+ * `NotebookEdit` of the SDK's `BUILTIN_TOOL_NAMES`, and `MultiEdit` of earlier versions. A tool
+ * that runs a command (`Bash`, `PowerShell`, `Monitor`) is read by its `command`.
+ */
+const WRITE_TOOLS: ReadonlyMap<string, string> = new Map([
+  ["Write", "file_path"],
+  ["Edit", "file_path"],
+  ["MultiEdit", "file_path"],
+  ["NotebookEdit", "notebook_path"],
+]);
+
 interface Waiting {
   readonly event: RequestEvent;
   readonly freeText: boolean;
@@ -37,13 +56,23 @@ export class Asks {
   readonly #emit: (event: AgentEvent) => void;
   readonly #asking: boolean;
   readonly #filesFolder: string | undefined;
+  readonly #folder: string | undefined;
   readonly #waiting = new Map<string, Waiting>();
 
-  /** `filesFolder`: the task's handed files, which a read takes without asking. */
-  constructor(emit: (event: AgentEvent) => void, asking: boolean, filesFolder?: string) {
+  /**
+   * `filesFolder`: the task's handed files, which a read takes without asking. `folder`: the bot's
+   * own, the session's `cwd`, whose settings files it may not change when asking.
+   */
+  constructor(
+    emit: (event: AgentEvent) => void,
+    asking: boolean,
+    filesFolder?: string,
+    folder?: string,
+  ) {
     this.#emit = emit;
     this.#asking = asking;
     this.#filesFolder = filesFolder;
+    this.#folder = folder;
   }
 
   /** Answers Claude Code's permission callback for a tool call of the turn `turnId`. */
@@ -82,6 +111,9 @@ export class Asks {
     }
     if (!this.#asking || this.#readsHanded(toolName, input)) {
       return { behavior: "allow", updatedInput: input, toolUseID };
+    }
+    if (this.#changesSettings(toolName, input)) {
+      return { behavior: "deny", message: OWN_SETTINGS_REFUSAL, toolUseID };
     }
     const always = (options.suggestions?.length ?? 0) > 0 && !options.suppressAlwaysAllowRule;
     const choices = always
@@ -134,6 +166,20 @@ export class Asks {
       typeof path === "string" &&
       isFileInside(folder, path)
     );
+  }
+
+  /**
+   * A write by a file-writing tool to one of the bot's own settings files, or a command whose text
+   * names one; a relative path is read from the bot's folder, where the session starts.
+   */
+  #changesSettings(toolName: string, input: Record<string, unknown>): boolean {
+    const folder = this.#folder;
+    if (folder === undefined) return false;
+    const field = WRITE_TOOLS.get(toolName);
+    const path = field === undefined ? undefined : input[field];
+    if (typeof path === "string" && ownSettings(folder)(fromFolder(folder, path))) return true;
+    const { command } = input;
+    return typeof command === "string" && namesOwnSettings(command, folder, folder);
   }
 
   /** Emits the answered request; Claude Code gets its result once every part is answered. */

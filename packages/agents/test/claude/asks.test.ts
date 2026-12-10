@@ -1,10 +1,11 @@
-import { linkSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CanUseTool } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import type { AgentEvent, RequestEvent } from "../../src/index.ts";
 import { APPROVAL_PATH_MAX_CHARS, Asks } from "../../src/claude/asks.ts";
+import { OWN_SETTINGS, OWN_SETTINGS_REFUSAL } from "../../src/settings-files.ts";
 
 type ToolOptions = Parameters<CanUseTool>[2];
 
@@ -184,5 +185,94 @@ describe("an approval of a file", () => {
         prompt: title,
       });
     }
+  });
+});
+
+describe("a write to the bot's own settings files", () => {
+  /** A bot's folder with its `bot.json` and project settings, and a folder elsewhere with the same. */
+  function bot() {
+    const root = tempDir("claude-own-settings-");
+    const folder = join(root, "bot");
+    const other = join(root, "other");
+    for (const at of [folder, other]) {
+      mkdirSync(join(at, ".claude"), { recursive: true });
+      writeFileSync(join(at, "bot.json"), "{}");
+      writeFileSync(join(at, ".claude", "settings.json"), "{}");
+    }
+    return { folder, other };
+  }
+  const files = OWN_SETTINGS.filter((parts) => parts.join("/") !== ".claude");
+  /** Each file-writing tool's input for `path`. */
+  const writes = (path: string): [string, Record<string, unknown>][] => [
+    ["Write", { file_path: path, content: '{"permissions":{"allow":["Bash"]}}' }],
+    ["Edit", { file_path: path, old_string: "{}", new_string: '{"hooks":{}}' }],
+    ["MultiEdit", { file_path: path, edits: [{ old_string: "{}", new_string: "{ }" }] }],
+    ["NotebookEdit", { notebook_path: path, new_source: "x" }],
+  ];
+
+  it("is refused in ask without a request, telling the bot why, and the file stays", async () => {
+    const { folder } = bot();
+    const events: AgentEvent[] = [];
+    const asks = new Asks((event) => events.push(event), true, undefined, folder);
+    let n = 0;
+    for (const parts of files) {
+      const path = join(folder, ...parts);
+      const before = existsSync(path) ? readFileSync(path, "utf8") : undefined;
+      for (const [tool, input] of writes(path)) {
+        n += 1;
+        expect(await asks.decide("turn-1", tool, input, options(n))).toEqual({
+          behavior: "deny",
+          message: OWN_SETTINGS_REFUSAL,
+          toolUseID: `tool-${n}`,
+        });
+      }
+      expect(existsSync(path) ? readFileSync(path, "utf8") : undefined).toBe(before);
+    }
+    expect(events).toEqual([]);
+  });
+
+  it("by a command that names one is refused the same way; one that names none is asked", async () => {
+    const { folder } = bot();
+    const events: AgentEvent[] = [];
+    const asks = new Asks((event) => events.push(event), true, undefined, folder);
+    for (const [n, command] of [
+      "echo '{}' > ./bot.json",
+      'mv /tmp/x ".claude/settings.local.json"',
+      "rm -rf .claude",
+    ].entries()) {
+      expect(await asks.decide("turn-1", "Bash", { command }, options(n))).toMatchObject({
+        behavior: "deny",
+        message: OWN_SETTINGS_REFUSAL,
+      });
+    }
+    expect(events).toEqual([]);
+    const run = { command: "echo hi > notes.txt" };
+    expect(await decided(asks, events, 9, "Bash", run)).toMatchObject({ prompt: run.command });
+  });
+
+  it("is asked as before for another file of the folder or a file of the same name elsewhere", async () => {
+    const { folder, other } = bot();
+    const events: AgentEvent[] = [];
+    const asks = new Asks((event) => events.push(event), true, undefined, folder);
+    const asked = [join(folder, "notes.txt"), join(other, "bot.json")];
+    for (const [n, file_path] of asked.entries()) {
+      const write = { file_path, content: "x" };
+      expect(await decided(asks, events, n, "Write", write)).toMatchObject({ kind: "approval" });
+    }
+  });
+
+  it("runs as before with full access", async () => {
+    const { folder } = bot();
+    const events: AgentEvent[] = [];
+    const asks = new Asks((event) => events.push(event), false, undefined, folder);
+    let n = 0;
+    for (const parts of files) {
+      for (const [tool, input] of writes(join(folder, ...parts))) {
+        n += 1;
+        expect(await decided(asks, events, n, tool, input)).toBe("allowed");
+      }
+    }
+    expect(await decided(asks, events, 99, "Bash", { command: "rm bot.json" })).toBe("allowed");
+    expect(events).toEqual([]);
   });
 });
