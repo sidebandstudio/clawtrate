@@ -57,3 +57,10 @@ export function fakeTransport(table: Table): Transport & { calls: Call[] } {
     },
   };
 }
+
+/** The script's answer: one `key=length:value` a line. */
+export function lines(values: Record<string, string>): string {
+  return Object.entries(values)
+    .map(([key, value]) => `${key}=${value.length}:${value}\n`)
+    .join("");
+}
