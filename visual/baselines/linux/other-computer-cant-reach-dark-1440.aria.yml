@@ -10,6 +10,6 @@
   - button "studio, reconnecting."
   - button "Settings"
 - separator "Sidebar width"
-- text: Can't reach studio Clawtrate keeps trying. Your bots carry on there meanwhile. Reconnecting…
-- button "Use this Mac instead"
+- text: Can't reach studio Clawtrate keeps trying. Your bots keep running there. Check that studio is on and online. Reconnecting…
+- button "Try now"
 - status

@@ -36,6 +36,11 @@
   margin-left: auto;
 }
 
+/* A state in the button row stays on the left; the buttons keep together on the right. */
+.settings-card-row.other-actions > .other-state {
+  margin-right: auto;
+}
+
 .facts > div.other-actions + div,
 .facts > div + div.other-actions {
   border-top: 0;

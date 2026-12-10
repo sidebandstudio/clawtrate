@@ -16,7 +16,6 @@ import {
   useRef,
   useState,
   type ReactNode,
-  type Ref,
 } from "react";
 import { useBridge } from "./bridge.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
@@ -56,7 +55,13 @@ export const OTHER_WORDS = {
   copyCode: "Copy code",
   doneThere: (name: string) => `Turning sharing off is done on ${name} itself.`,
   cantReach: (name: string) => `Can't reach ${name}`,
-  cantReachLine: "Clawtrate keeps trying. Your bots carry on there meanwhile.",
+  cantReachLine: "Clawtrate keeps trying. Your bots keep running there.",
+  /** What to check, by the kind of address the computer has. */
+  check: (name: string, tailscale: boolean) =>
+    tailscale
+      ? `Check that ${name} is on and connected to Tailscale.`
+      : `Check that ${name} is on and online.`,
+  tryNow: "Try now",
   /** The rail's own word for this state. */
   trying: "Reconnecting…",
   ended: (here: string, name: string) => `${sentence(here)} is no longer connected to ${name}`,
@@ -407,15 +412,31 @@ function useFocusOnShow(focus: boolean) {
   return main;
 }
 
-/** "Use this Mac instead", on every card of the other computer's, and what else they press. */
-function useWayBack(other: OtherComputer, main?: Ref<HTMLButtonElement>) {
+/**
+ * Whether an address is a Tailscale one: a name under `.ts.net`, or an address in Tailscale's
+ * ranges: the shared IPv4 block 100.64/10, or its own IPv6 prefix, whose first three groups are
+ * fd7a, 115c and a1e0.
+ */
+export function isTailscaleHost(host: string): boolean {
+  const bare = host
+    .toLowerCase()
+    .replace(/^\[([^\]]+)\](?::\d+)?$/, "$1")
+    .replace(/:\d+$/, "");
+  if (bare.endsWith(".ts.net")) return true;
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(bare);
+  if (v4) return v4[1] === "100" && Number(v4[2]) >= 64 && Number(v4[2]) <= 127;
+  const [first, second, third] = bare.split(":");
+  return first === "fd7a" && second === "115c" && third === "a1e0";
+}
+
+/** "Use this Mac instead", in Settings › Computer; the window's cards leave it out. */
+function useWayBack(other: OtherComputer) {
   const bridge = useBridge();
   const open = useOpenOtherComputer();
   const backHere = (
     <button
       type="button"
       className="button"
-      ref={main}
       onClick={() => void bridge.send({ type: "otherComputerUse", computer: "this" })}
     >
       {OTHER_WORDS.useHere(other.here)}
@@ -424,10 +445,14 @@ function useWayBack(other: OtherComputer, main?: Ref<HTMLButtonElement>) {
   return { backHere, open, bridge };
 }
 
-/** Panel 5: said once, keeps trying, and offers the way back. */
-export function CantReachCard({ other, focus = false }: { other: OtherComputer; focus?: boolean }) {
-  const main = useFocusOnShow(focus);
-  const { backHere } = useWayBack(other, main);
+/**
+ * Panel 5: said once, keeps trying, says what to check, and Try now reconnects at once. `cover`:
+ * the card the window shows instead of a chat, which starts the keyboard on Try now and has no
+ * way back to this computer, whose bots are mostly elsewhere.
+ */
+export function CantReachCard({ other, cover = false }: { other: OtherComputer; cover?: boolean }) {
+  const main = useFocusOnShow(cover);
+  const { backHere, bridge } = useWayBack(other);
   return (
     <div className="facts settings-card" data-testid="other-cant-reach">
       <div className="settings-card-row">
@@ -437,20 +462,33 @@ export function CantReachCard({ other, focus = false }: { other: OtherComputer; 
             {OTHER_WORDS.cantReach(other.name)}
           </span>
           <small>{OTHER_WORDS.cantReachLine}</small>
+          <small>{OTHER_WORDS.check(other.name, isTailscaleHost(other.host))}</small>
         </span>
-        <span className="settings-card-state">
+      </div>
+      <div className="settings-card-row other-actions">
+        {/* The state on the left of the button row, Try now on the right, as panel 7 draws it. */}
+        <span className="settings-card-state other-state">
           <span className="settings-card-dot" aria-hidden="true" />
           {OTHER_WORDS.trying}
         </span>
+        {!cover && backHere}
+        <button
+          type="button"
+          className="button"
+          data-variant="primary"
+          ref={main}
+          onClick={() => void bridge.send({ type: "retry" })}
+        >
+          {OTHER_WORDS.tryNow}
+        </button>
       </div>
-      <div className="settings-card-row other-actions">{backHere}</div>
     </div>
   );
 }
 
-/** Panel 6: that engine let this computer go; a new link brings it back. */
-export function EndedCard({ other, focus = false }: { other: OtherComputer; focus?: boolean }) {
-  const main = useFocusOnShow(focus);
+/** Panel 6: that engine let this computer go; a new link brings it back. `cover` as above. */
+export function EndedCard({ other, cover = false }: { other: OtherComputer; cover?: boolean }) {
+  const main = useFocusOnShow(cover);
   const { backHere, open } = useWayBack(other);
   return (
     <div className="facts settings-card" data-testid="other-ended">
@@ -463,7 +501,7 @@ export function EndedCard({ other, focus = false }: { other: OtherComputer; focu
         </span>
       </div>
       <div className="settings-card-row other-actions">
-        {backHere}
+        {!cover && backHere}
         <button
           type="button"
           className="button"
@@ -613,9 +651,9 @@ export function OtherComputerCover({ connection }: { connection: ConnectionState
     <div className="other-screen" data-testid="other-screen">
       <div className="other-screen-card">
         {otherState(connection) === "ended" ? (
-          <EndedCard other={other} focus />
+          <EndedCard other={other} cover />
         ) : (
-          <CantReachCard other={other} focus />
+          <CantReachCard other={other} cover />
         )}
       </div>
     </div>
