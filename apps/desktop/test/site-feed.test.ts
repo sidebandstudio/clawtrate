@@ -48,6 +48,7 @@ import {
 import { parseFeed } from "../src/main/update/feed.ts";
 import { MAX_WHATS_NEW_BYTES, parseWhatsNew } from "../src/main/update/whats-new.ts";
 import { engineFor, feedServer, json, type FeedServer } from "./update/harness.ts";
+import { ENGINE_FEED_LIMIT, ENGINE_PACKAGE_LIMIT } from "../packaging/update-defines.ts";
 
 /** Each zip as GitHub serves it here: 100 bytes. */
 const ZIP = "z".repeat(100);
@@ -1314,6 +1315,38 @@ describe("the engine's update feed", () => {
       "is not signed by a key the engine takes",
     );
     expect(UPDATE_KEYS.length).toBeGreaterThan(0);
+  });
+
+  it("refuses a feed the engine's update would not read", async () => {
+    const keysFor = [KEY];
+    const refused = async (feed: Buffer, tarball?: Parameters<typeof engineRow>[3]) => {
+      const sig = signed(feed);
+      const get = serving({
+        [at(TAG, ENGINE_FEED_NAME)]: feed,
+        [at(TAG, ENGINE_SIGNATURE_NAME)]: sig,
+      });
+      return writeEngineFeed(site, get, [engineRow(VERSION, feed, sig, tarball)], keysFor);
+    };
+    // A byte-order mark, which the engine's JSON.parse refuses.
+    await expect(
+      refused(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), engineFeed()])),
+    ).rejects.toThrow("starts with a byte-order mark");
+    // Past the engine's 16 KiB.
+    await expect(
+      refused(engineFeed(VERSION, (f) => Object.assign(f, { pad: "x".repeat(ENGINE_FEED_LIMIT) }))),
+    ).rejects.toThrow(`is larger than ${ENGINE_FEED_LIMIT} bytes`);
+    // A tarball past what the engine's update takes, as the feed and GitHub both say.
+    const big = ENGINE_PACKAGE_LIMIT + 1;
+    await expect(
+      refused(
+        engineFeed(VERSION, (f) => (f.files["linux-x64"]!.size = big)),
+        (target, index) => ({
+          size: target === "linux-x64" ? big : 5000 + index,
+          digest: `sha256:${tarballSha(target)}`,
+        }),
+      ),
+    ).rejects.toThrow("as GitHub holds it");
+    expect(existsSync(join(site, "updates"))).toBe(false);
   });
 
   it("writes the newest engine-carrying beta's feed and signature byte for byte", async () => {

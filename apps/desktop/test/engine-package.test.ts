@@ -36,7 +36,7 @@ import {
 import { ENGINE_NODE_VERSION, nodeTarball, type EngineTarget } from "../packaging/engine-pins.ts";
 import {
   FEED_KEY_NAME,
-  FEED_PUBLIC_KEY,
+  FEED_PUBLIC_KEYS,
   NODE_IDENTIFIER,
   signFeed,
 } from "../packaging/engine-sign.ts";
@@ -212,7 +212,7 @@ function world(options: WorldOptions = {}) {
     env: { SOURCE_DATE_EPOCH: "1765280000" },
     root,
     state,
-    feedPublicKey: String(feedKeys.publicKey.export({ format: "pem", type: "spki" })),
+    feedPublicKeys: [String(feedKeys.publicKey.export({ format: "pem", type: "spki" }))],
     pins: PINS,
     cache,
     exit: (code) => void exits.push(code),
@@ -522,7 +522,7 @@ describe("the feed's signature", () => {
     const keys = generateKeyPairSync("ed25519");
     const feed = Buffer.from('{"format":1}\n');
     const publicPem = String(keys.publicKey.export({ format: "pem", type: "spki" }));
-    const sig = signFeed(feed, keys.privateKey, publicPem);
+    const sig = signFeed(feed, keys.privateKey, [publicPem]);
     expect(sig.endsWith("\n")).toBe(true);
     expect(verify(null, feed, keys.publicKey, Buffer.from(sig.trim(), "base64"))).toBe(true);
     expect(
@@ -539,8 +539,22 @@ describe("the feed's signature", () => {
     );
   });
 
-  it("is checked against a key the engine's update-keys.ts lists", () => {
-    expect(UPDATE_KEYS).toContain(FEED_PUBLIC_KEY);
+  it("is checked against every key the engine's update-keys.ts lists", () => {
+    expect(FEED_PUBLIC_KEYS).toEqual(UPDATE_KEYS);
+  });
+
+  it("still signs with a listed key once a newer one is listed beside it", () => {
+    const pem = (key: ReturnType<typeof generateKeyPairSync>["publicKey"]) =>
+      String(key.export({ format: "pem", type: "spki" }));
+    const old = generateKeyPairSync("ed25519");
+    const next = generateKeyPairSync("ed25519");
+    const feed = Buffer.from('{"format":1}\n');
+    expect(() =>
+      signFeed(feed, old.privateKey, [pem(old.publicKey), pem(next.publicKey)]),
+    ).not.toThrow();
+    expect(() => signFeed(feed, old.privateKey, [pem(next.publicKey)])).toThrow(
+      "does not verify against the engine's public key",
+    );
   });
 });
 

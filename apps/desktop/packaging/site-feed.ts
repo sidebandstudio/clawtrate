@@ -66,6 +66,7 @@ import {
 } from "./beta-files.ts";
 import { ENGINE_TARGETS } from "./engine-pins.ts";
 import { artifactName } from "./feed.ts";
+import { ENGINE_FEED_LIMIT, ENGINE_PACKAGE_LIMIT } from "./update-defines.ts";
 
 export interface ReleaseRow {
   tag_name: string;
@@ -491,6 +492,10 @@ export async function writeEngineFeed(
   };
   const feed = await releaseBytes(get, tag, asset(ENGINE_FEED_NAME));
   const signature = await releaseBytes(get, tag, asset(ENGINE_SIGNATURE_NAME));
+  // What the engine's update reads: no larger, and no byte-order mark, which its parse refuses.
+  if (feed.length > ENGINE_FEED_LIMIT) refuse(`is larger than ${ENGINE_FEED_LIMIT} bytes`);
+  if (feed[0] === 0xef && feed[1] === 0xbb && feed[2] === 0xbf)
+    refuse("starts with a byte-order mark");
   const base64 = signature.toString("latin1").replace(/\n$/, "");
   const raw = Buffer.from(base64, "base64");
   if (
@@ -525,6 +530,7 @@ export async function writeEngineFeed(
       tarball.state !== "uploaded" ||
       tarball.browser_download_url !== address ||
       !Number.isSafeInteger(entry.size) ||
+      (entry.size as number) > ENGINE_PACKAGE_LIMIT ||
       tarball.size !== entry.size ||
       typeof entry.sha256 !== "string" ||
       !/^[0-9a-f]{64}$/.test(entry.sha256) ||

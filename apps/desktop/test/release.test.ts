@@ -21,12 +21,16 @@ import {
 import {
   checkoutCommit,
   engineDefines,
+  ENGINE_FEED_LIMIT,
+  ENGINE_PACKAGE_LIMIT,
   releaseDate,
   updateDefines,
   withCommit,
 } from "../packaging/update-defines.ts";
 import type { EnginePackage } from "../src/main/engine-package.ts";
 import { parseFeed } from "../src/main/update/feed.ts";
+import { MAX_FEED_BYTES, MAX_PACKAGE_BYTES } from "../../../packages/engine/src/update.ts";
+import { PACKAGE_SIZE_LIMIT } from "../../../packages/machines/src/package.ts";
 
 const APP = join(import.meta.dirname, "..");
 
@@ -547,12 +551,18 @@ describe("the engine the app bundles, and the engine package its release ships",
       (f: Feed) => (f.files["linux-x64"]!.url = url("linux-x64", "0.1.1-beta.20261209.1")),
       "linux-x64's address",
     ],
-    ["a size of 0", (f: Feed) => (f.files["linux-x64"]!.size = 0), "positive whole number"],
+    ["a size of 0", (f: Feed) => (f.files["linux-x64"]!.size = 0), "whole number from 1 to"],
     [
       "a size that is not whole",
       (f: Feed) => (f.files["linux-x64"]!.size = 1.5),
-      "positive whole number",
+      "whole number from 1 to",
     ],
+    [
+      "a size past what the engine and the app take",
+      (f: Feed) => (f.files["linux-x64"]!.size = ENGINE_PACKAGE_LIMIT + 1),
+      "whole number from 1 to",
+    ],
+    ["another format", (f: Feed) => (f.format = 2), "is not format 1"],
     [
       "an upper-case SHA-256",
       (f: Feed) => (f.files["linux-x64"]!.sha256 = "A".repeat(64)),
@@ -570,6 +580,12 @@ describe("the engine the app bundles, and the engine package its release ships",
     ],
   ])("refuses the build for a feed with %s", (_, change, why) => {
     expect(() => defines(feed(change))).toThrow(why);
+  });
+
+  it("holds the same limits as the engine's update and the app's install", () => {
+    expect(ENGINE_FEED_LIMIT).toBe(MAX_FEED_BYTES);
+    expect(ENGINE_PACKAGE_LIMIT).toBe(MAX_PACKAGE_BYTES);
+    expect(ENGINE_PACKAGE_LIMIT).toBe(PACKAGE_SIZE_LIMIT);
   });
 
   it("refuses a feed without the version it must match, or that is not JSON", () => {
