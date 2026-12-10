@@ -1700,6 +1700,14 @@ describe("the menu closes", () => {
 });
 
 describe("a new task's composer", () => {
+  it("rides the keyboard as a task's composer does (#2060)", async () => {
+    const { client } = await openTask();
+    const drawn = await draw(client, { newTask: true });
+    const padding = drawn.renderer.root.findByType(KeyboardPadding);
+    expect(padding.findAll((node) => node === field(drawn))).toHaveLength(1);
+    client.stop();
+  });
+
   it('has "@" as a task\'s does, and not "/", which lists a task\'s own; its first message carries the mention', async () => {
     const { client, gateway } = await openTask();
     lists(gateway);

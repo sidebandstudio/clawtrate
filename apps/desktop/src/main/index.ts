@@ -89,6 +89,8 @@ import {
   pastedSetupLink,
 } from "./other-computer-commands.ts";
 import { answerMachineCommand, isMachineCommand } from "./machine-commands.ts";
+import { answerPhoneWifiCommand, isPhoneWifiCommand } from "./phone-wifi-commands.ts";
+import { phoneWifiHost, type OwnerEngine, type PhoneWifiHost } from "../host/phone-wifi.ts";
 import { ENGINE_PACKAGE } from "./engine-package.ts";
 import { machineTransport } from "./machines/transport.ts";
 import {
@@ -225,6 +227,8 @@ let engineProcess: DesktopEngine | null = null;
  * client, once it listens.
  */
 let engine: MachinesRuntime | null = null;
+/** A phone on the same Wi-Fi, on this computer's own engine, whichever computer's bots show. */
+let thisMacPhone: PhoneWifiHost | null = null;
 
 /** This Mac for the bot (`computer.ts`): the helper, the prompts and the pill; null off a Mac. */
 const thisMacHost = computerHost(
@@ -860,6 +864,7 @@ async function startOnEngine(): Promise<boolean> {
   )
     ? safeStorageBox(safeStorage, process.platform)
     : null;
+  thisMacPhone = phoneWifiHost(started.client as unknown as OwnerEngine);
   engine = await withMachines({
     computers: await withOtherComputer({
       local: started,
@@ -1080,6 +1085,9 @@ async function main(): Promise<void> {
     // A machine reached over SSH: what runs there runs only for the app's own page.
     if (isMachineCommand(command))
       return answerMachineCommand(command, engine, stillAppPage(event));
+    // This computer on the same Wi-Fi, and Turn off sharing: the same guard, on its own engine.
+    if (isPhoneWifiCommand(command))
+      return answerPhoneWifiCommand(command, thisMacPhone, stillAppPage(event));
     // A pasted setup code is a credential too: the same guard, and only kinds come back (F-508).
     if (isSetupCodeCommand(command))
       return answerSetupCodeCommand(command, gateway().setup, stillAppPage(event));

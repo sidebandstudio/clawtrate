@@ -9,10 +9,10 @@
 // `clawtrate-engine-<v>-<target>/`: a launcher in `bin/`, Node.js and the engine in `lib/`, a
 // manifest and the licences. A macOS Node.js must run on the oldest macOS the desktop supports.
 // A Linux one needs libatomic, which a plain server may lack: the package carries Ubuntu's in
-// `lib/`, with its licence, and `patchelf` points Node.js's RUNPATH at its own folder. Signed, it
-// signs and notarizes the macOS Node.js (engine-sign.ts) and signs engine-feed.json with the
-// vault's Ed25519 key. Each folder becomes a tarball with the same bytes on every run from the
-// same commit and the same patchelf, beside engine-feed.json and engine-SHA256SUMS.
+// `lib/`, with its licence, and `patchelf`, at the version engine-pins.ts pins, points Node.js's
+// RUNPATH at its own folder. Signed, it signs and notarizes the macOS Node.js (engine-sign.ts) and
+// signs engine-feed.json with the vault's Ed25519 key. Each folder becomes a tarball with the same
+// bytes on every run from the same commit, beside engine-feed.json and engine-SHA256SUMS.
 // The files go on the same GitHub release as that version's Mac beta, tag `v<version>`, whose
 // `feed.json` is the desktop's: hence the `engine-` names. Nothing here makes a tag or publishes.
 //
@@ -43,6 +43,7 @@ import {
   ENGINE_LIBATOMIC,
   ENGINE_NODE_SHA256,
   ENGINE_NODE_VERSION,
+  ENGINE_PATCHELF_VERSION,
   ENGINE_TARGETS,
   isLinuxTarget,
   LIBATOMIC_COPYRIGHT_PATH,
@@ -173,6 +174,8 @@ export interface Manifest {
   commit: string;
   node: string;
   target: EngineTarget;
+  /** On Linux: the patchelf version that set Node.js's RUNPATH. */
+  patchelf?: string;
 }
 
 export const manifestText = (manifest: Manifest) => `${JSON.stringify(manifest, null, 2)}\n`;
@@ -458,12 +461,18 @@ export function libatomicFiles(
   return { library, copyright };
 }
 
-export const PATCHELF_MISSING =
-  "Install patchelf to package the Linux engine (brew install patchelf, or sudo apt-get install -y patchelf).";
+export const PATCHELF_MISSING = `Install patchelf ${ENGINE_PATCHELF_VERSION} to package the Linux engine (brew install patchelf, or see docs/development/releases.md).`;
 
-/** Stops with one sentence unless `patchelf` runs. */
+/** The sentence for a patchelf of another version than the pinned one. */
+export const patchelfMismatch = (found: string) =>
+  `patchelf ${found} is installed, but the Linux engine is packaged with patchelf ${ENGINE_PATCHELF_VERSION} exactly (see docs/development/releases.md).`;
+
+/** Stops with one sentence unless `patchelf` runs and is the pinned version. */
 function requirePatchelf(runner: Run): void {
-  if (runner("patchelf", ["--version"]).status !== 0) stop(PATCHELF_MISSING);
+  const said = runner("patchelf", ["--version"]);
+  if (said.status !== 0) stop(PATCHELF_MISSING);
+  const found = /^patchelf (\S+)$/.exec(said.stdout.trim())?.[1];
+  if (found !== ENGINE_PATCHELF_VERSION) stop(patchelfMismatch(found ?? "of an unknown version"));
 }
 
 /**
@@ -759,7 +768,13 @@ export async function packageEngine(
         launcher: LAUNCHER,
         node: readFileSync(nodeFile(target, "node")),
         engine,
-        manifest: { version, commit, node: ENGINE_NODE_VERSION, target },
+        manifest: {
+          version,
+          commit,
+          node: ENGINE_NODE_VERSION,
+          target,
+          ...(isLinuxTarget(target) ? { patchelf: ENGINE_PATCHELF_VERSION } : {}),
+        },
         nodeLicense: readFileSync(nodeFile(target, "LICENSE")),
         notices: readFileSync(notices),
         ...(isLinuxTarget(target)
