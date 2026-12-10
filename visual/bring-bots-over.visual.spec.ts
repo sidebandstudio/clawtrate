@@ -188,7 +188,8 @@ async function firstRun(
       const { clawtrateFixture } = window as unknown as {
         clawtrateFixture: Fixture & { chooseFolder?: () => Promise<string | null> };
       };
-      if (folder) clawtrateFixture.chooseFolder = async () => null;
+      // The folder the picker gives, set before the page draws: the page takes the picker then.
+      if (folder) clawtrateFixture.chooseFolder = async () => "/Volumes/Backup/openclaw";
       clawtrateFixture.setState((state) => ({
         ...state,
         connection: {
@@ -457,12 +458,6 @@ for (const theme of ["dark", "light"] as const) {
         const chooseFolder = async (page: Page, answer: Record<string, unknown>) => {
           const opened = await sheet(page, theme, { folder: true });
           await answers(page, answer);
-          await page.evaluate(() => {
-            const { clawtrateFixture } = window as unknown as {
-              clawtrateFixture: { chooseFolder?: () => Promise<string | null> };
-            };
-            clawtrateFixture.chooseFolder = async () => "/Volumes/Backup/openclaw";
-          });
           await opened.getByTestId("bring-folder").getByRole("button").click();
           return opened;
         };
