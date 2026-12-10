@@ -242,7 +242,7 @@ describe("ci.yml", () => {
       "push",
       "workflow_dispatch",
     ]);
-    expect(workflow.on.push).toEqual({ branches: ["main"] });
+    expect(workflow.on.push).toEqual({ branches: ["main", "clawtrate-engine-v2"] });
   });
 });
 

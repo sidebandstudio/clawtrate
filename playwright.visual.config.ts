@@ -55,7 +55,7 @@ const macosSetOnly =
  * Light scenes. Unset: every test runs. `twinless`, as CI's pull request runs set it: a test whose
  * title says light, and whose title with dark in its place is also a test, is left out. With
  * pictures off it checks the same words as its dark twin. A light test with no dark twin still
- * runs, and a push to main runs every one.
+ * runs, and a push runs every one.
  */
 const LIGHT = process.env.CLAWTRATE_VISUAL_LIGHT || undefined;
 if (LIGHT !== undefined && LIGHT !== "twinless")

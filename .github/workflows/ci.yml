@@ -1,8 +1,10 @@
 name: CI
 
 on:
+  # A push runs every job, so what a pull request leaves out (the light tests with a dark twin,
+  # the macOS screenshot set) still runs after each merge, on main and on the engine branch.
   push:
-    branches: [main]
+    branches: [main, clawtrate-engine-v2]
   pull_request:
   merge_group:
   workflow_dispatch:
@@ -163,7 +165,7 @@ jobs:
 
   # What needs a Mac: the native helpers' tests, local connect's proof, the desktop update tests,
   # Mac packaging and, except on a pull request, the macOS screenshot set. On a pull request it
-  # runs only when its own sources change (the changes job); every push to main runs it.
+  # runs only when its own sources change (the changes job); every push runs it.
   macos:
     needs: changes
     if: needs.changes.outputs.macos == 'true'
@@ -245,8 +247,8 @@ jobs:
           echo "CLAWTRATE_OTHER_ACCOUNT_LISTENER=19417:$fixture/log" >> "$GITHUB_ENV"
       - run: OPENCLAW_BIN="$(npm prefix --global)/bin/openclaw" CLAWTRATE_LOCAL_GATEWAY=1 pnpm exec vitest run apps/desktop/test/local-prove.test.ts apps/desktop/test/local-connect.test.ts apps/desktop/test/setup-connect-boundaries.test.ts apps/desktop/test/local-setup.test.ts
       # On a Mac this runs only the macOS set (playwright.visual.config.ts). With pictures off it
-      # checks the same words as the visual-linux job, so a pull request leaves it to main's push
-      # run and to a run by hand.
+      # checks the same words as the visual-linux job, so a pull request leaves it to the push run
+      # after its merge and to a run by hand.
       - if: github.event_name != 'pull_request'
         run: pnpm exec playwright install chromium
       - if: github.event_name != 'pull_request'
@@ -290,7 +292,7 @@ jobs:
       # The github reporter puts each runner's summary on the run's page, naming each test that
       # passed only on its retry, so a flaky check is seen without opening every log.
       # A pull request's run leaves out the light tests that have a dark twin (their words are the
-      # same); main's push run and a run by hand run every one.
+      # same); a push's run and a run by hand run every one.
       - run: bash visual/linux/run.sh --shard=${{ matrix.shard }}/16 --reporter=list,github
         env:
           CLAWTRATE_VISUAL_IMAGE: clawtrate-visual
@@ -307,7 +309,7 @@ jobs:
 
   # `pnpm scenarios` on the development gateway's own pinned OpenClaw, the version
   # docs/decisions.md names (#693). On a pull request it runs only when the changes job says the
-  # check's files changed; every push to main runs it. openclaw-latest.yml runs the same check
+  # check's files changed; every push runs it. openclaw-latest.yml runs the same check
   # against npm's newest OpenClaw.
   scenario-check:
     needs: changes
