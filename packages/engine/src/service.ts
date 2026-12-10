@@ -17,7 +17,6 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
-  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -503,6 +502,12 @@ export function rotateServiceLog(
   }
 }
 
+/** How `stableProgram` looks at a path: without following a link, and following it. */
+export interface StableLook {
+  lstat(path: string): Pick<Stats, "isSymbolicLink">;
+  stat(path: string): Pick<Stats, "dev" | "ino" | "isFile">;
+}
+
 /** The link beside a packaged engine's version folders that names the version in use. */
 export const CURRENT_LINK = "current";
 
@@ -516,6 +521,7 @@ export const CURRENT_LINK = "current";
 export function stableProgram(
   node: string,
   entry: string,
+  look: StableLook = { lstat: lstatSync, stat: statSync },
 ): { node: string; entry: string; current: boolean } {
   const lib = dirname(entry);
   const version = dirname(lib);
@@ -524,9 +530,12 @@ export function stableProgram(
   if (basename(entry) !== "engine.mjs" || basename(lib) !== "lib") return asItIs;
   const current = join(root, CURRENT_LINK);
   try {
-    if (!lstatSync(current).isSymbolicLink()) return asItIs;
-    if (realpathSync(current) !== realpathSync(version)) return asItIs;
-    if (!statSync(join(lib, "node")).isFile()) return asItIs;
+    if (!look.lstat(current).isSymbolicLink()) return asItIs;
+    // The same folder by its device and file numbers, never by the spelling of its path, which a
+    // file system that does not tell case apart may give either way.
+    const [named, own] = [look.stat(current), look.stat(version)];
+    if (named.dev !== own.dev || named.ino !== own.ino) return asItIs;
+    if (!look.stat(join(lib, "node")).isFile()) return asItIs;
   } catch {
     return asItIs;
   }

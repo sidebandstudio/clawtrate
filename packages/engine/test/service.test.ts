@@ -642,6 +642,55 @@ describe("a packaged engine's service", () => {
     as(NODE, join(bare.lib("1.0.0"), "engine.mjs"));
   });
 
+  it("knows the current link's folder by its identity, not by its path's spelling", () => {
+    // A file system that does not tell case apart: `current` holds `1.0.0-RC`, the folder is
+    // `1.0.0-rc`, and both are one folder. The lookups stand in for that system's.
+    const root = "/made/up/person/.clawtrate-engine/program";
+    const lib = `${root}/1.0.0-rc/lib`;
+    const folder = (dev: number, ino: number) => ({ dev, ino, isFile: () => false });
+    const lookOf = (current: { dev: number; ino: number }) => ({
+      lstat: (path: string) => ({ isSymbolicLink: () => path === `${root}/current` }),
+      stat: (path: string) => {
+        if (path === `${root}/current`) return { ...current, isFile: () => false };
+        if (path === `${root}/1.0.0-rc`) return folder(7, 42);
+        if (path === `${lib}/node`) return { dev: 7, ino: 43, isFile: () => true };
+        throw Object.assign(new Error("not there"), { code: "ENOENT" });
+      },
+    });
+    const named = stableProgram(`${lib}/node`, `${lib}/engine.mjs`, lookOf({ dev: 7, ino: 42 }));
+    expect(named).toEqual({
+      node: `${root}/current/lib/node`,
+      entry: `${root}/current/lib/engine.mjs`,
+      current: true,
+    });
+    // Another folder, by its file number or its device: named as it is.
+    for (const other of [
+      { dev: 7, ino: 99 },
+      { dev: 8, ino: 42 },
+    ]) {
+      expect(stableProgram(`${lib}/node`, `${lib}/engine.mjs`, lookOf(other))).toEqual({
+        node: `${lib}/node`,
+        entry: `${lib}/engine.mjs`,
+        current: false,
+      });
+    }
+  });
+
+  it("takes two links to one folder for the same folder", () => {
+    const p = packaged(["1.0.0"]);
+    // `current` names the version through another link, so the two paths are spelled apart.
+    symlinkSync("1.0.0", join(p.root, "in-use"));
+    rmSync(join(p.root, "current"));
+    symlinkSync("in-use", join(p.root, "current"));
+    expect(stableProgram(join(p.lib("1.0.0"), "node"), join(p.lib("1.0.0"), "engine.mjs"))).toEqual(
+      {
+        node: join(p.root, "current", "lib", "node"),
+        entry: join(p.root, "current", "lib", "engine.mjs"),
+        current: true,
+      },
+    );
+  });
+
   it("says an update was not applied when the engine does not say its version", async () => {
     const line =
       "The service still runs the version it had, as its engine did not say which version it runs; run clawtrate-engine service install again to apply 2.0.0.";
