@@ -1,11 +1,14 @@
 - status
 - dialog "Settings":
-  - region "Details":
+  - region "Machines":
     - button "Close settings"
-    - button "Back to Computer"
-    - heading "Details" [level=3]
-    - term: Version
-    - definition: 2026.10.6
+    - button "Back to settings"
+    - heading "Machines" [level=3]
+    - button "homelabYour bots Over SSH"
+    - text: Connected This Mac Bots here work while this Mac is on.
+    - button "Switch"
+    - button "Add a machine Over SSH, or with a setup code"
+    - button "Phones and other apps Connect a phone to homelab"
   - status
 - region "Conversation":
   - button "Back to bots"

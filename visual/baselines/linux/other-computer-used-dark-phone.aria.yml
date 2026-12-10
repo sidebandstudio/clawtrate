@@ -1,62 +1,25 @@
-- banner: Clawtrate
 - status
 - dialog "Settings":
-  - navigation "Settings":
-    - heading "Settings" [level=2]
-    - button "Accounts"
-    - button "General"
-    - button "Usage"
-    - button "Computer"
-    - button "Updates"
-    - paragraph: Clawtrate 0.1.0
-  - region "Computer":
+  - region "Machines":
     - button "Close settings"
-    - heading "Computer" [level=3]
-    - text: This Mac Your bots run here. Running
-    - button "Details"
-    - text: Connecting a phone isn't available yet.
+    - button "Back to settings"
+    - heading "Machines" [level=3]
+    - button "This MacYour bots Bots here work while this Mac is on."
+    - text: Running
+    - button "Add a machine Over SSH, or with a setup code"
+    - button "Phones and other apps Connect a phone to this Mac"
+    - dialog "Add a machine":
+      - heading "Add a machine" [level=2]
+      - button "Close"
+      - paragraph: The name you use with ssh, like homelab or you@server.example.com.
+      - textbox "The name you use with ssh, like homelab or you@server.example.com."
+      - button "Have a setup code?"
+      - button "Add" [disabled]
+      - paragraph: Clawtrate uses your own SSH setup and keeps no keys or passwords.
   - status
-- navigation "Bots":
-  - button "Routines"
-  - 'button "Sort bots: Recent activity"'
-  - button "Search"
-  - button "New"
-  - list:
-    - listitem:
-      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
-      - list "Otto's tasks":
-        - listitem:
-          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
-        - listitem:
-          - button "Disk almost full on the media box"
-        - listitem:
-          - button "Weekly backup check, unread": Weekly backup check
-        - listitem:
-          - button "Certificate renewal warning"
-        - listitem:
-          - button "Router firmware"
-        - listitem:
-          - button "Printer offline again"
-        - listitem:
-          - button "Show all 14"
-        - listitem:
-          - button "New task"
-        - listitem:
-          - button "Archived"
-    - listitem:
-      - button "Juniper, 3 tasks, unread, research": Juniper research
-    - listitem:
-      - button "Marlow, editing": Marlow editing
-    - listitem:
-      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
-    - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
-  - status
-  - button "This Mac, running."
-  - button "Settings"
-- separator "Sidebar width"
 - region "Conversation":
-  - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
   - button "Show work panel"
   - region "Transcript":
     - heading "Disk almost full on the media box" [level=1]
@@ -124,3 +87,12 @@
   - button "Send" [disabled]
   - status
 - status
+- dialog "Connect to another computer":
+  - heading "Connect to another computer" [level=2]
+  - button "Close"
+  - paragraph: Paste the setup code from the computer your bots run on.
+  - textbox "Setup code": clawtrate://pair?host=studio.example.net&code=PICTURESONLYABCDEFGH
+  - alert:
+    - paragraph: This code couldn't be used. It may have been used already. Make a new one on that computer.
+  - button "Where do I get one?"
+  - button "Connect"
