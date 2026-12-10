@@ -88,7 +88,8 @@ import { setBotSettingsOpener } from "./bots/settings-request.ts";
 import { NewBot } from "./bots/NewBot.tsx";
 import { BotComputer } from "./setup/BotComputer.tsx";
 import { FirstRun } from "./setup/FirstRun.tsx";
-import { BringBotsOver } from "./import/BringBotsOver.tsx";
+import { BringBotsOver, BringNotice } from "./import/BringBotsOver.tsx";
+import { setBringOverHandler } from "./import/door.ts";
 import { useBringOver, useFound } from "./import/run.ts";
 import { WhereBotsLive } from "./setup/WhereBotsLive.tsx";
 import { setAgentsPageHandler } from "./setup/agents-page.ts";
@@ -501,6 +502,7 @@ export function Shell({
     interactive && engineAgents.length > 0 && (agentsPage === null ? firstBotSetup : !!agentsPage);
   // Bring your bots over, opened from the first run or the machine's ready page.
   const [bringOpen, setBringOpen] = useState(false);
+  useEffect(() => setBringOverHandler(() => setBringOpen(true)), []);
   // In the desktop app on this computer's own engine, the first run asks first where the bots
   // live (WhereBotsLive); on a machine set up over SSH it goes on there, by its name.
   const machine = state.connection.machine;
@@ -1818,6 +1820,14 @@ export function Shell({
               setBringOpen(false);
               lookAgain();
             }}
+          />
+        )}
+        {!bringOpen && (
+          <BringNotice
+            run={bringOver.run}
+            onShow={() => setBringOpen(true)}
+            onRetry={bringOver.retry}
+            onClose={bringOver.clear}
           />
         )}
         {botComputer !== null && (

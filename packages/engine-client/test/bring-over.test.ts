@@ -13,7 +13,12 @@ async function broughtOver() {
   const me = await peer(address);
   const homes = await me.apply({ type: "importHomes" });
   expect(homes).toEqual([
-    { id: expect.stringMatching(/^openclaw-/), product: "openclaw", readable: true },
+    {
+      id: expect.stringMatching(/^openclaw-/),
+      product: "openclaw",
+      name: "openclaw",
+      readable: true,
+    },
   ]);
   const home = homes[0]!.id;
   const preview = await me.apply({ type: "importPreview", home });

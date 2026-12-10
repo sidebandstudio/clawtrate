@@ -41,8 +41,11 @@ export const BRING_WORDS = {
   runsOn: "Runs on",
   footnote: (product: ImportProduct) =>
     product === "hermes"
-      ? "Chats arrive as finished tasks. Routines and check-ins arrive paused. Sign-ins and keys stay behind."
-      : "Each bot's main chat arrives in its conversation; its other chats as finished tasks. Routines and check-ins arrive paused. Sign-ins and keys stay behind.",
+      ? "Chats arrive as finished tasks. Routines arrive paused. Sign-ins and keys stay behind."
+      : "Each bot's main chat arrives in its conversation; its other chats as finished tasks. Routines arrive paused. Sign-ins and keys stay behind.",
+  /** Behind the "i" after the footnote. */
+  footnoteMore: (where: string) =>
+    `A bot's memory, skills and files come with it. It hasn't read its earlier chats; its memory carries what it knew. Sign-ins and keys are never opened: bots here use the Claude Code or Codex signed in on ${where}.`,
   bring: (n: number) => `Bring ${many(n, "bot")} over`,
   bringNew: "Bring over what's new",
   bringing: (n: number) => `Bringing ${many(n, "bot")} over`,
@@ -57,15 +60,26 @@ export const BRING_WORDS = {
   done: "Done",
   stayedBehind: (n: number) => `${many(n, "thing")} stayed behind`,
   pausedNote:
-    "Routines and check-ins are paused so nothing runs twice. Turn them on here once they're off in OpenClaw.",
+    "Routines are paused so nothing runs twice. Turn them on here once they're off in OpenClaw.",
   whatStayed: "What stayed behind",
   alreadyHere: "Already here",
   nothingNew: "nothing new",
   newChats: (n: number) => many(n, "new chat"),
   isNew: "New",
   keptHere: "Changes you made to a bot here are kept.",
-  notClosed: (product: ImportProduct) =>
-    `It wasn't closed cleanly. Open ${PRODUCT_NAMES[product]}, close it once, then try again.`,
+  cantRead: (product: ImportProduct, where: string) =>
+    `Couldn't read ${PRODUCT_NAMES[product]} on ${where}. Press Try again.`,
+  /** After Undo, under the sources' title until the sheet closes. */
+  removed: (n: number, product: ImportProduct) =>
+    `Removed the ${many(n, "bot")} brought over. Nothing changed in ${PRODUCT_NAMES[product]}.`,
+  /** The notice when a run ends with the sheet closed. */
+  noticeDone: (n: number, product: ImportProduct, left: number) =>
+    `${n === 1 ? "1 bot is here" : `${n} bots are here`} from ${PRODUCT_NAMES[product]}.${left > 0 ? ` ${many(left, "thing")} stayed behind.` : ""}`,
+  noticePartway: (here: number, total: number) =>
+    `Bringing bots over stopped partway. ${here} of ${total} are here.`,
+  show: "Show",
+  /** The row on a machine's page, its grey line when nothing is found. */
+  noneYet: (name: string) => `None found on ${name} yet`,
   tryAgain: "Try again",
   close: "Close",
   back: "Back",
@@ -79,8 +93,22 @@ export const BRING_WORDS = {
 } as const;
 
 /**
+ * A home as its row names it: the default home by its product alone; a profile by its folder's
+ * suffix; the OpenClaw Clawtrate set up as such; any other folder by its name.
+ */
+export function homeName(product: ImportProduct, folder: string): string {
+  const name = PRODUCT_NAMES[product];
+  if (product === "hermes")
+    return folder === ".hermes" || folder === "hermes" ? name : `${name} · ${folder}`;
+  if ([".openclaw", ".clawdbot", ".moltbot"].includes(folder)) return name;
+  if (folder === ".openclaw-clawtrate") return `${name} · set up by Clawtrate`;
+  const profile = /^\.openclaw-(.+)$/.exec(folder)?.[1];
+  return `${name} · ${profile ?? folder}`;
+}
+
+/**
  * What stayed behind, in plain groups, each by the engine's codes. A code no group names is
- * counted under "Could not be read"; what a person changed here, kept, is not something left
+ * counted under "Couldn't be read", last; what a person changed here, kept, is not something left
  * behind.
  */
 export const LEFT_GROUPS: readonly { title: string; line: string | null; codes: string[] }[] = [
@@ -121,14 +149,17 @@ export const LEFT_GROUPS: readonly { title: string; line: string | null; codes: 
   },
 ];
 
-/** The group every other code goes under. */
-export const UNREAD_GROUP = { title: "Could not be read", line: null } as const;
+/** The group every other code goes under, `unreadableChats` among them. */
+const unreadGroup = (product: ImportProduct) => ({
+  title: "Couldn't be read",
+  line: `They stay as they are in ${PRODUCT_NAMES[product]}.`,
+});
 
 /** Codes that are a person's own changes here, kept: never counted as left behind. */
 const KEPT = new Set(["filesKept", "schedulesRemoved"]);
 
 /** The groups with a count, in order, zeros left out; then the total. */
-export function leftGroups(left: Readonly<Record<string, number>>) {
+export function leftGroups(left: Readonly<Record<string, number>>, product: ImportProduct) {
   const named = new Set(LEFT_GROUPS.flatMap((group) => group.codes));
   const sum = (codes: (code: string) => boolean) =>
     Object.entries(left).reduce((total, [code, n]) => (codes(code) ? total + n : total), 0);
@@ -138,7 +169,7 @@ export function leftGroups(left: Readonly<Record<string, number>>) {
       line: group.line,
       count: sum((code) => group.codes.includes(code)),
     })),
-    { ...UNREAD_GROUP, count: sum((code) => !named.has(code) && !KEPT.has(code)) },
+    { ...unreadGroup(product), count: sum((code) => !named.has(code) && !KEPT.has(code)) },
   ].filter((group) => group.count > 0);
   return { groups, total: groups.reduce((total, group) => total + group.count, 0) };
 }

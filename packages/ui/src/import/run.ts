@@ -11,11 +11,14 @@ import type {
   ImportResult,
 } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { BRING_WORDS, leftGroups } from "./words.ts";
 
 /** A home the engine found, with its bots once read; `bots` is null for one it couldn't read. */
 export type FoundHome = {
   id: string;
   product: ImportProduct;
+  /** Its folder's name, which names a home that isn't its product's default. */
+  name: string;
   bots: ImportBotPreview[] | null;
 };
 
@@ -73,13 +76,13 @@ export function useFound(bridge: ClawtrateBridge, enabled: boolean) {
     try {
       const listed = await bridge.invoke({ type: "importHomes" });
       homes = await Promise.all(
-        listed.map(async ({ id, product, readable }): Promise<FoundHome> => {
-          if (!readable) return { id, product, bots: null };
+        listed.map(async ({ id, product, name, readable }): Promise<FoundHome> => {
+          if (!readable) return { id, product, name, bots: null };
           try {
             const preview = await bridge.invoke({ type: "importPreview", home: id });
-            return { id, product, bots: preview.bots };
+            return { id, product, name, bots: preview.bots };
           } catch {
-            return { id, product, bots: null };
+            return { id, product, name, bots: null };
           }
         }),
       );
@@ -117,6 +120,23 @@ export type BringRun = {
   /** Undo is removing the bots it made. */
   undoing: boolean;
 };
+
+/**
+ * What the notice says when a run ended with its sheet closed: how many came, and what stayed
+ * behind; or that it stopped partway, offering Try again. Nothing after Stop, the person's own.
+ */
+export function noticeOf(run: BringRun | null): { text: string; partway: boolean } | null {
+  if (run === null || run.current !== null || run.queue.length > 0 || run.stopped) return null;
+  const results = run.results.flatMap((result) => result.bots);
+  const here = results.filter((bot) => bot.botId !== null).length;
+  if (run.results.length === 0 || run.results.some((result) => result.status !== "done"))
+    return { text: BRING_WORDS.noticePartway(here, run.bots.length), partway: true };
+  const left: Record<string, number> = {};
+  for (const bot of results)
+    for (const [code, n] of Object.entries(bot.left)) left[code] = (left[code] ?? 0) + n;
+  const { total } = leftGroups(left, run.product);
+  return { text: BRING_WORDS.noticeDone(here, run.product, total), partway: false };
+}
 
 /** Where each chosen bot is: here, under way with its chats read so far, or next. */
 export function botStates(
@@ -242,7 +262,23 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
       await bridge.invoke({ type: "importUndo", importId, sources: made }).catch(() => {});
   }, [bridge, put]);
   const clear = useCallback(() => put(null), [put]);
-  return { run, start, stop, undo, clear };
+  // Try again brings only what's missing: the same bots, the engine adding only what isn't here;
+  // the ones already here are no longer this run's to undo.
+  const retry = useCallback(() => {
+    const was = held.current;
+    if (was === null) return;
+    const here = new Set(
+      was.results.flatMap((result) =>
+        result.bots.filter((bot) => bot.botId !== null).map((bot) => bot.source),
+      ),
+    );
+    start(
+      was.home,
+      was.product,
+      was.bots.map((bot) => (here.has(bot.source) ? { ...bot, before: true } : bot)),
+    );
+  }, [start]);
+  return { run, start, stop, undo, clear, retry };
 }
 
 export type BringOver = ReturnType<typeof useBringOver>;

@@ -14,10 +14,15 @@ import { useState, type ReactNode } from "react";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { Avatar, Creature } from "../Avatar.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
+import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { AGENT_FACTS } from "../setup/first-run-words.ts";
+import { requestBringOver } from "./door.ts";
 import {
   botStates,
+  foundByProduct,
+  noticeOf,
   readyAgents,
   runsOn,
   tickedAtFirst,
@@ -25,8 +30,9 @@ import {
   type BringRun,
   type Found,
   type FoundHome,
+  useFound,
 } from "./run.ts";
-import { BRING_WORDS as W, countsWords, leftGroups, PRODUCT_NAMES } from "./words.ts";
+import { BRING_WORDS as W, countsWords, foundWords, homeName, leftGroups } from "./words.ts";
 import "../setup/first-run.css";
 import "./bring.css";
 
@@ -105,31 +111,38 @@ function Face({
   );
 }
 
-/** Panels 2 and 8: each source found, with its own sentence and button when it can't be read. */
+/**
+ * Panels 2 and 8: each source found, with its own sentence and button when it can't be read.
+ * After Undo, `removed` says what went, in the lede's place, until the sheet closes.
+ */
 function Sources({
   homes,
   where,
+  removed,
   onChoose,
   onAgain,
 }: {
   homes: readonly FoundHome[];
   where: string;
+  removed: string | undefined;
   onChoose: (home: FoundHome) => void;
   onAgain: () => void;
 }) {
   const shown = homes.filter((home) => home.bots === null || home.bots.length > 0);
   return (
     <>
-      <p className="bring-lede">{W.lede}</p>
+      <p className="bring-lede" data-testid={removed ? "bring-removed" : undefined}>
+        {removed ?? W.lede}
+      </p>
       {shown.length > 0 && (
         <ul className="fr-card">
           {shown.map((home) => (
             <li key={home.id} className="fr-row bring-row" data-testid="bring-source">
               <AgentLogo logo={home.product} className="fr-mark" />
               <div className="fr-grow">
-                <p className="fr-name">{PRODUCT_NAMES[home.product]}</p>
+                <p className="fr-name">{homeName(home.product, home.name)}</p>
                 {home.bots === null ? (
-                  <p className="fr-line bring-warn">{W.notClosed(home.product)}</p>
+                  <p className="fr-line bring-warn">{W.cantRead(home.product, where)}</p>
                 ) : (
                   <p className="fr-line">{W.onThisComputer(home.bots.length, where)}</p>
                 )}
@@ -155,10 +168,12 @@ function Sources({
 function Choose({
   home,
   ready,
+  where,
   onBring,
 }: {
   home: FoundHome & { bots: ImportBotPreview[] };
   ready: readonly EngineAgentKind[];
+  where: string;
   onBring: (bots: BringRun["bots"]) => void;
 }) {
   const [ticked, setTicked] = useState(
@@ -223,7 +238,17 @@ function Choose({
           );
         })}
       </ul>
-      <p className="other-fine bring-fine">{anyBefore ? W.keptHere : W.footnote(home.product)}</p>
+      {anyBefore ? (
+        <p className="other-fine bring-fine">{W.keptHere}</p>
+      ) : (
+        <>
+          <p className="other-fine bring-fine">
+            {W.footnote(home.product)}
+            <InfoTip id="bring-footnote-more" about={W.title} />
+          </p>
+          <InfoCard id="bring-footnote-more">{W.footnoteMore(where)}</InfoCard>
+        </>
+      )}
       <div className="bring-foot">
         <span className="fr-sp" />
         <button
@@ -356,7 +381,7 @@ function Landed({
   const left: Record<string, number> = {};
   for (const bot of results)
     for (const [code, n] of Object.entries(bot.left)) left[code] = (left[code] ?? 0) + n;
-  const { total } = leftGroups(left);
+  const { total } = leftGroups(left, run.product);
   const paused = results.some((bot) => (bot.came.schedules ?? 0) > 0 && bot.paused > 0);
   const canUndo = run.bots.some((bot) => !bot.before && ids.has(bot.source));
   return (
@@ -416,7 +441,7 @@ function Left({ run }: { run: BringRun }) {
     for (const [code, n] of Object.entries(bot.left)) left[code] = (left[code] ?? 0) + n;
   return (
     <ul className="fr-card">
-      {leftGroups(left).groups.map((group) => (
+      {leftGroups(left, run.product).groups.map((group) => (
         <li key={group.title} className="fr-row bring-row" data-testid="bring-left">
           <div className="fr-grow">
             <p className="fr-name">{group.title}</p>
@@ -429,7 +454,7 @@ function Left({ run }: { run: BringRun }) {
   );
 }
 
-type View = { at: "sources" } | { at: "choose"; home: string } | { at: "left" };
+type View = { at: "sources"; removed?: string } | { at: "choose"; home: string } | { at: "left" };
 
 export function BringBotsOver({
   found,
@@ -456,6 +481,8 @@ export function BringBotsOver({
   onClose: () => void;
 }) {
   const [view, setView] = useState<View>(initial);
+  // What Undo removed, said under the sources' title until the sheet closes.
+  const [removed, setRemoved] = useState(initial.at === "sources" ? initial.removed : undefined);
   const { run } = over;
   const ready = readyAgents(agents);
   const choosing =
@@ -484,12 +511,17 @@ export function BringBotsOver({
           onOpen(botId);
         }}
         onLeft={() => setView({ at: "left" })}
-        onUndo={() =>
+        // Back to the sources, saying what went; the line goes when the sheet closes.
+        onUndo={() => {
+          const made = run.bots.filter((bot) => !bot.before && botIds(run).has(bot.source));
+          const removed = W.removed(made.length, run.product);
           void over.undo().then(() => {
-            onClose();
             over.clear();
-          })
-        }
+            setRemoved(removed);
+            setView({ at: "sources" });
+            onAgain();
+          });
+        }}
         onDone={() => {
           over.clear();
           onClose();
@@ -502,6 +534,7 @@ export function BringBotsOver({
       <Choose
         home={{ ...choosing, bots: choosing.bots }}
         ready={ready}
+        where={where}
         onBring={(chosen) => over.start(choosing.id, choosing.product, chosen)}
       />
     );
@@ -512,6 +545,7 @@ export function BringBotsOver({
       <Sources
         homes={found.homes}
         where={where}
+        removed={removed}
         onChoose={(home) => setView({ at: "choose", home: home.id })}
         onAgain={onAgain}
       />
@@ -529,5 +563,77 @@ export function BringBotsOver({
         {body}
       </div>
     </Dialog>
+  );
+}
+
+/** The notice when a run ended with its sheet closed: Show opens what came, Try again goes on. */
+export function BringNotice({
+  run,
+  onShow,
+  onRetry,
+  onClose,
+}: {
+  run: BringRun | null;
+  onShow: () => void;
+  onRetry: () => void;
+  onClose: () => void;
+}) {
+  const notice = noticeOf(run);
+  if (notice === null) return null;
+  return (
+    <div className="bring-notice" role="status" data-testid="bring-notice">
+      <p>{notice.text}</p>
+      <button
+        type="button"
+        className="button"
+        data-size="sm"
+        onClick={notice.partway ? onRetry : onShow}
+      >
+        {notice.partway ? W.tryAgain : W.show}
+      </button>
+      <button
+        type="button"
+        className="icon-button"
+        aria-label={W.close}
+        title={W.close}
+        onClick={onClose}
+      >
+        <CloseIcon />
+      </button>
+    </div>
+  );
+}
+
+/**
+ * Settings' door, on the page of the machine the bots live on: what is found there, and the
+ * sheet. Shown to a person who can manage it; it closes Settings for the sheet.
+ */
+export function BringOverRow({ name, onClose }: { name: string; onClose: () => void }) {
+  const bridge = useBridge();
+  const { connection } = useClawtrateState();
+  const { found } = useFound(bridge, connection.canAdmin);
+  if (!connection.canAdmin) return null;
+  const byProduct = foundByProduct(found);
+  return (
+    <div>
+      <button
+        type="button"
+        className="b-open settings-card-row"
+        data-page="bring-bots-over"
+        onClick={() => {
+          if (requestBringOver()) onClose();
+        }}
+      >
+        <span className="settings-card-text">
+          <span className="settings-card-title">{W.title}</span>
+          {found.status === "ready" && (
+            <small>{byProduct.length > 0 ? foundWords(byProduct) : W.noneYet(name)}</small>
+          )}
+        </span>
+        <span className="settings-card-open" aria-hidden="true">
+          <ChevronIcon />
+        </span>
+      </button>
+    </div>
   );
 }

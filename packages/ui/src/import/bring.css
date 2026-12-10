@@ -170,3 +170,35 @@
 .bring-foot > .fr-line {
   margin: 0;
 }
+
+/* The notice when a run ended with the sheet closed: one card at the window's foot. */
+.bring-notice {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  padding: 10px 10px 10px 16px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-pop);
+  transform: translateX(-50%);
+  animation: bring-notice-in 200ms var(--ease-out);
+}
+
+.bring-notice > p {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+}
+
+@keyframes bring-notice-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+}

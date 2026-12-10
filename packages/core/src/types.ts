@@ -656,8 +656,8 @@ export type EngineImport = {
   messages: { done: number };
 };
 
-/** A home of another product the engine found on its computer (`import.homes`). */
-export type ImportHome = { id: string; product: ImportProduct; readable: boolean };
+/** A home of another product the engine found on its computer (`import.homes`), `name` its folder's. */
+export type ImportHome = { id: string; product: ImportProduct; name: string; readable: boolean };
 
 /** How many of something, by the engine's code: what came over, or what stayed behind and why. */
 export type ImportCounts = Record<string, number>;

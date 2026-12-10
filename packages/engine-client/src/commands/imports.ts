@@ -58,8 +58,7 @@ async function pausedByBot(client: EngineClient): Promise<Map<string, number>> {
 export const IMPORT_COMMANDS = {
   async importHomes(_command, { client }) {
     const { homes } = (await client.read("import.homes", {})) as { homes: Home[] };
-    // The folder's name stays with the engine: a screen names a home by its product.
-    return homes.map(({ id, product, readable }) => ({ id, product, readable }));
+    return homes.map(({ id, product, name, readable }) => ({ id, product, name, readable }));
   },
   async importPreview({ home }, { client }) {
     const bots: ImportBotPreview[] = [];

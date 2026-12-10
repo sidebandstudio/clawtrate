@@ -9,6 +9,7 @@ import type { SectionView } from "../bots/AccountsSection.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { ConnectPhoneButton, phoneOffered } from "../ConnectPhone.tsx";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
+import { BringOverRow } from "../import/BringBotsOver.tsx";
 import { notAvailableWords } from "../NotAvailable.tsx";
 import {
   CantReachCard,
@@ -260,6 +261,7 @@ export function MachinePage({
           {machine.current && hereState}
         </div>
         {live && <AgentsRow onClose={onClose} agents={engineAgents?.length ?? 0} />}
+        {live && <BringOverRow name={here} onClose={onClose} />}
       </div>
     ) : machine.state === "trying" && other ? (
       <CantReachCard other={other} />
@@ -271,6 +273,7 @@ export function MachinePage({
           <State tone="ok">{W.connected(W.how[machine.how!])}</State>
         </div>
         <AgentsRow onClose={onClose} agents={engineAgents?.length ?? 0} />
+        <BringOverRow name={machine.name} onClose={onClose} />
       </div>
     ) : machine.kind === "ssh" && machine.state === null ? (
       // Plain words: nothing is known of its connection while the app isn't working with it.
