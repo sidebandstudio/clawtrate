@@ -27,6 +27,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { AgentLogo } from "../AgentLogo.tsx";
+import { engineAgentLogo } from "../agent-logos.ts";
 import { useBridge } from "../bridge.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
@@ -648,6 +650,8 @@ export function BotSettings({
           ? who
           : "";
     const wordText = bindingWord(binding, age);
+    // On the engine, the logo of the agent the bot's account runs through, beside its name.
+    const agent = engine ? engineAgentLogo(account?.provider ?? binding.provider ?? "") : null;
     const model =
       binding.mode === "waiting" ? null : (binding.model ?? defaultRef(accounts)?.model ?? null);
     // Where the page shown was read: a restored copy has the same bot ids.
@@ -715,6 +719,7 @@ export function BotSettings({
                   <span>Account</span>
                   {label && (
                     <span className="b-open-value">
+                      {agent && <AgentLogo logo={agent} className="b-value-logo" />}
                       <span>{label}</span>
                     </span>
                   )}

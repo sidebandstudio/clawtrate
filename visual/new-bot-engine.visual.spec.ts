@@ -1,13 +1,46 @@
 // New bot and first-bot setup on the engine against approved baselines, dark, at 1440 and at
-// phone width: each account in its own words, the one model as words, an account that can't
-// answer saying why, and none of the gateway's lines or choices. The fixture's state is made the
+// phone width (the Account step in light too): each account in its own words beside its agent's
+// logo, the one model as words, an account that can't answer saying why, and none of the
+// gateway's lines or choices. The fixture's state is made the
 // engine's as its client folds it (packages/engine-client/src/fold/accounts.ts); the accounts are
 // made up.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState, GatewayAccount } from "../packages/core/src/index.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  settle,
+  SIZES,
+  type Theme,
+} from "./fixture.ts";
 
 const newBot = (page: Page) => page.getByTestId("new-bot");
+
+/** New bot's Account step on the engine, with "Your ChatGPT plan" chosen: its radio group. */
+async function accountStep(page: Page, theme: Theme = "dark") {
+  await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`, theme);
+  await onEngine(page);
+  await page.keyboard.press("ControlOrMeta+n");
+  await expect(newBot(page)).toBeVisible();
+  await page.getByRole("textbox", { name: "Name" }).fill("Viral");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
+  await page.getByRole("button", { name: "Next" }).click();
+  const choices = newBot(page).getByRole("radiogroup", { name: "Accounts" });
+  await choices.getByRole("radio", { name: /^Your ChatGPT plan/ }).click();
+  await expect(choices.getByRole("radio", { name: /^Your ChatGPT plan/ })).toBeChecked();
+  // Each account beside its agent's logo, one that can't answer too; its name is its own.
+  for (const [name, logo] of [
+    [/^Your ChatGPT plan/, "codex"],
+    [/^Your Claude Max plan/, "claude-code"],
+    [/^Work/, "codex"],
+  ] as const)
+    await expect(
+      choices.getByRole("radio", { name }).locator(`.agent-tile[data-logo="${logo}"] svg`),
+    ).toBeVisible();
+  return choices;
+}
 
 /**
  * The fixture as the engine's client has it: its accounts and their one model each, or with
@@ -88,16 +121,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("New bot's Account step: the accounts in their words, the model as words", async ({
       page,
     }) => {
-      await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`);
-      await onEngine(page);
-      await page.keyboard.press("ControlOrMeta+n");
-      await expect(newBot(page)).toBeVisible();
-      await page.getByRole("textbox", { name: "Name" }).fill("Viral");
-      await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
-      await page.getByRole("button", { name: "Next" }).click();
-      const choices = newBot(page).getByRole("radiogroup", { name: "Accounts" });
-      await choices.getByRole("radio", { name: /^Your ChatGPT plan/ }).click();
-      await expect(choices.getByRole("radio", { name: /^Your ChatGPT plan/ })).toBeChecked();
+      const choices = await accountStep(page);
       // One that can't answer can't be chosen.
       for (const name of [/Not on this Mac$/, /Not signed in$/])
         await expect(choices.getByRole("radio", { name })).toBeDisabled();
@@ -150,6 +174,17 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`first-bot-engine-dark-${size.name}.png`);
+    });
+  });
+
+  test.describe(`New bot on the engine, light, at ${size.name}`, () => {
+    test.use(contextFor(size, "light"));
+
+    test("New bot's Account step: each account beside its agent's logo", async ({ page }) => {
+      await accountStep(page, "light");
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`new-bot-engine-light-${size.name}.png`);
     });
   });
 }
