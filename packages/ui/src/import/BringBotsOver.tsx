@@ -146,28 +146,37 @@ function Sources({
       </p>
       {shown.length > 0 && (
         <ul className="fr-card">
-          {shown.map((home) => (
-            <li key={home.id} className="fr-row bring-row" data-testid="bring-source">
-              <AgentLogo logo={home.product} className="fr-mark" />
-              <div className="fr-grow">
-                <p className="fr-name">{homeName(home.product, home.name)}</p>
-                {home.bots === null ? (
-                  <p className="fr-line bring-warn">{W.cantRead(home.product, where, home.why)}</p>
-                ) : (
-                  <p className="fr-line">{W.onThisComputer(home.bots.length, where)}</p>
-                )}
-              </div>
-              <button
-                type="button"
-                className="button"
-                data-size="sm"
-                disabled={looking}
-                onClick={() => (home.bots === null ? onAgain() : onChoose(home))}
+          {shown.map((home) => {
+            const stop = home.bots === null ? W.cantRead(home.product, where, home.why) : null;
+            return (
+              <li
+                key={home.id}
+                className="fr-row bring-row"
+                // A stop's sentence past two lines at phone width puts Try again under it.
+                data-long-stop={stop !== null && stop.length > LONG_STOP ? "" : undefined}
+                data-testid="bring-source"
               >
-                {home.bots === null ? W.tryAgain : W.bringOver}
-              </button>
-            </li>
-          ))}
+                <AgentLogo logo={home.product} className="fr-mark" />
+                <div className="fr-grow">
+                  <p className="fr-name">{homeName(home.product, home.name)}</p>
+                  {home.bots === null ? (
+                    <p className="fr-line">{stop}</p>
+                  ) : (
+                    <p className="fr-line">{W.onThisComputer(home.bots.length, where)}</p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="button"
+                  data-size="sm"
+                  disabled={looking}
+                  onClick={() => (home.bots === null ? onAgain() : onChoose(home))}
+                >
+                  {home.bots === null ? W.tryAgain : W.bringOver}
+                </button>
+              </li>
+            );
+          })}
         </ul>
       )}
       {onChooseFolder && (
@@ -194,6 +203,9 @@ function Sources({
     </>
   );
 }
+
+/** The longest stop sentence that fits two lines beside its button at phone width. */
+const LONG_STOP = 64;
 
 /** Under Choose folder: a refused folder in amber, one without bots in grey. */
 export function FolderNote({ note }: { note: ChosenNote | null }) {

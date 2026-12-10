@@ -548,6 +548,20 @@ describe("the desk's round 3", () => {
     expect(text(firstRun({ found: found([]) }))).not.toContain("No bots found");
   });
 
+  it("a source in the way is a grey sentence and its button; a long one puts the button under it on a phone", () => {
+    const home = (why?: "folder" | "settings"): Found => ({
+      status: "ready",
+      homes: [
+        { id: HOME, product: "openclaw", name: ".openclaw", bots: null, ...(why ? { why } : {}) },
+      ],
+    });
+    for (const why of [undefined, "folder", "settings"] as const) {
+      const row = sheet({ found: home(why) }).split('data-testid="bring-source"')[0]!;
+      expect(sheet({ found: home(why) })).not.toContain("bring-warn");
+      expect(row.includes("data-long-stop")).toBe(why !== undefined);
+    }
+  });
+
   it("a refused folder says so in amber under Choose folder, the same for every refusal", () => {
     const html = sheet({ folder: true, folderNote: "refused" });
     const note = /<p class="([^"]*)" data-testid="bring-folder-note">([^<]*)</.exec(html);
