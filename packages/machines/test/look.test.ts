@@ -86,12 +86,15 @@ describe("look", () => {
     expect(await lookAt(lines({ ...LINUX, ...stopped })).result).toMatchObject({
       engine: { version: "0.40.1", running: false },
     });
-    expect(await lookAt(lines({ ...LINUX, ...ENGINE, "engine-status": "" })).result).toMatchObject({
-      engine: { running: false },
-    });
+    for (const status of ["", "not json", '{"running":"yes"}', "{}"]) {
+      expect(
+        await lookAt(lines({ ...LINUX, ...ENGINE, "engine-status": status })).result,
+        status,
+      ).toMatchObject({ state: "installed", engine: { version: "0.40.1", running: null } });
+    }
   });
 
-  it("counts an engine whose version answer is not its JSON as not there", async () => {
+  it("counts an engine whose version cannot be read as installed, never as not there", async () => {
     for (const version of [
       "",
       "clawtrate-engine 0.40.1",
@@ -104,8 +107,8 @@ describe("look", () => {
         await lookAt(lines({ ...LINUX, ...ENGINE, "engine-version": version })).result,
         version.slice(0, 30),
       ).toMatchObject({
-        state: "ready-to-install",
-        engine: null,
+        state: "installed",
+        engine: { version: null, running: true },
       });
     }
   });

@@ -259,15 +259,18 @@ export type ReachResult = Reached | ReachFailure;
 
 /** The engine found on the box. */
 export interface EngineFound {
-  /** Its version, checked against the version pattern. */
-  readonly version: string;
-  /** Its `status --json` says it is running. */
-  readonly running: boolean;
+  /**
+   * Its version, checked against the version pattern; null when its `--version --json` answer
+   * could not be read. The engine is there all the same, and an install must not write over it.
+   */
+  readonly version: string | null;
+  /** What its `status --json` says of `running`; null when that answer could not be read. */
+  readonly running: boolean | null;
 }
 
 /** `look`: a box the engine can run on. */
 export interface Looked {
-  /** `installed` when the engine is there, else `ready-to-install`. */
+  /** `installed` when the engine's program is there, whether or not it answered; else `ready-to-install`. */
   readonly state: "ready-to-install" | "installed";
   readonly system: "darwin" | "linux";
   readonly arch: "arm64" | "x64";

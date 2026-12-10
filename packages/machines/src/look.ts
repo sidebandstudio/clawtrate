@@ -149,11 +149,17 @@ export function glibcRuns(answer: string): boolean {
   );
 }
 
-/** The engine from its two answers; null when its version answer is not one line of its JSON. */
-function engineFound(lines: Map<string, string>): EngineFound | null {
+/**
+ * The engine whose program is there, from its two answers: a version not one line of its JSON or
+ * not matching the version pattern is null, and so is a status with no `running` true or false.
+ */
+function engineFound(lines: Map<string, string>): EngineFound {
   const version = jsonObject(lines.get("engine-version"))?.version;
-  if (typeof version !== "string" || !isVersion(version)) return null;
-  return { version, running: jsonObject(lines.get("engine-status"))?.running === true };
+  const running = jsonObject(lines.get("engine-status"))?.running;
+  return {
+    version: typeof version === "string" && isVersion(version) ? version : null,
+    running: typeof running === "boolean" ? running : null,
+  };
 }
 
 function jsonObject(text: string | undefined): Record<string, unknown> | null {
