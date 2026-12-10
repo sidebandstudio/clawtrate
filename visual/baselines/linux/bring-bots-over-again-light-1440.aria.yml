@@ -35,8 +35,7 @@
   - paragraph: Found 1 in OpenClaw
   - paragraph: Copies them here. Nothing changes where they are now.
   - button "Bring them over"
-  - paragraph: You're set. Start makes your first bot.
-  - button "Start"
+  - button "Make a new bot"
 - dialog "From OpenClaw":
   - button "Back"
   - heading "From OpenClaw" [level=2]

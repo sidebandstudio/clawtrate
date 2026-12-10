@@ -35,8 +35,7 @@
   - paragraph: Found 4 in OpenClaw
   - paragraph: Copies them here. Nothing changes where they are now.
   - button "Bring them over"
-  - paragraph: You're set. Start makes your first bot.
-  - button "Start"
+  - button "Make a new bot"
 - dialog "4 bots are here":
   - heading "4 bots are here" [level=2]
   - button "Close"

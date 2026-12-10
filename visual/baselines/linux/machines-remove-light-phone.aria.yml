@@ -5,6 +5,7 @@
     - button "Back to Machines"
     - heading "homelab Your bots" [level=3]
     - text: Connected · over SSH
+    - button "Bring your bots over None found on homelab yet"
     - heading "Phones and other apps" [level=4]
     - text: Connecting a phone isn't available yet.
     - button "Details"
