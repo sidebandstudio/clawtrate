@@ -28,7 +28,8 @@ import {
   Live,
   readBotFile,
   SESSION_IDLE_MS,
-  updateBot,
+  readBot,
+  writeBot,
   writeBotFile,
   type SkillCalls,
 } from "../../src/index.ts";
@@ -228,7 +229,7 @@ describe("a bot's skills where its agent finds them", () => {
     linkBotSkills(root, id);
     expect(lstatSync(join(folder, ".claude/skills/alpha")).ino).toBe(seen);
     addSkill(root, id, "gamma");
-    updateBot(root, id, { agent: "claude" });
+    writeBot(root, id, { ...readBot(root, id), agent: "claude" });
     linkBotSkills(root, id);
     for (const place of PLACES) {
       expect(readdirSync(join(folder, place)).sort()).toEqual(["alpha", "beta", "gamma"]);
