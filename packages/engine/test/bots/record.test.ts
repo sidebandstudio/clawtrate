@@ -485,6 +485,45 @@ describe("bots in the record", () => {
     expect(shown("quill")).toMatchObject({ status: "ready", agent: "claude", ...settings });
   });
 
+  it("writes a bot's file as its row holds it when the write runs, in whatever order changes came", async () => {
+    const root = tempDir("bots-");
+    const record = testRecord(recordPath(), { newId: randomUUID });
+    const worker = record.startWorker({ handlers: botEffectHandlers(record, root) });
+    commit(record, "bot.create", NOTES);
+    await worker.drain();
+    const kept = () => JSON.parse(readFileSync(join(root, "notes", "bot.json"), "utf8")) as Frame;
+    const shown = () => record.shell().bots.find((bot) => bot.id === "notes");
+    let n = 0;
+    const change = (kind: string, payload: Frame) =>
+      commit(record, kind, { botId: "notes", ...payload }, `change-${++n}`);
+    // Each pair is committed before the worker runs either.
+    const pairs: [() => unknown, () => unknown, Frame][] = [
+      [
+        () => change("bot.update", { model: "m-1" }),
+        () => change("bot.rename", { name: "Journal" }),
+        { name: "Journal", model: "m-1" },
+      ],
+      [
+        () => change("bot.rename", { name: "Diary" }),
+        () => change("bot.update", { model: "m-2" }),
+        { name: "Diary", model: "m-2" },
+      ],
+      [
+        () => change("bot.picture", { picture: { creature: "owl", colour: "teal" } }),
+        () => change("bot.update", { effort: "high" }),
+        { picture: { creature: "owl", colour: "teal" }, effort: "high" },
+      ],
+    ];
+    for (const [first, second, expected] of pairs) {
+      first();
+      second();
+      await worker.drain();
+      expect(shown()).toMatchObject({ ...expected, failure: null });
+      expect(kept()).toMatchObject(expected);
+    }
+    await worker.stop();
+  });
+
   it("opens a record from before closed bots with every bot open", () => {
     const path = recordPath();
     testRecord(path).close();

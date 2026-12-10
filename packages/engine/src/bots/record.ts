@@ -22,6 +22,7 @@ import type {
 } from "../types.ts";
 import {
   AGENTS,
+  botJson,
   checkClosedTo,
   checkFast,
   checkLabel,
@@ -31,6 +32,7 @@ import {
   checkPicture,
   checkSetting,
   folderFor,
+  parseBot,
   BOT_CREATE_CONTENT_MAX_BYTES,
   PERMISSIONS,
   PICTURE_MAX_BASE64,
@@ -480,6 +482,35 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
   };
 }
 
+/**
+ * A write of a bot's `bot.json` that left the file other than its row (a name settled while it
+ * ran) is followed by one more write of the row as it is then. Only after a write that succeeded,
+ * so a folder that cannot be written is never tried again and again.
+ */
+function catchUp(state: StateView, command: Command, decided: Decision): Decision {
+  const { botId, work, ok, bot, rename, pictureSet } = command.payload as {
+    botId: string;
+    work: BotWork;
+    ok: boolean;
+    bot?: Bot;
+    rename?: unknown;
+    pictureSet?: true;
+  };
+  if ("refused" in decided || work !== "change" || !ok || bot === undefined) return decided;
+  const row = state.bot(botId);
+  if (row?.status !== "ready") return decided;
+  const now: Payload = { ...heldBot(row) };
+  if (rename !== undefined) now.name = bot.name;
+  if (pictureSet === true) now.picture = bot.picture;
+  const held = parseBot(botJson(now as unknown as Bot), botId);
+  if (held !== undefined && botJson(held) === botJson(bot)) return decided;
+  return {
+    ...decided,
+    events: [...decided.events, { kind: "bot.requested", payload: { botId } }],
+    effects: [...decided.effects, { kind: "bot.change", payload: { botId } }],
+  };
+}
+
 export const BOT_DECIDERS: Record<string, Decider> = {
   "bot.create": (state, command, newId) =>
     decide(() => {
@@ -695,7 +726,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     }),
 
   /** The report of a bot's file work. Never refused, so the work is never run again. */
-  "bot.settle": settle,
+  "bot.settle": (state, command, newId) => catchUp(state, command, settle(state, command, newId)),
 
   /**
    * At start, the bots root as found (`found`, the valid bots; `present`, every folder) against
