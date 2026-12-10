@@ -89,6 +89,12 @@ const ALLOWED: { file: string; pattern: string; reason: string }[] = [
       "a GitHub-hosted runner is thrown away after the job, so its global copy is the pinned one",
   },
   {
+    file: ".github/workflows/e2e-gateway.yml",
+    pattern: "the global npm folder",
+    reason:
+      "a GitHub-hosted runner is thrown away after the job, so its global copy is the pinned one",
+  },
+  {
     file: ".github/workflows/computer.yml",
     pattern: "the global npm folder",
     reason:
@@ -113,7 +119,7 @@ const ALLOWED: { file: string; pattern: string; reason: string }[] = [
       "a GitHub-hosted runner is thrown away after the job, so its global copy is the one the run installed",
   },
   {
-    file: ".github/workflows/ci.yml",
+    file: ".github/workflows/e2e-gateway.yml",
     pattern: "openclaw run in a shell",
     reason:
       "`openclaw --version` on a GitHub-hosted runner, whose only OpenClaw is the pinned one it installed",
