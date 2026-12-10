@@ -134,7 +134,7 @@ describe("the engine's lines on iPhone", () => {
         renderer = create(createElement(EngineLine, { words: shownEngineLine(line, "Ada")! }));
       });
       const root = renderer.root;
-      return root.findAll((node) => node.type === "Text");
+      return root.findAll((node) => String(node.type) === "Text");
     };
     const textOf = (node: ReactTestInstance): string =>
       node.children.map((child) => (typeof child === "string" ? child : textOf(child))).join("");

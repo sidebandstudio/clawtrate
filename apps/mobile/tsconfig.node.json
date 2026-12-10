@@ -46,6 +46,7 @@
     "test/engine.test.ts",
     "test/engine-join.test.ts",
     "test/engine-join-screens.test.ts",
-    "test/task-info.test.ts"
+    "test/task-info.test.ts",
+    "test/engine-lines.test.ts"
   ]
 }
