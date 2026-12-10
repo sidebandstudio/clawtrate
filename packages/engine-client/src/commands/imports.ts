@@ -29,6 +29,7 @@ interface PreviewPage {
 interface Result {
   id: string;
   status: "running" | "done" | "failed" | "stopped";
+  startedAt: number;
   bots: { source: string; botId: string | null; came: Counts; left: Counts }[];
 }
 interface Listed {
@@ -107,13 +108,16 @@ export const IMPORT_COMMANDS = {
       })),
     };
   },
-  // The bots of `sources` the run brought, each removed with its chats and routines; one already
-  // gone is left as it is.
+  // The bots of `sources` the run made, each removed with its chats and routines. Made by the run
+  // is the engine's record, never a screen's: a bot made since the run started. One an earlier run
+  // made, which this run only added to, stays; one already gone is left as it is.
   async importUndo({ importId, sources }, { client }) {
     const result = (await client.read("import.result", { importId })) as Result;
     const chosen = new Set(sources);
     for (const bot of result.bots) {
       if (bot.botId === null || !chosen.has(bot.source)) continue;
+      const made = client.bot(bot.botId)?.createdAt;
+      if (made === undefined || made < result.startedAt) continue;
       try {
         await client.command("bot.remove", { botId: bot.botId });
       } catch (error) {

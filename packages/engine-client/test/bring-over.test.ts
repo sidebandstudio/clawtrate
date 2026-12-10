@@ -7,7 +7,7 @@ import { engine, peer, until } from "./engine.ts";
 
 async function broughtOver() {
   const made = makeHome();
-  const { address } = await engine([], {
+  const { address, clock } = await engine([], {
     importFrom: { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } },
   });
   const me = await peer(address);
@@ -32,7 +32,7 @@ async function broughtOver() {
   await until(me.client, (state) => state.engineImport === undefined);
   const result = await me.apply({ type: "importResult", importId });
   expect(result.status).toBe("done");
-  return { me, home, importId, result, preview };
+  return { me, home, importId, result, preview, clock };
 }
 
 describe("bringing bots over through the client", () => {
@@ -81,6 +81,25 @@ describe("bringing bots over through the client", () => {
       (state) => !state.bots.some((bot) => bot.id === pebble) && state.bots,
     );
     expect(left.map((bot) => bot.id)).toEqual([scout]);
+  });
+
+  it("Undo of a later run leaves a bot an earlier run made", async () => {
+    const { me, home, result, clock } = await broughtOver();
+    const pebble = result.bots[0]!;
+    clock.advance(60_000);
+    // The screen still thinks Pebble is new, and brings it again: the engine finds it here.
+    const again = await me.apply({
+      type: "importStart",
+      home,
+      bots: [pebble.source],
+      agent: "codex",
+    });
+    await until(me.client, (state) => state.engineImport === undefined);
+    const second = await me.apply({ type: "importResult", importId: again.importId });
+    expect(second.bots[0]!.botId).toBe(pebble.botId);
+    await me.apply({ type: "importUndo", importId: again.importId, sources: [pebble.source] });
+    await me.apply({ type: "refreshAccounts" });
+    expect(me.client.state.bots.map((bot) => bot.id)).toContain(pebble.botId);
   });
 
   it("a later run shows a bot already here, with only what is new", async () => {

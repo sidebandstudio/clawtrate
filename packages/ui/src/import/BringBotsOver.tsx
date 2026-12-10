@@ -118,12 +118,15 @@ function Face({
 function Sources({
   homes,
   where,
+  looking,
   removed,
   onChoose,
   onAgain,
 }: {
   homes: readonly FoundHome[];
   where: string;
+  /** Read again as the sheet opens: a home's bots are chosen from the new read only. */
+  looking: boolean;
   removed: string | undefined;
   onChoose: (home: FoundHome) => void;
   onAgain: () => void;
@@ -151,6 +154,7 @@ function Sources({
                 type="button"
                 className="button"
                 data-size="sm"
+                disabled={looking}
                 onClick={() => (home.bots === null ? onAgain() : onChoose(home))}
               >
                 {home.bots === null ? W.tryAgain : W.bringOver}
@@ -545,6 +549,7 @@ export function BringBotsOver({
       <Sources
         homes={found.homes}
         where={where}
+        looking={found.status === "looking"}
         removed={removed}
         onChoose={(home) => setView({ at: "choose", home: home.id })}
         onAgain={onAgain}

@@ -502,7 +502,6 @@ export function Shell({
     interactive && engineAgents.length > 0 && (agentsPage === null ? firstBotSetup : !!agentsPage);
   // Bring your bots over, opened from the first run or the machine's ready page.
   const [bringOpen, setBringOpen] = useState(false);
-  useEffect(() => setBringOverHandler(() => setBringOpen(true)), []);
   // In the desktop app on this computer's own engine, the first run asks first where the bots
   // live (WhereBotsLive); on a machine set up over SSH it goes on there, by its name.
   const machine = state.connection.machine;
@@ -747,6 +746,12 @@ export function Shell({
   // What the engine found to bring over, read when the first run opens; the run itself is held
   // here, so it carries on after its sheet is closed.
   const { found, again: lookAgain } = useFound(bridge, agentsPageOpen || bringOpen);
+  // Each opening reads what is there again: a bot brought over since is no longer new.
+  const openBring = useCallback(() => {
+    lookAgain();
+    setBringOpen(true);
+  }, [lookAgain]);
+  useEffect(() => setBringOverHandler(openBring), [openBring]);
   const bringOver = useBringOver(bridge, state.engineImport);
   useEffect(
     () =>
@@ -1794,7 +1799,7 @@ export function Shell({
                 : null
             }
             found={found}
-            onBringOver={() => setBringOpen(true)}
+            onBringOver={openBring}
             onStart={() => {
               setAgentsPage(false);
               openNewBot();
@@ -1815,6 +1820,7 @@ export function Shell({
               setBringOpen(false);
               setAgentsPage(false);
               selection.selectBot(botId);
+              lookAgain();
             }}
             onClose={() => {
               setBringOpen(false);
@@ -1825,7 +1831,7 @@ export function Shell({
         {!bringOpen && (
           <BringNotice
             run={bringOver.run}
-            onShow={() => setBringOpen(true)}
+            onShow={openBring}
             onRetry={bringOver.retry}
             onClose={bringOver.clear}
           />
