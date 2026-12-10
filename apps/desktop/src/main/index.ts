@@ -21,6 +21,7 @@ import {
   dialog,
   ipcMain,
   type IpcMainInvokeEvent,
+  Menu,
   MessageChannelMain,
   Notification,
   type WebFrameMain,
@@ -30,6 +31,7 @@ import {
   session,
   shell,
   systemPreferences,
+  Tray,
   utilityProcess,
   type WebContents,
 } from "electron";
@@ -77,6 +79,8 @@ import {
   systemNotifierFor,
 } from "./notifications.ts";
 import { OpenedPictures } from "./open-picture.ts";
+import { menuBarOf, staysOnLastClose, type MenuBar } from "./menu-bar.ts";
+import { MENU_BAR_IMAGE } from "./menu-bar-image.ts";
 import { answerPhoneCommand, isPhoneCommand } from "./phone-commands.ts";
 import { answerSetupCodeCommand, isSetupCodeCommand } from "./setup-code-commands.ts";
 import {
@@ -639,6 +643,8 @@ function createWindow(): BrowserWindow {
   win.on("closed", () => {
     if (window === win) window = null;
   });
+  // The Dock icon comes back with a window (`menu-bar.ts`).
+  if (process.platform === "darwin" && app.dock?.isVisible() === false) void app.dock.show();
   win.once("ready-to-show", () => {
     if (!process.env.CLAWTRATE_SCREENSHOT) win.show();
   });
@@ -1278,6 +1284,12 @@ async function main(): Promise<void> {
 
   started = true;
   window = createWindow();
+  // While bots live on this Mac, Clawtrate is in the menu bar, and goes from it on a switch.
+  if (engine) {
+    const { client: shown } = engine;
+    shown.store.subscribe(() => showMenuBar(menuBarOf(process.platform, shown.state)));
+    showMenuBar(menuBarOf(process.platform, shown.state));
+  }
   // Pictures opened before go once the window is asked for, so their removal never holds it up.
   pictures.clear();
   if (process.env.CLAWTRATE_SCREENSHOT)
@@ -1291,8 +1303,53 @@ async function main(): Promise<void> {
 }
 
 app.on("window-all-closed", () => {
-  if (process.platform !== "darwin" || process.env.CLAWTRATE_SCREENSHOT) app.quit();
+  // Bots on this Mac keep working with the window closed; only the Dock icon goes (`menu-bar.ts`).
+  const stays = staysOnLastClose(process.platform, engine?.client.state ?? null);
+  if (stays && !process.env.CLAWTRATE_SCREENSHOT) app.dock?.hide();
+  else app.quit();
 });
+
+/** The menu bar item, and what it last showed: it is drawn again only when that changes. */
+let tray: Tray | null = null;
+let trayShows = "null";
+
+function showMenuBar(bar: MenuBar | null): void {
+  const shows = JSON.stringify(bar);
+  if (shows === trayShows) return;
+  trayShows = shows;
+  if (bar === null) {
+    tray?.destroy();
+    tray = null;
+    return;
+  }
+  if (!tray) {
+    const image = nativeImage.createFromBuffer(Buffer.from(MENU_BAR_IMAGE[1], "base64"));
+    image.addRepresentation({ scaleFactor: 2, buffer: Buffer.from(MENU_BAR_IMAGE[2], "base64") });
+    image.setTemplateImage(true);
+    tray = new Tray(image);
+  }
+  tray.setTitle(bar.count, { fontType: "monospacedDigit" });
+  tray.setContextMenu(
+    Menu.buildFromTemplate(
+      bar.lines.map((line) =>
+        line.kind === "separator"
+          ? { type: "separator" }
+          : line.kind === "action"
+            ? { label: line.label, click: line.action === "open" ? openWindow : () => app.quit() }
+            : { label: line.label, enabled: false },
+      ),
+    ),
+  );
+}
+
+/** Open Clawtrate, from the menu bar: the window comes forward, or one opens. */
+function openWindow(): void {
+  if (quitting) return;
+  // The person chose it: the app comes in front of the one they were in.
+  app.focus({ steal: true });
+  if (!window) window = createWindow();
+  else bringForward();
+}
 
 /**
  * Setting OpenClaw up is closed first, so that no dialog's answer or queued step starts
