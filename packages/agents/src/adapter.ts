@@ -46,7 +46,15 @@ export interface OpenSessionInput {
   readonly filesFolder?: string;
   /** Values no event may show, as the caller names them; a tool server's token is always one. */
   readonly secrets?: readonly string[];
+  /**
+   * With `toolServer`: the engine's own words for a card about a call of one of its tools, from
+   * what only the engine knows, such as a bot's current name; undefined leaves the adapter's own.
+   */
+  readonly engineToolCard?: EngineToolCard;
 }
+
+/** A card's words for a call of one of the engine's tools, given its name and input, or none. */
+export type EngineToolCard = (tool: string, input: Record<string, unknown>) => string | undefined;
 
 export interface NameTaskInput {
   /** What the task is named from. */

@@ -32,6 +32,7 @@ import { turnText } from "../context.ts";
 import { isPicture } from "../files.ts";
 import { OpenWork } from "../settle.ts";
 import { Asks } from "./asks.ts";
+import { engineServer } from "../engine-tools.ts";
 import { failureOf, limitWindow, stampOf, Translator } from "./events.ts";
 import { queryOptions, TOOL_SERVER_NAME, type QueryLike, type RunQuery } from "./launch.ts";
 import { AsyncQueue } from "./queue.ts";
@@ -144,6 +145,7 @@ export class ClaudeSession implements AgentSession {
       input.permissionMode === "ask",
       input.filesFolder,
       input.cwd,
+      engineServer(input),
     );
     const resumed = input.resumeSessionId;
     this.#resuming = resumed !== undefined;

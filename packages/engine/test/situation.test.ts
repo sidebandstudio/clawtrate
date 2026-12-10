@@ -70,8 +70,8 @@ describe("the text a bot's session starts with", () => {
   it("tells a bot in ask that it may read without asking, and only a bot in ask", () => {
     expect(ASKS_FIRST_TEXT).toBe(
       "In asks-first mode you don't need to ask before reading anything, outside your folder " +
-        "too. Before you change or run anything, the person is asked first. In asks-first mode " +
-        "you can't change your own settings files.",
+        "too. Before you change anything or run a command that changes something, the person " +
+        "is asked first. In asks-first mode you can't change your own settings files.",
     );
     const asking = buildSituation({ ...FACTS, permissions: "ask" });
     expect(count(asking, ASKS_FIRST_TEXT)).toBe(1);

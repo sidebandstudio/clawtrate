@@ -11,6 +11,7 @@ import {
   type MessageEvent,
   type NoticeEvent,
   type PermissionMode,
+  type EngineToolCard,
   type RequestAnswer,
   type SessionEvent,
   type ToolServer,
@@ -140,7 +141,10 @@ export interface ToolGrants {
    * A new token for one agent session of the bot's task, with the endpoint's address; undefined
    * when the endpoint has no address. `revoke` ends it.
    */
-  grant(botId: string, taskId: string): { toolServer: ToolServer; revoke(): void } | undefined;
+  grant(
+    botId: string,
+    taskId: string,
+  ): { toolServer: ToolServer; revoke(): void; card?: EngineToolCard } | undefined;
   /** Gives a person's answer to a tool call waiting on that request; false when none waits. */
   answer(turnId: string, requestId: string, answer: RequestAnswer): boolean;
 }
@@ -784,6 +788,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(bot.permissions === undefined ? {} : { permissionMode: bot.permissions }),
       ...(files === undefined ? {} : { filesFolder: files.folder(task.id) }),
       ...(granted === undefined ? {} : { toolServer: granted.toolServer }),
+      ...(granted?.card === undefined ? {} : { engineToolCard: granted.card }),
       ...(secrets.length === 0 ? {} : { secrets }),
     });
     const gone = () => closing || deleted(task.id);
