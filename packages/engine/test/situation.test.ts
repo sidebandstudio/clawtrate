@@ -638,6 +638,51 @@ describe("a bot through the engine", () => {
     expect(shown.turns.map((turn) => turn.status)).toEqual(["finished"]);
   });
 
+  it("leaves a bot closed to it out of its list of the others, and counts only those it lists", async () => {
+    const e = await engineWith(3);
+    const ada = await e.bot("Ada", "Keeps the books.");
+    const helpers: string[] = [];
+    for (let i = 1; i <= OTHERS_SHOWN + 1; i++) helpers.push(await e.bot(`Helper ${i}`, "Helps."));
+    const [first, second, third] = helpers as [string, string, string];
+    const closeTo = async (closedTo: unknown) => {
+      await e.command("bot.update", { botId: first, closedTo });
+      await e.shellHas((frame) =>
+        (frame.bots as Frame[]).some(
+          (bot) => bot.id === first && JSON.stringify(bot.closedTo) === JSON.stringify(closedTo),
+        ),
+      );
+    };
+    /** The list of the others a new task of the bot starts with. */
+    const othersOf = async (botId: string) => {
+      const { made } = await e.command("task.create", { botId, title: "Plan" });
+      const taskId = (made as string[])[0] as string;
+      await followTask(e, taskId);
+      await e.send(taskId, "Hi");
+      return lines(e.agent.opened.at(-1)?.instructions ?? "").filter((line) =>
+        line.startsWith("- "),
+      );
+    };
+    const shown = (from: number, to: number) =>
+      Array.from({ length: to - from + 1 }, (_, i) => `- Helper ${from + i}: Helps.`);
+
+    await closeTo([ada]);
+    expect(await othersOf(ada)).toEqual(shown(2, OTHERS_SHOWN + 1));
+    // Another bot still sees it, and the rest past the first few are counted.
+    expect(await othersOf(second)).toEqual([
+      "- Ada: Keeps the books.",
+      "- Helper 1: Helps.",
+      ...shown(3, OTHERS_SHOWN),
+      "- and 1 more.",
+    ]);
+    // Closed to all, no bot is told of it.
+    await closeTo("all");
+    expect(await othersOf(third)).toEqual([
+      "- Ada: Keeps the books.",
+      "- Helper 2: Helps.",
+      ...shown(4, OTHERS_SHOWN + 1),
+    ]);
+  });
+
   it("says a task a check-in started was started by it", async () => {
     const e = await engineWith(1);
     const botId = await e.bot("Ada", "Keeps the books.");
