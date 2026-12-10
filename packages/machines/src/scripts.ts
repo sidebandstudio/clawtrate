@@ -155,6 +155,11 @@ export const TUNNEL_OFF_SCRIPT = `exec ${PROGRAM} tunnel off`;
 export const STATUS_SCRIPT = `exec ${PROGRAM} status --json`;
 /** `pair --here --json`: a code for the box itself, redeemed through the forward. No arguments. */
 export const PAIR_SCRIPT = `exec ${PROGRAM} pair --here --json`;
+/**
+ * `pair --json`, with no `--host` and no `--tailscale`: a code for the address the engine's own
+ * tunnel serves it at, which `keepRunning` turned on; it never adds an entry. No arguments.
+ */
+export const PHONE_PAIR_SCRIPT = `exec ${PROGRAM} pair --json`;
 /** `service uninstall --json`. No arguments. */
 export const SERVICE_UNINSTALL_SCRIPT = `exec ${PROGRAM} service uninstall --json`;
 
@@ -191,6 +196,7 @@ export const SCRIPTS = [
   TUNNEL_OFF_SCRIPT,
   STATUS_SCRIPT,
   PAIR_SCRIPT,
+  PHONE_PAIR_SCRIPT,
   SERVICE_UNINSTALL_SCRIPT,
   REMOVE_SCRIPT,
 ] as const;
