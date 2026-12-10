@@ -21,8 +21,11 @@ import {
 export const STATUS_TIMEOUT_MS = 30_000;
 export const FORWARD_TIMEOUT_MS = 30_000;
 export const PAIR_TIMEOUT_MS = 30_000;
-/** How long `pair --json` may take: past the engine's own minute of waiting for its tunnel's host. */
-export const PHONE_CODE_TIMEOUT_MS = 90_000;
+/**
+ * How long `pair --tailscale --json` may take: past the engine's own waits for its status, its turn
+ * on Tailscale and the code, each at most its control socket's wait (`CONTROL_WAIT_MS`).
+ */
+export const PHONE_CODE_TIMEOUT_MS = 3 * 60_000;
 
 /** An engine's id: a UUID, as its record makes one. */
 export const ENGINE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -128,12 +131,13 @@ export async function connect(
 const HTTPS_PORT = 443;
 
 /**
- * A pairing code for a phone, made by the engine on the box for the address its own tunnel serves
- * it at (`pair --json`, with no `--host` and no `--tailscale`: it never adds a Tailscale entry).
- * The engine's refusals, as `pair --json` prints them (`{ refused }`, exit 1), read here:
- * `no-address` (its tunnel has no host) is `no-phone`, as is a code for no host (`host: null`);
- * `no-engine` is `not-running`. Every other word (`busy`, `slow` when Tailscale took too long,
- * `root`, `platform`, `failed` and the rest) is `phone-code-failed` at `pair`. The host the engine
+ * A pairing code for a phone, made by the engine on the box for the address its own Tailscale
+ * entry serves it at (`pair --tailscale --json`: the entry `keepRunning` turned on, never a host
+ * kept from an earlier `pair --host`). The engine's refusals, as `pair --json` prints them
+ * (`{ refused }`, exit 1), read here: `tunnel` (Tailscale is not there, not signed in, too slow or
+ * refused the entry) and `no-address` (no host) are `no-phone`, as is a code for no host
+ * (`host: null`); `no-engine` is `not-running`. Every other word (`busy`, `root`, `platform`,
+ * `settings`, `failed` and the rest) is `phone-code-failed` at `pair`. The host the engine
  * gives is `<name>` or `<name>:<port>`, as its tunnel writes it: 443 when no port is given.
  * The code is returned in `made` alone; the caller shows it and keeps it nowhere. An abort rejects
  * with the signal's reason, and no code is returned.
@@ -157,7 +161,7 @@ export async function phoneCode(
   const said = lastJsonObject(answer.stdout);
   if (answer.code !== 0) {
     if (said?.refused === "no-engine") return { state: "not-running" };
-    if (said?.refused === "no-address") return { state: "no-phone" };
+    if (said?.refused === "tunnel" || said?.refused === "no-address") return { state: "no-phone" };
     return { state: "phone-code-failed", at: "pair" };
   }
   if (said?.host === null) return { state: "no-phone" };

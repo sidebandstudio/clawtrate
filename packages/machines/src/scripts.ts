@@ -156,10 +156,12 @@ export const STATUS_SCRIPT = `exec ${PROGRAM} status --json`;
 /** `pair --here --json`: a code for the box itself, redeemed through the forward. No arguments. */
 export const PAIR_SCRIPT = `exec ${PROGRAM} pair --here --json`;
 /**
- * `pair --json`, with no `--host` and no `--tailscale`: a code for the address the engine's own
- * tunnel serves it at, which `keepRunning` turned on; it never adds an entry. No arguments.
+ * `pair --tailscale --json`: a code for the address the engine's own Tailscale entry serves it at,
+ * the one `keepRunning` turned on (the engine adds its own entry when it has none, as `tunnel on`
+ * does). Never a host kept from an earlier `pair --host`: with `--tailscale` the engine reads and
+ * writes no `serve.json`, and asks nothing. No arguments.
  */
-export const PHONE_PAIR_SCRIPT = `exec ${PROGRAM} pair --json`;
+export const PHONE_PAIR_SCRIPT = `exec ${PROGRAM} pair --tailscale --json`;
 /** `service uninstall --json`. No arguments. */
 export const SERVICE_UNINSTALL_SCRIPT = `exec ${PROGRAM} service uninstall --json`;
 

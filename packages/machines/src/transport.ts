@@ -563,7 +563,7 @@ export type PhoneCodeStep = "status" | "pair";
  *   box's own Tailscale address (checked as `keepRunning`'s `phone` is). **The caller shows the
  *   code to the person, for their phone, and keeps it nowhere**: the package keeps nothing, and
  *   puts it in no other field, error or shown command.
- * - `no-phone`: the engine has no address a phone can reach (its tunnel has none); no code.
+ * - `no-phone`: the engine has no address a phone can reach (Tailscale can't serve it); no code.
  * - `not-installed`: the box has no engine's program at all (`sh` found none: exit 127).
  * - `not-running`: the engine is installed and does not answer on the box.
  * - `phone-code-failed`: with `at`.

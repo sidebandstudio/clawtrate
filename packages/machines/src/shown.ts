@@ -52,7 +52,7 @@ export const shownForward = (name: string): string =>
  * - `keep-running`: `service install` through the person's shell, then `tunnel on`.
  * - `connect`: `status`, the forward (`shownForward`, its socket path and port as `<socket>` and
  *   `<port>`), then the pairing command. Never a code: the command is shown, not what it answers.
- * - `phone`: the pairing command for the box's Tailscale address. Never a code.
+ * - `phone`: the pairing command for the box's Tailscale entry (`pair --tailscale`). Never a code.
  * - `remove`: `tunnel off`, `service uninstall`, `status`, then the remove script, which also
  *   reads whether lingering is on.
  * A name that is not one shows nothing.

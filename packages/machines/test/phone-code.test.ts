@@ -33,13 +33,26 @@ describe("phoneCode", () => {
     });
     const runs = transport.calls.map((call) => [call.method, call.args[0], call.args[1]]);
     expect(runs).toEqual([["run", "studio", PHONE_PAIR]]);
-    expect(PHONE_PAIR).toContain("pair --json");
-    expect(PHONE_PAIR).not.toContain("--tailscale");
+    expect(PHONE_PAIR).toContain("pair --tailscale --json");
     expect(PHONE_PAIR).not.toContain("--host");
     expect(PHONE_PAIR).not.toContain("--here");
     expect(shownCommands("phone", "studio")).toEqual([
       `ssh -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o VerifyHostKeyDNS=no -o NoHostAuthenticationForLocalhost=no studio ${PHONE_PAIR}`,
     ]);
+  });
+
+  it("asks for the Tailscale entry's host, never one kept from an earlier pair --host", async () => {
+    // The made-up engine keeps a host from an earlier `pair --host`: plain `pair --json` would
+    // answer it; `pair --tailscale --json` answers the tunnel's.
+    const plain = PHONE_PAIR.replace(" --tailscale", "");
+    const transport = fakeTransport({
+      run: { [PHONE_PAIR]: made(PHONE_HOST), [plain]: made("proxy.example.com") },
+    });
+    expect(await phoneCode(transport, "studio")).toMatchObject({
+      state: "made",
+      phone: { host: PHONE_HOST, port: 443 },
+    });
+    expect(transport.calls.map((call) => call.args[1])).toEqual([PHONE_PAIR]);
   });
 
   it("reads the port the tunnel writes after the host", async () => {
@@ -52,7 +65,7 @@ describe("phoneCode", () => {
   });
 
   it("says no-phone when the engine has no address a phone can reach", async () => {
-    for (const pair of [refused("no-address"), made(null)]) {
+    for (const pair of [refused("tunnel"), refused("no-address"), made(null)]) {
       expect(await phoneCode(box(pair), "studio")).toEqual({ state: "no-phone" });
     }
   });
@@ -96,7 +109,7 @@ describe("phoneCode", () => {
       json({ code: CODE, host: PHONE_HOST }),
       refused("busy"),
       refused("slow"),
-      refused("tunnel"),
+      refused("settings"),
       refused("failed"),
       json({ refused: "no-address" }),
       { ...made(PHONE_HOST), code: 1 },
@@ -155,7 +168,7 @@ describe("phoneCode", () => {
     const stop = new AbortController();
     const transport = box(made(PHONE_HOST));
     await phoneCode(transport, "studio", { signal: stop.signal });
-    expect(transport.calls[0]?.args[2]).toEqual({ timeoutMs: 90_000, signal: stop.signal });
+    expect(transport.calls[0]?.args[2]).toEqual({ timeoutMs: 180_000, signal: stop.signal });
   });
 
   it("puts the code in the one field of made, and in no other field of any state", async () => {
@@ -169,6 +182,7 @@ describe("phoneCode", () => {
       made(PHONE_HOST),
       made(null),
       json({ refused: "no-address", code: CODE }, { code: 1 }),
+      json({ refused: "tunnel", code: CODE }, { code: 1 }),
       json({ refused: "no-engine", code: CODE }, { code: 1 }),
       { code: 127, stdout: CODE },
       made("localhost"),
