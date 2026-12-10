@@ -9,7 +9,7 @@ import type { SectionView } from "../bots/AccountsSection.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { ConnectPhoneButton, phoneOffered } from "../ConnectPhone.tsx";
-import { BackIcon, ChevronIcon } from "../icons.tsx";
+import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { notAvailableWords } from "../NotAvailable.tsx";
 import {
@@ -137,6 +137,7 @@ function MachinesList({
 }) {
   const bridge = useBridge();
   const infoId = useId();
+  const { bots } = useClawtrateState();
   const living = machines.find((each) => each.current)!;
   const use = (machine: Machine) =>
     void bridge.send(
@@ -166,7 +167,7 @@ function MachinesList({
           const opens = machine.kind !== "here" || machine.current;
           const line =
             machine.how === null
-              ? (machine.current ? W.hereOn : W.hereOff)(machine.name)
+              ? `${machine.current && bots.length === 0 ? `${W.noBots} ` : ""}${W.hereOff(machine.name)}`
               : sentence(W.how[machine.how]);
           return (
             <div
@@ -297,6 +298,15 @@ export function MachinePage({
           <State tone="ok">{W.connected(W.how[machine.how!])}</State>
         </div>
         <AgentsRow onClose={onClose} agents={engineAgents?.length ?? 0} />
+      </div>
+    ) : machine.kind === "ssh" && machine.state === null ? (
+      // Plain words: nothing is known of its connection while the app isn't working with it.
+      <div className="facts settings-card">
+        <div className="settings-card-row">
+          <span className="settings-card-text">
+            <span className="settings-card-title">{W.notInUse}</span>
+          </span>
+        </div>
       </div>
     ) : null;
   return (
@@ -438,9 +448,23 @@ export function RemoveSheet({
       role="alertdialog"
     >
       <div className="b-confirm">
-        <h2 id="machine-remove-title" tabIndex={-1}>
-          {ssh ? W.removeSshTitle(name) : W.removeCodeTitle(name, here)}
-        </h2>
+        <div className="mh-remove-head">
+          <h2 id="machine-remove-title" tabIndex={-1}>
+            {ssh ? W.removeSshTitle(name) : W.removeCodeTitle(name, here)}
+          </h2>
+          {failed && (
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Close"
+              title="Close"
+              data-b-focus
+              onClick={onClose}
+            >
+              <CloseIcon />
+            </button>
+          )}
+        </div>
         {failed ? (
           <p id="machine-remove-line" className="form-error" role="alert">
             {removeFailed(failed, name)}
@@ -455,13 +479,18 @@ export function RemoveSheet({
             <ShowRuns step="remove" />
           </div>
         )}
-        <div className="b-actions mh-remove-actions">
-          {!failed && (
-            <button type="button" className="button" data-b-focus onClick={onClose}>
-              {W.cancel}
+        {failed ? (
+          // Failed: Try again first, then only here, one under the other; the ✕ closes it.
+          <div className="mh-failed-actions">
+            <button
+              type="button"
+              className="button"
+              data-variant="primary"
+              aria-disabled={busy || undefined}
+              onClick={remove}
+            >
+              {busy ? W.removing : W.tryAgain}
             </button>
-          )}
-          {failed && (
             <span className="mh-only">
               <button type="button" className="button" disabled={busy} onClick={forget}>
                 {W.onlyHere(here)}
@@ -469,17 +498,23 @@ export function RemoveSheet({
               <InfoTip id={infoId} about={W.onlyHere(here)} />
               <InfoCard id={infoId}>{W.onlyHereInfo(name)}</InfoCard>
             </span>
-          )}
-          <button
-            type="button"
-            className="button"
-            data-tone="danger"
-            aria-disabled={busy || undefined}
-            onClick={remove}
-          >
-            {busy && ssh ? W.removing : failed ? W.tryAgain : W.remove}
-          </button>
-        </div>
+          </div>
+        ) : (
+          <div className="b-actions">
+            <button type="button" className="button" data-b-focus onClick={onClose}>
+              {W.cancel}
+            </button>
+            <button
+              type="button"
+              className="button"
+              data-tone="danger"
+              aria-disabled={busy || undefined}
+              onClick={remove}
+            >
+              {busy ? W.removing : W.remove}
+            </button>
+          </div>
+        )}
       </div>
     </Dialog>
   );
@@ -510,6 +545,12 @@ export function useEngineMachines({
   const bridge = useBridge();
   const [at, setAt] = useState<At>({ page: "list" });
   const [removed, setRemoved] = useState<Removed | null>(null);
+  // Said once: gone when Machines is left, so it isn't there when Machines is opened again.
+  const [wasActive, setWasActive] = useState(active);
+  if (wasActive !== active) {
+    setWasActive(active);
+    if (!active) setRemoved(null);
+  }
   const [removing, setRemoving] = useState(false);
   const [adding, setAdding] = useState(false);
   const [found, setFound] = useState<readonly FoundMachine[]>([]);

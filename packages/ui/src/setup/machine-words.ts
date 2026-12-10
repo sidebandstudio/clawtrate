@@ -280,6 +280,10 @@ export const MACHINES_WORDS = {
   /** This computer's own line: where the bots live, and where they don't yet. */
   hereOn: (here: string) => `Bots work while ${here} is on.`,
   hereOff: (here: string) => `Bots here work while ${here} is on.`,
+  /** Before the line above, while the bots live here and there are none. */
+  noBots: "No bots yet.",
+  /** A machine added over SSH that the app isn't working with, and that didn't let it go. */
+  notInUse: "Not in use",
   switch: "Switch",
   add: "Add a machine",
   addLine: "Over SSH, or with a setup code",

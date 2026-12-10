@@ -340,12 +340,35 @@
   margin: -4px 0 12px;
 }
 
-.mh-remove-actions {
-  flex-wrap: wrap;
+.mh-remove-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.mh-remove-head .icon-button {
+  flex: none;
+  margin: -4px -6px 0 0;
+}
+
+/* A failed removal's two buttons, full width, one under the other. */
+.mh-failed-actions {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.mh-failed-actions .button {
+  width: 100%;
+}
+
+.mh-only .button {
+  flex: 1;
 }
 
 .mh-only {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 4px;
 }

@@ -123,6 +123,21 @@ describe("a machine's state row", () => {
       expect(ended).toContain(">Connect again<");
     }
     expect(page(onBox())).toContain(">Remove Clawtrate from homelab…<");
+
+    // Kept, but not the one in use: nothing is known of its connection.
+    const kept = machinesOf(
+      {
+        ...base,
+        machine: {
+          kept: { name: "homelab", current: false, revoked: false, removal: null },
+          run: null,
+        },
+      },
+      [],
+    )[1]!;
+    const idle = page(base, kept);
+    expect(idle).toContain(">Not in use<");
+    expect(idle).not.toContain("settings-card-dot");
   });
 
   it("with a setup code: connected with a setup code, can't reach it, not connected with Paste a setup code", () => {

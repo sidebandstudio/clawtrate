@@ -135,7 +135,7 @@ for (const theme of ["dark", "light"] as const) {
         const settings = await open(page, theme);
         const here = settings.locator('[data-machine="here"]');
         await expect(here).toContainText("This MacYour bots");
-        await expect(here).toContainText("Bots work while this Mac is on.");
+        await expect(here).toContainText("Bots here work while this Mac is on.");
         await expect(settings.getByText("Over SSH, or with a setup code")).toBeVisible();
         await expect(settings.getByText("Connect a phone to this Mac")).toBeVisible();
         await picture(page, name("here"));
