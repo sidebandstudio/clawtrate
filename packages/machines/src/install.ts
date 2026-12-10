@@ -28,6 +28,7 @@ const INSTALL_STEPS: readonly InstallStep[] = [
   "no-hash-tool",
   "unpack",
   "contents",
+  "start",
   "version",
   "move",
   "link",

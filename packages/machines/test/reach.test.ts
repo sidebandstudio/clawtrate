@@ -84,6 +84,76 @@ describe("reach", () => {
     expect(alias.calls[2]?.args.slice(0, 3)).toEqual(["lab-key", 22, []]);
   });
 
+  it("says unreachable for a name that does not resolve, before any lookup", async () => {
+    for (const stderr of [
+      "ssh: Could not resolve hostname nowhere: nodename nor servname provided, or not known\r\n",
+      "ssh: Could not resolve hostname nowhere: Name or service not known\r\n",
+    ]) {
+      const transport = fakeTransport(failing(stderr, { code: 1 }));
+      expect(await reach(transport, "nowhere"), stderr).toEqual({ state: "unreachable" });
+      expect(methods(transport)).toEqual(["resolve", "run"]);
+    }
+  });
+
+  it("says key-not-kept, with no command, when the settings keep no key in the known hosts", async () => {
+    for (const files of [
+      "userknownhostsfile /dev/null\nglobalknownhostsfile /etc/ssh/ssh_known_hosts\n",
+      "userknownhostsfile none\nglobalknownhostsfile /etc/ssh/ssh_known_hosts\n",
+      "userknownhostsfile /dev/null ~/.ssh/known_hosts\n",
+    ]) {
+      const transport = fakeTransport(
+        failing(
+          "Host key verification failed.",
+          { code: 1 },
+          `user sam\nhostname box\nport 22\n${files}`,
+        ),
+      );
+      expect(await reach(transport, "box"), files).toEqual({ state: "key-not-kept" });
+    }
+    // A first file that keeps keys: running ssh once adds it there.
+    const kept = fakeTransport(
+      failing(
+        "Host key verification failed.",
+        { code: 1 },
+        "user sam\nhostname box\nport 22\nuserknownhostsfile ~/.ssh/known_hosts /dev/null\n",
+      ),
+    );
+    expect(await reach(kept, "box")).toEqual({ state: "host-unknown", runOnce: "ssh box" });
+  });
+
+  it("says key-not-kept for a loopback host whose own settings skip its key check", async () => {
+    const loopback = ["localhost", ["127", "0", "0", "1"].join("."), "::1"];
+    const settings = (hostName: string, more: string) =>
+      `user sam\nhostname ${hostName}\nport 2222\n${FILES}${more}`;
+    for (const hostName of loopback) {
+      // The person's own value, as `resolve` (run with no forced option) gives it.
+      const skips = fakeTransport(
+        failing("", { code: 1 }, settings(hostName, "nohostauthenticationforlocalhost yes\n")),
+      );
+      expect(await reach(skips, "vm"), hostName).toEqual({ state: "key-not-kept" });
+      for (const more of [
+        "nohostauthenticationforlocalhost no\n",
+        "",
+        "nohostauthenticationforlocalhost yes\nhostkeyalias vm-key\n",
+      ]) {
+        const checks = fakeTransport(failing("", { code: 1 }, settings(hostName, more)));
+        expect(await reach(checks, "vm"), `${hostName} ${more}`).toEqual({
+          state: "host-unknown",
+          runOnce: "ssh vm",
+        });
+      }
+    }
+    // Not a loopback host: the setting does not apply to it.
+    const remote = fakeTransport(
+      failing(
+        "",
+        { code: 1 },
+        settings("studio.example.com", "nohostauthenticationforlocalhost yes\n"),
+      ),
+    );
+    expect(await reach(remote, "studio")).toEqual({ state: "host-unknown", runOnce: "ssh studio" });
+  });
+
   it("tells each of ssh's listed phrases apart for a known host", async () => {
     for (const { phrase, state } of SSH_PHRASES) {
       const stderr = `ssh: connect to host box port 22: ${phrase}\r\n`;
@@ -154,6 +224,8 @@ describe("readResolved", () => {
       port: 22,
       hostKeyAlias: null,
       knownHostsFiles: KNOWN_FILES,
+      userKnownHostsFile: "~/.ssh/known_hosts",
+      noHostAuthenticationForLocalhost: false,
     });
   });
 

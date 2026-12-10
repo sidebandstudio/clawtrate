@@ -53,8 +53,11 @@ export const INSTALL_LOCK_STALE_MINUTES = 30;
  *    space left on device", as GNU's does; another `tar` that does not say so is `unpack`), and requires the one top folder
  *    `clawtrate-engine-<version>-<target>` to be whole (`whole`): it, `bin` and `lib` folders and no
  *    links, and `bin/clawtrate-engine`, `lib/node` and `lib/engine.mjs` plain files.
- * 9. Runs the unpacked program's `--version --json`, whose first line must start
- *    `{"version":"<version>",`.
+ * 9. Runs the unpacked program's `--version --json`, its output into a file in the temporary
+ *    folder. A status other than 0 is `start`: the program did not run at all (126 or 127 when the
+ *    system cannot run it or a library is missing, a signal's status when it crashed). Status 0 is
+ *    the version check's own: the file's first line must start `{"version":"<version>",`, else
+ *    `version`. Nothing the program printed leaves the box.
  * 10. Puts it at `program/<version>`. A folder of that name that `current` names and that is whole
  *    is kept. Any other, the one `current` names included when it is not whole, is renamed into the
  *    temporary folder (removed with it) and the checked copy renamed into its place: two renames in
@@ -63,8 +66,9 @@ export const INSTALL_LOCK_STALE_MINUTES = 30;
  *    on the new one.
  * 11. Points `current` at it: a new link, made in the temporary folder, renamed over the old
  *    (`mvlink`).
- * 12. Makes `~/.local/bin` if needed and its `clawtrate-engine` link to
- *    `program/current/bin/clawtrate-engine` the same way; a file there that is not a link is left
+ * 12. Makes `~/.local/bin` if needed (it and `~/.local` with the usual 0755, as other programs of
+ *    the person share them; `~/.clawtrate-engine` and all under it stay 0700) and its
+ *    `clawtrate-engine` link to `program/current/bin/clawtrate-engine` the same way; a file there that is not a link is left
  *    and the install fails at `bin-link`.
  * 13. Checks what it claims (`check`): `current` is a link to `<version>`, `program/<version>` is
  *    whole, and the `~/.local/bin` link leads to `current`'s program. Only then `installed`.
@@ -105,14 +109,15 @@ export const INSTALL_SCRIPT = [
   `if [ "$(ls -A "$tmp/unpacked")" = "$top" ]; then :; else fin install-failed contents; fi`,
   `d="$tmp/unpacked/$top"`,
   `whole "$d" || fin install-failed contents`,
-  `a=$("$d/bin/clawtrate-engine" --version --json 2>/dev/null | head -n 1)`,
+  `"$d/bin/clawtrate-engine" --version --json > "$tmp/version" 2>/dev/null || fin install-failed start`,
+  `a=$(head -n 1 "$tmp/version")`,
   `case $a in "{\\"version\\":\\"$v\\","*) ;; *) fin install-failed version;; esac`,
   `dest="$p/$v"`,
   `cur=$(readlink "$p/current" 2>/dev/null)`,
   `if { [ "$cur" = "$v" ] || [ "$cur" = "$dest" ]; } && whole "$dest"; then :; else if [ -e "$dest" ] || [ -L "$dest" ]; then mv "$dest" "$tmp/old" || fin install-failed move; fi; mv "$d" "$dest" || fin install-failed move; fi`,
   `ln -s "$v" "$tmp/current" && mvlink "$tmp/current" "$p/current" || fin install-failed link`,
   `b="$h/.local/bin"`,
-  `mkdir -p "$b" || fin install-failed bin-link`,
+  `(umask 022 && mkdir -p "$b") || fin install-failed bin-link`,
   `if [ -L "$b/clawtrate-engine" ]; then :; elif [ -e "$b/clawtrate-engine" ]; then fin install-failed bin-link; fi`,
   `ln -s "$p/current/bin/clawtrate-engine" "$tmp/bin-link" && mvlink "$tmp/bin-link" "$b/clawtrate-engine" || fin install-failed bin-link`,
   `if [ -L "$p/current" ] && [ "$(readlink "$p/current")" = "$v" ] && whole "$dest" && [ "$(readlink "$b/clawtrate-engine")" = "$p/current/bin/clawtrate-engine" ]; then :; else fin install-failed check; fi`,
@@ -147,11 +152,15 @@ export const PAIR_SCRIPT = `exec ${PROGRAM} pair --here --json`;
 export const SERVICE_UNINSTALL_SCRIPT = `exec ${PROGRAM} service uninstall --json`;
 
 /**
- * Remove. No arguments. Tools: `sh` and its built-ins, `id`, `readlink`, `rm`. Removes the
- * `~/.local/bin/clawtrate-engine` link only when it points into `~/.clawtrate-engine/program/`, then
- * that folder; never anything else under `~/.clawtrate-engine`. Refuses root, a home that is not an
- * absolute path, and a program folder (or the folder above it) that is a link. Prints one `result`
- * (`removed` or `remove-failed`) and, for `remove-failed`, one `at`.
+ * Remove. No arguments. Tools: `sh` and its built-ins, `id`, `uname`, `readlink`, `rm`, and
+ * `loginctl` on Linux. Removes the `~/.local/bin/clawtrate-engine` link only when it points into
+ * `~/.clawtrate-engine/program/`, then that folder; never anything else under `~/.clawtrate-engine`.
+ * Refuses root, a home that is not an absolute path, and a program folder (or the folder above it)
+ * that is a link. Then, on Linux only, reads whether lingering is on for the user
+ * (`loginctl show-user --property=Linger` for the user's id, the property alone): `linger` is `on`
+ * for `Linger=yes`, `off` for `Linger=no`, `unknown` for any other answer or none; and `user` is
+ * `id -un`, for the package to check and build its line from. It never changes lingering. Prints one
+ * `result` (`removed` or `remove-failed`) and, for `remove-failed`, one `at`.
  */
 export const REMOVE_SCRIPT = [
   PUT,
@@ -163,6 +172,7 @@ export const REMOVE_SCRIPT = [
   `if [ -L "$l" ]; then case $(readlink "$l") in "$p"/*) rm -f "$l" || fin remove-failed link;; esac; fi`,
   `if [ -L "$HOME/.clawtrate-engine" ] || [ -L "$p" ]; then fin remove-failed program; fi`,
   `if [ -d "$p" ]; then rm -rf "$p" || fin remove-failed program; fi`,
+  `if [ "$(uname -s)" = Linux ]; then put user "$(id -un)"; case $(loginctl show-user --property=Linger -- "$(id -u)" 2>/dev/null) in Linger=yes) put linger on;; Linger=no) put linger off;; *) put linger unknown;; esac; fi`,
   `fin removed`,
 ].join("; ");
 

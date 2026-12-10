@@ -1,7 +1,7 @@
 // Connect, and connect again: the engine on the box answers, a forward is held to it, and a pairing
 // code for the box itself is made for the app to redeem through that forward.
 import { boxNamed } from "./box.ts";
-import { callOptions, isVersion, isWhole, portOf } from "./checks.ts";
+import { callOptions, isVersion, isWhole, noProgram, portOf } from "./checks.ts";
 import { lastJsonObject, PAIR_SCRIPT, scriptCommand, STATUS_SCRIPT } from "./scripts.ts";
 import {
   SOCKET_PATH_LIMIT,
@@ -41,6 +41,7 @@ export async function connect(
     scriptCommand(STATUS_SCRIPT, []),
     callOptions(STATUS_TIMEOUT_MS, signal),
   );
+  if (noProgram(status)) return { state: "not-installed" };
   if (!isWhole(status) || status.code === 255) return { state: "connect-failed", at: "status" };
   const said = lastJsonObject(status.stdout);
   if (said === null) return { state: "not-running" };
