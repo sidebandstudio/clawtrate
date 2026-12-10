@@ -10,6 +10,7 @@ export * from "./install.ts";
 export {
   keepRunning,
   lingerCommandFor,
+  phoneAddressOf,
   PHONE_HOST_PATTERN,
   PHONE_PORTS,
   SERVICE_TIMEOUT_MS,

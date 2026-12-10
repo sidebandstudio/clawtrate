@@ -6,6 +6,7 @@ import type { AgentWork } from "./agents/setup.ts";
 import type { DirectRequest } from "./bots/work.ts";
 import { createDevices, deviceCalls, type Caller } from "./devices/devices.ts";
 import { createPushNotifier, pushKindOf } from "./devices/push.ts";
+import { LAN_HOST, type Lan } from "./lan/lan.ts";
 import { FOLLOW_PAGE } from "./log.ts";
 import type { EngineRecord } from "./record.ts";
 import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
@@ -23,7 +24,7 @@ import {
   type Scope,
   type ServerFrame,
 } from "./wire/protocol.ts";
-import type { Sharing, ShellTunnel } from "./wire/frames.ts";
+import type { DevicePaired, Sharing, ShellLan, ShellTunnel } from "./wire/frames.ts";
 import {
   callScope,
   commandScope,
@@ -50,7 +51,10 @@ export const MIN_SECRET_CHARS = 32;
 export const MIN_SECRET_DISTINCT_CHARS = 16;
 /** A socket that has not said `hello` by then is closed. */
 export const HELLO_DEADLINE_MS = 10_000;
-/** Sockets that have not said `hello` yet; past this, an upgrade is answered 503. */
+/**
+ * Sockets that have not said `hello` yet, for each way in (loopback and the tunnel, then the local
+ * network's listener); past this, an upgrade by that way is answered 503.
+ */
 export const MAX_PENDING_SOCKETS = 16;
 /** An answer to a read longer than this is not sent; the client is told it is too large. */
 export const MAX_ANSWER_BYTES = 4 * 1024 * 1024;
@@ -118,6 +122,12 @@ export interface EngineServerOptions {
    * without a host carries it.
    */
   tunnel?: Pick<Tunnel, "shell" | "subscribe" | "followed" | "host" | "freshHost">;
+  /**
+   * The engine's listener on the local network, sent in the shell. What comes in by it passes this
+   * server's checks as a device only; a code the owner makes without a host while it listens is for
+   * it, and `sharing.off` turns it off.
+   */
+  lan?: Pick<Lan, "attach" | "hosts" | "shown" | "shell" | "subscribe" | "off">;
   /** A device session has been made or has ended. */
   sessionsChanged?: () => void;
   /**
@@ -155,9 +165,12 @@ export interface ServerOwner {
   tunnel(): ShellTunnel | undefined;
   /** The host the tunnel serves the engine at, after a look when the last one is old. */
   tunnelHost(): Promise<string | undefined>;
+  /** The engine on the local network; undefined for an engine that cannot listen there. */
+  lan(): ShellLan | undefined;
 }
 
-export type OwnerCall = "device.code.create" | "sharing.off" | "tunnel.on" | "tunnel.off";
+export type OwnerCall =
+  "device.code.create" | "sharing.off" | "tunnel.on" | "tunnel.off" | "lan.on" | "lan.off";
 
 interface Connection {
   socket: WebSocket;
@@ -170,6 +183,8 @@ interface Connection {
   /** The `Host` it came in by, and whether only a device session may use it. */
   host: string;
   deviceHost: boolean;
+  /** It came in by the listener on the local network (its `host` is then `LAN_HOST`). */
+  lan: boolean;
   shell: boolean;
   /** Each followed task, with the last sequence this connection has of it. */
   tasks: Map<string, number>;
@@ -240,7 +255,7 @@ export function checkOwnerSecret(secret: unknown): void {
 export async function startEngineServer(options: EngineServerOptions): Promise<EngineServer> {
   const { record, ownerSecret, host = "127.0.0.1", port = 0 } = options;
   const { allowedOrigins = [], readers = {}, callers = {}, clock = SYSTEM_CLOCK, live } = options;
-  const { tools, programs, tunnel, sessionsChanged, push } = options;
+  const { tools, programs, tunnel, lan, sessionsChanged, push } = options;
   const { bufferedAmount = (socket: WebSocket) => socket.bufferedAmount } = options;
   if (typeof host !== "string" || host === "") throw new Error("The host must be named.");
   checkOwnerSecret(ownerSecret);
@@ -286,6 +301,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     devices,
     () => closeDevices(() => true),
     tunnel === undefined ? undefined : () => tunnel.freshHost(),
+    lan,
   );
   let closing: Promise<void> | undefined;
   let lastError: unknown;
@@ -307,13 +323,20 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     connection.socket.close(1008);
     clock.after(CLOSE_GRACE_MS, () => connection.socket.terminate());
   };
-  const shellFrame = (): ServerFrame => ({
+  /**
+   * The shell; `full` for the owner and a device on the local network, which are told its port and
+   * the computer's addresses there. Any other device is told only whether it is on.
+   */
+  const shellFrame = (full: boolean): ServerFrame => ({
     t: "shell",
     ...record.shell(clock.now()),
     ...(programs === undefined ? {} : { agents: programs.list() }),
     sharing: devices.sharing(),
     ...(tunnel === undefined ? {} : { tunnel: tunnel.shell() }),
+    ...(lan === undefined ? {} : { lan: lan.shell(full) }),
   });
+  const seesLan = (connection: Connection): boolean =>
+    connection.deviceId === undefined || connection.lan;
 
   // One shell frame after a commit's events, however many there were.
   let shellQueued = false;
@@ -324,13 +347,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       shellQueued = false;
       const followers = [...connections].filter((connection) => connection.shell);
       if (followers.length === 0 || closing !== undefined) return;
-      let text: string;
+      const texts = new Map<boolean, string>();
       try {
-        text = JSON.stringify(shellFrame());
+        for (const full of new Set(followers.map(seesLan))) {
+          texts.set(full, JSON.stringify(shellFrame(full)));
+        }
       } catch {
         return; // The record was closed after the commit: there is nothing more to tell.
       }
-      for (const connection of followers) sendText(connection, text);
+      for (const connection of followers) sendText(connection, texts.get(seesLan(connection))!);
     });
   };
 
@@ -410,7 +435,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const follow = (connection: Connection, frame: ClientFrame & { t: "follow" }): void => {
     if (frame.stream === "shell") {
       connection.shell = true;
-      send(connection, shellFrame());
+      send(connection, shellFrame(seesLan(connection)));
       tunnel?.followed();
       return programs?.followed();
     }
@@ -454,9 +479,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const code = devices.findCode(frame.pair.code, via);
       if (code === undefined) return refuse(connection, "credential");
       if (frame.protocol !== ENGINE_PROTOCOL) return refuse(connection, "protocol");
-      const { id, token, scopes } = devices.redeem(code, frame.pair.name);
+      const { name } = frame.pair;
+      const { id, token, scopes, codeId, createdAt } = devices.redeem(code, name);
       sessionsChanged?.();
-      return welcome(connection, scopes, id, { id, token });
+      welcome(connection, scopes, id, { id, token });
+      return paired({ codeId, deviceId: id, name, pairedAt: createdAt });
     }
     // The owner comes in only by the hosts it was given.
     const owned = connection.deviceHost
@@ -468,6 +495,22 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (given === undefined) return refuse(connection, "credential");
     if (frame.protocol !== ENGINE_PROTOCOL) return refuse(connection, "protocol");
     welcome(connection, given, session?.id);
+  };
+
+  /**
+   * A code was redeemed: told, as the shell's changes are, to the connections that follow the
+   * shell, but only those that hold `manage` (what `devices.list` needs), so never a device that
+   * may only read or operate, nor the one that paired, which follows nothing yet.
+   */
+  const paired = (notice: DevicePaired): void => {
+    let text: string | undefined;
+    for (const connection of connections) {
+      const { shell, refused, scopes, deviceId } = connection;
+      if (!shell || refused || scopes?.includes("manage") !== true) continue;
+      if (deviceId === notice.deviceId) continue;
+      text ??= JSON.stringify({ t: "device.paired", ...notice } satisfies ServerFrame);
+      sendText(connection, text);
+    }
   };
 
   const welcome = (
@@ -482,12 +525,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const { engineId } = record;
     const welcomed = { protocol: ENGINE_PROTOCOL, engineId, startId, version: ENGINE_VERSION };
     const { computer } = options;
+    // Only a device that came in over the local network is told the others.
+    const lanShown = connection.lan && deviceId !== undefined ? lan?.shown() : undefined;
     send(connection, {
       t: "welcome",
       ...welcomed,
       scopes: [...scopes],
       ...(device && { device }),
       ...(computer && { computer: { host: computer.host, os: computer.os, arch: computer.arch } }),
+      ...(lanShown && { lan: lanShown }),
     });
   };
 
@@ -535,7 +581,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   };
 
-  const accept = (socket: WebSocket, host: string, deviceHost: boolean): void => {
+  const accept = (socket: WebSocket, host: string, deviceHost: boolean, lanDoor: boolean): void => {
     if (closing !== undefined) return void socket.terminate();
     const connection: Connection = {
       socket,
@@ -544,6 +590,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       deviceId: undefined,
       host,
       deviceHost,
+      lan: lanDoor,
       shell: false,
       tasks: new Map(),
       live: new Map(),
@@ -608,26 +655,62 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   };
 
+  /** Past the host: the path, the origin, the limit on sockets not yet welcomed, then the socket. */
+  const admit = (
+    request: IncomingMessage,
+    socket: Duplex,
+    head: Buffer,
+    door: { host: string; deviceHost: boolean; lan: boolean; origin: () => boolean },
+  ): void => {
+    const path = pathOf(request);
+    if (path === undefined) return answerAndClose(socket, 400);
+    if (path !== "/ws") return answerAndClose(socket, 404);
+    if (!door.origin()) return answerAndClose(socket, 403);
+    // Each way in has its own limit: a peer on the local network never fills loopback's or the
+    // tunnel's.
+    const pending = [...connections].filter(
+      (connection) =>
+        connection.scopes === undefined && !connection.refused && connection.lan === door.lan,
+    );
+    if (pending.length >= MAX_PENDING_SOCKETS) return answerAndClose(socket, 503);
+    sockets.handleUpgrade(request, socket, head, (ws) =>
+      accept(ws, door.host, door.deviceHost, door.lan),
+    );
+  };
+
   const upgrade = (request: IncomingMessage, socket: Duplex, head: Buffer): void => {
     const host = request.headers.host?.toLowerCase() ?? "";
     const ownerHost = hostAllowed(request);
-    // A host a code or a session was given for lets in device sessions only.
+    // A host a code or a session was given for lets in device sessions only; the local network's
+    // own are let in only by its listener.
     const deviceHost =
       !ownerHost &&
       named(request, "host") === 1 &&
+      host !== LAN_HOST.toLowerCase() &&
       (devices.hosts().has(host) || tunnel?.host() === host);
     if (!(ownerHost || deviceHost) || named(request, "origin") > 1) {
       return answerAndClose(socket, 403);
     }
-    const path = pathOf(request);
-    if (path === undefined) return answerAndClose(socket, 400);
-    if (path !== "/ws") return answerAndClose(socket, 404);
-    if (!originAllowed(request)) return answerAndClose(socket, 403);
-    const pending = [...connections].filter(
-      (connection) => connection.scopes === undefined && !connection.refused,
-    );
-    if (pending.length >= MAX_PENDING_SOCKETS) return answerAndClose(socket, 503);
-    sockets.handleUpgrade(request, socket, head, (ws) => accept(ws, host, deviceHost));
+    admit(request, socket, head, {
+      host,
+      deviceHost,
+      lan: false,
+      origin: () => originAllowed(request),
+    });
+  };
+
+  /**
+   * An upgrade on the local network's listener: one `Host`, naming one of the computer's private
+   * addresses or the engine's Bonjour name with the listener's port; no browser page but one of that
+   * very address; and a device only, by a code or a session made for the local network.
+   */
+  const lanUpgrade = (request: IncomingMessage, socket: Duplex, head: Buffer): void => {
+    const host = request.headers.host?.toLowerCase() ?? "";
+    const known = named(request, "host") === 1 && lan !== undefined && lan.hosts().includes(host);
+    if (!known || named(request, "origin") > 1) return answerAndClose(socket, 403);
+    const { origin } = request.headers;
+    const own = () => origin === undefined || originKey(origin) === originKey(`https://${host}`);
+    admit(request, socket, head, { host: LAN_HOST, deviceHost: true, lan: true, origin: own });
   };
 
   /** The tools' requests: the same host check as an upgrade, and no browser page at all. */
@@ -643,6 +726,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
 
   const http = createServer(plain);
+  lan?.attach({
+    upgrade: lanUpgrade,
+    // The listener has stopped: what came in by it goes away, its session kept for the next time.
+    closed: () => {
+      for (const { socket, lan: lanDoor } of connections) {
+        if (!lanDoor) continue;
+        socket.close(1001);
+        clock.after(CLOSE_GRACE_MS, () => socket.terminate());
+      }
+    },
+  });
   const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_HELLO_BYTES });
   http.on("upgrade", (request: IncomingMessage, socket: Duplex, head: Buffer) => {
     socket.on("error", () => socket.destroy());
@@ -778,6 +872,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
 
   const unsubscribePrograms = programs?.subscribe(queueShell);
   const unsubscribeTunnel = tunnel?.subscribe(queueShell);
+  const unsubscribeLan = lan?.subscribe(queueShell);
 
   const shutDown = async (): Promise<void> => {
     unsubscribe();
@@ -786,6 +881,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     notifier?.close();
     unsubscribePrograms?.();
     unsubscribeTunnel?.();
+    unsubscribeLan?.();
     devices.close();
     const stopped = new Promise<void>((resolve) => http.close(() => resolve()));
     http.closeAllConnections();
@@ -824,6 +920,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       sharing: () => devices.sharing(),
       tunnel: () => tunnel?.shell(),
       tunnelHost: async () => tunnel?.freshHost(),
+      lan: () => lan?.shell(true),
     },
   };
 }

@@ -2,10 +2,18 @@
 // code for the box itself is made for the app to redeem through that forward.
 import { boxNamed } from "./box.ts";
 import { callOptions, isVersion, isWhole, noProgram, portOf } from "./checks.ts";
-import { lastJsonObject, PAIR_SCRIPT, scriptCommand, STATUS_SCRIPT } from "./scripts.ts";
+import { phoneAddressOf } from "./keep.ts";
+import {
+  lastJsonObject,
+  PAIR_SCRIPT,
+  PHONE_PAIR_SCRIPT,
+  scriptCommand,
+  STATUS_SCRIPT,
+} from "./scripts.ts";
 import {
   SOCKET_PATH_LIMIT,
   type ConnectResult,
+  type PhoneCodeResult,
   type StopSignal,
   type Transport,
 } from "./transport.ts";
@@ -13,9 +21,16 @@ import {
 export const STATUS_TIMEOUT_MS = 30_000;
 export const FORWARD_TIMEOUT_MS = 30_000;
 export const PAIR_TIMEOUT_MS = 30_000;
+/**
+ * How long `pair --tailscale --json` may take: past the engine's own waits for its status, its turn
+ * on Tailscale and the code, each at most its control socket's wait (`CONTROL_WAIT_MS`).
+ */
+export const PHONE_CODE_TIMEOUT_MS = 3 * 60_000;
 
 /** An engine's id: a UUID, as its record makes one. */
 export const ENGINE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** A pairing code's id: a UUID, as the engine makes one for each code. */
+export const CODE_ID_PATTERN = ENGINE_ID_PATTERN;
 /** A pairing code: 20 of the engine's code letters (A to Z and 2 to 7). */
 export const CODE_PATTERN = /^[A-Z2-7]{20}$/;
 /** When a code ends: an ISO 8601 time as `Date` writes it. */
@@ -112,6 +127,66 @@ export async function connect(
   } finally {
     if (!handed) await forward.close();
   }
+}
+
+/** The engine's own HTTPS port, which a host it gives without a port is served on. */
+const HTTPS_PORT = 443;
+
+/**
+ * A pairing code for a phone, made by the engine on the box for the address its own Tailscale
+ * entry serves it at (`pair --tailscale --json`: the entry `keepRunning` turned on, never a host
+ * kept from an earlier `pair --host`). The engine's refusals, as `pair --json` prints them
+ * (`{ refused }`, exit 1), read here: `tunnel` (Tailscale is not there, not signed in, too slow or
+ * refused the entry) and `no-address` (no host) are `no-phone`, as is a code for no host
+ * (`host: null`); `no-engine` is `not-running`. Every other word (`busy`, `root`, `platform`,
+ * `settings`, `failed` and the rest) is `phone-code-failed` at `pair`. The host the engine
+ * gives is `<name>` or `<name>:<port>`, as its tunnel writes it: 443 when no port is given.
+ * The code is returned in `made` alone; the caller shows it and keeps it nowhere. `made` carries
+ * the code's `codeId` when the engine gave one that is a UUID, which the engine's `device.paired`
+ * names when the code is redeemed; an older engine gives none, and the code is still made. An
+ * abort rejects with the signal's reason, and no code is returned.
+ */
+export async function phoneCode(
+  transport: Transport,
+  name: string,
+  options: { signal?: StopSignal } = {},
+): Promise<PhoneCodeResult> {
+  const { signal } = options;
+  const box = boxNamed(transport, name);
+  if (box === null) return { state: "bad-name" };
+  stopIfAborted(signal);
+  const answer = await box.run(
+    scriptCommand(PHONE_PAIR_SCRIPT, []),
+    callOptions(PHONE_CODE_TIMEOUT_MS, signal),
+  );
+  stopIfAborted(signal);
+  if (noProgram(answer)) return { state: "not-installed" };
+  if (!isWhole(answer) || answer.code === 255) return { state: "phone-code-failed", at: "status" };
+  const said = lastJsonObject(answer.stdout);
+  if (answer.code !== 0) {
+    if (said?.refused === "no-engine") return { state: "not-running" };
+    if (said?.refused === "tunnel" || said?.refused === "no-address") return { state: "no-phone" };
+    return { state: "phone-code-failed", at: "pair" };
+  }
+  if (said?.host === null) return { state: "no-phone" };
+  const code = typeof said?.code === "string" ? said.code : "";
+  const expiresAt = typeof said?.expiresAt === "string" ? said.expiresAt : "";
+  const phone = typeof said?.host === "string" ? phoneOfHost(said.host) : null;
+  if (!CODE_PATTERN.test(code) || !EXPIRES_PATTERN.test(expiresAt) || phone === null) {
+    return { state: "phone-code-failed", at: "pair" };
+  }
+  const codeId = typeof said?.codeId === "string" ? said.codeId : "";
+  if (said?.codeId !== undefined && !CODE_ID_PATTERN.test(codeId)) {
+    return { state: "phone-code-failed", at: "pair" };
+  }
+  return { state: "made", code, expiresAt, phone, ...(codeId !== "" && { codeId }) };
+}
+
+/** `<name>` or `<name>:<port>`, as the engine's tunnel writes its host, checked by `phoneAddressOf`. */
+function phoneOfHost(host: string): ReturnType<typeof phoneAddressOf> {
+  const at = host.lastIndexOf(":");
+  if (at === -1) return phoneAddressOf(host, HTTPS_PORT);
+  return phoneAddressOf(host.slice(0, at), portOf(host.slice(at + 1)));
 }
 
 /**

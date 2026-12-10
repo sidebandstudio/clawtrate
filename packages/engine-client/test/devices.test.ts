@@ -1,5 +1,5 @@
 // A device: paired with a one-time code, reconnecting with its token, told when its session ends.
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import {
   createEngineClient,
@@ -7,6 +7,8 @@ import {
   DEVICE_SESSION_ENDED,
   PAIR_CODE_REFUSED,
   RETRY_FIRST_MS,
+  type DeviceCode,
+  type DevicePaired,
   type EngineClient,
   type EngineSocket,
   type PairedDevice,
@@ -99,5 +101,45 @@ describe("a device's client", () => {
     // The owner's own refusal is not a device's.
     const stranger = device(address, { credential: "not-the-owners-secret" });
     expect((await ended(stranger.client)).code).toBe("AUTH_TOKEN_MISMATCH");
+  });
+
+  it("hands each device.paired to a client that holds manage, named by the codeId its code answer carried", async () => {
+    const { address } = await engine([]);
+    const owner = await peer(address);
+    await connected(owner.client);
+    const heard: DevicePaired[] = [];
+    const stop = owner.client.onDevicePaired((paired) => heard.push(paired));
+    const made = (await owner.client.call("device.code.create", {})) as DeviceCode;
+    expect(made.codeId).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+
+    const handed: PairedDevice[] = [];
+    const phone = device(address, {
+      pair: { code: made.code, name: "Phone" },
+      onPaired: (paired: PairedDevice) => handed.push(paired),
+    });
+    const phoneHeard: DevicePaired[] = [];
+    phone.client.onDevicePaired((paired) => phoneHeard.push(paired));
+    await connected(phone.client);
+    await vi.waitFor(() => expect(heard).toHaveLength(1));
+    expect(heard).toEqual([
+      { codeId: made.codeId, deviceId: handed[0]!.id, name: "Phone", pairedAt: expect.any(Number) },
+    ]);
+    expect(JSON.stringify(heard)).not.toContain(made.code);
+
+    // The phone holds manage: it is told of the next device, never of its own pairing. A listener
+    // stopped is told nothing more.
+    stop();
+    const still: DevicePaired[] = [];
+    owner.client.onDevicePaired((paired) => still.push(paired));
+    const next = (await owner.client.call("device.code.create", {})) as DeviceCode;
+    const tablet = device(address, { pair: { code: next.code, name: "Tablet" }, onPaired() {} });
+    await connected(tablet.client);
+    await vi.waitFor(() => expect(still).toHaveLength(1));
+    await vi.waitFor(() => expect(phoneHeard).toHaveLength(1));
+    expect(phoneHeard).toEqual([expect.objectContaining({ codeId: next.codeId, name: "Tablet" })]);
+    expect(still).toEqual(phoneHeard);
+    expect(heard).toHaveLength(1);
   });
 });

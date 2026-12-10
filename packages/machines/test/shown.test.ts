@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { connect } from "../src/connect.ts";
+import { connect, phoneCode } from "../src/connect.ts";
 import * as machines from "../src/index.ts";
 import { install } from "../src/install.ts";
 import { keepRunning } from "../src/keep.ts";
@@ -11,10 +11,14 @@ import { shownCommands } from "../src/shown.ts";
 import { FORWARD_HOST, type StepId } from "../src/transport.ts";
 import { fakeTransport, lines } from "./fake.ts";
 import {
+  CODE,
+  EXPIRES,
   INSTALL_LINUX,
   LINUX,
   PAIR,
   PAIRED,
+  PHONE_HOST,
+  PHONE_PAIR,
   PKG,
   REMOVE,
   RUNNING,
@@ -25,7 +29,7 @@ import {
   UNINSTALL,
 } from "./fixtures.ts";
 
-const STEPS = ["connected", "installing", "keep-running", "connect", "remove"] as const;
+const STEPS = ["connected", "installing", "keep-running", "connect", "phone", "remove"] as const;
 const SAFE =
   "ssh -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o VerifyHostKeyDNS=no -o NoHostAuthenticationForLocalhost=no";
 const SSH = `${SAFE} studio`;
@@ -46,6 +50,9 @@ async function ran(step: StepId): Promise<unknown[]> {
       // `remove` goes on only when the engine is not running; `connect` only when it is.
       [STATUS]: { stdout: step === "remove" ? '{"running":false}\n' : `${RUNNING}\n` },
       [PAIR]: { stdout: `${PAIRED}\n` },
+      [PHONE_PAIR]: {
+        stdout: `${JSON.stringify({ code: CODE, host: PHONE_HOST, expiresAt: EXPIRES })}\n`,
+      },
       [TUNNEL_OFF]: { code: 0 },
       [UNINSTALL]: { stdout: '{"installed":false}\n' },
       [REMOVE]: { stdout: lines({ result: "removed" }) },
@@ -58,6 +65,7 @@ async function ran(step: StepId): Promise<unknown[]> {
   } else if (step === "installing") await install(transport, "studio", LINUX, PKG);
   else if (step === "keep-running") await keepRunning(transport, "studio", LINUX);
   else if (step === "remove") await remove(transport, "studio");
+  else if (step === "phone") await phoneCode(transport, "studio");
   else await connect(transport, "studio");
   return transport.calls.filter((call) => call.method === "run").map((call) => call.args[1]);
 }
