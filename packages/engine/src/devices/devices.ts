@@ -3,6 +3,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 import type { DirectRequest } from "../bots/work.ts";
+import { LAN_HOST, LAN_NO_ADDRESS, type LanShown } from "../lan/lan.ts";
 import type { Payload } from "../types.ts";
 import { isDeviceName, type DeviceSummary, type Scope, type Sharing } from "../wire/frames.ts";
 import type { DeviceRows } from "./rows.ts";
@@ -366,6 +367,7 @@ type Answered = ReturnType<DirectRequest>;
 export type DeviceCall = (payload: Payload, caller: Caller) => Answered | Promise<Answered>;
 
 const NO_SUCH_DEVICE = "No such device.";
+const DEVICE_OWN_HOST = "A device can only name the host it came in by.";
 const PUSH_NO_DEVICE = "Only a paired device can keep a push address.";
 const PUSH_BAD_ADDRESS = "That push address can't be used.";
 
@@ -375,15 +377,23 @@ export const isPushAddress = (value: unknown): value is string =>
   value.length <= PUSH_ADDRESS_MAX_CHARS &&
   /^[\x20-\x7e]+$/.test(value);
 
+/** The engine's listener on the local network, as the calls on devices see it. */
+export interface DevicesLan {
+  shown(): LanShown | undefined;
+  off(): Promise<void>;
+}
+
 /**
  * The calls on devices. `closeAll` closes every socket of a device, whether or not its session is
  * held; `ownHost` is the host a code the owner makes without naming one carries, when there is
- * one: a `host` of null names none.
+ * one: a `host` of null names none. While `lan` listens, such a code is for the local network
+ * instead: its answer names the first private address with the listener's port, and the pin.
  */
 export function deviceCalls(
   devices: Devices,
   closeAll: () => void,
   ownHost?: () => Promise<string | undefined>,
+  lan?: DevicesLan,
 ): Readonly<Record<string, DeviceCall>> {
   const deviceId = (payload: Payload): string | undefined =>
     typeof payload.deviceId === "string" ? payload.deviceId : undefined;
@@ -394,6 +404,13 @@ export function deviceCalls(
       const make = (host: string | null): Answered => ({
         value: { ...devices.makeCode(host), host },
       });
+      /** A code for the local network, good by whichever of its addresses it is redeemed. */
+      const makeLan = (shown: LanShown | undefined): Answered => {
+        const first = shown?.addresses[0];
+        if (shown === undefined || first === undefined) return { refused: LAN_NO_ADDRESS };
+        const host = `${first}:${shown.port}`;
+        return { value: { ...devices.makeCode(LAN_HOST), host, pin: shown.pin } };
+      };
       // The owner's code for this computer itself.
       if (payload.host === null && caller.deviceId === undefined) return make(null);
       let host: string | null = null;
@@ -403,11 +420,14 @@ export function deviceCalls(
       }
       // A device lets others in only by the host it came in by itself.
       if (caller.deviceId !== undefined) {
-        if (host !== null && host !== caller.host) {
-          return { refused: "A device can only name the host it came in by." };
+        if (caller.host === LAN_HOST) {
+          return host === null ? makeLan(lan?.shown()) : { refused: DEVICE_OWN_HOST };
         }
+        if (host !== null && host !== caller.host) return { refused: DEVICE_OWN_HOST };
         return make(caller.host);
       }
+      const lanShown = payload.host === undefined ? lan?.shown() : undefined;
+      if (lanShown !== undefined && lanShown.addresses.length > 0) return makeLan(lanShown);
       if (payload.host === undefined && ownHost !== undefined) {
         return ownHost().then((own) => make(own ?? null));
       }
@@ -437,9 +457,10 @@ export function deviceCalls(
       if (!devices.setPush(caller.deviceId, null)) return { refused: NO_SUCH_DEVICE };
       return { value: null };
     },
-    "sharing.off"() {
+    async "sharing.off"() {
       devices.off();
       closeAll();
+      await lan?.off();
       return { value: null };
     },
   };

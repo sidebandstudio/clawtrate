@@ -793,6 +793,27 @@ export interface Shell {
   sharing?: Sharing;
   /** Tailscale on the engine's computer, as last looked at; absent from an engine that cannot look. */
   tunnel?: ShellTunnel;
+  /** The engine on the local network; absent from an engine that cannot listen there. */
+  lan?: ShellLan;
+}
+
+/**
+ * Why the engine is on the local network but does not listen there: its port is taken by another
+ * program, its certificate is missing (`lan.on` makes it again), or listening failed.
+ */
+export type LanReason = "port-taken" | "no-certificate" | "failed";
+
+/**
+ * The engine on the local network. `on` as a person last set it, kept across restarts; `listening`
+ * while its TLS listener is open; `port` the one it keeps there, once it had one; `addresses` the
+ * computer's private IPv4 addresses while it listens; `reason` while it is on and does not listen.
+ */
+export interface ShellLan {
+  on: boolean;
+  listening: boolean;
+  port?: number;
+  addresses: string[];
+  reason?: LanReason;
 }
 
 /**
@@ -916,6 +937,12 @@ export type ServerFrame =
        * the engine was not told.
        */
       computer?: { host: string; os: string; arch: string };
+      /**
+       * Only to a device that came in over the local network: the port the engine listens on there,
+       * the pin of its key, and every private address of the computer now, the first the one a link
+       * names. A device dials another of them, or the address Bonjour gives, when one stops answering.
+       */
+      lan?: { port: number; pin: string; addresses: string[] };
     }
   | { t: "refused"; reason: RefusedReason }
   | { t: "result"; id: string; ok: true; committed: boolean; sequence: number; made: string[] }

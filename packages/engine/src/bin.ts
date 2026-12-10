@@ -2,7 +2,7 @@
 // `clawtrate-engine --home <folder> --secret-fd <n>`: runs the engine for the app that starts it.
 // Standard output carries one line, `{"port":…,"engineId":…}`, once it listens; the engine closes
 // when its standard input ends or it is asked to stop.
-// `clawtrate-engine serve`, `pair`, `status`, `sharing off` and `tunnel on|off`: the engine with no
+// `clawtrate-engine serve`, `pair`, `status`, `sharing off`, `tunnel on|off` and `lan on|off`: the engine with no
 // app (`serve.ts`). `clawtrate-engine service install`, `uninstall` and `status`: `serve` kept
 // running (`service.ts`). `clawtrate-engine update [--back]`: a packaged engine brought to the newest
 // release, or back to the one before (`update.ts`). `clawtrate-engine --version` (or `version`): the
@@ -22,6 +22,8 @@ import { realEngineOptions } from "./real.ts";
 import { Refusal, refusalJson } from "./refusal.ts";
 import {
   personCommandUnavailable,
+  runLanOff,
+  runLanOn,
   runPair,
   runServe,
   runSharingOff,
@@ -32,6 +34,8 @@ import {
 import { runBounded, runService, type ServiceStarter } from "./service.ts";
 import type { Computer } from "./situation.ts";
 import { tailscaleStarter } from "./tunnel/tunnel.ts";
+import { ciaoBonjour } from "./lan/ciao.ts";
+import { findOpenssl } from "./lan/key.ts";
 import { PortTakenError, startEngine, type Engine } from "./start.ts";
 import { runUpdate, UPDATE_FEED } from "./update.ts";
 import { UPDATE_KEYS } from "./update-keys.ts";
@@ -193,6 +197,13 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
       ...real,
       // The person's own tunnel program, looked at and changed only when they ask.
       tunnel: tailscaleStarter(real.env),
+      // The local network, listened on and published only once they turn it on; `openssl` is
+      // looked for, and run, only when a certificate must be made then.
+      lan: {
+        openssl: () => findOpenssl(process.env.PATH ?? "", platform),
+        bonjour: ciaoBonjour(),
+        platform,
+      },
       personHome,
       platform,
       setUp: { start: spawnSetUpProgram, home: personHome },
@@ -207,8 +218,12 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
     process.exit(await runStatus({ argv, personHome, platform, stdout }).catch(fail));
   } else if (command === "tunnel" && argv[0] === "on") {
     await runTunnelOn({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
+  } else if (command === "lan" && argv[0] === "on") {
+    await runLanOn({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
+  } else if (command === "lan" && argv[0] === "off") {
+    await runLanOff({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
   } else if (argv[0] !== "off") {
-    const which = command === "tunnel" ? "on|off" : "off";
+    const which = command === "tunnel" || command === "lan" ? "on|off" : "off";
     fail(new Refusal(`Use: clawtrate-engine ${command} ${which} [--home <folder>]`, "usage"));
   } else if (command === "tunnel") {
     await runTunnelOff({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
@@ -313,7 +328,7 @@ export function versionText(json: boolean, feed: string = ENGINE_FEED): string {
   return `clawtrate-engine${which}, protocol ${ENGINE_PROTOCOL}, record schema ${SCHEMA_VERSION}${updates}\n`;
 }
 
-const PERSON_COMMANDS = new Set(["serve", "pair", "status", "sharing", "tunnel"]);
+const PERSON_COMMANDS = new Set(["serve", "pair", "status", "sharing", "tunnel", "lan"]);
 
 async function main(): Promise<void> {
   const [command, ...rest] = process.argv.slice(2);

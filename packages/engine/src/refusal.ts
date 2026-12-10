@@ -16,6 +16,8 @@ export type RefusalReason =
   | "no-address"
   /** `pair --tailscale`: Tailscale can't serve the engine. */
   | "tunnel"
+  /** `lan on` or `lan off`: the engine can't listen on the local network, or refused to. */
+  | "lan"
   /** The tunnel took too long to answer; no code was made. */
   | "slow"
   /** The home's settings file can't be read or understood. */

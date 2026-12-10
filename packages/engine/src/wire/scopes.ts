@@ -122,6 +122,9 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "tunnel.on": "owner",
   "tunnel.off": "owner",
   "tunnel.look": "read",
+  // They open or close the engine's listener on the local network, which only paired devices pass.
+  "lan.on": "manage",
+  "lan.off": "manage",
 };
 
 /** What following a stream needs. */

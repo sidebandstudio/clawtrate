@@ -15,6 +15,7 @@ import { Refusal } from "./refusal.ts";
 import { rootRefused, rotateServiceLog, SERVICE_ENV } from "./service.ts";
 import type { ImportFrom } from "./import/work.ts";
 import type { Computer } from "./situation.ts";
+import type { LanSetUp } from "./lan/lan.ts";
 import { startEngine, type Engine } from "./start.ts";
 import { addArgs, removeArgs } from "./tunnel/tailscale.ts";
 import { TUNNEL_NOT_AVAILABLE, type TunnelStarter } from "./tunnel/tunnel.ts";
@@ -28,9 +29,9 @@ export const SERVE_FILE = "serve.json";
 export const defaultServeHome = (personHome: string): string =>
   join(personHome, ".clawtrate-engine");
 
-/** The link a phone opens to pair. */
-export const pairLink = (host: string, code: string): string =>
-  `clawtrate://pair?${new URLSearchParams({ host, code }).toString()}`;
+/** The link a phone opens to pair; with `pin`, the engine's key a phone pins on the local network. */
+export const pairLink = (host: string, code: string, pin?: string): string =>
+  `clawtrate://pair?${new URLSearchParams({ host, code, ...(pin === undefined ? {} : { pin }) }).toString()}`;
 
 interface Kept {
   host?: string;
@@ -148,6 +149,8 @@ export interface RunServeOptions {
   setUp: AgentSetUp;
   /** What lets the engine look at the tunnel program and add or remove its own entry. */
   tunnel?: TunnelStarter;
+  /** What lets the engine listen on the local network once a person turns it on. */
+  lan?: LanSetUp;
   importFrom?: ImportFrom;
   computer?: Computer;
   /** The notifications' sender; none sends nothing. */
@@ -196,6 +199,7 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     setUp,
     control: { platform: options.platform },
     ...(options.tunnel === undefined ? {} : { tunnel: announced(options.tunnel, options.stdout) }),
+    ...(options.lan === undefined ? {} : { lan: options.lan }),
     ...(importFrom === undefined ? {} : { importFrom }),
     ...(computer && { computer }),
     ...(pushUrl === undefined ? {} : { pushUrl }),
@@ -309,7 +313,9 @@ async function ask(
 
 /**
  * Makes a code and prints it with the address and the link a phone opens; with `--json`, one
- * object: `{ code, host, expiresAt }`, `host` null for a code for this computer itself.
+ * object: `{ code, host, expiresAt }`, `host` null for a code for this computer itself, and `pin`
+ * for a code for the local network. While the engine listens there, a code with no `--host` or
+ * `--tailscale` is for it, and its link carries the engine's pin.
  * `--here` makes a code for this computer itself: for a client that reaches the engine on its own
  * loopback (through a forward from another computer, say). It prints only the code and when it
  * ends, with `--json` `{ code, expiresAt, port, engineId }` (the port and id of the engine that
@@ -339,7 +345,9 @@ export async function runPair(options: ControlCommandOptions): Promise<void> {
     { request: "status" },
   );
   const port = status.port as number;
-  let host = given ?? (values.tailscale === true ? undefined : readKept(home).host);
+  const lan = status.lan as { listening?: unknown; addresses?: unknown[] } | null | undefined;
+  const onLan = lan?.listening === true && (lan.addresses?.length ?? 0) > 0;
+  let host = given ?? (values.tailscale === true || onLan ? undefined : readKept(home).host);
   if (values.tailscale === true) {
     const on = await ask({ home, given: values.home, platform }, { request: "tunnel-on" });
     if (on.result !== "on") {
@@ -367,9 +375,11 @@ export async function runPair(options: ControlCommandOptions): Promise<void> {
     noAddress,
   );
   const code = answer.code as string;
+  const pin = typeof answer.pin === "string" ? answer.pin : undefined;
   if (values.json === true) {
     const expiresAt = new Date(answer.expiresAt as number).toISOString();
-    options.stdout.write(`${JSON.stringify({ code, host: answer.host ?? null, expiresAt })}\n`);
+    const made = { code, host: answer.host ?? null, expiresAt, ...(pin && { pin }) };
+    options.stdout.write(`${JSON.stringify(made)}\n`);
     return;
   }
   host = answer.host as string;
@@ -382,7 +392,7 @@ export async function runPair(options: ControlCommandOptions): Promise<void> {
       `Code: ${code}`,
       `Good once, until ${expires}.`,
       `Address: ${host}`,
-      `Link: ${pairLink(host, code)}`,
+      `Link: ${pairLink(host, code, pin)}`,
       "",
     ].join("\n"),
   );
@@ -434,8 +444,8 @@ export async function runStatus(options: ControlCommandOptions): Promise<number>
     return 1;
   }
   if (json) {
-    const { port, engineId, version, sharing, devices, tunnel } = status;
-    const shown = { running: true, home, port, engineId, version, sharing, devices, tunnel };
+    const { port, engineId, version, sharing, devices, tunnel, lan } = status;
+    const shown = { running: true, home, port, engineId, version, sharing, devices, tunnel, lan };
     options.stdout.write(`${JSON.stringify(shown)}\n`);
     return 0;
   }
@@ -513,6 +523,33 @@ export async function runTunnelOff(options: ControlCommandOptions): Promise<void
     );
   }
   options.stdout.write(`${lines.join("\n")}\n`);
+}
+
+/**
+ * Turns the engine's listener on the local network on, making its key and certificate the first
+ * time, and says where it listens.
+ */
+export async function runLanOn(options: ControlCommandOptions): Promise<void> {
+  const values = parseControlArgs(options.argv, false);
+  const home = homeOf(values.home, options.personHome);
+  const where = { home, given: values.home, platform: options.platform };
+  const on = await ask(where, { request: "lan-on" }, (reason) => new Refusal(reason, "lan"));
+  const port = Number(on.port);
+  const first = Array.isArray(on.addresses) ? (on.addresses[0] as string | undefined) : undefined;
+  options.stdout.write(
+    first === undefined
+      ? `The engine listens on the local network on port ${port}; this computer has no address there now.\n`
+      : `The engine listens on the local network at ${first}:${port}.\nTo let a device in, run: clawtrate-engine pair${homeFlag(values.home)}\n`,
+  );
+}
+
+/** Turns the engine's listener on the local network off; its devices keep their sessions. */
+export async function runLanOff(options: ControlCommandOptions): Promise<void> {
+  const values = parseControlArgs(options.argv, false);
+  const home = homeOf(values.home, options.personHome);
+  const where = { home, given: values.home, platform: options.platform };
+  await ask(where, { request: "lan-off" }, (reason) => new Refusal(reason, "lan"));
+  options.stdout.write("The engine no longer listens on the local network.\n");
 }
 
 /** Turns sharing off: every device is let go. */
