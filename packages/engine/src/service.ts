@@ -754,7 +754,14 @@ async function install(
               unit: system.file,
               ...(lingering !== undefined && lingerJson(options.user, lingering)),
             })
-          : `The engine is already installed as a service, in ${system.file}, and the system says it is running.\n`,
+          : [
+              `The engine is already installed as a service, in ${system.file}, and the system says it is running.`,
+              // Still not on after the try: said as the first install says it.
+              ...(lingering === undefined || lingering === "on"
+                ? []
+                : [lingerLine(options.user, lingering)]),
+              "",
+            ].join("\n"),
       );
       return;
     }

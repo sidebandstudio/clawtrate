@@ -444,9 +444,17 @@ describe("service install", () => {
       );
       expect(lstatSync(s.file).ino).toBe(before.ino);
       expect(lstatSync(s.file).mtimeMs).toBe(before.mtimeMs);
-      expect(s.printed().split("\n").at(-2)).toBe(
+      // On Linux lingering is still off after its try, so the first install's line is said too.
+      expect(
+        s
+          .printed()
+          .split("\n")
+          .slice(platform === "darwin" ? -2 : -3),
+      ).toEqual([
         `The engine is already installed as a service, in ${s.file}, and the system says it is running.`,
-      );
+        ...(platform === "linux" ? [LINGER_OFF] : []),
+        "",
+      ]);
     }
   });
 
@@ -789,6 +797,23 @@ describe("lingering at install", () => {
     await runService(s.options(["status"]));
     expect(s.commands.filter((command) => command.includes("enable-linger"))).toEqual([]);
     expect(s.enableDeadlines).toEqual([]);
+  });
+});
+
+describe("lingering on a re-run", () => {
+  it("is said when still off after its try, and not when it was turned on", async () => {
+    for (const enable of ["refused", "on"] as const) {
+      const s = stand("linux");
+      await runService(s.options(["install", "--home", s.home]));
+      s.state = "running";
+      s.enable = enable;
+      const from = s.printed().length;
+      await runService(s.options(["install"]));
+      const running = `The engine is already installed as a service, in ${s.file}, and the system says it is running.`;
+      expect(s.printed().slice(from)).toBe(
+        enable === "on" ? `${running}\n` : `${running}\n${LINGER_OFF}\n`,
+      );
+    }
   });
 });
 
