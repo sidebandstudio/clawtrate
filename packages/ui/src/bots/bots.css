@@ -533,6 +533,12 @@ button.b-job-text {
   height: 32px;
 }
 
+/* An agent's logo beside a name on a one-line row (agent-logo.css), smaller than a row of its own. */
+.b-value-logo {
+  width: 28px;
+  height: 28px;
+}
+
 .b-logo[data-logo="none"] {
   color: var(--text-muted);
 }

@@ -87,6 +87,7 @@ import {
   type OtherComputerPhoneCode,
   type OtherComputerRead,
 } from "./other-computer.ts";
+import { MAX_SSH_NAME_CHARS, type FoundMachine, type MachineResult } from "./ssh-machines.ts";
 import type { QuestionAnswer, RunRawRead, StepRead } from "./runs.ts";
 import {
   MAX_SIDEBAR_BOTS,
@@ -241,6 +242,20 @@ export type BridgeCommand =
   | { type: "otherComputerUse"; computer: "this" | "other" }
   | { type: "otherComputerForget" }
   | { type: "otherComputerPhoneCode" }
+  /**
+   * Bots on a machine reached over SSH (`ssh-machines.ts`), answered by the desktop host on its
+   * engine: list the person's machines, add one by its SSH name (its progress is in
+   * `connection.machine`), show what a step runs there, connect it again, remove Clawtrate from it,
+   * only forget it here (Clawtrate and its bots stay there), and go to its bots or back to this
+   * computer's.
+   */
+  | { type: "machinesFound" }
+  | { type: "machineAdd"; name: string }
+  | { type: "machineShown"; step: string }
+  | { type: "machineConnectAgain" }
+  | { type: "machineRemove" }
+  | { type: "machineForget" }
+  | { type: "machineUse"; computer: "this" | "machine" }
   /** Set OpenClaw up on the host's computer, after the host's own dialog (`setup.ts`). */
   | { type: "setupInstall"; action?: InstallAction }
   /** The OpenClaw Clawtrate set up on the host's computer, by its records (F-514). */
@@ -823,6 +838,8 @@ export type BridgeCommand =
     }
   /** The bot's fast mode switch: `agents.entries.<bot>.fastModeDefault` alone (`fast-mode.ts`). */
   | { type: "setBotFastMode"; botId: string; on: boolean; stamp: GatewayStamp }
+  /** On the engine: whether the bot asks before it changes anything, held to the screen's stamp. */
+  | { type: "setBotPermissions"; botId: string; permissions: "full" | "ask"; stamp: GatewayStamp }
   /**
    * "Allow <model>" (#799): the model the button names, `provider` and `model` as the refusal
    * read them, onto the model list that refuses it, while the bot still runs on it.
@@ -1182,6 +1199,13 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   otherComputerUse: void;
   otherComputerForget: void;
   otherComputerPhoneCode: OtherComputerPhoneCode;
+  machinesFound: FoundMachine[];
+  machineAdd: void;
+  machineShown: string[];
+  machineConnectAgain: void;
+  machineRemove: MachineResult;
+  machineForget: void;
+  machineUse: void;
   setupInstall: void;
   setupInstalled: InstalledOpenClaw | null;
   setupRemove: void;
@@ -1318,6 +1342,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   putBackModel: void;
   setBotEffort: void;
   setBotFastMode: void;
+  setBotPermissions: void;
   allowBotModel: void;
   undoModelAllowed: void;
   clearBotOrder: void;
@@ -2550,6 +2575,15 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         on: command.on,
         stamp: gatewayStampOf(command.stamp),
       };
+    case "setBotPermissions":
+      if (command.permissions !== "full" && command.permissions !== "ask")
+        throw new Error("invalid permissions");
+      return {
+        type: "setBotPermissions",
+        botId: botId(command.botId),
+        permissions: command.permissions,
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "undoModelAllowed":
       return {
         type: "undoModelAllowed",
@@ -2863,6 +2897,25 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "otherComputerForget":
     case "otherComputerPhoneCode":
+      return { type: command.type };
+    case "machineAdd":
+      if (typeof command.name !== "string" || command.name.length > MAX_SSH_NAME_CHARS)
+        throw new Error("That isn't a machine's name.");
+      return { type: "machineAdd", name: command.name };
+    case "machineShown":
+      // The step is the machines package's word; the host shows nothing for one it doesn't have.
+      if (typeof command.step !== "string" || !/^[a-z-]{1,32}$/.test(command.step))
+        throw new Error("Invalid step.");
+      return { type: "machineShown", step: command.step };
+    case "machineUse":
+      return {
+        type: "machineUse",
+        computer: oneOf(command.computer, ["this", "machine"] as const, "computer"),
+      };
+    case "machinesFound":
+    case "machineConnectAgain":
+    case "machineRemove":
+    case "machineForget":
       return { type: command.type };
     case "setupInstall":
       if (command.action === undefined) return { type: "setupInstall" };
@@ -4096,6 +4149,13 @@ class ViewerSession implements BridgeSession {
       case "otherComputerUse":
       case "otherComputerForget":
       case "otherComputerPhoneCode":
+      case "machinesFound":
+      case "machineAdd":
+      case "machineShown":
+      case "machineConnectAgain":
+      case "machineRemove":
+      case "machineForget":
+      case "machineUse":
         throw new Error(NO_OTHER_COMPUTER);
       case "cancelClaudeCodeSignIn":
         return;
@@ -4255,6 +4315,9 @@ class ViewerSession implements BridgeSession {
         );
       case "setBotFastMode":
         return client.setBotFastMode(command.botId, command.on, command.stamp);
+      case "setBotPermissions":
+        // Only the engine keeps whether a bot asks first.
+        throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
       case "allowBotModel":
         return client.allowBotModel(
           command.botId,

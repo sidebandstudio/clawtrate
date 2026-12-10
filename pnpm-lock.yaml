@@ -58,6 +58,9 @@ importers:
       '@clawtrate/engine-client':
         specifier: workspace:*
         version: link:../../packages/engine-client
+      '@clawtrate/machines':
+        specifier: workspace:*
+        version: link:../../packages/machines
       '@clawtrate/ui':
         specifier: workspace:*
         version: link:../../packages/ui
@@ -315,7 +318,15 @@ importers:
         specifier: 26.6.11
         version: 26.6.11
 
-  packages/machines: {}
+  packages/machines:
+    dependencies:
+      '@clawtrate/engine':
+        specifier: workspace:*
+        version: link:../engine
+    devDependencies:
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
 
   packages/relay-protocol:
     dependencies:

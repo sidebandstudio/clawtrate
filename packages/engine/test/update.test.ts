@@ -363,6 +363,8 @@ describe("update", () => {
     expect(readFileSync(join(s.root, "2.0.0", "manifest.json"), "utf8")).toBe(
       '{"version":"2.0.0"}',
     );
+    // The version's folder is closed, as an install over SSH makes it.
+    expect(lstatSync(join(s.root, "2.0.0")).mode & 0o777).toBe(0o700);
     // The feed, its signature, then the package, in that order and nothing else.
     expect(s.fetched).toEqual([FEED, `${FEED}.sig`, PACKAGE]);
     expect(restarts(s)).toBe(1);
@@ -381,6 +383,8 @@ describe("update", () => {
     expect(await s.update()).toBeUndefined();
     expect(s.printed()).toBe(
       [
+        // The test's feed is not the release's, so the engine says where its updates come from.
+        "This engine takes its updates from feed.example.",
         "Found version 2.0.0; this engine runs 1.0.0.",
         "Downloaded 2.0.0.",
         "Checked 2.0.0: its package is the signed one, and it says it is 2.0.0.",

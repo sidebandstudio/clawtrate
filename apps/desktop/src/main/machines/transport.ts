@@ -1,0 +1,454 @@
+// The app's side of `@clawtrate/machines`' transport: the system's own `ssh`, `ssh-keygen` and
+// `tailscale`, started with an argument array and never a shell, with the person's own settings,
+// environment and agent. It stores nothing and logs nothing: every answer goes back to the caller
+// and nowhere else, since a pairing step's output holds a one-time code.
+
+import { type ChildProcess, spawn } from "node:child_process";
+import { glob, lstat, mkdtemp, open, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
+
+import {
+  ANSWER_LIMIT_BYTES,
+  FORWARD_HOST,
+  isSocketPath,
+  PEERS_LIMIT_BYTES,
+  SSH_FORWARD_OPTIONS,
+  SSH_QUIET_OPTIONS,
+  SSH_RUN_OPTIONS,
+  SSH_SAFE_OPTIONS,
+  type Answer,
+  type CallOptions,
+  type Forward,
+  type ForwardFailed,
+  type SettingsFile,
+  type StopSignal,
+  type Transport,
+} from "@clawtrate/machines";
+
+export interface MachineTransportOptions {
+  /** The environment the app was started with: its `PATH` finds the programs, and `ssh` gets all of it. */
+  readonly env: NodeJS.ProcessEnv;
+  /** Where `ssh` reads `~`: the account's home as the system has it (`os.userInfo().homedir`). */
+  readonly home: string;
+  /** Tailscale's own command-line program, tried when `tailscale` is not on the `PATH`. */
+  readonly tailscaleApp?: string | null;
+}
+
+/** Where the Mac app keeps its command-line program. */
+export const MAC_TAILSCALE_APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
+
+/** How deep `Include` is followed, and how many settings files are read, as `ssh` bounds them. */
+export const SETTINGS_DEPTH_LIMIT = 16;
+export const SETTINGS_FILES_LIMIT = 64;
+/** The most bytes read of one settings file; a longer one is cut at a line's end and marked. */
+export const SETTINGS_FILE_LIMIT_BYTES = 64 * 1024;
+export const SETTINGS_CUT_MARK = "# (cut: longer than 64 KiB)\n";
+/** The most known-hosts files looked in. */
+export const KNOWN_FILES_LIMIT = 16;
+/** How long an ended process has after TERM before it is killed. */
+const END_GRACE_MS = 2000;
+
+export function machineTransport(options: MachineTransportOptions): Transport {
+  const { env, home } = options;
+  const tailscaleApp =
+    options.tailscaleApp === undefined
+      ? process.platform === "darwin"
+        ? MAC_TAILSCALE_APP
+        : null
+      : options.tailscaleApp;
+  const sshDir = join(home, ".ssh");
+  const tilde = (path: string) =>
+    path === "~" ? home : path.startsWith("~/") ? join(home, path.slice(2)) : path;
+
+  return {
+    async run(name, command, call) {
+      throwIfAborted(call.signal);
+      if (badName(name)) return notStarted();
+      const args = [
+        ...SSH_SAFE_OPTIONS,
+        ...SSH_QUIET_OPTIONS,
+        ...SSH_RUN_OPTIONS,
+        "--",
+        name,
+        command,
+      ];
+      return answerOf(await callProgram("ssh", args, env, call, call.input));
+    },
+
+    async resolve(name, call) {
+      if (badName(name)) return notStarted();
+      return answerOf(await callProgram("ssh", ["-G", "--", name], env, call));
+    },
+
+    async known(hostName, port, files, call) {
+      const host = port === 22 ? hostName : `[${hostName}]:${port}`;
+      const deadline = Date.now() + call.timeoutMs;
+      for (const file of files.slice(0, KNOWN_FILES_LIMIT)) {
+        const args = ["-F", host, "-f", tilde(file)];
+        const timeoutMs = Math.max(0, deadline - Date.now());
+        const found = answerOf(await callProgram("ssh-keygen", args, env, { ...call, timeoutMs }));
+        if (found.code === 0) return found;
+        // 1 is no line for the host; 255 is a file that is not there, which holds none either.
+        if (found.code !== 1 && found.code !== 255) return found;
+      }
+      return { code: 1, stdout: "", stderr: "", timedOut: false, cut: false };
+    },
+
+    async forward(name, remotePort, call) {
+      throwIfAborted(call.signal);
+      if (badName(name) || !isPort(remotePort))
+        return { state: "forward-failed", answer: notStarted() };
+      return holdForward(name, remotePort, env, call);
+    },
+
+    async settingsText(call) {
+      throwIfAborted(call.signal);
+      const deadline = Date.now() + call.timeoutMs;
+      const files: SettingsFile[] = [];
+      const seen = new Set<string>();
+      const follow = async (path: string, depth: number): Promise<void> => {
+        throwIfAborted(call.signal);
+        if (files.length >= SETTINGS_FILES_LIMIT || seen.has(path) || Date.now() > deadline) return;
+        seen.add(path);
+        const text = await readSettings(path);
+        if (text === null) return;
+        files.push({ path, text });
+        if (depth >= SETTINGS_DEPTH_LIMIT) return;
+        for (const pattern of includes(text)) {
+          // As `ssh` reads the person's own file: `~` is the home, a relative path is under `~/.ssh`.
+          const expanded = tilde(pattern);
+          const full = isAbsolute(expanded) ? expanded : join(sshDir, expanded);
+          for (const match of await globbed(full)) await follow(match, depth + 1);
+        }
+      };
+      await follow(join(sshDir, "config"), 0);
+      return files;
+    },
+
+    async peersText(call) {
+      const args = ["status", "--json"];
+      let ran = await callProgram("tailscale", args, env, call, undefined, PEERS_LIMIT_BYTES);
+      if (ran.missing && tailscaleApp !== null) {
+        ran = await callProgram(tailscaleApp, args, env, call, undefined, PEERS_LIMIT_BYTES);
+      }
+      return ran.code === 0 && !ran.cut && !ran.timedOut ? ran.stdout : null;
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Programs.
+
+interface Outcome extends Answer {
+  /** The program is not there (`ENOENT`). */
+  readonly missing: boolean;
+  /** The call's signal aborted it. */
+  readonly aborted: boolean;
+}
+
+interface Started {
+  /** Resolves once, with the process's end or with its failure to start. */
+  readonly ended: Promise<Outcome>;
+  /** Whether it has ended. */
+  readonly done: () => boolean;
+  /** Ends this process only, by its own handle: TERM, then KILL. Resolves when it has ended. */
+  end(why?: "timedOut" | "aborted"): Promise<void>;
+}
+
+const badName = (name: string) => name.startsWith("-");
+const isPort = (port: number) => Number.isInteger(port) && port >= 1 && port <= 65535;
+
+function notStarted(missing = false): Outcome {
+  return {
+    code: null,
+    stdout: "",
+    stderr: "",
+    timedOut: false,
+    cut: false,
+    missing,
+    aborted: false,
+  };
+}
+
+const answerOf = ({ code, stdout, stderr, timedOut, cut }: Answer): Answer => ({
+  code,
+  stdout,
+  stderr,
+  timedOut,
+  cut,
+});
+
+function abortReason(signal: StopSignal | undefined): unknown {
+  return (signal as { reason?: unknown } | undefined)?.reason ?? new Error("The call was stopped.");
+}
+
+function throwIfAborted(signal: StopSignal | undefined): void {
+  if (signal?.aborted) throw abortReason(signal);
+}
+
+/** Starts `file` with `args` as they are, no shell; keeps `limit` bytes of each stream. */
+function start(
+  file: string,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv,
+  input: string | undefined,
+  limit: number,
+): Started {
+  let child: ChildProcess;
+  try {
+    child = spawn(file, args, {
+      env,
+      shell: false,
+      windowsHide: true,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+  } catch {
+    const failed = Promise.resolve(notStarted());
+    return { ended: failed, done: () => true, end: async () => {} };
+  }
+  let closed = false;
+  let timedOut = false;
+  let cut = false;
+  let aborted = false;
+  const end = async (why?: "timedOut" | "aborted") => {
+    if (why === "timedOut") timedOut = true;
+    if (why === "aborted") aborted = true;
+    if (closed) return;
+    const hard = setTimeout(() => child.kill("SIGKILL"), END_GRACE_MS);
+    child.kill("SIGTERM");
+    await ended;
+    clearTimeout(hard);
+  };
+  const kept = (stream: NodeJS.ReadableStream | null) => {
+    const chunks: Buffer[] = [];
+    let bytes = 0;
+    stream?.on("data", (chunk: Buffer) => {
+      if (cut) return;
+      const room = limit - bytes;
+      if (chunk.length > room) {
+        chunks.push(chunk.subarray(0, room));
+        bytes = limit;
+        cut = true;
+        void end();
+        return;
+      }
+      chunks.push(chunk);
+      bytes += chunk.length;
+    });
+    return () => Buffer.concat(chunks).toString("utf8");
+  };
+  const stdout = kept(child.stdout);
+  const stderr = kept(child.stderr);
+  const ended = new Promise<Outcome>((resolve) => {
+    child.once("error", (error: NodeJS.ErrnoException) => {
+      // A program that never started may never close.
+      if (child.pid !== undefined) return;
+      closed = true;
+      resolve(notStarted(error.code === "ENOENT"));
+    });
+    child.once("close", (code) => {
+      closed = true;
+      const stopped = timedOut || cut || aborted;
+      resolve({
+        code: stopped ? null : code,
+        stdout: stdout(),
+        stderr: stderr(),
+        timedOut,
+        cut,
+        missing: false,
+        aborted,
+      });
+    });
+  });
+  child.stdin?.on("error", () => {});
+  child.stdin?.end(input ?? "");
+  return { ended, done: () => closed, end };
+}
+
+/** One call: started, ended at its time limit or abort, answered once it has exited. */
+async function callProgram(
+  file: string,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv,
+  call: CallOptions,
+  input?: string,
+  limit = ANSWER_LIMIT_BYTES,
+): Promise<Outcome> {
+  const { signal } = call;
+  throwIfAborted(signal);
+  const run = start(file, args, env, input, limit);
+  const timer = setTimeout(() => void run.end("timedOut"), call.timeoutMs);
+  const abort = () => void run.end("aborted");
+  signal?.addEventListener("abort", abort, { once: true });
+  try {
+    const outcome = await run.ended;
+    if (outcome.aborted) throw abortReason(signal);
+    return outcome;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", abort);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The forward.
+
+const POLL_MS = 100;
+/** The forward's folder, `mkdtemp`'s six characters after it, and its socket: short, for the path's limit. */
+const FORWARD_FOLDER_PREFIX = "ctf-";
+const SOCKET_NAME = "f.sock";
+
+async function holdForward(
+  name: string,
+  remotePort: number,
+  env: NodeJS.ProcessEnv,
+  call: CallOptions,
+): Promise<Forward | ForwardFailed> {
+  const { signal } = call;
+  const deadline = Date.now() + call.timeoutMs;
+  const failed = (answer: Answer = notStarted()): ForwardFailed => ({
+    state: "forward-failed",
+    answer: answerOf(answer),
+  });
+  // The app user's own temporary folder (on a Mac the per-user `/var/folders/…/T`): never one other
+  // users can write in, where a folder removed early could be made again by someone else.
+  const parent = tmpdir();
+  if (!isSocketPath(join(parent, `${FORWARD_FOLDER_PREFIX}XXXXXX`, SOCKET_NAME))) return failed();
+  if (!(await isPrivateFolder(parent))) return failed();
+  let dir: string;
+  try {
+    // `mkdtemp` makes the folder 0700 at once, fresh and empty.
+    dir = await mkdtemp(join(parent, FORWARD_FOLDER_PREFIX));
+  } catch {
+    return failed();
+  }
+  const socketPath = join(dir, SOCKET_NAME);
+  let handed = false;
+  try {
+    const args = [
+      ...SSH_SAFE_OPTIONS,
+      ...SSH_QUIET_OPTIONS,
+      ...SSH_FORWARD_OPTIONS,
+      "-L",
+      `${socketPath}:${FORWARD_HOST}:${remotePort}`,
+      "--",
+      name,
+    ];
+    const run = start("ssh", args, env, undefined, ANSWER_LIMIT_BYTES);
+    for (;;) {
+      if (signal?.aborted) {
+        await run.end("aborted");
+        throw abortReason(signal);
+      }
+      if (Date.now() >= deadline) await run.end("timedOut");
+      if (run.done()) return failed(await run.ended);
+      if ((await isOwnSocket(socketPath)) && !run.done()) {
+        handed = true;
+        let closing = false;
+        return {
+          state: "forwarded",
+          socketPath,
+          // The app's own close answers `code: null`, as any process the transport ended, whatever
+          // `ssh` exited with (it exits 0). A drop answers `ssh`'s own code, 255 for an outside signal.
+          // The folder stays when `ssh` ends by itself: its path is in the process list, and only
+          // `close` removes it.
+          ended: run.ended.then((end) =>
+            closing
+              ? { ...answerOf(end), code: null }
+              : { ...answerOf(end), code: end.code ?? (end.timedOut || end.cut ? null : 255) },
+          ),
+          close: async () => {
+            closing = true;
+            await run.end();
+            await removeFolder(dir);
+          },
+        };
+      }
+      await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+    }
+  } finally {
+    if (!handed) await removeFolder(dir);
+  }
+}
+
+/** A real folder, not a link, that only the app's own user can write in. */
+async function isPrivateFolder(path: string): Promise<boolean> {
+  try {
+    const found = await lstat(path);
+    return found.isDirectory() && found.uid === process.getuid?.() && (found.mode & 0o022) === 0;
+  } catch {
+    return false;
+  }
+}
+
+/** `ssh`'s socket: a socket at that path, not a link or a file, owned by the app's own user. */
+async function isOwnSocket(path: string): Promise<boolean> {
+  try {
+    const found = await lstat(path);
+    return found.isSocket() && found.uid === process.getuid?.();
+  } catch {
+    return false;
+  }
+}
+
+/** Removes the forward's own folder, by its exact path. */
+const removeFolder = (dir: string) => rm(dir, { recursive: true, force: true }).catch(() => {});
+
+// ---------------------------------------------------------------------------------------------
+// The person's settings files.
+
+/** The paths on each `Include` line, in order, quotes taken off, as `ssh` splits them. */
+export function includes(text: string): string[] {
+  const paths: string[] = [];
+  for (const raw of text.split("\n")) {
+    const line = /^\s*include(?:\s*=\s*|\s+)(.*)$/i.exec(raw.trimEnd());
+    if (line === null) continue;
+    for (const [word, quoted, plain] of (line[1] ?? "").matchAll(/"([^"]*)"|(\S+)/g)) {
+      if (word.startsWith("#")) break;
+      const path = quoted ?? plain ?? "";
+      if (path !== "") paths.push(path);
+    }
+  }
+  return paths;
+}
+
+/** A pattern's files, sorted, as `glob(3)` gives them to `ssh`; a plain path as it is. */
+async function globbed(pattern: string): Promise<string[]> {
+  if (!/[*?[]/.test(pattern)) return [pattern];
+  const found: string[] = [];
+  try {
+    for await (const path of glob(pattern)) {
+      found.push(path);
+      if (found.length >= SETTINGS_FILES_LIMIT) break;
+    }
+  } catch {
+    return [];
+  }
+  return found.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/** A regular file's text, up to `SETTINGS_FILE_LIMIT_BYTES`; null when it is not there or can't be read. */
+async function readSettings(path: string): Promise<string | null> {
+  try {
+    if (!(await stat(path)).isFile()) return null;
+    const file = await open(path, "r");
+    try {
+      const buffer = Buffer.alloc(SETTINGS_FILE_LIMIT_BYTES + 1);
+      let length = 0;
+      while (length < buffer.length) {
+        const { bytesRead } = await file.read(buffer, length, buffer.length - length, null);
+        if (bytesRead === 0) break;
+        length += bytesRead;
+      }
+      if (length <= SETTINGS_FILE_LIMIT_BYTES) return buffer.toString("utf8", 0, length);
+      // Cut at the last whole line, so no half a name is read as one.
+      const lastLine = buffer.lastIndexOf(0x0a, SETTINGS_FILE_LIMIT_BYTES - 1);
+      return buffer.toString("utf8", 0, lastLine + 1) + SETTINGS_CUT_MARK;
+    } finally {
+      await file.close();
+    }
+  } catch {
+    return null;
+  }
+}

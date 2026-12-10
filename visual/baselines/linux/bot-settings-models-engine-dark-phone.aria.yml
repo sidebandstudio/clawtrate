@@ -91,6 +91,8 @@
     - 'button "Effort: Medium"': Effort Medium
     - text: "Fast mode Quicker and costs more: it uses your limit faster, or you pay extra."
     - switch "Fast mode"
+    - text: Ask before changes Otto asks you before it changes anything or runs a command that changes something.
+    - switch "Ask before changes"
     - button "Memory"
     - heading "Manage" [level=3]
     - button "Duplicate…"

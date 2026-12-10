@@ -442,7 +442,8 @@ div.status-line:hover {
   margin-top: 10px;
 }
 
-/* Keep Get help and Details/Raw together so Details does not drop alone onto a second line. */
+/* Details/Raw wraps with a partner so it never drops alone onto a line: Copy request ID when the run
+   has one, since a button with no fill never stands alone on a card, and Get help otherwise. */
 .turn-error-actions-group {
   display: flex;
   flex-wrap: wrap;

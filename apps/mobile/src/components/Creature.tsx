@@ -167,7 +167,6 @@ export function Creature({
       width={size + 2 * over * unit}
       height={size}
       viewBox={`${-over} 0 ${40 + 2 * over} 40`}
-      {...(over > 0 && { style: { marginHorizontal: -over * unit } })}
     >
       <Defs>
         {Object.entries(AVATAR_EYE_CLIP).map(([name, r]) => (
@@ -189,15 +188,22 @@ export function Creature({
       </G>
     </Svg>
   );
+  // The wider drawing is centred in a box of the creature's size, so the Svg takes no style.
+  const boxed = (drawing: ReactNode) =>
+    over > 0 ? (
+      <View style={{ width: size, height: size, alignItems: "center" }}>{drawing}</View>
+    ) : (
+      drawing
+    );
   const { body, lid } = avatarLayers(scene, native && front, reduce);
-  const picture = svg(clipId);
+  const picture = boxed(svg(clipId));
   const blink = lid?.motion;
   const layered =
     blink === "blink" || blink === "blink-large" ? (
       <View style={{ width: size, height: size }}>
         {picture}
         <AvatarBlink name={blink} delay={lid?.delay ?? 0}>
-          {svg(`${clipId}lid`, true)}
+          {boxed(svg(`${clipId}lid`, true))}
         </AvatarBlink>
       </View>
     ) : (

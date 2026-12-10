@@ -4,6 +4,7 @@
 // update's Node program must carry on macOS; a build given none skips that check.
 declare const __CLAWTRATE_ENGINE_VERSION__: string | undefined;
 declare const __CLAWTRATE_ENGINE_TEAM_ID__: string | undefined;
+declare const __CLAWTRATE_ENGINE_FEED__: string | undefined;
 
 /** A release's version, `unversioned` for a build given none, or `source` for a run from source. */
 export const ENGINE_VERSION: string =
@@ -14,6 +15,19 @@ export const ENGINE_TEAM_ID: string | undefined =
   typeof __CLAWTRATE_ENGINE_TEAM_ID__ === "string" && __CLAWTRATE_ENGINE_TEAM_ID__ !== ""
     ? __CLAWTRATE_ENGINE_TEAM_ID__
     : undefined;
+
+/** The release feed when a build names none. Its signature is beside it, at the same address with `.sig`. */
+export const DEFAULT_FEED = "https://clawtrate.dev/updates/engine/feed.json";
+
+/**
+ * The feed `update` reads: the one the build was given (`CLAWTRATE_ENGINE_FEED_URL`, checked by the
+ * build), else `DEFAULT_FEED`. A run from source, which no build has touched, uses the default.
+ * Nothing at run time changes it: no environment variable and no argument.
+ */
+export const ENGINE_FEED: string =
+  typeof __CLAWTRATE_ENGINE_FEED__ === "string" && __CLAWTRATE_ENGINE_FEED__ !== ""
+    ? __CLAWTRATE_ENGINE_FEED__
+    : DEFAULT_FEED;
 
 /** A release's version as the build takes it: numbers with dots, then an optional `-` or `+` part. */
 export const VERSION_PATTERN = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/;

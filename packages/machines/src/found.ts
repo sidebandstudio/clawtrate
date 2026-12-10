@@ -44,9 +44,9 @@ export async function foundMachines(
     if (same === undefined) {
       tailscaleOnly.push({ ...peer, from: ["tailscale"] });
     } else if (!same.from.includes("tailscale")) {
+      // A tailnet device that only shares a short name with an alias may not be that box: what
+      // Tailscale says of it is not carried onto the alias. The look says what the box is.
       same.from.push("tailscale");
-      same.windows = peer.windows;
-      same.online = peer.online;
     }
   }
   return [...found.values(), ...tailscaleOnly].slice(0, FOUND_LIMIT);

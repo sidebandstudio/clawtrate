@@ -1,0 +1,109 @@
+// Keep running: the engine as the person's own service on the box, started through their login
+// shell, then its own entry on Tailscale for the phone.
+import { boxNamed, type Box } from "./box.ts";
+import { callOptions, isWhole, noProgram } from "./checks.ts";
+import { lookUsable } from "./install.ts";
+import {
+  lastJsonObject,
+  scriptCommand,
+  SERVICE_INSTALL_SCRIPT,
+  TUNNEL_ON_SCRIPT,
+} from "./scripts.ts";
+import type {
+  KeepRunningResult,
+  Lingering,
+  Looked,
+  PhoneAddress,
+  StopSignal,
+  Transport,
+} from "./transport.ts";
+
+/** A host label: a lower-case letter or digit at each end, letters, digits and `-` between; at most 63. */
+const LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
+
+/**
+ * The phone's host: a Tailscale name, the machine's label and the tailnet's, then `ts.net`, all
+ * lower case. Never an address, `localhost` or another domain.
+ */
+export const PHONE_HOST_PATTERN = new RegExp(`^${LABEL}\\.${LABEL}\\.ts\\.net$`);
+
+/** The ports the engine's tunnel serves it on (`TUNNEL_PORTS` in the engine's `tunnel/tunnel.ts`). */
+export const PHONE_PORTS: readonly number[] = [443, 8443, 10_000];
+
+/** How long `service install` may take: it starts the service and waits for it. */
+export const SERVICE_TIMEOUT_MS = 2 * 60_000;
+/** How long `tunnel on` may take: Tailscale is asked and its answer waited for. */
+export const TUNNEL_TIMEOUT_MS = 60_000;
+
+/** The line an administrator runs on the box to keep the service running after a logout. */
+export const lingerCommandFor = (user: string): string => `sudo loginctl enable-linger ${user}`;
+
+/** `service install`, read: what `keepRunning` and `update` share. */
+export async function serviceInstall(
+  box: Box,
+  looked: Looked,
+  signal: StopSignal | undefined,
+): Promise<
+  | Exclude<KeepRunningResult, { state: "running" }>
+  | { state: "running"; lingering: Lingering | null }
+> {
+  const answer = await box.run(
+    scriptCommand(SERVICE_INSTALL_SCRIPT, []),
+    callOptions(SERVICE_TIMEOUT_MS, signal),
+  );
+  if (noProgram(answer)) return { state: "not-installed" };
+  if (!isWhole(answer) || answer.code === 255)
+    return { state: "keep-running-failed", at: "no-answer" };
+  const said = lastJsonObject(answer.stdout);
+  if (said === null) return { state: "keep-running-failed", at: "no-answer" };
+  if (said.refused === "no-session" || said.refused === "root") return { state: said.refused };
+  if (said.refused !== undefined || said.installed !== true) {
+    return { state: "keep-running-failed", at: "service" };
+  }
+  if (said.running !== true) return { state: "keep-running-failed", at: "not-running" };
+  // A Mac has no lingering; on Linux, only the engine's own "on" or "off" is taken as said.
+  const lingering =
+    looked.system !== "linux"
+      ? null
+      : said.lingering === "on" || said.lingering === "off"
+        ? said.lingering
+        : "unknown";
+  return { state: "running", lingering };
+}
+
+export async function keepRunning(
+  transport: Transport,
+  name: string,
+  looked: Looked,
+  options: { signal?: StopSignal } = {},
+): Promise<KeepRunningResult> {
+  const box = boxNamed(transport, name);
+  if (box === null) return { state: "bad-name" };
+  if (!lookUsable(looked)) return { state: "keep-running-failed", at: "look" };
+  const service = await serviceInstall(box, looked, options.signal);
+  if (service.state !== "running") return service;
+  const phone = await tunnelOn(box, options.signal);
+  return {
+    state: "running",
+    lingering: service.lingering,
+    lingerCommand:
+      service.lingering === "off" || service.lingering === "unknown"
+        ? lingerCommandFor(looked.user)
+        : null,
+    phone,
+  };
+}
+
+/** `tunnel on --json`: Tailscale's host and port for the engine, each checked, or null. */
+async function tunnelOn(box: Box, signal: StopSignal | undefined): Promise<PhoneAddress | null> {
+  const answer = await box.run(
+    scriptCommand(TUNNEL_ON_SCRIPT, []),
+    callOptions(TUNNEL_TIMEOUT_MS, signal),
+  );
+  if (!isWhole(answer) || answer.code !== 0) return null;
+  const said = lastJsonObject(answer.stdout);
+  if (said?.on !== true || typeof said.host !== "string" || typeof said.port !== "number")
+    return null;
+  if (!PHONE_HOST_PATTERN.test(said.host) || !PHONE_PORTS.includes(said.port)) return null;
+  return { host: said.host, port: said.port };
+}

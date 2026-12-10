@@ -24,6 +24,7 @@ import { initialUsage, type UsageState } from "./usage.ts";
 import type { GatewaySettingsState } from "./gateway-settings.ts";
 import type { T3CodeState } from "./t3-sign-in.ts";
 import type { OtherComputer } from "./other-computer.ts";
+import type { MachineState } from "./ssh-machines.ts";
 
 export type ConnectionStatus =
   /** No gateway configured yet. */
@@ -181,6 +182,8 @@ export type ConnectionState = {
   computer?: string;
   /** The desktop app on its engine: the other computer it remembers, when there is one. */
   otherComputer?: OtherComputer;
+  /** The desktop app on its engine: the machine reached over SSH it keeps, and its latest run. */
+  machine?: MachineState;
 };
 
 /**
@@ -252,6 +255,8 @@ export type Bot = {
   createdAt?: number;
   /** On the engine, the id of the bot's last rename while it can be undone (`bot.rename.undo`). */
   renameId?: string;
+  /** On the engine, whether the bot asks before it changes anything ("ask") or never ("full"). */
+  permissions?: "full" | "ask";
   /** Paths of fields cut to their bound (an avatar too large to keep is dropped). */
   cut?: string[];
 };

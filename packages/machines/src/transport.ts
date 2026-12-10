@@ -6,13 +6,19 @@
 /** A signal that ends a call early. A DOM or Node `AbortSignal` is one. */
 export interface StopSignal {
   readonly aborted: boolean;
+  /** Why it aborted: what an aborted call rejects with. */
+  readonly reason?: unknown;
   addEventListener(type: "abort", listener: () => void, options?: { once?: boolean }): void;
   removeEventListener(type: "abort", listener: () => void): void;
 }
 
 /** How long a call may take, and what ends it early. */
 export interface CallOptions {
-  /** When it aborts, the call's process is ended and its promise rejects with the signal's reason. */
+  /**
+   * When it aborts, the call's process is ended and its promise rejects with the signal's reason.
+   * A signal that is already aborted when a call starts ends that call at once, the same as an
+   * abort during it.
+   */
   readonly signal?: StopSignal;
   /** The call's time limit in milliseconds. Past it, the process is ended and `timedOut` is true. */
   readonly timeoutMs: number;
@@ -55,9 +61,10 @@ export interface Answer {
   readonly cut: boolean;
 }
 
-// The options the transport gives `ssh`, in three lists, so there is one place they are written.
+// The options the transport gives `ssh`, in four lists, so there is one place they are written.
 // On `run`: `SSH_SAFE_OPTIONS`, `SSH_QUIET_OPTIONS`, `SSH_RUN_OPTIONS`, then `--`, the name and the
-// command. On `forward`: `SSH_SAFE_OPTIONS`, `SSH_QUIET_OPTIONS`, then the forward's own options.
+// command. On `forward`: `SSH_SAFE_OPTIONS`, `SSH_QUIET_OPTIONS`, `SSH_FORWARD_OPTIONS`, then `-L`
+// and its argument, `--` and the name.
 //
 // What stays the person's own: their host aliases and what each resolves to (host name, user,
 // port), a jump host or proxy command, their keys, identity files and agent. A jump host's hop is
@@ -70,6 +77,9 @@ export interface Answer {
  *   refused, never added. This, not the package's own lookup, is what keeps a key from being taken.
  * - `UpdateHostKeys=no`: no key the host offers is ever written to the known hosts.
  * - `VerifyHostKeyDNS=no`: a key is never taken from DNS.
+ * - `NoHostAuthenticationForLocalhost=no`: the key is checked on this computer's own addresses too.
+ *   A person's `NoHostAuthenticationForLocalhost yes` would otherwise skip the check for a loopback
+ *   address whatever `StrictHostKeyChecking` says.
  */
 export const SSH_SAFE_OPTIONS = [
   "-o",
@@ -78,6 +88,8 @@ export const SSH_SAFE_OPTIONS = [
   "UpdateHostKeys=no",
   "-o",
   "VerifyHostKeyDNS=no",
+  "-o",
+  "NoHostAuthenticationForLocalhost=no",
 ] as const;
 
 /**
@@ -126,14 +138,66 @@ export const SSH_QUIET_OPTIONS = [
  */
 export const SSH_RUN_OPTIONS = ["-o", "ClearAllForwardings=yes"] as const;
 
-/** A forward that is held: a free port on this computer's loopback leads to the box's loopback port. */
+/**
+ * Shown; on `forward` only, before its `-L`. `-N`: no command runs on the box, only the forward is
+ * held. `ExitOnForwardFailure=yes`: `ssh` ends when the forward cannot be opened, rather than
+ * staying signed in with no forward.
+ */
+export const SSH_FORWARD_OPTIONS = ["-N", "-o", "ExitOnForwardFailure=yes"] as const;
+
+/** The longest socket path the package takes, in bytes: short enough for a socket on every system. */
+export const SOCKET_PATH_LIMIT = 100;
+
+/** Where on the box a forward leads: the loopback address the engine listens on. */
+export const FORWARD_HOST = "127.0.0.1";
+
+/**
+ * A forward that is held: a Unix socket of the app's own on this computer leads to the engine's
+ * port on the box's loopback. Never a local TCP port, which another local process, another user's
+ * included, could take between its choice and its bind, or connect to afterwards.
+ *
+ * The socket's path is in `ssh`'s arguments, so every local user can read it in the process list.
+ * The path is no secret: the socket's folder is what keeps the forward the app's own. The
+ * transport makes and keeps that folder so:
+ * - Its parent is private to the app's user: a per-user folder no other user can write into, never
+ *   a shared temporary folder such as `/tmp`.
+ * - It is made fresh for each forward, closed (mode 0700) from its creation, with nothing else in
+ *   it; `ssh` creates the socket inside it.
+ * - It stays, the app's own and closed, until `close()` is called, also when `ssh` ends on its own.
+ *   Once `forward()` has answered `forwarded`, only `close()` removes it, and the socket. So a path
+ *   the package handed on can never be taken by someone else while a caller may still dial it.
+ * - When `forward()` settles with anything but `forwarded` (a `forward-failed` answer, or a
+ *   rejection on an abort), the transport has removed the folder itself before it settles.
+ *
+ * Another program of the app's own user can reach the forward, as it can the folder; it cannot
+ * reach the pairing code, which only `connect`'s caller is given.
+ */
 export interface Forward {
   readonly state: "forwarded";
-  /** The local port, on the loopback address only. */
-  readonly localPort: number;
-  /** Resolves once with the `ssh` process's end, whether `close` ended it or it dropped. */
+  /**
+   * The socket's path. "forwarded" means `ssh`'s own socket is there. The folder's privacy, its
+   * owner and what already is at the path are the transport's alone to guarantee: the package
+   * cannot see them. The package checks the path's text only, and refuses (closing the forward)
+   * one that is not absolute, holds a character that is not printable ASCII, is longer than
+   * `SOCKET_PATH_LIMIT` bytes, has a `.`, `..` or empty part (`//`), ends with `/`, or holds a `:`
+   * (which separates the parts of `ssh`'s `-L` argument).
+   */
+  readonly socketPath: string;
+  /**
+   * Resolves once with the `ssh` process's end, whether `close` ended it or it dropped. The
+   * package takes a rejection for an end as well.
+   *
+   * `ssh` exits 0 when the app itself closes the forward, as it may when it drops. So the
+   * transport remembers that `close()` ended it, and reports that end as its own close, with
+   * `code: null`, never as a drop. Text on `ssh`'s `stderr` is never read as a failure (macOS
+   * prints a `setsockopt TCP_NODELAY` line on a socket forward even with `LogLevel=ERROR`): only
+   * the process's exit and the socket being there count.
+   */
   readonly ended: Promise<Answer>;
-  /** Ends the `ssh` process; resolves when it has exited. Closing twice is harmless. */
+  /**
+   * Ends the `ssh` process if it still runs, then removes the socket and its folder; resolves when
+   * both are done. Closing twice is harmless.
+   */
   close(): Promise<void>;
 }
 
@@ -155,6 +219,7 @@ export const PEERS_LIMIT_BYTES = 1024 * 1024;
 
 /**
  * What the app's main process does for the package. Every method resolves; only an abort rejects.
+ * **The transport keeps and logs nothing of a `run`'s output**: one of them carries a pairing code.
  * The `name` argument is always one the package checked (a plain alias or `user@host`, never
  * starting with `-`, never digits alone); the transport passes it to `ssh` as an argument of its
  * own, after `--`, and never puts it inside a shell text. A `command` is always a fixed text of the
@@ -169,8 +234,11 @@ export interface Transport {
   run(name: string, command: string, options: RunOptions): Promise<Answer>;
   /**
    * `ssh -G -- <name>`: what the person's SSH settings resolve `name` to, one `key value` a line
-   * (`hostname`, `user`, `port`, `hostkeyalias`, `userknownhostsfile` and `globalknownhostsfile`
-   * among them). Nothing is dialled.
+   * (`hostname`, `user`, `port`, `hostkeyalias`, `userknownhostsfile`, `globalknownhostsfile` and
+   * `nohostauthenticationforlocalhost` among them). Nothing is dialled. It runs with none of the
+   * options of the lists above, so every line is the person's own settings as they wrote them,
+   * never what a forced option makes of them: the package reads the person's own
+   * `nohostauthenticationforlocalhost` from it.
    */
   resolve(name: string, options: CallOptions): Promise<Answer>;
   /**
@@ -189,9 +257,15 @@ export interface Transport {
     options: CallOptions,
   ): Promise<Answer>;
   /**
-   * `ssh <SSH_SAFE_OPTIONS> <SSH_QUIET_OPTIONS> -N -o ExitOnForwardFailure=yes -L <local>:<remote>
-   * -- <name>`, both ends on the loopback address, `<local>` a free port the transport picks.
-   * Resolves once the forward is listening, or with why it is not.
+   * `ssh <SSH_SAFE_OPTIONS> <SSH_QUIET_OPTIONS> <SSH_FORWARD_OPTIONS>
+   * -L <socketPath>:<FORWARD_HOST>:<remotePort> -- <name>`: `ssh` creates the Unix socket at
+   * `socketPath`, in a folder the transport made fresh and closed, inside a parent private to the
+   * app's user, and keeps until `close()`, also after `ssh` ends (see `Forward`). Resolves once the
+   * socket is there, or with why it is not. When it settles with anything but `forwarded` (a
+   * failed answer, a time-out, or a rejection on an abort), the transport has removed the folder
+   * itself before it settles; once `forwarded` is answered, only `close()` removes it. Once it is
+   * held, `ssh`'s `stderr` decides nothing: an end the app's own `close()` made is reported as that
+   * close (`code: null`), never as a drop, though `ssh` exits 0 for both (see `Forward.ended`).
    */
   forward(name: string, remotePort: number, options: CallOptions): Promise<Forward | ForwardFailed>;
   /**
@@ -220,9 +294,12 @@ export interface FoundMachine {
   readonly name: string;
   /** Each place it was found, `ssh` first. */
   readonly from: readonly FoundFrom[];
-  /** Tailscale says its system is Windows. false when only the SSH settings name it. */
+  /** Tailscale says its system is Windows; false for a machine the SSH settings name. */
   readonly windows: boolean;
-  /** Tailscale says it is online now; null when only the SSH settings name it. */
+  /**
+   * Tailscale says it is online now; null for a machine the SSH settings name, even when a tailnet
+   * device shares its short name: that device may be another box.
+   */
   readonly online: boolean | null;
 }
 
@@ -238,19 +315,27 @@ export interface Reached {
 
 /**
  * Why `reach` stopped. It checks the name, resolves it, refuses a root user, then runs `true`;
- * only when `ssh` itself fails does it look the host up in the known hosts.
+ * only when `ssh` itself fails does it read whether the name resolved, then look the host up in
+ * the known hosts.
  * - `bad-name`: the name is not a plain alias or `user@host` of allowed characters; nothing ran.
  * - `root`: the settings sign in as `root`; refused before anything is dialled.
  * - `host-unknown`: `ssh` failed and the host is not among the person's known hosts; `runOnce` is
  *   the line to run once in a terminal.
+ * - `key-not-kept`: as `host-unknown`, but the machine's own settings keep no key, so running `ssh`
+ *   once cannot help: the known-hosts file `ssh` adds keys to (the first `userknownhostsfile`) is
+ *   `/dev/null` or `none`, or the host is `localhost` or a loopback address, reached directly (no
+ *   `ProxyJump` or `ProxyCommand`), with no host key alias, and the person's settings say
+ *   `NoHostAuthenticationForLocalhost yes`. No command.
  * - `sign-in-failed`: the box refused the sign-in.
- * - `unreachable`: the box could not be reached, or did not answer in time.
+ * - `unreachable`: the box could not be reached (its name included: one that does not resolve), or
+ *   did not answer in time.
  * - `ssh-failed`: any other failure, including an answer that could not be read.
  */
 export type ReachFailure =
   | { readonly state: "bad-name" }
   | { readonly state: "root" }
   | { readonly state: "host-unknown"; readonly runOnce: string }
+  | { readonly state: "key-not-kept" }
   | { readonly state: "sign-in-failed" }
   | { readonly state: "unreachable" }
   | { readonly state: "ssh-failed" };
@@ -300,27 +385,203 @@ export type LookFailure =
 export type LookResult = Looked | LookFailure;
 
 /** The steps the app shows, each with its "Show what runs". */
-export type StepId = "connected" | "installing" | "keep-running" | "connect";
+export type StepId = "connected" | "installing" | "keep-running" | "connect" | "remove";
 
 // ---------------------------------------------------------------------------------------------
-// Not built yet: the next piece's results, so the screens can be built against them. A state may
-// be added to these before they are built.
+// The release package the app hands `install` and `update`: made by the app's own release, and
+// still checked by the package before anything is run (`checkPackage`).
 
-/** Not built yet. `install`: the engine's program put under the person's home on the box. */
+/** The systems and machine types a release has a package for. */
+export type EngineTarget = "darwin-arm64" | "darwin-x64" | "linux-x64" | "linux-arm64";
+
+/** One target's tarball. */
+export interface PackageFile {
+  /** An https address of allowed characters only. */
+  readonly url: string;
+  /** Its size in bytes: a whole number, at most `PACKAGE_SIZE_LIMIT`. */
+  readonly size: number;
+  /** Its SHA-256: 64 lower-case hex characters. */
+  readonly sha256: string;
+}
+
+/** The release's package: its version, and a tarball for each target it has. */
+export interface ReleasePackage {
+  readonly version: string;
+  readonly files: Readonly<Partial<Record<EngineTarget, PackageFile>>>;
+}
+
+/**
+ * Where an install stopped, for the app's log, never the box's text:
+ * - `look`: the look handed in is not one of a box the engine can go on.
+ * - `root`, `home`: the script ran as root, or not in the look's home.
+ * - `folder`, `temp`: the program folder or its temporary folder could not be made (or is a link).
+ * - `busy`: another install holds the box's install lock.
+ * - `space`: the download or the unpack could not be written: the box's disk is full (or a quota).
+ * - `current`: `current` is there and is not a link; nothing was downloaded.
+ * - `no-hash-tool`: neither `shasum` nor `sha256sum` is there, so nothing could be checked.
+ * - `unpack`, `contents`: the tarball did not unpack, or did not hold the one expected folder and
+ *   its files as plain files.
+ * - `start`: the unpacked program did not run at all: its `--version --json` exited with a status
+ *   other than 0 (one the system cannot run, a missing library, a crash).
+ * - `version`: the unpacked program ran (exit 0) and did not answer the package's version.
+ * - `move`, `link`, `bin-link`: the version's folder, `current` or `~/.local/bin`'s link.
+ * - `check`: after the swap, `current`, the version's folder or the link was not what was made.
+ * - `stopped`: the script was ended by a signal.
+ * - `no-answer`: the script's answer could not be read (it timed out, was cut or said nothing known).
+ */
+export type InstallStep =
+  | "look"
+  | "root"
+  | "home"
+  | "folder"
+  | "busy"
+  | "current"
+  | "temp"
+  | "space"
+  | "no-hash-tool"
+  | "unpack"
+  | "contents"
+  | "start"
+  | "version"
+  | "move"
+  | "link"
+  | "bin-link"
+  | "check"
+  | "stopped"
+  | "no-answer";
+
+/**
+ * `install`:
+ * - `installed`: the version is in `~/.clawtrate-engine/program/<version>`, `current` names it and
+ *   `~/.local/bin/clawtrate-engine` leads to it; or the look found that version already there.
+ * - `no-download`: no download tool, or the download failed: the box cannot reach the address.
+ * - `checksum-mismatch`: the download's size or SHA-256 is not the package's.
+ * - `install-failed`: anything else, with `at`.
+ * - `no-package`: the app has no package, or it failed its checks.
+ * - `unsupported-system`: the package has no tarball for the box's system and machine type.
+ * - `bad-name`: the name is not one; nothing ran.
+ */
 export type InstallResult =
-  { readonly state: "installed"; readonly version: string } | { readonly state: "install-failed" };
+  | { readonly state: "installed"; readonly version: string }
+  | { readonly state: "no-download" }
+  | { readonly state: "checksum-mismatch" }
+  | { readonly state: "install-failed"; readonly at: InstallStep }
+  | { readonly state: "no-package" }
+  | { readonly state: "unsupported-system" }
+  | { readonly state: "bad-name" };
 
-/** Not built yet. `keepRunning`: the engine kept running on the box as the person's own service. */
+/** Where keeping the engine running stopped: its `service install`, or an answer not read. */
+export type KeepRunningStep = "look" | "service" | "not-running" | "no-answer";
+
+/** Where the phone can reach the engine on the box: Tailscale's host for it, and its port. */
+export interface PhoneAddress {
+  readonly host: string;
+  readonly port: number;
+}
+
+/**
+ * Whether the person's services outlive their logout on a Linux box, as `loginctl` says: `"on"`,
+ * `"off"`, or `"unknown"` when the system did not say. Never `"on"` unless it said so.
+ */
+export type Lingering = "on" | "off" | "unknown";
+
+/**
+ * `keepRunning`:
+ * - `running`: the engine runs on the box as the person's own service. `lingering` as the engine
+ *   said it on Linux, or null on a Mac, which has none. With `"off"` or `"unknown"`,
+ *   `lingerCommand` is the line an administrator runs to turn it on (built by the package from the
+ *   look's checked user); otherwise null. `phone` is where Tailscale serves it, or null when
+ *   Tailscale can't.
+ * - `no-session`: a Mac with nobody at its screen; the service is written and starts at the next
+ *   login.
+ * - `root`: the engine refused to run as root.
+ * - `not-installed`: the box has no engine's program to run (`sh` found none: exit 127).
+ * - `keep-running-failed`: anything else, with `at`.
+ * - `bad-name`: the name is not one; nothing ran.
+ */
 export type KeepRunningResult =
-  { readonly state: "running" } | { readonly state: "keep-running-failed" };
+  | {
+      readonly state: "running";
+      readonly lingering: Lingering | null;
+      readonly lingerCommand: string | null;
+      readonly phone: PhoneAddress | null;
+    }
+  | { readonly state: "no-session" }
+  | { readonly state: "root" }
+  | { readonly state: "not-installed" }
+  | { readonly state: "keep-running-failed"; readonly at: KeepRunningStep }
+  | { readonly state: "bad-name" };
 
-/** Not built yet. `connect`: a forward held to the engine on the box, and the app paired with it. */
+/** Where a connect stopped: the engine's status, the forward, or the pairing code. */
+export type ConnectStep = "status" | "forward" | "pair";
+
+/**
+ * `connect`, for a machine set up now or before:
+ * - `connected`: a forward is held from the Unix socket at `socketPath` on this computer to the
+ *   engine on the box, and `code` is a pairing code good once until `expiresAt`. The app's client
+ *   dials the socket path and redeems the code at once through it, sending the `Host` header of
+ *   the engine's own loopback name and `enginePort` (the engine answers only to that), and keeps the device's credential as for any
+ *   engine. **The code is in this field and nowhere else**: the package keeps nothing, and puts it
+ *   in no other field, error or shown command.
+ * - `not-installed`: the box has no engine's program at all (`sh` found none: exit 127).
+ * - `not-running`: the engine is installed and does not answer on the box.
+ * - `connect-failed`: with `at`.
+ * - `bad-name`: the name is not one; nothing ran.
+ */
 export type ConnectResult =
-  { readonly state: "connected"; readonly forward: Forward } | { readonly state: "connect-failed" };
+  | {
+      readonly state: "connected";
+      /** The forward's socket, which the client dials. */
+      readonly socketPath: string;
+      readonly enginePort: number;
+      /** Resolves once with the forward's end. */
+      readonly ended: Promise<Answer>;
+      /** Ends the forward. */
+      close(): Promise<void>;
+      readonly code: string;
+      /** When the code ends, as an ISO 8601 time. */
+      readonly expiresAt: string;
+      /** The engine's id, checked as a UUID. */
+      readonly engineId: string;
+      /** The engine's version, or null when it is not a release's. */
+      readonly version: string | null;
+    }
+  | { readonly state: "not-installed" }
+  | { readonly state: "not-running" }
+  | { readonly state: "connect-failed"; readonly at: ConnectStep }
+  | { readonly state: "bad-name" };
 
-/** Not built yet. `update`: the engine on the box brought to the app's version. */
+/**
+ * `update`: `updated` with `changed` false when the box's engine is the package's version or newer
+ * and nothing was done; with `changed` true when it was installed and its service installed again.
+ * Otherwise the state install or keeping it running stopped at, `not-installed` included (the
+ * program was not there to start its service).
+ */
 export type UpdateResult =
-  { readonly state: "updated"; readonly version: string } | { readonly state: "update-failed" };
+  | { readonly state: "updated"; readonly version: string; readonly changed: boolean }
+  | Exclude<InstallResult, { readonly state: "installed" }>
+  | Exclude<KeepRunningResult, { readonly state: "running" }>;
 
-/** Not built yet. `remove`: the engine and its service taken off the box; the person's bots kept. */
-export type RemoveResult = { readonly state: "removed" } | { readonly state: "remove-failed" };
+/** Where a removal stopped. */
+export type RemoveStep = "service" | "running" | "root" | "home" | "link" | "program" | "no-answer";
+
+/**
+ * `remove`: `removed` once the service is uninstalled and `~/.clawtrate-engine/program` and the
+ * `~/.local/bin` link into it are gone. `remove-failed` at `running` when an engine still answers
+ * after the service is uninstalled (one a person started by hand): then nothing is removed. Everything else under `~/.clawtrate-engine`, the bots
+ * included, is left. `remove-failed` with `at`; `bad-name` when the name is not one.
+ *
+ * `removed` says whether lingering is still on for the user, as `loginctl show-user` says after the
+ * removal: `lingering` is `"on"`, `"off"` or `"unknown"` on Linux, null on a Mac. With `"on"`,
+ * `lingerOffCommand` is the line an administrator may run to turn it off (`loginctl disable-linger
+ * <user>`, built by the package from the user the script read and checked); otherwise null.
+ * Remove never turns lingering off itself.
+ */
+export type RemoveResult =
+  | {
+      readonly state: "removed";
+      readonly lingering: Lingering | null;
+      readonly lingerOffCommand: string | null;
+    }
+  | { readonly state: "remove-failed"; readonly at: RemoveStep }
+  | { readonly state: "bad-name" };

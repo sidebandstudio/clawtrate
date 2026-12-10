@@ -119,10 +119,11 @@ function draw(
   engine: boolean,
   accountsStatus: "ready" | "error" = "ready",
   more: Partial<AccountsState> = {},
+  { bot = BOT, admin = true }: { bot?: Bot; admin?: boolean } = {},
 ): string {
-  const connection = connectionOf(engine);
+  const connection = { ...connectionOf(engine), canAdmin: admin };
   const accounts = { ...initialAccountsState, status: accountsStatus, ...more };
-  const state: ClawtrateState = { ...initialState, connection, accounts, bots: [BOT] };
+  const state: ClawtrateState = { ...initialState, connection, accounts, bots: [bot] };
   const bridge = {
     info,
     getState: () => state,
@@ -134,9 +135,9 @@ function draw(
     createElement(BridgeProvider, {
       bridge,
       children: createElement(BotSettingsWithUsage, {
-        bot: BOT,
+        bot,
         accounts,
-        bots: [BOT],
+        bots: [bot],
         tasks: [],
         transcripts: {},
         connection,
@@ -195,8 +196,9 @@ describe("a bot's Settings on the engine", () => {
     expect(html).toContain("Codex's default");
     expect(html).not.toContain("as the gateway lists them");
     // The plan's whole name, with no line under the row's name (the Account page keeps it); no
-    // fast mode, which an agent that lists no models can't run.
-    expect(html).toContain(
+    // fast mode, which an agent that lists no models can't run. Its agent's logo is
+    // logos-in-rows.test.ts's.
+    expect(html.replace(/<span class="agent-tile[^"]*"[^>]*>.*?<\/span>/, "")).toContain(
       '<span class="b-open-body"><span>Account</span><span class="b-open-value"><span>Your ChatGPT plan</span></span></span>',
     );
     expect(html).not.toContain("Through Codex on this Mac.");
@@ -257,6 +259,51 @@ describe("a bot's Settings on the engine", () => {
     ).accounts;
     expect(unlisted.bindings[0]).toMatchObject({ model: "gpt-old", fast: true });
     expect(draw(true, "ready", unlisted)).not.toContain('data-testid="bot-fast-mode-switch"');
+  });
+});
+
+describe("Ask before changes", () => {
+  const bound = () =>
+    foldAccounts(
+      { ...initialState, connection: connectionOf(true) },
+      SHELL,
+      { gatewayId: "gw", target: 1, connectedAt: 9 },
+      9,
+    ).accounts;
+  const switchOf = (html: string) =>
+    /<button[^>]*data-testid="bot-ask-first-switch"[^>]*>/.exec(html)?.[0] ?? null;
+
+  it("is a switch on the engine, on exactly while the bot's record says it asks", () => {
+    const off = draw(true, "ready", bound(), { bot: { ...BOT, permissions: "full" } });
+    expect(off).toContain("Ask before changes");
+    expect(off).toContain(
+      "Ada asks you before it changes anything or runs a command that changes something.",
+    );
+    expect(switchOf(off)).toContain('aria-checked="false"');
+    expect(switchOf(off)).not.toContain("disabled");
+    const on = draw(true, "ready", bound(), { bot: { ...BOT, permissions: "ask" } });
+    expect(switchOf(on)).toContain('aria-checked="true"');
+  });
+
+  it("is disabled for a viewer who can't manage the bot, and shows its state", () => {
+    const html = draw(true, "ready", bound(), {
+      bot: { ...BOT, permissions: "ask" },
+      admin: false,
+    });
+    expect(switchOf(html)).toContain('aria-checked="true"');
+    // As the model menu is: on the engine a device's access is given, so no line asks for more.
+    expect(switchOf(html)).toContain("disabled");
+    expect(/<button[^>]*data-testid="model-select"[^>]*>/.exec(html)?.[0]).toContain("disabled");
+  });
+
+  it("has no row on a gateway", () => {
+    const gateway = draw(false, "ready", {
+      bindings: [GATEWAY_BINDING],
+      accounts: [GATEWAY_CODEX],
+    });
+    expect(gateway).toContain('data-bs="account"');
+    expect(gateway).not.toContain("Ask before changes");
+    expect(switchOf(gateway)).toBeNull();
   });
 });
 

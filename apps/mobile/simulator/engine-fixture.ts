@@ -393,6 +393,16 @@ function settled<T>(client: EngineClient, what: string, pick: (state: ClawtrateS
   });
 }
 
+/** The bot's tasks as its owner's client shows them, its main one among them, once it has `count`. */
+export function engineTasks(url: string, credential: string, botId: string, count = 1) {
+  return asOwner(url, credential, (client) =>
+    settled(client, `the bot's ${count} tasks`, (state) => {
+      const tasks = state.tasksByBot[botId] ?? [];
+      return tasks.length >= count && tasks.some((task) => task.isMain) && tasks;
+    }),
+  );
+}
+
 /**
  * A task of the bot's in which it handed over `HANDED`, as the owner asked in its second message:
  * resolves with its key once its bot's picture and file are both in it.
