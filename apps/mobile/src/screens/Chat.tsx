@@ -100,6 +100,7 @@ import { ChatBackdrop } from "../components/ChatBackdrop.tsx";
 import { chatReadingTop, compactChatHeader } from "../presentation/chat-header-layout.ts";
 import { Outgoing } from "../components/Outgoing.tsx";
 import { useShelf, type Shelf } from "../components/Shelf.ts";
+import { EngineLine } from "../components/EngineLine.tsx";
 import { GatewayEvent } from "../components/GatewayEvent.tsx";
 import { DraftCard } from "../components/DraftCard.tsx";
 import { MessagedCard, type OpenTarget } from "../components/MessagedCard.tsx";
@@ -237,6 +238,13 @@ function redactRow(
   if (row.kind === "event" && row.eventText !== undefined)
     return { ...row, text: redact(row.text), eventText: redact(row.eventText) };
   if (row.kind === "running") return { ...row, text: redact(row.text), name: redact(row.name) };
+  if (row.kind === "engine-line")
+    return {
+      ...row,
+      before: redact(row.before),
+      path: row.path && redact(row.path),
+      after: redact(row.after),
+    };
   if (row.kind === "ending")
     return { ...row, lead: redact(row.lead), text: redact(row.text), lines: redact(row.lines) };
   // The reason scrubbed before it is cut, so no cut leaves part of a credential; core may have cut
@@ -703,6 +711,8 @@ function RowView({
           {row.text}
         </Txt>
       );
+    case "engine-line":
+      return <EngineLine words={row} />;
     case "event":
       return (
         <GatewayEvent
