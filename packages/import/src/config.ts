@@ -13,6 +13,8 @@ export type AgentEntry = {
   identity: { name?: string; emoji?: string; theme?: string; avatar?: string };
   workspace?: string;
   agentDir?: string;
+  /** The model the entry names: its `model`, or that one's `primary`. */
+  model?: string;
   isDefault: boolean;
 };
 
@@ -21,6 +23,8 @@ export type HomeConfig = {
   /** The roster in the file's order; undefined when the file has none, so OpenClaw's bot `main` is implied. */
   entries?: AgentEntry[];
   defaultWorkspace?: string;
+  /** `agents.defaults.model`: the model of a bot whose entry names none. */
+  defaultModel?: string;
   explicitOwnership: boolean;
   /** `cron.store`: the schedule store the settings choose. */
   cronStore?: string;
@@ -47,12 +51,20 @@ function pick<K extends string>(from: unknown, keys: readonly K[]): { [key in K]
   return out;
 }
 
-const entryOf = (id: string, value: unknown): AgentEntry => ({
-  id,
-  ...pick(value, ["name", "workspace", "agentDir"] as const),
-  identity: pick(record(value).identity, ["name", "emoji", "theme", "avatar"] as const),
-  isDefault: record(value).default === true,
-});
+/** A model setting as OpenClaw takes it: the id itself, or `{ primary, fallbacks }`. */
+const modelOf = (value: unknown): string | undefined =>
+  typeof value === "string" ? text(value) : text(record(value).primary);
+
+const entryOf = (id: string, value: unknown): AgentEntry => {
+  const model = modelOf(record(value).model);
+  return {
+    id,
+    ...pick(value, ["name", "workspace", "agentDir"] as const),
+    identity: pick(record(value).identity, ["name", "emoji", "theme", "avatar"] as const),
+    ...(model === undefined ? {} : { model }),
+    isDefault: record(value).default === true,
+  };
+};
 
 /**
  * The roster as OpenClaw reads it (src/agents/agent-roster.ts): `agents.entries` when the file
@@ -116,11 +128,13 @@ export function readConfig(dir: string, skipped: Skipped[]): HomeConfig | undefi
   const entries = rosterOf(agents);
   const version = text(record(record(raw).meta).lastTouchedVersion);
   const defaultWorkspace = text(record(agents.defaults).workspace);
+  const defaultModel = modelOf(record(agents.defaults).model);
   const cronStore = text(record(record(raw).cron).store);
   return {
     ...(version === undefined ? {} : { version }),
     ...(entries === undefined ? {} : { entries }),
     ...(defaultWorkspace === undefined ? {} : { defaultWorkspace }),
+    ...(defaultModel === undefined ? {} : { defaultModel }),
     explicitOwnership: agents.ownership === "explicit",
     ...(cronStore === undefined ? {} : { cronStore }),
   };

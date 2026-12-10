@@ -5,9 +5,11 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join, relative } from "node:path";
@@ -38,6 +40,8 @@ import { makeHermesHome } from "../../import/test/hermes/make-hermes-home.ts";
 import {
   botEffectHandlers,
   CHAT_BATCH_MESSAGES,
+  CHOSEN_PATH_MAX_CHARS,
+  CHOSEN_REFUSED,
   checkBots,
   checkImports,
   createBotResolver,
@@ -1023,6 +1027,7 @@ describe("schedules brought over", () => {
   const cases = [
     {
       product: "OpenClaw",
+      from: "openclaw",
       make() {
         const made = makeHome();
         addOpenClawJobs(made.dir);
@@ -1038,6 +1043,7 @@ describe("schedules brought over", () => {
     },
     {
       product: "Hermes",
+      from: "hermes",
       make() {
         const made = makeHermesHome();
         addHermesJobs(made.dir);
@@ -1055,7 +1061,7 @@ describe("schedules brought over", () => {
 
   it.each(cases)(
     "brings $product's schedules over paused, counts the rest, and a second run keeps the person's changes",
-    async ({ make, left, checkIns }) => {
+    async ({ make, from, left, checkIns }) => {
       const { root, env } = make();
       const before = treeHash(root);
       const e = await engine({ home: root, env });
@@ -1086,6 +1092,7 @@ describe("schedules brought over", () => {
         checkIns.map(([name, bot, text, schedule]) =>
           expect.objectContaining({
             ...PAUSED,
+            importedFrom: from,
             name,
             botId: bots[bot],
             preview: text,
@@ -1137,7 +1144,12 @@ describe("schedules brought over", () => {
       });
       expect(after.find((each) => each.id === brief)).toMatchObject({
         ...PAUSED,
+        importedFrom: from,
         name: "Weekdays",
+      });
+      // A check-in read whole says where it came from too.
+      expect(await ask(e.peer, "read", "checkin.get", { checkInId: inbox })).toMatchObject({
+        importedFrom: from,
       });
       // Only the one turned on runs.
       expect(fired()).toBe(1);
@@ -1664,5 +1676,193 @@ describe("a bot's main chat", () => {
     const [first] = await search({ text: "a", limit: 1 });
     expect(first).not.toContain("brought over");
     expect(first).toBeDefined();
+  });
+});
+
+describe("what the bring-over panel reads", () => {
+  /** An engine that finds no home where it looks: a home here is one the person chooses. */
+  const findsNone = () => engine({ home: tempDir("person-"), env: {} });
+  type Homes = { homes: { id: string }[] };
+
+  it("names each bot's model in the preview, cleaned as a model's text, and none when none is named", async () => {
+    const made = makeHome();
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const preview = async () => {
+      const { homes } = (await ask(e.peer, "read", "import.homes", {})) as Homes;
+      return (await ask(e.peer, "read", "import.preview", { home: homes[0]?.id })) as {
+        bots: Record<string, unknown>[];
+      };
+    };
+    const { bots } = await preview();
+    expect(bots.map((bot) => [bot.name, bot.model])).toEqual([
+      ["Pebble", undefined],
+      ["Scout", "openai/gpt-5.5"],
+    ]);
+    expect("model" in (bots[0] ?? {})).toBe(false);
+    // One line, cut to `MODEL_TEXT_MAX_CHARS` (100); a model of nothing but spaces is none.
+    const settings = join(made.dir, "openclaw.json");
+    const config = JSON.parse(readFileSync(settings, "utf8")) as {
+      agents: { entries: Record<string, Record<string, unknown>> };
+    };
+    config.agents.entries.research!.model = `openai/gpt-5.5\u0007\n${"x".repeat(200)}`;
+    config.agents.entries.main!.model = { primary: "\u0007" };
+    writeFileSync(settings, JSON.stringify(config));
+    const cleaned = (await preview()).bots;
+    expect(cleaned[1]?.model).toBe(`openai/gpt-5.5 ${"x".repeat(85)}`);
+    expect("model" in (cleaned[0] ?? {})).toBe(false);
+  });
+
+  it("names a Hermes profile's model in the preview", async () => {
+    const made = makeHermesHome();
+    write(join(made.writer, "config.yaml"), "model:\n  default: anthropic/claude-opus-4-6\n");
+    const e = await engine({ home: made.root, env: {} });
+    const { homes } = (await ask(e.peer, "read", "import.homes", {})) as Homes;
+    const { bots } = (await ask(e.peer, "read", "import.preview", { home: homes[0]?.id })) as {
+      bots: { source: string; model?: string }[];
+    };
+    expect(bots.map((bot) => [bot.source.split(":").at(-1), bot.model])).toEqual([
+      ["default", undefined],
+      ["coder", undefined],
+      ["writer", "anthropic/claude-opus-4-6"],
+    ]);
+  });
+
+  it.each([
+    { product: "openclaw", make: () => realpathSync(makeHome().dir), name: "openclaw" },
+    { product: "hermes", make: () => realpathSync(makeHermesHome().dir), name: ".hermes" },
+  ])(
+    "reads a $product home in a folder the person chooses, and brings its bots over from it",
+    async ({ product, make, name }) => {
+      const path = make();
+      const before = treeHash(path);
+      const e = await findsNone();
+      expect(await ask(e.peer, "read", "import.homes", {})).toEqual({ homes: [] });
+      const { homes } = (await ask(e.peer, "read", "import.homes", { path })) as Homes;
+      expect(homes).toEqual([
+        { id: expect.stringMatching(new RegExp(`^${product}-`)), product, name, readable: true },
+      ]);
+      const home = homes[0]?.id as string;
+      // Not kept: without its folder the home is not one the engine knows.
+      expect(await ask(e.peer, "read", "import.preview", { home })).toEqual({
+        refused: "No such home.",
+      });
+      expect(
+        await ask(e.peer, "read", "import.preview", { home: `${product}-0123456789abcdef`, path }),
+      ).toEqual({ refused: "No such home." });
+      const preview = (await ask(e.peer, "read", "import.preview", { home, path })) as Preview;
+      expect(preview).toMatchObject({ product, name });
+      const bots = preview.bots.map((bot) => bot.source);
+      expect(bots.length).toBeGreaterThan(0);
+      const made = (await ask(e.peer, "command", "import.start", {
+        home,
+        path,
+        bots,
+        agent: "claude",
+      })) as string[];
+      await e.worker.drain();
+      const row = e.record.view((state) => state.importRow(made[0] as string)) as ImportRow;
+      expect(row.status).toBe("done");
+      expect(e.record.shell().bots).toHaveLength(bots.length);
+      expect(treeHash(path)).toEqual(before);
+    },
+  );
+
+  it("refuses a chosen folder that fails a check, with one sentence", async () => {
+    const made = makeHome();
+    const real = realpathSync(made.root);
+    symlinkSync(real, join(real, "via"));
+    write(join(real, "plain/notes.md"), "");
+    const e = await findsNone();
+    const home = "openclaw-0123456789abcdef";
+    const refused = [
+      "openclaw", // relative
+      `${real}/plain/../openclaw`, // not resolved
+      `${real}/openclaw/`, // not resolved: a separator at its end
+      `${real}/open\nclaw`, // not one line
+      `/${"x".repeat(CHOSEN_PATH_MAX_CHARS)}`, // too long
+      join(real, "via/openclaw"), // a link on the way
+      join(real, "plain"), // not a home
+      join(real, "plain/notes.md"), // not a folder
+      join(real, "gone"), // not there
+      42,
+    ];
+    for (const path of refused) {
+      expect(await ask(e.peer, "read", "import.homes", { path }), String(path)).toEqual({
+        refused: CHOSEN_REFUSED,
+      });
+      expect(await ask(e.peer, "read", "import.preview", { home, path }), String(path)).toEqual({
+        refused: CHOSEN_REFUSED,
+      });
+    }
+    // The command refuses what the text shows; a folder that fails on the disk fails its run.
+    const start = { home, bots: ["x"], agent: "codex" };
+    expect(await ask(e.peer, "command", "import.start", { ...start, path: "openclaw" })).toEqual({
+      refused: CHOSEN_REFUSED,
+    });
+    const linked = join(real, "via/openclaw");
+    const started = (await ask(e.peer, "command", "import.start", {
+      ...start,
+      path: linked,
+    })) as string[];
+    await e.worker.drain();
+    expect(e.record.view((state) => state.importRow(started[0] as string))).toMatchObject({
+      status: "failed",
+      failure: "homeNotFound",
+    });
+    expect(e.record.shell().bots).toEqual([]);
+  });
+
+  it("says why a home it lists can't be read: its folder, or its settings", async () => {
+    const made = makeHome();
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const listed = async () => ((await ask(e.peer, "read", "import.homes", {})) as Homes).homes;
+    writeFileSync(join(made.dir, "openclaw.json"), "{ not json5");
+    expect(await listed()).toEqual([expect.objectContaining({ readable: false, why: "settings" })]);
+    chmodSync(made.dir, 0o300);
+    try {
+      expect(await listed()).toEqual([expect.objectContaining({ readable: false, why: "folder" })]);
+    } finally {
+      chmodSync(made.dir, 0o755);
+    }
+    const text = e.peer.texts.join("\n");
+    expect(text).not.toContain(made.dir);
+    expect(text).not.toContain("not json5");
+
+    const hermes = makeHermesHome();
+    write(join(hermes.coder, "config.yaml"), "skills: [unclosed\n");
+    const h = await engine({ home: hermes.root, env: {} });
+    expect(((await ask(h.peer, "read", "import.homes", {})) as Homes).homes).toEqual([
+      expect.objectContaining({ product: "hermes", readable: false, why: "settings" }),
+    ]);
+  });
+
+  it("counts a bot's database from a newer OpenClaw on its own, and nothing for one that still reads", async () => {
+    const newer = async (sql: string) => {
+      const made = makeHome();
+      const db = new DatabaseSync(join(made.dir, "agents/main/agent/openclaw-agent.sqlite"));
+      db.exec(`PRAGMA user_version = 48; ${sql}`);
+      db.close();
+      const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+      const { homes } = (await ask(e.peer, "read", "import.homes", {})) as Homes;
+      const preview = (await ask(e.peer, "read", "import.preview", { home: homes[0]?.id })) as {
+        bots: { chats: number; left: Record<string, number> }[];
+      };
+      return { preview: preview.bots[0], row: await importAll(e) };
+    };
+    const gone = await newer("ALTER TABLE session_windows DROP COLUMN created_at;");
+    expect(gone.preview).toMatchObject({
+      chats: 0,
+      left: { storesFromNewer: 1, unreadableStores: 0 },
+    });
+    expect(gone.row.bots[0]?.left).toMatchObject({ storesFromNewer: 1 });
+    expect(gone.row.bots[0]?.left.unreadableStores).toBeUndefined();
+
+    const reads = await newer("ALTER TABLE session_nodes ADD COLUMN later_field TEXT;");
+    expect(reads.preview).toMatchObject({
+      chats: 2,
+      left: { storesFromNewer: 0, unreadableStores: 0 },
+    });
+    expect(reads.row.bots[0]?.left.storesFromNewer).toBeUndefined();
+    expect(reads.row.bots[0]?.came.chats).toBe(2);
   });
 });
