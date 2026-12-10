@@ -1,13 +1,14 @@
 // The iOS workflow runs on a pull request only when the pull request changes one of its
-// pull_request paths. This checks those paths against the Simulator checks: every file the
-// workflow's steps run, the app the build bundles, the checks in the Simulator folder, and every
-// file those reach through imports or start by path (the development gateway and the scripts it
-// starts). The walk stops at packages/: the workflow checks shared code once a day on main.
+// pull_request paths. A pull request's job runs the engine checks jobs.ts's PR_CHECKS names, and
+// starts no development gateway. This checks those paths against what that job loads: every file
+// the workflow's steps run, the app the build bundles, the checks in the Simulator folder (Vitest
+// loads them all for any check), and every file those import. The walk stops at packages/: the
+// paths name the engine's packages, and the nightlies check the rest of the shared code on main.
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { JOBS } from "../apps/mobile/simulator/jobs.ts";
+import { JOBS, PR_CHECKS } from "../apps/mobile/simulator/jobs.ts";
 import { reached, ROOT, tracked } from "./ci-gate.ts";
 
 const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") as {
@@ -23,7 +24,7 @@ type Step = {
   env?: Record<string, string>;
   with?: Record<string, unknown>;
 };
-type Job = { env?: Record<string, string>; steps: Step[] };
+type Job = { env?: Record<string, string>; steps: Step[]; "timeout-minutes"?: number | string };
 type Input = { description: string; type: string; default: unknown };
 const TEXT = readFileSync(join(ROOT, ".github/workflows/ios.yml"), "utf8");
 const workflow = yaml.load(TEXT) as {
@@ -75,7 +76,15 @@ function startedBy(file: string): string[] {
   return found.filter((path) => tracked(path).length > 0);
 }
 
-/** Every file the checks reach outside packages/, following imports and files started by path. */
+/** Every file a pull request's job loads outside packages/: the files its steps run import. */
+function importedByChecks(): Set<string> {
+  return reached([...stepFiles, APP_ENTRY, ...tracked(SIMULATOR)]);
+}
+
+/**
+ * Every file the scheduled jobs' checks reach outside packages/, following imports and files
+ * started by path (the development gateway and the scripts it starts).
+ */
 function reachedByChecks(): Set<string> {
   let entries = [...stepFiles, APP_ENTRY, ...tracked(SIMULATOR)];
   for (;;) {
@@ -145,13 +154,25 @@ describe("the iOS workflow's gate", () => {
       expect(files.has(file), file).toBe(true);
   });
 
-  it("lists every file the checks reach outside apps/mobile/ and packages/", () => {
-    const missing = [...reachedByChecks()].filter((file) => !covered.has(file));
-    expect(missing, "files the Simulator checks use that ios.yml's paths leave out").toEqual([]);
+  it("lists every file a pull request's checks import outside apps/mobile/ and packages/", () => {
+    const missing = [...importedByChecks()].filter((file) => !covered.has(file));
+    expect(missing, "files the Simulator checks import that ios.yml's paths leave out").toEqual([]);
   });
 
-  it("lists the package of the development gateway, which pins its OpenClaw client", () => {
-    expect(covered.has("tools/dev-gateway/package.json")).toBe(true);
+  it("lists the engine's packages, which the phone runs on", () => {
+    expect(PATHS).toContain("packages/engine*/**");
+    for (const file of ["packages/engine/package.json", "packages/engine-client/package.json"])
+      expect(covered.has(file), file).toBe(true);
+  });
+
+  it("lists nothing else that a pull request's checks don't import", () => {
+    const imported = importedByChecks();
+    const own = [".github/workflows/ios.yml", "apps/mobile/**", "packages/engine*/**"];
+    for (const path of PATHS.filter((path) => !own.includes(path)))
+      expect(
+        tracked(`:(glob)${path}`).some((file) => imported.has(file)),
+        `${path} holds a file the checks import`,
+      ).toBe(true);
   });
 
   it("lists no path that matches nothing", () => {
@@ -184,7 +205,7 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
       "check: ${{ steps.check.outputs.check }}",
       "if: inputs.check",
       "CHECK: ${{ inputs.check }}",
-      `job: \${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '[1, 2, 3, 4, 5, 6]' || '[1, 2, 3, 4, 5, 6, "duo"]')) }}`,
+      `job: \${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '["pr"]' || '[1, 2, 3, 4, 5, 6, "duo"]')) }}`,
       "if: matrix.job == 'duo' || startsWith(needs.resolve.outputs.check, 'F-622') || (inputs.duo && needs.resolve.outputs.check)",
       "if: needs.resolve.outputs.check",
       "CHECK: ${{ needs.resolve.outputs.check }}",
@@ -194,17 +215,50 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
     ]);
   });
 
-  it("runs one named check, six jobs for a pull request, and adds Duo otherwise", () => {
+  it("runs one named check, the short set for a pull request, and six jobs and Duo otherwise", () => {
     const matrix =
       /^\$\{\{ fromJSON\(needs\.resolve\.outputs\.check && '([^']+)' \|\| \(github\.event_name == 'pull_request' && '([^']+)' \|\| '([^']+)'\)\) \}\}$/.exec(
         simulator.strategy.matrix.job,
       );
-    expect(matrix, "the matrix checks for a pull request before adding Duo").not.toBeNull();
+    expect(matrix, "the matrix checks for a pull request before the full suite").not.toBeNull();
     const [, named, pullRequest, otherwise] = matrix!;
     const numbered = JOBS.map((_, i) => i + 1);
     expect(JSON.parse(named!)).toEqual(["check"]);
-    expect(JSON.parse(pullRequest!)).toEqual(numbered);
+    expect(JSON.parse(pullRequest!)).toEqual(["pr"]);
     expect(JSON.parse(otherwise!)).toEqual([...numbered, "duo"]);
+    expect(PR_CHECKS.length).toBeGreaterThan(0);
+    // The pull request's job within an hour; every other within three.
+    expect(simulator["timeout-minutes"]).toBe("${{ matrix.job == 'pr' && 60 || 180 }}");
+  });
+
+  it("installs no OpenClaw for a pull request, whose checks start no development gateway", () => {
+    expect(resolve.steps.find((step) => step.id === "resolve")!.if).toBe(
+      "github.event_name != 'pull_request'",
+    );
+    const openclaw = steps.filter((step) => /openclaw|OPENCLAW/.test(step.run ?? ""));
+    expect(openclaw).toHaveLength(2);
+    for (const step of openclaw) expect(step.if).toBe("matrix.job != 'pr'");
+    for (const entry of PR_CHECKS) expect(entry.startsWith("on the engine:"), entry).toBe(true);
+  });
+
+  it("boots the Simulator in the background while the app builds, and waits for it after", () => {
+    const at = (find: (step: Step) => boolean) => steps.findIndex(find);
+    const duo = at((step) => step.name === "Select iPhone Duo on iOS 27.1");
+    const boot = at((step) => step.name === "Boot the Simulator while the app builds");
+    const build = at((step) => step.run === "pnpm mobile:build");
+    const wait = at((step) => step.name === "Wait for the Simulator");
+    const run = at((step) => step === checks);
+    // The Duo's device type is chosen before the boot, which boots that kind.
+    expect([duo < boot, boot < build, build < wait, wait < run]).toEqual([true, true, true, true]);
+    expect(steps[boot]!.if).toBeUndefined();
+    expect(steps[boot]!.run).toBe(
+      [
+        'nohup node apps/mobile/scripts/check.ts --boot > "$RUNNER_TEMP/simulator-boot.log" 2>&1 &',
+        'echo "SIMULATOR_BOOT=$!" >> "$GITHUB_ENV"',
+        "",
+      ].join("\n"),
+    );
+    expect(steps[wait]!.run).toContain('while kill -0 "$SIMULATOR_BOOT" 2>/dev/null; do');
   });
 
   it("pass the check to a shell only as a quoted variable, after resolve checks its form", () => {

@@ -125,6 +125,7 @@ export async function steps(
     discardArtifacts?: boolean;
   } = {},
 ): Promise<string> {
+  const started = performance.now();
   const dir = options.discardArtifacts
     ? mkdtempSync(join(tmpdir(), "maestro-private-"))
     : join(OUTPUT, name);
@@ -176,7 +177,17 @@ export async function steps(
     throw new Error(`Steps "${name}" failed during sign-in.`);
   } finally {
     if (options.discardArtifacts) rmSync(dir, { recursive: true, force: true });
+    timed(`Maestro flow "${name}"`, started);
   }
+}
+
+/**
+ * One line in the check's log for a step it took, whether or not the step went through: the clock
+ * time it ended, what it was and how long it took, so a check's minutes can be read from its log.
+ */
+function timed(step: string, started: number) {
+  const at = new Date().toISOString().slice(11, 19);
+  console.log(`${at} ${step}: ${Math.round((performance.now() - started) / 1000)} s`);
 }
 
 /** What Maestro says when its runner on the device did not start, before any step ran. */
@@ -998,7 +1009,14 @@ function simctlOutput(args: string[], result: SimctlResult, limitMs: number): st
  */
 export function simctlOnce(args: string[], run: SimctlRunner = xcrunSimctl): string {
   const limit = simctlLimit(args);
-  return simctlOutput(args, run(args, limit), limit);
+  const started = performance.now();
+  try {
+    return simctlOutput(args, run(args, limit), limit);
+  } finally {
+    // An appearance or text-size change: `ui <device> appearance dark`, `ui <device> content_size …`.
+    if (args[0] === "ui" && (args[2] === "appearance" || args[2] === "content_size"))
+      timed(`simctl ui ${args.slice(2).join(" ")}`, started);
+  }
 }
 
 function simctl(...args: string[]) {
