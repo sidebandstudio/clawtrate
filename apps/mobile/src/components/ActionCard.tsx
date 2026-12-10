@@ -80,6 +80,7 @@ import { elsewhere } from "../presentation/composer.ts";
 import { createKept, createLast, useCurrent } from "../presentation/kept.ts";
 import { generationOf } from "../host/secrets.ts";
 import type { ShownRow } from "../presentation/outbox.ts";
+import { notAvailable } from "../not-available.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { ChevronIcon, KindIcon } from "./icons.tsx";
@@ -249,7 +250,11 @@ export function useActionCards(
       void send({ type: "readStepRaw", key: taskKey, stepId: step.id })
         .then(
           (answer) => answered(readOf(answer, step.correction)),
-          () => answered({ status: "failed" }),
+          (error: unknown) => {
+            // The engine doesn't keep it yet: one quiet line, no Try again.
+            const line = notAvailable(RAW_WORDS.raw, error);
+            answered(line ? { status: "not-yet", reason: line } : { status: "failed" });
+          },
         )
         .finally(() => {
           flight.current.count -= 1;

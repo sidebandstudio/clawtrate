@@ -22,6 +22,7 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
+import { NotAvailable } from "@clawtrate/engine-client";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -1265,6 +1266,23 @@ describe("#55: the failed turn's card, pressed", () => {
       await toggle();
       expect(read).toHaveBeenCalledTimes(2);
       expect(all(drawn, "run-raw")).toHaveLength(1);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("a Raw read the engine doesn't answer yet is one quiet line, and reopening it asks again", async () => {
+    const { client } = await failedOwn();
+    const read = vi.spyOn(client, "readRunRaw").mockImplementationOnce(() => {
+      throw new NotAvailable();
+    });
+    try {
+      const drawn = await draw(client);
+      await press(one(drawn, "turn-error-raw-toggle"));
+      await press(one(drawn, "turn-error-payload-toggle"));
+      expect(textOf(one(drawn, "run-raw-not-yet"))).toBe("Raw isn't available yet.");
+      expect(all(drawn, "run-raw-error")).toHaveLength(0);
+      expect(read).toHaveBeenCalledTimes(1);
     } finally {
       client.stop();
     }

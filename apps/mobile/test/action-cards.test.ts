@@ -15,6 +15,7 @@ import {
   MAX_FULL_READS,
 } from "@clawtrate/core";
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
+import { NotAvailable } from "@clawtrate/engine-client";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -291,6 +292,8 @@ type Held = {
   command: BridgeCommand;
   release: () => Promise<void>;
   fail: () => Promise<void>;
+  /** The engine's answer to a read it doesn't answer yet. */
+  refuse: () => Promise<void>;
   answer: (value: unknown) => Promise<void>;
 };
 type Drawn = {
@@ -325,6 +328,7 @@ async function draw(
           command,
           release: () => act(async () => resolve(await session.apply(command))),
           fail: () => act(async () => reject(new Error("The gateway didn't answer."))),
+          refuse: () => act(async () => reject(new NotAvailable())),
           answer: (value) => act(async () => resolve(value)),
         });
       });
@@ -1275,6 +1279,18 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     await act(async () => sleep(20));
     expect(raw()).toBe("Not in the gateway's history yet.");
     expect(reads()).toHaveLength(2);
+    client.stop();
+  });
+
+  it("a Raw read the engine doesn't answer yet is one quiet line with no Try again", async () => {
+    const { client, task } = await opened();
+    const drawn = await draw(client, { task }, (command) => command.type === "readStepRaw");
+    const sizes = card(drawn, "Ran du");
+    await press(sizes);
+    await press(one(drawn, "action-tab-raw", shell(sizes)));
+    await drawn.held[0]!.refuse();
+    expect(textOf(one(drawn, "action-raw", shell(sizes)))).toBe("Raw isn't available yet.");
+    expect(all(drawn, "action-raw-retry")).toHaveLength(0);
     client.stop();
   });
 
