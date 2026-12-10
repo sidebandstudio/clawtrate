@@ -3,6 +3,7 @@
 // everything in memory, and never opens a socket or makes a request.
 
 import { otherComputerAnswer } from "./other-computer.ts";
+import { onThisMac, phoneWifiAnswer } from "./phone-wifi.ts";
 import { taskModelAnswer, withTaskModels } from "./task-model.ts";
 import { holdableTimers } from "./timers.ts";
 import { claudeCodeFixture } from "./claude-code.ts";
@@ -977,6 +978,8 @@ export function createFixtureBridge(
     phone?: string | null;
     /** Bots on another computer (`?other=`, `other-computer.ts`): the desktop host answers them. */
     other?: string | null;
+    /** A phone on the same Wi-Fi (`?wifi=`, `phone-wifi.ts`): this Mac's engine answers it. */
+    wifi?: string | null;
     /**
      * A pasted setup code (`?code=`, F-508): what the host finds in whatever is pasted (`ready`
      * unless `cleartext`, `unsafe-address`, `expired`, `invalid` or `full-access`; `port`, one at port 8443), and with `refused`, a ready
@@ -1149,6 +1152,7 @@ export function createFixtureBridge(
     fileParams.state === null
       ? initial
       : { ...initial, transcripts: withFileRuns(initial.transcripts, now, fileParams) };
+  if (options.wifi) state = onThisMac(state, options.wifi);
   // Juniper's main conversation after a request for a new bot (F-628): its main conversation, and
   // for `made` and `written` the bot it made, Wren, with no conversation yet.
   if (accountParams.newbot) {
@@ -2419,6 +2423,19 @@ export function createFixtureBridge(
       sent.push({ ...command });
       return taskModel;
     }
+    const wifi = options.wifi
+      ? phoneWifiAnswer(
+          command,
+          options.wifi,
+          () => state,
+          set,
+          (ms, run) => deferred(run, ms),
+        )
+      : undefined;
+    if (wifi) {
+      sent.push({ ...command });
+      return (await wifi.value) as BridgeResultFor<C>;
+    }
     const other = options.other
       ? otherComputerAnswer(command, options.other, () => state, set)
       : undefined;
@@ -2589,33 +2606,34 @@ export function createFixtureBridge(
 
   return {
     desktopUpdates: options.desktopUpdates ?? noDesktopUpdates,
-    info: options.other
-      ? { ...FIXTURE_INFO, kind: "desktop" }
-      : options.phone
-        ? {
-            ...FIXTURE_INFO,
-            kind: "desktop",
-            setup: { look: true, pair: true, platform: "darwin", phone: true },
-          }
-        : setupName
-          ? setupInfo(FIXTURE_INFO, setupName)
-          : options.removal
-            ? {
-                ...FIXTURE_INFO,
-                kind: "desktop",
-                setup: { look: true, pair: true, platform: "darwin", local: true, install: true },
-              }
-            : name === "access-pinned"
-              ? { ...FIXTURE_INFO, readOnly: true }
-              : name === "connect-full" ||
-                  name === "pairing-full" ||
-                  name === "access-narrowed" ||
-                  name === "access-offer" ||
-                  name === "access-plain" ||
-                  name === "access-plain-tailscale" ||
-                  options.fullPairing
-                ? { ...FIXTURE_INFO, fullControl: true }
-                : FIXTURE_INFO,
+    info:
+      options.other || options.wifi
+        ? { ...FIXTURE_INFO, kind: "desktop" }
+        : options.phone
+          ? {
+              ...FIXTURE_INFO,
+              kind: "desktop",
+              setup: { look: true, pair: true, platform: "darwin", phone: true },
+            }
+          : setupName
+            ? setupInfo(FIXTURE_INFO, setupName)
+            : options.removal
+              ? {
+                  ...FIXTURE_INFO,
+                  kind: "desktop",
+                  setup: { look: true, pair: true, platform: "darwin", local: true, install: true },
+                }
+              : name === "access-pinned"
+                ? { ...FIXTURE_INFO, readOnly: true }
+                : name === "connect-full" ||
+                    name === "pairing-full" ||
+                    name === "access-narrowed" ||
+                    name === "access-offer" ||
+                    name === "access-plain" ||
+                    name === "access-plain-tailscale" ||
+                    options.fullPairing
+                  ? { ...FIXTURE_INFO, fullControl: true }
+                  : FIXTURE_INFO,
     getState: () => snapshot,
     subscribe(listener) {
       listeners.add(listener);

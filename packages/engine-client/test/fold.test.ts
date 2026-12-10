@@ -422,6 +422,20 @@ describe("the shell and the connection", () => {
     expect(renamed.tasksByBot.ada?.[0]?.title).toBe("Beds");
   });
 
+  it("carries whether the local network is on and listens, and nothing else of it", () => {
+    const address = [192, 168, 1, 20].join(".");
+    const lan = { on: true, listening: true, port: 4791, addresses: [address] };
+    const on = foldShell(initialState, { ...shell("Garden"), lan }, read);
+    expect(on.connection.lan).toEqual({ on: true, listening: true });
+    expect(JSON.stringify(on)).not.toContain(address);
+    // The same again keeps the state; a change of what it shows is a new one.
+    expect(foldShell(on, { ...shell("Garden"), lan }, read)).toBe(on);
+    const off = foldShell(on, { ...shell("Garden"), lan: { on: false, listening: false } }, read);
+    expect(off.connection.lan).toEqual({ on: false, listening: false });
+    // An engine that can't listen there gives no `lan`, and the connection shows none.
+    expect(foldShell(off, shell("Garden"), read).connection).not.toHaveProperty("lan");
+  });
+
   it("says what the engine let this device do, or why it refused", () => {
     const welcome = {
       t: "welcome",
