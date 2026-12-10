@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { SSH_QUIET_OPTIONS, SSH_RUN_OPTIONS, SSH_SAFE_OPTIONS } from "../src/transport.ts";
+import {
+  SSH_FORWARD_OPTIONS,
+  SSH_QUIET_OPTIONS,
+  SSH_RUN_OPTIONS,
+  SSH_SAFE_OPTIONS,
+} from "../src/transport.ts";
 
 const pairs = (options: readonly string[]) =>
   options.filter((_, at) => options[at - 1] === "-o").map((option) => option.toLowerCase());
@@ -10,6 +15,7 @@ describe("the options the transport gives ssh", () => {
       "stricthostkeychecking=yes",
       "updatehostkeys=no",
       "verifyhostkeydns=no",
+      "nohostauthenticationforlocalhost=no",
     ]);
     expect(pairs(SSH_QUIET_OPTIONS)).toEqual([
       "batchmode=yes",
@@ -25,8 +31,27 @@ describe("the options the transport gives ssh", () => {
       "loglevel=error",
     ]);
     expect(pairs(SSH_RUN_OPTIONS)).toEqual(["clearallforwardings=yes"]);
-    // Each `-o` is followed by its value; nothing else stands alone but `-T`.
-    const all = [...SSH_SAFE_OPTIONS, ...SSH_QUIET_OPTIONS, ...SSH_RUN_OPTIONS];
-    expect(all.filter((option, at) => option !== "-o" && all[at - 1] !== "-o")).toEqual(["-T"]);
+    expect(pairs(SSH_FORWARD_OPTIONS)).toEqual(["exitonforwardfailure=yes"]);
+    // Each `-o` is followed by its value; nothing else stands alone but `-T` and `-N`.
+    const all = [
+      ...SSH_SAFE_OPTIONS,
+      ...SSH_QUIET_OPTIONS,
+      ...SSH_RUN_OPTIONS,
+      ...SSH_FORWARD_OPTIONS,
+    ];
+    expect(all.filter((option, at) => option !== "-o" && all[at - 1] !== "-o")).toEqual([
+      "-T",
+      "-N",
+    ]);
+  });
+
+  it("check the key on this computer's own addresses too, on every run and every forward", () => {
+    // The two argument lists as the contract gives them, before `-L`, `--` and the name.
+    const run = [...SSH_SAFE_OPTIONS, ...SSH_QUIET_OPTIONS, ...SSH_RUN_OPTIONS];
+    const forward = [...SSH_SAFE_OPTIONS, ...SSH_QUIET_OPTIONS, ...SSH_FORWARD_OPTIONS];
+    for (const list of [run, forward]) {
+      expect(pairs(list)).toContain("nohostauthenticationforlocalhost=no");
+      expect(pairs(list)).toContain("stricthostkeychecking=yes");
+    }
   });
 });

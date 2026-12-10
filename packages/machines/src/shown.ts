@@ -7,19 +7,36 @@ import { TRUE_COMMAND } from "./reach.ts";
 import {
   INSTALL_SCRIPT,
   PAIR_SCRIPT,
+  REMOVE_SCRIPT,
   scriptCommand,
   SERVICE_INSTALL_SCRIPT,
+  SERVICE_UNINSTALL_SCRIPT,
   STATUS_SCRIPT,
+  TUNNEL_OFF_SCRIPT,
   TUNNEL_ON_SCRIPT,
 } from "./scripts.ts";
-import { FORWARD_HOST, SSH_SAFE_OPTIONS, type Looked, type StepId } from "./transport.ts";
+import {
+  FORWARD_HOST,
+  SSH_FORWARD_OPTIONS,
+  SSH_SAFE_OPTIONS,
+  type Looked,
+  type StepId,
+} from "./transport.ts";
 
 /**
- * The forward as a person would read it, with placeholders for the app's socket path and the
+ * The forward as a person would read it, with the options the contract gives it
+ * (`SSH_SAFE_OPTIONS`, `SSH_FORWARD_OPTIONS`) and placeholders for the app's socket path and the
  * engine's port, which only the app and the box know.
  */
 export const shownForward = (name: string): string =>
-  ["ssh", ...SSH_SAFE_OPTIONS, "-N", "-L", `<socket>:${FORWARD_HOST}:<port>`, name].join(" ");
+  [
+    "ssh",
+    ...SSH_SAFE_OPTIONS,
+    ...SSH_FORWARD_OPTIONS,
+    "-L",
+    `<socket>:${FORWARD_HOST}:<port>`,
+    name,
+  ].join(" ");
 
 /**
  * Each command `ssh` runs for `step` on the box named `name`, as a person would type it: `ssh`, the
@@ -34,6 +51,8 @@ export const shownForward = (name: string): string =>
  * - `keep-running`: `service install` through the person's shell, then `tunnel on`.
  * - `connect`: `status`, the forward (`shownForward`, its socket path and port as `<socket>` and
  *   `<port>`), then the pairing command. Never a code: the command is shown, not what it answers.
+ * - `remove`: `tunnel off`, `service uninstall`, `status`, then the remove script, which also
+ *   reads whether lingering is on.
  * A name that is not one shows nothing.
  */
 export function shownCommands(
@@ -63,5 +82,12 @@ export function shownCommands(
         shownForward(name),
         ...shown([scriptCommand(PAIR_SCRIPT, [])]),
       ];
+    case "remove":
+      return shown([
+        scriptCommand(TUNNEL_OFF_SCRIPT, []),
+        scriptCommand(SERVICE_UNINSTALL_SCRIPT, []),
+        scriptCommand(STATUS_SCRIPT, []),
+        scriptCommand(REMOVE_SCRIPT, []),
+      ]);
   }
 }

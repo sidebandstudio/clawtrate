@@ -136,6 +136,10 @@ describe("install", () => {
         { state: "install-failed", at: "version" },
       ],
       [
+        { stdout: lines({ result: "install-failed", at: "start" }) },
+        { state: "install-failed", at: "start" },
+      ],
+      [
         { stdout: lines({ result: "install-failed", at: "somewhere" }) },
         { state: "install-failed", at: "no-answer" },
       ],
@@ -185,11 +189,32 @@ describe("keepRunning", () => {
     );
     expect(await keepRunning(transport, "box", LINUX)).toEqual({
       state: "running",
-      lingering: null,
+      lingering: "on",
       lingerCommand: null,
       phone: { host: PHONE_HOST, port: 443 },
     });
     expect(runs(transport)).toEqual([SERVICE, TUNNEL_ON]);
+  });
+
+  it("says lingering unknown, never on, when the engine did not say on or off, with the line", async () => {
+    for (const lingering of ["unknown", undefined, "yes", true, "on "]) {
+      const said = json({ installed: true, running: true, unit: "/x", lingering });
+      expect(
+        await keepRunning(fakeTransport(keepTable(said)), "box", LINUX),
+        String(lingering),
+      ).toEqual({
+        state: "running",
+        lingering: "unknown",
+        lingerCommand: "sudo loginctl enable-linger sam",
+        phone: null,
+      });
+    }
+  });
+
+  it("says not-installed on a box with no program, and turns no tunnel on", async () => {
+    const transport = fakeTransport(keepTable({ code: 127, stderr: "sh: not found" }));
+    expect(await keepRunning(transport, "box", LINUX)).toEqual({ state: "not-installed" });
+    expect(runs(transport)).toEqual([SERVICE]);
   });
 
   it("gives the linger line, built from the look's user, when lingering is off on Linux", async () => {
@@ -293,12 +318,17 @@ describe("connect", () => {
     for (const status of [
       json({ running: false, home: "/srv/sam/.clawtrate-engine" }, { code: 1 }),
       json({ refused: "no-engine" }, { code: 1 }),
-      { code: 127, stderr: "sh: not found" },
     ]) {
       const transport = fakeTransport(connectTable(status));
       expect(await connect(transport, "box")).toEqual({ state: "not-running" });
       expect(runs(transport)).toEqual([STATUS]);
     }
+  });
+
+  it("says not-installed on a box with no engine at all, and does nothing more", async () => {
+    const transport = fakeTransport(connectTable({ code: 127, stderr: "sh: not found" }));
+    expect(await connect(transport, "box")).toEqual({ state: "not-installed" });
+    expect(runs(transport)).toEqual([STATUS]);
   });
 
   it("fails at status on a port or id that fails its pattern", async () => {
@@ -624,6 +654,9 @@ describe("update", () => {
 });
 
 describe("remove", () => {
+  /** The script read no lingering: a Mac has none. */
+  const REMOVED_ON_A_MAC = { state: "removed", lingering: null, lingerOffCommand: null };
+
   const removeTable = (
     uninstall: Partial<Answer>,
     script: Partial<Answer> = { stdout: lines({ result: "removed" }) },
@@ -644,14 +677,49 @@ describe("remove", () => {
     const transport = fakeTransport(
       removeTable(json({ installed: false, unit: "/x", removed: true })),
     );
-    expect(await remove(transport, "box")).toEqual({ state: "removed" });
+    expect(await remove(transport, "box")).toEqual(REMOVED_ON_A_MAC);
     expect(runs(transport)).toEqual([TUNNEL_OFF, UNINSTALL, STATUS, REMOVE]);
   });
 
+  it("says whether lingering is still on, with the line to turn it off only when it is", async () => {
+    const uninstalled = json({ installed: false, unit: "/x", removed: true });
+    const cases: [Record<string, string>, unknown][] = [
+      [
+        { user: "sam", linger: "on" },
+        { lingering: "on", lingerOffCommand: "loginctl disable-linger sam" },
+      ],
+      [
+        { user: "sam", linger: "off" },
+        { lingering: "off", lingerOffCommand: null },
+      ],
+      [
+        { user: "sam", linger: "unknown" },
+        { lingering: "unknown", lingerOffCommand: null },
+      ],
+      [
+        { user: "sam", linger: "yes" },
+        { lingering: "unknown", lingerOffCommand: null },
+      ],
+      // `on` with a user that fails its pattern: no line can be built, so it is not said.
+      [
+        { user: "sam;reboot", linger: "on" },
+        { lingering: "unknown", lingerOffCommand: null },
+      ],
+      [{ linger: "on" }, { lingering: "unknown", lingerOffCommand: null }],
+    ];
+    for (const [said, expected] of cases) {
+      const script = { stdout: lines({ ...said, result: "removed" }) };
+      expect(
+        await remove(fakeTransport(removeTable(uninstalled, script)), "box"),
+        JSON.stringify(said),
+      ).toEqual({ state: "removed", ...(expected as object) });
+    }
+  });
+
   it("goes on when no program is there to uninstall, and stops on a refusal", async () => {
-    expect(await remove(fakeTransport(removeTable({ code: 127 })), "box")).toEqual({
-      state: "removed",
-    });
+    expect(await remove(fakeTransport(removeTable({ code: 127 })), "box")).toEqual(
+      REMOVED_ON_A_MAC,
+    );
     const refused = fakeTransport(removeTable(json({ refused: "unit-not-ours" }, { code: 1 })));
     expect(await remove(refused, "box")).toEqual({ state: "remove-failed", at: "service" });
     expect(runs(refused)).toEqual([TUNNEL_OFF, UNINSTALL]);
@@ -669,7 +737,7 @@ describe("remove", () => {
     }
     // No program to ask: no engine runs from it.
     const gone = fakeTransport(removeTable({ code: 127 }, undefined, { code: 127 }));
-    expect(await remove(gone, "box")).toEqual({ state: "removed" });
+    expect(await remove(gone, "box")).toEqual(REMOVED_ON_A_MAC);
   });
 
   it("reads the script's own failure, and nothing it did not say", async () => {
