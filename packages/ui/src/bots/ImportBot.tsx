@@ -64,6 +64,7 @@ import {
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { AdminBar, JobField, Note, Wait } from "./parts.tsx";
 import { JOB_PROMPT, jobGiven } from "./setup-ask.ts";
+import { engineMachine } from "../format.ts";
 
 type Chosen = { fileName: string; bytes: Uint8Array; file: BotFile };
 type Phase =
@@ -162,6 +163,7 @@ export function ImportBot({
   }, []);
   const offer = copyOffer(connection, info);
   const engine = connection.engine === true;
+  const on = engineMachine(connection);
 
   // Read a chosen file in its order; nothing of a refused file is used or shown but its reason.
   const take = async (picked: File) => {
@@ -340,8 +342,8 @@ export function ImportBot({
     body = (
       <Note tone="warn" testId="import-elsewhere">
         <p>
-          The connection to the gateway changed since this dialog opened, so it no longer applies.
-          Nothing more was sent.
+          The connection to {on ?? "the gateway"} changed since this dialog opened, so it no longer
+          applies. Nothing more was sent.
         </p>
       </Note>
     );
@@ -408,7 +410,7 @@ export function ImportBot({
   } else if (phase.at === "unconfirmed") {
     body = (
       <Note tone="warn" testId="copy-unconfirmed">
-        <p>{unconfirmedLine(copyName(name) ?? name, phase.listed)}</p>
+        <p>{unconfirmedLine(copyName(name) ?? name, phase.listed, on)}</p>
       </Note>
     );
     foot = (
@@ -591,7 +593,7 @@ export function ImportBot({
         )}
         {!adding && offer === "offline" && (
           <Note tone="warn">
-            <p>Not connected to the gateway. Adding a bot needs the connection.</p>
+            <p>Not connected to {on ?? "the gateway"}. Adding a bot needs the connection.</p>
           </Note>
         )}
         <div className="b-actions b-delete-actions">

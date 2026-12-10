@@ -37,7 +37,7 @@ import { Avatar, type FaceState } from "./Avatar.tsx";
 import { useBridge, useCommand } from "./bridge.tsx";
 import { botListStamp, editStamp, screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
 import { copyText } from "./clipboard.ts";
-import { gatewayLabel, machineName, rowTime } from "./format.ts";
+import { engineMachine, gatewayLabel, machineName, rowTime } from "./format.ts";
 import { forgetFailure } from "./forget.ts";
 import {
   ArchiveIcon,
@@ -1079,6 +1079,7 @@ export function Rail({
       task.title,
       bot.name,
       task.status !== undefined && isActive({ status: task.status }),
+      engineMachine(connection),
     );
     setDialog({
       botId: bot.id,

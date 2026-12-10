@@ -80,6 +80,7 @@ import {
   providerName,
   stateWord,
 } from "./words.ts";
+import { engineMachine } from "../format.ts";
 
 /** How often the Account page reads the order: 4 s after the lock command was copied, else 30 s. */
 export const WATCH_MS = 4_000;
@@ -598,7 +599,7 @@ export function BotSettings({
           onDelete={onDeleteBot}
           onDuplicate={onDuplicateBot}
           onExport={onExportBot}
-          duplicateReason={copyUnavailable(name, copyOffer(connection, info))}
+          duplicateReason={copyUnavailable(name, copyOffer(connection, info), engineMachine(connection))}
         />
       </div>
     );
@@ -854,7 +855,7 @@ export function BotSettings({
           onDelete={onDeleteBot}
           onDuplicate={onDuplicateBot}
           onExport={onExportBot}
-          duplicateReason={copyUnavailable(name, copyOffer(connection, info))}
+          duplicateReason={copyUnavailable(name, copyOffer(connection, info), engineMachine(connection))}
         />
         {foot}
       </div>

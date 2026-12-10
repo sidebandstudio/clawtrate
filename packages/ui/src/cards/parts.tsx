@@ -24,8 +24,10 @@ import {
   formatJson,
   moreWords,
   RAW_WORDS,
+  rawPlace,
   truncatedWords,
 } from "./raw-format.ts";
+import { useEngineMachine } from "../bridge.tsx";
 
 export type { RawContent };
 export { timeOf, tookOf } from "./raw-format.ts";
@@ -289,10 +291,11 @@ export function Fields({ rows }: { rows: Row[] }) {
 
 /** What the gateway sent, as it sent it. Nothing is invented to fill a part. */
 export function RawView({ raw }: { raw: RawContent }) {
+  const place = rawPlace(useEngineMachine());
   if (raw.state === "loading") {
     return (
       <p className="raw-state" aria-busy="true">
-        {RAW_WORDS.loading}
+        {place.loading}
       </p>
     );
   }
@@ -300,7 +303,7 @@ export function RawView({ raw }: { raw: RawContent }) {
   if (raw.state === "failed") {
     return (
       <p className="raw-state" data-tone="danger">
-        {RAW_WORDS.failed}{" "}
+        {place.failed}{" "}
         <button type="button" className="link-button" onClick={raw.retry}>
           {RAW_WORDS.tryAgain}
         </button>
@@ -450,6 +453,7 @@ export function CardFoot({
   raw: RawContent;
 }) {
   const [commandsShown] = useShowCommands();
+  const place = rawPlace(useEngineMachine());
   if (!commandsShown) return children ? <div className="card-actions">{children}</div> : null;
   return (
     <>
@@ -472,7 +476,7 @@ export function CardFoot({
           className="raw-panel"
           id={disclosure.id}
           role="region"
-          aria-label={RAW_WORDS.region}
+          aria-label={place.region}
           onKeyDown={disclosure.onPanelKey}
         >
           <RawView raw={raw} />

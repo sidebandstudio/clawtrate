@@ -67,8 +67,18 @@ export function machineName(connection: { computer?: string | undefined }, start
     connection.computer === undefined || connection.computer === "this computer"
       ? "your machine"
       : connection.computer;
-  return start ? name.replace(/^(this|your) /, (word) => word[0]!.toUpperCase() + word.slice(1)) : name;
+  return start ? atStart(name) : name;
 }
+
+/** A machine's name at the head of a sentence: "This Mac", "Your machine"; a host name as it is. */
+export const atStart = (name: string): string =>
+  name.replace(/^(this|your) /, (word) => word[0]!.toUpperCase() + word.slice(1));
+
+/** On the engine, the machine's name for words that take one; on a gateway, undefined. */
+export const engineMachine = (connection: {
+  engine?: true | undefined;
+  computer?: string | undefined;
+}): string | undefined => (connection.engine === true ? machineName(connection) : undefined);
 
 export function gatewayLabel(url: string | null): string {
   if (!url) return "No gateway";

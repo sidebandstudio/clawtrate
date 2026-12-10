@@ -84,6 +84,7 @@ import {
   actionDomId,
   type ActionEnv,
 } from "./ActionCards.tsx";
+import { useEngineMachine } from "../bridge.tsx";
 
 /** What a non-action entry of a record is. */
 export type FeedRef =
@@ -893,6 +894,7 @@ export function ActionScope({
     return keys;
   }, [feeds]);
 
+  const on = useEngineMachine();
   const env: ActionEnv = useMemo(() => {
     const index = stepIndex(transcript.runs);
     return {
@@ -909,8 +911,10 @@ export function ActionScope({
       effort,
       ...(runEfforts ? { runEfforts } : {}),
       arriving: () => drawn.current,
+      on,
     };
   }, [
+    on,
     taskKey,
     transcript.runs,
     transcript.sessionKey,

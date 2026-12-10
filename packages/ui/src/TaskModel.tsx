@@ -34,10 +34,12 @@ import {
   nextMade,
   rememberModelChange,
   rowAfter,
+  unconfirmed,
   UNCONFIRMED,
   type PaneRead,
 } from "./task-model.ts";
 import { TASK_TURN_UNREAD } from "@clawtrate/core";
+import { engineMachine } from "./format.ts";
 
 export { liveRead, rowAfter, shows, UNCONFIRMED } from "./task-model.ts";
 export type { PaneRead } from "./task-model.ts";
@@ -97,13 +99,13 @@ export function scopeOf(target: TaskModelTarget, read: PaneRead | null): string 
 }
 
 /** The words of a change that failed: the gateway's reason, or that its answer didn't come. */
-export function failedWords(error: unknown): string {
+export function failedWords(error: unknown, on?: string): string {
   const message = error instanceof Error ? error.message : String(error);
   if (
     (error instanceof Error && error.name === "OutcomeUnknownError") ||
     /didn't confirm/.test(message)
   )
-    return UNCONFIRMED;
+    return unconfirmed(on);
   return `Couldn't change the model: ${message}`;
 }
 
@@ -219,7 +221,7 @@ export function TaskModel({
       const now = await rowAfter(bridge, target, patch, read);
       if (scopeNow.current !== mine) return;
       if (!now) {
-        setStatus({ kind: "failed", text: UNCONFIRMED });
+        setStatus({ kind: "failed", text: unconfirmed(engineMachine(connection)) });
         return;
       }
       const after = bridge.getState().transcripts[target.key]?.runs ?? [];
@@ -251,7 +253,7 @@ export function TaskModel({
       // The gateway couldn't say whether a turn runs: the change waits for the next list read.
       if (error instanceof Error && error.message === TASK_TURN_UNREAD)
         setStatus({ kind: "saving", held: true, unread: true, patch, order });
-      else setStatus({ kind: "failed", text: failedWords(error) });
+      else setStatus({ kind: "failed", text: failedWords(error, engineMachine(connection)) });
     }
   };
 

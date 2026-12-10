@@ -93,7 +93,11 @@ export function ThreadChipFace({ chip }: { chip: ThreadChip }) {
     return (
       <>
         <b>{chip.title}</b>
-        <span>{THREAD_LINK_WORDS[chip.state]}</span>
+        <span>
+          {chip.state === "elsewhere" && links?.engine === true
+            ? "On another machine"
+            : THREAD_LINK_WORDS[chip.state]}
+        </span>
       </>
     );
   const bot = links?.bot(chip.botId) ?? null;
