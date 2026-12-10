@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync, rmSync } from "node:fs";
 import { once } from "node:events";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -17,6 +17,7 @@ import {
   message,
   type Row,
   write,
+  writeArchive,
   writeChat,
   writeEvents,
 } from "./make-home.ts";
@@ -234,4 +235,76 @@ describe("a running OpenClaw's ordinary moments", () => {
     );
     expect(summarize(home).each[0]?.left.eventsOverLimit).toBe(7);
   }, 120_000);
+});
+
+/** The messages of `chat` read until it ends or is cut short. */
+async function readUntilCut(chat: { messages(): AsyncGenerator<unknown> }) {
+  let read = 0;
+  try {
+    for await (const _ of chat.messages()) read += 1;
+    return { read, cut: false };
+  } catch {
+    return { read, cut: true };
+  }
+}
+
+describe("a database stuck mid-write while its chats are read", () => {
+  it("is waited for once, then each of its chats is cut short at once", async () => {
+    const dir = tempDir("oc-stuck-");
+    write(join(dir, "workspace/SOUL.md"), "# Soul\n");
+    const db = agentDatabase(join(dir, AGENT));
+    for (let index = 0; index < 8; index += 1)
+      writeChat(db, `agent:main:chat-${index}`, { sessionId: `s-${index}` }, [
+        { id: `s-${index}`, rows: [{ seq: 1, event: message("a1", "user", `Chat ${index}`) }] },
+      ]);
+    db.close();
+    const home = readOpenClawHome(dir);
+    const chats = home.bots[0]?.chats ?? [];
+    expect(chats).toHaveLength(8);
+    write(join(dir, `${AGENT}-journal`), "a write that never ends");
+    const start = Date.now();
+    const results = [];
+    for (const chat of chats) results.push(await readUntilCut(chat));
+    expect(Date.now() - start).toBeLessThan(RETRY_FOR_MS + 1000);
+    expect(results).toEqual(Array.from({ length: 8 }, () => ({ read: 0, cut: true })));
+    // Not read this time: nothing counted as lost for good.
+    expect(summarize(home).each[0]?.left.unreadableChats).toBe(0);
+  }, 30_000);
+
+  it("cuts a chat whose archive is kept in the database, and counts none of its messages as lost", async () => {
+    const dir = tempDir("oc-stuck-");
+    write(join(dir, "workspace/SOUL.md"), "# Soul\n");
+    const path = join(dir, AGENT);
+    const db = agentDatabase(path);
+    const rows: Row[] = [
+      { seq: 1, cold: true, event: message("o1", "user", "Old hello") },
+      { seq: 2, cold: true, event: message("o2", "assistant", "Old reply") },
+      { seq: 3, event: message("n3", "user", "New hello") },
+    ];
+    writeChat(db, "agent:main:main", { sessionId: "s-1" }, [{ id: "s-1", rows }]);
+    writeArchive(db, path, "s-1", rows);
+    // The archive's bytes kept in the database, as a restored backup has them.
+    const cold = join(dir, "agents/main/sessions/cold");
+    const [file] = readdirSync(cold);
+    const bytes = readFileSync(join(cold, file as string));
+    db.prepare(
+      "UPDATE session_transcript_cold_archives SET storage = 'sqlite', archive_blob = ?",
+    ).run(bytes);
+    db.prepare("UPDATE session_transcript_cold_archive_chunks SET archive_blob = ?").run(bytes);
+    db.close();
+    rmSync(cold, { recursive: true });
+    const whole = readOpenClawHome(dir).bots[0]?.chats[0];
+    expect((await all(whole?.messages() ?? [])).map((each) => each.text)).toEqual([
+      "Old hello",
+      "Old reply",
+      "New hello",
+    ]);
+
+    const home = readOpenClawHome(dir);
+    const chat = home.bots[0]?.chats[0];
+    if (!chat) throw new Error("no chat");
+    write(join(dir, `${AGENT}-journal`), "a write that never ends");
+    expect(await readUntilCut(chat)).toEqual({ read: 0, cut: true });
+    expect(summarize(home).each[0]?.left.archivedMessages).toBe(0);
+  }, 30_000);
 });

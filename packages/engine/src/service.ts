@@ -47,7 +47,8 @@ export const SERVICE_ENV = "CLAWTRATE_ENGINE_SERVICE";
 /**
  * The variables that say where the person keeps the homes bots are brought over from, copied into
  * the unit when they are set where `install` runs, so the service's engine finds the same homes.
- * Nothing else of the environment is copied.
+ * Nothing else of the environment is copied. One that is not an absolute folder once a leading
+ * `~/` is made the person's home is left out, and `install` says so; it never fails over one.
  */
 export const CARRIED_ENV = ["OPENCLAW_STATE_DIR", "OPENCLAW_WORKSPACE_DIR", "HERMES_HOME"] as const;
 /** Past this size, the log is moved aside when `serve` starts under the service. */
@@ -741,30 +742,39 @@ export async function runService(options: ServiceOptions): Promise<void> {
 }
 
 /**
- * Each of `CARRIED_ENV` set in `env`, with its value; one that is not an absolute path of printable
- * characters is refused, since the service would find another folder or none.
+ * Each of `CARRIED_ENV` set in `env`, with its value, a leading `~/` (or `~` alone) made the
+ * person's home, as a shell that quoted it never did; and the names of the ones left out, which
+ * are still not an absolute path of printable characters. The service runs without those, as it
+ * did before any was carried.
  */
 function carriedEnv(
   env: Readonly<Record<string, string | undefined>>,
-): (readonly [string, string])[] {
+  personHome: string,
+): { carried: (readonly [string, string])[]; left: string[] } {
   const carried: (readonly [string, string])[] = [];
+  const left: string[] = [];
   for (const name of CARRIED_ENV) {
-    const value = env[name];
-    if (value === undefined || value === "") continue;
+    const given = env[name];
+    if (given === undefined || given === "") continue;
+    const value =
+      given === "~"
+        ? personHome
+        : given.startsWith("~/")
+          ? join(personHome, given.slice(2))
+          : given;
     const printable = [...value].every((char) => {
       const code = char.codePointAt(0) as number;
       return code >= 0x20 && code !== 0x7f && (code < 0x80 || code > 0x9f);
     });
-    if (!value.startsWith("/") || !printable) {
-      throw new Refusal(
-        `${name} is set to ${JSON.stringify(value)}, which the service can't carry: it takes an absolute folder of printable characters. Set it to one and install again.`,
-        "unit-value",
-      );
-    }
-    carried.push([name, value]);
+    if (value.startsWith("/") && printable) carried.push([name, value]);
+    else left.push(name);
   }
-  return carried;
+  return { carried, left };
 }
+
+/** The line `install` prints for the variables it left out of the unit. */
+export const notCarriedLine = (names: readonly string[]): string =>
+  `Not carried into the service, as not an absolute folder: ${names.join(", ")}.`;
 
 /** `value` as one word a shell reads back as it is. */
 const shellWord = (value: string): string =>
@@ -808,13 +818,16 @@ async function install(
   }
   const refused = options.platform === "linux" ? systemdProgramRefused(node) : undefined;
   if (refused !== undefined) throw new Refusal(refused, "unit-value");
-  const carried = carriedEnv(options.env);
+  const { carried, left } = carriedEnv(options.env, personHome);
   const text = system.render({ program, personHome, path, log, carried });
+  // Said once, before anything else: in `--json`, as `notCarried`.
+  const notCarried = left.length === 0 ? {} : { notCarried: left };
+  if (left.length > 0 && !json) options.stdout.write(`${notCarriedLine(left)}\n`);
   if (found.kind === "other") throw leftAlone(system, found.what);
   const ask = () => answering(options, home);
   const stateNow = async () => system.stateOf(await starter(system.state));
   const finish = (first: string): Promise<void> =>
-    finishInstall(options, system, { home, homeFlag, json }, first);
+    finishInstall(options, system, { home, homeFlag, json }, first, notCarried);
   if (found.kind === "ours" && found.text === text) {
     // The same unit: started when the system has not loaded it or it is not running.
     const state = await stateNow();
@@ -844,6 +857,7 @@ async function install(
               running: true,
               unit: system.file,
               ...(lingering !== undefined && lingerJson(options.user, lingering)),
+              ...notCarried,
             })
           : [
               `The engine is already installed as a service, in ${system.file}, and the system says it is running.`,
@@ -899,6 +913,7 @@ async function finishInstall(
   system: System,
   { home, homeFlag, json }: Omit<InstallHome, "moves">,
   first: string,
+  notCarried: { notCarried?: string[] },
 ): Promise<void> {
   const lingering = options.platform === "linux" ? await lingeringTried(options) : undefined;
   if (json) {
@@ -909,6 +924,7 @@ async function finishInstall(
         running,
         unit: system.file,
         ...(lingering !== undefined && lingerJson(options.user, lingering)),
+        ...notCarried,
       }),
     );
     return;

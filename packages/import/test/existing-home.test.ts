@@ -1,10 +1,11 @@
 // Homes as a person who has used OpenClaw for a while has them: settings edited by hand or kept
 // elsewhere through a link, a workspace on another computer, an agent folder moved by the
 // settings, a workspace moved by the environment, and a home looked at only to list it.
-import { mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { MAX_SETTINGS_BYTES } from "../src/config.ts";
 import { parseJson5 } from "../src/json5.ts";
 import {
   canReadHermesHome,
@@ -42,6 +43,18 @@ const texts = async (dir: string) =>
   );
 
 describe("settings written by hand", () => {
+  it("are refused past their size limit", () => {
+    const dir = homeWith(`{ agents: { entries: { main: {} } } }${" ".repeat(MAX_SETTINGS_BYTES)}`);
+    const home = readOpenClawHome(dir);
+    expect(home.bots).toEqual([]);
+    expect(home.skipped).toContainEqual({
+      what: "settings",
+      where: join(dir, "openclaw.json"),
+      why: "could not be read",
+    });
+    expect(canReadOpenClawHome(dir)).toBe(false);
+  });
+
   it("reads comments, trailing commas, single quotes and keys without quotes", () => {
     const dir = homeWith(`// My bots
 {
@@ -143,6 +156,47 @@ describe("a bot whose agent folder the settings move", () => {
     ]);
   });
 
+  it("reads the default folder's database too, after the moved one, bringing a chat both hold once", async () => {
+    const dir = tempDir("oc-existing-");
+    const moved = join(tempDir("oc-agent-"), "agent");
+    write(join(dir, "workspace/SOUL.md"), "# Soul\n");
+    write(
+      join(dir, "openclaw.json"),
+      JSON.stringify({ agents: { entries: { main: { agentDir: moved } } } }),
+    );
+    const one = (path: string, chats: [string, string, string][]) => {
+      const db = agentDatabase(path);
+      for (const [key, window, text] of chats)
+        writeChat(db, key, { sessionId: window }, [
+          { id: window, rows: [{ seq: 1, event: message("a1", "user", text) }] },
+        ]);
+      db.close();
+    };
+    one(join(moved, "openclaw-agent.sqlite"), [
+      ["agent:main:main", "s-1", "Main, moved"],
+      ["agent:main:moved-only", "s-2", "Only moved"],
+    ]);
+    one(join(dir, AGENT_DB), [
+      ["agent:main:main", "s-1", "Main, default"],
+      ["agent:main:default-only", "s-3", "Only default"],
+    ]);
+    const home = readOpenClawHome(dir);
+    const chats = home.bots[0]?.chats ?? [];
+    const read = await Promise.all(
+      chats.map(async (chat) => [chat.key, (await all(chat.messages()))[0]?.text]),
+    );
+    expect(read).toEqual([
+      ["agent:main:main", "Main, moved"],
+      ["agent:main:moved-only", "Only moved"],
+      ["agent:main:default-only", "Only default"],
+    ]);
+    expect(home.skipped).toContainEqual({
+      what: "chat",
+      where: `${join(dir, AGENT_DB)} (agent:main:main)`,
+      why: "already in the database",
+    });
+  });
+
   it("reads them where OpenClaw keeps them by default when the moved folder has no database", async () => {
     const dir = tempDir("oc-existing-");
     const moved = tempDir("oc-agent-");
@@ -222,13 +276,23 @@ describe("a home looked at only to list it", () => {
     expect(readOpenClawHome(made.dir).summary.each[0]?.left.archivedMessages).toBe(2);
   });
 
-  it("is not readable when its settings or a database can't be read, or it is gone", () => {
+  it("is not readable when its settings can't be read, or it is gone", () => {
     const bad = homeWith("{ not json5 at all");
     expect(canReadOpenClawHome(bad)).toBe(false);
-    const newer = homeWith("{}");
-    rmSync(join(newer, AGENT_DB));
-    mkdirSync(join(newer, AGENT_DB));
-    expect(canReadOpenClawHome(newer)).toBe(false);
-    expect(canReadOpenClawHome(join(newer, "gone"))).toBe(false);
+    expect(canReadOpenClawHome(join(bad, "gone"))).toBe(false);
+  });
+
+  it("stays readable when a bot's database can't be read, and that bot's chats are counted", () => {
+    const dir = homeWith(JSON.stringify({ agents: { entries: { main: {}, helper: {} } } }));
+    // Stuck mid-write, and a folder where the other bot's database belongs.
+    write(join(dir, `${AGENT_DB}-journal`), "a write that never ends");
+    mkdirSync(join(dir, "agents/helper/agent/openclaw-agent.sqlite"), { recursive: true });
+    const start = Date.now();
+    expect(canReadOpenClawHome(dir)).toBe(true);
+    // The listing opens no database, so it never waits on one.
+    expect(Date.now() - start).toBeLessThan(500);
+    const home = readOpenClawHome(dir);
+    expect(home.bots.map((bot) => bot.id)).toEqual(["main", "helper"]);
+    expect(home.summary.each.map((each) => each.left.unreadableStores)).toEqual([1, 1]);
   });
 });

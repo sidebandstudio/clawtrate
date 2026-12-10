@@ -1583,9 +1583,8 @@ describe("a bot's main chat", () => {
     expect(e.record.snapshot(mainOfBot()).messages).toHaveLength(all + 1);
   });
 
-  it("ends a main chat as cut short when its database can't be read part way, and finishes it on the next import", async () => {
-    const { made, e, mainOfBot } = await twoPages();
-    const db = join(made.dir, "agents/main/agent/openclaw-agent.sqlite");
+  /** Runs an import that holds the main chat's reader at its 100th message while `meanwhile` runs. */
+  async function holdAt100(e: Engine, meanwhile: () => void): Promise<ImportRow> {
     let release = () => {};
     pulled.byChat.clear();
     const reached = new Promise<void>((resolve) => {
@@ -1594,19 +1593,38 @@ describe("a bot's main chat", () => {
     });
     const running = importAll(e);
     await reached;
-    // Its next page, and the bot's other chat, find no database.
-    renameSync(db, `${db}.away`);
+    meanwhile();
     release();
-    const first = await running;
+    return running;
+  }
+
+  it("cuts a main chat short when its database stays mid-write part way, waiting once, and finishes it on the next import", async () => {
+    const { made, e, mainOfBot } = await twoPages();
+    const journal = join(made.dir, "agents/main/agent/openclaw-agent.sqlite-journal");
+    const start = Date.now();
+    const first = await holdAt100(e, () => writeFileSync(journal, "a write that never ends"));
+    // One wait for the database, not one for each of its chats.
+    expect(Date.now() - start).toBeLessThan(6000);
     expect(first.status).toBe("done");
     expect(first.bots[0]?.left).toMatchObject({ chatsCutShort: 2 });
+    expect(first.bots[0]?.left.unreadableChats).toBeUndefined();
     expect(linesAt(e, mainOfBot())).toEqual([]);
-    renameSync(`${db}.away`, db);
+    rmSync(journal);
     pulled.byChat.clear();
     const second = await importAll(e);
     expect(second.bots[0]?.left.chatsCutShort).toBeUndefined();
     expect(linesAt(e, mainOfBot())).toEqual([all]);
     expect(e.record.snapshot(mainOfBot()).messages).toHaveLength(all + 1);
+  }, 30_000);
+
+  it("ends a main chat with what was read, and its line, when its database is gone part way", async () => {
+    const { made, e, mainOfBot } = await twoPages();
+    const db = join(made.dir, "agents/main/agent/openclaw-agent.sqlite");
+    const first = await holdAt100(e, () => renameSync(db, `${db}.away`));
+    expect(first.status).toBe("done");
+    expect(first.bots[0]?.left.chatsCutShort).toBeUndefined();
+    expect(first.bots[0]?.left).toMatchObject({ unreadableChats: 2 });
+    expect(linesAt(e, mainOfBot())).toHaveLength(1);
   });
 
   const FAILS: ScriptStep[] = [

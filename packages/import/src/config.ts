@@ -26,6 +26,9 @@ export type HomeConfig = {
   cronStore?: string;
 };
 
+/** A settings file larger than this is not read: it is refused as one that can't be read. */
+export const MAX_SETTINGS_BYTES = 1024 * 1024;
+
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -78,11 +81,17 @@ function rosterOf(agents: Record<string, unknown>): AgentEntry[] | undefined {
  */
 function readSettingsText(dir: string): string {
   const found = findInside(dir, "openclaw.json");
-  if (isFile(found)) return readFileSync(found.path, "utf8");
-  if (!("why" in found) || found.why !== WHY.link) throw new Error(WHY.notFile);
-  const fd = openSync(join(dir, "openclaw.json"), constants.O_RDONLY | constants.O_NONBLOCK);
+  if (!isFile(found) && (!("why" in found) || found.why !== WHY.link)) throw new Error(WHY.notFile);
+  // Through the descriptor alone, so the size checked is the file's that is read.
+  const flags = isFile(found) ? constants.O_NOFOLLOW : 0;
+  const fd = openSync(
+    join(dir, "openclaw.json"),
+    constants.O_RDONLY | constants.O_NONBLOCK | flags,
+  );
   try {
-    if (!fstatSync(fd).isFile()) throw new Error(WHY.notFile);
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) throw new Error(WHY.notFile);
+    if (stat.size > MAX_SETTINGS_BYTES) throw new Error(WHY.tooLarge);
     return readFileSync(fd, "utf8");
   } finally {
     closeSync(fd);

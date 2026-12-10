@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { readdirSync, realpathSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { normalizeAgentId } from "./agent-id.ts";
 import { countChats, readChats } from "./chats.ts";
 import { readConfig, type AgentEntry, type HomeConfig } from "./config.ts";
-import { opens, withDatabase, type DatabaseKind } from "./database.ts";
+import { withDatabase, type GaveUp } from "./database.ts";
 import { readFileChats } from "./file-chats.ts";
 import { WHY, entries, findInside, isDir, readText } from "./files.ts";
 import { parseIdentity } from "./identity.ts";
@@ -22,6 +22,15 @@ import type {
 import { readPicture, readWorkspaceFiles } from "./workspace.ts";
 
 const MAX_IDENTITY_BYTES = 4 * 1024 * 1024;
+
+/** `path` as it is on the disk, or as given when it can't be resolved. */
+const realOrSelf = (path: string): string => {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+};
 const STATE_DB = "state/openclaw.sqlite";
 const AGENT_DB = "openclaw-agent.sqlite";
 const agentDb = (id: string) => `agents/${id}/agent/${AGENT_DB}`;
@@ -49,6 +58,8 @@ type Context = {
   policy: HomePolicy;
   options: ReadOptions;
   skipped: Skipped[];
+  /** The databases this read gave up on, for as long as its chats are read. */
+  gaveUp: GaveUp;
 };
 
 /**
@@ -58,25 +69,32 @@ type Context = {
 export function readOpenClawHome(dir: string, options: ReadOptions = {}): OpenClawHomeRead {
   const skipped: Skipped[] = [];
   const homeId = createHash("sha256").update(realpathSync(dir)).digest("hex").slice(0, 16);
-  const context: Context = { dir, homeId, policy: homePolicy(dir), options, skipped };
+  const gaveUp: GaveUp = new Set();
+  const context: Context = { dir, homeId, policy: homePolicy(dir), options, skipped, gaveUp };
   const config = readConfig(dir, skipped);
   const { bots, defaultId } = config ? readBots(context, config) : { bots: [] };
-  const read = withDatabase(dir, STATE_DB, "state", (db, path) => {
-    // A busy database runs this again, so what it leaves is kept apart until it returns.
-    const left: Skipped[] = [];
-    const schedules = readSchedules(
-      db,
-      dir,
-      homeId,
-      path,
-      {
-        ...(config?.cronStore === undefined ? {} : { configured: config.cronStore }),
-        ...(options.home === undefined ? {} : { userHome: options.home }),
-      },
-      left,
-    );
-    return { schedules, left };
-  });
+  const read = withDatabase(
+    dir,
+    STATE_DB,
+    "state",
+    (db, path) => {
+      // A busy database runs this again, so what it leaves is kept apart until it returns.
+      const left: Skipped[] = [];
+      const schedules = readSchedules(
+        db,
+        dir,
+        homeId,
+        path,
+        {
+          ...(config?.cronStore === undefined ? {} : { configured: config.cronStore }),
+          ...(options.home === undefined ? {} : { userHome: options.home }),
+        },
+        left,
+      );
+      return { schedules, left };
+    },
+    gaveUp,
+  );
   if ("why" in read && read.why !== WHY.missing) {
     skipped.push({ what: "database", where: join(dir, STATE_DB), why: read.why });
   }
@@ -95,19 +113,15 @@ export function readOpenClawHome(dir: string, options: ReadOptions = {}): OpenCl
 }
 
 /**
- * Whether the OpenClaw home at `dir` can be read, at the cost of a listing: the folder, its
- * settings, and each database it holds opened and closed again. No chat, file or archive is read.
+ * Whether the OpenClaw home at `dir` can be read, at the cost of a listing: its folder and its
+ * settings. No database, chat, file or archive is opened: a bot's database that can't be read
+ * leaves that bot's chats behind, counted, and never the home.
  */
 export function canReadOpenClawHome(dir: string): boolean {
   try {
     realpathSync(dir);
-    if (readConfig(dir, []) === undefined) return false;
-    const stores: [string, DatabaseKind][] = [[STATE_DB, "state"]];
-    const agents = findInside(dir, "agents");
-    if (isDir(agents))
-      for (const entry of entries(agents.path))
-        if (entry.isDirectory()) stores.push([agentDb(entry.name), "agent"]);
-    return stores.every(([rel, kind]) => opens(dir, rel, kind));
+    readdirSync(dir);
+    return readConfig(dir, []) !== undefined;
   } catch {
     return false;
   }
@@ -208,7 +222,7 @@ function reportRemovedBots(context: Context, roster: Map<string, AgentEntry>): v
   if (!isDir(agents)) return;
   for (const entry of entries(agents.path)) {
     if (!entry.isDirectory() || roster.has(entry.name)) continue;
-    const chats = countChats(context.dir, agentDb(entry.name));
+    const chats = countChats(context.dir, agentDb(entry.name), context.gaveUp);
     if (typeof chats === "object" && chats.why === WHY.missing) continue;
     const why =
       typeof chats === "number"
@@ -264,19 +278,29 @@ function readBot(
   // Chat keys and window ids in the database: a file chat among them is not read twice.
   const ids = { keys: new Set<string>(), windows: new Set<string>() };
   // A bot whose settings move its agent folder keeps its database there (`<agentDir>/
-  // openclaw-agent.sqlite`). Its archive files are looked for in the home's
-  // `agents/<id>/sessions/cold`, where the default layout keeps them. One with no database in the
-  // moved folder is read where OpenClaw keeps it by default.
-  const moved = entry.agentDir !== undefined && "path" in agentDir ? agentDir.path : undefined;
-  const store = moved === undefined ? undefined : findInside(moved, AGENT_DB);
-  const own = store !== undefined && !("why" in store && store.why === WHY.missing);
+  // openclaw-agent.sqlite`), read first; its archive files are looked for in the home's
+  // `agents/<id>/sessions/cold`, where the default layout keeps them. The database where OpenClaw
+  // keeps it by default is read too, after: a chat both hold comes from the moved one alone.
+  const chatOptions = {
+    gaveUp: context.gaveUp,
+    ...(context.options.checkArchives === undefined
+      ? {}
+      : { checkArchives: context.options.checkArchives }),
+  };
+  const given = entry.agentDir !== undefined && "path" in agentDir ? agentDir.path : undefined;
+  // Set to the default folder itself: read once.
+  const moved =
+    given !== undefined && realOrSelf(given) !== realOrSelf(join(dir, `agents/${id}/agent`))
+      ? given
+      : undefined;
   const chats =
-    own && moved !== undefined
-      ? readChats(moved, AGENT_DB, owner, skipped, ids, context.options.checkArchives, {
-          root: dir,
-          rel: `agents/${id}/sessions/cold`,
-        })
-      : readChats(dir, agentDb(id), owner, skipped, ids, context.options.checkArchives);
+    moved === undefined
+      ? []
+      : readChats(moved, AGENT_DB, owner, skipped, ids, {
+          ...chatOptions,
+          cold: { root: dir, rel: `agents/${id}/sessions/cold` },
+        });
+  chats.push(...readChats(dir, agentDb(id), owner, skipped, ids, chatOptions));
   chats.push(...readFileChats(dir, owner, ids, skipped));
   context.skipped.push(...skipped.map((entry) => (entry.left ? { ...entry, bot: id } : entry)));
   return {

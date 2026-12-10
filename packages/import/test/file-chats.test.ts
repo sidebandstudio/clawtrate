@@ -2,8 +2,8 @@ import { linkSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { MAX_CHAT_EVENTS } from "../src/limits.ts";
-import { readOpenClawHome, type OpenClawHome } from "../src/index.ts";
+import { MAX_CHAT_EVENTS, MAX_LINE_CHARS } from "../src/limits.ts";
+import { readOpenClawHome, summarize, type OpenClawHome } from "../src/index.ts";
 import { agentDatabase, all, message, treeHash, write, writeChat } from "./make-home.ts";
 
 const SESSIONS = "agents/main/sessions";
@@ -228,6 +228,29 @@ describe("the files an older chat list names", () => {
       ["message", "could not be read"],
       ["message", "could not be read"],
     ]);
+  });
+
+  it("count a transcript that can't be read for good, a line over the limit, and end its chat without a throw", async () => {
+    const dir = listHome({ "agent:main:main": { sessionId: "f-1" } });
+    const said = JSON.stringify({
+      type: "message",
+      id: "m1",
+      message: { role: "user", content: "Hi" },
+    });
+    writeFileSync(join(dir, SESSIONS, "f-1.jsonl"), `${said}\n"${"x".repeat(MAX_LINE_CHARS)}"\n`);
+    const home = readOpenClawHome(dir);
+    const chat = home.bots[0]?.chats[0];
+    expect(await all(chat?.messages() ?? [])).toEqual([]);
+    expect(chat?.skipped).toEqual([
+      {
+        what: "messages",
+        where: join(dir, SESSIONS, "f-1.jsonl"),
+        why: "a line over the reader's length limit",
+        left: "unreadableChats",
+        count: 1,
+      },
+    ]);
+    expect(summarize(home).each[0]?.left.unreadableChats).toBe(1);
   });
 
   it("stop at the reader's limit of events in one chat, keeping the newest, and count how many were left", async () => {

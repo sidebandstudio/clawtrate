@@ -13,7 +13,10 @@ export type Skipped = {
 export type LeftReason =
   /** Messages in a chat archive that is missing, fails its check or cannot be read. */
   | "archivedMessages"
-  /** Chats whose transcript file is missing, a link or cannot be read. */
+  /**
+   * Chats whose transcript file is missing, a link or cannot be read, or whose reading failed part
+   * way in a way reading again would not mend: such a chat comes with what was read.
+   */
   | "unreadableChats"
   /** Chat stores, a bot's database or chat list, that could not be opened. */
   | "unreadableStores"

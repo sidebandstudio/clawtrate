@@ -26,11 +26,11 @@ import {
   type Place,
 } from "./cold-archive.ts";
 import { WHY } from "./files.ts";
-import { withDatabase } from "./database.ts";
+import { withDatabase, type GaveUp } from "./database.ts";
 import { MAX_CHAT_EVENTS, MAX_ROW_BYTES } from "./limits.ts";
 import { toMessage } from "./message.ts";
 import { storeKey } from "./session-key.ts";
-import { Refused, whyOf } from "./streams.ts";
+import { ReadFailed, Refused, failedRead, whyOf } from "./streams.ts";
 import { activeIndexes, scanTree, treeRecordOf, type TreeRecord } from "./transcript-tree.ts";
 import type { OpenClawChat, OpenClawMessage, Skipped } from "./types.ts";
 
@@ -140,16 +140,28 @@ export function readChats(
   owner: Owner,
   skipped: Skipped[],
   ids: DatabaseIds,
-  checkArchives = true,
-  cold: Place = { root, rel: coldRel(rel) },
+  options: ChatOptions = {},
 ): OpenClawChat[] {
+  const { checkArchives = true, cold = { root, rel: coldRel(rel) }, gaveUp } = options;
+  // A chat whose key or window an earlier database of the bot holds is that one's: read once.
+  const known: DatabaseIds = { keys: new Set(ids.keys), windows: new Set(ids.windows) };
   let checks: Check[] = [];
-  const read = withDatabase(root, rel, "agent", (db, path) => {
-    // A busy database runs this again: only the last run's checks are kept.
-    checks = [];
-    const store = { root, rel, cold };
-    return listChats(db, path, store, owner, ids, checkArchives ? checks : undefined);
-  });
+  let dropped: Skipped[] = [];
+  const read = withDatabase(
+    root,
+    rel,
+    "agent",
+    (db, path) => {
+      // A busy database runs this again: only the last run's checks and reports are kept.
+      checks = [];
+      dropped = [];
+      const store = { root, rel, cold, ...(gaveUp === undefined ? {} : { gaveUp }) };
+      const found = { ids, known, dropped };
+      return listChats(db, path, store, owner, found, checkArchives ? checks : undefined);
+    },
+    gaveUp,
+  );
+  skipped.push(...dropped);
   if ("why" in read) {
     if (read.why !== WHY.missing)
       skipped.push({
@@ -169,6 +181,15 @@ export function readChats(
   return read;
 }
 
+export type ChatOptions = {
+  /** Check each archive's bytes against its hash now (the default), or only when its chat is read. */
+  checkArchives?: boolean;
+  /** The folder the archive files are in: by default `sessions/cold` beside the database's folder. */
+  cold?: Place;
+  /** The databases this reading of the home gave up on (`GaveUp`). */
+  gaveUp?: GaveUp;
+};
+
 /** An archive file to check once the database is closed, and how to report it. */
 type Check = { part: ArchivePart; leave: (why: string) => void };
 
@@ -179,21 +200,28 @@ const ARCHIVED = "event_json IS NULL AND event_zstd IS NULL";
 const isArchived = (row: Row) => row.event_json === null && row.event_zstd === null;
 
 /** How many chats the bot database at `rel` holds, or why it can't be read. */
-export function countChats(root: string, rel: string): number | { why: string } {
-  return withDatabase(root, rel, "agent", (db) =>
-    Number(db.prepare("SELECT count(*) AS n FROM session_nodes").get()?.n),
+export function countChats(root: string, rel: string, gaveUp?: GaveUp): number | { why: string } {
+  return withDatabase(
+    root,
+    rel,
+    "agent",
+    (db) => Number(db.prepare("SELECT count(*) AS n FROM session_nodes").get()?.n),
+    gaveUp,
   );
 }
 
 /** A bot's database, `rel` inside `root`, and the folder its archive files are in. */
-type Store = { root: string; rel: string; cold: Place };
+type Store = { root: string; rel: string; cold: Place; gaveUp?: GaveUp };
+
+/** Where the chats found go: `ids` gets theirs; one `known` already holds is put in `dropped`. */
+type Found = { ids: DatabaseIds; known: DatabaseIds; dropped: Skipped[] };
 
 function listChats(
   db: DatabaseSync,
   path: string,
   store: Store,
   owner: Owner,
-  ids: DatabaseIds,
+  { ids, known, dropped }: Found,
   checks: Check[] | undefined,
 ): OpenClawChat[] {
   const nodes = db
@@ -216,11 +244,18 @@ function listChats(
       WHERE session_id = ? AND ${ARCHIVED} AND seq BETWEEN ? AND ?
         AND CASE WHEN json_valid(navigation_json) THEN json_extract(navigation_json, '$.navigation.type') END = 'message'`,
   );
-  return nodes.map((node) => {
+  return nodes.flatMap((node) => {
     const key = String(node.session_key);
     const windows = windowsOf.all(key).map((row) => String(row.session_id));
     const current = String(node.current_session_id);
     if (!windows.includes(current)) windows.push(current);
+    if (
+      known.keys.has(storeKey(owner.agent, key)) ||
+      windows.some((window) => known.windows.has(window))
+    ) {
+      dropped.push({ what: "chat", where: `${path} (${key})`, why: WHY.inDatabase });
+      return [];
+    }
     ids.keys.add(storeKey(owner.agent, key));
     for (const window of windows) ids.windows.add(window);
     const skipped: Skipped[] = [];
@@ -287,7 +322,7 @@ function listChats(
         readMessages({ ...store, key, windows, owner, failed, skipped: chat.skipped }),
       skipped,
     };
-    return chat;
+    return [chat];
   });
 }
 
@@ -297,22 +332,27 @@ type Reading = Store & {
   owner: Owner;
   failed: Set<string>;
   skipped: Skipped[];
+  /** An archive's database read that may pass, met where a failure is kept as a part's: it cuts the chat. */
+  cut?: ReadFailed;
 };
 
-/**
- * One read on a fresh connection. One that fails is said in `skipped` and thrown: the chat ends
- * there as cut short, never as read to its end.
- */
+/** One read on a fresh connection; one that fails throws `ReadFailed` (`readMessages` says how it ends). */
 function query<T>(reading: Reading, read: (db: DatabaseSync) => T): T {
-  const result = withDatabase(reading.root, reading.rel, "agent", (db) => ({ value: read(db) }));
+  const result = withDatabase(
+    reading.root,
+    reading.rel,
+    "agent",
+    (db) => ({ value: read(db) }),
+    reading.gaveUp,
+  );
   if ("value" in result) return result.value;
-  reading.skipped.push({
-    what: "messages",
-    where: `${reading.root}/${reading.rel} (${reading.key})`,
-    why: result.why,
-  });
-  throw new Refused(result.why);
+  throw new ReadFailed(result.why);
 }
+
+/** Throws the cut a read of an archive met, if any. */
+const checkCut = (reading: Reading) => {
+  if (reading.cut) throw reading.cut;
+};
 
 const page = (reading: Reading, sql: string, ...params: (string | number)[]): Row[] =>
   query(reading, (db) => db.prepare(sql).all(...params));
@@ -486,11 +526,23 @@ async function navigate(
 type Window = { session: string; archive: Archive | undefined; open: Open; pass: Navigation };
 
 /**
- * The chat's messages, window by window in order. Each window is navigated first, newest first,
- * so that the budget keeps the newest events; its messages are then read in order. A read that
- * fails throws (`query`): the chat ends there as cut short.
+ * The chat's messages. A database read that fails part way ends it (`failedRead`): cut short when
+ * the database is mid-write or busy, else counted, with what was read kept.
  */
 async function* readMessages(reading: Reading): AsyncGenerator<OpenClawMessage> {
+  try {
+    yield* readWindows(reading);
+  } catch (error) {
+    if (!(error instanceof ReadFailed)) throw error;
+    failedRead(reading.skipped, `${reading.root}/${reading.rel} (${reading.key})`, error.why);
+  }
+}
+
+/**
+ * The chat's messages, window by window in order. Each window is navigated first, newest first,
+ * so that the budget keeps the newest events; its messages are then read in order.
+ */
+async function* readWindows(reading: Reading): AsyncGenerator<OpenClawMessage> {
   const { root, rel, key } = reading;
   const where = `${root}/${rel} (${key})`;
   const budget = newBudget();
@@ -513,12 +565,15 @@ async function* readMessages(reading: Reading): AsyncGenerator<OpenClawMessage> 
       let blob: Uint8Array;
       try {
         blob = query(reading, (db) => readBlob(db, session, part));
-      } catch {
+      } catch (error) {
+        // Mid-write or busy: the chat is cut, not the part counted.
+        if (error instanceof ReadFailed && error.why === WHY.notClosed) reading.cut ??= error;
         return { why: WHY.unreadable };
       }
       return openPart(reading.cold, part, blob);
     };
     const pass = await navigate(reading, session, where, archive, open, budget);
+    checkCut(reading);
     windows.unshift({ session, archive, open, pass });
   }
   for (const window of windows) yield* readWindow(reading, where, window);
@@ -561,6 +616,7 @@ async function* readWindow(
         bodies && inArchive.length > 0
           ? await bodies.take(inArchive.map((index) => seqs[index] as number))
           : new Map<number, ArchivedEvent>();
+      checkCut(reading);
       for (const index of indexes) {
         const seq = seqs[index] as number;
         const source = { ...reading.owner, session, seq };

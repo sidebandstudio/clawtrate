@@ -451,25 +451,34 @@ describe("service install", () => {
     expect(readFileSync(none.file, "utf8")).toBe(unit(none.home));
   });
 
-  it("refuses to carry a folder that is relative or holds a control character: nothing is written and nothing runs", async () => {
-    for (const [name, value] of [
-      ["OPENCLAW_STATE_DIR", "openclaw-state"],
-      ["HERMES_HOME", "~/.hermes"],
-      ["OPENCLAW_WORKSPACE_DIR", "/made/up/a\nEnvironment=X=1"],
-      ["HERMES_HOME", "/made/up/\u0085next"],
-    ] as const) {
-      for (const platform of ["darwin", "linux"] as const) {
-        const s = stand(platform);
-        await expect(
-          runService(s.options(["install", "--home", s.home], { env: { [name]: value } })),
-        ).rejects.toThrow(
-          `${name} is set to ${JSON.stringify(value)}, which the service can't carry: it takes an absolute folder of printable characters. Set it to one and install again.`,
-        );
-        expect(existsSync(s.unitFolder)).toBe(false);
-        expect(existsSync(s.home)).toBe(false);
-        expect(s.commands).toEqual([]);
-      }
-    }
+  it("makes a leading ~/ the person's home, and leaves out what is still not an absolute folder, never failing", async () => {
+    const env = {
+      OPENCLAW_STATE_DIR: "~/open claw",
+      HERMES_HOME: "relative/hermes",
+      OPENCLAW_WORKSPACE_DIR: "/made/up/a\nEnvironment=X=1",
+    };
+    const linux = stand("linux");
+    await runService(linux.options(["install", "--home", linux.home], { env }));
+    const text = readFileSync(linux.file, "utf8");
+    expect(text).toContain(`Environment="OPENCLAW_STATE_DIR=${PERSON}/open claw"\n`);
+    expect(text).not.toContain("HERMES_HOME");
+    expect(text).not.toContain("OPENCLAW_WORKSPACE_DIR");
+    expect(linux.printed().split("\n")[0]).toBe(
+      "Not carried into the service, as not an absolute folder: OPENCLAW_WORKSPACE_DIR, HERMES_HOME.",
+    );
+
+    const mac = stand("darwin");
+    await runService(
+      mac.options(["install", "--home", mac.home, "--json"], {
+        env: { HERMES_HOME: "~", OPENCLAW_STATE_DIR: "~other/state" },
+      }),
+    );
+    expect(readFileSync(mac.file, "utf8")).toContain(
+      `    <key>HERMES_HOME</key>\n    <string>${PERSON}</string>\n`,
+    );
+    expect(readFileSync(mac.file, "utf8")).not.toContain("OPENCLAW_STATE_DIR");
+    const said = JSON.parse(mac.printed()) as Record<string, unknown>;
+    expect(said).toMatchObject({ installed: true, notCarried: ["OPENCLAW_STATE_DIR"] });
   });
 
   it("refuses a PATH with an empty or relative entry: nothing is written and nothing runs", async () => {

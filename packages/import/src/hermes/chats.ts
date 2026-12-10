@@ -10,8 +10,8 @@
 import type { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { WHY } from "../files.ts";
-import { withDatabase } from "../database.ts";
-import { Refused } from "../streams.ts";
+import { withDatabase, type GaveUp } from "../database.ts";
+import { ReadFailed, failedRead } from "../streams.ts";
 import type {
   OpenClawChat,
   OpenClawMessage,
@@ -66,10 +66,22 @@ const laterToolCopy = (have: Set<string>) =>
             AND original.display_order < m.display_order${have.has("display_metadata") ? ` AND ${modelOnly("original")}` : ""}))`
     : "";
 
-/** The chats in the profile's `state.db`; their messages are read later, page by page. */
-export function readHermesChats(profile: string, owner: Owner, skipped: Skipped[]): OpenClawChat[] {
-  const read = withDatabase(profile, DB, "hermes", (db, path) =>
-    listChats(db, path, profile, owner),
+/**
+ * The chats in the profile's `state.db`; their messages are read later, page by page. `gaveUp`:
+ * the databases this reading of the home gave up on.
+ */
+export function readHermesChats(
+  profile: string,
+  owner: Owner,
+  skipped: Skipped[],
+  gaveUp?: GaveUp,
+): OpenClawChat[] {
+  const read = withDatabase(
+    profile,
+    DB,
+    "hermes",
+    (db, path) => listChats(db, path, profile, owner, gaveUp),
+    gaveUp,
   );
   if (!("why" in read)) return read;
   if (read.why !== WHY.missing)
@@ -77,7 +89,13 @@ export function readHermesChats(profile: string, owner: Owner, skipped: Skipped[
   return [];
 }
 
-function listChats(db: DatabaseSync, path: string, profile: string, owner: Owner): OpenClawChat[] {
+function listChats(
+  db: DatabaseSync,
+  path: string,
+  profile: string,
+  owner: Owner,
+  gaveUp: GaveUp | undefined,
+): OpenClawChat[] {
   const fields = [
     "title",
     "started_at",
@@ -99,6 +117,7 @@ function listChats(db: DatabaseSync, path: string, profile: string, owner: Owner
     owner,
     columns: select(messageColumns, ["tool_call_id", "tool_calls", "tool_name"]),
     have: messageColumns,
+    ...(gaveUp === undefined ? {} : { gaveUp }),
   };
   return sessions.map((row) => {
     const key = String(row.id);
@@ -133,18 +152,20 @@ type Reading = {
   have: Set<string>;
   key: string;
   skipped: Skipped[];
+  gaveUp?: GaveUp;
 };
 
-/**
- * One page of rows on a fresh connection. One that can't be read is said in `skipped` and thrown:
- * the chat ends there as cut short, never as read to its end.
- */
+/** One page of rows on a fresh connection; one that can't be read throws `ReadFailed`. */
 function page(reading: Reading, sql: string, ...params: (string | number)[]): Row[] {
-  const rows = withDatabase(reading.profile, DB, "hermes", (db) => db.prepare(sql).all(...params));
+  const rows = withDatabase(
+    reading.profile,
+    DB,
+    "hermes",
+    (db) => db.prepare(sql).all(...params),
+    reading.gaveUp,
+  );
   if (!("why" in rows)) return rows;
-  const why = fromDatabase(rows.why);
-  reading.skipped.push({ what: "messages", where: `${reading.path} (${reading.key})`, why });
-  throw new Refused(why);
+  throw new ReadFailed(rows.why);
 }
 
 /**
@@ -168,7 +189,21 @@ function shownRows(reading: Reading, indexed: boolean): string {
        WINDOW same AS (PARTITION BY ${identity.filter((name) => have.has(name)).join(", ")})`;
 }
 
+/**
+ * The chat's messages. A page that fails ends it (`failedRead`): cut short when the database is
+ * mid-write or busy, else counted, with what was read kept.
+ */
 async function* readMessages(reading: Reading): AsyncGenerator<OpenClawMessage> {
+  try {
+    yield* readPages(reading);
+  } catch (error) {
+    if (!(error instanceof ReadFailed)) throw error;
+    const where = `${reading.path} (${reading.key})`;
+    failedRead(reading.skipped, where, error.why, fromDatabase(error.why));
+  }
+}
+
+async function* readPages(reading: Reading): AsyncGenerator<OpenClawMessage> {
   const { have } = reading;
   // Hermes orders by display slot only when every row it shows has one (timeline.py).
   let indexed = have.has("display_order") && have.has("display_identity");

@@ -14,6 +14,7 @@
 //   again for up to `RETRY_FOR_MS`; one still that way then is skipped, since reading it would
 //   mean SQLite repairing it. The same holds for SQLite answering busy.
 import { lstatSync } from "node:fs";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { WHY, findInside, isFile } from "./files.ts";
@@ -148,11 +149,30 @@ export function retrying<T>(attempt: () => T | "again", gaveUp: () => T): T {
   }
 }
 
+/**
+ * The databases one reading gave up on, by path: still mid-write or busy when their wait was over.
+ * A later open of one is refused at once, so a stuck database costs one wait a reading, never one
+ * each chat. Each read of a home makes one, kept as long as that home's chats are read.
+ */
+export type GaveUp = Set<string>;
+
+const gaveUpOn = (gaveUp: GaveUp | undefined, key: string): { why: string } => {
+  gaveUp?.add(key);
+  return { why: WHY.notClosed };
+};
+
 /** Opens `rel` inside `root` for one short read, or says why it can't. */
-export function openDatabase(root: string, rel: string, kind: DatabaseKind): Opened {
+export function openDatabase(
+  root: string,
+  rel: string,
+  kind: DatabaseKind,
+  gaveUp?: GaveUp,
+): Opened {
+  const key = join(root, rel);
+  if (gaveUp?.has(key)) return { why: WHY.notClosed };
   return retrying(
     () => openOnce(root, rel, kind),
-    () => ({ why: WHY.notClosed }),
+    () => gaveUpOn(gaveUp, key),
   );
 }
 
@@ -194,30 +214,24 @@ function openOnce(root: string, rel: string, kind: DatabaseKind): Opened | "agai
   }
 }
 
-/** True when the database `rel` inside `root` opens, or there is none. */
-export function opens(root: string, rel: string, kind: DatabaseKind): boolean {
-  const opened = openDatabase(root, rel, kind);
-  if ("why" in opened) return opened.why === WHY.missing;
-  opened.db.close();
-  return true;
-}
-
 /**
  * Runs `read` on a short connection, closed when it returns; a query that fails is a reason, never
- * a throw. SQLite answering busy starts `read` again on a new connection, within the same bound as
- * an open, so `read` must give the same result each time it runs.
+ * a throw. SQLite answering busy starts `read` again on a new connection; the opens and the reads
+ * share one bound, `RETRY_FOR_MS`. So `read` must give the same result each time it runs.
  */
-/** Runs `read` on a short connection, closed when it returns; a query that fails is a reason, never a throw. */
 export function withDatabase<T>(
   root: string,
   rel: string,
   kind: DatabaseKind,
   read: (db: DatabaseSync, path: string) => T,
+  gaveUp?: GaveUp,
 ): T | { why: string } {
+  const key = join(root, rel);
+  if (gaveUp?.has(key)) return { why: WHY.notClosed };
   return retrying<T | { why: string }>(
     () => {
-      const opened = openDatabase(root, rel, kind);
-      if ("why" in opened) return opened;
+      const opened = openOnce(root, rel, kind);
+      if (opened === "again" || "why" in opened) return opened;
       try {
         return read(opened.db, opened.path);
       } catch (error) {
@@ -226,7 +240,7 @@ export function withDatabase<T>(
         opened.db.close();
       }
     },
-    () => ({ why: WHY.notClosed }),
+    () => gaveUpOn(gaveUp, key),
   );
 }
 

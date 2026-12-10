@@ -11,7 +11,7 @@ import { Newest, newBudget, parseEvent, reportOver, shownPath, type DatabaseIds 
 import { WHY, entries, findInside, isDir } from "./files.ts";
 import { record, text, time, toMessage } from "./message.ts";
 import { isSafeSessionId, storeKey } from "./session-key.ts";
-import { Forward, Refused, lines, openInside, readStart, whyOf } from "./streams.ts";
+import { Forward, Refused, failedRead, lines, openInside, readStart, whyOf } from "./streams.ts";
 import { treeRecordOf, type TreeRecord } from "./transcript-tree.ts";
 import type { OpenClawChat, OpenClawMessage, Skipped } from "./types.ts";
 
@@ -216,15 +216,13 @@ async function* events(
 
 /**
  * The chat as OpenClaw shows it: one pass for navigation, keeping the newest events the budget
- * allows, then the lines on the path, a page at a time. A read that fails is said in `skipped`
- * and thrown: the chat ends there as cut short.
+ * allows, then the lines on the path, a page at a time. A file that can't be read (a line over the
+ * limit, a link, a second name) would fail the same way on every read: it is counted under
+ * `unreadableChats` and the chat ends with what was read (`failedRead`).
  */
 async function* readFileMessages(reading: Reading): AsyncGenerator<OpenClawMessage> {
   const { root, rel, where, skipped } = reading;
-  const fail = (error: unknown) => {
-    skipped.push({ what: "messages", where, why: whyOf(error) });
-    return error;
-  };
+  const fail = (error: unknown) => failedRead(skipped, where, whyOf(error));
   const budget = newBudget();
   const kept = new Newest<{ line: number; record: TreeRecord; isMessage: boolean }>(budget);
   try {
@@ -239,7 +237,8 @@ async function* readFileMessages(reading: Reading): AsyncGenerator<OpenClawMessa
       });
     }
   } catch (error) {
-    throw fail(error);
+    fail(error);
+    return;
   }
   const steps = kept.close();
   const lineOf = steps.map((step) => step.line);
@@ -269,7 +268,7 @@ async function* readFileMessages(reading: Reading): AsyncGenerator<OpenClawMessa
       }
     }
   } catch (error) {
-    throw fail(error);
+    fail(error);
   } finally {
     await reader.close();
   }
