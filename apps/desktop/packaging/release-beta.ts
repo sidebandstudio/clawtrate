@@ -790,7 +790,7 @@ const running = (pid: number) => {
  * Before removing a folder, it puts back the search list that run recorded,
  * but only while that run's keychain is still on the list.
  */
-function clearLeftovers(runner: Run, parent: string) {
+export function clearLeftovers(runner: Run, parent: string) {
   for (const name of readdirSync(parent).filter((entry) => SIGNING_FOLDER.test(entry))) {
     const folder = join(parent, name);
     let pid = Number.NaN;

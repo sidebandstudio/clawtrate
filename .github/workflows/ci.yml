@@ -47,6 +47,11 @@ jobs:
   # app's own code under packages/ and apps/ is left out: the e2e job tests it on every change.
   # test/ci-scenarios-gate.test.ts checks the list against the check's imports. Every push to
   # main runs the check.
+  #
+  # The engine-package job runs on a pull request only when it changes one of ENGINE_PATHS: the
+  # packaging script and the files it imports, the engine and the workspace packages it bundles,
+  # the notices it ships, and the root files it installs from. test/ci-engine-gate.test.ts checks
+  # the list against the script's imports. Every push to main runs the job.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -55,6 +60,7 @@ jobs:
       macos: ${{ steps.diff.outputs.macos }}
       visual: ${{ steps.diff.outputs.visual }}
       scenarios: ${{ steps.diff.outputs.scenarios }}
+      engine: ${{ steps.diff.outputs.engine }}
     steps:
       # Every branch's history, for the merge base, but no file contents: the step below only
       # compares names, and the contents of every branch (their pictures above all) took most of
@@ -136,11 +142,26 @@ jobs:
             plugins/clawtrate-dev-signin/**
             plugins/clawtrate-tool-rules/**
             packages/core/package.json
+          # The same form, for `pnpm engine:package`.
+          ENGINE_PATHS: |
+            .github/workflows/ci.yml
+            package.json
+            pnpm-lock.yaml
+            pnpm-workspace.yaml
+            apps/desktop/packaging/**
+            apps/desktop/src/main/identity.ts
+            apps/desktop/src/main/carried-plugins.ts
+            apps/desktop/src/main/update/**
+            apps/desktop/src/renderer/public/third-party-notices.txt
+            packages/engine/**
+            packages/agents/**
+            packages/import/**
         run: |
           code=true
           macos=true
           visual=true
           scenarios=true
+          engine=true
           # A run by hand for the Keychain check alone runs no other end-to-end or packaging job.
           if [ "$KEYCHAIN_ONLY" = "true" ]; then code=false; fi
           if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
@@ -182,13 +203,26 @@ jobs:
               echo "No file the scenario check uses changed."
               scenarios=false
             fi
+            set -f
+            pathspecs=$(printf '%s\n' "$ENGINE_PATHS" | sed -e '/^$/d' -e 's/^/:(glob)/')
+            # shellcheck disable=SC2086
+            ours=$(git diff --name-only --no-renames "origin/$BASE...HEAD" -- $pathspecs)
+            set +f
+            if [ -n "$ours" ]; then
+              echo "The engine-package job runs for:"
+              printf '%s\n' "$ours"
+            else
+              echo "No file the engine-package job uses changed."
+              engine=false
+            fi
           fi
           # Jobs that test code run only when code does.
-          if [ "$code" = "false" ]; then macos=false; visual=false; scenarios=false; fi
+          if [ "$code" = "false" ]; then macos=false; visual=false; scenarios=false; engine=false; fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "macos=$macos" >> "$GITHUB_OUTPUT"
           echo "visual=$visual" >> "$GITHUB_OUTPUT"
           echo "scenarios=$scenarios" >> "$GITHUB_OUTPUT"
+          echo "engine=$engine" >> "$GITHUB_OUTPUT"
 
   check:
     runs-on: ubuntu-latest
@@ -452,6 +486,36 @@ jobs:
           echo "changes: $CHANGES, scenario-check: $RESULT"
           [ "$CHANGES" = "success" ]
           [ "$RESULT" = "success" ] || [ "$RESULT" = "skipped" ]
+
+  # `pnpm engine:package` for Linux, unsigned, then the packaged engine run through a link to its
+  # launcher, as an install lays it out. Signed packages are made on the maintainer's Mac.
+  engine-package:
+    needs: changes
+    if: needs.changes.outputs.engine == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm engine:package --unsigned --targets linux-x64 --version 0.0.0-ci.1
+      - env:
+          TARBALL: .release/engine/0.0.0-ci.1/clawtrate-engine-0.0.0-ci.1-linux-x64.tar.gz
+        run: |
+          home="$RUNNER_TEMP/engine"
+          mkdir -p "$home/program" "$home/bin"
+          tar -xzf "$TARBALL" -C "$home/program"
+          ln -s clawtrate-engine-0.0.0-ci.1-linux-x64 "$home/program/current"
+          ln -s ../program/current/bin/clawtrate-engine "$home/bin/clawtrate-engine"
+          said=$("$home/bin/clawtrate-engine" --version --json)
+          echo "$said"
+          node -e 'const v = JSON.parse(process.argv[1]).version; if (v !== "0.0.0-ci.1") { console.error(`The packaged engine says ${v}.`); process.exit(1); }' "$said"
 
   windows:
     needs: changes
