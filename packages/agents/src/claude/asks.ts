@@ -23,7 +23,7 @@ import type {
 import type { AgentEvent, RequestAnswer, RequestEvent, RequestOption } from "../adapter.ts";
 import { isFileInside } from "../paths.ts";
 import { fromFolder, OWN_SETTINGS_REFUSAL, OwnSettings } from "../settings-files.ts";
-import { OWN_TOOLS } from "../engine-tools.ts";
+import { engineToolPrompt, OWN_TOOLS } from "../engine-tools.ts";
 import { shownPath } from "../text.ts";
 import { ASK_TOOL } from "./events.ts";
 
@@ -191,7 +191,9 @@ export class Asks {
       turnId,
       toolUseID,
       "approval",
-      approvalPrompt(toolName, input, options),
+      engineTool === undefined
+        ? approvalPrompt(toolName, input, options)
+        : engineToolPrompt(engineTool, input),
       choices,
     );
     const answer = await this.#wait(event, false, options.signal);

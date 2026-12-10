@@ -1,6 +1,8 @@
 // The engine's own tools, as the adapters see them when a bot asks first: which of them run with
-// no card. The engine's tool server is known by the name the
+// no card, and what a card says for the rest. The engine's tool server is known by the name the
 // engine gives it at launch (`TOOL_SERVER_NAME`), never by a tool's name alone.
+
+import { cleanText } from "./text.ts";
 
 /** The name each program knows the engine's own tool server by. */
 export const TOOL_SERVER_NAME = "clawtrate";
@@ -23,3 +25,77 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   // Reads a task the engine lets this bot read; it changes nothing.
   "read_task",
 ]);
+
+/** A card names a bot, a routine's time or a field at most this many characters long. */
+export const CARD_NAME_MAX_CHARS = 80;
+/** And the first words of a message, a job or a routine's text up to this many. */
+export const CARD_WORDS_MAX_CHARS = 120;
+
+const named = (value: unknown): string | undefined => {
+  const text = typeof value === "string" ? cleanText(value, CARD_NAME_MAX_CHARS) : "";
+  return text === "" ? undefined : text;
+};
+
+/** The first words of `value`, one line, cut at a word with "…" when it is longer. */
+function firstWords(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const whole = cleanText(value, Infinity);
+  if (whole === "") return undefined;
+  const cut = cleanText(whole, CARD_WORDS_MAX_CHARS);
+  if (cut === whole) return whole;
+  // Cut inside a word: back to the space before it, when there is one.
+  const space = whole[cut.length] === " " ? cut.length : cut.lastIndexOf(" ");
+  return `${(space > 0 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
+const joined = (head: string, rest: string | undefined) =>
+  rest === undefined ? head : `${head}: ${rest}`;
+
+/** When a routine runs, in the words its input gives. */
+function when(input: Record<string, unknown>): string | undefined {
+  const at = named(input.at);
+  if (at !== undefined) return `at ${at}`;
+  const every = input.every_minutes;
+  if (typeof every === "number" && Number.isFinite(every)) {
+    return every === 1 ? "every minute" : `every ${every} minutes`;
+  }
+  const cron = named(input.cron);
+  if (cron === undefined) return undefined;
+  const zone = named(input.time_zone);
+  return zone === undefined ? `on ${cron}` : `on ${cron} (${zone})`;
+}
+
+/** "send_file" as a person would read it: "Send file". */
+const readable = (tool: string) => {
+  const words = cleanText(tool.replace(/[_-]+/gu, " "), CARD_NAME_MAX_CHARS);
+  return words === "" ? "Use a tool" : `${words[0]!.toUpperCase()}${words.slice(1)}`;
+};
+
+/**
+ * What a card says the bot wants to do with one of the engine's tools, built from the call's own
+ * input, cleaned and bounded: never the tool's bare title.
+ */
+export function engineToolPrompt(tool: string, input: Record<string, unknown>): string {
+  switch (tool) {
+    case "message_bot":
+      return joined(`Message ${named(input.bot) ?? "a bot"}`, firstWords(input.message));
+    case "make_bot": {
+      const name = named(input.name);
+      return joined(
+        name === undefined ? "Make a bot" : `Make a bot named ${name}`,
+        firstWords(input.job),
+      );
+    }
+    case "schedule_check_in": {
+      const what = joined("Schedule a routine", firstWords(input.text));
+      const time = when(input);
+      return time === undefined ? what : `${what}, ${time}`;
+    }
+    default: {
+      const text = firstWords(Object.values(input).find((value) => firstWords(value)));
+      return text === undefined
+        ? `${readable(tool)}, with nothing given`
+        : `${readable(tool)}: ${text}`;
+    }
+  }
+}

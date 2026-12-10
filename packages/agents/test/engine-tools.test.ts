@@ -6,7 +6,13 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import type { AgentEvent, Recording, RequestEvent } from "../src/index.ts";
 import { Asks } from "../src/claude/asks.ts";
 import { codexLaunch } from "../src/codex/launch.ts";
-import { OWN_TOOLS, TOOL_SERVER_NAME } from "../src/engine-tools.ts";
+import {
+  CARD_NAME_MAX_CHARS,
+  CARD_WORDS_MAX_CHARS,
+  engineToolPrompt,
+  OWN_TOOLS,
+  TOOL_SERVER_NAME,
+} from "../src/engine-tools.ts";
 import { loadRecording } from "./recordings.ts";
 import { closed, playCodex, recordedText } from "./codex/replay.ts";
 
@@ -35,6 +41,47 @@ const title = (tool: string) =>
     .split("_")
     .map((word) => `${word[0]!.toUpperCase()}${word.slice(1)}`)
     .join(" ");
+
+describe("a card for one of the engine's tools", () => {
+  it("says what the bot wants to do, from the call's input", () => {
+    for (const [tool, input, words] of ASKING) expect(engineToolPrompt(tool, input)).toBe(words);
+    expect(engineToolPrompt("make_bot", { name: "Scout" })).toBe("Make a bot named Scout");
+    const at = { text: "Wish them luck", at: "2026-12-24T09:00:00+01:00" };
+    expect(engineToolPrompt("schedule_check_in", at)).toBe(
+      "Schedule a routine: Wish them luck, at 2026-12-24T09:00:00+01:00",
+    );
+    const cron = { text: "Standup notes", cron: "0 8 * * 1-5", time_zone: "Europe/Berlin" };
+    expect(engineToolPrompt("schedule_check_in", cron)).toBe(
+      "Schedule a routine: Standup notes, on 0 8 * * 1-5 (Europe/Berlin)",
+    );
+    expect(engineToolPrompt("tidy_folder", { folder: "out", depth: 2 })).toBe("Tidy folder: out");
+  });
+
+  it("still says something with its fields missing, and is never the bare title", () => {
+    expect(engineToolPrompt("message_bot", {})).toBe("Message a bot");
+    expect(engineToolPrompt("message_bot", { bot: "  ", message: 4 })).toBe("Message a bot");
+    expect(engineToolPrompt("make_bot", {})).toBe("Make a bot");
+    expect(engineToolPrompt("schedule_check_in", {})).toBe("Schedule a routine");
+    expect(engineToolPrompt("tidy_folder", {})).toBe("Tidy folder, with nothing given");
+    for (const tool of [...ASKING.map(([name]) => name), ...OWN_TOOLS, "tidy_folder"]) {
+      for (const input of [{}, { x: 1 }, { text: "" }]) {
+        expect(engineToolPrompt(tool, input)).not.toBe(title(tool));
+      }
+    }
+  });
+
+  it("is one line, and cuts an over-long field: a name to its bound, words at a word", () => {
+    const long = `${"word ".repeat(100)}end`;
+    const message = engineToolPrompt("message_bot", { bot: "B".repeat(500), message: long });
+    expect(message).toBe(
+      `Message ${"B".repeat(CARD_NAME_MAX_CHARS)}: ${"word ".repeat(CARD_WORDS_MAX_CHARS / 5 - 1)}word…`,
+    );
+    const broken = engineToolPrompt("make_bot", { name: "Sc\nout‮", job: "one\r\ntwo\u0007" });
+    expect(broken).toBe("Make a bot named Sc out: one two");
+    const unbroken = engineToolPrompt("schedule_check_in", { text: "x".repeat(500), cron: "* *" });
+    expect(unbroken).toBe(`Schedule a routine: ${"x".repeat(CARD_WORDS_MAX_CHARS)}…, on * *`);
+  });
+});
 
 type ToolOptions = Parameters<CanUseTool>[2];
 const SERVER = TOOL_SERVER_NAME;
@@ -89,16 +136,16 @@ describe("in ask, Claude Code's permission callback", () => {
     expect(stand.events).toEqual([]);
   });
 
-  it("asks for the three that start work elsewhere, with a request", async () => {
-    for (const [tool, input] of ASKING) {
+  it("asks for the three that start work elsewhere, saying what each wants to do", async () => {
+    for (const [tool, input, words] of ASKING) {
       const raised = await decided(asking(), named(tool), input, { title: title(tool) });
-      expect(raised).toMatchObject({ kind: "approval" });
+      expect(raised).toMatchObject({ kind: "approval", prompt: words });
     }
   });
 
-  it("asks for a tool of the engine's server on neither list", async () => {
+  it("asks with words for a tool of the engine's server on neither list", async () => {
     const raised = await decided(asking(), named("tidy_folder"), { folder: "out" }, { title: "T" });
-    expect(raised).toMatchObject({ kind: "approval" });
+    expect(raised).toMatchObject({ prompt: "Tidy folder: out" });
   });
 
   it("asks as before for a tool of the same name on another server, or with no engine server", async () => {
@@ -158,7 +205,7 @@ describe("in ask, Claude Code's permission callback", () => {
     }
     expect(stand.events).toEqual([]);
     expect(await use(named("message_bot"), { bot: "Ada", message: "Hi" })).toMatchObject({
-      kind: "approval",
+      prompt: "Message Ada: Hi",
     });
     // The refusal of a write to the bot's settings files is unchanged and still comes first.
     expect(await use("Write", { file_path: join(folder, "bot.json"), content: "{}" })).toBe(
@@ -248,13 +295,13 @@ describe("in ask, the Codex adapter", () => {
     }
   });
 
-  it("asks for the three that start work elsewhere, with a request", async () => {
-    for (const [tool, input] of ASKING) {
+  it("asks for the three that start work elsewhere, saying what each wants to do", async () => {
+    for (const [tool, input, words] of ASKING) {
       const shown = await played(elicitation(tool, input), DECLINED);
-      expect(shown).toMatchObject([{ kind: "approval" }]);
+      expect(shown).toMatchObject([{ kind: "approval", prompt: words }]);
     }
     const other = await played(elicitation("tidy_folder", { folder: "out" }), DECLINED);
-    expect(other).toMatchObject([{ kind: "approval" }]);
+    expect(other).toMatchObject([{ prompt: "Tidy folder: out" }]);
   });
 
   it("asks as before for a tool of the same name on another server, or with no engine server", async () => {

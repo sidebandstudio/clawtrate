@@ -13,6 +13,8 @@ import { join } from "node:path";
 import type { ServerResponse } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import {
+  engineToolPrompt,
+  OWN_TOOLS,
   ScriptedAgent,
   type AgentAdapter,
   type OpenSessionInput,
@@ -324,6 +326,23 @@ describe("tools for agents", () => {
     for (const tool of TOOLS) {
       expect(Object.keys(tool.input).join(" "), tool.name).not.toMatch(/closed/i);
       expect(tool.description, tool.name).not.toMatch(/closed/i);
+    }
+  });
+
+  it("asks first only for the tools that start work elsewhere, each card in its own words", () => {
+    const names = TOOLS.map((tool) => tool.name);
+    for (const kept of OWN_TOOLS) expect(names).toContain(kept);
+    expect(names.filter((name) => !OWN_TOOLS.has(name))).toEqual([
+      "message_bot",
+      "schedule_check_in",
+      "make_bot",
+    ]);
+    for (const tool of TOOLS) {
+      const title = tool.name.replace(
+        /(^|_)(\w)/g,
+        (_, gap: string, first: string) => `${gap === "" ? "" : " "}${first.toUpperCase()}`,
+      );
+      expect(engineToolPrompt(tool.name, {}), tool.name).not.toBe(title);
     }
   });
 

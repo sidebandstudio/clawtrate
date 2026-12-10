@@ -243,7 +243,7 @@ export class CodexSession implements AgentSession {
 
   #onRequest(rpcId: RpcId, method: string, params: unknown) {
     const own = this.#own;
-    const ask = describeAsk(method, params, own);
+    const ask = describeAsk(method, params, own, this.#engineServer);
     if (!ask) return this.#rpc.respondError(rpcId, -32601, `${method} is not supported`);
     const turn = this.#turn;
     const elsewhere = ask.codexTurnId && turn?.codexId && ask.codexTurnId !== turn.codexId;
