@@ -72,17 +72,30 @@ export const MAX_SERVICE_OUTPUT = 64 * 1024;
 
 /**
  * Runs `command`, never through a shell, and gives how it ended. One that runs past `deadline` or
- * prints past `limit` is ended through its own handle, and gives a null code and why.
+ * prints past `limit` is ended through its own handle, and gives a null code and why. With `env`,
+ * the program has that environment alone, and is looked for on its `PATH`.
  */
 export function runBounded(
   command: readonly string[],
-  { deadline = SERVICE_COMMAND_MS, limit = MAX_SERVICE_OUTPUT } = {},
+  {
+    deadline = SERVICE_COMMAND_MS,
+    limit = MAX_SERVICE_OUTPUT,
+    env,
+    cwd,
+  }: {
+    deadline?: number;
+    limit?: number;
+    env?: Readonly<Record<string, string>>;
+    cwd?: string;
+  } = {},
 ): Promise<ServiceRun> {
   const program = command[0]!;
   return new Promise((resolve) => {
     const child = spawn(program, command.slice(1), {
       stdio: ["ignore", "pipe", "pipe"],
       shell: false,
+      ...(env !== undefined && { env }),
+      ...(cwd !== undefined && { cwd }),
     });
     const kept = { stdout: [] as Buffer[], stderr: [] as Buffer[] };
     let size = 0;
@@ -541,6 +554,32 @@ export function stableProgram(
   }
   const named = join(current, "lib");
   return { node: join(named, "node"), entry: join(named, "engine.mjs"), current: true };
+}
+
+/** The service of a packaged engine: the home it serves, and its restart. */
+export interface PackagedService {
+  home: string;
+  /** Stops the service and starts it again, as `install` does after an update. */
+  restart(): Promise<void>;
+}
+
+/**
+ * The service installed for the packaged engine at `root`: a unit of ours whose program is
+ * `<root>/current/lib/node`. Undefined when there is none, or it runs another program.
+ */
+export function packagedService(
+  options: Pick<ServiceOptions, "platform" | "unitFolder" | "uid" | "starter">,
+  root: string,
+): PackagedService | undefined {
+  const { platform, unitFolder, uid, starter } = options;
+  if (platform !== "darwin" && platform !== "linux") return undefined;
+  const system = platform === "darwin" ? macSystem(unitFolder, uid) : linuxSystem(unitFolder);
+  const found = readUnit(system);
+  const program = found.kind === "ours" ? found.program : undefined;
+  if (program === undefined || program[0] !== join(root, CURRENT_LINK, "lib", "node")) {
+    return undefined;
+  }
+  return { home: program.at(-1)!, restart: () => runAll(starter, system.restart, system.file) };
 }
 
 const shown = (program: readonly string[]): string =>

@@ -4,8 +4,9 @@
 // when its standard input ends or it is asked to stop.
 // `clawtrate-engine serve`, `pair`, `status`, `sharing off` and `tunnel on|off`: the engine with no
 // app (`serve.ts`). `clawtrate-engine service install`, `uninstall` and `status`: `serve` kept
-// running (`service.ts`). `clawtrate-engine --version` (or `version`): the engine's version, the wire's
-// protocol and the record's schema, with `--json` as one JSON object.
+// running (`service.ts`). `clawtrate-engine update [--back]`: a packaged engine brought to the newest
+// release, or back to the one before (`update.ts`). `clawtrate-engine --version` (or `version`): the
+// engine's version, the wire's protocol and the record's schema, with `--json` as one JSON object.
 import { createReadStream } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -28,11 +29,13 @@ import {
   runTunnelOff,
   runTunnelOn,
 } from "./serve.ts";
-import { runBounded, runService } from "./service.ts";
+import { runBounded, runService, type ServiceStarter } from "./service.ts";
 import type { Computer } from "./situation.ts";
 import { tailscaleStarter } from "./tunnel/tunnel.ts";
 import { PortTakenError, startEngine, type Engine } from "./start.ts";
-import { ENGINE_VERSION } from "./version.ts";
+import { runUpdate, UPDATE_FEED } from "./update.ts";
+import { UPDATE_KEYS } from "./update-keys.ts";
+import { ENGINE_TEAM_ID, ENGINE_VERSION } from "./version.ts";
 import { ENGINE_PROTOCOL } from "./wire/frames.ts";
 
 /** The owner's secret is refused past this many bytes. */
@@ -212,14 +215,25 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
   process.exit(0);
 }
 
+/** Where the service's unit is kept: `~/Library/LaunchAgents` on macOS, systemd's user folder else. */
+function unitFolderOf(platform: NodeJS.Platform, personHome: string): string {
+  const config = process.env.XDG_CONFIG_HOME?.startsWith("/")
+    ? process.env.XDG_CONFIG_HOME
+    : join(personHome, ".config");
+  return platform === "darwin"
+    ? join(personHome, "Library", "LaunchAgents")
+    : join(config, "systemd", "user");
+}
+
+/** The system's own service programs: run here alone, never in a test. */
+const systemStarter: ServiceStarter = (command, deadline) =>
+  runBounded(command, deadline === undefined ? {} : { deadline });
+
 /** `service install`, `uninstall` or `status`, with this computer's own folders and programs. */
 async function serviceCommand(argv: readonly string[]): Promise<void> {
   const { platform, env } = process;
   const personHome = homedir();
   const fail = failFor(argv);
-  const config = env.XDG_CONFIG_HOME?.startsWith("/")
-    ? env.XDG_CONFIG_HOME
-    : join(personHome, ".config");
   await runService({
     argv,
     platform,
@@ -228,25 +242,55 @@ async function serviceCommand(argv: readonly string[]): Promise<void> {
     entry: import.meta.filename,
     version: ENGINE_VERSION,
     path: env.PATH ?? "",
-    unitFolder:
-      platform === "darwin"
-        ? join(personHome, "Library", "LaunchAgents")
-        : join(config, "systemd", "user"),
+    unitFolder: unitFolderOf(platform, personHome),
     uid: process.getuid?.() ?? -1,
     euid: process.geteuid?.() ?? -1,
     user: userInfo().username,
-    // The system's own service programs: run here alone, never in a test.
-    starter: (command, deadline) => runBounded(command, deadline === undefined ? {} : { deadline }),
+    starter: systemStarter,
     ask: (home) => askControl(home, { request: "status" }, platform),
     stdout: process.stdout,
   }).catch(fail);
   process.exit(0);
 }
 
-/** What `--version` prints: one line a person reads, or with `json` one JSON object. */
+/**
+ * `update [--back]`. The feed's address and its keys are the build's constants, and the fetch is
+ * Node's own: nothing in the arguments or the environment can name another.
+ */
+async function updateCommand(argv: readonly string[]): Promise<void> {
+  const { platform, arch } = process;
+  await runUpdate({
+    argv,
+    platform,
+    arch,
+    euid: process.geteuid?.() ?? -1,
+    node: process.execPath,
+    entry: import.meta.filename,
+    version: ENGINE_VERSION,
+    team: ENGINE_TEAM_ID,
+    feed: UPDATE_FEED,
+    keys: UPDATE_KEYS,
+    fetch: (url, init) => fetch(url, init),
+    run: runBounded,
+    service: {
+      unitFolder: unitFolderOf(platform, homedir()),
+      uid: process.getuid?.() ?? -1,
+      starter: systemStarter,
+    },
+    ask: (home) => askControl(home, { request: "status" }, platform),
+    stdout: process.stdout,
+  }).catch(failFor(argv));
+  process.exit(0);
+}
+
+/**
+ * What `--version` prints: one line a person reads, or with `json` one JSON object. Its `team` is
+ * the signing team `update` checks on macOS, or null for a build given none, which skips that check.
+ */
 export function versionText(json: boolean): string {
   if (json) {
-    return `${JSON.stringify({ version: ENGINE_VERSION, protocol: ENGINE_PROTOCOL, schema: SCHEMA_VERSION })}\n`;
+    const team = ENGINE_TEAM_ID ?? null;
+    return `${JSON.stringify({ version: ENGINE_VERSION, protocol: ENGINE_PROTOCOL, schema: SCHEMA_VERSION, team })}\n`;
   }
   const which =
     ENGINE_VERSION === "source"
@@ -270,6 +314,7 @@ async function main(): Promise<void> {
   }
   if (command !== undefined && PERSON_COMMANDS.has(command)) return personCommand(command, rest);
   if (command === "service") return serviceCommand(rest);
+  if (command === "update") return updateCommand(rest);
   const started: { running?: Promise<RunningEngine> } = {};
   // First, so a stop asked for while the engine starts still closes what it started.
   const stop = (): void =>
