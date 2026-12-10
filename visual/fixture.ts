@@ -6,8 +6,8 @@ import {
   type PageAssertionsToHaveScreenshotOptions,
 } from "@playwright/test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, relative } from "node:path";
-import { PICTURES } from "../playwright.visual.config.ts";
+import { basename, dirname, join, relative, sep } from "node:path";
+import { PICTURES, SYSTEM_RECORDS } from "../playwright.visual.config.ts";
 
 /**
  * `expect` for the visual specs. Its `toHaveScreenshot` compares the accessibility snapshot of
@@ -191,7 +191,10 @@ export async function bareButtons(target: Page | Locator, name: string): Promise
 async function matchText(region: Locator, name: string): Promise<void> {
   const info = test.info();
   if (info.project.ignoreSnapshots) return;
-  const path = info.snapshotPath(name, { kind: "screenshot" }).replace(/\.png$/, ".aria.yml");
+  const spec = relative(dirname(info.config.configFile!), info.file).split(sep).join("/");
+  let path = info.snapshotPath(name, { kind: "screenshot" }).replace(/\.png$/, ".aria.yml");
+  if (SYSTEM_RECORDS.includes(spec))
+    path = join(dirname(dirname(path)), process.platform, basename(path));
   const actual = `${await region.ariaSnapshot()}\n`;
   const mode = info.config.updateSnapshots;
   if (!existsSync(path)) {
@@ -201,7 +204,6 @@ async function matchText(region: Locator, name: string): Promise<void> {
     }
     // Only an update writes a baseline: one written here would let CI's retry pass.
     await keepActual(path, actual);
-    const spec = relative(info.config.rootDir, info.file);
     throw new Error(`No text snapshot at ${path}. \`pnpm visual:update ${spec}\` writes it.`);
   }
   const expected = readFileSync(path, "utf8");

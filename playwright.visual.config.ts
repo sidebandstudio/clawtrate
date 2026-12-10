@@ -35,6 +35,14 @@ export const MACOS_SPECS = [
   "visual/messages.visual.spec.ts",
   "visual/shell.visual.spec.ts",
 ];
+
+/**
+ * The specs whose words differ by system, so their text records are kept per system, under
+ * visual/baselines/<platform>/. picture-zoom's picture is drawn on a canvas in the system's
+ * sans-serif font, and its size in kilobytes is in the words.
+ */
+export const SYSTEM_RECORDS = ["visual/picture-zoom.visual.spec.ts"];
+
 const macosSetOnly =
   process.platform === "darwin" &&
   !process.env.CLAWTRATE_VISUAL_ALL_SPECS &&
