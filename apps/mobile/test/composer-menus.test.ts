@@ -757,7 +757,7 @@ describe('the "/" menu on iPhone (F-071)', () => {
     }
   });
 
-  it('on the engine cuts a long bot name with "…" and never "\'s own"', async () => {
+  it('on the engine cuts a long bot name in the middle, so "\'s own" stays attached to its end', async () => {
     const { client, gateway } = await openTask();
     lists(gateway);
     vi.spyOn(client, "readComposerMenu").mockResolvedValue(ENGINE_ROWS);
@@ -766,12 +766,11 @@ describe('the "/" menu on iPhone (F-071)', () => {
     await focus(drawn);
     await typeAt(drawn, "/");
     await flush();
-    const [bot, mark] = one(drawn, "composer-menu-own").findAllByType("Text" as never);
-    expect(textOf(bot!)).toBe(name);
-    expect(bot!.props).toMatchObject({ numberOfLines: 1, ellipsizeMode: "tail" });
-    expect(textOf(mark!)).toBe("'s own");
-    expect(mark!.props.numberOfLines).toBeUndefined();
-    expect(mark!.props.style).toContainEqual({ flexShrink: 0 });
+    // One line, cut in the middle: its start and its end stay, "'s own" with the name's end.
+    const texts = one(drawn, "composer-menu-own").findAllByType("Text" as never);
+    expect(texts).toHaveLength(1);
+    expect(textOf(texts[0]!)).toBe(`${name}'s own`);
+    expect(texts[0]!.props).toMatchObject({ numberOfLines: 1, ellipsizeMode: "middle" });
     expect(rows(drawn)[0]).toBe(`/tidy, ${name}'s own, Tidy the desk.`);
     client.stop();
   });

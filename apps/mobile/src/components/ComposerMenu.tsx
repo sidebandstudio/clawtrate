@@ -137,8 +137,8 @@ export function useMenuRead(
 }
 
 /**
- * A row's grey detail (`rowTag`): its tag, or the bot's name cut to one line and "'s own" whole
- * after it.
+ * A row's grey detail (`rowTag`): its tag, or "<Bot>'s own" on one line, cut in the middle so
+ * "'s own" stays attached to the name's end (the desk, 12-09).
  */
 function RowTag({ row, bot }: { row: MenuRow; bot: string }) {
   const tag = rowTag(row, bot);
@@ -158,13 +158,10 @@ function RowTag({ row, bot }: { row: MenuRow; bot: string }) {
         size={S["text-sm"]}
         color="text-faint"
         numberOfLines={1}
-        ellipsizeMode="tail"
+        ellipsizeMode="middle"
         style={{ flexShrink: 1 }}
       >
-        {tag.bot}
-      </Txt>
-      <Txt size={S["text-sm"]} color="text-faint" style={{ flexShrink: 0 }}>
-        {tag.words}
+        {tag.bot + tag.words}
       </Txt>
     </View>
   );
