@@ -425,8 +425,8 @@ jobs:
         env:
           CLAWTRATE_VISUAL_IMAGE: clawtrate-visual
           CLAWTRATE_VISUAL_STORE: ${{ runner.temp }}/pnpm-store
-      # What a failed or flaky check saw, as on the macos job: the actual and difference pictures,
-      # traces and attachments.
+      # What a failed or flaky check saw, as on the macos job: the actual text records, traces
+      # and attachments.
       - if: always()
         uses: actions/upload-artifact@v7
         with:
