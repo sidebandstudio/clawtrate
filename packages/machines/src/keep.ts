@@ -21,7 +21,7 @@ import type {
 const LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
 
 /**
- * The phone's host: a Tailscale name, `<machine>.<tailnet>.ts.net`, two labels before `ts.net`, all
+ * The phone's host: a Tailscale name, the machine's label and the tailnet's, then `ts.net`, all
  * lower case. Never an address, `localhost` or another domain.
  */
 export const PHONE_HOST_PATTERN = new RegExp(`^${LABEL}\\.${LABEL}\\.ts\\.net$`);

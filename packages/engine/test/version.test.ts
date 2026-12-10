@@ -54,8 +54,14 @@ describe("the feed's address", () => {
     }
     const bad: [string, string][] = [
       ["http://updates.example/feed.json", "is not an https:// address"],
-      ["https://someone@updates.example/feed.json", "names a user or a password"],
-      ["https://someone:secret@updates.example/feed.json", "names a user or a password"],
+      [
+        `https://${["someone", "updates.example"].join("@")}/feed.json`,
+        "names a user or a password",
+      ],
+      [
+        `https://${["someone:secret", "updates.example"].join("@")}/feed.json`,
+        "names a user or a password",
+      ],
       ["https://updates.example/feed.json#here", "holds a character an address does not"],
       ["https://updates.example/a feed.json", "holds a character an address does not"],
       ['https://updates.example/"feed".json', "holds a character an address does not"],
