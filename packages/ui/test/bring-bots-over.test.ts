@@ -155,7 +155,7 @@ describe("the sources found", () => {
 
   it("names the machine its engine is on", () => {
     expect(text(sheet({}))).toContain("\n4 bots on this computer\n");
-    expect(text(sheet({ where: "devbox1" }))).toContain("\n4 bots on devbox1\n");
+    expect(text(sheet({ where: "homelab" }))).toContain("\n4 bots on homelab\n");
   });
 });
 
@@ -245,7 +245,7 @@ describe("the first run's block", () => {
           children: createElement(FirstRun, {
             agents: options.ready === false ? [agent("codex", "not-found")] : ONE,
             accounts: [],
-            computer: options.machine ? "devbox1" : "this Mac",
+            computer: options.machine ? "homelab" : "this Mac",
             machine: options.machine ? { lingerCommand: null } : null,
             found: options.found,
             onStart: () => {},
@@ -268,11 +268,11 @@ describe("the first run's block", () => {
 
   it("on a machine's ready page, names it; Start becomes Make a new bot", () => {
     const html = page({ found: found(FOUR), machine: true });
-    expect(html).toContain("\nFound 4 in OpenClaw on devbox1\n");
+    expect(html).toContain("\nFound 4 in OpenClaw on homelab\n");
     expect(html).toContain("\nMake a new bot\n");
     expect(html).not.toContain("\nStart\n");
     const none = page({ found: found([]), machine: true });
-    expect(none).toContain("\nNo bots found in OpenClaw on devbox1.\n");
+    expect(none).toContain("\nNo bots found in OpenClaw on homelab.\n");
     expect(none).toContain("\nStart\n");
   });
 });
