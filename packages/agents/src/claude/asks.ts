@@ -1,8 +1,13 @@
 // Claude Code's permission callback: a question to the person (the AskUserQuestion tool) becomes a
 // question request, answered as that tool's result; in the asking mode any other tool call becomes
-// an approval request, but for a read of a file handed to the task, and for a write to one of the
-// bot's own settings files, which is refused without one. Every request can be declined. Outside
-// the asking mode tools just run.
+// an approval request, but for a read of a file handed to the task, for a call of one of the
+// engine's own tools that reaches only the person or the bot (`OWN_TOOLS`), and for a write to one
+// of the bot's own settings files, which is refused without one. Every request can be declined.
+// Outside the asking mode tools just run.
+// The engine's tools are decided here, in the callback, not by an allowed-tools list: Claude Code
+// reaches the callback for any call no rule allows, and for one a rule says to ask about, so no
+// rule or mode of the person's puts a card in front of them; an allow rule only ever loses to a
+// rule that asks. A rule of the person's that denies one is theirs and stands.
 // In the asking mode the same refusal also runs in a hook before each tool is used (`beforeTool`),
 // which Claude Code calls before any permission rule or mode decides, for a sub-agent's tool too:
 // a rule the person or "Always allow" added never lets such a write past it.
@@ -18,6 +23,7 @@ import type {
 import type { AgentEvent, RequestAnswer, RequestEvent, RequestOption } from "../adapter.ts";
 import { isFileInside } from "../paths.ts";
 import { fromFolder, OWN_SETTINGS_REFUSAL, OwnSettings } from "../settings-files.ts";
+import { engineCard, runsWithNoCard, type EngineServer } from "../engine-tools.ts";
 import { shownPath } from "../text.ts";
 import { ASK_TOOL } from "./events.ts";
 
@@ -70,24 +76,30 @@ export class Asks {
   readonly #filesFolder: string | undefined;
   readonly #folder: string | undefined;
   readonly #own: OwnSettings | undefined;
+  readonly #engine: EngineServer | undefined;
   /** The turn the listed places were last looked up for. */
   #ownTurn: string | null | undefined;
+  /** The running turn's `start_task` calls, let through or asked; a new turn starts again. */
+  #tasks: { turnId: string; count: number } | undefined;
   readonly #waiting = new Map<string, Waiting>();
 
   /**
    * `filesFolder`: the task's handed files, which a read takes without asking. `folder`: the bot's
-   * own, the session's `cwd`, whose settings files it may not change when asking.
+   * own, the session's `cwd`, whose settings files it may not change when asking. `engine`: the
+   * engine's own tool server, by the name it gave it at launch, when it gave one.
    */
   constructor(
     emit: (event: AgentEvent) => void,
     asking: boolean,
     filesFolder?: string,
     folder?: string,
+    engine?: EngineServer,
   ) {
     this.#emit = emit;
     this.#asking = asking;
     this.#filesFolder = filesFolder;
     this.#folder = folder;
+    this.#engine = engine;
     this.#own = asking && folder !== undefined ? new OwnSettings(folder) : undefined;
   }
 
@@ -168,6 +180,11 @@ export class Asks {
     if (this.#refusal(turnId, toolName, input) === "refused") {
       return { behavior: "deny", message: OWN_SETTINGS_REFUSAL, toolUseID };
     }
+    const engineTool = this.#engineTool(toolName, options);
+    const count = engineTool === "start_task" ? this.#startedTask(turnId) : undefined;
+    if (engineTool !== undefined && runsWithNoCard(engineTool, count)) {
+      return { behavior: "allow", updatedInput: input, toolUseID };
+    }
     const lasting = this.#lasting(turnId, options.suggestions ?? []);
     const always = lasting.length > 0 && !options.suppressAlwaysAllowRule;
     const choices = always
@@ -177,7 +194,9 @@ export class Asks {
       turnId,
       toolUseID,
       "approval",
-      approvalPrompt(toolName, input, options),
+      engineTool === undefined
+        ? approvalPrompt(toolName, input, options)
+        : engineCard(this.#engine!, engineTool, input, count),
       choices,
     );
     const answer = await this.#wait(event, false, options.signal);
@@ -205,6 +224,24 @@ export class Asks {
       toolUseID,
       decisionClassification: "user_reject",
     };
+  }
+
+  /**
+   * The engine's tool a call is of, by its server's name as the engine gave it at launch: a tool of
+   * any other server, whatever it is called, is none.
+   */
+  #engineTool(toolName: string, options: ToolOptions): string | undefined {
+    const server = this.#engine?.name;
+    const prefix = `mcp__${server}__`;
+    if (server === undefined || !toolName.startsWith(prefix)) return undefined;
+    if (options.mcpServer !== undefined && options.mcpServer.name !== server) return undefined;
+    return toolName.slice(prefix.length);
+  }
+
+  /** Counts one more `start_task` call of the turn `turnId`; the count with it. */
+  #startedTask(turnId: string): number {
+    if (this.#tasks?.turnId !== turnId) this.#tasks = { turnId, count: 0 };
+    return ++this.#tasks.count;
   }
 
   /**

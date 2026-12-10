@@ -4,7 +4,7 @@
 // `import.stop` are on the wire; the rest are the import's own, written by its effect.
 import type { DatabaseSync } from "node:sqlite";
 import { AGENTS } from "../bots/bot.ts";
-import { BOT_DECIDERS } from "../bots/record.ts";
+import { createBot } from "../bots/record.ts";
 import type { Decider, Decision, NewEvent, Payload, Projector } from "../types.ts";
 import type { ImportProgress, ShellImport, TaskLine } from "../wire/frames.ts";
 
@@ -341,9 +341,9 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
     const found = state.botOfSource(source);
     if (found !== undefined) return { ...NOTHING, made: [found] };
     const { name, label, agent, picture } = command.payload;
-    const create = BOT_DECIDERS["bot.create"] as Decider;
     const payload = { name, label: label ?? null, job: "", agent, picture: picture ?? null };
-    const decided = create(state, { ...command, payload }, newId);
+    // A bot comes in with its name, even one another bot has.
+    const decided = createBot(state, { ...command, payload }, newId, true);
     if ("refused" in decided) return decided;
     const botId = decided.made?.[0] as string;
     const linked: NewEvent = { kind: "import.bot", payload: { botId, source } };

@@ -58,6 +58,7 @@ import type {
 import type { NameTaskInput, OpenSessionInput, PermissionMode } from "../adapter.ts";
 import { isProgram, programOnPath, ProgramNotFoundError } from "../find.ts";
 import { namePrompt, type ProgramCall } from "../name.ts";
+import { TOOL_SERVER_NAME } from "../engine-tools.ts";
 
 /** What the adapter uses of the SDK's `Query`. */
 export interface QueryLike extends AsyncIterable<SDKMessage> {
@@ -185,7 +186,7 @@ export function claudeEnv(
 }
 
 /** The name Claude Code knows the bot's tool server by. */
-export const TOOL_SERVER_NAME = "clawtrate";
+export { TOOL_SERVER_NAME };
 
 export interface QueryCallbacks {
   readonly canUseTool: CanUseTool;
