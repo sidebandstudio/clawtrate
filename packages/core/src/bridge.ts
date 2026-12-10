@@ -595,8 +595,14 @@ export type BridgeCommand =
    * or start or stop the program's own sign-in there. Nothing the person types goes with them.
    */
   | { type: "installAgent"; agent: EngineAgentKind }
-  | { type: "signInAgent"; agent: EngineAgentKind }
-  | { type: "stopAgentSignIn"; agent: EngineAgentKind }
+  /**
+   * `away`: for a person at another computer, the sign-in that opens nothing there: its address,
+   * and the device way's code, come in the answer alone, for the screen that asked.
+   */
+  | { type: "signInAgent"; agent: EngineAgentKind; away?: true }
+  | { type: "stopAgentSignIn"; agent: EngineAgentKind; away?: true }
+  /** The code an away sign-in's page showed, for that sign-in alone: kept nowhere. */
+  | { type: "sendAgentSignInCode"; agent: EngineAgentKind; code: string }
   /**
    * Claude Code on the Mac that runs the gateway (#1657): whether it is there and signed in to a
    * Claude plan. Answered by the desktop host for a gateway on its own Mac; any other host, and
@@ -1278,6 +1284,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   installAgent: AgentInstallEnd;
   signInAgent: AgentSignInStart;
   stopAgentSignIn: void;
+  sendAgentSignInCode: void;
   loadModelCatalog: ModelList;
   refreshModels: ModelRefresh;
   checkLock: void;
@@ -2413,8 +2420,15 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "installAgent":
     case "signInAgent":
     case "stopAgentSignIn":
+    case "sendAgentSignInCode": {
       if (command.agent !== "claude" && command.agent !== "codex") throw new Error("invalid agent");
-      return { type: command.type, agent: command.agent };
+      const { agent } = command;
+      if (command.type === "sendAgentSignInCode")
+        return { type: command.type, agent, code: secretText(command.code) };
+      if (command.type === "installAgent" || command.away !== true)
+        return { type: command.type, agent };
+      return { type: command.type, agent, away: true };
+    }
     case "dismissBotCreation":
       return command.failedOnly === true
         ? { type: "dismissBotCreation", failedOnly: true }
@@ -4094,6 +4108,7 @@ class ViewerSession implements BridgeSession {
       case "installAgent":
       case "signInAgent":
       case "stopAgentSignIn":
+      case "sendAgentSignInCode":
         // Only the engine sets its agents' programs up.
         throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
       case "loadModelCatalog":

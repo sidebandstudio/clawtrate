@@ -6,9 +6,9 @@ import {
   mapSessionRow,
   MAX_BOTS,
   NOT_OPEN_IN_VIEW,
-  type Bot,
   type BridgeCommand,
   type ClawtrateState,
+  type EngineAgentKind,
   type HostInfo,
   type NoticeTarget,
   type Transcript,
@@ -88,6 +88,7 @@ import { setBotSettingsOpener } from "./bots/settings-request.ts";
 import { NewBot } from "./bots/NewBot.tsx";
 import { BotComputer } from "./setup/BotComputer.tsx";
 import { FirstRun } from "./setup/FirstRun.tsx";
+import { setAgentsPageHandler } from "./setup/agents-page.ts";
 import { sendSetup, setSetupAskHandler, type SetupAsk } from "./bots/setup-ask.ts";
 import {
   askAnswered,
@@ -483,14 +484,17 @@ export function Shell({
         onlyBot.isDefault &&
         !onlyBot.ownerless &&
         (state.tasksByBot.main?.length ?? 0) === 0));
-  // On the engine, its owner's first run opens on what the bots run on (FirstRun): by itself, and
-  // again from the welcome's Get started; Start goes on to New bot.
+  // On the engine, the first run of a connection that may set agents up opens on what the bots run
+  // on (FirstRun): by itself, and again from the welcome's Get started, Settings or a chat's card
+  // (with its agent's row open); Start goes on to New bot. A paired app's sign-ins go by code.
   const engineAgents =
-    state.connection.engine && state.connection.scopes.includes("owner")
-      ? (state.engineAgents ?? [])
-      : [];
-  const [agentsPage, setAgentsPage] = useState<boolean | null>(null);
-  const agentsPageOpen = interactive && engineAgents.length > 0 && (agentsPage ?? firstBotSetup);
+    state.connection.engine && state.connection.canAdmin ? (state.engineAgents ?? []) : [];
+  const [agentsPage, setAgentsPage] = useState<{ open: EngineAgentKind | null } | false | null>(
+    null,
+  );
+  useEffect(() => setAgentsPageHandler((open) => setAgentsPage({ open })), []);
+  const agentsPageOpen =
+    interactive && engineAgents.length > 0 && (agentsPage === null ? firstBotSetup : !!agentsPage);
   // Delete bot…: the bot as it was when chosen, so the result stays after it leaves the rail.
   const [deleting, setDeleting] = useState<{ id: string; name: string; isDefault: boolean } | null>(
     null,
@@ -1482,15 +1486,10 @@ export function Shell({
           updating={updating}
           settingsKeys={mac ? "⌘," : "Ctrl+,"}
           onNewBot={interactive ? openNewBot : null}
-          // The engine doesn't copy, export or import a bot: the rail offers none of them.
-          {...(state.connection.engine
-            ? {}
-            : {
-                onDuplicateBot: (each: Bot) => setDuplicating({ id: each.id, name: each.name }),
-                onExportBot: (each: Bot) => setExporting({ id: each.id, name: each.name }),
-                onImportBot: () => setImporting(true),
-              })}
-          importReason={importUnavailable(copyOffer(state.connection, info))}
+          onDuplicateBot={(each) => setDuplicating({ id: each.id, name: each.name })}
+          onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
+          onImportBot={() => setImporting(true)}
+          importReason={importUnavailable(copyOffer(state.connection, info), state.connection)}
           duplicateReason={(name) => copyUnavailable(name, copyOffer(state.connection, info))}
           routines={state.routines.routines}
           showRoutineRuns={state.showOtherToolSessions === true}
@@ -1586,7 +1585,7 @@ export function Shell({
                         !firstBotSetup
                           ? null
                           : engineAgents.length > 0
-                            ? () => setAgentsPage(true)
+                            ? () => setAgentsPage({ open: null })
                             : openNewBot
                       }
                       firstConversation={
@@ -1658,13 +1657,8 @@ export function Shell({
                   onDeleteBot={(each) =>
                     setDeleting({ id: each.id, name: each.name, isDefault: each.isDefault })
                   }
-                  {...(state.connection.engine
-                    ? {}
-                    : {
-                        onDuplicateBot: (each: Bot) =>
-                          setDuplicating({ id: each.id, name: each.name }),
-                        onExportBot: (each: Bot) => setExporting({ id: each.id, name: each.name }),
-                      })}
+                  onDuplicateBot={(each) => setDuplicating({ id: each.id, name: each.name })}
+                  onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
                   onMessageBot={messageFromPane}
                   drawer={drawerOpen}
                   edge={
@@ -1746,9 +1740,14 @@ export function Shell({
         )}
         {agentsPageOpen && (
           <FirstRun
+            key={agentsPage ? `open:${agentsPage.open}` : "first"}
             agents={engineAgents}
             accounts={state.accounts.accounts}
             computer={state.connection.computer ?? "this computer"}
+            away={!state.connection.scopes.includes("owner")}
+            hello={state.connection.hello}
+            first={firstBotSetup}
+            opened={agentsPage ? agentsPage.open : null}
             onStart={() => {
               setAgentsPage(false);
               openNewBot();

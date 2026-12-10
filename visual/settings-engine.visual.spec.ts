@@ -274,9 +274,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(tab.getByTestId("settings-loading")).toHaveCount(0);
       await expect(tab.getByTestId("usage-row")).toHaveCount(0);
       await expect(tab.locator('[data-bs="runs-on"]')).toHaveCount(0);
-      await expect(tab.locator('[data-bs="delete-bot"]')).toBeVisible();
-      for (const gone of ["duplicate-bot", "export-bot"])
-        await expect(tab.locator(`[data-bs="${gone}"]`)).toHaveCount(0);
+      for (const shown of ["delete-bot", "duplicate-bot", "export-bot"])
+        await expect(tab.locator(`[data-bs="${shown}"]`)).toBeVisible();
       await picture(page, `bot-settings-engine-dark-${size.name}.png`);
     });
 

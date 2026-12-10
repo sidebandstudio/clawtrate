@@ -197,9 +197,7 @@ describe("Settings › Computer", () => {
     expect(html).toContain("Phones and other apps");
     expect(html).toContain("Makes a setup code for studio.");
     expect(html).toContain("Make a code");
-    expect(html).toContain(
-      "Turning sharing off, and signing an agent in, are done on studio itself.",
-    );
+    expect(html).toContain("Turning sharing off is done on studio itself.");
     expect(html).not.toContain("Bots on another computer?");
   });
 

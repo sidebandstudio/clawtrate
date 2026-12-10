@@ -40,6 +40,7 @@ export const FIRST_RUN_WORDS = {
   notHere: (where: string) => `Not on ${where}.`,
   planNotHere: (plan: string, where: string) => `${plan}. Not on ${where}.`,
   notSignedIn: "Not signed in",
+  unreachable: (name: string) => `This computer won't let Clawtrate reach ${name}'s sign-in.`,
   unchecked: (name: string) => `Couldn't check ${name}.`,
   ready: "Ready",
   setUp: "Set up",
@@ -75,6 +76,29 @@ export const FIRST_RUN_WORDS = {
   signInDidntLine: (name: string) =>
     `Try again, or sign in inside ${name} itself, then press Check again.`,
   signInThere: (name: string) => `Sign in inside ${name} itself, then press Check again.`,
+  // On another computer (a paired app): its name, and the sign-in by code.
+  on: (where: string) => `On ${where}`,
+  installedOn: (where: string) => `Installed on ${where}`,
+  signInOn: (where: string) => `Sign in on ${where}`,
+  pasteLine: (name: string) =>
+    `${name}'s sign-in page opens here. Sign in, then paste the code it shows.`,
+  openSignInPage: "Open sign-in page",
+  pasteCode: "Paste the code",
+  waitingForCode: "Waiting for the code",
+  codeRefused: "That code didn't work. Open the sign-in page again for a new one.",
+  deviceStart: "Sign in with a code on OpenAI's page.",
+  deviceLine: "Enter this code on OpenAI's page.",
+  openThePage: "Open the page",
+  waitingForEntry: "Waiting for you to enter the code",
+  expired: "This code has expired.",
+  newCode: "Get a new code",
+  // From a chat: a turn that ended because its agent is missing or signed out.
+  cantAnswer: (bot: string) => `${bot} can't answer yet`,
+  notSignedInOn: (name: string, where: string) => `${name} isn't signed in on ${where}.`,
+  notOn: (name: string, where: string) => `${name} isn't on ${where}.`,
+  // Settings' row that opens the page again, and its end once the first run is past.
+  again: "What your bots run on",
+  done: "Done",
   skip: "Skip for now",
   set: "You're set. Start makes your first bot.",
   start: "Start",

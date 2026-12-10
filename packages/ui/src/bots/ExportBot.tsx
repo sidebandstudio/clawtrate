@@ -20,6 +20,8 @@ import {
   CHANGED_SINCE,
   CHOOSE_HEADING,
   EXPORT_INTRO,
+  ENGINE_EXPORT_INTRO,
+  engineChangedSince,
   EXPORT_WARNING,
   exportFacts,
   exportFileLine,
@@ -261,10 +263,13 @@ export function ExportBot({
     const facts = exportFacts(read, accounts, picture);
     body = (
       <>
-        <p className="b-hint b-export-intro">{EXPORT_INTRO}</p>
+        {/* Only the engine's read names a default: there, no gateway is named. */}
+        <p className="b-hint b-export-intro">
+          {read.defaultModel !== undefined ? ENGINE_EXPORT_INTRO : EXPORT_INTRO}
+        </p>
         {phase.at === "review" && phase.changed && (
           <Note tone="warn" testId="export-changed">
-            <p>{CHANGED_SINCE}</p>
+            <p>{read.defaultModel !== undefined ? engineChangedSince(read.name) : CHANGED_SINCE}</p>
           </Note>
         )}
         <h3 className="b-group">{HOLDS_HEADING}</h3>
@@ -322,7 +327,8 @@ export function ExportBot({
                       })
                     }
                   />
-                  <span>{exportFileLine(file, state)}</span>
+                  {/* Only the engine's read names a default: there, no gateway is named. */}
+                  <span>{exportFileLine(file, state, read.defaultModel !== undefined)}</span>
                 </label>{" "}
                 <InfoTip
                   id={`b-export-file-${file === "AGENTS.md" ? "agents" : "soul"}`}
