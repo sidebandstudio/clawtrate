@@ -428,10 +428,15 @@ describe("remove", () => {
   const removeTable = (
     uninstall: Partial<Answer>,
     script: Partial<Answer> = { stdout: lines({ result: "removed" }) },
+    status: Partial<Answer> = json(
+      { running: false, home: "/srv/sam/.clawtrate-engine" },
+      { code: 1 },
+    ),
   ): Table => ({
     run: {
       [TUNNEL_OFF]: { code: 1, stderr: "No engine is running" },
       [UNINSTALL]: uninstall,
+      [STATUS]: status,
       [REMOVE]: script,
     },
   });
@@ -441,7 +446,7 @@ describe("remove", () => {
       removeTable(json({ installed: false, unit: "/x", removed: true })),
     );
     expect(await remove(transport, "box")).toEqual({ state: "removed" });
-    expect(runs(transport)).toEqual([TUNNEL_OFF, UNINSTALL, REMOVE]);
+    expect(runs(transport)).toEqual([TUNNEL_OFF, UNINSTALL, STATUS, REMOVE]);
   });
 
   it("goes on when no program is there to uninstall, and stops on a refusal", async () => {
@@ -451,6 +456,21 @@ describe("remove", () => {
     const refused = fakeTransport(removeTable(json({ refused: "unit-not-ours" }, { code: 1 })));
     expect(await remove(refused, "box")).toEqual({ state: "remove-failed", at: "service" });
     expect(runs(refused)).toEqual([TUNNEL_OFF, UNINSTALL]);
+  });
+
+  it("removes nothing while an engine still answers after its service is gone", async () => {
+    const uninstalled = json({ installed: false, unit: "/x", removed: true });
+    const running = fakeTransport(removeTable(uninstalled, undefined, { stdout: `${RUNNING}\n` }));
+    expect(await remove(running, "box")).toEqual({ state: "remove-failed", at: "running" });
+    expect(runs(running)).toEqual([TUNNEL_OFF, UNINSTALL, STATUS]);
+    for (const status of [{ stdout: "garbage\n" }, { code: null, timedOut: true }]) {
+      const unsure = fakeTransport(removeTable(uninstalled, undefined, status));
+      expect(await remove(unsure, "box")).toEqual({ state: "remove-failed", at: "no-answer" });
+      expect(runs(unsure)).toEqual([TUNNEL_OFF, UNINSTALL, STATUS]);
+    }
+    // No program to ask: no engine runs from it.
+    const gone = fakeTransport(removeTable({ code: 127 }, undefined, { code: 127 }));
+    expect(await remove(gone, "box")).toEqual({ state: "removed" });
   });
 
   it("reads the script's own failure, and nothing it did not say", async () => {

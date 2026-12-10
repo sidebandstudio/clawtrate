@@ -8,6 +8,7 @@ import {
   REMOVE_SCRIPT,
   scriptCommand,
   SERVICE_UNINSTALL_SCRIPT,
+  STATUS_SCRIPT,
   TUNNEL_OFF_SCRIPT,
 } from "./scripts.ts";
 import type { RemoveResult, RemoveStep, StopSignal, Transport } from "./transport.ts";
@@ -33,6 +34,15 @@ export async function remove(
   const said = isWhole(uninstalled) ? lastJsonObject(uninstalled.stdout) : null;
   if (!gone && (said?.installed !== false || said.refused !== undefined)) {
     return { state: "remove-failed", at: "service" };
+  }
+  // An engine a person started by hand runs on from `program/` once its service is gone: nothing is
+  // removed while one answers. A program that is not there (127) runs no engine.
+  const status = await box.run(scriptCommand(STATUS_SCRIPT, []), call);
+  if (!isWhole(status)) return { state: "remove-failed", at: "no-answer" };
+  if (status.code !== 127) {
+    const running = lastJsonObject(status.stdout)?.running;
+    if (running === true) return { state: "remove-failed", at: "running" };
+    if (running !== false) return { state: "remove-failed", at: "no-answer" };
   }
   const removed = await box.run(scriptCommand(REMOVE_SCRIPT, []), call);
   if (!isWhole(removed) || removed.code === 255) return { state: "remove-failed", at: "no-answer" };

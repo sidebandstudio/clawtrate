@@ -464,11 +464,12 @@ export type UpdateResult =
   | Exclude<KeepRunningResult, { readonly state: "running" }>;
 
 /** Where a removal stopped. */
-export type RemoveStep = "service" | "root" | "home" | "link" | "program" | "no-answer";
+export type RemoveStep = "service" | "running" | "root" | "home" | "link" | "program" | "no-answer";
 
 /**
  * `remove`: `removed` once the service is uninstalled and `~/.clawtrate-engine/program` and the
- * `~/.local/bin` link into it are gone. Everything else under `~/.clawtrate-engine`, the bots
+ * `~/.local/bin` link into it are gone. `remove-failed` at `running` when an engine still answers
+ * after the service is uninstalled (one a person started by hand): then nothing is removed. Everything else under `~/.clawtrate-engine`, the bots
  * included, is left. `remove-failed` with `at`; `bad-name` when the name is not one.
  */
 export type RemoveResult =
