@@ -4,9 +4,11 @@
 // boots and seeds on its own, then runs its checks in the file's order. The lists balance the
 // checks by how long each took on GitHub's runner. Checks registered only on one device form
 // stay out of those lists. The Duo job selects its own checks.
-// VERSION_SENSITIVE marks the checks whose behaviour depends on the OpenClaw version.
+// VERSION_SENSITIVE marks the checks whose behaviour depends on the OpenClaw version. PR_CHECKS
+// is the short set a pull request runs in one job instead.
 //
 //   node apps/mobile/simulator/jobs.ts <job>            prints that job's Vitest --testNamePattern
+//   node apps/mobile/simulator/jobs.ts pr               prints the pull-request set's pattern
 //   node apps/mobile/simulator/jobs.ts check <start>    prints the pattern for the one check whose
 //                                                       title starts with <start>, or fails
 
@@ -123,6 +125,28 @@ export const DUO_CHECKS = [
 
 export function duoPattern(): string {
   return `^${escape(SUITE)} > (?:${DUO_CHECKS.map(escape).join("|")})`;
+}
+
+/**
+ * The checks a pull request's run has, in one Simulator job: engine checks alone, so the job
+ * starts no development gateway. Together they join by a setup code, hide the controls the engine
+ * lacks, and send a chat message that gets its reply. Build and checks must stay under the job's
+ * 60 minutes on GitHub's runner, so a check is swapped in for another, never added on. Every check
+ * runs nightly in the numbered jobs.
+ */
+export const PR_CHECKS: readonly string[] = [
+  "on the engine: joins by a setup code:",
+  "on the engine: hidden controls:",
+  "on the engine: on iPhone, Home lists", // the engine's bots, a chat's reply, and Stop
+];
+
+/** The title every check on the engine starts with. */
+const ON_THE_ENGINE = "on the engine:";
+
+/** Vitest's --testNamePattern for the pull-request set. */
+export function prPattern(pr = PR_CHECKS): string {
+  if (pr.length === 0) throw new Error("PR_CHECKS names no checks");
+  return `^${escape(SUITE)} > (?:${pr.map(escape).join("|")})`;
 }
 
 /** The pairing check: it sets the app up itself and ends in the paired session. */
@@ -324,6 +348,34 @@ export function jobProblems(
   return problems;
 }
 
+/**
+ * What is wrong with PR_CHECKS, given the titles of the checks on an iPhone: an entry that starts
+ * no check or several, one that isn't an engine check (an "on the engine:" title that sets the
+ * app up itself), or one for the Duo alone.
+ */
+export function prProblems(
+  titles: readonly string[],
+  pr = PR_CHECKS,
+  ownStart = OWN_START,
+  duo: readonly string[] = DUO_CHECKS,
+): string[] {
+  const problems: string[] = [];
+  if (pr.length === 0) problems.push("PR_CHECKS names no checks");
+  for (const entry of pr) {
+    if (duo.some((check) => entry.startsWith(check) || check.startsWith(entry)))
+      problems.push(`PR_CHECKS names "${entry}", which runs on the Duo alone`);
+    const found = titles.filter((title) => names(entry, title));
+    if (found.length === 0) problems.push(`PR_CHECKS names "${entry}", which starts no check`);
+    if (found.length > 1)
+      problems.push(`PR_CHECKS names "${entry}", which starts ${found.length} checks`);
+    const [title] = found;
+    if (found.length !== 1 || !title) continue;
+    if (!title.startsWith(ON_THE_ENGINE) || !startsOnItsOwn(title, ownStart))
+      problems.push(`PR_CHECKS names "${entry}", which is not a check on the engine`);
+  }
+  return problems;
+}
+
 /** The checks no list names: they run with the last job. */
 export function unlisted(titles: readonly string[], jobs = JOBS): string[] {
   return titles.filter((title) => !jobs.flat().some((entry) => names(entry, title)));
@@ -425,6 +477,7 @@ export function selectedTitles(args: readonly string[] = [], env = process.env):
 if (import.meta.main) {
   const [first, start] = process.argv.slice(2);
   if (first === "duo") console.log(duoPattern());
+  else if (first === "pr") console.log(prPattern());
   else if (first !== "check") console.log(jobPattern(Number(first)));
   else
     try {
