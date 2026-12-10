@@ -465,12 +465,13 @@ export function CantReachCard({ other, cover = false }: { other: OtherComputer; 
           <small>{OTHER_WORDS.cantReachLine}</small>
           <small>{OTHER_WORDS.check(other.name, isTailscaleHost(other.host))}</small>
         </span>
-        <span className="settings-card-state">
+      </div>
+      <div className="settings-card-row other-actions">
+        {/* The state on the left of the button row, Try now on the right, as panel 7 draws it. */}
+        <span className="settings-card-state other-state">
           <span className="settings-card-dot" aria-hidden="true" />
           {OTHER_WORDS.trying}
         </span>
-      </div>
-      <div className="settings-card-row other-actions">
         {!cover && backHere}
         <button
           type="button"
