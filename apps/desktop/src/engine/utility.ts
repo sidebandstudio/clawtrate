@@ -4,6 +4,8 @@
 // it says there where it listens, and closes when told to stop there or when that port closes.
 import type { AgentAdapter } from "@clawtrate/agents";
 import {
+  ciaoBonjour,
+  findOpenssl,
   ownEnvironment,
   realAgents,
   realEngineOptions,
@@ -12,6 +14,7 @@ import {
   tailscaleStarter,
   thisComputer,
   type Engine,
+  type LanSetUp,
   type StartEngineOptions,
 } from "@clawtrate/engine";
 import { withLoginPath } from "./login-path.ts";
@@ -93,19 +96,31 @@ function readStart(data: unknown): EngineStart | null {
 /** What the engine gets of this computer besides its agents and their environment. */
 export type FromThisComputer = Pick<
   StartEngineOptions,
-  "computer" | "importFrom" | "setUp" | "tunnel"
+  "computer" | "importFrom" | "setUp" | "tunnel" | "lan"
 >;
 
 /**
+ * The local network, listened on only once the person turns it on from the app: `openssl` looked
+ * for on `path`, and run, only when a certificate must be made then; Bonjour loaded only then.
+ */
+export const realLan = (path: string, platform: NodeJS.Platform): LanSetUp => ({
+  openssl: () => findOpenssl(path, platform),
+  bonjour: ciaoBonjour(),
+  platform,
+});
+
+/**
  * What a start gets of this computer: every one, what it is; only one that reaches the person's
- * own home, that home to import from, the installs and sign-ins of agents' programs there, and
- * the person's tunnel program, run with `programs`, the environment the engine's programs get.
+ * own home, that home to import from, the installs and sign-ins of agents' programs there, the
+ * person's tunnel program, run with `programs`, the environment the engine's programs get, and,
+ * except on Windows, where the engine can't listen there, the local network.
  */
 export function fromThisComputer(
   reachesHome: boolean,
   env: NodeJS.ProcessEnv,
   programs: Readonly<Record<string, string>>,
-  real = { realEngineOptions, setUpStarter, tailscaleStarter, thisComputer },
+  real = { realEngineOptions, setUpStarter, tailscaleStarter, thisComputer, realLan },
+  platform: NodeJS.Platform = process.platform,
 ): FromThisComputer {
   if (!reachesHome) return { computer: real.thisComputer() };
   const { importFrom, computer } = real.realEngineOptions(env);
@@ -114,6 +129,7 @@ export function fromThisComputer(
     importFrom,
     setUp: { home: importFrom.home, start: real.setUpStarter() },
     tunnel: real.tailscaleStarter(programs),
+    ...(platform !== "win32" && { lan: real.realLan(programs.PATH ?? "", platform) }),
   };
 }
 

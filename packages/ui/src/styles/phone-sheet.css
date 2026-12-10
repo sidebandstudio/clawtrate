@@ -1,0 +1,87 @@
+/* Connect a phone on the engine (PhoneCodeSheet.tsx, ThisMacPhone.tsx): the sheet has the other
+   computer's sheet's head and card (other-computer.css) and the QR of Connect a phone (app.css);
+   only what they lack is here. The code and the joined phone are centred as a whole, as the
+   design draws them; the Wi-Fi's row is a card, left-aligned. */
+
+.b-dialog[data-kind="confirm"]:has(.phone-sheet) {
+  width: min(440px, calc(100vw - 32px));
+}
+
+.phone-sheet h2[tabindex="-1"]:focus {
+  outline: none;
+}
+
+.phone-sheet .phone-qr {
+  margin-bottom: 14px;
+}
+
+.other-sheet p.phone-sheet-scan,
+.other-sheet p.phone-sheet-line,
+.other-sheet p.phone-sheet-fine {
+  text-align: center;
+}
+
+.other-sheet p.phone-sheet-scan {
+  margin-bottom: 4px;
+  font-weight: var(--weight-strong);
+  color: var(--text);
+}
+
+.other-sheet p.phone-sheet-line {
+  color: var(--text-muted);
+}
+
+.other-sheet p.phone-sheet-fine {
+  font-size: var(--text-sm);
+  color: var(--text-faint);
+}
+
+/* Copy code first, Make a new code at the other end; Remove first, Done at the other end. */
+.phone-sheet .phone-sheet-foot {
+  justify-content: space-between;
+  margin-top: 4px;
+}
+
+.phone-sheet-foot > .button:only-of-type {
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.phone-sheet-foot .button svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* The phone joined: the mark, then what it can do, arriving in place. */
+.phone-sheet-joined {
+  animation: phone-joined-in 180ms ease-out;
+}
+
+.phone-sheet-mark {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin: 4px auto 12px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.phone-sheet-mark svg {
+  width: 24px;
+  height: 24px;
+}
+
+@keyframes phone-joined-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .phone-sheet-joined {
+    animation: none;
+  }
+}

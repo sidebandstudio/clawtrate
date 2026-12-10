@@ -1,0 +1,242 @@
+// Connect a phone's code sheet on the engine: the code as a QR with where it leads and when it ends
+// (panel 1), "This code has expired." once it has, and, by itself, the phone that joined with it
+// with Remove (panel 2), which asks first (panel 6). It shows a code it is given and never makes
+// one: the page that holds the code makes it, and says when a phone joined with it, so this
+// computer's sheet and a machine's page draw the same sheet. Drawn inside a `Dialog`.
+
+import { useEffect, useRef, useState } from "react";
+import { Dialog } from "./bots/Dialog.tsx";
+import { copyText } from "./clipboard.ts";
+import { PhoneQr } from "./ConnectPhone.tsx";
+import { CheckIcon, CloseIcon } from "./icons.tsx";
+
+/** Where a code leads: a Tailscale name, or this computer on the same Wi-Fi. */
+export type PhoneCodeLeads =
+  { kind: "tailscale"; host: string } | { kind: "wifi"; computer: string };
+
+/** A code to show: the link it is, the text its QR carries, where it leads and when it ends. */
+export type ShownPhoneCode = {
+  link: string;
+  qr: string;
+  leads: PhoneCodeLeads;
+  expiresAtMs: number;
+};
+
+/** The phone that joined with the code on screen, as the engine named it. */
+export type JoinedPhone = { deviceId: string; name: string };
+
+const clock = (ms: number) =>
+  new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+export const PHONE_SHEET_WORDS = {
+  title: "Connect a phone",
+  scan: "Scan this with Clawtrate on your iPhone",
+  leads: (leads: PhoneCodeLeads, expiresAtMs: number) =>
+    `${
+      leads.kind === "wifi"
+        ? `It leads to ${leads.computer} on your Wi-Fi.`
+        : `It leads to ${leads.host}, a Tailscale name.`
+    } Expires at ${clock(expiresAtMs)}.`,
+  copy: "Copy code",
+  copied: "Copied.",
+  newCode: "Make a new code",
+  expired: "This code has expired.",
+  joined: (name: string) => `${name} is connected`,
+  joinedLine: "It can do everything in Clawtrate on this computer.",
+  notYours: "If that wasn't your phone, remove it.",
+  remove: "Remove",
+  done: "Done",
+  removeTitle: (name: string) => `Remove ${name}?`,
+  removeLine: "It stops working at once and needs a new setup code to connect again.",
+  cancel: "Cancel",
+  close: "Close",
+} as const;
+
+const W = PHONE_SHEET_WORDS;
+
+/** The sheet's title between an empty corner and Close, as the design draws it. */
+export function PhoneSheetHead({ onClose }: { onClose: () => void }) {
+  return (
+    <div className="other-sheet-head">
+      <h2 id="phone-sheet-title" tabIndex={-1}>
+        {W.title}
+      </h2>
+      <button
+        type="button"
+        className="icon-button"
+        aria-label={W.close}
+        title={W.close}
+        onClick={onClose}
+      >
+        <CloseIcon />
+      </button>
+    </div>
+  );
+}
+
+/** Whether `expiresAtMs` has passed, told the moment it does. */
+function useExpired(expiresAtMs: number): boolean {
+  const [passed, setPassed] = useState<number | null>(null);
+  useEffect(() => {
+    const timer = setTimeout(() => setPassed(expiresAtMs), Math.max(0, expiresAtMs - Date.now()));
+    return () => clearTimeout(timer);
+  }, [expiresAtMs]);
+  return passed === expiresAtMs;
+}
+
+/** Copy code, with a check while it has just copied. */
+function CopyCode({ link }: { link: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  return (
+    <>
+      <button
+        type="button"
+        className="button"
+        onClick={() => void copyText(link).then((result) => setCopied(result === "copied"))}
+      >
+        {copied && <CheckIcon aria-hidden="true" />}
+        {W.copy}
+      </button>
+      <span className="visually-hidden" role="status" aria-live="polite">
+        {copied ? W.copied : ""}
+      </span>
+    </>
+  );
+}
+
+/**
+ * Panel 1, the expired code, and panel 2 once `joined` names the phone that joined with this code.
+ * `onRemove` is called with that phone after Remove has asked first; `onNewCode` asks the page for
+ * a new code.
+ */
+export function PhoneCodeSheet({
+  code,
+  joined,
+  onNewCode,
+  onRemove,
+  onClose,
+}: {
+  code: ShownPhoneCode;
+  joined: JoinedPhone | null;
+  onNewCode: () => void;
+  onRemove: (phone: JoinedPhone) => void;
+  onClose: () => void;
+}) {
+  const expired = useExpired(code.expiresAtMs);
+  const [asking, setAsking] = useState(false);
+  const titleRef = useRef<HTMLDivElement>(null);
+  const screen = joined ? "joined" : expired ? "expired" : "code";
+  // A sheet that changes its content moves focus to its title.
+  useEffect(() => {
+    titleRef.current?.querySelector<HTMLElement>("h2")?.focus();
+  }, [screen]);
+  return (
+    <div className="b-confirm other-sheet phone-sheet" data-screen={screen} ref={titleRef}>
+      <PhoneSheetHead onClose={onClose} />
+      {screen === "code" && (
+        <>
+          <PhoneQr text={code.qr} />
+          <p className="phone-sheet-scan">{W.scan}</p>
+          <p className="phone-sheet-line" data-testid="phone-leads">
+            {W.leads(code.leads, code.expiresAtMs)}
+          </p>
+          <div className="b-actions phone-sheet-foot">
+            <CopyCode link={code.link} />
+            <button type="button" className="button" onClick={onNewCode}>
+              {W.newCode}
+            </button>
+          </div>
+        </>
+      )}
+      {screen === "expired" && (
+        <>
+          <p className="phone-sheet-line" role="status" data-testid="phone-expired">
+            {W.expired}
+          </p>
+          <div className="b-actions phone-sheet-foot">
+            <button type="button" className="button" data-variant="primary" onClick={onNewCode}>
+              {W.newCode}
+            </button>
+          </div>
+        </>
+      )}
+      {screen === "joined" && joined && (
+        <>
+          <div className="phone-sheet-joined" role="status">
+            <span className="phone-sheet-mark" aria-hidden="true">
+              <CheckIcon />
+            </span>
+            <p className="phone-sheet-scan">{W.joined(joined.name)}</p>
+            <p className="phone-sheet-line">{W.joinedLine}</p>
+          </div>
+          <p className="phone-sheet-fine">{W.notYours}</p>
+          <div className="b-actions phone-sheet-foot">
+            <button
+              type="button"
+              className="button"
+              data-tone="danger"
+              onClick={() => setAsking(true)}
+            >
+              {W.remove}
+            </button>
+            <button type="button" className="button" data-variant="primary" onClick={onClose}>
+              {W.done}
+            </button>
+          </div>
+          {asking && (
+            <RemoveAsk
+              name={joined.name}
+              onCancel={() => setAsking(false)}
+              onRemove={() => {
+                setAsking(false);
+                onRemove(joined);
+              }}
+            />
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Panel 6: Remove asks first, because it can't be undone. */
+function RemoveAsk({
+  name,
+  onCancel,
+  onRemove,
+}: {
+  name: string;
+  onCancel: () => void;
+  onRemove: () => void;
+}) {
+  return (
+    <Dialog
+      kind="confirm"
+      labelledBy="phone-remove-title"
+      describedBy="phone-remove-line"
+      onClose={onCancel}
+      testId="phone-remove"
+      role="alertdialog"
+    >
+      <div className="b-confirm">
+        <h2 id="phone-remove-title" tabIndex={-1}>
+          {W.removeTitle(name)}
+        </h2>
+        <p id="phone-remove-line">{W.removeLine}</p>
+        <div className="b-actions">
+          <button type="button" className="button" data-b-focus onClick={onCancel}>
+            {W.cancel}
+          </button>
+          <button type="button" className="button" data-tone="danger" onClick={onRemove}>
+            {W.remove}
+          </button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}

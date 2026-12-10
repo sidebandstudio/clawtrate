@@ -6,6 +6,7 @@
 // Escape closes it, and focus returns to where it was.
 
 import { OtherComputerPane, WayInRow } from "./OtherComputer.tsx";
+import { ThisMacPhoneCards, wifiOffered } from "./ThisMacPhone.tsx";
 import { requestAgentsPage } from "./setup/agents-page.ts";
 import { FIRST_RUN_WORDS } from "./setup/first-run-words.ts";
 import {
@@ -1707,8 +1708,9 @@ export function Settings({
             </button>
           </div>
         )}
-        <NotYetRow thing="Connecting a phone" />
+        {!wifiOffered(info, connection) && <NotYetRow thing="Connecting a phone" />}
       </div>
+      {wifiOffered(info, connection) && <ThisMacPhoneCards connection={connection} />}
       {phoneCard}
       <WayInRow connection={connection} />
     </div>
