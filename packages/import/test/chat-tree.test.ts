@@ -34,6 +34,17 @@ const onlyChat = (dir: string): OpenClawChat => {
 
 const texts = async (chat: OpenClawChat) => (await all(chat.messages())).map((each) => each.text);
 
+/** The texts a chat gave before its read failed, and whether it failed. */
+async function cut(chat: OpenClawChat): Promise<{ texts: string[]; cut: boolean }> {
+  const seen: string[] = [];
+  try {
+    for await (const each of chat.messages()) seen.push(each.text);
+    return { texts: seen, cut: false };
+  } catch {
+    return { texts: seen, cut: true };
+  }
+}
+
 describe("a chat as OpenClaw shows it", () => {
   it("replaces rewritten messages by their copies and leaves the originals out", async () => {
     const chat = onlyChat(
@@ -79,14 +90,22 @@ describe("a chat as OpenClaw shows it", () => {
 });
 
 describe("reading a chat's messages later", () => {
-  it("reports a database it can open but not query, and never throws", async () => {
+  it("counts a chat whose database it can open but not query, and ends it with what was read", async () => {
     const dir = homeWithChat([{ seq: 1, event: message("a1", "user", "Hello") }]);
     const chat = onlyChat(dir);
     const db = new DatabaseSync(join(dir, DB));
     db.exec("DROP TABLE transcript_events");
     db.close();
-    expect(await texts(chat)).toEqual([]);
-    expect(chat.skipped.map((each) => each.why)).toEqual(["could not be read"]);
+    expect(await cut(chat)).toEqual({ texts: [], cut: false });
+    expect(chat.skipped).toEqual([
+      {
+        what: "messages",
+        where: `${dir}/${DB} (agent:main:main)`,
+        why: "could not be read",
+        left: "unreadableChats",
+        count: 1,
+      },
+    ]);
     expect(readOpenClawHome(dir).skipped).toContainEqual({
       what: "database",
       where: join(dir, DB),
@@ -111,16 +130,20 @@ describe("reading a chat's messages later", () => {
     }
   });
 
-  it("says so in the chat's skipped, never throws, when the database has gone or become a link", async () => {
+  it("counts the chat and ends it with what was read when the database has gone or become a link", async () => {
     const dir = homeWithChat([{ seq: 1, event: message("a1", "user", "Hello") }]);
     const gone = onlyChat(dir);
     const linked = onlyChat(dir);
     const moved = join(dir, "moved.sqlite");
     renameSync(join(dir, DB), moved);
-    expect(await texts(gone)).toEqual([]);
-    expect(gone.skipped.map((each) => each.why)).toEqual(["missing"]);
+    expect(await cut(gone)).toEqual({ texts: [], cut: false });
+    expect(gone.skipped.map(({ why, left }) => [why, left])).toEqual([
+      ["missing", "unreadableChats"],
+    ]);
     symlinkSync(moved, join(dir, DB));
-    expect(await texts(linked)).toEqual([]);
-    expect(linked.skipped.map((each) => each.why)).toEqual(["a link"]);
+    expect(await cut(linked)).toEqual({ texts: [], cut: false });
+    expect(linked.skipped.map(({ why, left }) => [why, left])).toEqual([
+      ["a link", "unreadableChats"],
+    ]);
   });
 });

@@ -13,14 +13,26 @@ export type Skipped = {
 export type LeftReason =
   /** Messages in a chat archive that is missing, fails its check or cannot be read. */
   | "archivedMessages"
-  /** Chats whose transcript file is missing, a link or cannot be read. */
+  /**
+   * Chats whose transcript file is missing, a link or cannot be read, or whose reading failed part
+   * way in a way reading again would not mend: such a chat comes with what was read.
+   */
   | "unreadableChats"
   /** Chat stores, a bot's database or chat list, that could not be opened. */
   | "unreadableStores"
   /** Schedules of a kind that does not come over. */
   | "scheduleKinds"
   /** Workspace files that are links, symbolic or hard. */
-  | "linkedFiles";
+  | "linkedFiles"
+  /**
+   * Not read this time: messages archived or removed between the reader's two passes over a
+   * chat, or written while it read the chat. The next import reads the chat again and brings them.
+   */
+  | "messagesNotReadYet"
+  /** Over the budget: a chat's oldest events past `MAX_CHAT_EVENTS`; the newest are kept. */
+  | "eventsOverLimit"
+  /** Files not found: a bot's workspace that is missing or can't be read; the bot and its chats still come. */
+  | "workspacesNotFound";
 
 export type OpenClawBotSummary = {
   id: string;
@@ -140,8 +152,8 @@ export type OpenClawBot = {
   emoji?: string;
   theme?: string;
   picture?: OpenClawPicture;
-  /** The bot's folder: an OpenClaw workspace, or a Hermes profile. */
-  workspace: string;
+  /** The bot's folder: an OpenClaw workspace, or a Hermes profile; none when it was not found. */
+  workspace?: string;
   agentDir?: string;
   /** The profile Hermes had active (Hermes). */
   active?: boolean;

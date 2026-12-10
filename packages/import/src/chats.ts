@@ -15,6 +15,7 @@ import {
   archiveTables,
   archivedWindows,
   checkPart,
+  coldRel,
   openPart,
   partWhere,
   readArchive,
@@ -22,13 +23,14 @@ import {
   type Archive,
   type ArchivePart,
   type ArchivedEvent,
+  type Place,
 } from "./cold-archive.ts";
 import { WHY } from "./files.ts";
-import { withDatabase } from "./database.ts";
+import { withDatabase, type GaveUp } from "./database.ts";
 import { MAX_CHAT_EVENTS, MAX_ROW_BYTES } from "./limits.ts";
 import { toMessage } from "./message.ts";
 import { storeKey } from "./session-key.ts";
-import { Refused, whyOf } from "./streams.ts";
+import { ReadFailed, Refused, failedRead, whyOf } from "./streams.ts";
 import { activeIndexes, scanTree, treeRecordOf, type TreeRecord } from "./transcript-tree.ts";
 import type { OpenClawChat, OpenClawMessage, Skipped } from "./types.ts";
 
@@ -67,14 +69,59 @@ export function shownPath(
   return selected;
 }
 
-/** How many events one reading of a chat still keeps, and how many it passed over. */
+/**
+ * How many events one reading of a chat still keeps, and how many it passed over. The budget
+ * keeps the newest: a chat's windows are taken newest first, and within one the oldest events
+ * are let go (`Newest`).
+ */
 export type Budget = { left: number; over: number };
 
 export const newBudget = (): Budget => ({ left: MAX_CHAT_EVENTS, over: 0 });
 
-/** Reports the events a chat had past `MAX_CHAT_EVENTS`. */
+/** Counts the events a chat had past `MAX_CHAT_EVENTS`, the oldest, under `eventsOverLimit`. */
 export function reportOver(budget: Budget, skipped: Skipped[], where: string): void {
-  if (budget.over > 0) skipped.push({ what: events(budget.over), where, why: WHY.tooMany });
+  if (budget.over > 0)
+    skipped.push({
+      what: events(budget.over),
+      where,
+      why: WHY.tooMany,
+      left: "eventsOverLimit",
+      count: budget.over,
+    });
+}
+
+/**
+ * The newest items pushed, at most what `budget` has left: past that, the oldest is let go and
+ * counted as over. `close` takes what it kept out of the budget.
+ */
+export class Newest<T> {
+  #items: T[] = [];
+  #start = 0;
+  readonly #room: number;
+  readonly #budget: Budget;
+
+  constructor(budget: Budget) {
+    this.#budget = budget;
+    this.#room = Math.max(0, budget.left);
+  }
+
+  push(item: T): void {
+    this.#items.push(item);
+    if (this.#items.length - this.#start <= this.#room) return;
+    this.#start += 1;
+    this.#budget.over += 1;
+    // What was let go is dropped once it is half the array, so memory stays near the room.
+    if (this.#start > 1024 && this.#start * 2 > this.#items.length) {
+      this.#items = this.#items.slice(this.#start);
+      this.#start = 0;
+    }
+  }
+
+  close(): T[] {
+    const kept = this.#items.slice(this.#start);
+    this.#budget.left -= kept.length;
+    return kept;
+  }
 }
 
 /** The chat keys and window ids a bot's database holds; keys in OpenClaw's canonical form. */
@@ -83,8 +130,9 @@ export type DatabaseIds = { keys: Set<string>; windows: Set<string> };
 /**
  * The chats in the bot database at `rel` inside `root`; their messages are read later, page by
  * page. The chats' keys and window ids go into `ids`. Each archive's chunk list is checked
- * against it here, and each archive file against its hash once the database is closed, so that
- * what can't be read is known before any message is.
+ * against it here. With `checkArchives`, each archive's bytes are checked against their hash too,
+ * a file's once the database is closed, so that what can't be read is known before any message
+ * is; without, each part is checked only when its chat is read.
  */
 export function readChats(
   root: string,
@@ -92,11 +140,28 @@ export function readChats(
   owner: Owner,
   skipped: Skipped[],
   ids: DatabaseIds,
+  options: ChatOptions = {},
 ): OpenClawChat[] {
-  const checks: Check[] = [];
-  const read = withDatabase(root, rel, "agent", (db, path) =>
-    listChats(db, path, root, rel, owner, ids, checks),
+  const { checkArchives = true, cold = { root, rel: coldRel(rel) }, gaveUp } = options;
+  // A chat whose key or window an earlier database of the bot holds is that one's: read once.
+  const known: DatabaseIds = { keys: new Set(ids.keys), windows: new Set(ids.windows) };
+  let checks: Check[] = [];
+  let dropped: Skipped[] = [];
+  const read = withDatabase(
+    root,
+    rel,
+    "agent",
+    (db, path) => {
+      // A busy database runs this again: only the last run's checks and reports are kept.
+      checks = [];
+      dropped = [];
+      const store = { root, rel, cold, ...(gaveUp === undefined ? {} : { gaveUp }) };
+      const found = { ids, known, dropped };
+      return listChats(db, path, store, owner, found, checkArchives ? checks : undefined);
+    },
+    gaveUp,
   );
+  skipped.push(...dropped);
   if ("why" in read) {
     if (read.why !== WHY.missing)
       skipped.push({
@@ -110,11 +175,20 @@ export function readChats(
   }
   // Each file opened, hashed and closed before the next.
   for (const check of checks) {
-    const why = checkPart(root, rel, check.part);
+    const why = checkPart(cold, check.part);
     if (why) check.leave(why);
   }
   return read;
 }
+
+export type ChatOptions = {
+  /** Check each archive's bytes against its hash now (the default), or only when its chat is read. */
+  checkArchives?: boolean;
+  /** The folder the archive files are in: by default `sessions/cold` beside the database's folder. */
+  cold?: Place;
+  /** The databases this reading of the home gave up on (`GaveUp`). */
+  gaveUp?: GaveUp;
+};
 
 /** An archive file to check once the database is closed, and how to report it. */
 type Check = { part: ArchivePart; leave: (why: string) => void };
@@ -126,20 +200,29 @@ const ARCHIVED = "event_json IS NULL AND event_zstd IS NULL";
 const isArchived = (row: Row) => row.event_json === null && row.event_zstd === null;
 
 /** How many chats the bot database at `rel` holds, or why it can't be read. */
-export function countChats(root: string, rel: string): number | { why: string } {
-  return withDatabase(root, rel, "agent", (db) =>
-    Number(db.prepare("SELECT count(*) AS n FROM session_nodes").get()?.n),
+export function countChats(root: string, rel: string, gaveUp?: GaveUp): number | { why: string } {
+  return withDatabase(
+    root,
+    rel,
+    "agent",
+    (db) => Number(db.prepare("SELECT count(*) AS n FROM session_nodes").get()?.n),
+    gaveUp,
   );
 }
+
+/** A bot's database, `rel` inside `root`, and the folder its archive files are in. */
+type Store = { root: string; rel: string; cold: Place; gaveUp?: GaveUp };
+
+/** Where the chats found go: `ids` gets theirs; one `known` already holds is put in `dropped`. */
+type Found = { ids: DatabaseIds; known: DatabaseIds; dropped: Skipped[] };
 
 function listChats(
   db: DatabaseSync,
   path: string,
-  root: string,
-  rel: string,
+  store: Store,
   owner: Owner,
-  ids: DatabaseIds,
-  checks: Check[],
+  { ids, known, dropped }: Found,
+  checks: Check[] | undefined,
 ): OpenClawChat[] {
   const nodes = db
     .prepare(
@@ -161,11 +244,18 @@ function listChats(
       WHERE session_id = ? AND ${ARCHIVED} AND seq BETWEEN ? AND ?
         AND CASE WHEN json_valid(navigation_json) THEN json_extract(navigation_json, '$.navigation.type') END = 'message'`,
   );
-  return nodes.map((node) => {
+  return nodes.flatMap((node) => {
     const key = String(node.session_key);
     const windows = windowsOf.all(key).map((row) => String(row.session_id));
     const current = String(node.current_session_id);
     if (!windows.includes(current)) windows.push(current);
+    if (
+      known.keys.has(storeKey(owner.agent, key)) ||
+      windows.some((window) => known.windows.has(window))
+    ) {
+      dropped.push({ what: "chat", where: `${path} (${key})`, why: WHY.inDatabase });
+      return [];
+    }
     ids.keys.add(storeKey(owner.agent, key));
     for (const window of windows) ids.windows.add(window);
     const skipped: Skipped[] = [];
@@ -195,13 +285,14 @@ function listChats(
         const n = count(part.firstSeq, part.lastSeq, part.events);
         const where = archive.embedded
           ? `${path} (${key}, part ${part.index + 1})`
-          : partWhere(root, rel, key, part);
+          : partWhere(store.cold, key, part);
         const report = (why: string) => leave(partKey(window, part), n, where, why);
+        if (checks === undefined) continue;
         if (!archive.embedded) {
           checks.push({ part, leave: report });
           continue;
         }
-        const why = checkPart(root, rel, part, readBlob(db, window, part));
+        const why = checkPart(store.cold, part, readBlob(db, window, part));
         if (why) report(why);
       }
     }
@@ -228,36 +319,42 @@ function listChats(
       ...(startedAt === undefined ? {} : { startedAt }),
       ...(updatedAt === undefined ? {} : { updatedAt }),
       messages: () =>
-        readMessages({ root, rel, key, windows, owner, failed, skipped: chat.skipped }),
+        readMessages({ ...store, key, windows, owner, failed, skipped: chat.skipped }),
       skipped,
     };
-    return chat;
+    return [chat];
   });
 }
 
-type Reading = {
-  root: string;
-  rel: string;
+type Reading = Store & {
   key: string;
   windows: string[];
   owner: Owner;
   failed: Set<string>;
   skipped: Skipped[];
+  /** An archive's database read that may pass, met where a failure is kept as a part's: it cuts the chat. */
+  cut?: ReadFailed;
 };
 
-/** One read on a fresh connection, or undefined after saying in `skipped` why it can't be read. */
-function query<T>(reading: Reading, read: (db: DatabaseSync) => T): T | undefined {
-  const result = withDatabase(reading.root, reading.rel, "agent", (db) => ({ value: read(db) }));
+/** One read on a fresh connection; one that fails throws `ReadFailed` (`readMessages` says how it ends). */
+function query<T>(reading: Reading, read: (db: DatabaseSync) => T): T {
+  const result = withDatabase(
+    reading.root,
+    reading.rel,
+    "agent",
+    (db) => ({ value: read(db) }),
+    reading.gaveUp,
+  );
   if ("value" in result) return result.value;
-  reading.skipped.push({
-    what: "messages",
-    where: `${reading.root}/${reading.rel} (${reading.key})`,
-    why: result.why,
-  });
-  return undefined;
+  throw new ReadFailed(result.why);
 }
 
-const page = (reading: Reading, sql: string, ...params: (string | number)[]): Row[] | undefined =>
+/** Throws the cut a read of an archive met, if any. */
+const checkCut = (reading: Reading) => {
+  if (reading.cut) throw reading.cut;
+};
+
+const page = (reading: Reading, sql: string, ...params: (string | number)[]): Row[] =>
   query(reading, (db) => db.prepare(sql).all(...params));
 
 type Decoded = { event: Record<string, unknown> } | { why: string };
@@ -297,16 +394,26 @@ function navigationOf(row: Row): Decoded {
     : { why: WHY.unreadable };
 }
 
-/** A window's events by their navigation fields alone, and what of its archive could not be read. */
+/** One event of a window by its navigation fields alone. */
+type Step = {
+  seq: number;
+  record: TreeRecord;
+  isMessage: boolean;
+  /** Its body is in the archive. */
+  archived: boolean;
+};
+
+/** A window's events kept by the budget, and what of its archive could not be read. */
 type Navigation = {
   seqs: number[];
   records: TreeRecord[];
   isMessage: boolean[];
-  /** Its body is in the archive. */
   archived: boolean[];
   after: number;
   /** Parts that failed, by index, and why. */
   failures: Map<number, string>;
+  /** Archived events seen in each part, by index, the ones the budget let go included. */
+  seen: Map<number, number>;
 };
 
 /** Failed when the home was read: reported then. */
@@ -314,17 +421,17 @@ const KNOWN = "known";
 
 type Open = (part: ArchivePart) => ReturnType<typeof openPart>;
 
-/** The window's archived events in order, part by part; a part that fails is noted in `pass`. */
+/** The window's archived events in order, part by part; a part that fails is noted in `failures`. */
 async function* archived(
   reading: Reading,
   session: string,
   archive: Archive,
   open: Open,
-  pass: Navigation,
+  failures: Map<number, string>,
 ): AsyncGenerator<[number, ArchivedEvent]> {
   for (const part of archive.parts) {
     if (reading.failed.has(partKey(session, part))) {
-      pass.failures.set(part.index, KNOWN);
+      failures.set(part.index, KNOWN);
       continue;
     }
     try {
@@ -332,12 +439,15 @@ async function* archived(
       if ("why" in opened) throw new Refused(opened.why);
       yield* archiveEvents(opened.source, archive, part);
     } catch (error) {
-      pass.failures.set(part.index, whyOf(error));
+      failures.set(part.index, whyOf(error));
     }
   }
 }
 
-/** First pass: every event of the window by sequence, from its rows and its archive together. */
+/**
+ * First pass: every event of the window by sequence, from its rows and its archive together; the
+ * budget keeps the newest of them.
+ */
 async function navigate(
   reading: Reading,
   session: string,
@@ -345,30 +455,27 @@ async function navigate(
   archive: Archive | undefined,
   open: Open,
   budget: Budget,
-): Promise<Navigation | undefined> {
-  const pass: Navigation = {
-    seqs: [],
-    records: [],
-    isMessage: [],
-    archived: [],
-    after: Number.MIN_SAFE_INTEGER,
-    failures: new Map(),
-  };
+): Promise<Navigation> {
+  const kept = new Newest<Step>(budget);
+  const failures = new Map<number, string>();
+  const seen = new Map<number, number>();
+  let after = Number.MIN_SAFE_INTEGER;
   const add = (seq: number, decoded: Decoded, inArchive: boolean) => {
-    if (budget.left <= 0) {
-      budget.over += 1;
-      return;
-    }
-    budget.left -= 1;
     if ("why" in decoded)
       reading.skipped.push({ what: "message", where: `${where} #${seq}`, why: decoded.why });
+    if (inArchive) {
+      const part = archive?.parts.find((each) => seq >= each.firstSeq && seq <= each.lastSeq);
+      if (part) seen.set(part.index, (seen.get(part.index) ?? 0) + 1);
+    }
     const event = "event" in decoded ? decoded.event : undefined;
-    pass.seqs.push(seq);
-    pass.records.push(event ? treeRecordOf(event) : {});
-    pass.isMessage.push(event?.type === "message");
-    pass.archived.push(inArchive);
+    kept.push({
+      seq,
+      record: event ? treeRecordOf(event) : {},
+      isMessage: event?.type === "message",
+      archived: inArchive,
+    });
   };
-  const source = archive ? archived(reading, session, archive, open, pass) : undefined;
+  const source = archive ? archived(reading, session, archive, open, failures) : undefined;
   let next = await source?.next();
   const archivedBefore = async (seq: number) => {
     while (source && next && !next.done && next.value[0] < seq) {
@@ -383,12 +490,11 @@ async function navigate(
         `SELECT seq, event_json, event_zstd, navigation_json FROM transcript_events
           WHERE session_id = ? AND seq > ? ORDER BY seq LIMIT ${PAGE}`,
         session,
-        pass.after,
+        after,
       );
-      if (!rows) return undefined;
       for (const row of rows) {
         const seq = Number(row.seq);
-        pass.after = seq;
+        after = seq;
         await archivedBefore(seq);
         let body: ArchivedEvent | undefined;
         if (source && next && !next.done && next.value[0] === seq) {
@@ -401,19 +507,48 @@ async function navigate(
       if (rows.length < PAGE) break;
     }
     await archivedBefore(Infinity);
-    return pass;
   } finally {
     await source?.return(undefined);
   }
+  const steps = kept.close();
+  return {
+    seqs: steps.map((step) => step.seq),
+    records: steps.map((step) => step.record),
+    isMessage: steps.map((step) => step.isMessage),
+    archived: steps.map((step) => step.archived),
+    after,
+    failures,
+    seen,
+  };
 }
 
+/** A window, its archive and its first pass, kept from the navigation to the second pass. */
+type Window = { session: string; archive: Archive | undefined; open: Open; pass: Navigation };
+
+/**
+ * The chat's messages. A database read that fails part way ends it (`failedRead`): cut short when
+ * the database is mid-write or busy, else counted, with what was read kept.
+ */
 async function* readMessages(reading: Reading): AsyncGenerator<OpenClawMessage> {
+  try {
+    yield* readWindows(reading);
+  } catch (error) {
+    if (!(error instanceof ReadFailed)) throw error;
+    failedRead(reading.skipped, `${reading.root}/${reading.rel} (${reading.key})`, error.why);
+  }
+}
+
+/**
+ * The chat's messages, window by window in order. Each window is navigated first, newest first,
+ * so that the budget keeps the newest events; its messages are then read in order.
+ */
+async function* readWindows(reading: Reading): AsyncGenerator<OpenClawMessage> {
   const { root, rel, key } = reading;
   const where = `${root}/${rel} (${key})`;
   const budget = newBudget();
-  for (const session of reading.windows) {
+  const windows: Window[] = [];
+  for (const session of [...reading.windows].reverse()) {
     const found = query(reading, (db) => readArchive(db, session, archiveTables(db)) ?? null);
-    if (found === undefined) return;
     const archive = found && !("why" in found) ? found : undefined;
     if (found && "why" in found && !reading.failed.has(session)) {
       reading.failed.add(session);
@@ -426,113 +561,147 @@ async function* readMessages(reading: Reading): AsyncGenerator<OpenClawMessage> 
       });
     }
     const open: Open = (part) => {
-      if (!archive?.embedded) return openPart(root, rel, part);
-      const blob = query(reading, (db) => readBlob(db, session, part));
-      return blob ? openPart(root, rel, part, blob) : { why: WHY.unreadable };
+      if (!archive?.embedded) return openPart(reading.cold, part);
+      let blob: Uint8Array;
+      try {
+        blob = query(reading, (db) => readBlob(db, session, part));
+      } catch (error) {
+        // Mid-write or busy: the chat is cut, not the part counted.
+        if (error instanceof ReadFailed && error.why === WHY.notClosed) reading.cut ??= error;
+        return { why: WHY.unreadable };
+      }
+      return openPart(reading.cold, part, blob);
     };
     const pass = await navigate(reading, session, where, archive, open, budget);
-    if (!pass) return;
-    const { seqs, isMessage } = pass;
-    const selected = shownPath(pass.records, isMessage, reading.skipped, where);
-    const bodies = archive ? new ColdBodies(archive, open) : undefined;
-    for (const [index, why] of pass.failures) bodies?.failures.set(index, why);
-    // Messages on the path whose body could not be had, by part; -1 for no part.
-    const lost = new Map<number, number>();
-    try {
-      // Second pass: the events on the path, a page at a time, in the order OpenClaw shows them.
-      for (let start = 0; start < selected.length; start += PAGE) {
-        const indexes = selected.slice(start, start + PAGE);
-        const inRows = indexes.filter((index) => !pass.archived[index]);
-        const inArchive = indexes.filter((index) => pass.archived[index]);
-        const rowSeqs = inRows.map((index) => seqs[index] as number);
-        const rows =
-          rowSeqs.length === 0
-            ? []
-            : page(
-                reading,
-                `SELECT seq, created_at, event_json, event_zstd FROM transcript_events
-                  WHERE session_id = ? AND seq IN (${rowSeqs.map(() => "?").join(", ")})`,
-                session,
-                ...rowSeqs,
-              );
-        if (!rows) return;
-        const bySeq = new Map(rows.map((row) => [Number(row.seq), row]));
-        const cold =
-          bodies && inArchive.length > 0
-            ? await bodies.take(inArchive.map((index) => seqs[index] as number))
-            : new Map<number, ArchivedEvent>();
-        for (const index of indexes) {
-          const seq = seqs[index] as number;
-          const source = { ...reading.owner, session, seq };
-          if (!pass.archived[index]) {
-            const row = bySeq.get(seq);
-            const decoded = row && decode(row);
-            const message =
-              decoded && "event" in decoded
-                ? toMessage(decoded.event, source, Number(row.created_at))
-                : undefined;
-            if (message) yield message;
-            continue;
-          }
-          const body = cold.get(seq);
-          if (!body) {
-            if (isMessage[index]) {
-              const part = bodies?.partOf(seq)?.index ?? -1;
-              lost.set(part, (lost.get(part) ?? 0) + 1);
-            }
-            continue;
-          }
-          const decoded = parseEvent(body.json);
-          const message =
-            "event" in decoded ? toMessage(decoded.event, source, body.at) : undefined;
-          if (message) yield message;
-        }
-      }
-    } finally {
-      await bodies?.close();
-    }
-    for (const part of archive?.parts ?? []) {
-      const why = bodies?.failures.get(part.index);
-      // A part that failed before its end: its events never seen and with no row of their own.
-      const known = seqs.filter(
-        (seq, index) => pass.archived[index] && seq >= part.firstSeq && seq <= part.lastSeq,
-      ).length;
-      const unseen = pass.failures.has(part.index) ? Math.max(0, part.events - known) : 0;
-      const count = (lost.get(part.index) ?? 0) + unseen;
-      if (why === KNOWN || count === 0) continue;
-      reading.skipped.push({
-        what: messages(count),
-        where: archive?.embedded
-          ? `${root}/${rel} (${key}, part ${part.index + 1})`
-          : partWhere(root, rel, key, part),
-        why: why ?? WHY.missing,
-        left: "archivedMessages",
-        count,
-      });
-    }
-    const orphans = lost.get(-1) ?? 0;
-    if (orphans > 0 && !reading.failed.has(session))
-      reading.skipped.push({
-        what: messages(orphans),
-        where,
-        why: WHY.missing,
-        left: "archivedMessages",
-        count: orphans,
-      });
-    const later = page(
-      reading,
-      "SELECT count(*) AS n FROM transcript_events WHERE session_id = ? AND seq > ?",
-      session,
-      pass.after,
-    );
-    if (!later) return;
-    const added = Number(later[0]?.n ?? 0);
-    if (added > 0)
-      reading.skipped.push({
-        what: messages(added),
-        where,
-        why: "written while the chat was read",
-      });
+    checkCut(reading);
+    windows.unshift({ session, archive, open, pass });
   }
+  for (const window of windows) yield* readWindow(reading, where, window);
   reportOver(budget, reading.skipped, where);
+}
+
+/** Second pass over one window: the events on the path, a page at a time, in the order OpenClaw shows them. */
+async function* readWindow(
+  reading: Reading,
+  where: string,
+  { session, archive, open, pass }: Window,
+): AsyncGenerator<OpenClawMessage> {
+  const { root, rel, key } = reading;
+  const { seqs, isMessage } = pass;
+  const selected = shownPath(pass.records, isMessage, reading.skipped, where);
+  const bodies = archive ? new ColdBodies(archive, open) : undefined;
+  for (const [index, why] of pass.failures) bodies?.failures.set(index, why);
+  // Messages on the path whose body could not be had, by part; -1 for no part.
+  const lost = new Map<number, number>();
+  // Messages on the path whose row was archived or removed after the first pass.
+  let moved = 0;
+  try {
+    for (let start = 0; start < selected.length; start += PAGE) {
+      const indexes = selected.slice(start, start + PAGE);
+      const inRows = indexes.filter((index) => !pass.archived[index]);
+      const inArchive = indexes.filter((index) => pass.archived[index]);
+      const rowSeqs = inRows.map((index) => seqs[index] as number);
+      const rows =
+        rowSeqs.length === 0
+          ? []
+          : page(
+              reading,
+              `SELECT seq, created_at, event_json, event_zstd FROM transcript_events
+                WHERE session_id = ? AND seq IN (${rowSeqs.map(() => "?").join(", ")})`,
+              session,
+              ...rowSeqs,
+            );
+      const bySeq = new Map(rows.map((row) => [Number(row.seq), row]));
+      const cold =
+        bodies && inArchive.length > 0
+          ? await bodies.take(inArchive.map((index) => seqs[index] as number))
+          : new Map<number, ArchivedEvent>();
+      checkCut(reading);
+      for (const index of indexes) {
+        const seq = seqs[index] as number;
+        const source = { ...reading.owner, session, seq };
+        if (!pass.archived[index]) {
+          const row = bySeq.get(seq);
+          if (row === undefined || isArchived(row)) {
+            if (isMessage[index]) moved += 1;
+            continue;
+          }
+          const decoded = decode(row);
+          const message =
+            "event" in decoded
+              ? toMessage(decoded.event, source, Number(row.created_at))
+              : undefined;
+          if (message) yield message;
+          continue;
+        }
+        const body = cold.get(seq);
+        if (!body) {
+          if (isMessage[index]) {
+            const part = bodies?.partOf(seq)?.index ?? -1;
+            lost.set(part, (lost.get(part) ?? 0) + 1);
+          }
+          continue;
+        }
+        const decoded = parseEvent(body.json);
+        const message = "event" in decoded ? toMessage(decoded.event, source, body.at) : undefined;
+        if (message) yield message;
+      }
+    }
+  } finally {
+    await bodies?.close();
+  }
+  for (const part of archive?.parts ?? []) {
+    const why = bodies?.failures.get(part.index);
+    // A part that failed before its end: its events never seen and with no row of their own.
+    const known = pass.seen.get(part.index) ?? 0;
+    const unseen = pass.failures.has(part.index) ? Math.max(0, part.events - known) : 0;
+    const count = (lost.get(part.index) ?? 0) + unseen;
+    if (why === KNOWN || count === 0) continue;
+    reading.skipped.push({
+      what: messages(count),
+      where: archive?.embedded
+        ? `${root}/${rel} (${key}, part ${part.index + 1})`
+        : partWhere(reading.cold, key, part),
+      why: why ?? WHY.missing,
+      left: "archivedMessages",
+      count,
+    });
+  }
+  const orphans = lost.get(-1) ?? 0;
+  if (orphans > 0 && !reading.failed.has(session))
+    reading.skipped.push({
+      what: messages(orphans),
+      where,
+      why: WHY.missing,
+      left: "archivedMessages",
+      count: orphans,
+    });
+  if (moved > 0)
+    reading.skipped.push({
+      what: messages(moved),
+      where,
+      why: WHY.changedWhileRead,
+      left: "messagesNotReadYet",
+      count: moved,
+    });
+  // Messages written after the first pass: a row whose kind can't be told is counted as one.
+  const later = page(
+    reading,
+    `SELECT count(*) AS n FROM transcript_events WHERE session_id = ? AND seq > ?
+        AND coalesce(
+          CASE WHEN json_valid(navigation_json) THEN json_extract(navigation_json, '$.navigation.type') END,
+          CASE WHEN json_valid(event_json) THEN json_extract(event_json, '$.type') END,
+          'message') = 'message'`,
+    session,
+    pass.after,
+  );
+  const added = Number(later[0]?.n ?? 0);
+  if (added > 0)
+    reading.skipped.push({
+      what: messages(added),
+      where,
+      why: WHY.writtenWhileRead,
+      left: "messagesNotReadYet",
+      count: added,
+    });
 }

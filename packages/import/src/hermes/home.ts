@@ -25,6 +25,7 @@ import type {
   OpenClawSchedule,
   Skipped,
 } from "../types.ts";
+import type { GaveUp } from "../database.ts";
 import { readHermesChats } from "./chats.ts";
 import { readHermesSchedules } from "./schedules.ts";
 import { readProfileMeta, readSkillSettings } from "./settings.ts";
@@ -66,7 +67,38 @@ export type HermesReadOptions = {
   activeProfile?: string;
 };
 
-type Context = { homeId: string; skipped: Skipped[]; schedules: OpenClawSchedule[] };
+type Context = {
+  homeId: string;
+  skipped: Skipped[];
+  schedules: OpenClawSchedule[];
+  /** The databases this read gave up on, for as long as its chats are read. */
+  gaveUp: GaveUp;
+};
+
+/**
+ * Whether the Hermes home at `dir` can be read, at the cost of a listing: the folder and each
+ * profile's settings. No database, chat or file is opened: a profile's database that can't be read
+ * leaves that bot's chats behind, counted, and never the home.
+ */
+export function canReadHermesHome(dir: string): boolean {
+  try {
+    realpathSync(dir);
+    const profiles = [dir];
+    const folder = findInside(dir, "profiles");
+    if (isDir(folder))
+      for (const entry of entries(folder.path))
+        if (entry.isDirectory() && PROFILE_NAME.test(entry.name) && entry.name !== DEFAULT)
+          profiles.push(join(folder.path, entry.name));
+    return profiles.every((profile) => {
+      const skipped: Skipped[] = [];
+      readProfileMeta(profile, skipped);
+      readSkillSettings(profile, skipped);
+      return skipped.every((each) => each.what !== "settings");
+    });
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Reads the Hermes home at `dir` without changing it: every profile as a bot, with its files,
@@ -74,7 +106,7 @@ type Context = { homeId: string; skipped: Skipped[]; schedules: OpenClawSchedule
  */
 export function readHermesHome(dir: string, options: HermesReadOptions = {}): OpenClawHome {
   const homeId = createHash("sha256").update(realpathSync(dir)).digest("hex").slice(0, 16);
-  const context: Context = { homeId, skipped: [], schedules: [] };
+  const context: Context = { homeId, skipped: [], schedules: [], gaveUp: new Set() };
   const profiles: [string, string][] = [[DEFAULT, dir]];
   const folder = findInside(dir, "profiles");
   if (isDir(folder)) {
@@ -116,7 +148,7 @@ function readProfile(context: Context, id: string, dir: string, active: boolean)
     ...(meta.previousNames.length > 0 ? { previousNames: meta.previousNames } : {}),
     files: readFiles(dir, skipped),
     skills: readHermesSkills(dir, readSkillSettings(dir, skipped), skipped),
-    chats: readHermesChats(dir, owner, skipped),
+    chats: readHermesChats(dir, owner, skipped, context.gaveUp),
   };
 }
 
