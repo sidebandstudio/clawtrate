@@ -56,7 +56,6 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-230 F-389 F-390:",
     "F-526:",
     "F-658:",
-    "F-064:", // with the job's read-only pairing
     "on iPhone, Use another gateway lets go", // new, not timed yet, before Settings forgets it
     "F-131 F-232 F-233 F-235 F-237:", // new, with the job's read-only pairing
     "F-664:",
@@ -66,7 +65,6 @@ export const JOBS: readonly (readonly string[])[] = [
   [
     "on iPhone, a paired gateway that repeats", // 12 (8 to 16)
     "on iPhone, long names:", // 16 (11 to 24)
-    "F-017:", // 13 (10 to 21)
     "F-535:",
     "F-557:", // 12 (8 to 15)
     "F-115: on iPhone, a file a bot attaches", // 13 (8 to 16)
@@ -152,7 +150,6 @@ export const OWN_START: readonly string[] = [
   "on iPhone, a paired gateway that repeats",
   "on iPhone, a bot whose tasks the gateway failed",
   "on iPhone, long names:",
-  "F-017:",
   "F-557:", // pairs at a loopback address and at a protected one of its own
   "F-507: on iPhone, a device without a camera", // launches fresh to check camera fallback
   "F-507: setup sends no credential", // launches fresh to check TLS and redirects
@@ -201,6 +198,8 @@ export const OWN_START: readonly string[] = [
   "on the engine: New bot's set-up ask:", // runs on an engine, with no gateway
   "on the engine: the bot profile:", // runs on an engine, with no gateway
   "on the engine: skill lines and marks:", // runs on an engine, with no gateway
+  "on the engine: F-064:", // runs on an engine, with no gateway
+  "on the engine: F-017:", // runs on an engine, with no gateway
   "on the engine: on iPhone, the app switcher shows the privacy cover", // runs on an engine, with no gateway
   "on the engine: F-427:", // runs on an engine, with no gateway
   "on the engine: on iPhone, a bot's Tasks list", // runs on an engine, with no gateway
@@ -246,11 +245,6 @@ export const VERSION_SENSITIVE: readonly VersionSensitive[] = [
     check: "F-015 F-017 F-019 F-562:",
     versions: "2026.11.10 and later",
     why: "Home leaves out agents.list's defaultId, which 2026.11.10 answers from other code (main-bot-onboarding.md §14); #960 asks for this check on each version",
-  },
-  {
-    check: "F-017:",
-    versions: "2026.11.10 and later",
-    why: "its F-562 steps show agents.list's defaultId alone, then leave it out, as the check above does",
   },
   {
     check: "F-115: on iPhone, a file a bot attaches",
