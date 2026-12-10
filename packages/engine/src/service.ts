@@ -1,7 +1,8 @@
 // `clawtrate-engine service install`, `uninstall` and `status`: `serve` as a service of the person's
 // own, started at login and started again when it stops. A launch agent on macOS, a systemd user
 // unit on Linux; nothing here needs or asks for administrator rights. Every program that starts,
-// stops or looks at a service is run through the starter given, and every folder is given.
+// stops or looks at a service is run through the starter given, and every folder is given. Each
+// command takes `--json`: one JSON object on standard output in place of the sentences.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
@@ -27,6 +28,7 @@ import type { Writable } from "node:stream";
 import { parseArgs } from "node:util";
 import type { ControlAnswer } from "./control.ts";
 import { prepareHome } from "./home.ts";
+import { Refusal } from "./refusal.ts";
 import { defaultServeHome } from "./serve.ts";
 
 /** The launch agent's label: apart from the desktop app's bundle identifier, `dev.clawtrate.desktop`. */
@@ -482,7 +484,7 @@ const shown = (program: readonly string[]): string =>
   program.map((word) => (/[\s"'\\$]/.test(word) ? JSON.stringify(word) : word)).join(" ");
 
 const leftAlone = (system: System, what: string): Error =>
-  new Error(`${system.file} ${what}; it is left as it is.`);
+  new Refusal(`${system.file} ${what}; it is left as it is.`, "unit-not-ours");
 
 const failed = (command: readonly string[], run: ServiceRun): string => {
   const said = oneLine(`${run.stderr}\n${run.stdout}`);
@@ -503,9 +505,11 @@ async function runAll(
   }
 }
 
-/** Whether the user manager outlives a logout, as `loginctl` says: on, off, or it did not say. */
-async function lingerLine(options: ServiceOptions): Promise<string> {
-  const user = shellWord(options.user);
+/** Whether the user manager outlives a logout: on, off, or the system did not say. */
+type Lingering = "on" | "off" | "unknown";
+
+/** Whether lingering is on for the person, as `loginctl` says. */
+async function lingeringNow(options: ServiceOptions): Promise<Lingering> {
   const run = await options.starter([
     "loginctl",
     "show-user",
@@ -514,39 +518,59 @@ async function lingerLine(options: ServiceOptions): Promise<string> {
     "--value",
   ]);
   const said = run.code === 0 ? run.stdout.trim() : "";
-  if (said === "yes") {
-    return `Lingering is on for ${options.user}, so the service keeps running after they log out.`;
-  }
-  if (said === "no") {
-    return `Lingering is off for ${options.user}, so the service stops when they log out; an administrator turns it on with: sudo loginctl enable-linger ${user}`;
-  }
-  return `The system did not say whether lingering is on for ${options.user}; to check: loginctl show-user ${user} --property=Linger`;
+  return said === "yes" ? "on" : said === "no" ? "off" : "unknown";
 }
+
+/** The line an administrator runs to turn lingering on for `user`. */
+const lingerCommand = (user: string): string => `sudo loginctl enable-linger ${shellWord(user)}`;
+
+function lingerLine(user: string, lingering: Lingering): string {
+  if (lingering === "on") {
+    return `Lingering is on for ${user}, so the service keeps running after they log out.`;
+  }
+  if (lingering === "off") {
+    return `Lingering is off for ${user}, so the service stops when they log out; an administrator turns it on with: ${lingerCommand(user)}`;
+  }
+  return `The system did not say whether lingering is on for ${user}; to check: loginctl show-user ${shellWord(user)} --property=Linger`;
+}
+
+/** Lingering as `--json` gives it, with the administrator's line when it is off. */
+const lingerJson = (user: string, lingering: Lingering) => ({
+  lingering,
+  ...(lingering === "off" && { lingerCommand: lingerCommand(user) }),
+});
+
+/** One JSON object, on its own line. */
+const jsonLine = (value: object): string => `${JSON.stringify(value)}\n`;
 
 /** Whether an engine answers on `home`'s control socket. */
 const answering = (options: ServiceOptions, home: string): Promise<ControlAnswer | undefined> =>
   options.ask(home).catch(() => undefined);
 
-const USE = "Use: clawtrate-engine service install|uninstall|status [--home <folder>]";
+const USE = "Use: clawtrate-engine service install|uninstall|status [--home <folder>] [--json]";
 
 /** `service install`, `uninstall` or `status`, as `argv` says. */
 export async function runService(options: ServiceOptions): Promise<void> {
   const [command, ...rest] = options.argv;
   if (options.platform === "win32") {
-    throw new Error("clawtrate-engine service is not available on Windows yet.");
+    throw new Refusal("clawtrate-engine service is not available on Windows yet.", "platform");
   }
   if (options.platform !== "darwin" && options.platform !== "linux") {
-    throw new Error(`clawtrate-engine service is not available on ${options.platform}.`);
+    throw new Refusal(
+      `clawtrate-engine service is not available on ${options.platform}.`,
+      "platform",
+    );
   }
   if (command !== "install" && command !== "uninstall" && command !== "status")
-    throw new Error(USE);
+    throw new Refusal(USE, "usage");
   const { values } = parseArgs({
     args: rest,
-    options: { home: { type: "string" } },
+    options: { home: { type: "string" }, json: { type: "boolean" } },
     strict: true,
     allowPositionals: false,
   });
-  if (values.home === "") throw new Error("--home takes a folder.");
+  if (values.home === "") throw new Refusal("--home takes a folder.", "usage");
+  const json = values.json === true;
   const system =
     options.platform === "darwin"
       ? macSystem(options.unitFolder, options.uid)
@@ -561,10 +585,10 @@ export async function runService(options: ServiceOptions): Promise<void> {
   const repair = `clawtrate-engine service install --home ${shellWord(home)}`;
   if (command === "install") {
     const moves = unitHome !== undefined && unitHome !== home ? unitHome : undefined;
-    return install(options, system, found, { home, homeFlag, moves });
+    return install(options, system, found, { home, homeFlag, moves, json });
   }
-  if (command === "uninstall") return uninstall(options, system, found, home);
-  return status(options, system, found, home, repair);
+  if (command === "uninstall") return uninstall(options, system, found, home, json);
+  return status(options, system, found, home, repair, json);
 }
 
 /** `value` as one word a shell reads back as it is. */
@@ -577,44 +601,56 @@ interface InstallHome {
   homeFlag: string;
   /** The home our unit names now, when the service moves from it to `home`. */
   moves: string | undefined;
+  json: boolean;
 }
 
 async function install(
   options: ServiceOptions,
   system: System,
   found: Found,
-  { home, homeFlag, moves }: InstallHome,
+  { home, homeFlag, moves, json }: InstallHome,
 ): Promise<void> {
   const { personHome, path, starter } = options;
   const log = join(home, SERVICE_LOG);
   const program = [options.node, options.entry, "serve", "--home", home];
   for (const value of [...program, personHome, path]) {
     if (hasControlCharacter(value)) {
-      throw new Error(
+      throw new Refusal(
         `${JSON.stringify(value)} holds a line break or another control character, which a service unit can't carry.`,
+        "unit-value",
       );
     }
   }
   // An empty or relative entry would have the service look for programs in its working folder.
   const loose = path.split(":").find((entry) => !entry.startsWith("/"));
   if (loose !== undefined) {
-    throw new Error(
+    throw new Refusal(
       `This terminal's PATH holds ${loose === "" ? "an empty entry" : `a relative entry, ${JSON.stringify(loose)}`}, which the service would look for programs in; take it out of PATH and install again.`,
+      "unit-value",
     );
   }
   const refused = options.platform === "linux" ? systemdProgramRefused(options.node) : undefined;
-  if (refused !== undefined) throw new Error(refused);
+  if (refused !== undefined) throw new Refusal(refused, "unit-value");
   const text = system.render({ program, personHome, path, log });
   if (found.kind === "other") throw leftAlone(system, found.what);
   const ask = () => answering(options, home);
   const stateNow = async () => system.stateOf(await starter(system.state));
-  const finish = (first: string): Promise<void> => finishInstall(options, home, homeFlag, first);
+  const finish = (first: string): Promise<void> =>
+    finishInstall(options, system, { home, homeFlag, json }, first);
   if (found.kind === "ours" && found.text === text) {
     // The same unit: started when the system has not loaded it or it is not running.
     const state = await stateNow();
     if (state === "running") {
       options.stdout.write(
-        `The engine is already installed as a service, in ${system.file}, and the system says it is running.\n`,
+        json
+          ? jsonLine({
+              installed: true,
+              running: true,
+              unit: system.file,
+              ...(options.platform === "linux" &&
+                lingerJson(options.user, await lingeringNow(options))),
+            })
+          : `The engine is already installed as a service, in ${system.file}, and the system says it is running.\n`,
       );
       return;
     }
@@ -634,7 +670,7 @@ async function install(
       found.kind === "ours" && found.program?.at(-1) === home && (await stateNow()) === "running";
     if (!servicesOwn) throw runningAlready(home);
   }
-  if (moves !== undefined) {
+  if (moves !== undefined && !json) {
     options.stdout.write(`The service runs on ${moves}; it moves to ${home}.\n`);
   }
   prepareHome(home);
@@ -648,23 +684,37 @@ async function install(
 }
 
 const runningAlready = (home: string): Error =>
-  new Error(
+  new Refusal(
     `An engine is already running in ${home}; stop it first, as a running engine and the service can't both hold its home.`,
+    "engine-running",
   );
 
 async function finishInstall(
   options: ServiceOptions,
-  home: string,
-  homeFlag: string,
+  system: System,
+  { home, homeFlag, json }: Omit<InstallHome, "moves">,
   first: string,
 ): Promise<void> {
+  const lingering = options.platform === "linux" ? await lingeringNow(options) : undefined;
+  if (json) {
+    const running = system.stateOf(await options.starter(system.state)) === "running";
+    options.stdout.write(
+      jsonLine({
+        installed: true,
+        running,
+        unit: system.file,
+        ...(lingering !== undefined && lingerJson(options.user, lingering)),
+      }),
+    );
+    return;
+  }
   const lines = [
     first,
     `The engine is starting in ${home}; its log is ${join(home, SERVICE_LOG)}.`,
     `To let a device in, run: clawtrate-engine pair${homeFlag}`,
   ];
-  if (options.platform === "darwin") lines.push("It runs while you are logged in on this Mac.");
-  else lines.push(await lingerLine(options));
+  if (lingering === undefined) lines.push("It runs while you are logged in on this Mac.");
+  else lines.push(lingerLine(options.user, lingering));
   options.stdout.write(`${lines.join("\n")}\n`);
 }
 
@@ -673,9 +723,14 @@ async function uninstall(
   system: System,
   found: Found,
   home: string,
+  json: boolean,
 ): Promise<void> {
   if (found.kind === "none") {
-    options.stdout.write("The engine is not installed as a service.\n");
+    options.stdout.write(
+      json
+        ? jsonLine({ installed: false, unit: system.file, removed: false })
+        : "The engine is not installed as a service.\n",
+    );
     return;
   }
   if (found.kind === "other") throw leftAlone(system, found.what);
@@ -691,7 +746,9 @@ async function uninstall(
   unlinkSync(system.file);
   if (options.platform === "linux") await starter(["systemctl", "--user", "daemon-reload"]);
   options.stdout.write(
-    `The service is stopped and ${system.file} is removed.\nThe engine's home ${home} is left as it is, with its record and its bots.\n`,
+    json
+      ? jsonLine({ installed: false, unit: system.file, removed: true })
+      : `The service is stopped and ${system.file} is removed.\nThe engine's home ${home} is left as it is, with its record and its bots.\n`,
   );
 }
 
@@ -701,7 +758,9 @@ async function status(
   found: Found,
   home: string,
   repair: string,
+  json: boolean,
 ): Promise<void> {
+  let state: ServiceState | undefined;
   let unit: string;
   if (found.kind === "none") unit = "The engine is not installed as a service.";
   else if (found.kind === "other") {
@@ -714,7 +773,7 @@ async function status(
     if (missing !== undefined) {
       unit = `The service is installed to run ${program}, but ${missing} is no longer there; install again to repair it: ${repair}`;
     } else {
-      const state = system.stateOf(await options.starter(system.state));
+      state = system.stateOf(await options.starter(system.state));
       unit = {
         running: `The service runs ${program}; the system says it is running.`,
         stopped: `The service runs ${program}; the system has it loaded but says it is not running. To start it again: ${repair}`,
@@ -723,8 +782,24 @@ async function status(
       }[state];
     }
   }
-  if (found.kind === "ours" && options.platform === "linux") {
-    unit += ` ${await lingerLine(options)}`;
+  // Asked on Linux when the unit is ours, and for `--json` always there.
+  const lingering =
+    options.platform === "linux" && (found.kind === "ours" || json)
+      ? await lingeringNow(options)
+      : undefined;
+  if (json) {
+    options.stdout.write(
+      jsonLine({
+        installed: found.kind === "ours",
+        running: state === "running",
+        unit: system.file,
+        ...(lingering !== undefined && lingerJson(options.user, lingering)),
+      }),
+    );
+    return;
+  }
+  if (found.kind === "ours" && lingering !== undefined) {
+    unit += ` ${lingerLine(options.user, lingering)}`;
   }
   const answer = await answering(options, home);
   let engine: string;

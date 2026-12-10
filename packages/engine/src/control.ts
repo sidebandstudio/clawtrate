@@ -6,6 +6,7 @@ import { connect, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import type { ServerOwner } from "./server.ts";
 import { TUNNEL_REQUEST_MS } from "./tunnel/tunnel.ts";
+import { ENGINE_VERSION } from "./version.ts";
 
 /** The socket's file in the home. */
 export const CONTROL_SOCKET = "control.sock";
@@ -119,7 +120,15 @@ export async function answerControl(
     const shown = owner.tunnel();
     const tunnel =
       shown === undefined ? null : (({ looking: _, working: __, ...rest }) => rest)(shown);
-    return { ok: true, port, engineId, sharing: sharing.on, devices: sharing.devices, tunnel };
+    return {
+      ok: true,
+      port,
+      engineId,
+      version: ENGINE_VERSION,
+      sharing: sharing.on,
+      devices: sharing.devices,
+      tunnel,
+    };
   }
   if ((kind === "tunnel-on" || kind === "tunnel-off") && keys.length === 0) {
     const call = kind === "tunnel-on" ? "tunnel.on" : "tunnel.off";

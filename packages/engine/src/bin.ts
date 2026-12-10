@@ -18,6 +18,7 @@ import type { ImportFrom } from "./import/work.ts";
 import { askControl } from "./control.ts";
 import { SCHEMA_VERSION } from "./schema.ts";
 import { realEngineOptions } from "./real.ts";
+import { Refusal, refusalJson } from "./refusal.ts";
 import {
   personCommandUnavailable,
   runPair,
@@ -153,11 +154,24 @@ const fail = (error: unknown): never => {
   process.exit(exitCodeOf(error));
 };
 
+/**
+ * `fail`, for a command run with `--json`: the refusal's fixed word as one JSON object on standard
+ * output, and nothing on standard error.
+ */
+const failFor =
+  (argv: readonly string[]) =>
+  (error: unknown): never => {
+    if (!argv.includes("--json")) return fail(error);
+    process.stdout.write(refusalJson(error));
+    process.exit(exitCodeOf(error));
+  };
+
 /** `serve`, `pair`, `status` or `sharing off`, run for the person at this computer. */
 async function personCommand(command: string, argv: readonly string[]): Promise<void> {
   const { platform } = process;
   const unavailable = personCommandUnavailable(command, platform);
-  if (unavailable !== undefined) return fail(new Error(unavailable));
+  const fail = failFor(command === "pair" || command === "status" ? argv : []);
+  if (unavailable !== undefined) return fail(new Refusal(unavailable, "platform"));
   const personHome = homedir();
   const { stdout } = process;
   if (command === "serve") {
@@ -180,7 +194,7 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
   } else if (command === "pair") {
     await runPair({ argv, personHome, platform, stdout }).catch(fail);
   } else if (command === "status") {
-    await runStatus({ argv, personHome, platform, stdout }).catch(fail);
+    process.exit(await runStatus({ argv, personHome, platform, stdout }).catch(fail));
   } else if (argv[0] !== "off") {
     fail(new Error(`Use: clawtrate-engine ${command} off [--home <folder>]`));
   } else if (command === "tunnel") {
@@ -195,6 +209,7 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
 async function serviceCommand(argv: readonly string[]): Promise<void> {
   const { platform, env } = process;
   const personHome = homedir();
+  const fail = failFor(argv);
   const config = env.XDG_CONFIG_HOME?.startsWith("/")
     ? env.XDG_CONFIG_HOME
     : join(personHome, ".config");

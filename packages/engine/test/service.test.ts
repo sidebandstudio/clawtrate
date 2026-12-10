@@ -19,6 +19,7 @@ import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { ControlAnswer } from "../src/control.ts";
 import { NoEngineError } from "../src/control.ts";
+import { refusalOf } from "../src/refusal.ts";
 import {
   rotateServiceLog,
   runBounded,
@@ -675,6 +676,86 @@ describe("service status", () => {
     expect(s.printed().split("\n").at(-3)).toBe(
       `The service is installed to run ${shown([NODE, entry, "serve", "--home", s.home])}, but ${NODE} is no longer there; install again to repair it: clawtrate-engine service install --home '${s.home}' ${LINGER_ON}`,
     );
+  });
+});
+
+describe("--json", () => {
+  /** The one JSON object printed since `from`, checked to be the only thing printed. */
+  const saidSince = (s: Stand, from: number): unknown => {
+    const text = s.printed().slice(from);
+    expect(text.split("\n")).toHaveLength(2);
+    return JSON.parse(text);
+  };
+
+  it("install, status and uninstall each give one object", async () => {
+    for (const platform of ["darwin", "linux"] as const) {
+      const s = stand(platform);
+      const node = join(s.root, "node");
+      const entry = join(s.root, "entry.ts");
+      writeFileSync(node, "");
+      writeFileSync(entry, "");
+      const linger =
+        platform === "linux"
+          ? { lingering: "off", lingerCommand: "sudo loginctl enable-linger person" }
+          : {};
+      const json = async (argv: string[]) => {
+        const from = s.printed().length;
+        await runService(s.options([...argv, "--json"], { node, entry }));
+        return saidSince(s, from);
+      };
+      expect(await json(["status"])).toEqual({
+        installed: false,
+        running: false,
+        unit: s.file,
+        ...linger,
+      });
+      s.state = "running";
+      expect(await json(["install", "--home", s.home])).toEqual({
+        installed: true,
+        running: true,
+        unit: s.file,
+        ...linger,
+      });
+      expect(readFileSync(s.file, "utf8")).toContain(`${entry}`);
+      // Again, with the same unit running: nothing is changed, and it says the same.
+      s.lingering = true;
+      const on = platform === "linux" ? { lingering: "on" } : {};
+      expect(await json(["install"])).toEqual({
+        installed: true,
+        running: true,
+        unit: s.file,
+        ...on,
+      });
+      s.state = "stopped";
+      expect(await json(["status"])).toEqual({
+        installed: true,
+        running: false,
+        unit: s.file,
+        ...on,
+      });
+      expect(await json(["uninstall"])).toEqual({ installed: false, unit: s.file, removed: true });
+      expect(await json(["uninstall"])).toEqual({ installed: false, unit: s.file, removed: false });
+    }
+  });
+
+  it("refuses with a fixed word", async () => {
+    const reasonOf = (s: Stand, argv: string[], change?: Partial<ServiceOptions>) =>
+      runService(s.options([...argv, "--json"], change)).then(
+        () => "none",
+        (error: unknown) => refusalOf(error),
+      );
+    const s = stand("linux");
+    expect(await reasonOf(s, ["start"])).toBe("usage");
+    expect(await reasonOf(s, ["status", "--what"])).toBe("usage");
+    expect(await reasonOf(s, ["install"], { platform: "win32" })).toBe("platform");
+    expect(await reasonOf(s, ["install"], { path: "bin:/usr/bin" })).toBe("unit-value");
+    expect(await reasonOf(s, ["install"], { node: "/made/up/no*de" })).toBe("unit-value");
+    s.answer = { ok: true, port: 4790, engineId: "e-1", sharing: false, devices: 0 };
+    expect(await reasonOf(s, ["install", "--home", s.home])).toBe("engine-running");
+    mkdirSync(s.file, { recursive: true });
+    expect(await reasonOf(s, ["install", "--home", s.home])).toBe("unit-not-ours");
+    expect(await reasonOf(s, ["uninstall"])).toBe("unit-not-ours");
+    expect(s.printed()).toBe("");
   });
 });
 

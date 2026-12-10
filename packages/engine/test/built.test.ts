@@ -94,6 +94,30 @@ describe("the built engine", () => {
       new RegExp(`^The engine \\S+ listens on 127\\.0\\.0\\.1:${port}\\.\\nSharing is off\\.\\n$`),
     );
 
+    const json = await run(["status", "--home", home, "--json"], home);
+    expect(json).toMatchObject({ code: 0, stderr: "" });
+    expect(JSON.parse(json.stdout)).toEqual({
+      running: true,
+      home,
+      port,
+      engineId: expect.any(String),
+      version: VERSION,
+      sharing: false,
+      devices: 0,
+      tunnel: { available: false, on: false, command: expect.any(String) },
+    });
+
+    const paired = await run(
+      ["pair", "--home", home, "--host", "box.tailnet.example", "--json"],
+      home,
+    );
+    expect(paired).toMatchObject({ code: 0, stderr: "" });
+    expect(JSON.parse(paired.stdout)).toEqual({
+      code: expect.any(String),
+      host: "box.tailnet.example",
+      expiresAt: expect.any(String),
+    });
+
     const pair = await run(["pair", "--home", home, "--host", "box.tailnet.example"], home);
     expect(pair.code).toBe(0);
     expect(pair.stdout).toMatch(
@@ -113,5 +137,17 @@ describe("the built engine", () => {
     const after = await run(["status", "--home", home], home);
     expect(after.code).toBe(1);
     expect(after.stderr).toContain(`No engine is running in ${home}`);
+    expect(await run(["status", "--home", home, "--json"], home)).toEqual({
+      code: 1,
+      stdout: `${JSON.stringify({ running: false, home })}\n`,
+      stderr: "",
+    });
+    expect(
+      await run(["pair", "--home", home, "--host", "box.tailnet.example", "--json"], home),
+    ).toEqual({
+      code: 1,
+      stdout: '{"refused":"no-engine"}\n',
+      stderr: "",
+    });
   });
 });
