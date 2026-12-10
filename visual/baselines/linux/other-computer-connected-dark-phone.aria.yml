@@ -1,16 +1,16 @@
 - status
 - dialog "Settings":
-  - region "Computer":
+  - region "studio Your bots":
     - button "Close settings"
-    - button "Back to settings"
-    - heading "Computer" [level=3]
-    - text: Your bots run on studio studio.example.net Connected
-    - button "Use this Mac instead"
-    - button "Forget studio…"
+    - button "Back to Machines"
+    - heading "studio Your bots" [level=3]
+    - text: Connected · with a setup code
     - heading "Phones and other apps" [level=4]
     - text: Connect a phone Makes a setup code for studio.
     - button "Make a code"
     - paragraph: Turning sharing off is done on studio itself.
+    - button "Details"
+    - button "Forget studio…"
   - status
 - region "Conversation":
   - button "Back to bots"

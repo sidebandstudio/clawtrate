@@ -443,10 +443,11 @@ div.status-line:hover {
 }
 
 /* Details/Raw wraps with a partner so it never drops alone onto a line: Copy request ID when the run
-   has one, since a button with no fill never stands alone on a card, and Get help otherwise. */
+   has one, since a button with no fill never stands alone on a card, and Get help otherwise. The
+   pair needs 198 px of the 200 px column at 320, so it never wraps inside itself either. */
 .turn-error-actions-group {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: inherit;
   max-width: 100%;

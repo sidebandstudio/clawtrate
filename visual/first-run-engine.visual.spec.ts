@@ -666,9 +666,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.keyboard.press("ControlOrMeta+,");
       const settings = page.getByRole("dialog", { name: "Settings" });
       await settings
-        .getByRole("button", { name: /^Computer/ })
+        .getByRole("button", { name: /^Machines/ })
         .first()
         .click();
+      await settings.locator('[data-machine="here"] .mh-open').click();
       await settings.getByRole("button", { name: "What your bots run on" }).click();
       const shown = page.getByTestId("first-run");
       await expect(shown.getByRole("heading", { name: "What your bots run on" })).toBeVisible();
