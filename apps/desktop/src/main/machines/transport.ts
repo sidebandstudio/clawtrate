@@ -4,12 +4,14 @@
 // and nowhere else, since a pairing step's output holds a one-time code.
 
 import { type ChildProcess, spawn } from "node:child_process";
-import { glob, open, stat } from "node:fs/promises";
-import { connect, createServer } from "node:net";
+import { glob, lstat, mkdtemp, open, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
 import {
   ANSWER_LIMIT_BYTES,
+  FORWARD_HOST,
+  isSocketPath,
   PEERS_LIMIT_BYTES,
   SSH_QUIET_OPTIONS,
   SSH_RUN_OPTIONS,
@@ -60,6 +62,7 @@ export function machineTransport(options: MachineTransportOptions): Transport {
 
   return {
     async run(name, command, call) {
+      throwIfAborted(call.signal);
       if (badName(name)) return notStarted();
       const args = [
         ...SSH_SAFE_OPTIONS,
@@ -92,15 +95,10 @@ export function machineTransport(options: MachineTransportOptions): Transport {
     },
 
     async forward(name, remotePort, call) {
+      throwIfAborted(call.signal);
       if (badName(name) || !isPort(remotePort))
         return { state: "forward-failed", answer: notStarted() };
-      const deadline = Date.now() + call.timeoutMs;
-      let held = await holdForward(name, remotePort, env, deadline, call.signal);
-      // The free port was taken between picking it and `ssh` binding it: once more, with another.
-      if (held.state === "forward-failed" && bindLost(held.answer)) {
-        held = await holdForward(name, remotePort, env, deadline, call.signal);
-      }
-      return held;
+      return holdForward(name, remotePort, env, call);
     },
 
     async settingsText(call) {
@@ -296,84 +294,109 @@ async function callProgram(
 // The forward.
 
 const POLL_MS = 100;
+/** The forward's folder, `mkdtemp`'s six characters after it, and its socket: short, for the path's limit. */
+const FORWARD_FOLDER_PREFIX = "ctf-";
+const SOCKET_NAME = "f.sock";
 
 async function holdForward(
   name: string,
   remotePort: number,
   env: NodeJS.ProcessEnv,
-  deadline: number,
-  signal: StopSignal | undefined,
+  call: CallOptions,
 ): Promise<Forward | ForwardFailed> {
-  throwIfAborted(signal);
-  const localPort = await freeLoopbackPort();
-  const args = [
-    ...SSH_SAFE_OPTIONS,
-    ...SSH_QUIET_OPTIONS,
-    "-N",
-    "-o",
-    "ExitOnForwardFailure=yes",
-    "-L",
-    `127.0.0.1:${localPort}:127.0.0.1:${remotePort}`,
-    "--",
-    name,
-  ];
-  const run = start("ssh", args, env, undefined, ANSWER_LIMIT_BYTES);
-  const failed = async (): Promise<ForwardFailed> => ({
+  const { signal } = call;
+  const deadline = Date.now() + call.timeoutMs;
+  const failed = (answer: Answer = notStarted()): ForwardFailed => ({
     state: "forward-failed",
-    answer: answerOf(await run.ended),
+    answer: answerOf(answer),
   });
-  for (;;) {
-    if (signal?.aborted) {
-      await run.end("aborted");
-      throw abortReason(signal);
+  // The app user's own temporary folder (on a Mac the per-user `/var/folders/…/T`): never one other
+  // users can write in, where a folder removed early could be made again by someone else.
+  const parent = tmpdir();
+  if (!isSocketPath(join(parent, `${FORWARD_FOLDER_PREFIX}XXXXXX`, SOCKET_NAME))) return failed();
+  if (!(await isPrivateFolder(parent))) return failed();
+  let dir: string;
+  try {
+    // `mkdtemp` makes the folder 0700 at once, fresh and empty.
+    dir = await mkdtemp(join(parent, FORWARD_FOLDER_PREFIX));
+  } catch {
+    return failed();
+  }
+  const socketPath = join(dir, SOCKET_NAME);
+  let handed = false;
+  try {
+    const args = [
+      ...SSH_SAFE_OPTIONS,
+      ...SSH_QUIET_OPTIONS,
+      "-N",
+      "-o",
+      "ExitOnForwardFailure=yes",
+      "-o",
+      "StreamLocalBindUnlink=yes",
+      "-L",
+      `${socketPath}:${FORWARD_HOST}:${remotePort}`,
+      "--",
+      name,
+    ];
+    const run = start("ssh", args, env, undefined, ANSWER_LIMIT_BYTES);
+    for (;;) {
+      if (signal?.aborted) {
+        await run.end("aborted");
+        throw abortReason(signal);
+      }
+      if (Date.now() >= deadline) await run.end("timedOut");
+      if (run.done()) return failed(await run.ended);
+      if ((await isOwnSocket(socketPath)) && !run.done()) {
+        handed = true;
+        let closing = false;
+        return {
+          state: "forwarded",
+          socketPath,
+          // The app's own close answers `code: null`, as any process the transport ended, whatever
+          // `ssh` exited with (it exits 0). A drop answers `ssh`'s own code, 255 for an outside signal.
+          // The folder stays when `ssh` ends by itself: its path is in the process list, and only
+          // `close` removes it.
+          ended: run.ended.then((end) =>
+            closing
+              ? { ...answerOf(end), code: null }
+              : { ...answerOf(end), code: end.code ?? (end.timedOut || end.cut ? null : 255) },
+          ),
+          close: async () => {
+            closing = true;
+            await run.end();
+            await removeFolder(dir);
+          },
+        };
+      }
+      await new Promise((resolve) => setTimeout(resolve, POLL_MS));
     }
-    if (run.done()) return failed();
-    if (Date.now() >= deadline) {
-      await run.end("timedOut");
-      return failed();
-    }
-    if ((await accepts(localPort)) && !run.done()) {
-      return {
-        state: "forwarded",
-        localPort,
-        ended: run.ended.then(answerOf),
-        close: () => run.end(),
-      };
-    }
-    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+  } finally {
+    if (!handed) await removeFolder(dir);
   }
 }
 
-/** A loopback port free a moment ago: the system's pick for a listener of our own, then closed. */
-function freeLoopbackPort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      const port = typeof address === "object" && address !== null ? address.port : 0;
-      server.close(() => resolve(port));
-    });
-  });
+/** A real folder, not a link, that only the app's own user can write in. */
+async function isPrivateFolder(path: string): Promise<boolean> {
+  try {
+    const found = await lstat(path);
+    return found.isDirectory() && found.uid === process.getuid?.() && (found.mode & 0o022) === 0;
+  } catch {
+    return false;
+  }
 }
 
-/** Whether the loopback port takes a connection; the connection is closed at once. */
-function accepts(port: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const socket = connect({ host: "127.0.0.1", port });
-    const done = (ok: boolean) => {
-      socket.destroy();
-      resolve(ok);
-    };
-    socket.setTimeout(1000, () => done(false));
-    socket.once("connect", () => done(true));
-    socket.once("error", () => done(false));
-  });
+/** `ssh`'s socket: a socket at that path, not a link or a file, owned by the app's own user. */
+async function isOwnSocket(path: string): Promise<boolean> {
+  try {
+    const found = await lstat(path);
+    return found.isSocket() && found.uid === process.getuid?.();
+  } catch {
+    return false;
+  }
 }
 
-/** `ssh`'s words for a local port it could not bind. */
-const bindLost = (answer: Answer) =>
-  answer.code === 255 && /Address already in use|cannot listen to port/.test(answer.stderr);
+/** Removes the forward's own folder, by its exact path. */
+const removeFolder = (dir: string) => rm(dir, { recursive: true, force: true }).catch(() => {});
 
 // ---------------------------------------------------------------------------------------------
 // The person's settings files.

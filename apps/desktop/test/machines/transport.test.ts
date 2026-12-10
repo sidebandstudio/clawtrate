@@ -2,13 +2,15 @@
 // them with, its limits, and the person's settings files it reads. No real `ssh`, `ssh-keygen` or
 // `tailscale` runs, and the only `~/.ssh` read is the test's own.
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
-import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
 
 import {
   ANSWER_LIMIT_BYTES,
   PEERS_LIMIT_BYTES,
+  SOCKET_PATH_LIMIT,
   SSH_QUIET_OPTIONS,
   SSH_RUN_OPTIONS,
   SSH_SAFE_OPTIONS,
@@ -21,6 +23,7 @@ import {
   SETTINGS_FILE_LIMIT_BYTES,
   machineTransport,
 } from "../../src/main/machines/transport.ts";
+import { tempDir } from "../../../../test/temp-dir.ts";
 import { type Behaviour, fakes, installFake } from "./fake-programs.ts";
 
 const call = { timeoutMs: 10_000 };
@@ -168,41 +171,76 @@ describe("known", () => {
 });
 
 describe("forward", () => {
-  it("answers forwarded with a working local port, and close ends it", async () => {
-    const { fake, transport } = setUp({ ssh: { listen: true } });
+  const forwardArgs = (socketPath: string) => [
+    ...SSH_SAFE_OPTIONS,
+    ...SSH_QUIET_OPTIONS,
+    "-N",
+    "-o",
+    "ExitOnForwardFailure=yes",
+    "-o",
+    "StreamLocalBindUnlink=yes",
+    "-L",
+    `${socketPath}:127.0.0.1:18789`,
+    "--",
+    "box",
+  ];
+  /** The folder of the socket the stand-in was told to make. */
+  const folderOf = (fake: ReturnType<typeof fakes>) => {
+    const args = fake.calls()[0]?.args ?? [];
+    return dirname(args[args.indexOf("-L") + 1]?.split(":")[0] ?? "");
+  };
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it("answers forwarded once ssh's socket is there, in a fresh 0700 folder, and close removes it", async () => {
+    // As `ssh` on a Mac: a word on stderr that is no failure, and exit 0 when it is ended.
+    const { fake, transport } = setUp({
+      ssh: {
+        listen: true,
+        stderr: "setsockopt TCP_NODELAY: Operation not supported on socket\n",
+        termCode: 0,
+      },
+    });
     const held = await transport.forward("box", 18789, call);
     if (held.state !== "forwarded") throw new Error(`not forwarded: ${JSON.stringify(held)}`);
 
-    const args = fake.calls()[0]?.args ?? [];
-    expect(args).toEqual([
-      ...SSH_SAFE_OPTIONS,
-      ...SSH_QUIET_OPTIONS,
-      "-N",
-      "-o",
-      "ExitOnForwardFailure=yes",
-      "-L",
-      `127.0.0.1:${held.localPort}:127.0.0.1:18789`,
-      "--",
-      "box",
-    ]);
-    expect(args).not.toContain("ClearAllForwardings=yes");
-    await expect(connects(held.localPort)).resolves.toBe(true);
+    const folder = dirname(held.socketPath);
+    expect(dirname(folder)).toBe(tmpdir());
+    expect(Buffer.byteLength(held.socketPath)).toBeLessThanOrEqual(SOCKET_PATH_LIMIT);
+    expect(fake.calls()[0]?.args).toEqual(forwardArgs(held.socketPath));
+    expect(fake.calls()[0]?.args).not.toContain("ClearAllForwardings=yes");
+    // When ssh started: the folder was already 0700, and nothing was at the socket's path.
+    expect(fake.forwards()).toEqual([{ mode: 0o700, free: true }]);
+    expect(lstatSync(held.socketPath).isSocket()).toBe(true);
+    expect(readdirSync(folder)).toEqual([basename(held.socketPath)]);
+    await expect(connects(held.socketPath)).resolves.toBe(true);
 
     await held.close();
     await held.close();
-    await expect(held.ended).resolves.toMatchObject({ timedOut: false, cut: false });
+    // The app's own close: code null, never read as a drop or a failure.
+    await expect(held.ended).resolves.toMatchObject({ code: null, timedOut: false, cut: false });
     expect(fake.ended()).toEqual(["ssh"]);
+    expect(existsSync(folder)).toBe(false);
   });
 
-  it("resolves ended when ssh exits by itself", async () => {
+  it("answers a drop with ssh's own code, and keeps the folder until close", async () => {
     const { transport } = setUp({ ssh: { listen: true, exitAfterMs: 500 } });
     const held = await transport.forward("box", 18789, call);
     if (held.state !== "forwarded") throw new Error("not forwarded");
+    // A drop: ssh's own code, though `close` comes after.
+    await expect(held.ended).resolves.toMatchObject({ code: 0, timedOut: false, cut: false });
+    expect(existsSync(dirname(held.socketPath))).toBe(true);
+    await held.close();
     await expect(held.ended).resolves.toMatchObject({ code: 0 });
+    expect(existsSync(dirname(held.socketPath))).toBe(false);
   });
 
-  it("answers forward-failed when ssh exits at once", async () => {
-    const { transport } = setUp({ ssh: { stderr: "Permission denied (publickey).\n", code: 255 } });
+  it("answers forward-failed and removes the folder when ssh exits at once", async () => {
+    const { fake, transport } = setUp({
+      ssh: { stderr: "Permission denied (publickey).\n", code: 255 },
+    });
     expect(await transport.forward("box", 18789, call)).toEqual({
       state: "forward-failed",
       answer: {
@@ -213,14 +251,70 @@ describe("forward", () => {
         cut: false,
       },
     });
+    expect(existsSync(folderOf(fake))).toBe(false);
   });
 
-  it("tries once more with another port when the bind is lost", async () => {
-    const { fake, transport } = setUp({ ssh: { listen: true, bindLostOnce: true } });
-    const held = await transport.forward("box", 18789, call);
-    if (held.state !== "forwarded") throw new Error("not forwarded");
-    expect(fake.calls()).toHaveLength(2);
-    await held.close();
+  it("never counts a plain file or someone else's socket, and removes the folder at the time limit", async () => {
+    const ownUid = process.getuid?.() ?? 0;
+    for (const [said, socketUid] of [
+      [{ plainFile: true }, ownUid],
+      [{ listen: true }, ownUid + 1],
+    ] as const) {
+      const { fake, transport } = setUp({ ssh: said });
+      // The first look is the temporary folder's, the app's own; every one after is the socket's.
+      vi.spyOn(process, "getuid").mockReturnValueOnce(ownUid).mockReturnValue(socketUid);
+      const failed = await transport.forward("box", 18789, { timeoutMs: 1500 });
+      vi.restoreAllMocks();
+      expect(failed).toMatchObject({ state: "forward-failed", answer: { timedOut: true } });
+      expect(fake.forwards()).toHaveLength(1);
+      expect(fake.ended()).toEqual(["ssh"]);
+      expect(existsSync(folderOf(fake))).toBe(false);
+    }
+  });
+
+  it("answers forward-failed, making nothing, when the path won't fit or the parent isn't private", async () => {
+    const root = tempDir("ctl-");
+    const long = join(root, "x".repeat(SOCKET_PATH_LIMIT));
+    const shared = join(root, "shared");
+    mkdirSync(long, { mode: 0o700 });
+    mkdirSync(shared, { mode: 0o700 });
+    chmodSync(shared, 0o777);
+    for (const parent of [long, shared]) {
+      const { fake, transport } = setUp({ ssh: { listen: true } });
+      vi.stubEnv("TMPDIR", parent);
+      expect(tmpdir()).toBe(parent);
+      expect(await transport.forward("box", 18789, call)).toMatchObject({
+        state: "forward-failed",
+        answer: { code: null },
+      });
+      expect(fake.calls()).toEqual([]);
+      expect(readdirSync(parent)).toEqual([]);
+    }
+  });
+
+  it("rejects at once on a signal already aborted, starting nothing", async () => {
+    const { fake, transport } = setUp({ ssh: { listen: true } });
+    const stop = new AbortController();
+    stop.abort(new Error("stopped"));
+    const before = readdirSync(tmpdir());
+    await expect(transport.forward("box", 18789, { ...call, signal: stop.signal })).rejects.toThrow(
+      "stopped",
+    );
+    await expect(transport.run("box", "true", { ...call, signal: stop.signal })).rejects.toThrow(
+      "stopped",
+    );
+    expect(fake.calls()).toEqual([]);
+    expect(readdirSync(tmpdir())).toEqual(before);
+  });
+
+  it("removes the folder on an abort before the socket is there", async () => {
+    const { fake, transport } = setUp({ ssh: { hang: true } });
+    const stop = new AbortController();
+    const holding = transport.forward("box", 18789, { ...call, signal: stop.signal });
+    setTimeout(() => stop.abort(new Error("stopped")), 300);
+    await expect(holding).rejects.toThrow("stopped");
+    expect(fake.ended()).toEqual(["ssh"]);
+    expect(existsSync(folderOf(fake))).toBe(false);
   });
 });
 
@@ -336,10 +430,10 @@ describe("peersText", () => {
   });
 });
 
-/** Whether the stand-in's listener on `port` takes a connection. */
-function connects(port: number): Promise<boolean> {
+/** Whether the stand-in's socket at `path` takes a connection. */
+function connects(path: string): Promise<boolean> {
   return new Promise((resolve) => {
-    const socket = connect({ host: "127.0.0.1", port });
+    const socket = connect({ path });
     socket.once("connect", () => (socket.destroy(), resolve(true)));
     socket.once("error", () => resolve(false));
   });

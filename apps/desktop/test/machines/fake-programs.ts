@@ -1,7 +1,7 @@
 // Stand-ins for `ssh`, `ssh-keygen` and `tailscale`: one Node script, installed under each name in
 // a temporary folder that is the whole `PATH` the transport is given, so no real one can be found.
 // Each records its arguments in `calls.jsonl` and answers as its `FAKE_<NAME>` variable says.
-// Nothing here dials anything but the stand-in's own listener, or reads a real `~/.ssh`.
+// Nothing here dials anything, or reads a real `~/.ssh`.
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -17,36 +17,40 @@ export interface Behaviour {
   code?: number;
   /** Stays running until it is ended. */
   hang?: boolean;
-  /** `ssh -L`: listens on the forward's local port, then stays running. */
+  /** `ssh -L`: makes the forward's Unix socket, then stays running. */
   listen?: boolean;
+  /** `ssh -L`: makes a plain file where the socket goes, then stays running. */
+  plainFile?: boolean;
   /** With `listen`: exits by itself this many milliseconds after listening. */
   exitAfterMs?: number;
-  /** With `listen`: the first call says the port is taken and exits 255. */
-  bindLostOnce?: boolean;
+  /** The code it exits with when ended by TERM; 143 when not given. */
+  termCode?: number;
 }
 
 const SCRIPT = String.raw`
-const { appendFileSync, existsSync, readFileSync, writeFileSync } = require("node:fs");
+const { appendFileSync, existsSync, readFileSync, statSync, writeFileSync } = require("node:fs");
 const { createServer } = require("node:net");
-const { basename, join } = require("node:path");
+const { basename, dirname, join } = require("node:path");
 const dir = process.env.FAKE_DIR;
 const program = basename(process.argv[1]);
 const args = process.argv.slice(2);
 const said = JSON.parse(process.env["FAKE_" + program.toUpperCase().replace("-", "_")] || "{}");
 process.on("SIGTERM", () => {
   appendFileSync(join(dir, "ended"), program + "\n");
-  process.exit(143);
+  process.exit(said.termCode ?? 143);
 });
 let input = "";
 process.stdin.on("data", (chunk) => (input += chunk));
 process.stdin.on("end", () => {
   appendFileSync(join(dir, "calls.jsonl"), JSON.stringify({ program, args, input }) + "\n");
   if (program === "ssh-keygen") return keygen();
+  if (args.includes("-L")) seen();
   if (said.listen) return listen();
+  if (said.plainFile) writeFileSync(socketPath(), "");
   if (said.stdout) process.stdout.write(said.stdout);
   if (said.stderr) process.stderr.write(said.stderr);
   if (said.flood) process.stdout.write("x".repeat(said.flood));
-  if (said.hang) return setInterval(() => {}, 1000);
+  if (said.hang || said.plainFile) return setInterval(() => {}, 1000);
   process.exitCode = said.code ?? 0;
 });
 function keygen() {
@@ -60,15 +64,18 @@ function keygen() {
   if (line === undefined) return (process.exitCode = 1);
   process.stdout.write("# Host " + host + " found: line 1\n" + line + "\n");
 }
+function socketPath() {
+  return args[args.indexOf("-L") + 1].split(":")[0];
+}
+// What the forward's folder was when ssh started: its mode, and whether the socket's path was free.
+function seen() {
+  const path = socketPath();
+  const mode = statSync(dirname(path)).mode & 0o777;
+  appendFileSync(join(dir, "forward.jsonl"), JSON.stringify({ mode, free: !existsSync(path) }) + "\n");
+}
 function listen() {
-  const once = join(dir, "bind-lost");
-  const port = Number(args[args.indexOf("-L") + 1].split(":")[1]);
-  if (said.bindLostOnce && !existsSync(once)) {
-    writeFileSync(once, "");
-    process.stderr.write("bind [127.0.0.1]:" + port + ": Address already in use\n");
-    return (process.exitCode = 255);
-  }
-  createServer((socket) => socket.end()).listen(port, "127.0.0.1", () => {
+  if (said.stderr) process.stderr.write(said.stderr);
+  createServer((socket) => socket.end()).listen(socketPath(), () => {
     if (said.exitAfterMs !== undefined) setTimeout(() => process.exit(0), said.exitAfterMs);
   });
 }
@@ -85,6 +92,8 @@ export interface Fakes {
   calls(): { program: string; args: string[]; input: string }[];
   /** The stand-ins that were ended by TERM, one name a line. */
   ended(): string[];
+  /** For each `ssh -L`, its folder's mode and whether the socket's path was free when it started. */
+  forwards(): { mode: number; free: boolean }[];
 }
 
 export function fakes(names: readonly string[] = ["ssh", "ssh-keygen", "tailscale"]): Fakes {
@@ -109,6 +118,7 @@ export function fakes(names: readonly string[] = ["ssh", "ssh-keygen", "tailscal
     }),
     calls: () => lines(join(dir, "calls.jsonl")).map((line) => JSON.parse(line)),
     ended: () => lines(join(dir, "ended")),
+    forwards: () => lines(join(dir, "forward.jsonl")).map((line) => JSON.parse(line)),
   };
 }
 
