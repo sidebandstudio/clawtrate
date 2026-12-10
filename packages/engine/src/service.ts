@@ -28,9 +28,9 @@ import {
 import { basename, dirname, join, resolve } from "node:path";
 import type { Writable } from "node:stream";
 import { parseArgs } from "node:util";
-import type { ControlAnswer } from "./control.ts";
+import { NoAnswerError, NoEngineError, type ControlAnswer } from "./control.ts";
 import { prepareHome } from "./home.ts";
-import { Refusal } from "./refusal.ts";
+import { Refusal, type RefusalReason } from "./refusal.ts";
 import { defaultServeHome } from "./serve.ts";
 
 /** The launch agent's label: apart from the desktop app's bundle identifier, `dev.clawtrate.desktop`. */
@@ -513,20 +513,25 @@ export const CURRENT_LINK = "current";
  * points it at another version keeps the unit as it is. Anything else, a checkout among them, is
  * named as it is.
  */
-export function stableProgram(node: string, entry: string): { node: string; entry: string } {
+export function stableProgram(
+  node: string,
+  entry: string,
+): { node: string; entry: string; current: boolean } {
   const lib = dirname(entry);
   const version = dirname(lib);
   const root = dirname(version);
-  if (basename(entry) !== "engine.mjs" || basename(lib) !== "lib") return { node, entry };
+  const asItIs = { node, entry, current: false };
+  if (basename(entry) !== "engine.mjs" || basename(lib) !== "lib") return asItIs;
   const current = join(root, CURRENT_LINK);
   try {
-    if (!lstatSync(current).isSymbolicLink()) return { node, entry };
-    if (realpathSync(current) !== realpathSync(version)) return { node, entry };
-    if (!statSync(join(lib, "node")).isFile()) return { node, entry };
+    if (!lstatSync(current).isSymbolicLink()) return asItIs;
+    if (realpathSync(current) !== realpathSync(version)) return asItIs;
+    if (!statSync(join(lib, "node")).isFile()) return asItIs;
   } catch {
-    return { node, entry };
+    return asItIs;
   }
-  return { node: join(current, "lib", "node"), entry: join(current, "lib", "engine.mjs") };
+  const named = join(current, "lib");
+  return { node: join(named, "node"), entry: join(named, "engine.mjs"), current: true };
 }
 
 const shown = (program: readonly string[]): string =>
@@ -607,6 +612,22 @@ const lingerJson = (user: string, lingering: Lingering) => ({
 /** One JSON object, on its own line. */
 const jsonLine = (value: object): string => `${JSON.stringify(value)}\n`;
 
+/** The version the engine on `home` runs, or why it could not be learned. */
+async function runningVersion(
+  options: ServiceOptions,
+  home: string,
+): Promise<{ version: string; unknown?: never } | { version?: never; unknown: RefusalReason }> {
+  let answer: ControlAnswer;
+  try {
+    answer = await options.ask(home);
+  } catch (error) {
+    if (error instanceof NoAnswerError) return { unknown: "slow" };
+    return { unknown: error instanceof NoEngineError ? "no-engine" : "failed" };
+  }
+  if (answer.ok && typeof answer.version === "string") return { version: answer.version };
+  return { unknown: !answer.ok && answer.reason === "busy" ? "busy" : "failed" };
+}
+
 /** Whether an engine answers on `home`'s control socket. */
 const answering = (options: ServiceOptions, home: string): Promise<ControlAnswer | undefined> =>
   options.ask(home).catch(() => undefined);
@@ -677,7 +698,7 @@ async function install(
   if (options.euid === 0) throw rootRefused();
   const { personHome, path, starter } = options;
   const log = join(home, SERVICE_LOG);
-  const { node, entry } = stableProgram(options.node, options.entry);
+  const { node, entry, current } = stableProgram(options.node, options.entry);
   const program = [node, entry, "serve", "--home", home];
   for (const value of [...program, personHome, path]) {
     if (hasControlCharacter(value)) {
@@ -708,15 +729,19 @@ async function install(
     const state = await stateNow();
     // The same unit after an update: the engine it runs is of another version, so it is started
     // again, once, on this one.
-    const older = state === "running" ? await ask() : undefined;
-    if (
-      older?.ok === true &&
-      typeof older.version === "string" &&
-      older.version !== options.version
-    ) {
+    const older = state === "running" ? await runningVersion(options, home) : undefined;
+    if (older?.version !== undefined && older.version !== options.version) {
       await runAll(starter, system.restart, system.file);
       return finish(
         `The service in ${system.file} ran version ${older.version}; it is started again on ${options.version}.`,
+      );
+    }
+    // Through `current`, an update is never taken for done unasked: the version running has to be
+    // known for it to be the one installed.
+    if (older?.unknown !== undefined && current) {
+      throw new Refusal(
+        `The service still runs the version it had, as its engine did not say which version it runs; run clawtrate-engine service install again to apply ${options.version}.`,
+        older.unknown,
       );
     }
     if (state === "running") {

@@ -20,7 +20,7 @@ import { Writable } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { ControlAnswer } from "../src/control.ts";
-import { NoEngineError } from "../src/control.ts";
+import { NoAnswerError, NoEngineError } from "../src/control.ts";
 import { Refusal, refusalOf } from "../src/refusal.ts";
 import {
   rotateServiceLog,
@@ -63,6 +63,8 @@ interface Stand {
   bootstrap?: ServiceRun;
   /** What the engine on the home answers; undefined when none does. */
   answer: ControlAnswer | undefined;
+  /** Why asking the engine fails, in place of `answer`. */
+  askError?: Error;
   stopFails: boolean;
   /** What `systemctl show` prints, in place of what `state` gives. */
   show?: string;
@@ -147,9 +149,11 @@ function stand(platform: "darwin" | "linux", home?: string): Stand {
         return run(0);
       },
       ask: () =>
-        s.answer === undefined
-          ? Promise.reject(new NoEngineError("no socket"))
-          : Promise.resolve(s.answer),
+        s.askError !== undefined
+          ? Promise.reject(s.askError)
+          : s.answer === undefined
+            ? Promise.reject(new NoEngineError("no socket"))
+            : Promise.resolve(s.answer),
       stdout: new Writable({
         write(chunk: Buffer, _encoding, done) {
           chunks.push(chunk.toString("utf8"));
@@ -604,7 +608,11 @@ describe("a packaged engine's service", () => {
   it("names the current link, never the version's own folder", () => {
     const p = packaged(["1.0.0", "2.0.0"]);
     const current = join(p.root, "current", "lib");
-    const named = { node: join(current, "node"), entry: join(current, "engine.mjs") };
+    const named = {
+      node: join(current, "node"),
+      entry: join(current, "engine.mjs"),
+      current: true,
+    };
     const from = (version: string) =>
       stableProgram(join(p.lib(version), "node"), join(p.lib(version), "engine.mjs"));
     expect(from("1.0.0")).toEqual(named);
@@ -612,7 +620,7 @@ describe("a packaged engine's service", () => {
     expect(stableProgram(join(current, "node"), join(current, "engine.mjs"))).toEqual(named);
     // A version the link does not point at, a checkout and a build elsewhere are named as they are.
     const as = (node: string, entry: string) =>
-      expect(stableProgram(node, entry)).toEqual({ node, entry });
+      expect(stableProgram(node, entry)).toEqual({ node, entry, current: false });
     as(join(p.lib("2.0.0"), "node"), join(p.lib("2.0.0"), "engine.mjs"));
     as(NODE, ENTRY);
     as(NODE, "/made/up/person/engine/dist/engine.mjs");
@@ -624,6 +632,53 @@ describe("a packaged engine's service", () => {
     const bare = packaged(["1.0.0"]);
     rmSync(join(bare.lib("1.0.0"), "node"));
     as(NODE, join(bare.lib("1.0.0"), "engine.mjs"));
+  });
+
+  it("says an update was not applied when the engine does not say its version", async () => {
+    const line =
+      "The service still runs the version it had, as its engine did not say which version it runs; run clawtrate-engine service install again to apply 2.0.0.";
+    const cases = [
+      ["busy", { ok: false, reason: "busy" } as const, undefined],
+      ["slow", undefined, new NoAnswerError()],
+    ] as const;
+    for (const platform of ["darwin", "linux"] as const) {
+      for (const [reason, answer, askError] of cases) {
+        for (const json of [false, true]) {
+          const s = stand(platform);
+          const p = packaged(["1.0.0", "2.0.0"]);
+          const run = (version: string, argv: string[]) =>
+            runService(
+              s.options([...argv, ...(json ? ["--json"] : [])], {
+                node: join(p.lib(version), "node"),
+                entry: join(p.lib(version), "engine.mjs"),
+                version,
+              }),
+            );
+          await run("1.0.0", ["install", "--home", s.home]);
+          p.point("2.0.0");
+          s.state = "running";
+          s.answer = answer;
+          if (askError !== undefined) s.askError = askError;
+          s.commands.length = 0;
+          const printed = s.printed().length;
+          await expect(run("2.0.0", ["install"])).rejects.toThrow(new Refusal(line, reason));
+          // Nothing restarted or said: the old version runs on, and the next run applies it.
+          expect(s.commands).toEqual([platform === "darwin" ? MAC_STATE : LINUX_STATE]);
+          expect(s.printed().slice(printed)).toBe("");
+        }
+      }
+    }
+  });
+
+  it("says what it said before for a re-run outside a packaged folder, whatever the engine answers", async () => {
+    const s = stand("darwin");
+    await runService(s.options(["install", "--home", s.home]));
+    s.state = "running";
+    s.answer = { ok: false, reason: "busy" };
+    await runService(s.options(["install"]));
+    expect(s.printed().split("\n").at(-2)).toBe(
+      `The engine is already installed as a service, in ${s.file}, and the system says it is running.`,
+    );
   });
 
   it("keeps its unit through an update and starts the engine again once on the new version", async () => {
