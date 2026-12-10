@@ -384,3 +384,60 @@
     flex: 1 1 100%;
   }
 }
+
+/* Where your bots live: the machines' rows, and adding one. */
+.wbl-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg-bubble) 84%, var(--text));
+  color: var(--text);
+}
+
+.wbl-mark .icon {
+  width: 20px;
+  height: 20px;
+}
+
+.fr-agent[data-off] .fr-row {
+  opacity: 0.5;
+}
+
+/* A row that opens a page: the whole row is the button, ending in its chevron. */
+.fr-row.wbl-open {
+  width: 100%;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+}
+
+.wbl-open .fr-name,
+.wbl-open .fr-line {
+  display: block;
+}
+
+.wbl-chev {
+  flex: none;
+  color: var(--text-faint);
+}
+
+/* Add a machine: the way to a setup code on the left, Add on the right. */
+.b-actions.wbl-add-foot {
+  justify-content: space-between;
+  align-items: center;
+}
+
+.fr-quiet.wbl-code {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.wbl-code .icon {
+  width: 12px;
+  height: 12px;
+}

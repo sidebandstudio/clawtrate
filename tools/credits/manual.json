@@ -388,6 +388,23 @@
           "shipsIn": []
         }
       ]
+    },
+    {
+      "id": "rune-icons-machines",
+      "name": "Rune Icons: server, laptop and plus",
+      "sourceUrl": "https://github.com/Runeicons/runeicons",
+      "version": "commit 0da26cdcd739",
+      "license": "Apache-2.0",
+      "copyright": "Copyright (c) 2026 Rune Icons Team",
+      "note": "packages/ui/src/setup/machine-icons.tsx draws three of Rune Icons' outline icons (public/normal/code/server.svg, public/normal/gadgets/laptop.svg and public/normal/indicators/plus.svg at commit 0da26cdcd739), their paths unchanged and their stroke scaled to the app's. Rune Icons publishes its icons under the Apache License 2.0 (its LICENSE, Part 1). Built with Rune Icons by the Rune Icons Team (https://runeicons.com).",
+      "shipsIn": ["desktop"],
+      "files": [
+        {
+          "repoPath": "packages/ui/src/setup/machine-icons.tsx",
+          "upstream": "public/normal/code/server.svg, public/normal/gadgets/laptop.svg, public/normal/indicators/plus.svg (commit 0da26cdcd739)",
+          "shipsIn": ["desktop"]
+        }
+      ]
     }
   ],
   "logos": [

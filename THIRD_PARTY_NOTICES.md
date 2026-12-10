@@ -241,6 +241,18 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+### Rune Icons: server, laptop and plus
+
+Source: https://github.com/Runeicons/runeicons, commit 0da26cdcd739. Licence: Apache-2.0.
+
+| File in this repository                   | Ported from                                                                                                                |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `packages/ui/src/setup/machine-icons.tsx` | `public/normal/code/server.svg, public/normal/gadgets/laptop.svg, public/normal/indicators/plus.svg (commit 0da26cdcd739)` |
+
+```text
+packages/ui/src/setup/machine-icons.tsx draws three of Rune Icons' outline icons (public/normal/code/server.svg, public/normal/gadgets/laptop.svg and public/normal/indicators/plus.svg at commit 0da26cdcd739), their paths unchanged and their stroke scaled to the app's. Rune Icons publishes its icons under the Apache License 2.0 (its LICENSE, Part 1). Built with Rune Icons by the Rune Icons Team (https://runeicons.com).
+```
+
 ## Third-party logos
 
 | Source                                                                     | Marks                                                    | File in this repository                       | Licence                                                            |
