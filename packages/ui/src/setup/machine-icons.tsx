@@ -1,5 +1,7 @@
 // The machines' outline icons, from Rune Icons (Runeicons/runeicons, `public/normal/`, Apache
-// License 2.0): its 24px grid drawn at the app's icon size, the stroke scaled to the app's 1.6px.
+// License 2.0), on its 24-unit grid. The stroke is a tenth of the grid, as the app's own icons draw
+// 1.6 on their 16 (`icons.tsx`), so at any size both strokes are the same: 2px in the machines'
+// 20px tiles, as the laptop of the other computer's rows (`.other-mark`).
 import type { SVGProps } from "react";
 
 type IconProps = SVGProps<SVGSVGElement>;
