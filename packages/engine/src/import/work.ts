@@ -568,7 +568,10 @@ export function importEffectHandlers(options: {
         new Promise<BotRow | undefined>((resolve) => {
           const look = () => {
             const row = record.view((state) => state.bot(botId));
-            if (row?.status === "creating") return false;
+            // One being made, or with its file work not settled (a removal or a restore being
+            // written), is waited for; one gone is not.
+            const waiting = record.view((state) => state.botWorkWaiting(botId));
+            if (row !== undefined && (row.status === "creating" || waiting)) return false;
             resolve(row);
             return true;
           };
@@ -819,7 +822,10 @@ export function importEffectHandlers(options: {
         schedules: ReturnType<typeof schedulesOf>,
         product: Product,
       ) => {
-        let botId = record.view((state) => state.botOfSource(source));
+        const holder = () => record.view((state) => state.botOfSource(source));
+        let botId = holder();
+        // A bot still being removed or put back is waited for: one that left has freed its source.
+        if (botId !== undefined && (await settled(botId))?.status !== "ready") botId = holder();
         if (botId === undefined) {
           const made = commit("import.bot", `bot:${hash(source)}`, {
             source,
@@ -830,11 +836,14 @@ export function importEffectHandlers(options: {
           });
           botId = made.receipt.made[0];
           if (botId === undefined) return add(result.left, "botsRefused");
+          // Made by this run, so its Undo removes it; a bot found here is left out of that.
+          if (made.events.some((event) => event.kind === "import.bot")) result.made = true;
         }
         const row = await settled(botId);
+        // Given even when it is not ready, so a bot this run made can still be undone.
+        result.botId = botId;
         if (row?.status !== "ready")
           return add(result.left, `bot${upper(row?.status ?? "missing")}`);
-        result.botId = botId;
         await copyFiles(bot, botId, result);
         await copySkills(bot, botId, result);
         copySchedules(schedules.made, botId, result);
