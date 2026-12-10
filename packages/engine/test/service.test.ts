@@ -95,6 +95,7 @@ function stand(platform: "darwin" | "linux", home?: string): Stand {
       entry: ENTRY,
       version: "2.0.0",
       path: PATH,
+      env: {},
       unitFolder,
       uid: 501,
       euid: 501,
@@ -396,6 +397,78 @@ describe("service install", () => {
       expect(existsSync(s.unitFolder)).toBe(false);
       expect(existsSync(s.home)).toBe(false);
       expect(s.commands).toEqual([]);
+    }
+  });
+
+  it("carries where the person keeps the homes bots come from into each unit, and nothing else", async () => {
+    const env = {
+      OPENCLAW_STATE_DIR: "/made/up/person/open claw",
+      HERMES_HOME: "/made/up/person/.hermes",
+      OPENCLAW_WORKSPACE_DIR: "/made/up/person/work & <play>",
+      OPENCLAW_PROFILE: "work",
+      SECRET_TOKEN: "not-copied",
+    };
+    const mac = stand("darwin");
+    await runService(mac.options(["install", "--home", mac.home], { env }));
+    expect(readFileSync(mac.file, "utf8")).toBe(
+      plist(mac.home).replace(
+        `    <string>1</string>\n  </dict>`,
+        [
+          "    <string>1</string>",
+          "    <key>OPENCLAW_STATE_DIR</key>",
+          "    <string>/made/up/person/open claw</string>",
+          "    <key>OPENCLAW_WORKSPACE_DIR</key>",
+          "    <string>/made/up/person/work &amp; &lt;play&gt;</string>",
+          "    <key>HERMES_HOME</key>",
+          "    <string>/made/up/person/.hermes</string>",
+          "  </dict>",
+        ].join("\n"),
+      ),
+    );
+
+    const linux = stand("linux");
+    await runService(linux.options(["install", "--home", linux.home], { env }));
+    expect(readFileSync(linux.file, "utf8")).toBe(
+      unit(linux.home).replace(
+        `Environment="CLAWTRATE_ENGINE_SERVICE=1"\n`,
+        [
+          `Environment="CLAWTRATE_ENGINE_SERVICE=1"`,
+          `Environment="OPENCLAW_STATE_DIR=/made/up/person/open claw"`,
+          `Environment="OPENCLAW_WORKSPACE_DIR=/made/up/person/work & <play>"`,
+          `Environment="HERMES_HOME=/made/up/person/.hermes"`,
+          "",
+        ].join("\n"),
+      ),
+    );
+    for (const file of [mac.file, linux.file]) {
+      expect(readFileSync(file, "utf8")).not.toContain("OPENCLAW_PROFILE");
+      expect(readFileSync(file, "utf8")).not.toContain("not-copied");
+    }
+
+    // Unset, or set to nothing: the unit is as before.
+    const none = stand("linux");
+    await runService(none.options(["install", "--home", none.home], { env: { HERMES_HOME: "" } }));
+    expect(readFileSync(none.file, "utf8")).toBe(unit(none.home));
+  });
+
+  it("refuses to carry a folder that is relative or holds a control character: nothing is written and nothing runs", async () => {
+    for (const [name, value] of [
+      ["OPENCLAW_STATE_DIR", "openclaw-state"],
+      ["HERMES_HOME", "~/.hermes"],
+      ["OPENCLAW_WORKSPACE_DIR", "/made/up/a\nEnvironment=X=1"],
+      ["HERMES_HOME", "/made/up/\u0085next"],
+    ] as const) {
+      for (const platform of ["darwin", "linux"] as const) {
+        const s = stand(platform);
+        await expect(
+          runService(s.options(["install", "--home", s.home], { env: { [name]: value } })),
+        ).rejects.toThrow(
+          `${name} is set to ${JSON.stringify(value)}, which the service can't carry: it takes an absolute folder of printable characters. Set it to one and install again.`,
+        );
+        expect(existsSync(s.unitFolder)).toBe(false);
+        expect(existsSync(s.home)).toBe(false);
+        expect(s.commands).toEqual([]);
+      }
     }
   });
 

@@ -40,9 +40,16 @@ export const SYSTEMD_UNIT = "clawtrate-engine.service";
 export const SERVICE_LOG = "service.log";
 /**
  * Set to `1` by our own unit and by nothing else: how `serve` knows it runs under the service. It
- * is ours, not copied from the person's environment, of which only `HOME` and `PATH` are kept.
+ * is ours, not copied from the person's environment, of which only `HOME`, `PATH` and
+ * `CARRIED_ENV` are kept.
  */
 export const SERVICE_ENV = "CLAWTRATE_ENGINE_SERVICE";
+/**
+ * The variables that say where the person keeps the homes bots are brought over from, copied into
+ * the unit when they are set where `install` runs, so the service's engine finds the same homes.
+ * Nothing else of the environment is copied.
+ */
+export const CARRIED_ENV = ["OPENCLAW_STATE_DIR", "OPENCLAW_WORKSPACE_DIR", "HERMES_HOME"] as const;
 /** Past this size, the log is moved aside when `serve` starts under the service. */
 export const SERVICE_LOG_LIMIT = 10 * 1024 * 1024;
 /** A unit larger than this is not one of ours. */
@@ -163,6 +170,8 @@ export interface ServiceOptions {
   version: string;
   /** The `PATH` the command was run with: the service finds the agents' programs through it. */
   path: string;
+  /** The environment the command was run with: only `CARRIED_ENV` is read from it. */
+  env: Readonly<Record<string, string | undefined>>;
   /** Where the unit is kept: `~/Library/LaunchAgents` on macOS, `~/.config/systemd/user` on Linux. */
   unitFolder: string;
   uid: number;
@@ -180,6 +189,8 @@ interface UnitValues {
   personHome: string;
   path: string;
   log: string;
+  /** Each of `CARRIED_ENV` that is set, in that order, with its value. */
+  carried: readonly (readonly [string, string])[];
 }
 
 interface System {
@@ -275,7 +286,7 @@ function macSystem(folder: string, uid: number): System {
   return {
     file,
     marker,
-    render: ({ program, personHome, path, log }) =>
+    render: ({ program, personHome, path, log, carried }) =>
       [
         `<?xml version="1.0" encoding="UTF-8"?>`,
         `<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">`,
@@ -296,6 +307,10 @@ function macSystem(folder: string, uid: number): System {
         `    <string>${xml(path)}</string>`,
         `    <key>${SERVICE_ENV}</key>`,
         `    <string>1</string>`,
+        ...carried.flatMap(([name, value]) => [
+          `    <key>${name}</key>`,
+          `    <string>${xml(value)}</string>`,
+        ]),
         `  </dict>`,
         `  <key>WorkingDirectory</key>`,
         `  <string>${xml(personHome)}</string>`,
@@ -370,7 +385,7 @@ function linuxSystem(folder: string): System {
   return {
     file,
     marker,
-    render: ({ program, personHome, path, log }) =>
+    render: ({ program, personHome, path, log, carried }) =>
       [
         marker,
         "[Unit]",
@@ -384,6 +399,7 @@ function linuxSystem(folder: string): System {
         `Environment=${systemdValue(`HOME=${personHome}`)}`,
         `Environment=${systemdValue(`PATH=${path}`)}`,
         `Environment=${systemdValue(`${SERVICE_ENV}=1`)}`,
+        ...carried.map(([name, value]) => `Environment=${systemdValue(`${name}=${value}`)}`),
         `ExecStart=${[systemdProgram(program[0]!), ...program.slice(1).map(systemdWord)].join(" ")}`,
         "Restart=always",
         "RestartSec=5",
@@ -724,6 +740,32 @@ export async function runService(options: ServiceOptions): Promise<void> {
   return status(options, system, found, home, repair, json);
 }
 
+/**
+ * Each of `CARRIED_ENV` set in `env`, with its value; one that is not an absolute path of printable
+ * characters is refused, since the service would find another folder or none.
+ */
+function carriedEnv(
+  env: Readonly<Record<string, string | undefined>>,
+): (readonly [string, string])[] {
+  const carried: (readonly [string, string])[] = [];
+  for (const name of CARRIED_ENV) {
+    const value = env[name];
+    if (value === undefined || value === "") continue;
+    const printable = [...value].every((char) => {
+      const code = char.codePointAt(0) as number;
+      return code >= 0x20 && code !== 0x7f && (code < 0x80 || code > 0x9f);
+    });
+    if (!value.startsWith("/") || !printable) {
+      throw new Refusal(
+        `${name} is set to ${JSON.stringify(value)}, which the service can't carry: it takes an absolute folder of printable characters. Set it to one and install again.`,
+        "unit-value",
+      );
+    }
+    carried.push([name, value]);
+  }
+  return carried;
+}
+
 /** `value` as one word a shell reads back as it is. */
 const shellWord = (value: string): string =>
   /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
@@ -766,7 +808,8 @@ async function install(
   }
   const refused = options.platform === "linux" ? systemdProgramRefused(node) : undefined;
   if (refused !== undefined) throw new Refusal(refused, "unit-value");
-  const text = system.render({ program, personHome, path, log });
+  const carried = carriedEnv(options.env);
+  const text = system.render({ program, personHome, path, log, carried });
   if (found.kind === "other") throw leftAlone(system, found.what);
   const ask = () => answering(options, home);
   const stateNow = async () => system.stateOf(await starter(system.state));

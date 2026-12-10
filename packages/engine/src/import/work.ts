@@ -6,6 +6,8 @@ import { lstatSync, readdirSync, constants } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
 import { basename, join } from "node:path";
 import {
+  canReadHermesHome,
+  canReadOpenClawHome,
   findHermesHomes,
   findOpenClawHomes,
   readHermesHome,
@@ -105,13 +107,28 @@ function findHomes(from: ImportFrom): FoundHome[] {
   ];
 }
 
+/**
+ * The home read for a preview or an import. A chat archive is checked against its hash only when
+ * its chat is read, so a preview reads no archive.
+ */
 function readHome(found: FoundHome, from: ImportFrom): OpenClawHome {
-  if (found.product === "openclaw") return readOpenClawHome(found.dir, { home: from.home });
+  if (found.product === "openclaw") {
+    const workspaceDir = from.env.OPENCLAW_WORKSPACE_DIR;
+    return readOpenClawHome(found.dir, {
+      home: from.home,
+      checkArchives: false,
+      ...(workspaceDir === undefined ? {} : { workspaceDir }),
+    });
+  }
   return readHermesHome(
     found.dir,
     found.profile === undefined ? {} : { activeProfile: found.profile },
   );
 }
+
+/** Whether a home can be read, for the list of homes: its settings and databases opened, nothing else. */
+const canRead = (found: FoundHome): boolean =>
+  found.product === "openclaw" ? canReadOpenClawHome(found.dir) : canReadHermesHome(found.dir);
 
 const botSource = (product: Product, home: OpenClawHome, bot: OpenClawBot): string =>
   `${product}:${home.id}:${bot.id}`;
@@ -242,15 +259,12 @@ export function importReaders(options: {
     findHomes(importFrom).find((found) => found.id === payload.home);
   return {
     "import.homes"() {
-      const homes = findHomes(importFrom).map((found) => {
-        let readable = true;
-        try {
-          readHome(found, importFrom);
-        } catch {
-          readable = false;
-        }
-        return { id: found.id, product: found.product, name: basename(found.dir), readable };
-      });
+      const homes = findHomes(importFrom).map((found) => ({
+        id: found.id,
+        product: found.product,
+        name: basename(found.dir),
+        readable: canRead(found),
+      }));
       return { value: { homes } };
     },
 
@@ -597,10 +611,12 @@ export function importEffectHandlers(options: {
             add(left, "skillsTooLarge");
             continue;
           }
+          let whole = true;
           for (const file of files) {
             const read = await readSource(file.path, SKILL_MAX_BYTES);
             if (typeof read === "string") {
               add(left, notRead("skillFiles", read));
+              whole = false;
               continue;
             }
             try {
@@ -608,7 +624,13 @@ export function importEffectHandlers(options: {
             } catch (error) {
               if (!(error instanceof BotError)) throw error;
               add(left, "skillFilesUnwritten");
+              whole = false;
             }
+          }
+          // A skill with a file not written is not recorded, so the next import tries it again.
+          if (!whole) {
+            add(left, "skillsIncomplete");
+            continue;
           }
           added[`skills/${name}`] = "skill";
           add(came, "skills");
@@ -678,6 +700,9 @@ export function importEffectHandlers(options: {
           report();
           checkStop();
         };
+        // A chat whose read fails part way is cut short: what was read is kept, and no closing line
+        // is written. The next import finds the same task by the chat's source, reads the chat
+        // again from its start, and `newEntries` leaves out each message the task already has.
         const messages = chat.messages()[Symbol.asyncIterator]();
         let whole = true;
         for (;;) {

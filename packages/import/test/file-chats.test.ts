@@ -230,19 +230,25 @@ describe("the files an older chat list names", () => {
     ]);
   });
 
-  it("stop at the reader's limit of events in one chat, and say how many were left", async () => {
+  it("stop at the reader's limit of events in one chat, keeping the newest, and count how many were left", async () => {
     const dir = listHome({ "agent:main:main": { sessionId: "f-1" } });
     const lines = Array.from({ length: MAX_CHAT_EVENTS + 5 }, (_, index) =>
       JSON.stringify({ type: "message", id: `m${index}`, message: { role: "user", content: "x" } }),
     );
     writeFileSync(join(dir, SESSIONS, "f-1.jsonl"), `${lines.join("\n")}\n`);
     const chat = readOpenClawHome(dir).bots[0]?.chats[0];
-    expect(await all(chat?.messages() ?? [])).toHaveLength(MAX_CHAT_EVENTS);
+    const read = await all(chat?.messages() ?? []);
+    expect(read).toHaveLength(MAX_CHAT_EVENTS);
+    // The five oldest lines are the ones left.
+    expect(read[0]?.source.seq).toBe(6);
+    expect(read.at(-1)?.source.seq).toBe(MAX_CHAT_EVENTS + 5);
     expect(chat?.skipped).toEqual([
       {
         what: "5 events",
         where: join(dir, SESSIONS, "f-1.jsonl"),
         why: "over the reader's limit of events in one chat",
+        left: "eventsOverLimit",
+        count: 5,
       },
     ]);
   }, 30_000);

@@ -1,8 +1,9 @@
 // The few fields of `openclaw.json` the reader uses. Every other field is dropped here, so no
 // other value of the file can reach the result.
-import { readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { WHY, findInside, isFile } from "./files.ts";
+import { parseJson5 } from "./json5.ts";
 import type { Skipped } from "./types.ts";
 
 export type AgentEntry = {
@@ -70,16 +71,35 @@ function rosterOf(agents: Record<string, unknown>): AgentEntry[] | undefined {
   return undefined;
 }
 
-/** Reads `<dir>/openclaw.json`; a home without one has no roster. Undefined when it can't be read. */
+/**
+ * The settings file's text. It may be a link, as OpenClaw follows one: this file alone is opened
+ * through a link, read-only and only when what it leads to is a plain file. The home above it is
+ * the root, taken as given.
+ */
+function readSettingsText(dir: string): string {
+  const found = findInside(dir, "openclaw.json");
+  if (isFile(found)) return readFileSync(found.path, "utf8");
+  if (!("why" in found) || found.why !== WHY.link) throw new Error(WHY.notFile);
+  const fd = openSync(join(dir, "openclaw.json"), constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    if (!fstatSync(fd).isFile()) throw new Error(WHY.notFile);
+    return readFileSync(fd, "utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * Reads `<dir>/openclaw.json` as OpenClaw does, as JSON5 (json5.ts says how much of it); a home
+ * without one has no roster. Undefined when it can't be read.
+ */
 export function readConfig(dir: string, skipped: Skipped[]): HomeConfig | undefined {
   const found = findInside(dir, "openclaw.json");
   if ("why" in found && found.why === WHY.missing) return { explicitOwnership: false };
   let raw: unknown;
   try {
-    if (!isFile(found)) throw new Error("why" in found ? found.why : WHY.notFile);
-    raw = JSON.parse(readFileSync(found.path, "utf8"));
+    raw = parseJson5(readSettingsText(dir));
   } catch {
-    // OpenClaw writes plain JSON; a file edited by hand into JSON5 is not read here.
     skipped.push({ what: "settings", where: join(dir, "openclaw.json"), why: WHY.unreadable });
     return undefined;
   }

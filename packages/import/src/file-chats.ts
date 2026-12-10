@@ -7,14 +7,7 @@
 // OpenClaw, only plain files directly in the bot's own folder are read, by a name OpenClaw allows.
 import { closeSync, createReadStream } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import {
-  newBudget,
-  parseEvent,
-  reportOver,
-  shownPath,
-  type Budget,
-  type DatabaseIds,
-} from "./chats.ts";
+import { Newest, newBudget, parseEvent, reportOver, shownPath, type DatabaseIds } from "./chats.ts";
 import { WHY, entries, findInside, isDir } from "./files.ts";
 import { record, text, time, toMessage } from "./message.ts";
 import { isSafeSessionId, storeKey } from "./session-key.ts";
@@ -221,33 +214,42 @@ async function* events(
   }
 }
 
-/** The chat as OpenClaw shows it: one pass for navigation, then the lines on the path, a page at a time. */
+/**
+ * The chat as OpenClaw shows it: one pass for navigation, keeping the newest events the budget
+ * allows, then the lines on the path, a page at a time. A read that fails is said in `skipped`
+ * and thrown: the chat ends there as cut short.
+ */
 async function* readFileMessages(reading: Reading): AsyncGenerator<OpenClawMessage> {
   const { root, rel, where, skipped } = reading;
-  const fail = (error: unknown) => skipped.push({ what: "messages", where, why: whyOf(error) });
-  const budget: Budget = newBudget();
-  const lineOf: number[] = [];
-  const records: TreeRecord[] = [];
-  const isMessage: boolean[] = [];
+  const fail = (error: unknown) => {
+    skipped.push({ what: "messages", where, why: whyOf(error) });
+    return error;
+  };
+  const budget = newBudget();
+  const kept = new Newest<{ line: number; record: TreeRecord; isMessage: boolean }>(budget);
   try {
     for await (const [line, decoded] of events(root, rel)) {
-      if (budget.left <= 0) {
-        budget.over += 1;
-        continue;
-      }
-      budget.left -= 1;
       if ("why" in decoded)
         skipped.push({ what: "message", where: `${where} #${line}`, why: decoded.why });
       const event = "event" in decoded ? decoded.event : undefined;
-      lineOf.push(line);
-      records.push(event ? treeRecordOf(event) : {});
-      isMessage.push(event?.type === "message");
+      kept.push({
+        line,
+        record: event ? treeRecordOf(event) : {},
+        isMessage: event?.type === "message",
+      });
     }
   } catch (error) {
-    fail(error);
-    return;
+    throw fail(error);
   }
-  const selected = shownPath(records, isMessage, skipped, where);
+  const steps = kept.close();
+  const lineOf = steps.map((step) => step.line);
+  const isMessage = steps.map((step) => step.isMessage);
+  const selected = shownPath(
+    steps.map((step) => step.record),
+    isMessage,
+    skipped,
+    where,
+  );
   const reader = new Forward(() => events(root, rel));
   try {
     for (let start = 0; start < selected.length; start += PAGE) {
@@ -267,7 +269,7 @@ async function* readFileMessages(reading: Reading): AsyncGenerator<OpenClawMessa
       }
     }
   } catch (error) {
-    fail(error);
+    throw fail(error);
   } finally {
     await reader.close();
   }

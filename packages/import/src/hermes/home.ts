@@ -17,6 +17,7 @@ import {
   readText,
   skipUnlessMissing,
 } from "../files.ts";
+import { opens } from "../database.ts";
 import type {
   OpenClawBot,
   OpenClawFile,
@@ -67,6 +68,32 @@ export type HermesReadOptions = {
 };
 
 type Context = { homeId: string; skipped: Skipped[]; schedules: OpenClawSchedule[] };
+
+/**
+ * Whether the Hermes home at `dir` can be read, at the cost of a listing: the folder, each
+ * profile's settings, and each profile's database opened and closed again. No chat or file is read.
+ */
+export function canReadHermesHome(dir: string): boolean {
+  try {
+    realpathSync(dir);
+    const profiles = [dir];
+    const folder = findInside(dir, "profiles");
+    if (isDir(folder))
+      for (const entry of entries(folder.path))
+        if (entry.isDirectory() && PROFILE_NAME.test(entry.name) && entry.name !== DEFAULT)
+          profiles.push(join(folder.path, entry.name));
+    return profiles.every((profile) => {
+      const skipped: Skipped[] = [];
+      readProfileMeta(profile, skipped);
+      readSkillSettings(profile, skipped);
+      return (
+        skipped.every((each) => each.what !== "settings") && opens(profile, "state.db", "hermes")
+      );
+    });
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Reads the Hermes home at `dir` without changing it: every profile as a bot, with its files,

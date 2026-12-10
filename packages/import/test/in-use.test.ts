@@ -1,17 +1,23 @@
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { once } from "node:events";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { openDatabase } from "../src/database.ts";
-import { readOpenClawHome } from "../src/index.ts";
+import { MAX_CHAT_EVENTS } from "../src/limits.ts";
+import { RETRY_FOR_MS, openDatabase } from "../src/database.ts";
+import { readOpenClawHome, summarize } from "../src/index.ts";
 import {
+  agentDatabase,
   all,
   makeAgentDatabase,
   makeStateDatabase,
   message,
+  type Row,
   write,
+  writeChat,
   writeEvents,
 } from "./make-home.ts";
 
@@ -117,4 +123,115 @@ describe("a home OpenClaw has open", () => {
       bot: "main",
     });
   });
+});
+
+/** Removes `path` from another process after `ms`, while this one waits in a synchronous read. */
+function removeLater(path: string, ms: number) {
+  const child = spawn(
+    process.execPath,
+    ["-e", `setTimeout(() => require("node:fs").rmSync(${JSON.stringify(path)}), ${ms})`],
+    { stdio: "ignore" },
+  );
+  return once(child, "exit");
+}
+
+describe("a running OpenClaw's ordinary moments", () => {
+  it("reads a database once a write in progress ends within the wait", async () => {
+    const dir = home();
+    const journal = join(dir, `${AGENT}-journal`);
+    write(journal, "a write in progress");
+    const removed = removeLater(journal, 300);
+    const start = Date.now();
+    const opened = openDatabase(dir, AGENT, "agent");
+    const took = Date.now() - start;
+    await removed;
+    if ("why" in opened) throw new Error(opened.why);
+    opened.db.close();
+    expect(took).toBeGreaterThanOrEqual(250);
+    expect(took).toBeLessThan(RETRY_FOR_MS);
+  });
+
+  it("skips a database still mid-write when the wait is over", () => {
+    const dir = home();
+    write(join(dir, `${AGENT}-journal`), "a write that never ends");
+    const start = Date.now();
+    const opened = openDatabase(dir, AGENT, "agent");
+    const took = Date.now() - start;
+    expect(opened).toEqual({ why: "OpenClaw was not closed cleanly; open and close it once" });
+    expect(took).toBeGreaterThanOrEqual(RETRY_FOR_MS - 500);
+    expect(took).toBeLessThan(RETRY_FOR_MS + 1000);
+  });
+
+  it("counts messages archived or removed between its two passes, and ones written while it read, as not read this time", async () => {
+    const dir = tempDir("oc-live-");
+    write(join(dir, "workspace/SOUL.md"), "# Soul\n");
+    const rows: Row[] = Array.from({ length: 250 }, (_, index) => ({
+      seq: index + 1,
+      event: message(`m${index + 1}`, index % 2 ? "assistant" : "user", `Message ${index + 1}`),
+    }));
+    const db = agentDatabase(join(dir, AGENT));
+    writeChat(db, "agent:main:main", { sessionId: "s-1" }, [{ id: "s-1", rows }]);
+    db.close();
+    const home = readOpenClawHome(dir);
+    const chat = home.bots[0]?.chats[0];
+    if (!chat) throw new Error("no chat");
+    const reading = chat.messages();
+    // The first pass is over and the first page of the second is read.
+    const first = await reading.next();
+    expect(first.value?.text).toBe("Message 1");
+    const writer = new DatabaseSync(join(dir, AGENT), { enableForeignKeyConstraints: false });
+    writer.exec("DELETE FROM transcript_events WHERE session_id = 's-1' AND seq = 240");
+    writeEvents(writer, "s-1", [
+      { seq: 251, event: { ...message("m251", "user", "Late"), parentId: "m250" } },
+    ]);
+    writer.close();
+    const rest = await all({ [Symbol.asyncIterator]: () => reading });
+    expect(rest).toHaveLength(248);
+    expect(chat.skipped).toEqual([
+      {
+        what: "1 message",
+        where: `${dir}/${AGENT} (agent:main:main)`,
+        why: "archived or removed while the chat was read",
+        left: "messagesNotReadYet",
+        count: 1,
+      },
+      {
+        what: "1 message",
+        where: `${dir}/${AGENT} (agent:main:main)`,
+        why: "written while the chat was read",
+        left: "messagesNotReadYet",
+        count: 1,
+      },
+    ]);
+    expect(summarize(home).each[0]?.left.messagesNotReadYet).toBe(2);
+  });
+
+  it("keeps the newest events of a chat over the reader's limit, the newest window first", async () => {
+    const dir = tempDir("oc-long-");
+    write(join(dir, "workspace/SOUL.md"), "# Soul\n");
+    const rows = (prefix: string, count: number): Row[] =>
+      Array.from({ length: count }, (_, index) => ({
+        seq: index + 1,
+        event: message(`${prefix}${index}`, "user", `${prefix} ${index}`),
+      }));
+    const db = agentDatabase(join(dir, AGENT));
+    db.exec("BEGIN");
+    writeChat(db, "agent:main:main", { sessionId: "s-2" }, [
+      { id: "s-1", rows: rows("old", 10) },
+      { id: "s-2", rows: rows("new", MAX_CHAT_EVENTS - 3) },
+    ]);
+    db.exec("COMMIT");
+    db.close();
+    const home = readOpenClawHome(dir);
+    const chat = home.bots[0]?.chats[0];
+    const read = (await all(chat?.messages() ?? [])).map((each) => each.text);
+    // Room for three of the older window's ten: its last three.
+    expect(read.slice(0, 4)).toEqual(["old 7", "old 8", "old 9", "new 0"]);
+    expect(read).toHaveLength(MAX_CHAT_EVENTS);
+    expect(read.at(-1)).toBe(`new ${MAX_CHAT_EVENTS - 4}`);
+    expect(chat?.skipped).toContainEqual(
+      expect.objectContaining({ what: "7 events", left: "eventsOverLimit", count: 7 }),
+    );
+    expect(summarize(home).each[0]?.left.eventsOverLimit).toBe(7);
+  }, 120_000);
 });

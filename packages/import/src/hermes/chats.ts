@@ -11,6 +11,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { WHY } from "../files.ts";
 import { withDatabase } from "../database.ts";
+import { Refused } from "../streams.ts";
 import type {
   OpenClawChat,
   OpenClawMessage,
@@ -134,16 +135,16 @@ type Reading = {
   skipped: Skipped[];
 };
 
-/** One page of rows on a fresh connection, or undefined after saying in `skipped` why it can't be read. */
-function page(reading: Reading, sql: string, ...params: (string | number)[]): Row[] | undefined {
+/**
+ * One page of rows on a fresh connection. One that can't be read is said in `skipped` and thrown:
+ * the chat ends there as cut short, never as read to its end.
+ */
+function page(reading: Reading, sql: string, ...params: (string | number)[]): Row[] {
   const rows = withDatabase(reading.profile, DB, "hermes", (db) => db.prepare(sql).all(...params));
   if (!("why" in rows)) return rows;
-  reading.skipped.push({
-    what: "messages",
-    where: `${reading.path} (${reading.key})`,
-    why: fromDatabase(rows.why),
-  });
-  return undefined;
+  const why = fromDatabase(rows.why);
+  reading.skipped.push({ what: "messages", where: `${reading.path} (${reading.key})`, why });
+  throw new Refused(why);
 }
 
 /**
@@ -178,7 +179,6 @@ async function* readMessages(reading: Reading): AsyncGenerator<OpenClawMessage> 
           AND (m.display_order IS NULL OR m.display_identity IS NULL) LIMIT 1`,
       reading.key,
     );
-    if (!unslotted) return;
     indexed = unslotted.length === 0;
   }
   let after = Number.MIN_SAFE_INTEGER;
@@ -193,7 +193,6 @@ async function* readMessages(reading: Reading): AsyncGenerator<OpenClawMessage> 
       reading.key,
       after,
     );
-    if (!rows) return;
     for (const row of rows) {
       after = Number(row.sort_key);
       yielded += 1;
@@ -206,7 +205,7 @@ async function* readMessages(reading: Reading): AsyncGenerator<OpenClawMessage> 
     "SELECT count(*) AS n FROM messages WHERE session_id = ?",
     reading.key,
   );
-  const count = Number(total?.[0]?.n ?? 0) - yielded;
+  const count = Number(total[0]?.n ?? 0) - yielded;
   if (count > 0)
     reading.skipped.push({
       what: `${count} ${count === 1 ? "message" : "messages"}`,

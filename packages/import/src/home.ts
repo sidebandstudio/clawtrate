@@ -4,7 +4,7 @@ import { isAbsolute, join } from "node:path";
 import { normalizeAgentId } from "./agent-id.ts";
 import { countChats, readChats } from "./chats.ts";
 import { readConfig, type AgentEntry, type HomeConfig } from "./config.ts";
-import { withDatabase } from "./database.ts";
+import { opens, withDatabase, type DatabaseKind } from "./database.ts";
 import { readFileChats } from "./file-chats.ts";
 import { WHY, entries, findInside, isDir, readText } from "./files.ts";
 import { parseIdentity } from "./identity.ts";
@@ -23,11 +23,24 @@ import { readPicture, readWorkspaceFiles } from "./workspace.ts";
 
 const MAX_IDENTITY_BYTES = 4 * 1024 * 1024;
 const STATE_DB = "state/openclaw.sqlite";
-const agentDb = (id: string) => `agents/${id}/agent/openclaw-agent.sqlite`;
+const AGENT_DB = "openclaw-agent.sqlite";
+const agentDb = (id: string) => `agents/${id}/agent/${AGENT_DB}`;
 
 export type ReadOptions = {
   /** The person's home folder, for settings that name a folder with `~`. Without it, such a folder is skipped. */
   home?: string;
+  /**
+   * Check every chat archive against its hash while reading the home, so the summary counts a
+   * bad one before any message is read (the default). False leaves each part to be checked when
+   * its chat's messages are read, and counted then.
+   */
+  checkArchives?: boolean;
+  /**
+   * `OPENCLAW_WORKSPACE_DIR` as OpenClaw is run with it: the default bot's workspace when the
+   * settings name none (absolute, or under the home folder with `~`). Without it, the home's own
+   * `workspace` folder, as OpenClaw's own default for the home it runs on.
+   */
+  workspaceDir?: string;
 };
 
 type Context = {
@@ -48,8 +61,10 @@ export function readOpenClawHome(dir: string, options: ReadOptions = {}): OpenCl
   const context: Context = { dir, homeId, policy: homePolicy(dir), options, skipped };
   const config = readConfig(dir, skipped);
   const { bots, defaultId } = config ? readBots(context, config) : { bots: [] };
-  const read = withDatabase(dir, STATE_DB, "state", (db, path) =>
-    readSchedules(
+  const read = withDatabase(dir, STATE_DB, "state", (db, path) => {
+    // A busy database runs this again, so what it leaves is kept apart until it returns.
+    const left: Skipped[] = [];
+    const schedules = readSchedules(
       db,
       dir,
       homeId,
@@ -58,13 +73,15 @@ export function readOpenClawHome(dir: string, options: ReadOptions = {}): OpenCl
         ...(config?.cronStore === undefined ? {} : { configured: config.cronStore }),
         ...(options.home === undefined ? {} : { userHome: options.home }),
       },
-      skipped,
-    ),
-  );
+      left,
+    );
+    return { schedules, left };
+  });
   if ("why" in read && read.why !== WHY.missing) {
     skipped.push({ what: "database", where: join(dir, STATE_DB), why: read.why });
   }
-  const schedules = "why" in read ? [] : read;
+  if (!("why" in read)) skipped.push(...read.left);
+  const schedules = "why" in read ? [] : read.schedules;
   const home = {
     dir,
     id: homeId,
@@ -75,6 +92,25 @@ export function readOpenClawHome(dir: string, options: ReadOptions = {}): OpenCl
     skipped,
   };
   return { ...home, summary: summarize(home) };
+}
+
+/**
+ * Whether the OpenClaw home at `dir` can be read, at the cost of a listing: the folder, its
+ * settings, and each database it holds opened and closed again. No chat, file or archive is read.
+ */
+export function canReadOpenClawHome(dir: string): boolean {
+  try {
+    realpathSync(dir);
+    if (readConfig(dir, []) === undefined) return false;
+    const stores: [string, DatabaseKind][] = [[STATE_DB, "state"]];
+    const agents = findInside(dir, "agents");
+    if (isDir(agents))
+      for (const entry of entries(agents.path))
+        if (entry.isDirectory()) stores.push([agentDb(entry.name), "agent"]);
+    return stores.every(([rel, kind]) => opens(dir, rel, kind));
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -92,6 +128,9 @@ export function summarize(home: OpenClawHome): OpenClawSummary {
       unreadableStores: 0,
       scheduleKinds: 0,
       linkedFiles: 0,
+      messagesNotReadYet: 0,
+      eventsOverLimit: 0,
+      workspacesNotFound: 0,
     };
     const counted = [
       ...skipped.filter((entry) => owns(entry.bot)),
@@ -107,9 +146,7 @@ export function summarize(home: OpenClawHome): OpenClawSummary {
       left,
     };
   });
-  const skippedBots = skipped.filter(
-    (entry) => entry.what === "bot" || entry.what === "bot workspace",
-  ).length;
+  const skippedBots = skipped.filter((entry) => entry.what === "bot").length;
   const found = new Set(bots.map((bot) => bot.id));
   const noBot = (agent: string | undefined) => !found.has(ownerOf(agent) ?? "");
   return {
@@ -148,11 +185,18 @@ function readBots(
   const bots: OpenClawBot[] = [];
   for (const [id, entry] of roster) {
     const workspace = workspaceOf(context, id, entry, config, id === defaultId);
-    if ("why" in workspace) {
-      skipped.push({ what: "bot workspace", where: workspace.where, why: workspace.why });
-      continue;
-    }
-    bots.push(readBot(context, id, entry, workspace));
+    // A workspace not on this computer, or not read: the bot still comes, with its chats and
+    // the skills outside the workspace, and the folder is counted.
+    if ("why" in workspace)
+      skipped.push({
+        what: "bot workspace",
+        where: workspace.where,
+        why: workspace.why,
+        left: "workspacesNotFound",
+        count: 1,
+        bot: id,
+      });
+    bots.push(readBot(context, id, entry, "why" in workspace ? undefined : workspace));
   }
   reportRemovedBots(context, roster);
   return { bots, ...(defaultId === undefined ? {} : { defaultId }) };
@@ -178,17 +222,22 @@ function readBot(
   context: Context,
   id: string,
   entry: AgentEntry,
-  workspace: { path: string; outside: boolean },
+  workspace: { path: string; outside: boolean } | undefined,
 ): OpenClawBot {
   const { dir } = context;
   // This bot's own: tagged with it below, for the summary.
   const skipped: Skipped[] = [];
-  const identityText = readText(workspace.path, "IDENTITY.md", MAX_IDENTITY_BYTES);
-  const file = identityText === undefined ? {} : parseIdentity(identityText);
+  const identityText = workspace && readText(workspace.path, "IDENTITY.md", MAX_IDENTITY_BYTES);
+  const file = identityText ? parseIdentity(identityText) : {};
   const configured = entry.identity;
   const emoji = configured.emoji ?? file.emoji;
   const theme = configured.theme ?? file.theme;
-  const picture = readPicture(configured.avatar ?? file.avatar, workspace.path, skipped);
+  const avatar = configured.avatar ?? file.avatar;
+  // Without a workspace, only a picture that is an address comes.
+  const picture =
+    workspace || (avatar !== undefined && /^(https?|data):/i.test(avatar))
+      ? readPicture(avatar, workspace?.path ?? dir, skipped)
+      : undefined;
   const agentDir = entry.agentDir
     ? named(context, entry.agentDir)
     : builtRoot(context.policy, dir, `agents/${id}/agent`);
@@ -197,8 +246,12 @@ function readBot(
   }
   const skills = readSkills(
     [
-      { from: "workspace", root: workspace.path, rel: "skills" },
-      { from: "project", root: workspace.path, rel: ".agents/skills" },
+      ...(workspace
+        ? [
+            { from: "workspace" as const, root: workspace.path, rel: "skills" },
+            { from: "project" as const, root: workspace.path, rel: ".agents/skills" },
+          ]
+        : []),
       ...("path" in agentDir
         ? [{ from: "agent" as const, root: agentDir.path, rel: "skills" }]
         : []),
@@ -207,10 +260,23 @@ function readBot(
     skipped,
   );
   const owner = { home: context.homeId, agent: id };
-  const files = readWorkspaceFiles(workspace.path, skipped, workspace.outside);
+  const files = workspace ? readWorkspaceFiles(workspace.path, skipped, workspace.outside) : [];
   // Chat keys and window ids in the database: a file chat among them is not read twice.
   const ids = { keys: new Set<string>(), windows: new Set<string>() };
-  const chats = readChats(dir, agentDb(id), owner, skipped, ids);
+  // A bot whose settings move its agent folder keeps its database there (`<agentDir>/
+  // openclaw-agent.sqlite`). Its archive files are looked for in the home's
+  // `agents/<id>/sessions/cold`, where the default layout keeps them. One with no database in the
+  // moved folder is read where OpenClaw keeps it by default.
+  const moved = entry.agentDir !== undefined && "path" in agentDir ? agentDir.path : undefined;
+  const store = moved === undefined ? undefined : findInside(moved, AGENT_DB);
+  const own = store !== undefined && !("why" in store && store.why === WHY.missing);
+  const chats =
+    own && moved !== undefined
+      ? readChats(moved, AGENT_DB, owner, skipped, ids, context.options.checkArchives, {
+          root: dir,
+          rel: `agents/${id}/sessions/cold`,
+        })
+      : readChats(dir, agentDb(id), owner, skipped, ids, context.options.checkArchives);
   chats.push(...readFileChats(dir, owner, ids, skipped));
   context.skipped.push(...skipped.map((entry) => (entry.left ? { ...entry, bot: id } : entry)));
   return {
@@ -220,7 +286,7 @@ function readBot(
     ...(emoji === undefined ? {} : { emoji }),
     ...(theme === undefined ? {} : { theme }),
     ...(picture === undefined ? {} : { picture }),
-    workspace: workspace.path,
+    ...(workspace === undefined ? {} : { workspace: workspace.path }),
     ...("path" in agentDir ? { agentDir: agentDir.path } : {}),
     files,
     skills,
@@ -244,8 +310,10 @@ function workspaceOf(
   if (entry.workspace) return place(named(context, entry.workspace), entry.workspace);
   const shared = config.defaultWorkspace;
   if (isDefault) {
-    return shared
-      ? place(named(context, shared), shared)
+    if (shared) return place(named(context, shared), shared);
+    const moved = context.options.workspaceDir?.trim();
+    return moved
+      ? place(named(context, moved), moved)
       : place(builtRoot(policy, dir, "workspace"), join(dir, "workspace"));
   }
   if (!shared)
