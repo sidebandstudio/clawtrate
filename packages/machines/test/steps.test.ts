@@ -7,7 +7,7 @@ import { keepRunning } from "../src/keep.ts";
 import { remove } from "../src/remove.ts";
 import type { Answer, Looked } from "../src/transport.ts";
 import { update } from "../src/update.ts";
-import { fakeTransport, lines, LOCAL_SOCKET, type Table } from "./fake.ts";
+import { answer, fakeTransport, lines, LOCAL_SOCKET, stopped, type Table } from "./fake.ts";
 import {
   CODE,
   ENGINE_ID,
@@ -387,6 +387,158 @@ describe("connect", () => {
         "box",
       ),
     ).toMatchObject({ state: "connected", socketPath: longest });
+  });
+
+  it("never hands on a forward that ended during the pairing command or just after it", async () => {
+    // During: the forward ends while the command still runs, and `connect` answers without waiting
+    // for it; the code the command makes after that is dropped.
+    for (const how of ["end", "fail"] as const) {
+      const transport = fakeTransport(connectTable({ stdout: `${RUNNING}\n` }));
+      const run = transport.run.bind(transport);
+      let finish = (_answered: Answer): void => {};
+      transport.run = (name, command, options) => {
+        if (command !== PAIR) return run(name, command, options);
+        if (how === "end") transport.ending.end({ code: 255 });
+        else transport.ending.fail(new Error("the forward's process failed"));
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      };
+      const result = await connect(transport, "box");
+      finish(answer({ stdout: `${PAIRED}\n` }));
+      expect(result, how).toEqual({ state: "connect-failed", at: "forward" });
+      expect(transport.closed.count).toBe(1);
+      expect(JSON.stringify(result)).not.toContain(CODE);
+    }
+
+    // Just after: the command has answered with a good code, and the forward ends before the answer
+    // is read.
+    for (const how of ["end", "fail"] as const) {
+      const transport = fakeTransport(connectTable({ stdout: `${RUNNING}\n` }));
+      const run = transport.run.bind(transport);
+      transport.run = (name, command, options) => {
+        if (command !== PAIR) return run(name, command, options);
+        const answered = Promise.resolve(answer({ stdout: `${PAIRED}\n` }));
+        void answered.then(() =>
+          how === "end"
+            ? transport.ending.end({ code: 255 })
+            : transport.ending.fail(new Error("the forward's process failed")),
+        );
+        return answered;
+      };
+      const result = await connect(transport, "box");
+      expect(result, how).toEqual({ state: "connect-failed", at: "forward" });
+      expect(transport.closed.count).toBe(1);
+    }
+  });
+
+  it("leaves no rejection unhandled when the forward's end rejects", async () => {
+    const unhandled: unknown[] = [];
+    const listen = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", listen);
+    try {
+      const transport = fakeTransport(connectTable({ stdout: `${RUNNING}\n` }));
+      const run = transport.run.bind(transport);
+      transport.run = (name, command, options) => {
+        if (command === PAIR) transport.ending.fail(new Error("the forward's process failed"));
+        return run(name, command, options);
+      };
+      expect(await connect(transport, "box")).toEqual({ state: "connect-failed", at: "forward" });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", listen);
+    }
+  });
+
+  it("checks an abort itself: at the start, as the forward is held, and after the code", async () => {
+    const reason = new Error("aborted");
+
+    // Already aborted: nothing is called at all.
+    const early = fakeTransport(connectTable({ stdout: `${RUNNING}\n` }));
+    await expect(connect(early, "box", { signal: stopped(reason) })).rejects.toBe(reason);
+    expect(early.calls).toEqual([]);
+
+    // Aborted as the forward resolves: no code is asked for, and the forward is closed.
+    const atForward = new AbortController();
+    const held = fakeTransport(connectTable({ stdout: `${RUNNING}\n` }));
+    const forward = held.forward.bind(held);
+    held.forward = async (name, remotePort, options) => {
+      const made = await forward(name, remotePort, options);
+      atForward.abort(reason);
+      return made;
+    };
+    await expect(connect(held, "box", { signal: atForward.signal })).rejects.toBe(reason);
+    expect(runs(held)).toEqual([STATUS, "forward"]);
+    expect(held.closed.count).toBe(1);
+
+    // Aborted just after the pairing command answered with a good code: never connected.
+    const afterPair = new AbortController();
+    const paired = fakeTransport(connectTable({ stdout: `${RUNNING}\n` }));
+    const run = paired.run.bind(paired);
+    paired.run = async (name, command, options) => {
+      const answered = await run(name, command, options);
+      if (command === PAIR) afterPair.abort(reason);
+      return answered;
+    };
+    await expect(connect(paired, "box", { signal: afterPair.signal })).rejects.toBe(reason);
+    expect(runs(paired)).toEqual([STATUS, "forward", PAIR]);
+    expect(paired.closed.count).toBe(1);
+  });
+
+  it("refuses a socket path with a dot, a double dot, an empty part or a trailing slash", async () => {
+    for (const socketPath of [
+      "/made-up/../engine.sock",
+      "/made-up/./engine.sock",
+      "/made-up//engine.sock",
+      "/made-up/forwards/",
+      "/",
+      "/..",
+    ]) {
+      const transport = fakeTransport(
+        connectTable({ stdout: `${RUNNING}\n` }, undefined, { socketPath }),
+      );
+      expect(await connect(transport, "box"), socketPath).toEqual({
+        state: "connect-failed",
+        at: "forward",
+      });
+      expect(transport.closed.count).toBe(1);
+      expect(runs(transport)).toEqual([STATUS, "forward"]);
+    }
+    expect(
+      await connect(
+        fakeTransport(
+          connectTable({ stdout: `${RUNNING}\n` }, undefined, {
+            socketPath: "/made-up/a.b/..engine.sock",
+          }),
+        ),
+        "box",
+      ),
+    ).toMatchObject({ state: "connected" });
+  });
+
+  it("refuses a code from an engine that is not the one status said, or does not say which", async () => {
+    const made = { code: CODE, expiresAt: EXPIRES };
+    const other = "1c8d5f3a-0b2e-4d4c-9f6a-7b8c9d0e1f2a";
+    for (const reply of [
+      made,
+      { ...made, port: 4790 },
+      { ...made, engineId: ENGINE_ID },
+      { ...made, port: "4790", engineId: ENGINE_ID },
+      { ...made, port: 0, engineId: ENGINE_ID },
+      { ...made, port: 70000, engineId: ENGINE_ID },
+      { ...made, port: 4790.5, engineId: ENGINE_ID },
+      { ...made, port: 4790, engineId: ENGINE_ID.toUpperCase() },
+      { ...made, port: 4790, engineId: "../../x" },
+      { ...made, port: 4791, engineId: ENGINE_ID },
+      { ...made, port: 4790, engineId: other },
+    ]) {
+      const transport = fakeTransport(connectTable({ stdout: `${RUNNING}\n` }, json(reply)));
+      const result = await connect(transport, "box");
+      expect(result, JSON.stringify(reply)).toEqual({ state: "connect-failed", at: "pair" });
+      expect(transport.closed.count).toBe(1);
+      expect(JSON.stringify(result)).not.toContain(CODE);
+    }
   });
 
   it("keeps a version that is not a release's out", async () => {

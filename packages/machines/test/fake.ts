@@ -1,6 +1,13 @@
 // A made-up transport: it answers from a table and records every call. Nothing here reaches a
 // machine; a method the table has no answer for fails the test.
-import type { Answer, Forward, ForwardFailed, SettingsFile, Transport } from "../src/transport.ts";
+import type {
+  Answer,
+  Forward,
+  ForwardFailed,
+  SettingsFile,
+  StopSignal,
+  Transport,
+} from "../src/transport.ts";
 
 export interface Call {
   readonly method: keyof Transport;
@@ -25,11 +32,25 @@ export function answer(partial: Partial<Answer> = {}): Answer {
 /** The socket a held forward is at. */
 export const LOCAL_SOCKET = "/made-up/app-forwards/x7f3/engine.sock";
 
+/**
+ * Settles the `ended` of the last forward the fake held: it never settles unless a test says so.
+ * Before any forward, it does nothing.
+ */
+export interface Ending {
+  end(answer?: Partial<Answer>): void;
+  fail(error: unknown): void;
+}
+
 export function fakeTransport(
   table: Table,
-): Transport & { calls: Call[]; closed: { count: number } } {
+): Transport & { calls: Call[]; closed: { count: number }; ending: Ending } {
   const calls: Call[] = [];
   const closed = { count: 0 };
+  let settle: Ending = { end: () => {}, fail: () => {} };
+  const ending: Ending = {
+    end: (partial) => settle.end(partial),
+    fail: (error) => settle.fail(error),
+  };
   const record = (method: keyof Transport, args: readonly unknown[]) => {
     calls.push({ method, args });
   };
@@ -39,6 +60,7 @@ export function fakeTransport(
   return {
     calls,
     closed,
+    ending,
     async run(name, command, options) {
       record("run", [name, command, options]);
       const found = table.run?.[command];
@@ -57,10 +79,13 @@ export function fakeTransport(
       if (table.forward === undefined) return missing("forward");
       if (table.forward === "failed")
         return { state: "forward-failed", answer: answer({ code: 255 }) };
+      const ended = new Promise<Answer>((resolve, reject) => {
+        settle = { end: (partial) => resolve(answer(partial)), fail: reject };
+      });
       return {
         state: "forwarded",
         socketPath: typeof table.forward === "object" ? table.forward.socketPath : LOCAL_SOCKET,
-        ended: new Promise<Answer>(() => {}),
+        ended,
         close: async () => {
           closed.count += 1;
         },
@@ -75,6 +100,13 @@ export function fakeTransport(
       return table.peers === undefined ? missing("peersText") : table.peers;
     },
   };
+}
+
+/** A signal that has already aborted, with `reason` as its reason. */
+export function stopped(reason: unknown = new Error("aborted")): StopSignal {
+  const stop = new AbortController();
+  stop.abort(reason);
+  return stop.signal;
 }
 
 /** The script's answer: one `key=length:value` a line. */

@@ -21,6 +21,11 @@ export const CODE_PATTERN = /^[A-Z2-7]{20}$/;
 /** When a code ends: an ISO 8601 time as `Date` writes it. */
 export const EXPIRES_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
+/**
+ * An abort, at any point, rejects with the signal's reason, as the transport's calls do, and closes
+ * any forward held. A forward that ends before `connected` is returned is never handed on, and the
+ * code made for it is dropped.
+ */
 export async function connect(
   transport: Transport,
   name: string,
@@ -29,6 +34,7 @@ export async function connect(
   const { signal } = options;
   const box = boxNamed(transport, name);
   if (box === null) return { state: "bad-name" };
+  stopIfAborted(signal);
 
   const status = await box.run(
     scriptCommand(STATUS_SCRIPT, []),
@@ -49,20 +55,43 @@ export async function connect(
   const forward = await box.forward(enginePort, callOptions(FORWARD_TIMEOUT_MS, signal));
   if (forward.state !== "forwarded") return { state: "connect-failed", at: "forward" };
 
+  // Set once `ended` settles, either way: a forward that ended is never handed on.
+  let dropped = false;
+  const droppedNow = (): null => {
+    dropped = true;
+    return null;
+  };
+  const ended = forward.ended.then(droppedNow, droppedNow);
+
   // Every way out but `connected` closes the forward, a rejection or an abort included.
   let handed = false;
   try {
+    stopIfAborted(signal);
     if (!isSocketPath(forward.socketPath)) return { state: "connect-failed", at: "forward" };
-    const pair = await box.run(
-      scriptCommand(PAIR_SCRIPT, []),
-      callOptions(PAIR_TIMEOUT_MS, signal),
-    );
+    // Raced against the forward's end. A pairing command left running when the forward ends is
+    // still handled by the race, and its code is dropped.
+    const pair = await Promise.race([
+      box.run(scriptCommand(PAIR_SCRIPT, []), callOptions(PAIR_TIMEOUT_MS, signal)),
+      ended,
+    ]);
+    if (pair === null || dropped) return { state: "connect-failed", at: "forward" };
     const paired = isWhole(pair) && pair.code === 0 ? lastJsonObject(pair.stdout) : null;
     const code = typeof paired?.code === "string" ? paired.code : "";
     const expiresAt = typeof paired?.expiresAt === "string" ? paired.expiresAt : "";
-    if (!CODE_PATTERN.test(code) || !EXPIRES_PATTERN.test(expiresAt)) {
+    // The engine that made the code must be the one the forward leads to: the one `status` said.
+    const pairPort = typeof paired?.port === "number" ? portOf(String(paired.port)) : null;
+    const pairEngine = typeof paired?.engineId === "string" ? paired.engineId : "";
+    if (
+      !CODE_PATTERN.test(code) ||
+      !EXPIRES_PATTERN.test(expiresAt) ||
+      pairPort !== enginePort ||
+      !ENGINE_ID_PATTERN.test(pairEngine) ||
+      pairEngine !== engineId
+    ) {
       return { state: "connect-failed", at: "pair" };
     }
+    stopIfAborted(signal);
+    // Nothing above waits after the race, so `dropped` is as it was read there.
     handed = true;
     return {
       state: "connected",
@@ -82,13 +111,23 @@ export async function connect(
 
 /**
  * A socket path the transport may hand back: absolute, printable ASCII only (so its length is its
- * bytes), at most `SOCKET_PATH_LIMIT`.
+ * bytes), at most `SOCKET_PATH_LIMIT`, with no `.`, `..` or empty part and no trailing `/`.
  */
 export function isSocketPath(path: unknown): path is string {
   return (
     typeof path === "string" &&
     path.startsWith("/") &&
     path.length <= SOCKET_PATH_LIMIT &&
-    [...path].every((character) => character >= " " && character <= "~")
+    [...path].every((character) => character >= " " && character <= "~") &&
+    path
+      .slice(1)
+      .split("/")
+      .every((part) => part !== "" && part !== "." && part !== "..")
   );
+}
+
+/** Rejects as an aborted transport call does, with the signal's reason, when it has aborted. */
+function stopIfAborted(signal: StopSignal | undefined): void {
+  if (signal?.aborted !== true) return;
+  throw signal.reason ?? new Error("The call was aborted.");
 }
