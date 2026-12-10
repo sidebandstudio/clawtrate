@@ -71,7 +71,7 @@ describe("a run's results on the page", () => {
       step: "connect",
       status: "running",
       results: {
-        reach: { state: "reached", user: "aldo", hostName: FREE, port: 22 } as never,
+        reach: { state: "reached", user: "sam", hostName: FREE, port: 22 } as never,
         look: { state: "installed", home: FREE, note: FREE } as never,
         install: { state: "installed", version: FREE } as never,
         keepRunning: {
@@ -83,7 +83,7 @@ describe("a run's results on the page", () => {
       },
     };
     const shown = text(createElement(RunSteps, { run, here: "this Mac" }));
-    expect(shown).toContain(W.connectedLine("aldo"));
+    expect(shown).toContain(W.connectedLine("sam"));
     expect(shown).toContain(W.phone);
     expect(shown).not.toContain(FREE);
   });

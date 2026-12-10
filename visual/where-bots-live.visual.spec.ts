@@ -139,13 +139,13 @@ async function added(page: Page, name = "homelab") {
   return page.getByTestId("machine-run");
 }
 
-const REACHED = { state: "reached", user: "aldo", hostName: "devbox1.example.net", port: 22 };
+const REACHED = { state: "reached", user: "sam", hostName: "devbox1.example.net", port: 22 };
 const LOOKED = {
   state: "ready-to-install",
   system: "linux",
   arch: "x64",
-  user: "aldo",
-  home: "/home/aldo",
+  user: "sam",
+  home: "/srv/sam",
   engine: null,
 };
 const INSTALLED = { state: "installed", version: "0.9.0" };
@@ -398,9 +398,9 @@ for (const theme of ["dark", "light"] as const) {
 
       test("6: ready on a Linux machine whose bots would stop at sign-out", async ({ page }) => {
         await open(page, FOUND, theme);
-        const shown = await onMachine(page, "sudo loginctl enable-linger aldo");
+        const shown = await onMachine(page, "sudo loginctl enable-linger sam");
         await expect(shown.getByText("homelab is ready")).toBeVisible();
-        await expect(shown.getByText("sudo loginctl enable-linger aldo")).toBeVisible();
+        await expect(shown.getByText("sudo loginctl enable-linger sam")).toBeVisible();
         await picture(page, name("linger"));
       });
 
