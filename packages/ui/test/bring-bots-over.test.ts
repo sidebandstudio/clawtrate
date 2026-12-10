@@ -240,10 +240,9 @@ describe("the first run's block", () => {
   const page = (options: { found: Found; machine?: boolean; ready?: boolean }) =>
     text(
       renderToStaticMarkup(
-        createElement(
-          BridgeProvider,
-          { bridge },
-          createElement(FirstRun, {
+        createElement(BridgeProvider, {
+          bridge,
+          children: createElement(FirstRun, {
             agents: options.ready === false ? [agent("codex", "not-found")] : ONE,
             accounts: [],
             computer: options.machine ? "devbox1" : "this Mac",
@@ -252,7 +251,7 @@ describe("the first run's block", () => {
             onStart: () => {},
             onClose: () => {},
           }),
-        ),
+        }),
       ),
     );
 
