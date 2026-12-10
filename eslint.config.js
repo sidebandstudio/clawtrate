@@ -67,8 +67,16 @@ export default tseslint.config(
     // The machines package reads no file, starts no program, opens no socket and reads no
     // environment variable: everything comes through the transport it is handed.
     files: ["packages/machines/src/**/*.ts"],
-    languageOptions: { globals: {} },
     rules: {
+      // A name reaches the transport only through `box.ts`, which checks it first.
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector:
+            "MemberExpression[property.name=/^(run|resolve|known|forward)$/]:not([object.name='box'])",
+          message: "call the transport through boxNamed, which checks the name first",
+        },
+      ],
       "no-restricted-imports": [
         "error",
         {
@@ -91,6 +99,11 @@ export default tseslint.config(
         "EventSource",
       ],
     },
+  },
+  {
+    // The one file that hands a checked name to the transport.
+    files: ["packages/machines/src/box.ts"],
+    rules: { "no-restricted-syntax": "off" },
   },
   {
     // Metro reads its config as CommonJS.

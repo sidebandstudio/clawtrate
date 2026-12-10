@@ -15,7 +15,7 @@ Host=gpu-box  # the one with the card
 Host lab
 Include ~/.ssh/config.d/*
 `;
-const INCLUDED = "host Studio\nHOST pi-kitchen\n\tHost 'quoted' -oProxyCommand=x a;b\n";
+const INCLUDED = "host Studio 8080\nHOST pi-kitchen\n\tHost 'quoted' -oProxyCommand=x a;b\n";
 
 /** `tailscale status --json`, as its documented shape gives it, with only the fields read and a few more. */
 function peers(entries: Record<string, { DNSName: string; OS: string; Online: boolean }>) {

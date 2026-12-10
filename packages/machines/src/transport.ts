@@ -218,6 +218,7 @@ export interface Looked {
 
 /**
  * Why `look` stopped:
+ * - `bad-name`: the name is not one (as `reach`'s); nothing ran.
  * - `windows`: the box is Windows.
  * - `root`: the user's id on the box is 0, whatever its name.
  * - `unsupported-system`: any other system or machine type, or a Linux whose C library is not one
@@ -225,6 +226,7 @@ export interface Looked {
  * - `look-failed`: the answer could not be read.
  */
 export type LookFailure =
+  | { readonly state: "bad-name" }
   | { readonly state: "windows" }
   | { readonly state: "root" }
   | { readonly state: "unsupported-system" }

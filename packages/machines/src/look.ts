@@ -1,6 +1,7 @@
 // Looking at a reached machine: one fixed script, run by `sh` so the person's own shell does not
 // matter, that prints what the package needs one `key=length:value` a line. Only the home folder,
 // the user's name and the engine's version are kept, each checked against its pattern.
+import { boxNamed } from "./box.ts";
 import { callOptions, isHome, isVersion, isWhole, shellQuote, USER_PATTERN } from "./checks.ts";
 import type { EngineFound, LookResult, StopSignal, Transport } from "./transport.ts";
 
@@ -65,15 +66,17 @@ export async function look(
   name: string,
   options: { signal?: StopSignal } = {},
 ): Promise<LookResult> {
+  const box = boxNamed(transport, name);
+  if (box === null) return { state: "bad-name" };
   const call = callOptions(LOOK_TIMEOUT_MS, options.signal);
-  const answer = await transport.run(name, LOOK_COMMAND, call);
+  const answer = await box.run(LOOK_COMMAND, call);
   if (!isWhole(answer) || answer.code === 255) return { state: "look-failed" };
   const lines = readLines(answer.stdout);
   if (lines === null) return { state: "look-failed" };
   const system = lines.get("system");
   if (system === undefined) {
     if (lines.size > 0 || answer.code === 0) return { state: "look-failed" };
-    const probe = await transport.run(name, WINDOWS_PROBE, call);
+    const probe = await box.run(WINDOWS_PROBE, call);
     const windows = isWhole(probe) && probe.code === 0 && WINDOWS_ANSWER.test(probe.stdout);
     return { state: windows ? "windows" : "look-failed" };
   }

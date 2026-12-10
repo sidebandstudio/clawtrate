@@ -39,6 +39,8 @@ describe("the patterns", () => {
       "a@b",
       "a:b",
       "a".repeat(254),
+      "1234",
+      "0",
     ]) {
       expect(isHost(bad), bad).toBe(false);
     }

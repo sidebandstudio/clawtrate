@@ -1,6 +1,7 @@
 // Reaching the machine a person picked: their own SSH settings, their own known hosts, and one
 // do-nothing command. Each step stops at its first failure, with a fixed state.
-import { callOptions, HOST_NAME_PATTERN, isName, isWhole, portOf, USER_PATTERN } from "./checks.ts";
+import { boxNamed } from "./box.ts";
+import { callOptions, HOST_NAME_PATTERN, isWhole, portOf, USER_PATTERN } from "./checks.ts";
 import type { ReachFailure, ReachResult, StopSignal, Transport } from "./transport.ts";
 
 /** The command that proves the sign-in: it does nothing. */
@@ -52,9 +53,10 @@ export async function reach(
   options: { signal?: StopSignal } = {},
 ): Promise<ReachResult> {
   const { signal } = options;
-  if (!isName(name)) return { state: "bad-name" };
+  const box = boxNamed(transport, name);
+  if (box === null) return { state: "bad-name" };
 
-  const resolved = await transport.resolve(name, callOptions(RESOLVE_TIMEOUT_MS, signal));
+  const resolved = await box.resolve(callOptions(RESOLVE_TIMEOUT_MS, signal));
   if (!isWhole(resolved) || resolved.code !== 0) return { state: "ssh-failed" };
   const settings = readResolved(resolved.stdout);
   if (settings === null) return { state: "ssh-failed" };
@@ -62,16 +64,16 @@ export async function reach(
   if (user === "root") return { state: "root" };
 
   // With a host key alias, ssh looks the alias up alone, without the port.
-  const known = await transport.known(
+  const known = await box.known(
     hostKeyAlias ?? hostName,
     hostKeyAlias === null ? port : 22,
     callOptions(KNOWN_TIMEOUT_MS, signal),
   );
   if (!isWhole(known)) return { state: "ssh-failed" };
-  if (known.code === 1) return { state: "host-unknown", runOnce: runOnceLine(name) };
+  if (known.code === 1) return { state: "host-unknown", runOnce: runOnceLine(box.name) };
   if (known.code !== 0) return { state: "ssh-failed" };
 
-  const proof = await transport.run(name, TRUE_COMMAND, callOptions(TRUE_TIMEOUT_MS, signal));
+  const proof = await box.run(TRUE_COMMAND, callOptions(TRUE_TIMEOUT_MS, signal));
   if (proof.timedOut) return { state: "unreachable" };
   if (!isWhole(proof)) return { state: "ssh-failed" };
   // Any code but ssh's own is the box's: the sign-in worked. A box whose shell has no `true`

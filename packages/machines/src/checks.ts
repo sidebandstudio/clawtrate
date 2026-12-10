@@ -5,9 +5,9 @@ import type { Answer, CallOptions, StopSignal } from "./transport.ts";
 /**
  * A host as a person writes it in an SSH name or a `Host` line: a letter, digit or `_` first, then
  * letters, digits, `_`, `.` and `-`; at most 253 characters, a DNS name's longest. Never a `-`
- * first, so it is never read as an option.
+ * first, so it is never read as an option, and never digits alone, which `ssh` reads as an address.
  */
-export const HOST_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,252}$/;
+export const HOST_PATTERN = /^(?!\d+$)[A-Za-z0-9_][A-Za-z0-9_.-]{0,252}$/;
 
 /** A user name: a letter or `_` first, then letters, digits, `_`, `.` and `-`; at most 32. */
 export const USER_PATTERN = /^[A-Za-z_][A-Za-z0-9_.-]{0,31}$/;
