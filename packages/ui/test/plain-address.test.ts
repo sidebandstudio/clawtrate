@@ -173,7 +173,7 @@ describe("F-002: the address form at a plain ws:// address", () => {
       expect(behind, url).toContain(escaped(READ_MEANS));
       expect(behind, url).toContain(escaped(PLAIN_ASKS_WHY));
       expect(behind, url).toContain(escaped(TAILSCALE_FULL_LINE));
-      expect(commandText(behind), url).toContain(escaped(TAILSCALE_COMMAND));
+      expect(commandText(behind ?? ""), url).toContain(escaped(TAILSCALE_COMMAND));
       expect(behind, url).toContain('aria-label="Copy command"');
       expect(behind, url).toContain(escaped(PROFILE_LINE));
       // Nothing of it before the card: the line and the warning stay short.
@@ -240,7 +240,7 @@ describe("F-002: a connection at a plain ws:// address says what Clawtrate asks 
     expect(lan).not.toContain('data-testid="tailscale-way"');
     const tailnet = bar(connected(`ws://${ip(100, 101, 102, 103)}:18789`));
     expect(line(tailnet)).toBe(escaped(ASKS_READ_LINE));
-    expect(commandText(card(tailnet))).toContain(escaped(TAILSCALE_COMMAND));
+    expect(commandText(card(tailnet) ?? "")).toContain(escaped(TAILSCALE_COMMAND));
     // Not drawn as a warning, and never a cause for the gateway's grant.
     expect(lan).not.toContain("form-warning");
     expect(lan).not.toContain("because its address");
