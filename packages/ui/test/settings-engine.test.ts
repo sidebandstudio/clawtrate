@@ -168,7 +168,8 @@ describe("Settings on the engine", () => {
 
     const html = draw("gateway", true);
     expect(html).toContain('This Mac<span class="mh-tag">Your bots</span>');
-    expect(html).toContain("<small>Bots work while this Mac is on.</small>");
+    // The bots live here, and there are none yet.
+    expect(html).toContain("<small>No bots yet. Bots here work while this Mac is on.</small>");
     expect(html).toMatch(/data-testid="gateway-state">.*Running<\/span>/);
     expect(html).toContain("Add a machine");
     expect(html).toContain("Connect a phone to this Mac");

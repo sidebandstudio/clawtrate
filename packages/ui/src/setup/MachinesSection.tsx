@@ -125,6 +125,7 @@ function MachinesList({
   onPhones: () => void;
 }) {
   const bridge = useBridge();
+  const { bots } = useClawtrateState();
   const living = machines.find((each) => each.current)!;
   const use = (machine: Machine) =>
     void bridge.send(
@@ -140,7 +141,7 @@ function MachinesList({
           const opens = machine.kind !== "here" || machine.current;
           const line =
             machine.how === null
-              ? (machine.current ? W.hereOn : W.hereOff)(machine.name)
+              ? `${machine.current && bots.length === 0 ? `${W.noBots} ` : ""}${W.hereOff(machine.name)}`
               : sentence(W.how[machine.how]);
           return (
             <div
@@ -270,6 +271,15 @@ export function MachinePage({
           <State tone="ok">{W.connected(W.how[machine.how!])}</State>
         </div>
         <AgentsRow onClose={onClose} agents={engineAgents?.length ?? 0} />
+      </div>
+    ) : machine.kind === "ssh" && machine.state === null ? (
+      // Plain words: nothing is known of its connection while the app isn't working with it.
+      <div className="facts settings-card">
+        <div className="settings-card-row">
+          <span className="settings-card-text">
+            <span className="settings-card-title">{W.notInUse}</span>
+          </span>
+        </div>
       </div>
     ) : null;
   return (

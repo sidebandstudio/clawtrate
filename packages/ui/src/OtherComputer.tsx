@@ -43,7 +43,7 @@ export const OTHER_WORDS = {
   leadsHere: (host: string, here: string) => `It leads to ${host}, on ${here}.`,
   where: "Where do I get one?",
   openThere: "Clawtrate is open on that computer",
-  openThereLine: "There: Settings, Computer, Connect a phone, then Copy code.",
+  openThereLine: "There: Settings, Machines, Connect a phone, then Copy code.",
   noWindow: "It runs there with no window",
   forget: (name: string) => `Forget ${name}…`,
   phones: "Phones and other apps",
