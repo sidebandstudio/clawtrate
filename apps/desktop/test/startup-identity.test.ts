@@ -187,6 +187,8 @@ vi.mock("electron", () => {
       return app;
     },
     requestSingleInstanceLock: () => true,
+    // The app coming in front of the one the person was in: the window's own show and focus say it.
+    focus() {},
     quit() {
       recorded.quits += 1;
     },
