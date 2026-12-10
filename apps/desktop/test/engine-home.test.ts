@@ -218,6 +218,8 @@ describe("what the engine gets of the person's computer", () => {
     // Stands in for the builder of the starter that runs the person's tunnel program.
     tailscaleStarter: vi.fn(() => ({ run: vi.fn() })),
     thisComputer: vi.fn(() => computer),
+    // Stands in for the local network's set-up: nothing listens until the person turns it on.
+    realLan: vi.fn(() => ({ openssl: () => undefined, bonjour: {} as never })),
   });
   /** The environment the engine's programs get, the login shell's PATH in it. */
   const programs = { PATH: "/login/bin:/usr/bin" };
@@ -230,29 +232,41 @@ describe("what the engine gets of the person's computer", () => {
         { CLAWTRATE_REAL_AGENTS: "codex" },
       ]) {
         const real = fakes();
-        const given = fromThisComputer(engineReachesHome(kind), env, programs, real);
+        const given = fromThisComputer(engineReachesHome(kind), env, programs, real, "darwin");
         expect(given).toEqual({ computer });
         expect(given).not.toHaveProperty("importFrom");
         expect(given).not.toHaveProperty("setUp");
         expect(given).not.toHaveProperty("tunnel");
+        expect(given).not.toHaveProperty("lan");
         expect(real.realEngineOptions).not.toHaveBeenCalled();
         expect(real.setUpStarter).not.toHaveBeenCalled();
         expect(real.tailscaleStarter).not.toHaveBeenCalled();
+        expect(real.realLan).not.toHaveBeenCalled();
       }
   });
 
-  it("is the person's home to import from, installs and sign-ins there, and their tunnel program, for a person's own launch", () => {
+  it("is the person's home to import from, installs and sign-ins there, their tunnel program and the local network, for a person's own launch", () => {
     const real = fakes();
     const env = { HOME: "/the-person" };
-    const given = fromThisComputer(engineReachesHome("production"), env, programs, real);
+    const given = fromThisComputer(engineReachesHome("production"), env, programs, real, "darwin");
     expect(real.realEngineOptions).toHaveBeenCalledWith(env);
     expect(real.tailscaleStarter.mock.calls).toEqual([[programs]]);
+    // `openssl` is looked for on the login shell's PATH, as the engine's other programs are.
+    expect(real.realLan.mock.calls).toEqual([[programs.PATH, "darwin"]]);
     expect(given).toEqual({
       computer,
       importFrom: { home: "/the-person", env: {} },
       setUp: { home: "/the-person", start: real.setUpStarter.mock.results[0]!.value },
       tunnel: real.tailscaleStarter.mock.results[0]!.value,
+      lan: real.realLan.mock.results[0]!.value,
     });
+  });
+
+  it("gives Windows no local network, which the engine can't listen on there", () => {
+    const real = fakes();
+    const given = fromThisComputer(engineReachesHome("production"), {}, programs, real, "win32");
+    expect(given).not.toHaveProperty("lan");
+    expect(real.realLan).not.toHaveBeenCalled();
   });
 
   it("reaches the person's home in the engine's process only when the start says so", async () => {

@@ -25,6 +25,7 @@ import type { GatewaySettingsState } from "./gateway-settings.ts";
 import type { T3CodeState } from "./t3-sign-in.ts";
 import type { OtherComputer } from "./other-computer.ts";
 import type { MachineState } from "./ssh-machines.ts";
+import type { LanState, PhoneJoined } from "./phone-wifi.ts";
 
 export type ConnectionStatus =
   /** No gateway configured yet. */
@@ -184,6 +185,10 @@ export type ConnectionState = {
   otherComputer?: OtherComputer;
   /** The desktop app on its engine: the machine reached over SSH it keeps, and its latest run. */
   machine?: MachineState;
+  /** On the engine, to its owner: the engine on the local network; absent where it can't listen. */
+  lan?: LanState;
+  /** On the engine, to its owner: the latest phone or app that joined with a code. */
+  joined?: PhoneJoined;
 };
 
 /**

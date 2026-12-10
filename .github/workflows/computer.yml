@@ -7,31 +7,10 @@ name: Computer on a Mac
 # part way. The runner's image grants its job processes Screen Recording and Accessibility, which
 # the native helper inherits; nothing on a person's computer is driven. Only the check's lines,
 # the test window's record and a picture of the runner's desktop afterwards are uploaded.
+# By hand only: this computer's node is the gateway's path, and the app runs on its engine
+# (apps/desktop/src/engine/mode.ts).
 
 on:
-  pull_request:
-    paths:
-      - ".github/workflows/computer.yml"
-      - "e2e-packaged/computer/**"
-      - "apps/desktop/packaging/mac/computer.swift"
-      - "packages/core/src/computer-node.ts"
-      - "packages/core/src/this-mac.ts"
-      - "packages/core/src/node/computer-hands.ts"
-      - "tools/dev-gateway/src/cli.ts"
-      - "tools/dev-gateway/src/scenarios.ts"
-      - "tools/dev-gateway/src/scripts.ts"
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/computer.yml"
-      - "e2e-packaged/computer/**"
-      - "apps/desktop/packaging/mac/computer.swift"
-      - "packages/core/src/computer-node.ts"
-      - "packages/core/src/this-mac.ts"
-      - "packages/core/src/node/computer-hands.ts"
-      - "tools/dev-gateway/src/cli.ts"
-      - "tools/dev-gateway/src/scenarios.ts"
-      - "tools/dev-gateway/src/scripts.ts"
   workflow_dispatch:
 
 permissions:
