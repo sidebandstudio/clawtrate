@@ -861,7 +861,7 @@ beforeEach(async ({ task, annotate }) => {
     console.log(line.message);
     await annotate(line.message, line.type);
   }
-  if (!deviceId && !startsOnItsOwn(task.name)) await pairedSession();
+  if (!env.engine && !deviceId && !startsOnItsOwn(task.name)) await pairedSession();
 }, 15 * 60_000);
 // A check that set the app up itself leaves it on another gateway, with a new identity: the next
 // check pairs again. The pairing check alone ends in the paired session.
@@ -1705,28 +1705,45 @@ describe("the iOS app", () => {
     ]);
   });
 
+  /** A proxy to the check's engine, which the check cuts and restores, and the engine's address through it. */
+  const cuttableEngine = async () => {
+    const engine = env.engine;
+    if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+    const link = new Proxy(Number(new URL(engine.url).port), { sameHost: true });
+    onTestFinished(() => link.stop());
+    const url = new URL(engine.url);
+    url.port = new URL(await link.start()).port;
+    return { engine, link, url: url.toString() };
+  };
+
+  /** On the engine, reached through a proxy the check cuts: the chat and Task info keep the strip in view. */
   const chatStatus = async (duo: boolean) => {
-    const { key } = await gatewayTask("otto", "Workspace check");
-    onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
-    await gatewayCall("chat.send", {
-      sessionKey: key,
-      message: "Show your work",
-      idempotencyKey: key,
-    });
+    const { engine, link, url } = await cuttableEngine();
+    const [bot] = await engineBots(engine.url, engine.credential, [duo ? "Bram" : "Quill"]);
+    const key = await engineTask(
+      engine.url,
+      engine.credential,
+      bot!,
+      "Show your work",
+      "Workspace check",
+    );
+    launch({ fresh: true, engine: true, engineUrl: url });
     await steps("chat-status-connected", [
-      ...openBotTasks("otto"),
-      waitFor({ id: "bot-tasks-otto" }),
+      waitFor({ id: "home" }, 120_000),
+      waitFor({ id: `bot-${bot}` }, 60_000),
+      ...openBotTasks(bot!),
+      waitFor({ id: `bot-tasks-${bot}` }),
       waitFor({ id: `task-${lit(key)}` }),
       tap({ id: `task-${lit(key)}` }),
-      waitFor({ id: "run-line", text: "Worked.* · 2 actions.*" }, 120_000),
-      waitFor(lit("I listed my workspace and read my instructions. Both steps are shown above.")),
+      waitFor(lit(ENGINE_REPLY), 120_000),
+      see({ id: "turn-bot" }),
       notSee({ id: "status-strip" }),
       notSee({ id: "shortened-note" }),
       notSee({ id: "reply-ellipsis" }),
       notSee({ id: "reply-show-all" }),
     ]);
     await shoot("chat-whole-reply");
-    await proxy.cut();
+    await link.cut();
     try {
       await steps("chat-status-dropped", [waitFor({ id: "status-strip" })]);
       const checkStrip = async () => {
@@ -1751,7 +1768,7 @@ describe("the iOS app", () => {
         }
       }
     } finally {
-      await proxy.restore();
+      await link.restore();
     }
     await steps("chat-status-restored", [
       waitGone({ id: "status-strip" }, 120_000),
@@ -1763,7 +1780,7 @@ describe("the iOS app", () => {
       waitFor({ id: "task-info" }),
       notSee({ id: "status-strip" }),
     ]);
-    await proxy.cut();
+    await link.cut();
     try {
       await steps("task-info-disconnected", [waitFor({ id: "status-strip" })]);
       const at = await layout();
@@ -1775,23 +1792,30 @@ describe("the iOS app", () => {
       expect(strips[0]!.y1).toBeGreaterThanOrEqual(info.y1);
       await shoot("task-info-disconnected");
     } finally {
-      await proxy.restore();
+      await link.restore();
     }
     await steps("task-info-restored", [
       waitGone({ id: "status-strip" }, 120_000),
       tap({ id: "back", text: "Back to chat" }),
       waitFor({ id: "chat-more" }),
       tap({ id: "back" }),
-      waitFor({ id: "bot-tasks-otto" }),
+      waitFor({ id: `bot-tasks-${bot}` }),
       ...backToBots(),
       waitFor({ id: "home" }),
     ]);
   };
 
-  it("F-665: iPhone chat and Task info keep connection notices in view", () => chatStatus(false));
+  it(
+    "on the engine: F-665: iPhone chat and Task info keep connection notices in view",
+    { tags: ["engine"] },
+    () => chatStatus(false),
+  );
   if (process.env.CLAWTRATE_IOS_FORM === "duo") {
-    it("F-622 F-665: folded iPhone Duo keeps chat and Task info notices in view", () =>
-      chatStatus(true));
+    it(
+      "on the engine: F-622 F-665: folded iPhone Duo keeps chat and Task info notices in view",
+      { tags: ["engine"] },
+      () => chatStatus(true),
+    );
   }
 
   it("F-673: a bot's whole draft can be copied, discarded and brought back on iPhone", async () => {
