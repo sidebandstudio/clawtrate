@@ -404,12 +404,14 @@ function instructionsOf(state: StateView, payload: Payload): Payload {
 
 /** What a bot's file work settles in its row. */
 function settle(state: StateView, command: Command, newId: () => string): Decision {
-  const { botId, work, ok, bot, entry, failure, rename, requestId, makeId, pictureSet } =
+  const { botId, work, ok, bot, set, entry, failure, rename, requestId, makeId, pictureSet } =
     command.payload as {
       botId: string;
       work: BotWork;
       ok: boolean;
       bot?: Bot;
+      /** The settings a change queued by the version before this one named. */
+      set?: Payload;
       entry?: string | null;
       failure?: BotFailure;
       rename?: { id: string; by: "person" | "bot" | "undo"; taskId?: string; undoes?: string };
@@ -436,7 +438,10 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
   // The command the work was for, so what waits on it knows its own report.
   if (typeof requestId === "string") patch.requestId = requestId;
   if (ok && bot !== undefined) patch.bot = bot;
-  // What the row takes once it is written: a new name or picture. Never a setting the file held.
+  // What the row takes from the work: a change queued before settings were set by their command
+  // (written or not, so nothing is lost), and once written a new name or picture. Never what the
+  // file held.
+  if (set !== undefined) patch.set = set;
   if (ok && rename !== undefined && bot !== undefined) patch.name = bot.name;
   if (ok && pictureSet === true && bot !== undefined) {
     Object.assign(patch, { picture: bot.picture, pictureRev: row.pictureRev + 1 });
@@ -488,18 +493,20 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
  * so a folder that cannot be written is never tried again and again.
  */
 function catchUp(state: StateView, command: Command, decided: Decision): Decision {
-  const { botId, work, ok, bot, rename, pictureSet } = command.payload as {
+  const { botId, work, ok, bot, rename, pictureSet, set } = command.payload as {
     botId: string;
     work: BotWork;
     ok: boolean;
     bot?: Bot;
     rename?: unknown;
     pictureSet?: true;
+    set?: Payload;
   };
   if ("refused" in decided || work !== "change" || !ok || bot === undefined) return decided;
   const row = state.bot(botId);
   if (row?.status !== "ready") return decided;
-  const now: Payload = { ...heldBot(row) };
+  const now: Payload = { ...heldBot(row), ...set };
+  if (now.label === null) delete now.label;
   if (rename !== undefined) now.name = bot.name;
   if (pictureSet === true) now.picture = bot.picture;
   const held = parseBot(botJson(now as unknown as Bot), botId);
@@ -900,7 +907,8 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     const { payload } = event;
     const id = String(payload.botId);
     const was = db.prepare("SELECT status FROM bots WHERE id = ?").get(id)?.status;
-    // Only a name or a picture, once written: never a setting read from a file.
+    // Only a change queued before settings were set by their command: never one read from a file.
+    if (payload.set !== undefined) setColumns(db, id, payload.set as Payload);
     if (typeof payload.name === "string") {
       db.prepare("UPDATE bots SET name = ? WHERE id = ?").run(payload.name, id);
     }

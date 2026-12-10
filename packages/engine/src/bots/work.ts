@@ -53,6 +53,17 @@ const text = (payload: Payload, key: string): string => String(payload[key]);
 const entryOf = (payload: Payload): string | null =>
   typeof payload.entry === "string" ? payload.entry : null;
 
+/**
+ * The settings a change queued by the version before this one names: the row takes them when it
+ * settles, written or not, once. A change queued now names none: they were set by its command.
+ */
+function settingsBefore(payload: Payload): Payload | undefined {
+  if (payload.change === undefined) return undefined;
+  const { name: _name, ...set } = payload.change as Payload;
+  if (typeof payload.subscription === "string") set.subscription = payload.subscription;
+  return Object.keys(set).length === 0 ? undefined : set;
+}
+
 /** The report of a bot's file work: what it left, or the code of why it failed. Never retried. */
 function report(
   work: BotWork,
@@ -61,10 +72,12 @@ function report(
   return async (effect): Promise<EffectReport> => {
     const botId = text(effect.payload, "botId");
     const { requestId, makeId } = effect.payload;
+    const before = settingsBefore(effect.payload);
     const asked = {
       ...(typeof requestId === "string" ? { requestId } : {}),
       // An undo's removal: its report marks the make's line undone.
       ...(typeof makeId === "string" ? { makeId } : {}),
+      ...(before === undefined ? {} : { set: before }),
     };
     try {
       const done = await run(effect.payload);
@@ -132,11 +145,14 @@ export function botEffectHandlers(
     })),
     "bot.change": report("change", (payload) => {
       const botId = text(payload, "botId");
-      // A rename's new name, which the row takes once it is written.
-      const { name } = payload;
-      const next = { ...heldNow(botId), ...(typeof name === "string" ? { name } : {}) };
+      // A rename's new name, which the row takes once it is written; one queued before names it in
+      // its change, with the settings it carried.
+      const { name = payload.name, ...set } = (payload.change ?? {}) as Payload;
+      const next: Payload = { ...heldNow(botId), ...set };
+      if (typeof name === "string") next.name = name;
+      if (next.label === null) delete next.label;
       return {
-        bot: writeBot(botsRoot, botId, next),
+        bot: writeBot(botsRoot, botId, next as unknown as Bot),
         ...(payload.rename === undefined ? {} : { rename: payload.rename }),
       };
     }),

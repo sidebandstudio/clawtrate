@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import {
   BOT_COPY_DEPTH_MAX,
@@ -522,6 +522,59 @@ describe("bots in the record", () => {
       expect(kept()).toMatchObject(expected);
     }
     await worker.stop();
+  });
+
+  it("settles file work the version before queued: nothing lost, nothing left queued", async () => {
+    const root = tempDir("bots-");
+    const path = recordPath();
+    const first = testRecord(path, { newId: randomUUID });
+    const worker = first.startWorker({ handlers: botEffectHandlers(first, root) });
+    commit(first, "bot.create", NOTES);
+    await worker.drain();
+    await worker.stop();
+    commit(first, "bot.update", { botId: "notes", model: "m-old", label: "Old" }, "u-1");
+    commit(first, "bot.rename", { botId: "notes", name: "Journal" }, "r-1");
+    const owl = { creature: "owl", colour: "teal" };
+    commit(first, "bot.picture", { botId: "notes", picture: owl }, "p-1");
+    first.close();
+    // As the version before queued them: the settings in the change, and the row without them.
+    const db = new DatabaseSync(path);
+    const queued = db
+      .prepare("SELECT effect_id, payload_json FROM effects WHERE kind = 'bot.change'")
+      .all();
+    for (const { effect_id, payload_json } of queued) {
+      const { name, ...rest } = JSON.parse(String(payload_json)) as Frame;
+      const before =
+        name === undefined
+          ? { ...rest, change: { model: "m-old", label: "Old" } }
+          : { ...rest, change: { name } };
+      db.prepare("UPDATE effects SET payload_json = ? WHERE effect_id = ?").run(
+        JSON.stringify(before),
+        String(effect_id),
+      );
+    }
+    db.prepare("UPDATE bots SET model = NULL, label = NULL WHERE id = 'notes'").run();
+    db.close();
+
+    const second = testRecord(path, { newId: randomUUID });
+    await second.startWorker({ handlers: botEffectHandlers(second, root) }).drain();
+    const done = { name: "Journal", model: "m-old", label: "Old", picture: owl };
+    expect(second.shell().bots.find((bot) => bot.id === "notes")).toMatchObject({
+      ...done,
+      failure: null,
+    });
+    expect(JSON.parse(readFileSync(join(root, "notes", "bot.json"), "utf8"))).toMatchObject(done);
+    const after = new DatabaseSync(path);
+    onTestFinished(() => after.close());
+    expect(after.prepare("SELECT pending FROM bots WHERE id = 'notes'").get()).toEqual({
+      pending: 0,
+    });
+    // Each ran and settled; a write that overlapped another caught the file up once more.
+    const statuses = after
+      .prepare("SELECT DISTINCT status FROM effects WHERE kind LIKE 'bot.%'")
+      .all()
+      .map((row) => row.status);
+    expect(statuses).toEqual(["succeeded"]);
   });
 
   it("opens a record from before closed bots with every bot open", () => {
