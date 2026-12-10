@@ -353,7 +353,7 @@ export function AccountRow({
         onClick={onOpen}
       >
         {agent ? (
-          <AgentLogo logo={agent} className="b-logo" />
+          <AgentLogo logo={agent} className="b-agent-logo" />
         ) : (
           <ProviderLogo logo={logo ?? null} name={providerName(account.provider)} />
         )}

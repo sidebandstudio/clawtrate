@@ -129,22 +129,10 @@
   cursor: pointer;
 }
 
+/* The agent's tile (agent-logo.css), at first run's size. */
 .fr-mark {
-  display: grid;
-  flex: none;
-  place-items: center;
   width: 36px;
   height: 36px;
-  border-radius: 10px;
-  background: var(--bg-pane);
-  /* Its edge, where the card is as light as the tile. */
-  box-shadow: inset 0 0 0 1px var(--border);
-  color: var(--text);
-}
-
-.fr-mark svg {
-  width: 22px;
-  height: 22px;
 }
 
 .fr-state {

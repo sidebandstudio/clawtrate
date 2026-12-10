@@ -145,7 +145,7 @@ describe("where a letter mark stood", () => {
         onClose: () => {},
       }),
     );
-    const shown = tiles(html, "fr-mark");
+    const shown = tiles(html, "agent-tile fr-mark");
     expect(shown).toEqual([
       { logo: "claude-code", hidden: true, text: "", svg: true },
       { logo: "codex", hidden: true, text: "", svg: true },
@@ -161,7 +161,8 @@ describe("where a letter mark stood", () => {
       ["codex:codex", "codex"],
     ] as const) {
       for (const engine of [true, false]) {
-        const shown = tiles(row(account(id), engine), "b-logo");
+        // The one tile everywhere: the account row draws the same part as first run, at its size.
+        const shown = tiles(row(account(id), engine), "agent-tile b-agent-logo");
         expect(shown, `${id} engine=${engine}`).toEqual([
           { logo, hidden: true, text: "", svg: true },
         ]);
