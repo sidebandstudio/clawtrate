@@ -35,7 +35,7 @@ import { tailscaleStarter } from "./tunnel/tunnel.ts";
 import { PortTakenError, startEngine, type Engine } from "./start.ts";
 import { runUpdate, UPDATE_FEED } from "./update.ts";
 import { UPDATE_KEYS } from "./update-keys.ts";
-import { ENGINE_TEAM_ID, ENGINE_VERSION } from "./version.ts";
+import { DEFAULT_FEED, ENGINE_FEED, ENGINE_TEAM_ID, ENGINE_VERSION } from "./version.ts";
 import { ENGINE_PROTOCOL } from "./wire/frames.ts";
 
 /** The owner's secret is refused past this many bytes. */
@@ -286,11 +286,19 @@ async function updateCommand(argv: readonly string[]): Promise<void> {
 /**
  * What `--version` prints: one line a person reads, or with `json` one JSON object. Its `team` is
  * the signing team `update` checks on macOS, or null for a build given none, which skips that check.
+ * A build given a feed other than the release's says it: `feed` in the object, and in the line.
  */
-export function versionText(json: boolean): string {
+export function versionText(json: boolean, feed: string = ENGINE_FEED): string {
+  const otherFeed = feed === DEFAULT_FEED ? undefined : feed;
   if (json) {
     const team = ENGINE_TEAM_ID ?? null;
-    return `${JSON.stringify({ version: ENGINE_VERSION, protocol: ENGINE_PROTOCOL, schema: SCHEMA_VERSION, team })}\n`;
+    const said = {
+      version: ENGINE_VERSION,
+      protocol: ENGINE_PROTOCOL,
+      schema: SCHEMA_VERSION,
+      team,
+    };
+    return `${JSON.stringify(otherFeed === undefined ? said : { ...said, feed: otherFeed })}\n`;
   }
   const which =
     ENGINE_VERSION === "source"
@@ -298,7 +306,8 @@ export function versionText(json: boolean): string {
       : ENGINE_VERSION === "unversioned"
         ? ", an unversioned build"
         : ` ${ENGINE_VERSION}`;
-  return `clawtrate-engine${which}, protocol ${ENGINE_PROTOCOL}, record schema ${SCHEMA_VERSION}\n`;
+  const updates = otherFeed === undefined ? "" : `, updates from ${otherFeed}`;
+  return `clawtrate-engine${which}, protocol ${ENGINE_PROTOCOL}, record schema ${SCHEMA_VERSION}${updates}\n`;
 }
 
 const PERSON_COMMANDS = new Set(["serve", "pair", "status", "sharing", "tunnel"]);

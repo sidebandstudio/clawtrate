@@ -1326,6 +1326,37 @@ describe("pair", () => {
     }
   });
 
+  it("--here makes a code for this computer itself, with no address, and keeps nothing", async () => {
+    const { personHome, home } = homes();
+    // No tunnel and no host kept: a code for another computer could not be made.
+    const serving = await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
+    const text = await pairIn(personHome, ["--home", home, "--here"]);
+    const code = codeOf(text);
+    expect(text).toMatch(
+      new RegExp(`^Code: ${code}\nGood once, until .+, from this computer only\\.\n$`),
+    );
+    expect(existsSync(join(home, SERVE_FILE))).toBe(false);
+    // The code lets a client in on the engine's own loopback name and port.
+    const peer = await connect(serving.engine.port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name: "Mac" } });
+    expect(await peer.next()).toMatchObject({
+      t: "welcome",
+      device: { token: expect.any(String) },
+    });
+  });
+
+  it("--here is given alone, and says to run serve when no engine runs", async () => {
+    const { personHome, home } = homes();
+    for (const other of [["--host", HOST], ["--tailscale"]]) {
+      await expect(pairIn(personHome, ["--home", home, "--here", ...other])).rejects.toThrow(
+        new Refusal("--here can't be given with --host or --tailscale.", "usage"),
+      );
+    }
+    await expect(pairIn(personHome, ["--home", home, "--here"])).rejects.toMatchObject({
+      reason: "no-engine",
+    });
+  });
+
   it("says to run serve when no engine runs in the home", async () => {
     const { personHome, home } = homes();
     await expect(pairIn(personHome, ["--home", home, "--host", HOST])).rejects.toThrow(
@@ -1420,6 +1451,12 @@ describe("pair", () => {
   });
 });
 
+const reasonOfPair = (promise: Promise<unknown>) =>
+  promise.then(
+    () => "none",
+    (error: unknown) => refusalOf(error),
+  );
+
 describe("--json", () => {
   it("status gives one object, for a running engine and for none", async () => {
     const { personHome, home } = homes();
@@ -1460,6 +1497,22 @@ describe("--json", () => {
     const peer = await connect(serving.engine.port, { host: HOST });
     peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code: said.code, name: "Phone" } });
     expect(await peer.next()).toMatchObject({ t: "welcome" });
+  });
+
+  it("pair --here gives the code and when it ends, and nothing else", async () => {
+    const { personHome, home } = homes();
+    const serving = await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
+    const text = await pairIn(personHome, ["--home", home, "--here", "--json"]);
+    expect(text.endsWith("}\n") && text.split("\n").length).toBe(2);
+    const said = JSON.parse(text) as { code: string; expiresAt: string };
+    expect(said).toEqual({ code: expect.any(String), expiresAt: expect.any(String) });
+    expect(new Date(said.expiresAt).toISOString()).toBe(said.expiresAt);
+    const peer = await connect(serving.engine.port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code: said.code, name: "Mac" } });
+    expect(await peer.next()).toMatchObject({ t: "welcome" });
+    expect(
+      await reasonOfPair(pairIn(personHome, ["--home", home, "--here", "--host", HOST, "--json"])),
+    ).toBe("usage");
   });
 
   it("refuses with a fixed word, never a sentence or the code", async () => {
