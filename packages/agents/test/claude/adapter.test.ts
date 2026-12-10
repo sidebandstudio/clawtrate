@@ -476,6 +476,37 @@ describe("the Claude Code adapter, against recordings", () => {
     expect(await watched.ended("t2")).toMatchObject({ outcome: "finished" });
     played.player.finish();
   });
+
+  it("leaves out a usage limit's reset time that is not a date, and the next turn runs", async () => {
+    for (const resetsAt of [1e20, Infinity, NaN, -1e20]) {
+      const played = play(rejectedBeforeFirstResult(resetsAt));
+      const [first, second] = prompts(played.recording);
+      const watched = await open(played);
+      await watched.session.startTurn({ turnId: "t1", text: first!, files: [] });
+      expect(await watched.ended("t1")).toEqual({
+        type: "turn_ended",
+        turnId: "t1",
+        outcome: "failed",
+        failure: { kind: "usage_limit", message: expect.stringContaining("401") },
+      });
+      await watched.session.startTurn({ turnId: "t2", text: second!, files: [] });
+      expect(await watched.ended("t2")).toMatchObject({ outcome: "finished" });
+      played.player.finish();
+    }
+  });
+
+  it("gives a usage limit's ordinary reset time as a date", async () => {
+    const played = play(rejectedBeforeFirstResult(1790310000));
+    const [first, second] = prompts(played.recording);
+    const watched = await open(played);
+    await watched.session.startTurn({ turnId: "t1", text: first!, files: [] });
+    expect(await watched.ended("t1")).toMatchObject({
+      failure: { kind: "usage_limit", resetsAt: new Date(1790310000 * 1000).toISOString() },
+    });
+    await watched.session.startTurn({ turnId: "t2", text: second!, files: [] });
+    expect(await watched.ended("t2")).toMatchObject({ outcome: "finished" });
+    played.player.finish();
+  });
 });
 
 /** The recording with each frame Claude Code sends given by `edit`, which may change it. */
@@ -486,6 +517,29 @@ function edited(name: string, edit: (frame: Record<string, unknown>) => unknown)
       ? { ...entry, frame: edit(structuredClone(entry.frame) as Record<string, unknown>) }
       : entry,
   );
+  return { ...recording, entries } as Recording;
+}
+
+/**
+ * The turn that fails, then recovers, with a refused rate limit resetting at `resetsAt` (seconds)
+ * just before the failing turn's result.
+ */
+function rejectedBeforeFirstResult(resetsAt: number): Recording {
+  const recording = loadRecording("claude_result_is_error/claude_transcript.ndjson");
+  const at = recording.entries.findIndex(
+    (entry) =>
+      entry.type === "emit_inbound" && (entry.frame as { type?: string }).type === "result",
+  );
+  const limit = {
+    type: "emit_inbound",
+    label: "rate_limit_event",
+    frame: {
+      type: "rate_limit_event",
+      rate_limit_info: { status: "rejected", rateLimitType: "five_hour", resetsAt },
+    },
+  };
+  const entries = [...recording.entries];
+  entries.splice(at, 0, limit as (typeof entries)[number]);
   return { ...recording, entries } as Recording;
 }
 
