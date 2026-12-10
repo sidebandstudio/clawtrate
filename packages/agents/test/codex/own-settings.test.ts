@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import type { Recording } from "../../src/index.ts";
 import { notificationEffect } from "../../src/codex/notifications.ts";
-import { ownSettingsRefusal } from "../../src/codex/requests.ts";
+import { describeAsk, ownSettingsRefusal } from "../../src/codex/requests.ts";
 import { newTurn } from "../../src/codex/turn.ts";
 import { OWN_SETTINGS_REFUSAL, OwnSettings } from "../../src/settings-files.ts";
 import { loadRecording } from "../recordings.ts";
@@ -22,13 +22,15 @@ function botFolder(): string {
 
 /**
  * A recording played in `folder`: each text of `swaps` changed in every frame, the recorded
- * folder to `folder` last, and the answer to Codex's request for approval `decision`.
+ * folder to `folder` last, and the answer to Codex's request for approval `result` (a decision, or
+ * a whole result). `request`, when given, is the request Codex sends in place of the recorded one.
  */
 function retargeted(
   name: string,
   folder: string,
   swaps: readonly (readonly [string, string])[],
-  decision: string,
+  result: unknown,
+  request?: { readonly method: string; readonly params: Record<string, unknown> },
 ): Recording {
   const recording = loadRecording(`${name}/codex_transcript.ndjson`);
   const inJson = (text: string) => JSON.stringify(text).slice(1, -1);
@@ -39,8 +41,13 @@ function retargeted(
       text = text.replaceAll(inJson(from), inJson(to));
     }
     const frame = JSON.parse(text) as { method?: string; result?: unknown };
-    const answer = entry.type === "expect_outbound" && entry.label?.endsWith("/requestApproval");
-    return { ...entry, frame: answer ? { ...frame, result: { decision } } : frame };
+    const asking = entry.label?.endsWith("/requestApproval") === true;
+    if (asking && entry.type === "expect_outbound") {
+      const answer = typeof result === "string" ? { decision: result } : result;
+      return { ...entry, frame: { ...frame, result: answer } };
+    }
+    if (asking && request !== undefined) return { ...entry, frame: { ...frame, ...request } };
+    return { ...entry, frame };
   });
   return { ...recording, entries };
 }
@@ -111,6 +118,97 @@ describe("in ask, the Codex adapter", () => {
       ownSettingsRefusal("execCommandApproval", { command, cwd: folder }, own, folder, none);
     expect(exec(["bash", "-lc", "rm -rf ./.claude"])).toEqual(denied);
     expect(exec(["bash", "-lc", "ls"])).toBeUndefined();
+  });
+
+  /** A request for more access to write `write`, in the recorded turn. */
+  const permissions = (folder: string, write: readonly string[]) => ({
+    method: "item/permissions/requestApproval",
+    params: {
+      threadId: "019a0000-0000-7000-8000-000000000001",
+      turnId: "019a0000-0000-7000-8000-0000000000a1",
+      itemId: "perm-1",
+      environmentId: null,
+      startedAtMs: 1790300000200,
+      cwd: folder,
+      reason: "Save the notes.",
+      permissions: { network: null, fileSystem: { read: null, write } },
+    },
+  });
+
+  it("grants no access that would reach the bot's settings, and shows no request for it", async () => {
+    for (const reach of [(folder: string) => folder, (folder: string) => join(folder, "..")]) {
+      const folder = botFolder();
+      const play = playCodex(
+        retargeted(
+          "file_change_declined",
+          folder,
+          [],
+          { permissions: {}, scope: "turn" },
+          permissions(folder, [reach(folder)]),
+        ),
+      );
+      const session = await play.open({ cwd: folder, permissionMode: "ask" });
+      await session.startTurn(turn(recordedText(play.recording, "turn/start")));
+      expect(await play.events.until(ended)).toMatchObject({ outcome: "finished" });
+      expect(play.events.of("request")).toEqual([]);
+      await play.events.until(closed);
+      play.player.finish();
+    }
+  });
+
+  it("asks as before for access elsewhere, naming the paths on the request", async () => {
+    const folder = botFolder();
+    const elsewhere = join(folder, "..", "..", "reports");
+    const asked = permissions(folder, [elsewhere]);
+    const play = playCodex(
+      retargeted(
+        "file_change_declined",
+        folder,
+        [],
+        { permissions: asked.params.permissions, scope: "session" },
+        asked,
+      ),
+    );
+    const session = await play.open({ cwd: folder, permissionMode: "ask" });
+    await session.startTurn(turn(recordedText(play.recording, "turn/start")));
+    const request = await play.events.until((event) => event.type === "request");
+    expect(request).toMatchObject({
+      prompt: `Save the notes.\nWrite: ${elsewhere}`,
+      options: [{ id: "accept" }, { id: "acceptForSession" }, { id: "decline" }],
+    });
+    await session.respond({
+      requestId: (request as { id: string }).id,
+      answer: { optionId: "acceptForSession" },
+    });
+    expect(await play.events.until(ended)).toMatchObject({ outcome: "finished" });
+    await play.events.until(closed);
+    play.player.finish();
+  });
+
+  it("allows a change carrying a root that reaches the bot's settings only once", () => {
+    const folder = botFolder();
+    const own = new OwnSettings(folder);
+    const change = (grantRoot: string | null) =>
+      describeAsk(
+        "item/fileChange/requestApproval",
+        { threadId: "t", turnId: "u", itemId: "patch-1", startedAtMs: 0, reason: null, grantRoot },
+        own,
+      )!.parts[0]!.options.map((option) => option.id);
+    expect(change(folder)).toEqual(["accept", "decline", "cancel"]);
+    expect(change(join(folder, ".claude"))).toEqual(["accept", "decline", "cancel"]);
+    expect(change(join(folder, "notes"))).toEqual([
+      "accept",
+      "acceptForSession",
+      "decline",
+      "cancel",
+    ]);
+    expect(change(null)).toEqual(["accept", "acceptForSession", "decline", "cancel"]);
+    const legacy = describeAsk(
+      "applyPatchApproval",
+      { conversationId: "t", callId: "c", fileChanges: {}, reason: null, grantRoot: folder },
+      own,
+    )!.parts[0]!.options.map((option) => option.id);
+    expect(legacy).toEqual(["approved", "denied", "abort"]);
   });
 
   it("keeps a change's paths when its item is seen before the turn's id is known", () => {

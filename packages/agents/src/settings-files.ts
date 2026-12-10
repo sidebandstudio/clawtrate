@@ -3,7 +3,7 @@
 // be put to the person, who is told nothing, and the bot is told `OWN_SETTINGS_REFUSAL`. A file is
 // one of them by where it really is, not by how a path spells it (`systemPath` in `paths.ts`).
 
-import { basename, isAbsolute, join, normalize, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize, sep } from "node:path";
 import { type Lookups, SYSTEM_LOOKUPS, sameEntry, systemPath } from "./paths.ts";
 
 /** What the bot is told when it tries. */
@@ -59,8 +59,9 @@ const SPENT = Symbol("spent");
 export class OwnSettings {
   readonly #folder: string;
   readonly #look: Lookups;
-  /** The listed places as `systemPath` gave them. */
+  /** The listed places as `systemPath` gave them, and the bot's folder. */
   #places: readonly string[] = [];
+  #home = "";
   /** The file system's ids of the listed places that exist, for a second name of one. */
   #ids = new Set<string>();
   /** The last names of the listed places, folded. */
@@ -73,6 +74,7 @@ export class OwnSettings {
   }
 
   refresh(): void {
+    this.#home = systemPath(this.#folder, this.#look);
     this.#places = OWN_SETTINGS.map((parts) =>
       systemPath(join(this.#folder, ...parts), this.#look),
     );
@@ -95,6 +97,19 @@ export class OwnSettings {
       if (this.#places.some((place) => sameEntry(at, place, look))) return true;
     }
     return false;
+  }
+
+  /**
+   * Whether a write granted at `path` would reach a listed place: the path is one, or is the bot's
+   * folder or a folder above it.
+   */
+  covers(path: string): boolean {
+    if (this.path(path)) return true;
+    const at = systemPath(normalize(path), this.#look);
+    for (let up = this.#home; ; up = dirname(up)) {
+      if (sameEntry(at, up, this.#look)) return true;
+      if (dirname(up) === up) return false;
+    }
   }
 
   /**

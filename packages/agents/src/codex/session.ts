@@ -238,14 +238,14 @@ export class CodexSession implements AgentSession {
   }
 
   #onRequest(rpcId: RpcId, method: string, params: unknown) {
-    const ask = describeAsk(method, params);
+    const own = this.#own;
+    const ask = describeAsk(method, params, own);
     if (!ask) return this.#rpc.respondError(rpcId, -32601, `${method} is not supported`);
     const turn = this.#turn;
     const elsewhere = ask.codexTurnId && turn?.codexId && ask.codexTurnId !== turn.codexId;
     // Nobody can answer a request outside the running turn, so it is declined at once.
     if (!turn || elsewhere) return this.#rpc.respond(rpcId, ask.reply(ask.parts.map(() => null)));
     // In ask, a change to the bot's own settings files is refused before the person sees it.
-    const own = this.#own;
     const refused =
       own === undefined
         ? undefined

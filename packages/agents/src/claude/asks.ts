@@ -8,7 +8,7 @@ import type { CanUseTool, PermissionResult } from "@anthropic-ai/claude-agent-sd
 import type { AgentEvent, RequestAnswer, RequestEvent, RequestOption } from "../adapter.ts";
 import { isFileInside } from "../paths.ts";
 import { fromFolder, OWN_SETTINGS_REFUSAL, OwnSettings } from "../settings-files.ts";
-import { graphemes, NOT_ONE_LINE } from "../text.ts";
+import { shownPath } from "../text.ts";
 import { ASK_TOOL } from "./events.ts";
 
 type ToolOptions = Parameters<CanUseTool>[2];
@@ -18,8 +18,7 @@ const DECLINE_OPTION: RequestOption = { id: DECLINE, label: "Decline" };
 const ALLOW_ONCE: RequestOption = { id: "allow_once", label: "Allow" };
 const ALWAYS_ALLOW: RequestOption = { id: "always_allow", label: "Always allow" };
 
-/** The longest file path an approval names; a longer one is cut in the middle. */
-export const APPROVAL_PATH_MAX_CHARS = 1024;
+export { APPROVAL_PATH_MAX_CHARS } from "../text.ts";
 
 /** Claude Code's tool that reads one file, by its absolute `file_path`. */
 const READ_TOOL = "Read";
@@ -268,20 +267,6 @@ function readQuestions(input: Record<string, unknown>): Question[] {
       .filter((label): label is string => typeof label === "string");
     return [{ question, labels }];
   });
-}
-
-/**
- * A file's path as an approval names it: as given, or with its middle cut to "…" when it is
- * longer than `APPROVAL_PATH_MAX_CHARS`, so its start and its file's name both show. None for a
- * path that is blank or holds a control character or a line break: it cannot be shown as it is.
- */
-function shownPath(path: unknown): string | undefined {
-  if (typeof path !== "string" || path.trim() === "" || NOT_ONE_LINE.test(path)) return undefined;
-  const chars = graphemes(path);
-  if (chars.length <= APPROVAL_PATH_MAX_CHARS) return path;
-  const head = Math.ceil((APPROVAL_PATH_MAX_CHARS - 1) / 2);
-  const tail = APPROVAL_PATH_MAX_CHARS - 1 - head;
-  return `${chars.slice(0, head).join("")}…${chars.slice(-tail).join("")}`;
 }
 
 /**
