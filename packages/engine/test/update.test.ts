@@ -14,6 +14,7 @@ import {
   readlinkSync,
   realpathSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -32,6 +33,7 @@ import {
   swapLink,
   teamRequirement,
   UPDATE_FEED,
+  UPDATE_LOCK,
   type UpdateFetch,
   type UpdateOptions,
   type UpdateRun,
@@ -783,6 +785,68 @@ describe("update", () => {
       serve(s, systemPackage("2.0.0", "darwin-arm64"));
       expect(await s.update(["--json"])).toBeUndefined();
       expect(s.ran.map((each) => each.command[0])).not.toContain("codesign");
+    });
+  });
+
+  describe("one at a time", () => {
+    it("answers busy to a second run while the first holds the root", async () => {
+      const s = stand();
+      const feed = serve(s, systemPackage("2.0.0"));
+      let open = (): void => undefined;
+      const gate = new Promise<void>((resolve) => (open = resolve));
+      // The first run's feed waits on the gate.
+      s.bodies.set(
+        FEED,
+        () =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              async pull(controller) {
+                await gate;
+                controller.enqueue(feed);
+                controller.close();
+              },
+            }),
+          ),
+      );
+      const first = s.update(["--json"]);
+      await expect.poll(() => s.fetched.length).toBe(1);
+      expect(readFileSync(join(s.root, UPDATE_LOCK), "utf8")).toBe(`${process.pid}\n`);
+      await expect(runUpdate(s.options(["--json"]))).rejects.toThrow(
+        new Refusal("Another update of this engine is running; nothing is changed.", "busy"),
+      );
+      expect(s.fetched).toEqual([FEED]);
+      open();
+      expect(await first).toBeUndefined();
+      expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+      expect(existsSync(join(s.root, UPDATE_LOCK))).toBe(false);
+    });
+
+    it("takes over a lock whose run is gone, and keeps one whose run is there", async () => {
+      // A pid that was this test's own child's, now ended.
+      const child = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
+      await new Promise((resolve) => child.once("close", resolve));
+      const hour = Date.now() / 1000 - 2 * 3600;
+      const locks: [string, number | undefined, string | undefined][] = [
+        ["a pid that is gone", undefined, `${child.pid}\n`],
+        ["not a pid", undefined, "garbage"],
+        ["older than any run, its pid there", hour, `${process.pid}\n`],
+        ["its pid there", undefined, `${process.pid}\n`],
+      ];
+      for (const [what, mtime, said] of locks) {
+        const s = stand();
+        serve(s, tarOf(packageItems("1.0.0")), { version: "1.0.0" });
+        const lock = join(s.root, UPDATE_LOCK);
+        writeFileSync(lock, said!);
+        if (mtime !== undefined) utimesSync(lock, mtime, mtime);
+        const held = what === "its pid there";
+        expect(await s.update(["--json"]), what).toBe(held ? "busy" : undefined);
+        expect(existsSync(lock), what).toBe(held);
+        expect(s.fetched.length, what).toBe(held ? 0 : 2);
+        expect(
+          readdirSync(s.root).filter((name) => name.startsWith(".update-")),
+          what,
+        ).toEqual([]);
+      }
     });
   });
 

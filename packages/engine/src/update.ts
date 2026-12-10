@@ -9,21 +9,26 @@ import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
 import {
   chmodSync,
   closeSync,
+  constants,
   createReadStream,
   createWriteStream,
   fstatSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
   openSync,
   readdirSync,
+  readFileSync,
   readlinkSync,
   readSync,
   renameSync,
   rmSync,
   statSync,
   symlinkSync,
+  writeFileSync,
   writeSync,
+  type Stats,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Writable } from "node:stream";
@@ -158,7 +163,102 @@ const LINES: Readonly<Record<UpdateRefusal, string>> = {
     "The update could not be finished: a file or folder of the engine's could not be changed.",
 };
 
-const refuse = (reason: UpdateRefusal): Refusal => new Refusal(LINES[reason], reason);
+const refuse = (reason: UpdateRefusal, line = LINES[reason]): Refusal => new Refusal(line, reason);
+
+/** The lock a run holds in `<root>`: a file made only if none is there, holding the run's pid. */
+export const UPDATE_LOCK = ".update.lock";
+/**
+ * A lock older than this is taken over whatever pid it holds: no run lasts so long, as its steps'
+ * waits come to under 20 minutes together, so a pid the system has given to another program since
+ * keeps an update out for this long at most.
+ */
+export const LOCK_STALE_MS = 60 * 60_000;
+
+const lockBusy = (): Refusal =>
+  refuse("busy", "Another update of this engine is running; nothing is changed.");
+
+/**
+ * Whether the process `pid` is there, asked of the system with signal 0, which sends nothing: one
+ * of another user's is there too.
+ */
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/**
+ * Moves aside the lock at `lock` when the run that made it is gone: its pid not there, not a pid,
+ * or older than `LOCK_STALE_MS`. Gives whether a new lock may be tried.
+ */
+function takeOver(root: string, lock: string): boolean {
+  let fd: number;
+  try {
+    fd = openSync(lock, constants.O_RDONLY | constants.O_NOFOLLOW);
+  } catch {
+    // Gone already, or not a file of ours: a new lock is tried, and refused if it is still there.
+    return true;
+  }
+  let found: Stats;
+  let said = "";
+  try {
+    found = fstatSync(fd);
+    if (found.size <= 32) said = readFileSync(fd, "utf8");
+  } finally {
+    closeSync(fd);
+  }
+  const pid = /^\d{1,10}\n$/.test(said) ? Number(said) : 0;
+  const gone = Date.now() - found.mtimeMs > LOCK_STALE_MS || pid < 2 || !alive(pid);
+  if (!gone) return false;
+  const aside = join(root, `.update-lock-${randomBytes(6).toString("hex")}`);
+  try {
+    renameSync(lock, aside);
+  } catch {
+    return true;
+  }
+  // Another run took it over first and made its own: put back.
+  if (lstatSync(aside).ino !== found.ino) {
+    try {
+      linkSync(aside, lock);
+    } catch {
+      // A third run holds it now.
+    }
+    rmSync(aside, { force: true });
+    return false;
+  }
+  rmSync(aside, { force: true });
+  return true;
+}
+
+/**
+ * Takes the root's lock for this run, or refuses `busy` while another run holds it. Gives what lets
+ * it go. The lock is written whole beside it, then linked into place, so it is never seen empty.
+ */
+function takeLock(root: string): () => void {
+  const lock = join(root, UPDATE_LOCK);
+  const fresh = join(root, `.update-lock-${randomBytes(6).toString("hex")}`);
+  writeFileSync(fresh, `${process.pid}\n`, { flag: "wx", mode: 0o600 });
+  try {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        linkSync(fresh, lock);
+        const { ino } = lstatSync(lock);
+        return () => {
+          if (lstatSync(lock).ino === ino) rmSync(lock, { force: true });
+        };
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw lockBusy();
+      }
+      if (!takeOver(root, lock)) throw lockBusy();
+    }
+    throw lockBusy();
+  } finally {
+    rmSync(fresh, { force: true });
+  }
+}
 
 /** A folder's identity, following links; undefined when there is nothing there. */
 function identity(path: string): { dev: number; ino: number } | undefined {
@@ -811,13 +911,21 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
   const answer = (value: object): void =>
     void (json && options.stdout.write(`${JSON.stringify(value)}\n`));
   const waits = { ...UPDATE_WAITS, ...options.waits };
-  tidy(root);
+  let letGo: (() => void) | undefined;
   try {
+    letGo = takeLock(root);
+    tidy(root);
     if (values.back === true) await goBack(options, root, waits.up, say, answer);
     else await update(options, root, waits, say, answer);
   } catch (error) {
     // An error of the computer's own may name a path the feed gave: only the fixed sentence is said.
     throw error instanceof Refusal ? error : refuse("failed");
+  } finally {
+    try {
+      letGo?.();
+    } catch {
+      // Taken over as stale by the next run.
+    }
   }
 }
 
