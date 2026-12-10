@@ -172,8 +172,23 @@ for (const theme of ["dark", "light"] as const) {
         await expect(refused.getByRole("alert")).toHaveText(
           "That isn't a name ssh can use. Try one like homelab or you@server.example.com.",
         );
-        await expect(refused.getByRole("textbox")).toHaveValue("-o proxy");
+        const field = refused.getByRole("textbox");
+        await expect(field).toHaveValue("-o proxy");
+        await expect(field).toHaveAttribute("aria-invalid", "true");
+        await expect(field).toBeFocused();
+        await expect(refused.getByRole("button", { name: "Add" })).toHaveAttribute(
+          "aria-disabled",
+          "true",
+        );
         await picture(page, name("bad-name"));
+        // The first edit clears the ring and the words, and Add comes back.
+        await field.press("End");
+        await field.press("x");
+        await expect(refused.getByRole("alert")).toHaveCount(0);
+        await expect(field).not.toHaveAttribute("aria-invalid");
+        await expect(refused.getByRole("button", { name: "Add" })).not.toHaveAttribute(
+          "aria-disabled",
+        );
       });
     });
   }

@@ -147,8 +147,9 @@ export function MachinesList({
 }
 
 /**
- * Panel 4: the machine's SSH name, or a setup code. `said`: under the field, a refusal of the name,
- * or (a machine Clawtrate can't run bots on) plain words, with Add greyed until the name changes.
+ * Panel 4: the machine's SSH name, or a setup code. `said`: under the field, a refusal of the name
+ * (its ring in the error colour), or plain words for a machine Clawtrate can't run bots on. Either
+ * way Add is greyed until the name changes.
  */
 export function AddMachine({
   name,
@@ -184,7 +185,7 @@ export function AddMachine({
         </button>
       </div>
       <p id={ledeId}>{W.addLede}</p>
-      <div className="other-field">
+      <div className="other-field" data-refused={said?.refused ? "" : undefined}>
         <input
           type="text"
           aria-labelledby={ledeId}
@@ -203,7 +204,7 @@ export function AddMachine({
       </div>
       {said && (
         <p
-          className={said.refused ? "form-error" : "wbl-said"}
+          className={said.refused ? "b-field-error" : "wbl-said"}
           id={errorId}
           role={said.refused ? "alert" : "status"}
         >
@@ -219,7 +220,7 @@ export function AddMachine({
           type="button"
           className="button"
           data-variant="primary"
-          aria-disabled={name.trim() === "" || (said !== null && !said.refused) || undefined}
+          aria-disabled={name.trim() === "" || said !== null || undefined}
           onClick={onAdd}
         >
           {W.add}
@@ -308,8 +309,8 @@ export function WhereBotsLive({
             said={refused.said}
             onName={(name) => setView({ at: "add", name })}
             onAdd={() => {
-              // Greyed until the name changes: that machine is the same.
-              if (refused.said?.refused !== false) add(refused.name);
+              // Greyed until the name changes: the same name says the same again.
+              if (refused.said === null) add(refused.name);
             }}
             onSetupCode={() => openSetupCode()}
             onClose={() => setView({ at: "list" })}
