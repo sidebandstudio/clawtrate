@@ -1722,4 +1722,47 @@ describe("iPhone Settings on the engine", () => {
       errors.mockRestore();
     }
   });
+
+  it("Usage says in one grey line which subscriptions report no limits", async () => {
+    const silent =
+      (names: string[], windows = false) =>
+      async (command: BridgeCommand) =>
+        command.type === "readUsageLimits"
+          ? parseLimits({
+              updatedAt: 1000,
+              providers: [
+                ...(windows
+                  ? [
+                      {
+                        provider: "codex",
+                        displayName: "Codex",
+                        windows: [{ label: "5-hour", usedPercent: 40, resetAt: null }],
+                      },
+                    ]
+                  : []),
+                ...names.map((displayName) => ({ provider: "claude", displayName, windows: [] })),
+              ],
+            })
+          : readUsage(command);
+    for (const [names, windows, line] of [
+      [["Claude Code"], false, "No limits reported for Claude Code."],
+      [["Claude Code", "Work"], true, "No limits reported for Claude Code and Work."],
+      [
+        ["Claude Code", "Work", "Spare"],
+        false,
+        "No limits reported for Claude Code, Work and Spare.",
+      ],
+    ] as const) {
+      const engine = await usageSettings(silent([...names], windows), undefined, undefined, true);
+      try {
+        await engine.button("usage-open");
+        const id = windows ? "usage-limits-silent" : "usage-limits-none";
+        expect(textOf(engine.byId(id))).toBe(line);
+        expect(engine.text()).not.toContain("no limits reported");
+        expect(engine.text()).not.toContain("No limits reported.");
+      } finally {
+        engine.dispose();
+      }
+    }
+  });
 });

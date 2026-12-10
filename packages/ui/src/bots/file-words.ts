@@ -7,6 +7,7 @@ import {
   megabytes,
   type BotExportRead,
   type BotFile,
+  type ConnectionState,
   type ExportFile,
   type GatewayAccount,
   type ImportModelCheck,
@@ -32,6 +33,11 @@ export const NEVER_LINES = [
 ];
 export const CHANGED_SINCE =
   "The bot changed on the gateway since this was read. Review the new values before saving.";
+/** On the engine, Export's intro and its changed line: no gateway is named. */
+export const ENGINE_EXPORT_INTRO =
+  "A Clawtrate file: this app's own format, for another Clawtrate to read.";
+export const engineChangedSince = (bot: string) =>
+  `${bot} changed since this was read. Review the new values before saving.`;
 export const WAITING_SAVE = "Waiting for the save dialog…";
 
 /** The facts Export shows, as they will be written. */
@@ -64,7 +70,8 @@ export function exportFacts(
     [
       "Model",
       read.model === null
-        ? "None: the gateway's default"
+        ? // The engine names the agent's default; a gateway says its own.
+          (read.defaultModel ?? "None: the gateway's default")
         : read.account
           ? `${read.model} · its account, ${accountName(read.account, accounts)}, left out`
           : read.model,
@@ -86,7 +93,7 @@ export const instructionFileLine = (name: InstructionName) =>
 export const SHOW = "Show";
 export const HIDE = "Hide";
 
-export function exportFileLine(name: InstructionName, file: ExportFile): string {
+export function exportFileLine(name: InstructionName, file: ExportFile, engine = false): string {
   const what = INSTRUCTION_NAMES[name];
   switch (file.state) {
     case "present":
@@ -96,7 +103,7 @@ export function exportFileLine(name: InstructionName, file: ExportFile): string 
     case "too-large":
       return `${what} · larger than a Clawtrate file holds`;
     case "missing":
-      return `${what} · not on the gateway`;
+      return `${what} · ${engine ? "none" : "not on the gateway"}`;
   }
 }
 
@@ -176,6 +183,15 @@ export const IMPORT_INTRO =
   "Choose a Clawtrate file. Review the settings and instructions the file would add before creating the bot.";
 export const DROP_LINE = "Drop a .clawtrate-bot.json file here";
 export const DROP_LIMIT = "At most 5 MB. Reading it changes nothing on the gateway.";
+export const ENGINE_DROP_LIMIT = "At most 5 MB. Reading it changes nothing here.";
+/** The engine's longest label, as a person sees it (its `BOT_LABEL_MAX_CHARS`). */
+const ENGINE_LABEL_MAX_CHARS = 40;
+export const LABEL_CUT = `Its label is cut to ${ENGINE_LABEL_MAX_CHARS} characters.`;
+/** Whether the engine cuts a file's label: longer than it keeps, as a person counts it. */
+export const labelCut = (label: string | null): boolean =>
+  label !== null &&
+  Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(label)).length >
+    ENGINE_LABEL_MAX_CHARS;
 export const readingLine = (fileName: string) => `Reading ${fileName}…`;
 export const REFUSED_LEAD = "Clawtrate can't read this file.";
 export const refusedRest = (reason: string) => `${reason} Nothing in it was used.`;
@@ -219,6 +235,7 @@ export type SettingLine = { what: string; word: string };
 export function settingsRow(
   file: BotFile,
   check: ImportModelCheck | null,
+  engine = false,
 ): { title: string; lines: SettingLine[]; after: string | null } {
   const out: SettingLine[] = [];
   let after: string | null = null;
@@ -232,7 +249,10 @@ export function settingsRow(
         what: `Model: ${model}`,
         word: check.model === "unknown" ? "Not checked" : "Not available here, left out",
       });
-      after = `With its model left out, ${file.name} uses the gateway's default model, ${check.defaultModel ?? "none"}, until you choose one, and its effort is left out with it.`;
+      after =
+        engine && check.defaultModel !== null
+          ? `With its model left out, ${file.name} uses ${check.defaultModel}${check.today ? ` (${check.today} today)` : ""} until you choose one, and its effort is left out with it.`
+          : `With its model left out, ${file.name} uses the gateway's default model, ${check.defaultModel ?? "none"}, until you choose one, and its effort is left out with it.`;
     }
   }
   if (file.effort !== null) {
@@ -244,7 +264,9 @@ export function settingsRow(
           : check.effort === "offered"
             ? "Will be written"
             : check.effort === "refused"
-              ? `This gateway does not list that effort for ${model}. Left out.`
+              ? engine
+                ? `${model} doesn't offer that effort here, so it's left out.`
+                : `This gateway does not list that effort for ${model}. Left out.`
               : "Couldn't check this effort. Left out.";
     out.push({ what: `Effort: ${file.effort}`, word });
   }
@@ -253,7 +275,7 @@ export function settingsRow(
   const writes = out.filter((line) => line.word === "Will be written").length;
   const title =
     model !== null && check === null
-      ? `Settings · ${MODELS_READING}`
+      ? `Settings · ${engine ? ENGINE_MODELS_READING : MODELS_READING}`
       : check?.model === "unknown"
         ? `Settings · ${MODELS_UNREAD_TITLE}`
         : `Settings · ${writes} to write`;
@@ -261,6 +283,7 @@ export function settingsRow(
 }
 
 export const MODELS_READING = "Reading this gateway's models…";
+export const ENGINE_MODELS_READING = "Reading the models…";
 export const MODELS_UNREAD_TITLE = "Couldn't read this gateway's models";
 /** The failed read's one line, as the host says it when Add Bot meets one. */
 export const MODELS_UNREAD_LINE = IMPORT_MODELS_UNREAD;
@@ -269,12 +292,24 @@ export const WITHOUT_MODEL = "Add it without the model";
 export const NOT_CREATED_TITLE = "Not created · a Clawtrate file never carries these";
 export const NO_ACCOUNT_LINE =
   "Nor any account binding or sign-in store: the gateway chooses one of the provider's accounts for each run.";
+export const engineNoAccountLine = (name: string) =>
+  `Nor any sign-in: ${name} runs on the subscription new bots start on.`;
 export const ADD_NEEDS_ADMIN = "Adding a bot needs admin access.";
 
-/** Why Import a bot… isn't offered, in the menu's note: it adds a bot, so it needs admin. */
-export function importUnavailable(offer: CopyOffer): string | null {
-  if (offer === "offline")
-    return "Not connected to the gateway. Importing a bot needs the connection.";
+/**
+ * Why Import a bot… isn't offered, in the menu's note: it adds a bot, so it needs admin. On the
+ * engine, offline names the other computer the app works with, by the name it reports.
+ */
+export function importUnavailable(
+  offer: CopyOffer,
+  connection?: Pick<ConnectionState, "engine" | "otherComputer">,
+): string | null {
+  if (offer === "offline") {
+    if (connection?.engine !== true)
+      return "Not connected to the gateway. Importing a bot needs the connection.";
+    const other = connection.otherComputer?.current ? connection.otherComputer.name : null;
+    return `Not connected${other === null ? "" : ` to ${other}`}. Importing a bot needs the connection.`;
+  }
   if (offer === "needs-admin") return "Importing a bot needs admin access.";
   return null;
 }

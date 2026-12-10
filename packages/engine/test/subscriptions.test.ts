@@ -230,7 +230,7 @@ describe("subscriptions in the record", () => {
   it("refuses to remove one a bot runs on until that bot is deleted for good", async () => {
     const { record } = setUp();
     const root = tempDir("bots-");
-    const worker = record.startWorker({ handlers: botEffectHandlers(root) });
+    const worker = record.startWorker({ handlers: botEffectHandlers(record, root) });
     const work = madeId(add(record, { home: folder("codex-work-") }));
     const create = (subscription: unknown, agent = "codex") =>
       commit(record, "bot.create", { name: "Ada", job: "Helps.", agent, subscription });
@@ -255,7 +255,7 @@ describe("subscriptions in the record", () => {
   it("moves a bot to the new agent's default when its agent changes without one named", async () => {
     const { record } = setUp();
     const root = tempDir("bots-");
-    const worker = record.startWorker({ handlers: botEffectHandlers(root) });
+    const worker = record.startWorker({ handlers: botEffectHandlers(record, root) });
     const work = madeId(add(record, { home: folder("codex-work-") }));
     const claudeWork = madeId(add(record, { agent: "claude", home: folder("claude-work-") }));
     const ada = madeId(
@@ -406,7 +406,7 @@ function engine(scripts: Scripts = {}, agent?: AgentAdapter) {
   const namer = createNamer({ record, agents, resolveBot, env: { ENGINE_TEST: "yes" } });
   onTestFinished(() => (namer.close(), runner.close()));
   const worker = record.startWorker({
-    handlers: { ...runner.handlers, ...namer.handlers, ...botEffectHandlers(root) },
+    handlers: { ...runner.handlers, ...namer.handlers, ...botEffectHandlers(record, root) },
     now: clock.now,
     pools: namer.pools,
   });
@@ -922,8 +922,8 @@ describe("migration 11", () => {
     const after = new DatabaseSync(path);
     onTestFinished(() => after.close());
     const rows = after.prepare("SELECT * FROM bots ORDER BY id").all();
-    // Migration 15's, 18's, 21's and 24's columns, at their defaults, come with the rest, and
-    // 25's count, 1 for a bot with a picture.
+    // Migration 15's, 18's, 21's, 24's and 28's columns, at their defaults, come with the rest,
+    // and 25's count, 1 for a bot with a picture.
     const commands = {
       commands_json: null,
       commands_at: null,
@@ -931,6 +931,7 @@ describe("migration 11", () => {
       commands_rev: 0,
       client_changed: 0,
       label: null,
+      closed_to_json: null,
     };
     expect(rows).toEqual(
       before.map((row) => ({

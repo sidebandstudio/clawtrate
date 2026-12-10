@@ -69,7 +69,16 @@ vi.mock("electron", () => {
         electron.handlers.set(channel, fn),
       on() {},
     },
-    nativeImage: { createFromBitmap: () => ({}) },
+    nativeImage: {
+      createFromBitmap: () => ({}),
+      createFromBuffer: () => ({ addRepresentation() {}, setTemplateImage() {} }),
+    },
+    Menu: { buildFromTemplate: () => ({}) },
+    Tray: class {
+      setTitle() {}
+      setContextMenu() {}
+      destroy() {}
+    },
     nativeTheme: { shouldUseDarkColors: false },
     session: {
       defaultSession: {

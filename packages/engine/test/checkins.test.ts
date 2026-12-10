@@ -501,7 +501,32 @@ describe("check-ins", () => {
     e.command("checkin.disable", { checkInId: id });
     e.bot("remove");
     const removed = e.command("checkin.enable", { checkInId: id });
-    expect(removed.receipt.error).toBe("That bot is not ready.");
+    expect(removed.receipt.error).toBe("Bot isn't ready yet.");
+    expect(e.command("checkin.run", { checkInId: id }).receipt.error).toBe("Bot isn't ready yet.");
+    const again = {
+      botId: "bot-1",
+      name: "Later",
+      text: "Again.",
+      schedule: { kind: "once", at: T0 + 3 * HOUR },
+    };
+    expect(e.command("checkin.create", again).receipt.error).toBe("Bot isn't ready yet.");
+  });
+
+  it("says a run did not happen when its bot was not ready", async () => {
+    const path = recordPath();
+    const e = engine(path);
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 });
+    // Its folder was gone at start.
+    const db = new DatabaseSync(path);
+    db.prepare("UPDATE bots SET status = 'failed' WHERE id = 'bot-1'").run();
+    db.close();
+    e.clock.set(T0 + HOUR);
+    e.scheduler.tick();
+    await e.worker.drain();
+    expect(runs(e.record, id)[0]).toMatchObject({
+      status: "failed",
+      reason: "Bot wasn't ready to run it.",
+    });
   });
 
   it("a check-in's message leaves its task unread and the task keeps the check-in's name", async () => {

@@ -12,7 +12,7 @@
     - code: clawtrate://pair?host=studio.example.net&code=PICTURESONLYABCDEFGH
     - button "Copy code"
     - status
-    - paragraph: Turning sharing off, and signing an agent in, are done on studio itself.
+    - paragraph: Turning sharing off is done on studio itself.
   - status
 - region "Conversation":
   - button "Back to bots"

@@ -46,6 +46,25 @@ export const ENGINE_MODELS: readonly AgentModel[] = [
   { id: "garden-small", name: "Garden Small", isDefault: false, efforts: [], fast: false },
 ];
 
+/** The job of a bot whose sessions say `ENGINE_LONG_REPLY` and report `ENGINE_SKILLS`. */
+export const ENGINE_TALKER = "Looks after every bed, and says so at length.";
+/** The last words of its reply, which is several screens long. */
+export const ENGINE_LONG_END = "That is the last bed of the garden.";
+export const ENGINE_LONG_REPLY = [
+  ...Array.from(
+    { length: 24 },
+    (_, bed) =>
+      `Bed ${bed + 1}: the soil was dry, so it had a long drink, and the weeds along its edge came out by the roots.`,
+  ),
+  ENGINE_LONG_END,
+].join("\n\n");
+/** What its agent's program offers by name: two skills and a command. */
+export const ENGINE_SKILLS = [
+  { name: "prune", kind: "skill", description: "Cuts back what has overgrown." },
+  { name: "seed", kind: "skill", description: "Sows the next row." },
+  { name: "review", kind: "command", description: "Reviews the changes." },
+] as const;
+
 /** A task's second message that has its bot hand over `HANDED`, a picture and a file. */
 export const ENGINE_HAND_OVER = "Send me the chart and the notes";
 /** A 1×1 PNG and a short Markdown file, by their paths in the turn's folder. */
@@ -58,7 +77,7 @@ export const HANDED = {
 };
 
 /** A task's message that has its bot's agent set up the bot's skills and offer `OFFERED` in "/". */
-export const ENGINE_SKILLS = "Set up the garden skills";
+export const ENGINE_SET_UP_SKILLS = "Set up the garden skills";
 /** The bot's own skill the agent offers; the bot's folder holds it. */
 export const OWN_SKILL = "compost";
 /** The bot's skills something is in the way of: one more than the five lines a turn says. */
@@ -116,16 +135,27 @@ async function handOver(cwd: string, server: ToolServer) {
 }
 
 /**
- * A scripted agent whose program a look finds signed in, with its models. A turn asked for
- * `ENGINE_HAND_OVER` hands its files over while its pause holds it, then goes on to its end. One
- * asked for `ENGINE_SKILLS` leaves the bot its skills (`leaveSkills`) and offers `OFFERED`.
+ * A scripted agent whose program a look finds signed in, with its models. A session of a bot with
+ * the talker's job runs the talker's script instead. A turn asked for `ENGINE_HAND_OVER` hands its
+ * files over while its pause holds it, then goes on to its end. One asked for
+ * `ENGINE_SET_UP_SKILLS` leaves the bot its skills (`leaveSkills`) and offers `OFFERED`.
  */
 class LookedAgent extends ScriptedAgent {
+  readonly #talker = new ScriptedAgent({
+    turns: [
+      [
+        { type: "say", pieces: [ENGINE_LONG_REPLY] },
+        { type: "commands", commands: ENGINE_SKILLS },
+      ],
+    ],
+  });
+
   async look(): Promise<AgentLook> {
     return { found: true, signedIn: true, models: ENGINE_MODELS };
   }
 
   override async openSession(input?: OpenSessionInput): Promise<AgentSession> {
+    if (input?.instructions.includes(ENGINE_TALKER)) return this.#talker.openSession(input);
     const session = await super.openSession(input);
     const server = input?.toolServer;
     if (input === undefined || server === undefined) return session;
@@ -142,7 +172,7 @@ class LookedAgent extends ScriptedAgent {
     };
     const start = session.startTurn.bind(session);
     session.startTurn = async (turn) => {
-      if (turn.text.includes(ENGINE_SKILLS)) {
+      if (turn.text.includes(ENGINE_SET_UP_SKILLS)) {
         leaveSkills(input.cwd);
         for (const listener of listeners) listener({ type: "commands", commands: OFFERED });
       }
@@ -259,8 +289,16 @@ async function asOwner<T>(
   }
 }
 
-/** Makes a bot for each name on the engine, as its owner, and resolves with their ids in order. */
-export function engineBots(url: string, credential: string, names: readonly string[]) {
+/**
+ * Makes a bot for each name on the engine, as its owner, and resolves with their ids in order.
+ * Each looks after the garden, unless `job` says otherwise.
+ */
+export function engineBots(
+  url: string,
+  credential: string,
+  names: readonly string[],
+  job?: string,
+) {
   return asOwner(url, credential, async (client, session) => {
     const ids: string[] = [];
     for (const name of names) {
@@ -273,7 +311,7 @@ export function engineBots(url: string, credential: string, names: readonly stri
         provider: "codex",
         model: "",
         effort: null,
-        job: `${name} looks after the garden.`,
+        job: job ?? `${name} looks after the garden.`,
         stamp: { gatewayId, target },
       });
       ids.push(botId);
@@ -286,6 +324,36 @@ export function engineBots(url: string, credential: string, names: readonly stri
 export function engineSubscription(url: string, credential: string, name: string, home: string) {
   return asOwner(url, credential, (client) =>
     client.command("subscription.add", { agent: "codex", name, home }),
+  );
+}
+
+/** Writes one of the bot's instruction files, as the owner does in its settings. */
+export function engineInstruction(
+  url: string,
+  credential: string,
+  botId: string,
+  name: "AGENTS.md" | "SOUL.md",
+  content: string,
+) {
+  return asOwner(url, credential, async (client, session) => {
+    const { gatewayId, target } = client.state.connection;
+    const stamp = { gatewayId, target };
+    const files = await session.apply({ type: "readBotInstructions", botId, stamp });
+    const expectedHash = files.find((file) => file.name === name)?.hash ?? null;
+    await session.apply({ type: "writeBotInstruction", botId, name, content, expectedHash, stamp });
+  });
+}
+
+/** Puts a skill in the bot's own folder, whose text its card then shows. */
+export function engineSkill(
+  url: string,
+  credential: string,
+  botId: string,
+  name: string,
+  text: string,
+) {
+  return asOwner(url, credential, (client) =>
+    client.call("bot.file.write", { botId, name: `skills/${name}/SKILL.md`, text, hash: null }),
   );
 }
 
@@ -351,7 +419,7 @@ export function engineHandedFiles(url: string, credential: string, botId: string
 }
 
 /**
- * A task of the bot's in which its agent was asked for `ENGINE_SKILLS`: resolves with its key once
+ * A task of the bot's in which its agent was asked for `ENGINE_SET_UP_SKILLS`: resolves with its key once
  * the engine wrote both kinds of its skill lines in it.
  */
 export function engineSkills(url: string, credential: string, botId: string) {
@@ -359,7 +427,7 @@ export function engineSkills(url: string, credential: string, botId: string) {
     const { key } = await session.apply({
       type: "createTask",
       botId,
-      text: ENGINE_SKILLS,
+      text: ENGINE_SET_UP_SKILLS,
       label: null,
     });
     await session.apply({ type: "openSession", key });

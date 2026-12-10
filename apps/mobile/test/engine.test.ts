@@ -2,6 +2,7 @@
 // scripted, reached over a socket as the phone reaches it. Out of tsconfig.node.json: the runtime
 // brings React Native's globals, which the engine's Node sources don't type-check under.
 import { randomBytes, randomUUID } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   AttachmentStore,
@@ -12,7 +13,7 @@ import {
 } from "@clawtrate/core";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
-import { ScriptedAgent } from "../../../packages/agents/src/index.ts";
+import { ScriptedAgent, type AgentLook } from "../../../packages/agents/src/index.ts";
 import { ENGINE_SEND_LIMITS, NOT_AVAILABLE } from "../../../packages/engine-client/src/index.ts";
 import { startEngine, type Engine } from "../../../packages/engine/src/index.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -74,6 +75,7 @@ const NOTES = "# Beds\n\nWater the roses first.\n";
 const MB = 1024 * 1024;
 
 let engine: Engine;
+let home: string;
 let runtime: Runtime;
 let botId: string;
 
@@ -96,16 +98,48 @@ const stamp = () => ({
   target: runtime.client.state.connection.target,
 });
 
+/** A program a look finds signed in, with a default model that runs fast and one that doesn't. */
+class LookedAgent extends ScriptedAgent {
+  async look(): Promise<AgentLook> {
+    return {
+      found: true,
+      signedIn: true,
+      models: [
+        {
+          id: "garden-large",
+          name: "Garden Large",
+          isDefault: true,
+          efforts: ["low", "medium", "high"],
+          defaultEffort: "medium",
+          fast: true,
+        },
+        { id: "garden-small", name: "Garden Small", isDefault: false, efforts: [], fast: false },
+      ],
+    };
+  }
+}
+
 beforeAll(async () => {
   const ownerSecret = randomBytes(32).toString("base64url");
-  const agent = new ScriptedAgent({
+  const agent = new LookedAgent({
     turns: [
-      [{ type: "say", pieces: ["The beds", " are watered."] }],
+      [
+        { type: "say", pieces: ["The beds", " are watered."] },
+        // What the program offers by name, as it says once a session starts.
+        {
+          type: "commands",
+          commands: [
+            { name: "prune", kind: "skill", description: "Cuts back what has overgrown." },
+            { name: "seed", kind: "skill", description: "Sows the next row." },
+            { name: "review", kind: "command", description: "Reviews the changes." },
+          ],
+        },
+      ],
       [{ type: "ask", id: "wait", kind: "question", prompt: "Which bed next?" }],
     ],
   });
   engine = await startEngine({
-    home: join(tempDir("mobile-engine-"), "home"),
+    home: (home = join(tempDir("mobile-engine-"), "home")),
     ownerSecret,
     agents: new Map([["codex", agent]]),
     env: {},
@@ -182,8 +216,7 @@ describe("the app on an engine", () => {
         () => true,
       ),
       runtime.send({ type: "readComposerMenu", key: null, trigger: "/" }),
-      runtime.client.readProfileSettings(botId, at),
-      runtime.client.refreshProfileBot(botId, at),
+      runtime.client.readProfileSkillFile(botId, at, "skills/prune/SKILL.md"),
       runtime.client.eraseDevicePairing("ws://127.0.0.1:1/ws", []),
     ];
     for (const each of refused) await expect(each).rejects.toThrow(NOT_AVAILABLE);
@@ -194,6 +227,87 @@ describe("the app on an engine", () => {
     ]);
     // The engine stays connected: a refusal is the command's alone.
     expect(runtime.client.state.connection.status).toBe("connected");
+  });
+
+  it("answers the bot profile from what the engine gives", async () => {
+    const at = stamp();
+    await until((state) => state.accounts.models.length > 0);
+    await expect(runtime.client.refreshProfileBot(botId, at)).resolves.toBeUndefined();
+    expect(await runtime.client.readProfileSettings(botId, at)).toEqual({
+      model: { text: "codex/default", cut: false },
+      hasOwnModel: false,
+      fast: false,
+      gatewayFast: null,
+      effort: { text: "medium", cut: false },
+    });
+    // The agent's default, by its name and what it runs today, with that model's efforts.
+    expect(
+      await runtime.client.readProfileModel(botId, at, {
+        provider: "codex",
+        model: "default",
+        account: null,
+      }),
+    ).toMatchObject({
+      name: "Codex's default",
+      today: "Garden Large",
+      levels: ["low", "medium", "high"],
+      supportsFast: true,
+    });
+    // Its instructions as the engine reads its files.
+    const [agents] = await runtime.send({ type: "readBotInstructions", botId, stamp: at });
+    await runtime.send({
+      type: "writeBotInstruction",
+      botId,
+      name: "AGENTS.md",
+      content: "Water the beds at dawn.",
+      expectedHash: agents!.hash,
+      stamp: at,
+    });
+    expect(await runtime.client.readProfileInstruction(botId, at, "AGENTS.md")).toEqual({
+      text: "Water the beds at dawn.",
+      cut: false,
+    });
+    // The job it was made with.
+    expect(await runtime.client.readProfileInstruction(botId, at, "SOUL.md")).toEqual({
+      text: "Looks after the garden.\n",
+      cut: false,
+    });
+    // Its skills by name and description, never on or off or a path: one in the bot's own folder
+    // has a card, its text; the agent's own has none, and none is read for it.
+    const folder = join(home, "bots", botId, "skills", "prune");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "SKILL.md"), "Cut back to the second bud.");
+    const skill = (name: string, description: string, hasCard: boolean) => ({
+      key: name,
+      name: { text: name, cut: false },
+      description: { text: description, cut: false },
+      enabled: null,
+      hasCard,
+      path: null,
+    });
+    // The engine lists what the agent offered once the first test's turn has said so: wait for it.
+    await vi.waitFor(async () =>
+      expect(await runtime.client.readProfileSkills(botId, at)).toEqual({
+        rows: [
+          skill("prune", "Cuts back what has overgrown.", true),
+          skill("seed", "Sows the next row.", false),
+        ],
+        truncated: false,
+      }),
+    );
+    expect(await runtime.client.readProfileSkillCard(botId, at, "prune")).toEqual({
+      text: "Cut back to the second bud.",
+      cut: false,
+    });
+    // The fast switch saves, and the read after it shows what was saved: no false failure.
+    for (const on of [true, false]) {
+      await runtime.send({ type: "setBotFastMode", botId, on, stamp: at });
+      expect((await runtime.client.readProfileSettings(botId, at)).fast).toBe(on);
+    }
+    // Another connection's profile is never answered.
+    await expect(
+      runtime.client.readProfileSettings(botId, { ...at, gatewayId: "elsewhere" }),
+    ).rejects.toThrow("The bot profile is unavailable on this connection.");
   });
 
   it("sends the credential to the engine it was started on and no other address", async () => {

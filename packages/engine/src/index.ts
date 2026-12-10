@@ -47,6 +47,8 @@ export {
   TURN_LIMIT_DEFAULT_MINUTES,
   TURN_LIMIT_MAX_MINUTES,
   TURN_LIMIT_MIN_MINUTES,
+  CLOSED_TO_MAX_BOTS,
+  type BotClosedTo,
   type EngineSettings,
   type StopReason,
 } from "./wire/frames.ts";

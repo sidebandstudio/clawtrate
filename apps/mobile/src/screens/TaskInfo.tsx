@@ -46,7 +46,7 @@ import { Button, Txt } from "../components/ui.tsx";
 import { PREVIEW_WORDS } from "../host/preview.ts";
 import { createViewer } from "../host/share.ts";
 import { canLoadHere } from "../presentation/bot-files.ts";
-import { notAvailable, NOT_YET } from "../not-available.ts";
+import { isNotAvailable, NOT_YET } from "../not-available.ts";
 import { useRuntime, type Runtime } from "../runtime.ts";
 import {
   changeMarks,
@@ -120,7 +120,7 @@ function useFileRead<T>(scope: Scope, load: Loader<T>, version: string | number)
             ...previous,
             loading: false,
             error: error instanceof Error ? error.message : String(error),
-            notYet: notAvailable(error),
+            notYet: isNotAvailable(error),
           }));
         },
       );
@@ -687,7 +687,15 @@ export function TaskInfo({
   const [computerExpanded, setComputerExpanded] = useState(false);
   const canChooseModel =
     task !== undefined && taskModelHere(state, task, opened, state.connection.connectedAt);
-  const summary = task ? taskModelSummary(task, redactExcerpt) : "";
+  // On the engine a model goes by its name (desk rule 16).
+  const summary = task
+    ? taskModelSummary(
+        task,
+        redact(bot.name),
+        redactExcerpt,
+        state.connection.engine === true ? state.accounts.models : undefined,
+      )
+    : "";
   const context = contextValue(task?.context);
   const version = transcript ? finishedChanges(transcript) : 0;
   const taskKey = task?.key ?? null;

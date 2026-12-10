@@ -1,6 +1,6 @@
 // What only a gateway answers is not drawn on the engine: a task's Work pane has no Computer tab,
-// the rail's connection menu says nothing of OpenClaw, and a bot is not copied, exported or
-// imported.
+// and the rail's connection menu says nothing of OpenClaw. A bot is copied, exported and imported
+// from the same four places as on a gateway.
 
 import { expect, test, type Locator } from "@playwright/test";
 import { seedBot } from "./seed.ts";
@@ -117,7 +117,7 @@ async function noEmptyRule(menu: Locator) {
   expect(shown).not.toMatch(/^rule|rule$|rule rule/);
 }
 
-test("a bot on the engine is not copied, exported or imported, and nothing empty is left", async ({
+test("a bot on the engine is copied, exported and imported from its four places", async ({
   page,
 }) => {
   await seedBot(URL, "Juno");
@@ -125,37 +125,49 @@ test("a bot on the engine is not copied, exported or imported, and nothing empty
   const row = page.getByTestId("bot-list").getByRole("button", { name: /^Juno\b/ });
   await row.click();
   await expect(page.getByTestId("transcript")).toBeVisible();
-  const none = /^(Duplicate…|Export…|Import a bot…)$/;
+  const item = (menu: Locator, name: string) => menu.getByRole("menuitem", { name, exact: true });
 
   // The bot's menu in the rail.
   await row.click({ button: "right" });
   const botMenu = page.getByRole("menu", { name: "Juno" });
-  await expect(botMenu.getByRole("menuitem").first()).toBeVisible();
-  await expect(botMenu.getByRole("menuitem", { name: none })).toHaveCount(0);
+  for (const name of ["Duplicate…", "Export…"]) await expect(item(botMenu, name)).toBeVisible();
   await noEmptyRule(botMenu);
   await page.keyboard.press("Escape");
 
-  // The bot's Settings tab, under Manage: Delete bot… alone.
+  // The bot's Settings tab, under Manage.
   const pane = page.getByTestId("work-panel");
   if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
   await pane.getByRole("tab", { name: "Settings" }).click();
   const settings = pane.getByTestId("bot-settings");
   await expect(settings.getByRole("heading", { name: "Manage" })).toBeVisible();
   await expect(settings.getByRole("button", { name: "Delete bot…" })).toBeVisible();
-  await expect(settings.getByRole("button", { name: /^(Duplicate…|Export…)$/ })).toHaveCount(0);
+  for (const name of ["Duplicate…", "Export…"])
+    await expect(settings.getByRole("button", { name, exact: true })).toBeVisible();
 
   // The connection menu.
   await page.locator(".rail-footer .gateway-pill").click();
   const connection = page.getByRole("menu", { name: "Computer and settings" });
-  await expect(connection.getByRole("menuitem", { name: "Settings" })).toBeVisible();
-  await expect(connection.getByRole("menuitem", { name: none })).toHaveCount(0);
+  await expect(item(connection, "Import a bot…")).toBeVisible();
   await noEmptyRule(connection);
   await page.keyboard.press("Escape");
 
   // The "+" menu: New task and New bot.
   await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
   const plus = page.getByRole("menu", { name: "New" });
-  await expect(plus.getByRole("menuitem", { name: "New bot" })).toBeVisible();
-  await expect(plus.getByRole("menuitem", { name: none })).toHaveCount(0);
+  await expect(item(plus, "Import a bot…")).toBeVisible();
   await noEmptyRule(plus);
+  await page.keyboard.press("Escape");
+
+  // Duplicate… asks only for the name, and the copy opens.
+  await row.click({ button: "right" });
+  await item(botMenu, "Duplicate…").click();
+  const dialog = page.getByTestId("duplicate-bot");
+  await expect(dialog.getByTestId("copy-name")).toHaveValue("Juno copy");
+  await expect(dialog.getByRole("checkbox")).toHaveCount(0);
+  await expect(dialog.getByTestId("copy-job")).toHaveCount(0);
+  await dialog.getByTestId("copy-send").click();
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    page.getByTestId("bot-list").getByRole("button", { name: /^Juno copy\b/ }),
+  ).toHaveAttribute("aria-current", "true");
 });

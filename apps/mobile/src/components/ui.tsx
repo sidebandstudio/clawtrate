@@ -69,6 +69,7 @@ export function PageTitle(props: Parameters<typeof Txt>[0]) {
 
 export function Choice({
   label,
+  detail,
   selected,
   disabled = false,
   unavailable = false,
@@ -77,6 +78,8 @@ export function Choice({
   testID,
 }: {
   label: string;
+  /** One grey line under the label, saying what the choice is. */
+  detail?: string | undefined;
   selected: boolean;
   disabled?: boolean;
   unavailable?: boolean;
@@ -90,7 +93,9 @@ export function Choice({
     <Pressable
       accessibilityRole="radio"
       accessibilityState={{ checked: selected, disabled }}
-      accessibilityLabel={unavailable ? `${label}, Not available` : label}
+      accessibilityLabel={
+        unavailable ? `${label}, Not available` : detail ? `${label}, ${detail}` : label
+      }
       disabled={disabled}
       onPress={() => onPress()}
       testID={testID}
@@ -110,9 +115,9 @@ export function Choice({
         </Txt>
         {selected && selectedAccessory}
       </View>
-      {unavailable && (
+      {(unavailable || !!detail) && (
         <Txt size={S["text-sm"]} color="text-muted">
-          Not available
+          {unavailable ? "Not available" : detail}
         </Txt>
       )}
     </Pressable>

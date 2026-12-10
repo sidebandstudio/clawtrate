@@ -595,7 +595,7 @@ export function chatRows(
       rows.push({
         kind: "note",
         id: `model-change:${change.id}`,
-        text: change.text ?? modelChangeWords(change.patch, scrub),
+        text: change.text ?? modelChangeWords(change.patch, botName, scrub),
       });
     }
   };

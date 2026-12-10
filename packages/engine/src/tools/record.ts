@@ -11,6 +11,7 @@ import { checkedMessage, sendToTask } from "../turns/commands.ts";
 import type { Decider, NewEvent, Payload, Projector, Reader, StateView } from "../types.ts";
 import { MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
 import { shownName } from "../bots/index.ts";
+import { isClosedTo } from "../bots/bot.ts";
 import { servedType } from "./send-file.ts";
 
 /**
@@ -135,11 +136,13 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
   /**
    * A new task of a ready bot with its first message, which starts a turn, all in one commit. The
    * task keeps which bot and task started it and is one deeper than that task; a message from
-   * another bot is marked as that bot's. Its name is the one given, else made from the message.
+   * another bot is marked as that bot's, and refused when that bot is closed to it. Its name is
+   * the one given, else made from the message.
    */
   "task.start"(state, command, newId) {
     const { botId, text, title, startedBy } = command.payload;
-    if (typeof botId !== "string" || state.bot(botId)?.status !== "ready") {
+    const target = typeof botId === "string" ? state.bot(botId) : undefined;
+    if (typeof botId !== "string" || target?.status !== "ready") {
       return { refused: "That bot is not ready." };
     }
     const body = words(text);
@@ -150,6 +153,10 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       return { refused: "A started task names the task that started it." };
     }
     const fromBot = botId === by.botId ? undefined : by.botId;
+    // Only a new task is refused: one started before, and its reply, go on.
+    if (fromBot !== undefined && isClosedTo(target.closedTo, fromBot)) {
+      return { refused: `You can't message ${target.name}.` };
+    }
     const depth = (parent.startedBy?.depth ?? 0) + 1;
     if (depth > MAX_TASK_CHAIN) return { refused: CHAIN_FULL };
     const taskId = newId();

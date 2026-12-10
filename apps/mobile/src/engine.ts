@@ -1,6 +1,7 @@
 // The app on an engine instead of a gateway: the engine's client and its session, chosen once at
 // start (`runtime.ts`). What the screens call on core's client directly is sent here as its bridge
-// command, which the session answers or refuses, or is refused at once when it has none.
+// command, which the session answers or refuses, answered from the engine's client
+// (`engine-profile.ts`), or refused at once when it has none.
 
 import {
   threadLinkMarkdown,
@@ -20,6 +21,7 @@ import {
   type HostClient,
   type PairedDevice,
 } from "@clawtrate/engine-client";
+import { engineProfile } from "./engine-profile.ts";
 
 /** What the app calls on its client, apart from the session's commands. */
 export type PhoneClient = HostClient &
@@ -79,6 +81,26 @@ function closedSocket(): EngineSocket {
   return socket;
 }
 
+/** How long a save waits for the engine's list to show it; then the read after it says what it has. */
+export const SETTLE_MS = 10_000;
+
+/** Resolves once `done` holds in the engine's state, or after `SETTLE_MS` with no change. */
+export function settled(engine: Pick<EngineClient, "store">, done: () => boolean): Promise<void> {
+  if (done()) return Promise.resolve();
+  return new Promise((resolve) => {
+    let unsubscribe = () => {};
+    const stop = () => {
+      clearTimeout(timer);
+      unsubscribe();
+      resolve();
+    };
+    const timer = setTimeout(stop, SETTLE_MS);
+    unsubscribe = engine.store.subscribe(() => {
+      if (done()) stop();
+    });
+  });
+}
+
 /**
  * The engine at `url` alone hears the credential, the owner's or a device session's: a connect to
  * any other address, typed or saved, is refused before the engine's client sees it. `dials` limits
@@ -109,8 +131,15 @@ export function engineClient(
   const elsewhere = (command: BridgeCommand) => command.type === "connect" && command.url !== url;
   const session: BridgeSession = {
     ...engineSession,
-    apply: (command) =>
-      elsewhere(command) ? Promise.reject(new NotAvailable()) : engineSession.apply(command),
+    apply: async (command) => {
+      if (elsewhere(command)) throw new NotAvailable();
+      const answer = await engineSession.apply(command);
+      // The engine answers a change before its list of bots shows it: the read after a fast
+      // switch's save is taken once the list does, so it reads what was saved.
+      if (command.type === "setBotFastMode")
+        await settled(engine, () => engine.bot(command.botId)?.fast === command.on);
+      return answer;
+    },
   };
   const client: PhoneClient = {
     store: engine.store,
@@ -136,13 +165,9 @@ export function engineClient(
         detail,
         ...(stamp && { stamp }),
       }),
-    refreshProfileBot: refuseRead,
-    readProfileSettings: refuseRead,
-    readProfileInstruction: refuseRead,
-    readProfileSkills: refuseRead,
-    readProfileSkillCard: refuseRead,
+    ...engineProfile(engine),
+    // A skill's text is its card on the engine (`bot.skill`): no file of it is read by path.
     readProfileSkillFile: refuseRead,
-    readProfileModel: refuseRead,
     eraseDevicePairing: refuseRead,
     eraseDesktopSignIn: refuseRead,
     linkTasks: (keys) => linkedOn(engine, keys),

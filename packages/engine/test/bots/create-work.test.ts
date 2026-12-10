@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import type * as Bots from "../../src/bots/index.ts";
 import { botEffectHandlers, type EffectHandler } from "../../src/index.ts";
+import { testRecord } from "../helpers.ts";
 
 const given = vi.hoisted(() => ({ inputs: [] as Record<string, unknown>[] }));
 vi.mock("../../src/bots/index.ts", async (importOriginal) => {
@@ -19,7 +20,7 @@ vi.mock("../../src/bots/index.ts", async (importOriginal) => {
 describe("the create's work", () => {
   it("passes no job where its payload has none, as a copy's has none", async () => {
     const root = tempDir("bots-");
-    const create = botEffectHandlers(root)["bot.create"] as EffectHandler;
+    const create = botEffectHandlers(testRecord(), root)["bot.create"] as EffectHandler;
     const effect = (payload: Record<string, unknown>) =>
       create({ id: "e-1", kind: "bot.create", payload, attempts: 1 } as never);
     const bot = { name: "Notes", agent: "codex", model: null, effort: null, fast: false };

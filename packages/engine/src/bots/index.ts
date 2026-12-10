@@ -41,6 +41,7 @@ import {
   type PictureInput,
 } from "./bot.ts";
 import {
+  asMessage,
   BotError,
   codeOf,
   entryAt,
@@ -71,7 +72,15 @@ import {
   type LeftSkill,
   type SkillCalls,
 } from "./skills.ts";
-import type { FolderEntry } from "../wire/frames.ts";
+import {
+  BOT_FILE_MAX_BYTES,
+  hasForbiddenControlCharacter,
+  INSTRUCTIONS_CONTROL_REFUSED,
+  INSTRUCTIONS_MAX_BYTES,
+  SOUL_CONTROL_REFUSED,
+  SOUL_MAX_BYTES,
+  type FolderEntry,
+} from "../wire/frames.ts";
 
 export { BOT_CREATE_CONTENT_MAX_BYTES, BOT_LABEL_MAX_CHARS, PICTURE_MAX_BYTES } from "./bot.ts";
 export type {
@@ -94,12 +103,7 @@ export {
 
 /** The largest `bot.json` that is read. */
 export const BOT_JSON_MAX_BYTES = 64 * 1024;
-/** The largest of the bot's own files that is read or written. */
-export const BOT_FILE_MAX_BYTES = 1024 * 1024;
-/** The longest `AGENTS.md` a new bot starts with, given or copied: as long as any file of its own. */
-export const INSTRUCTIONS_MAX_BYTES = BOT_FILE_MAX_BYTES;
-/** The longest `SOUL.md` a new bot starts with, given or copied: as long as its `AGENTS.md`. */
-export const SOUL_MAX_BYTES = INSTRUCTIONS_MAX_BYTES;
+export { BOT_FILE_MAX_BYTES, INSTRUCTIONS_MAX_BYTES, SOUL_MAX_BYTES };
 /** Why a job given beside a soul is refused: a bot's job is its `SOUL.md`, one text. */
 export const SOUL_IS_JOB = "a bot's soul is its job: give one or the other";
 /** The largest skill folder, all its files together, that is brought over or copied. */
@@ -172,17 +176,6 @@ export interface NewBot {
   permissions?: BotPermissions;
   /** When it was made, in milliseconds; now by default. */
   at?: number;
-}
-
-export interface BotChange {
-  name?: string;
-  /** Null clears it. */
-  label?: string | null;
-  agent?: BotAgent;
-  model?: string | null;
-  effort?: string | null;
-  fast?: boolean;
-  permissions?: BotPermissions;
 }
 
 export interface BotFile {
@@ -399,7 +392,9 @@ export function moveBot(
     const calls = { ...SYSTEM_CALLS, ...given };
     const { folder, bot } = openBot(root, from);
     renameOntoClaim(folder, claimExact(root, to, calls), calls);
-    const moved = { ...bot, id: to };
+    // Adopted under a new id, open to everyone.
+    const { closedTo: _closedTo, ...open } = bot;
+    const moved = { ...open, id: to };
     writeFile(walk(join(root, to), [], false) as Folder[], "bot.json", botJson(moved));
     flushFolder(root);
     return repairBot(root, to);
@@ -418,22 +413,21 @@ function removeStaleCreates(root: string): void {
   }
 }
 
-// A control character other than a tab or a line break, which has no place in an instructions file
-// and would be six bytes on the wire: the largest text taken then fits a frame.
-// eslint-disable-next-line no-control-regex
-const NOT_IN_INSTRUCTIONS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
-
-/** Text a new bot's file starts with, checked as `checkInstructions` says, named `what`. */
-function fileText(text: unknown, what: string, verb: "is" | "are", max: number): string {
+/**
+ * Text a new bot's file starts with, checked as `checkInstructions` says, named `what`; refused
+ * with `control` when it holds a control character.
+ */
+function fileText(
+  text: unknown,
+  what: string,
+  verb: "is" | "are",
+  max: number,
+  control: string,
+): string {
   if (typeof text !== "string" || !text.isWellFormed()) {
     throw new BotError("invalid", `a bot's ${what} ${verb} text`);
   }
-  if (NOT_IN_INSTRUCTIONS.test(text)) {
-    throw new BotError(
-      "invalid",
-      `a bot's ${what} cannot hold a control character other than a tab or a line break`,
-    );
-  }
+  if (hasForbiddenControlCharacter(text)) throw new BotError("invalid", asMessage(control));
   if (Buffer.byteLength(text) > max)
     throw new BotError("too-large", `the ${what} ${verb} too long`);
   return text;
@@ -444,10 +438,11 @@ function fileText(text: unknown, what: string, verb: "is" | "are", max: number):
  * line break, at most `INSTRUCTIONS_MAX_BYTES`. It is a file's content, so it is never changed.
  */
 export const checkInstructions = (text: unknown): string =>
-  fileText(text, "instructions", "are", INSTRUCTIONS_MAX_BYTES);
+  fileText(text, "instructions", "are", INSTRUCTIONS_MAX_BYTES, INSTRUCTIONS_CONTROL_REFUSED);
 
 /** Text a new bot's `SOUL.md` can start with: checked as instructions are, at most `SOUL_MAX_BYTES`. */
-export const checkSoul = (text: unknown): string => fileText(text, "soul", "is", SOUL_MAX_BYTES);
+export const checkSoul = (text: unknown): string =>
+  fileText(text, "soul", "is", SOUL_MAX_BYTES, SOUL_CONTROL_REFUSED);
 
 /** The bot's `AGENTS.md` as it is now, its bytes; empty when it has none. Never through a link. */
 function instructionsOf(root: string, id: string): Uint8Array {
@@ -653,9 +648,7 @@ function openBot(
   id: string,
   repair = false,
 ): { folder: string; folders: Folder[]; bot: Bot } {
-  if (!BOT_FOLDER.test(id) || isDeviceName(id)) throw new BotError("invalid", "not a bot's id");
-  const folder = join(root, id);
-  const folders = walk(folder, [], false) as Folder[];
+  const { folder, folders } = botFolder(root, id);
   const read = readFile(folders, "bot.json", BOT_JSON_MAX_BYTES);
   const bot = read === undefined ? undefined : parseBot(read.text, id);
   if (read === undefined || bot === undefined) throw new BotError("invalid", "not a bot");
@@ -664,6 +657,13 @@ function openBot(
     writeFile(folders, "CLAUDE.md", CLAUDE_MD);
   }
   return { folder, folders, bot };
+}
+
+/** The bot's folder, by its id, without reading its `bot.json`. */
+function botFolder(root: string, id: string): { folder: string; folders: Folder[] } {
+  if (!BOT_FOLDER.test(id) || isDeviceName(id)) throw new BotError("invalid", "not a bot's id");
+  const folder = join(root, id);
+  return { folder, folders: walk(folder, [], false) as Folder[] };
 }
 
 /** The bot's `bot.json`. It writes nothing. */
@@ -700,38 +700,36 @@ export function listBots(root: string): BotList {
 }
 
 /**
- * Renames the bot or changes its label, agent, model, effort, fast or permissions: one write of
- * `bot.json`.
+ * Writes `bot.json` as `bot` says, whole: the record's bot. Nothing of the old file is read or
+ * kept, so one that is missing or not JSON is written over. `bot` must be one `bot.json` can hold.
  */
-export function updateBot(root: string, id: string, change: BotChange): Bot {
+export function writeBot(root: string, id: string, bot: Bot): Bot {
   return guard(label(id), () => {
-    const { folders, bot } = openBot(root, id, true);
-    const { label: _label, ...rest } = bot;
-    const label = change.label === undefined ? (bot.label ?? null) : checkLabel(change.label);
-    const next: Bot = {
-      ...rest,
-      name: change.name === undefined ? bot.name : checkName(change.name),
-      ...withLabel(label),
-      agent: change.agent === undefined ? bot.agent : checkOneOf(AGENTS, change.agent, "agent"),
-      model: change.model === undefined ? bot.model : checkSetting(change.model, "model"),
-      effort: change.effort === undefined ? bot.effort : checkSetting(change.effort, "effort"),
-      fast: change.fast === undefined ? bot.fast : checkFast(change.fast),
-      permissions:
-        change.permissions === undefined
-          ? bot.permissions
-          : checkOneOf(PERMISSIONS, change.permissions, "permissions"),
-    };
+    const { folder, folders } = botFolder(root, id);
+    const next = held(bot, id);
     writeFile(folders, "bot.json", botJson(next));
+    if (entryAt(join(folder, "CLAUDE.md")) === undefined)
+      writeFile(folders, "CLAUDE.md", CLAUDE_MD);
     return next;
   });
 }
 
-/** Gives the bot a picture file or a description, or none, and removes a picture file it replaced. */
-export function setPicture(root: string, id: string, input: PictureInput | null): Bot {
+/** `bot` under `id`, as `parseBot` reads it back, or refused when it is no bot. */
+function held(bot: Bot, id: string): Bot {
+  const next = parseBot(botJson({ ...bot, id }), id);
+  if (next === undefined) throw new BotError("invalid", "not a bot");
+  return next;
+}
+
+/**
+ * Gives the bot a picture file or a description, or none, and removes a picture file it replaced.
+ * The rest of `bot.json` is written from `kept`, the record's bot, as `writeBot` writes it.
+ */
+export function setPicture(root: string, id: string, input: PictureInput | null, kept: Bot): Bot {
   return guard(label(id), () => {
-    const { folder, folders, bot } = openBot(root, id, true);
+    const { folder, folders } = botFolder(root, id);
     const picture = input === null ? undefined : checkPicture(input);
-    const next: Bot = { ...bot, picture: picture?.picture ?? null };
+    const next = held({ ...kept, picture: picture?.picture ?? null }, id);
     if (picture?.bytes !== undefined) writeFile(folders, next.picture as string, picture.bytes);
     writeFile(folders, "bot.json", botJson(next));
     for (const file of PICTURE_FILES) {
@@ -1256,7 +1254,8 @@ export function readBotPicture(
  */
 export function turnText(root: string, id: string): string {
   return guard(label(id), () => {
-    const { folder } = openBot(root, id);
+    // Its settings are the record's: the turn needs only its folder, not its `bot.json`.
+    const { folder } = botFolder(root, id);
     const read = (name: string, max: number, cut: boolean): ReadResult | undefined => {
       try {
         return readOwn(folder, name, max, cut);

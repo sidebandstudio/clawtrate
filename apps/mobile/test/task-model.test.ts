@@ -115,7 +115,9 @@ describe("F-045: the phone changes one chat's settings between turns", () => {
           thinkingLevel: "medium",
         },
       ]);
-      expect(taskModelSummary(client.state.tasksByBot.otto![0]!)).toBe("scripted/dev-2 · Medium");
+      expect(taskModelSummary(client.state.tasksByBot.otto![0]!, "Otto")).toBe(
+        "scripted/dev-2 · Medium",
+      );
       await save({ thinkingLevel: "high" });
       expect(gateway.calls("sessions.patch").at(-1)).toEqual({
         key: KEY,
@@ -123,7 +125,7 @@ describe("F-045: the phone changes one chat's settings between turns", () => {
         thinkingLevel: "high",
       });
       await save({ model: null, thinkingLevel: null });
-      expect(taskModelSummary(client.state.tasksByBot.otto![0]!)).toBe("the bot's own");
+      expect(taskModelSummary(client.state.tasksByBot.otto![0]!, "Otto")).toBe("Otto's own");
       expect(gateway.calls("sessions.patch").at(-1)).toMatchObject({
         model: null,
         thinkingLevel: null,
@@ -264,8 +266,8 @@ describe("F-044 F-045: phone model words and confirmed changes", () => {
     expect(modelGroups([{ ...dev1, provider: "private-model" }], "private-model", scrub).size).toBe(
       0,
     );
-    expect(taskModelSummary({ effort: "private-model" }, scrub)).toBe("the bot's own · •••");
-    expect(modelChangeWords({ thinkingLevel: "private-model" }, scrub)).toBe(
+    expect(taskModelSummary({ effort: "private-model" }, "Otto", scrub)).toBe("Otto's own · •••");
+    expect(modelChangeWords({ thinkingLevel: "private-model" }, "Otto", scrub)).toBe(
       "Effort changed to •••",
     );
     expect(chosenModelPatch(dev2, "medium")).toEqual({
@@ -292,10 +294,10 @@ describe("F-044 F-045: phone model words and confirmed changes", () => {
     expect(changesHere([change], { ...target, sessionId: "new" }, stamp)).toEqual([]);
     expect(changesHere([change], target, { ...stamp, gatewayId: "other" })).toEqual([]);
     expect(changesHere([change], target, { ...stamp, target: 2 })).toEqual([]);
-    expect(modelChangeWords(change.patch)).toBe("Model changed to scripted/dev-2");
-    expect(modelChangeWords({ thinkingLevel: "high" })).toBe("Effort changed to High");
-    expect(modelChangeWords({ model: null, thinkingLevel: null })).toBe(
-      "Using the bot's own model and effort.",
+    expect(modelChangeWords(change.patch, "Otto")).toBe("Model changed to scripted/dev-2");
+    expect(modelChangeWords({ thinkingLevel: "high" }, "Otto")).toBe("Effort changed to High");
+    expect(modelChangeWords({ model: null, thinkingLevel: null }, "Otto")).toBe(
+      "Using Otto's own model and effort.",
     );
     expect(requestedTaskEffort([change], 9, "high")).toBe("low");
     expect(requestedTaskEffort([change], 11, "low")).toBe("high");

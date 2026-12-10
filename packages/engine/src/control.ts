@@ -6,6 +6,7 @@ import { connect, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import type { ServerOwner } from "./server.ts";
 import { TUNNEL_REQUEST_MS } from "./tunnel/tunnel.ts";
+import { ENGINE_VERSION } from "./version.ts";
 
 /** The socket's file in the home. */
 export const CONTROL_SOCKET = "control.sock";
@@ -119,7 +120,15 @@ export async function answerControl(
     const shown = owner.tunnel();
     const tunnel =
       shown === undefined ? null : (({ looking: _, working: __, ...rest }) => rest)(shown);
-    return { ok: true, port, engineId, sharing: sharing.on, devices: sharing.devices, tunnel };
+    return {
+      ok: true,
+      port,
+      engineId,
+      version: ENGINE_VERSION,
+      sharing: sharing.on,
+      devices: sharing.devices,
+      tunnel,
+    };
   }
   if ((kind === "tunnel-on" || kind === "tunnel-off") && keys.length === 0) {
     const call = kind === "tunnel-on" ? "tunnel.on" : "tunnel.off";
@@ -297,6 +306,14 @@ export class NoEngineError extends Error {
   }
 }
 
+/** No answer came from the engine within the request's wait (`CONTROL_WAIT_MS`). */
+export class NoAnswerError extends Error {
+  constructor() {
+    super("No answer came.");
+    this.name = "NoAnswerError";
+  }
+}
+
 /**
  * What a client's socket error means: no engine, the engine's busy answer (a reset or a broken
  * pipe before any answer was read is a connection refused at the limit), or the error itself.
@@ -334,7 +351,7 @@ export function askControl(
     const socket = connect(path);
     const chunks: Buffer[] = [];
     const wait = setTimeout(
-      () => socket.destroy(new Error("No answer came.")),
+      () => socket.destroy(new NoAnswerError()),
       CONTROL_WAIT_MS[request.request],
     );
     socket.once("close", () => clearTimeout(wait));

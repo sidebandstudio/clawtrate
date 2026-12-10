@@ -1,32 +1,50 @@
 // The first-run page over an engine in this process: two scripted agents whose looks the test
 // answers, a stand-in for the installer's fetch and start, and sign-ins whose programs are files
-// in a temporary folder that nothing runs. No installer or agent program is ever started.
+// in a temporary folder that nothing runs. No installer or agent program is ever started. On a
+// paired connection, Claude Code's sign-in by code is a stand-in that prints a made-up address and
+// takes what is written to it; Codex's device way answers a made-up page and code.
 import { chmodSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   CLAUDE_SIGN_IN,
+  CLAUDE_SIGN_IN_AWAY,
   CODEX_SIGN_IN,
   programOnPath,
   ScriptedAgent,
+  SIGN_IN_BROWSER,
   type AgentLook,
   type ProgramLaunch,
+  type ScriptStep,
 } from "@clawtrate/agents";
-import type { ClawtrateBridge, ClawtrateState, EngineAgent } from "@clawtrate/core";
-import { LOOK_AGAIN_MS, type SetUpChild, type SetUpEnd } from "@clawtrate/engine";
+import {
+  noDesktopUpdates,
+  type ClawtrateBridge,
+  type ClawtrateState,
+  type EngineAgent,
+} from "@clawtrate/core";
+import { LOOK_AGAIN_MS, type AwayChild, type SetUpChild, type SetUpEnd } from "@clawtrate/engine";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { BridgeProvider } from "../../ui/src/bridge.tsx";
+import { RunEnding } from "../../ui/src/LiveTurn.tsx";
 import { FirstRun } from "../../ui/src/setup/FirstRun.tsx";
-import { engine, peer, until } from "./engine.ts";
+import { createEngineClient, createEngineSession, type EngineSocket } from "../src/index.ts";
+import { connected, engine, manualClock, peer, until } from "./engine.ts";
 
 const SCRIPT = new TextEncoder().encode("#!/bin/sh\nexit 0\n");
 const ARGS = { claude: CLAUDE_SIGN_IN, codex: CODEX_SIGN_IN } as const;
 type Agent = keyof typeof ARGS;
+// Made up: no sign-in page, code or account is real.
+const ADDRESS = "https://claude.ai/oauth/authorize?code=true&state=made-up-address-7f3c";
+const PASTED = "made-up-pasted-code-91d2#state-4b";
+const DEVICE_PAGE = "https://auth.example.test/codex/device-made-up-page-5e1";
+const SHORT_CODE = "MADE-UP-0A9";
 
 /** Two scripted agents, the stand-ins the engine sets them up with, and the engine. */
-async function setUp() {
+async function setUp(options: { claudeTurns?: (readonly ScriptStep[])[] } = {}) {
   const folder = tempDir("first-run-path-");
   const signed: Record<Agent, boolean> = { claude: false, codex: false };
   let opened!: () => void;
@@ -36,18 +54,56 @@ async function setUp() {
     chmodSync(join(folder, agent), 0o755);
   };
   const agentOf = (agent: Agent) =>
-    Object.assign(new ScriptedAgent({ turns: [] }), {
-      async look(input: { env: Readonly<Record<string, string>> }): Promise<AgentLook> {
-        await firstLook;
-        if ((await programOnPath(agent, input.env)) === undefined) return { found: false };
-        return { found: true, signedIn: signed[agent] };
+    Object.assign(
+      new ScriptedAgent({ turns: agent === "claude" ? (options.claudeTurns ?? []) : [] }),
+      {
+        async look(input: { env: Readonly<Record<string, string>> }): Promise<AgentLook> {
+          await firstLook;
+          if ((await programOnPath(agent, input.env)) === undefined) return { found: false };
+          return { found: true, signedIn: signed[agent] };
+        },
+        async signInLaunch(input: {
+          env: Readonly<Record<string, string>>;
+          cwd: string;
+          away?: boolean;
+        }) {
+          const command = await programOnPath(agent, input.env);
+          if (command === undefined) return undefined;
+          if (input.away !== true)
+            return { command, args: ARGS[agent], cwd: input.cwd, env: { ...input.env } };
+          const env = { ...input.env, BROWSER: SIGN_IN_BROWSER };
+          return { command, args: CLAUDE_SIGN_IN_AWAY, cwd: input.cwd, env };
+        },
+        // Codex signs in from another computer the device way.
+        ...(agent === "codex"
+          ? {
+              deviceSignIn: async () => ({
+                started: {
+                  url: DEVICE_PAGE,
+                  code: SHORT_CODE,
+                  ended: new Promise<never>(() => {}),
+                  stop: async () => {},
+                },
+              }),
+            }
+          : {}),
       },
-      async signInLaunch(input: { env: Readonly<Record<string, string>>; cwd: string }) {
-        const command = await programOnPath(agent, input.env);
-        if (command === undefined) return undefined;
-        return { command, args: ARGS[agent], cwd: input.cwd, env: { ...input.env } };
-      },
-    });
+    );
+  /** What was written to Claude Code's sign-in by code. */
+  const written: string[] = [];
+  const startAway = (
+    _launch: ProgramLaunch,
+    pick: (line: string) => string | undefined,
+  ): AwayChild => {
+    let ended!: (end: SetUpEnd) => void;
+    const exited = new Promise<SetUpEnd>((resolve) => (ended = resolve));
+    return {
+      exited,
+      end: async () => ended({ code: null, signal: "SIGTERM", started: true }),
+      address: Promise.resolve(pick(ADDRESS)),
+      write: (text) => (written.push(text), true),
+    };
+  };
   const launches: (ProgramLaunch & { exit(code: number | null): void; ends: number })[] = [];
   const start = (launch: ProgramLaunch): SetUpChild => {
     let ended!: (end: SetUpEnd) => void;
@@ -75,6 +131,7 @@ async function setUp() {
     computer: { host: "studio", os: "macOS 26.1", arch: "arm64" },
     setUp: {
       start,
+      startAway,
       platform: "darwin",
       home: realpathSync(tempDir("first-run-person-")),
       fetch: async () => ({
@@ -92,7 +149,41 @@ async function setUp() {
   const installs = () =>
     launches.filter((each) => !Object.values(ARGS).includes(each.args as never));
   const signIns = (agent: Agent) => launches.filter((each) => each.command === join(folder, agent));
-  return { ...viewer, engineClock: started.clock, signed, opened, place, installs, signIns };
+  return {
+    ...viewer,
+    address: started.address,
+    engineClock: started.clock,
+    signed,
+    opened,
+    place,
+    installs,
+    signIns,
+    written,
+  };
+}
+
+/** Another computer's app, paired with a code the owner made: it holds no owner scope. */
+async function pairedApp(address: string, owner: Awaited<ReturnType<typeof peer>>) {
+  const { code } = (await owner.client.call("device.code.create", {})) as { code: string };
+  const frames: string[] = [];
+  const client = createEngineClient({
+    pair: { code, name: "Laptop" },
+    onPaired() {},
+    clock: manualClock(),
+    open(url) {
+      const socket = new WebSocket(url);
+      const send = socket.send.bind(socket);
+      socket.send = ((data: string) => {
+        frames.push(data);
+        send(data);
+      }) as typeof socket.send;
+      return socket as unknown as EngineSocket;
+    },
+  });
+  onTestFinished(() => client.stop());
+  void client.connect({ url: address });
+  await connected(client);
+  return { client, session: createEngineSession(client), frames };
 }
 
 const row = (state: ClawtrateState, agent: Agent): EngineAgent | undefined =>
@@ -189,5 +280,106 @@ describe("the first-run page on the engine", () => {
     expect(row(run.client.state, "codex")?.signingIn).toBe(true);
     expect(run.signIns("claude").map((each) => each.ends)).toEqual([1]);
     expect(run.signIns("codex").map((each) => each.ends)).toEqual([0]);
+  });
+
+  it("on a paired connection, Claude Code's code goes once to its sign-in, and nothing keeps it", async () => {
+    const run = await setUp();
+    run.place("claude");
+    run.opened();
+    await until(run.client, (state) => row(state, "claude")?.state === "not-signed-in");
+    const app = await pairedApp(run.address, run);
+    expect(app.client.state.connection.scopes).not.toContain("owner");
+    expect(app.client.state.connection.computer).toBe("studio");
+    expect(
+      await app.session.apply({ type: "signInAgent", agent: "claude", away: true }),
+    ).toMatchObject({ result: "started", way: "paste", url: ADDRESS });
+    await app.session.apply({ type: "sendAgentSignInCode", agent: "claude", code: PASTED });
+    expect(run.written).toEqual([`${PASTED}\n`]);
+    await expect(
+      app.session.apply({ type: "sendAgentSignInCode", agent: "claude", code: PASTED }),
+    ).rejects.toThrow("No sign-in of yours is waiting for a code.");
+    // Each send carried it in one frame, none sent again; the state holds neither it nor the address.
+    expect(app.frames.filter((frame) => frame.includes(PASTED))).toHaveLength(2);
+    const kept = JSON.stringify(app.client.state);
+    expect(kept).not.toContain(PASTED);
+    expect(kept).not.toContain("made-up-address");
+  });
+
+  it("on a paired connection, Codex's code comes in the answer alone, with its time", async () => {
+    const run = await setUp();
+    run.place("codex");
+    run.opened();
+    await until(run.client, (state) => row(state, "codex")?.state === "not-signed-in");
+    const app = await pairedApp(run.address, run);
+    const answer = await app.session.apply({ type: "signInAgent", agent: "codex", away: true });
+    expect(answer).toMatchObject({
+      result: "started",
+      way: "device",
+      url: DEVICE_PAGE,
+      code: SHORT_CODE,
+    });
+    expect(typeof (answer as { expiresAt: number }).expiresAt).toBe("number");
+    await until(app.client, (state) => row(state, "codex")?.signingIn);
+    expect(JSON.stringify(app.client.state)).not.toContain(SHORT_CODE);
+    await app.session.apply({ type: "stopAgentSignIn", agent: "codex", away: true });
+    await until(app.client, (state) => row(state, "codex")?.signingIn === false);
+  });
+
+  it("a turn that ends because the agent is signed out shows the card with Sign in", async () => {
+    const run = await setUp({
+      claudeTurns: [[{ type: "end", outcome: "failed", failure: { kind: "not_signed_in" } }]],
+    });
+    run.place("claude");
+    run.signed.claude = true;
+    run.opened();
+    await until(run.client, (state) => row(state, "claude")?.state === "ready");
+    const { botId } = await run.apply({
+      type: "createBot",
+      name: "Otto",
+      avatar: null,
+      account: null,
+      provider: "claude",
+      model: "",
+      effort: null,
+      job: "Plans the day.",
+      stamp: {
+        gatewayId: run.client.state.connection.gatewayId,
+        target: run.client.state.connection.target,
+      },
+    });
+    const { key } = await run.apply({
+      type: "createTask",
+      botId,
+      text: "Morning. What's on today?",
+      label: "Morning",
+    });
+    const state = await until(run.client, (now) => {
+      const failed = now.transcripts[key]?.runs[0]?.error?.kind === "not-signed-in";
+      return failed && now.accounts.bindings.some((each) => each.botId === botId) && now;
+    });
+    const bridge = {
+      desktopUpdates: noDesktopUpdates,
+      info: { kind: "desktop", version: "test", devGateway: null },
+      getState: () => state,
+      subscribe: () => () => {},
+      send: () => Promise.reject(new Error("not in this test")),
+      invoke: () => Promise.reject(new Error("not in this test")),
+      attach: () => Promise.reject(new Error("not in this test")),
+    } as unknown as ClawtrateBridge;
+    const transcript = state.transcripts[key]!;
+    const card = renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(RunEnding, {
+          run: transcript.runs[0]!,
+          bot: state.bots.find((each) => each.id === botId)!,
+          transcript,
+          taskKey: key,
+        }),
+      }),
+    );
+    expect(card).toContain("Otto can&#x27;t answer yet");
+    expect(card).toContain("Claude Code isn&#x27;t signed in on this Mac.");
+    expect(card.match(/data-variant="primary"[^>]*>Sign in</g)).toHaveLength(1);
   });
 });
