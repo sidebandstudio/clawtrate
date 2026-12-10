@@ -13,7 +13,12 @@ import { withOtherComputer, sealedComputerStore } from "../../src/host/other-com
 import { startHostRuntime } from "../../src/host/runtime.ts";
 import { answerMachineCommand } from "../../src/main/machine-commands.ts";
 import { answerOtherComputerCommand } from "../../src/main/other-computer-commands.ts";
-import { engineLink } from "@clawtrate/engine-client";
+import {
+  createEngineClient,
+  engineLink,
+  parseEngineLink,
+  type PairedDevice,
+} from "@clawtrate/engine-client";
 import {
   agents,
   boxTransport,
@@ -444,6 +449,7 @@ describe("a machine reached over SSH", () => {
         kind: "made",
         link: engineLink(PHONE_HOST, PHONE_CODE),
         expiresAtMs: Date.parse("2026-12-10T12:05:00.000Z"),
+        host: PHONE_HOST,
       });
       expect(fake.calls.at(-1)).toBe("phone");
       // Another port is written as the engine's tunnel writes it.
@@ -483,6 +489,64 @@ describe("a machine reached over SSH", () => {
       const before = fake.calls.length;
       expect(await ask(runtime, true)).toMatchObject({ kind: "made" });
       expect(fake.calls.slice(before)).toEqual(["look", "service", "tunnel-on", "phone"]);
+    });
+
+    /** A phone or tablet let in to the box's engine with `code`, as it pairs with any code. */
+    const pairs = async (
+      box: Awaited<ReturnType<typeof engineBox>>,
+      code: string,
+      name: string,
+    ) => {
+      let paired: PairedDevice | null = null;
+      const device = createEngineClient({
+        pair: { code, name },
+        onPaired: (given) => (paired = given),
+        open: (url) => new WebSocket(url) as unknown as EngineSocket,
+      });
+      onTestFinished(() => device.stop());
+      void device.connect({ url: `ws://127.0.0.1:${box.engine.port}/ws` });
+      await until(device.store, (state) => state.connection.status === "connected");
+      return paired! as PairedDevice;
+    };
+    const removes = (runtime: Awaited<ReturnType<typeof app>>, deviceId: string) =>
+      answerMachineCommand({ type: "machinePhoneRemove", deviceId }, runtime, () => true);
+
+    it("says the phone that joined with the code on screen, through the machine's own connection, and Remove takes that phone alone", async () => {
+      const { box, fake, runtime } = await inUse();
+      fake.say.phone = "real";
+      const made = await ask(runtime);
+      expect(made).toMatchObject({ kind: "made", host: PHONE_HOST, codeId: expect.any(String) });
+      if (made.kind !== "made") throw new Error("No code.");
+      const seen: unknown[] = [];
+      runtime.client.store.subscribe(() => {
+        const { joined } = runtime.client.state.connection;
+        if (joined !== undefined && seen.at(-1) !== joined) seen.push(joined);
+      });
+
+      // A tablet let in with a code the box's owner made, not this page: never said, never removed.
+      const other = (await box.owner.call("device.code.create", { host: null })) as {
+        code: string;
+      };
+      const tablet = await pairs(box, other.code, "Tablet");
+      const phone = await pairs(box, parseEngineLink(made.link)!.code, "iPhone");
+      const joined = await until(
+        runtime.client.store,
+        (state) => state.connection.joined?.deviceId === phone.id && state.connection.joined,
+      );
+      expect(joined).toEqual({ codeId: made.codeId, deviceId: phone.id, name: "iPhone" });
+      // The machine's connection hears the tablet first: it was never said.
+      expect(seen).toEqual([joined]);
+
+      expect(await removes(runtime, tablet.id)).toEqual({ kind: "failed" });
+      expect(await removes(runtime, "not-a-device")).toEqual({ kind: "failed" });
+      expect(await removes(runtime, phone.id)).toEqual({ kind: "removed" });
+      const names = (await box.devices()).map((device) => device.name);
+      expect(names).toContain("Tablet");
+      expect(names).not.toContain("iPhone");
+      // Back on this Mac, Remove reaches no machine.
+      await runtime.useMachine("this");
+      expect(await removes(runtime, tablet.id)).toEqual({ kind: "failed" });
+      expect((await box.devices()).map((device) => device.name)).toContain("Tablet");
     });
 
     /** Until the box is asked for the code. */

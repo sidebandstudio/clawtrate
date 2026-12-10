@@ -165,8 +165,11 @@ export type Say = {
   remove?: Record<string, string>;
   /** The box is off the network: every `ssh` fails as one that can't connect. */
   down?: boolean;
-  /** `pair --tailscale --json`'s answer; by default a code for `PHONE_HOST`. `wait` holds it until an abort. */
-  phone?: Partial<Answer> | "wait";
+  /**
+   * `pair --tailscale --json`'s answer; by default a code for `PHONE_HOST`. `wait` holds it until an
+   * abort; `real` is a code the box's engine made, with its `codeId`, which a phone can redeem.
+   */
+  phone?: Partial<Answer> | "wait" | "real";
 };
 
 /** The box's Tailscale address for a phone, and the code its engine makes for one. */
@@ -269,6 +272,19 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
               const signal = options.signal!;
               signal.addEventListener("abort", () => reject(signal.reason), { once: true });
             });
+          if (say.phone === "real") {
+            const made = (await box.owner.call("device.code.create", { host: null })) as {
+              code: string;
+              expiresAt: number;
+              codeId: string;
+            };
+            return json({
+              code: made.code,
+              host: PHONE_HOST,
+              expiresAt: new Date(made.expiresAt).toISOString(),
+              codeId: made.codeId,
+            });
+          }
           return say.phone
             ? answer(say.phone)
             : json({

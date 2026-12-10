@@ -15,7 +15,7 @@ import type { SectionView } from "../bots/AccountsSection.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { ConnectPhoneButton, phoneOffered } from "../ConnectPhone.tsx";
-import { PhoneCodeSheet, PHONE_SHEET_WORDS } from "../PhoneCodeSheet.tsx";
+import { PhoneCodeSheet, PHONE_SHEET_WORDS, type ShownPhoneCode } from "../PhoneCodeSheet.tsx";
 import { joinedWith, ThisMacPhoneCards, ThisMacSharing, wifiOffered } from "../ThisMacPhone.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
@@ -260,10 +260,10 @@ function NotYetRow() {
 }
 
 /** A code the machine's engine didn't make: the package's `state`. */
-type Refused = Extract<OtherComputerPhoneCode, { kind: "refused" }>["state"];
+export type Refused = Extract<OtherComputerPhoneCode, { kind: "refused" }>["state"];
 
 /** What a refusal says, and its one button: Try again (`retry` keeps it running first), or Install again. */
-const refusalOf = (state: Refused | "failed", name: string) => {
+export const refusalOf = (state: Refused | "failed", name: string) => {
   switch (state) {
     case "no-phone":
       return { line: [W.noPhone(name)], button: "retry" } as const;
@@ -281,6 +281,70 @@ const refusalOf = (state: Refused | "failed", name: string) => {
 
 /** A code the machine's engine made. */
 type MadeCode = Extract<OtherComputerPhoneCode, { kind: "made" }>;
+
+/** The code as the shared sheet shows it: it leads to the machine's Tailscale name. */
+export const machineCode = (code: MadeCode, name: string): ShownPhoneCode => ({
+  link: code.link,
+  qr: code.link,
+  leads: { kind: "tailscale", host: code.host ?? name },
+  expiresAtMs: code.expiresAtMs,
+});
+
+/**
+ * The machine's Connect a phone row: Make a code ("Making a code…" while one is made), or what
+ * stopped it in the row's grey line with its one button; then Show what runs, and the sheet.
+ */
+export function MachinePhoneRow({
+  name,
+  stop,
+  asking,
+  busy,
+  onPress,
+  children,
+}: {
+  name: string;
+  stop: ReturnType<typeof refusalOf> | null;
+  asking: boolean;
+  busy: boolean;
+  onPress: () => void;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="facts settings-card" data-testid="machine-phone">
+      <div className="settings-card-row">
+        <span className="settings-card-text">
+          <span className="settings-card-title">{OTHER_WORDS.phone}</span>
+          {stop === null ? (
+            <small>{OTHER_WORDS.phoneLine(name)}</small>
+          ) : (
+            <small role="alert" data-testid="machine-phone-stop">
+              {stop.line.join(" ")}
+            </small>
+          )}
+        </span>
+        <button
+          type="button"
+          className="button"
+          data-variant="primary"
+          aria-disabled={busy || undefined}
+          onClick={onPress}
+        >
+          {asking
+            ? PHONE_SHEET_WORDS.making
+            : stop === null
+              ? OTHER_WORDS.makeCode
+              : stop.button === "install"
+                ? MACHINE_WORDS.installAgain
+                : MACHINE_WORDS.tryAgain}
+        </button>
+      </div>
+      <div className="mh-phone-runs">
+        <ShowRuns step="phone" />
+      </div>
+      {children}
+    </div>
+  );
+}
 
 /**
  * A phone's code for a machine added over SSH, made by its engine there and shown in the shared
@@ -327,37 +391,7 @@ function MachinePhone({ name }: { name: string }) {
     setCode(null);
   };
   return (
-    <div className="facts settings-card" data-testid="machine-phone">
-      <div className="settings-card-row">
-        <span className="settings-card-text">
-          <span className="settings-card-title">{OTHER_WORDS.phone}</span>
-          {stop === null ? (
-            <small>{OTHER_WORDS.phoneLine(name)}</small>
-          ) : (
-            <small role="alert" data-testid="machine-phone-stop">
-              {stop.line.join(" ")}
-            </small>
-          )}
-        </span>
-        <button
-          type="button"
-          className="button"
-          data-variant="primary"
-          aria-disabled={busy || undefined}
-          onClick={press}
-        >
-          {asking
-            ? PHONE_SHEET_WORDS.making
-            : stop === null
-              ? OTHER_WORDS.makeCode
-              : stop.button === "install"
-                ? MACHINE_WORDS.installAgain
-                : MACHINE_WORDS.tryAgain}
-        </button>
-      </div>
-      <div className="mh-phone-runs">
-        <ShowRuns step="phone" />
-      </div>
+    <MachinePhoneRow name={name} stop={stop} asking={asking} busy={busy} onPress={press}>
       {code && (
         <Dialog
           kind="confirm"
@@ -366,12 +400,7 @@ function MachinePhone({ name }: { name: string }) {
           testId="machine-phone-sheet"
         >
           <PhoneCodeSheet
-            code={{
-              link: code.link,
-              qr: code.link,
-              leads: { kind: "tailscale", host: code.host ?? name },
-              expiresAtMs: code.expiresAtMs,
-            }}
+            code={machineCode(code, name)}
             joined={joinedWith(connection.joined, code.codeId)}
             making={asking}
             // The code stays on screen while the new one is made.
@@ -389,7 +418,7 @@ function MachinePhone({ name }: { name: string }) {
           />
         </Dialog>
       )}
-    </div>
+    </MachinePhoneRow>
   );
 }
 
