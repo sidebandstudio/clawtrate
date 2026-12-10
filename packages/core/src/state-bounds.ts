@@ -10,6 +10,12 @@ import type { T3CodeView } from "./t3-code.ts";
 import type { T3CodeState } from "./t3-sign-in.ts";
 import type { OtherComputer } from "./other-computer.ts";
 import {
+  MAX_MACHINE_RESULTS_CHARS,
+  type KeptMachineState,
+  type MachineRun,
+  type MachineState,
+} from "./ssh-machines.ts";
+import {
   MAX_UPDATE_NOTE_CHARS,
   MAX_UPDATE_REASON_CHARS,
   type OpenClawUpdateState,
@@ -1022,6 +1028,20 @@ const connection = object<ConnectionState>()({
     host: text(MAX_GATEWAY_URL_CHARS),
     current: FLAG,
     here: NAME,
+  }),
+  machine: object<MachineState>()({
+    kept: object<KeptMachineState>()({
+      name: NAME,
+      current: FLAG,
+      revoked: FLAG,
+      removal: json(MAX_MACHINE_RESULTS_CHARS),
+    }),
+    run: object<MachineRun>()({
+      name: NAME,
+      step: ENUM,
+      status: ENUM,
+      results: json(MAX_MACHINE_RESULTS_CHARS),
+    }),
   }),
   sendLimits: object<SendLimits>()({
     imageBytes: NUMBER,
