@@ -160,6 +160,7 @@ export function Shell({
   inert = false,
   routinesLinkRef,
   botLinkRef,
+  cover,
 }: {
   state: ClawtrateState;
   info: HostInfo;
@@ -177,6 +178,11 @@ export function Shell({
   routinesLinkRef?: RefObject<((botId: string) => void) | null>;
   /** Set to what opens a bot's own conversation, for Settings, which is outside the shell. */
   botLinkRef?: RefObject<((botId: string) => void) | null>;
+  /**
+   * What stands where a chat would be while there are no bots to show (another computer that
+   * can't be reached, or let this one go); in one pane, under the rail's top.
+   */
+  cover?: ReactNode;
 }) {
   const send = useCommand();
   const interactive = canWrite(state.connection, info);
@@ -1425,7 +1431,7 @@ export function Shell({
         className="shell"
         ref={shellRef}
         data-panel={panelOpen && !routines ? "open" : "closed"}
-        data-view={view}
+        data-view={cover && onePane ? "list" : view}
         data-wide={wideShown || undefined}
         data-covers-window={wideShown || undefined}
         // The default width is the stylesheet's, which follows the window at once; a kept or
@@ -1461,8 +1467,15 @@ export function Shell({
           onBubbles={onBubbles}
           top={railTop}
           // The engine lets a device in by its one-time code: no device waits for approval.
+          unseen={!!cover}
           notice={
-            !state.connection.engine && <DevicesAsking onReview={() => onOpenSettings("gateway")} />
+            cover && onePane ? (
+              <div className="rail-cover">{cover}</div>
+            ) : (
+              !state.connection.engine && (
+                <DevicesAsking onReview={() => onOpenSettings("gateway")} />
+              )
+            )
           }
           onOpenSettings={onOpenSettings}
           updating={updating}
@@ -1499,7 +1512,9 @@ export function Shell({
           />
         )}
         <div className="main-pane" ref={mainRef}>
-          {routines ? (
+          {cover && !onePane ? (
+            cover
+          ) : routines ? (
             <PanelBoundary
               key="routines"
               back={{ label: "Close Routines", onClick: closeRoutines }}
@@ -1578,6 +1593,9 @@ export function Shell({
                               state: setupAsk.state,
                               ask: () => askSetup(task.key, setupAsk),
                               refused: setupAsk.refused,
+                              ...(state.connection.engine && setupAsk.job !== undefined
+                                ? { job: setupAsk.job }
+                                : {}),
                             }
                           : null
                       }

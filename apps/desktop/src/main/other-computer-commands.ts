@@ -3,7 +3,7 @@
 // there (`caller`), and always as a value. Nothing is thrown out of the IPC handler.
 
 import type { BridgeCommand, BridgeResultFor } from "@clawtrate/core";
-import { computerOf, parseEngineLink } from "@clawtrate/engine-client";
+import { computerOf, engineLink, isEngineLink, parseEngineLink } from "@clawtrate/engine-client";
 import type { OtherComputerRuntime } from "../host/other-computer.ts";
 
 export type OtherComputerCommand = Extract<
@@ -23,6 +23,15 @@ const nameOf = (text: string) => {
   const link = parseEngineLink(text);
   return link === null ? "that computer" : computerOf(link.host);
 };
+
+/**
+ * What Paste in Connect to another computer gets of the clipboard: a setup link, as the host writes
+ * it again, and nothing else, so the page never reads anything else the clipboard holds.
+ */
+export function pastedSetupLink(clipboard: string): string | null {
+  const link = isEngineLink(clipboard) ? parseEngineLink(clipboard) : null;
+  return link === null ? null : engineLink(link.host, link.code);
+}
 
 export const isOtherComputerCommand = (command: BridgeCommand): command is OtherComputerCommand =>
   command.type.startsWith("otherComputer");

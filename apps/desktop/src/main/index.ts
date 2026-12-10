@@ -17,6 +17,7 @@ import {
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   ipcMain,
   type IpcMainInvokeEvent,
@@ -78,7 +79,11 @@ import {
 import { OpenedPictures } from "./open-picture.ts";
 import { answerPhoneCommand, isPhoneCommand } from "./phone-commands.ts";
 import { answerSetupCodeCommand, isSetupCodeCommand } from "./setup-code-commands.ts";
-import { answerOtherComputerCommand, isOtherComputerCommand } from "./other-computer-commands.ts";
+import {
+  answerOtherComputerCommand,
+  isOtherComputerCommand,
+  pastedSetupLink,
+} from "./other-computer-commands.ts";
 import {
   answerClaudeCodeCommand,
   ClaudeCodeMoves,
@@ -1185,6 +1190,14 @@ async function main(): Promise<void> {
     (path) => shell.openPath(path),
   );
   app.on("will-quit", () => pictures.clear());
+  // Paste in Connect to another computer: only a setup link leaves the clipboard, only for the
+  // app's own page; the page itself can't read the clipboard.
+  ipcMain.handle("clawtrate:pasteSetupLink", async (event) => {
+    const still = stillAppPage(event);
+    if (!still()) return null;
+    const link = pastedSetupLink(await clipboard.readText());
+    return still() ? link : null;
+  });
   ipcMain.handle("clawtrate:openPicture", (event, raw: unknown) => {
     if (!fromAppPage(event)) throw new Error("not the app's page");
     return pictures.open(raw);
