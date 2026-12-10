@@ -32,6 +32,7 @@ import {
   debFile,
   ENGINE_BUILT,
   FEED_FILE,
+  GPL3,
   holdMacFloor,
   LAUNCHER,
   LIBATOMIC_FILE,
@@ -308,6 +309,8 @@ function world(options: WorldOptions = {}) {
   const cache = join(tempDir("engine-cache-"), "node");
   mkdirSync(join(root, dirname(NOTICES)), { recursive: true });
   writeFileSync(join(root, NOTICES), "Third-party notices\n");
+  mkdirSync(join(root, dirname(GPL3)), { recursive: true });
+  writeFileSync(join(root, GPL3), "GNU GPL version 3\n");
   mkdirSync(join(root, dirname(TEAM_SCRIPT)), { recursive: true });
   writeFileSync(join(root, TEAM_SCRIPT), `#!/bin/sh\nCLAWTRATE_TEAM_ID="${TEAM}"\n`);
   const feedKeys = generateKeyPairSync("ed25519");
@@ -599,10 +602,12 @@ describe("an unsigned package", () => {
       const top = `clawtrate-engine-${VERSION}-${target}`;
       const entries = readTarGz(bytes);
       const linux = isLinuxTarget(target);
-      // Linux carries libatomic and its copyright file, as plain files; macOS neither.
+      // Linux carries libatomic, its copyright file and the GPL it names, as plain files; macOS
+      // none of them.
       expect(entries.map((entry) => [entry.path, entry.type, entry.mode.toString(8)])).toEqual([
         [`${top}/`, "5", "755"],
         [`${top}/LICENSES/`, "5", "755"],
+        ...(linux ? [[`${top}/LICENSES/GPL-3`, "0", "644"]] : []),
         [`${top}/LICENSES/THIRD-PARTY-NOTICES.txt`, "0", "644"],
         ...(linux ? [[`${top}/LICENSES/libatomic-copyright`, "0", "644"]] : []),
         [`${top}/LICENSES/node-LICENSE`, "0", "644"],
@@ -627,6 +632,7 @@ describe("an unsigned package", () => {
       if (isLinuxTarget(target)) {
         expect(file(LIBATOMIC_FILE)).toEqual(libatomic(target));
         expect(file("LICENSES/libatomic-copyright").toString()).toBe(COPYRIGHT);
+        expect(file("LICENSES/GPL-3").toString()).toBe("GNU GPL version 3\n");
       }
       expect(file("LICENSES/node-LICENSE").toString()).toBe("Node.js licence\n");
       expect(file("LICENSES/THIRD-PARTY-NOTICES.txt").toString()).toBe("Third-party notices\n");

@@ -511,7 +511,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # The packaging sets the Linux Node.js's RUNPATH with it.
-      - run: sudo apt-get install -y patchelf
+      - run: sudo apt-get update && sudo apt-get install -y patchelf
       - run: pnpm engine:package --unsigned --targets linux-x64 --version 0.0.0-ci.1
       - env:
           TARBALL: .release/engine/0.0.0-ci.1/clawtrate-engine-0.0.0-ci.1-linux-x64.tar.gz

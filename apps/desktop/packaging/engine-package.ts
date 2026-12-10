@@ -88,6 +88,8 @@ const VERSION = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/;
 export const ENGINE_BUILT = "packages/engine/dist/engine.mjs";
 /** The notices the repository generates (`pnpm credits:build`), shipped in LICENSES/. */
 export const NOTICES = "apps/desktop/src/renderer/public/third-party-notices.txt";
+/** The GNU GPL version 3, whose terms libatomic's copyright file names; shipped beside it. */
+export const GPL3 = "apps/desktop/packaging/licenses/GPL-3.0.txt";
 
 /** The files beside the tarballs, named apart from the desktop beta's on the same release. */
 export const FEED_FILE = "engine-feed.json";
@@ -180,8 +182,8 @@ export interface Layout {
   manifest: Manifest;
   nodeLicense: Uint8Array;
   notices: Uint8Array;
-  /** On Linux: Ubuntu's libatomic and its copyright file. */
-  libatomic?: { library: Uint8Array; copyright: Uint8Array };
+  /** On Linux: Ubuntu's libatomic, its copyright file and the GPL version 3 that file names. */
+  libatomic?: { library: Uint8Array; copyright: Uint8Array; gpl: Uint8Array };
 }
 
 const EXECUTABLES = new Set(["bin/clawtrate-engine", "lib/node"]);
@@ -200,6 +202,7 @@ export function layoutFiles(layout: Layout): Array<{ path: string; data: Uint8Ar
       ? [
           { path: LIBATOMIC_FILE, data: layout.libatomic.library },
           { path: "LICENSES/libatomic-copyright", data: layout.libatomic.copyright },
+          { path: "LICENSES/GPL-3", data: layout.libatomic.gpl },
         ]
       : []),
   ];
@@ -672,6 +675,8 @@ export async function packageEngine(options: Options, deps: Deps = DEPS()): Prom
   const mtime = sourceEpoch(deps);
   const notices = join(deps.root, NOTICES);
   if (!existsSync(notices)) stop(`${NOTICES} is missing; run pnpm credits:build.`);
+  const gpl = join(deps.root, GPL3);
+  if (targets.some(isLinuxTarget) && !existsSync(gpl)) stop(`${GPL3} is missing.`);
   const team = secrets ? pinnedTeam(deps.root) : null;
 
   const parent = dirname(out);
@@ -738,6 +743,7 @@ export async function packageEngine(options: Options, deps: Deps = DEPS()): Prom
               libatomic: {
                 library: readFileSync(nodeFile(target, "libatomic.so.1")),
                 copyright: readFileSync(nodeFile(target, "libatomic-copyright")),
+                gpl: readFileSync(gpl),
               },
             }
           : {}),
