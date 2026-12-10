@@ -193,6 +193,16 @@ export const DESKTOP_NOTICES: readonly ShippedNotice[] = [
     text: 'MIT License\n\nCopyright (c) 2025-2026 T3 Tools Inc.\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the "Software"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.',
   },
   {
+    name: "Rune Icons: server, laptop and plus (ported code)",
+    category: "ported",
+    license: "Apache-2.0",
+    sourceUrl: "https://github.com/Runeicons/runeicons",
+    packages: [
+      "packages/ui/src/setup/machine-icons.tsx (public/normal/code/server.svg, public/normal/gadgets/laptop.svg, public/normal/indicators/plus.svg (commit 0da26cdcd739))",
+    ],
+    text: "packages/ui/src/setup/machine-icons.tsx draws three of Rune Icons' outline icons (public/normal/code/server.svg, public/normal/gadgets/laptop.svg and public/normal/indicators/plus.svg at commit 0da26cdcd739), their paths unchanged and their stroke scaled to the app's. Rune Icons publishes its icons under the Apache License 2.0 (its LICENSE, Part 1). Built with Rune Icons by the Rune Icons Team (https://runeicons.com).",
+  },
+  {
     name: "T3 Code logo (T3 Code)",
     category: "logos",
     license: "MIT",
@@ -282,6 +292,13 @@ export const DESKTOP_NOTICES: readonly ShippedNotice[] = [
     license: "MIT and Chromium open-source licenses",
     sourceUrl: "https://github.com/electron/electron",
     text: "The desktop app runs on Electron (MIT, Copyright (c) Electron contributors) and Chromium, with Squirrel.Mac for macOS updates. Packaged builds include LICENSE.electron.txt and LICENSES.chromium.html beside the app binary.",
+  },
+  {
+    name: "libatomic, the GCC runtime library",
+    category: "runtime",
+    license: "GPL-3.0-or-later WITH GCC-exception-3.1",
+    sourceUrl: "https://gcc.gnu.org/",
+    text: "The engine's Linux packages (linux-x64 and linux-arm64) carry lib/libatomic.so.1, which their Node.js needs, from Ubuntu 22.04's libatomic1 package (gcc-12 12-20220319-1ubuntu1). libatomic is part of GCC, Copyright (C) Free Software Foundation, Inc., licensed under the GNU General Public License version 3 or later with version 3.1 of the GCC Runtime Library Exception. The package's copyright file ships beside it as LICENSES/libatomic-copyright, and the GNU General Public License version 3 it names as LICENSES/GPL-3.",
   },
   {
     name: "pdf.js (pdfjs-dist 6.5.438)",

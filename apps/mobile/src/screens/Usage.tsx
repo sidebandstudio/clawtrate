@@ -158,7 +158,7 @@ function LimitList({ limits, clean }: { limits: ProviderLimits; clean: (text: st
       ))}
       {silent.length > 0 && (
         <Note testID={windows.length === 0 ? "usage-limits-none" : "usage-limits-silent"}>
-          {noLimitsFor(silent)}
+          {noLimitsFor(silent, windows.length === 0 ? limits.updatedAt : null)}
         </Note>
       )}
       {limits.providers.map(

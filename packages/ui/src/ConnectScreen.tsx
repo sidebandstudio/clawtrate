@@ -44,6 +44,7 @@ import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { SetupFlow, type SetupView } from "./setup/Setup.tsx";
 import { PROFILE_LINE, TAILSCALE_COMMAND, tailscaleAddress } from "./tailscale.ts";
 import { thisComputer, type StageThisComputer } from "./this-computer.ts";
+import { CommandText } from "./CommandText.tsx";
 
 export const PRODUCT_NAME = "Clawtrate";
 /**
@@ -136,7 +137,9 @@ export function CommandLine({ command, label }: { command: string; label: string
   return (
     <>
       <div className="command">
-        <code ref={codeRef}>{command}</code>
+        <code ref={codeRef}>
+          <CommandText command={command} />
+        </code>
         <button
           type="button"
           className="icon-button"

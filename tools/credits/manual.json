@@ -388,6 +388,23 @@
           "shipsIn": []
         }
       ]
+    },
+    {
+      "id": "rune-icons-machines",
+      "name": "Rune Icons: server, laptop and plus",
+      "sourceUrl": "https://github.com/Runeicons/runeicons",
+      "version": "commit 0da26cdcd739",
+      "license": "Apache-2.0",
+      "copyright": "Copyright (c) 2026 Rune Icons Team",
+      "note": "packages/ui/src/setup/machine-icons.tsx draws three of Rune Icons' outline icons (public/normal/code/server.svg, public/normal/gadgets/laptop.svg and public/normal/indicators/plus.svg at commit 0da26cdcd739), their paths unchanged and their stroke scaled to the app's. Rune Icons publishes its icons under the Apache License 2.0 (its LICENSE, Part 1). Built with Rune Icons by the Rune Icons Team (https://runeicons.com).",
+      "shipsIn": ["desktop"],
+      "files": [
+        {
+          "repoPath": "packages/ui/src/setup/machine-icons.tsx",
+          "upstream": "public/normal/code/server.svg, public/normal/gadgets/laptop.svg, public/normal/indicators/plus.svg (commit 0da26cdcd739)",
+          "shipsIn": ["desktop"]
+        }
+      ]
     }
   ],
   "logos": [
@@ -509,6 +526,13 @@
       "license": "MIT and Chromium open-source licenses",
       "shipsIn": ["desktop"],
       "text": "The desktop app runs on Electron (MIT, Copyright (c) Electron contributors) and Chromium, with Squirrel.Mac for macOS updates. Packaged builds include LICENSE.electron.txt and LICENSES.chromium.html beside the app binary."
+    },
+    {
+      "name": "libatomic, the GCC runtime library",
+      "sourceUrl": "https://gcc.gnu.org/",
+      "license": "GPL-3.0-or-later WITH GCC-exception-3.1",
+      "shipsIn": ["desktop"],
+      "text": "The engine's Linux packages (linux-x64 and linux-arm64) carry lib/libatomic.so.1, which their Node.js needs, from Ubuntu 22.04's libatomic1 package (gcc-12 12-20220319-1ubuntu1). libatomic is part of GCC, Copyright (C) Free Software Foundation, Inc., licensed under the GNU General Public License version 3 or later with version 3.1 of the GCC Runtime Library Exception. The package's copyright file ships beside it as LICENSES/libatomic-copyright, and the GNU General Public License version 3 it names as LICENSES/GPL-3."
     }
   ],
   "creditsSections": [

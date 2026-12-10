@@ -540,9 +540,12 @@ describe("check-ins in a running engine", () => {
       schedule: { kind: "every", ms: 60_000, anchor: 0 },
     });
     const checkInId = (made as string[])[0];
-    /** Moves the clock a tick at a time, as time passes. */
-    const pass = (clock: { advance(ms: number): void }, ms: number) => {
-      for (let gone = 0; gone < ms; gone += TICK_MS) clock.advance(TICK_MS);
+    /** Moves the clock a tick at a time, as time passes: a socket answers the engine's pings meanwhile. */
+    const pass = async (clock: { advance(ms: number): void }, ms: number) => {
+      for (let gone = 0; gone < ms; gone += TICK_MS) {
+        clock.advance(TICK_MS);
+        await new Promise((resolve) => setImmediate(resolve));
+      }
     };
     const runs = async () => {
       peer.send({ t: "read", id: `runs-${++ids}`, kind: "checkin.runs", payload: { checkInId } });
@@ -550,9 +553,9 @@ describe("check-ins in a running engine", () => {
       return (answer.value as { runs: { slot: number; status: string; taskId: string }[] }).runs;
     };
 
-    pass(clock, 55_000);
+    await pass(clock, 55_000);
     expect(await runs()).toEqual([]);
-    pass(clock, 5000);
+    await pass(clock, 5000);
     const [run] = await runs();
     expect(run).toMatchObject({ slot: 60_000, status: "sent" });
     const shown = await snapshotWhen(peer, String(run?.taskId), replied("Inbox checked"));
@@ -564,14 +567,14 @@ describe("check-ins in a running engine", () => {
 
     await engine.close();
     // The closed engine's clock moves past the next slot: nothing fires.
-    pass(clock, 120_000);
+    await pass(clock, 120_000);
     const second = scripted([say("Again")]);
     const again = await start(home, second.agents);
     peer = await owner(again.engine.port);
     // The new clock starts before the slot that fired: it is not fired again.
-    pass(again.clock, 65_000);
+    await pass(again.clock, 65_000);
     expect((await runs()).map((each) => each.slot)).toEqual([60_000]);
-    pass(again.clock, 55_000);
+    await pass(again.clock, 55_000);
     expect((await runs()).map((each) => each.slot)).toEqual([120_000, 60_000]);
     expect(first.counts.started).toBe(1);
   });

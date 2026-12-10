@@ -17,7 +17,10 @@ import { Creature } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { copyText } from "../clipboard.ts";
+import { CommandText } from "../CommandText.tsx";
 import { AGENT_FACTS, FIRST_RUN_WORDS as W, INSTALL_ENDS } from "./first-run-words.ts";
+import { ServerIcon } from "./machine-icons.tsx";
+import { MACHINE_WORDS } from "./machine-words.ts";
 import "./first-run.css";
 
 type Failure = Extract<AgentInstallEnd, { result: "failed" }>["reason"];
@@ -63,10 +66,12 @@ function Button({
   );
 }
 
-function Code({ line, face }: { line: string; face?: "code" }) {
+export function Code({ line, face }: { line: string; face?: "code" }) {
   return (
     <div className="fr-code" data-face={face}>
-      <code>{line}</code>
+      <code>
+        <CommandText command={line} />
+      </code>
       <Button primary={false} onClick={() => void copyText(line)}>
         {W.copy}
       </Button>
@@ -383,6 +388,7 @@ export function FirstRun({
   hello = 0,
   first = true,
   opened = null,
+  machine = null,
   onStart,
   onClose,
 }: {
@@ -398,6 +404,12 @@ export function FirstRun({
   first?: boolean;
   /** The row open as the page opens: a chat's agent that couldn't answer. */
   opened?: EngineAgentKind | null;
+  /**
+   * The bots live on a machine set up over SSH, `computer` by name: the page opens on where they
+   * live, with the line to keep them running past a sign-out when that machine wouldn't let
+   * Clawtrate change it (`lingerCommand`).
+   */
+  machine?: { lingerCommand: string | null } | null;
   onStart: () => void;
   onClose: () => void;
 }) {
@@ -725,13 +737,41 @@ export function FirstRun({
   return (
     <Dialog kind="page" labelledBy="first-run-title" onClose={onClose} testId="first-run">
       <div className="fr-page">
-        <div className="fr-hero">
-          <Creature choice={HERO} />
-          <h2 id="first-run-title" tabIndex={-1}>
-            {W.welcome}
-          </h2>
-          <p>{W.lead}</p>
-        </div>
+        {machine ? (
+          <>
+            <div className="fr-part wbl-first">
+              <h2 id="first-run-title" tabIndex={-1} className="wbl-part">
+                {MACHINE_WORDS.part}
+              </h2>
+              <span className="fr-state fr-ready">
+                <i className="fr-dot" data-tone="ok" />
+                {computer}
+              </span>
+            </div>
+            {machine.lingerCommand !== null && (
+              <div className="fr-card" data-testid="machine-linger">
+                <div className="fr-row wbl-top">
+                  <span className="fr-mark wbl-mark" aria-hidden="true">
+                    <ServerIcon />
+                  </span>
+                  <div className="fr-grow">
+                    <p className="fr-name">{MACHINE_WORDS.ready(computer)}</p>
+                    <p className="fr-line">{MACHINE_WORDS.linger(computer)}</p>
+                    <Code line={machine.lingerCommand} />
+                  </div>
+                </div>
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="fr-hero">
+            <Creature choice={HERO} />
+            <h2 id="first-run-title" tabIndex={-1}>
+              {W.welcome}
+            </h2>
+            <p>{W.lead}</p>
+          </div>
+        )}
         <div className="fr-part">
           <h3>{W.part}</h3>
           {away && <span className="fr-note">{W.on(computer)}</span>}

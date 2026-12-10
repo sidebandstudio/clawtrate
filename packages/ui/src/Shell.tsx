@@ -88,6 +88,7 @@ import { setBotSettingsOpener } from "./bots/settings-request.ts";
 import { NewBot } from "./bots/NewBot.tsx";
 import { BotComputer } from "./setup/BotComputer.tsx";
 import { FirstRun } from "./setup/FirstRun.tsx";
+import { WhereBotsLive } from "./setup/WhereBotsLive.tsx";
 import { setAgentsPageHandler } from "./setup/agents-page.ts";
 import { sendSetup, setSetupAskHandler, type SetupAsk } from "./bots/setup-ask.ts";
 import {
@@ -489,12 +490,32 @@ export function Shell({
   // (with its agent's row open); Start goes on to New bot. A paired app's sign-ins go by code.
   const engineAgents =
     state.connection.engine && state.connection.canAdmin ? (state.engineAgents ?? []) : [];
-  const [agentsPage, setAgentsPage] = useState<{ open: EngineAgentKind | null } | false | null>(
-    null,
-  );
+  // `first`: opened by the welcome's Get started, as the first run.
+  const [agentsPage, setAgentsPage] = useState<
+    { open: EngineAgentKind | null; first?: true } | false | null
+  >(null);
   useEffect(() => setAgentsPageHandler((open) => setAgentsPage({ open })), []);
   const agentsPageOpen =
     interactive && engineAgents.length > 0 && (agentsPage === null ? firstBotSetup : !!agentsPage);
+  // In the desktop app on this computer's own engine, the first run asks first where the bots
+  // live (WhereBotsLive); on a machine set up over SSH it goes on there, by its name.
+  const machine = state.connection.machine;
+  const onMachine =
+    machine?.kept?.current === true && machine.kept.name === state.connection.computer;
+  const [hereChosen, setHereChosen] = useState(false);
+  const whereFirst =
+    firstBotSetup &&
+    (agentsPage === null || (agentsPage !== false && agentsPage.first === true)) &&
+    !onMachine &&
+    !hereChosen &&
+    info.kind === "desktop" &&
+    state.connection.scopes.includes("owner");
+  const ran = machine?.run;
+  const ranOnMachine =
+    onMachine && ran && ran.name === machine.kept?.name && ran.status === "done"
+      ? ran.results.keepRunning
+      : undefined;
+  const lingerCommand = (ranOnMachine as { lingerCommand?: unknown } | undefined)?.lingerCommand;
   // Delete bot…: the bot as it was when chosen, so the result stays after it leaves the rail.
   const [deleting, setDeleting] = useState<{ id: string; name: string; isDefault: boolean } | null>(
     null,
@@ -1585,7 +1606,7 @@ export function Shell({
                         !firstBotSetup
                           ? null
                           : engineAgents.length > 0
-                            ? () => setAgentsPage({ open: null })
+                            ? () => setAgentsPage({ open: null, first: true })
                             : openNewBot
                       }
                       firstConversation={
@@ -1738,7 +1759,15 @@ export function Shell({
             }}
           />
         )}
-        {agentsPageOpen && (
+        {agentsPageOpen && whereFirst && (
+          <WhereBotsLive
+            here={state.connection.computer ?? "this computer"}
+            run={machine?.run ?? null}
+            onThisMac={() => setHereChosen(true)}
+            onClose={() => setAgentsPage(false)}
+          />
+        )}
+        {agentsPageOpen && !whereFirst && (
           <FirstRun
             key={agentsPage ? `open:${agentsPage.open}` : "first"}
             agents={engineAgents}
@@ -1748,6 +1777,11 @@ export function Shell({
             hello={state.connection.hello}
             first={firstBotSetup}
             opened={agentsPage ? agentsPage.open : null}
+            machine={
+              onMachine
+                ? { lingerCommand: typeof lingerCommand === "string" ? lingerCommand : null }
+                : null
+            }
             onStart={() => {
               setAgentsPage(false);
               openNewBot();
@@ -1783,6 +1817,7 @@ export function Shell({
         {duplicating && (
           <DuplicateBot
             bot={duplicating}
+            bots={state.bots}
             connection={state.connection}
             info={info}
             accounts={state.accounts.accounts}

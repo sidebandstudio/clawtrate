@@ -44,7 +44,7 @@ describe("the pairing code", () => {
       }
     }
     expect(whole).toBe(2);
-    for (const step of ["connected", "installing", "keep-running", "connect"] as const) {
+    for (const step of ["connected", "installing", "keep-running", "connect", "phone"] as const) {
       seen.push(...shownCommands(step, "box", { looked: LINUX, pkg: PKG }));
     }
     for (const text of seen) expect(text).not.toContain(CODE);

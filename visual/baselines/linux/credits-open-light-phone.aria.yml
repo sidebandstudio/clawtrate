@@ -105,6 +105,7 @@
       - searchbox "Filter notices and packages"
       - group: OpenClaw (ported code) MIT
       - group: T3 Code (ported code) MIT
+      - group: "Rune Icons: server, laptop and plus (ported code) Apache-2.0"
       - group: T3 Code logo (T3 Code) MIT
       - group: Lobe Icons (OpenAI, xAI) MIT
       - group: GitHub Primer Octicons (GitHub Copilot) MIT
@@ -118,6 +119,7 @@
       - group: Figtree (@fontsource-variable/figtree 5.3.0) OFL-1.1
       - group: JetBrains Mono (@fontsource-variable/jetbrains-mono 5.3.0) OFL-1.1
       - group: Electron and Chromium MIT and Chromium open-source licenses
+      - group: libatomic, the GCC runtime library GPL-3.0-or-later WITH GCC-exception-3.1
       - group: pdf.js (pdfjs-dist 6.5.438) Apache-2.0
       - group: lowlight 3.3.0 MIT
       - group: highlight.js 11.11.2 BSD-3-Clause

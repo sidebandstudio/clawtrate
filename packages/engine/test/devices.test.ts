@@ -1,4 +1,5 @@
 // Devices: one-time codes, device sessions, revoking them and turning sharing off.
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
@@ -9,6 +10,7 @@ import {
   UNCLAIMED_SESSION_MS,
   SCHEMA_VERSION,
   type EngineRecord,
+  type Scope,
 } from "../src/index.ts";
 import {
   BEFORE_MESSAGE_FILES,
@@ -21,6 +23,8 @@ import {
 import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
 const DEVICE_SCOPES = ["read", "operate", "manage"];
+/** A code's id, as the engine makes one: a random UUID. */
+const CODE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 let ids = 0;
 
 async function ask(peer: Peer, t: "call" | "read", kind: string, payload: Frame = {}) {
@@ -37,7 +41,7 @@ async function ask(peer: Peer, t: "call" | "read", kind: string, payload: Frame 
 async function makeCode(peer: Peer, payload: Frame = {}) {
   const answer = await ask(peer, "call", "device.code.create", payload);
   if (!("value" in answer)) throw new Error(`no code: ${String(answer.refused)}`);
-  return answer.value as { code: string; expiresAt: number; host: string | null };
+  return answer.value as { code: string; codeId: string; expiresAt: number; host: string | null };
 }
 
 /** Says a pairing hello and returns the socket and what it was answered. */
@@ -82,8 +86,10 @@ describe("one-time codes", () => {
     const { port, me, clock } = await setUp();
     const made = await makeCode(me);
     expect(made.code).toMatch(/^[A-Z2-7]{20}$/);
+    expect(made.codeId).toMatch(CODE_ID);
     expect(made).toEqual({
       code: made.code,
+      codeId: made.codeId,
       expiresAt: clock.now() + PAIR_CODE_TTL_MS,
       host: null,
     });
@@ -439,7 +445,7 @@ describe("migration 13", () => {
     record.close();
     const tables = ["bots", "tasks", "messages", "turns", "events", "receipts"];
     const db = new DatabaseSync(path);
-    db.exec("DROP TABLE devices; UPDATE meta SET value = '11' WHERE key = 'schema_version'");
+    db.exec("UPDATE meta SET value = '11' WHERE key = 'schema_version'");
     const read = (from: DatabaseSync) =>
       Object.fromEntries(
         tables.map((table) => [table, from.prepare(`SELECT * FROM ${table}`).all()]),
@@ -447,7 +453,8 @@ describe("migration 13", () => {
     // A record from before the client's mark has none: the column comes back at its default.
     db.exec("UPDATE messages SET by_client = 0");
     const before = read(db);
-    db.exec(BEFORE_MESSAGE_FILES);
+    // The later migrations' columns of the devices' table go with it.
+    db.exec(`${BEFORE_MESSAGE_FILES} DROP TABLE devices;`);
     db.close();
     expect(before.turns).toHaveLength(1);
 
@@ -554,9 +561,147 @@ describe("a session's end", () => {
     const fresh = await makeCode(me);
     expect(first.code).not.toBe(fresh.code);
     const { token } = await paired(port, fresh.code);
-    expect(await untilPong(watcher)).toEqual([{ on: true, devices: 1 }]);
+    // The notice of the pairing, then the shell's new count.
+    expect(await untilPong(watcher)).toEqual(["device.paired", { on: true, devices: 1 }]);
     await hello(port, token);
     clock.advance(DEVICE_SESSION_TTL_MS + 1);
     expect(await untilPong(watcher)).toEqual([{ on: true, devices: 0 }]);
+  });
+});
+
+/** The `device.paired` frames a peer gets before the answer to a ping it sends now. */
+async function noticesUntilPong(peer: Peer): Promise<Frame[]> {
+  peer.send({ t: "ping" });
+  const notices: Frame[] = [];
+  for (let frame = await peer.next(); frame.t !== "pong"; frame = await peer.next()) {
+    if (frame.t === "device.paired") notices.push(frame);
+  }
+  return notices;
+}
+
+/** A peer that follows the shell, once its first shell has come. */
+async function following(peer: Peer): Promise<Peer> {
+  peer.send({ t: "follow", stream: "shell" });
+  while ((await peer.next()).t !== "shell");
+  return peer;
+}
+
+/**
+ * A session the record holds with only `scopes`, as a device given fewer would have it, and its
+ * token. The record must be served after, as a start reads the sessions.
+ */
+function narrowSession(record: EngineRecord, scopes: Scope[]): string {
+  const token = randomBytes(32).toString("base64url");
+  const rows = record.deviceRows();
+  rows.setSharing(true);
+  rows.insert({
+    id: randomUUID(),
+    name: scopes.join(" "),
+    scopes,
+    tokenHash: createHash("sha256").update(token).digest("hex"),
+    host: null,
+    createdAt: 0,
+    lastSeenAt: 0,
+    claimed: true,
+    pushAddress: null,
+  });
+  return token;
+}
+
+describe("device.paired", () => {
+  it("goes to the owner and every manage device that follows the shell, never a narrower one or the device that paired", async () => {
+    const record = testRecord();
+    const readOnly = narrowSession(record, ["read"]);
+    const operateOnly = narrowSession(record, ["read", "operate"]);
+    const { port, me } = await setUp(record);
+    await following(me);
+    const manager = await paired(port, (await makeCode(me)).code, { name: "Tablet" });
+    const tablet = await following((await hello(port, manager.token)).peer);
+    const reader = await hello(port, readOnly);
+    expect(reader.frame).toMatchObject({ t: "welcome", scopes: ["read"] });
+    const narrow = [await following(reader.peer)];
+    const operator = await hello(port, operateOnly);
+    expect(operator.frame).toMatchObject({ t: "welcome", scopes: ["read", "operate"] });
+    narrow.push(await following(operator.peer));
+    // The owner's socket that follows nothing is told nothing.
+    const quiet = await owner(port);
+
+    const made = await makeCode(me);
+    const { peer: phone, frame } = await pair(port, made.code, { name: "Ada's phone" });
+    const { id } = (frame as { device: { id: string } }).device;
+    const notice = {
+      t: "device.paired",
+      codeId: made.codeId,
+      deviceId: id,
+      name: "Ada's phone",
+      pairedAt: 0,
+    };
+    expect(await noticesUntilPong(me)).toEqual([notice]);
+    expect(await noticesUntilPong(tablet)).toEqual([notice]);
+    for (const peer of [...narrow, quiet, phone]) expect(await noticesUntilPong(peer)).toEqual([]);
+    // The list says the same, for a client that was not there.
+    const { value } = (await ask(me, "read", "devices.list")) as { value: Frame[] };
+    expect(value).toContainEqual(
+      expect.objectContaining({ id, name: "Ada's phone", createdAt: 0 }),
+    );
+  });
+
+  it("names each code by its own id, and carries the code in no field and no log line", async () => {
+    const logged: string[] = [];
+    onTestFinished(() => void vi.restoreAllMocks());
+    for (const method of ["log", "info", "warn", "error", "debug"] as const) {
+      vi.spyOn(console, method).mockImplementation((...args) => void logged.push(args.join(" ")));
+    }
+    const { port, me, clock } = await setUp();
+    await following(me);
+    const first = await makeCode(me);
+    const second = await makeCode(me);
+    expect(first.codeId).not.toBe(second.codeId);
+    clock.advance(1000);
+    const later = await paired(port, second.code, { name: "Second" });
+    const earlier = await paired(port, first.code, { name: "First" });
+    const notices = await noticesUntilPong(me);
+    expect(notices).toEqual([
+      {
+        t: "device.paired",
+        codeId: second.codeId,
+        deviceId: later.id,
+        name: "Second",
+        pairedAt: 1000,
+      },
+      {
+        t: "device.paired",
+        codeId: first.codeId,
+        deviceId: earlier.id,
+        name: "First",
+        pairedAt: 1000,
+      },
+    ]);
+    const told = me.texts.filter((text) => text.includes('"device.paired"'));
+    expect(told).toHaveLength(2);
+    for (const { code } of [first, second]) {
+      for (const text of told) expect(text).not.toContain(code);
+      expect(logged.join("\n")).not.toContain(code);
+    }
+  });
+
+  it("is the same for a code redeemed through a host the code names, as the tunnel's", async () => {
+    const host = "engine.tailnet.example:8443";
+    const { port, me } = await setUp();
+    await following(me);
+    const made = await makeCode(me, { host });
+    const far = await paired(port, made.code, { host, name: "Far" });
+    expect(await noticesUntilPong(me)).toEqual([
+      { t: "device.paired", codeId: made.codeId, deviceId: far.id, name: "Far", pairedAt: 0 },
+    ]);
+    // A device in by that host that follows the shell is told of the next, which it let in.
+    const watcher = await following((await hello(port, far.token, host)).peer);
+    const next = await ask(watcher, "call", "device.code.create");
+    const { code, codeId } = (next as { value: { code: string; codeId: string } }).value;
+    expect(codeId).toMatch(CODE_ID);
+    const near = await paired(port, code, { host, name: "Near" });
+    const notice = { t: "device.paired", codeId, deviceId: near.id, name: "Near", pairedAt: 0 };
+    expect(await noticesUntilPong(watcher)).toEqual([notice]);
+    expect(await noticesUntilPong(me)).toEqual([notice]);
   });
 });

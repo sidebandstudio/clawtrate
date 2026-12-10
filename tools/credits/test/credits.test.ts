@@ -1,6 +1,6 @@
 // Guards Clawtrate's official crediting and third-party notices pipeline:
-// 1. Every generated file (CREDITS.md, THIRD_PARTY_NOTICES.md, desktop notices, UI module,
-//    and iPhone licenses) matches tools/credits/src/generate.ts byte for byte.
+// 1. Every generated file (CREDITS.md, THIRD_PARTY_NOTICES.md, desktop and engine notices, UI
+//    module, and iPhone licenses) matches tools/credits/src/generate.ts byte for byte.
 // 2. Every tracked file that carries a third-party copyright notice or external "ported from"
 //    header is listed in tools/credits/manual.json, and every listed file exists.
 // 3. Embedded font OFL 1.1 notices ship on desktop, web, iPhone, and clawtrate.dev.
@@ -13,7 +13,9 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   buildDesktopNotices,
+  buildEngineNotices,
   DESKTOP_FONT_PACKAGES,
+  engineWorkspaces,
   generateAll,
   MOBILE_FONT_PACKAGES,
   readManual,
@@ -49,6 +51,27 @@ describe("official credits and third-party notices", () => {
       const actual = readFileSync(fullPath, "utf8");
       expect(actual, `${relPath} is out of date; run pnpm credits:build`).toBe(expected);
     }
+  });
+
+  it("gives the engine notices for every runtime package of it and the workspace packages it bundles", () => {
+    expect(engineWorkspaces(REPO_ROOT).sort()).toEqual(
+      ["packages/agents", "packages/engine", "packages/import"].sort(),
+    );
+    const shipped = new Set(
+      buildEngineNotices(REPO_ROOT).flatMap((notice) =>
+        (notice.packages ?? []).map((label) => label.slice(0, label.lastIndexOf(" "))),
+      ),
+    );
+    for (const dir of engineWorkspaces(REPO_ROOT)) {
+      const pkg = JSON.parse(readFileSync(join(REPO_ROOT, dir, "package.json"), "utf8")) as {
+        dependencies?: Record<string, string>;
+      };
+      for (const [name, spec] of Object.entries(pkg.dependencies ?? {}))
+        if (!spec.startsWith("workspace:")) expect(shipped.has(name), `${dir}: ${name}`).toBe(true);
+    }
+    // Only what the engine bundles: the desktop's interface libraries stay out.
+    expect(shipped.has("react")).toBe(false);
+    expect(generated["packages/engine/third-party-notices.txt"]).toContain("croner 10.0.1");
   });
 
   it("lists every existing ported-code and third-party-logo file in tools/credits/manual.json", () => {

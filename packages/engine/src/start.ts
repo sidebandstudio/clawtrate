@@ -11,6 +11,7 @@ import {
   taskFileReaders,
 } from "./bots/work.ts";
 import { createCheckInScheduler, type CheckInScheduler } from "./checkins/scheduler.ts";
+import { pushUrlAllowed, PUSH_URL_UNUSABLE_LINE } from "./devices/push.ts";
 import { startControlSocket, type ControlSocket } from "./control.ts";
 import { openHomeRecord, prepareHome } from "./home.ts";
 import {
@@ -20,6 +21,7 @@ import {
   importReaders,
   type ImportFrom,
 } from "./import/work.ts";
+import { createLan, LAN_NOT_AVAILABLE, type Lan, type LanSetUp } from "./lan/lan.ts";
 import { EngineRecord } from "./record.ts";
 import { ENGINE_RULES } from "./rules.ts";
 import { createSituation, type Computer } from "./situation.ts";
@@ -89,11 +91,27 @@ export interface StartEngineOptions {
    */
   tunnel?: TunnelStarter;
   /**
+   * Lets the engine listen on the local network once a person turns it on (`lan.on`, `lan.off`),
+   * with its own key and certificate, and publish itself on Bonjour, for an engine started for the
+   * person at this computer. Without it, the shell has no `lan` and the calls are refused. `openssl`
+   * runs only at a `lan.on` that needs a certificate, never at a start.
+   */
+  lan?: LanSetUp;
+  /**
    * The port stays the one from the last start, kept in the record whatever points at it, or
    * `fallback` when none is kept; `free` is asked before listening, and a port it says is held
    * fails the start as a taken port does. For `serve`, whose person's own tunnel may point at it.
    */
   fixedPort?: { fallback: number; free(port: number): Promise<boolean> };
+  /**
+   * The sender that notifies a device with a push address and no socket open: https, or http on
+   * this computer's loopback. Without it nothing is sent and nothing is kept to send.
+   */
+  pushUrl?: string;
+  /** Told a fixed line when something the engine does on its own fails, such as a notification. */
+  log?: (line: string) => void;
+  /** `CLAWTRATE_ENGINE_PUSH_URL` was set but can't be used: `log` is told so once, at the start. */
+  pushUnusable?: boolean;
 }
 
 /** The port the engine kept is taken: it does not move, since a device or a tunnel points at it. */
@@ -137,6 +155,12 @@ class EngineHomeRecord extends EngineRecord {
   }
 }
 
+/** The calls without a way to listen on the local network: all refused, and nothing in the shell. */
+const LAN_UNAVAILABLE_CALLERS = {
+  "lan.on": async () => LAN_NOT_AVAILABLE,
+  "lan.off": async () => LAN_NOT_AVAILABLE,
+};
+
 const isObject = (value: unknown): boolean =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -147,6 +171,11 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   checkOwnerSecret(ownerSecret);
   if (!(agents instanceof Map)) throw new Error("The engine needs its agents.");
   if (!isObject(env)) throw new Error("The engine needs the agents' environment.");
+  const { pushUrl, log } = options;
+  if (pushUrl !== undefined && !pushUrlAllowed(pushUrl)) {
+    throw new Error("The notifications' sender must be an https address.");
+  }
+  if (options.pushUnusable === true) log?.(PUSH_URL_UNUSABLE_LINE);
 
   let record: EngineHomeRecord | undefined;
   let runner: TurnRunner | undefined;
@@ -160,6 +189,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let programs: AgentWork | undefined;
   let control: ControlSocket | undefined;
   let tunnel: Tunnel | undefined;
+  let lan: Lan | undefined;
 
   const shutDown = async (): Promise<void> => {
     try {
@@ -177,6 +207,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       uploads?.close();
       taskFiles?.close();
       tunnel?.close();
+      const lanClosed = lan?.close();
       if (record !== undefined) record.closing = true;
       const stopped = worker?.stop();
       // The work in hand ends with its agent's session; work that would not end is given up on.
@@ -186,6 +217,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         cancel = clock.after(SESSION_OPEN_WAIT_MS, resolve);
       });
       await serverClosed;
+      await lanClosed;
       await controlClosed;
       await sessionsClosed;
       await programsClosed;
@@ -259,6 +291,16 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         released: settlePort,
       });
     }
+    if (options.lan !== undefined) {
+      lan = createLan({
+        setUp: options.lan,
+        home: folder,
+        record,
+        engineId: record.engineId,
+        clock,
+        ...(log && { log }),
+      });
+    }
     server = await startEngineServer({
       record,
       ownerSecret,
@@ -281,13 +323,16 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...namer.callers,
         ...programs.callers,
         ...(tunnel?.callers ?? TUNNEL_UNAVAILABLE_CALLERS),
+        ...(lan?.callers ?? LAN_UNAVAILABLE_CALLERS),
       },
       clock,
       live,
       tools,
       programs,
       ...(tunnel === undefined ? {} : { tunnel }),
+      ...(lan === undefined ? {} : { lan }),
       sessionsChanged: settlePort,
+      ...(pushUrl === undefined ? {} : { push: { url: pushUrl, ...(log && { log }) } }),
     }).catch((error: unknown) => {
       const taken = (error as NodeJS.ErrnoException).code === "EADDRINUSE";
       const fixed = kept ?? (fixedPort === undefined ? undefined : port);
@@ -295,6 +340,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     });
     tunnel?.listening(server.port);
     settlePort();
+    // On the local network again when it was on, with the key and certificate kept: a taken port or
+    // a missing certificate is said, and the engine serves on as it does without it.
+    await lan?.start();
     // Only once the home's lock is held: a socket file left in the home is then this engine's.
     if (options.control !== undefined) {
       const { port, owner } = server;
