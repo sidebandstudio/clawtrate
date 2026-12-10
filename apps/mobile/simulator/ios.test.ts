@@ -11814,7 +11814,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: skill lines and marks: a chat shows what the bot's skills left as it was, a line for each and one for the rest; the \"/\" menu marks the bot's own skill with its name and \"'s own\", uncut at the largest text size, and the agent's skill and command not at all, and a chosen skill's chip reads Skill",
+    "on the engine: skill lines and marks: a chat shows what the bot's skills left as it was, a line for each and one for the rest; the \"/\" menu marks the bot's own skill with its name and \"'s own\" at both text sizes, and the agent's skill and command not at all, and a chosen skill's chip reads Skill",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
