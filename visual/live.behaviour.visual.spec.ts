@@ -5,7 +5,7 @@
 // gateway is proven in e2e/. Each title starts with the rows it covers.
 import type { OutgoingMessage, Run } from "../packages/core/src/runs.ts";
 import type { ClawtrateState } from "../packages/core/src/types.ts";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { contextFor, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
 const open = (page: Page, scene: string, extra = "") =>
@@ -2412,7 +2412,44 @@ test.describe("the phone", () => {
     expect(detailsBox.x).toBeGreaterThan(helpBox.x);
     expect(helpBox.y).toBeGreaterThan(tryBox.y);
   });
+
+  test("F-480 F-654 #2068: a failed turn's Copy request ID never stands alone on a line at phone width", async ({
+    page,
+  }) => {
+    await open(page, "not-run-computer-use-off-request");
+    const card = page.locator('[data-testid="turn-error"][data-run="run-live"]');
+    await expect(card.locator(".turn-error-actions button")).toHaveText([
+      "Try again",
+      "Put back",
+      "Get help",
+      "Copy request ID",
+      "Details",
+    ]);
+    expect(await quietAlone(card)).toEqual([]);
+    await page.setViewportSize({ width: 320, height: 700 });
+    await settle(page);
+    expect(await quietAlone(card)).toEqual([]);
+  });
 });
+
+/**
+ * The buttons with no fill that share no line with a filled one: rule 8 of
+ * docs/design/standard.md says a button with no fill on a card never stands alone.
+ */
+const quietAlone = (card: Locator) =>
+  card.locator(".turn-error-actions button").evaluateAll((all) => {
+    const buttons = all.map((button) => ({
+      name: button.textContent ?? "",
+      y: button.getBoundingClientRect().y,
+      quiet: button.getAttribute("data-variant") === "quiet",
+    }));
+    return buttons
+      .filter(
+        (each) =>
+          each.quiet && !buttons.some((other) => !other.quiet && Math.abs(other.y - each.y) <= 2),
+      )
+      .map((each) => each.name);
+  });
 
 test("F-480 F-654: a failed turn's actions stay on one line at desktop widths", async ({
   page,
@@ -2427,6 +2464,19 @@ test("F-480 F-654: a failed turn's actions stay on one line at desktop widths", 
     const boxes = await Promise.all([0, 1, 2, 3].map((i) => buttons.nth(i).boundingBox()));
     const ys = boxes.map((box) => box!.y);
     expect(Math.max(...ys) - Math.min(...ys)).toBeLessThanOrEqual(2);
+  }
+});
+
+test("F-480 F-654 #2068: a failed turn's Copy request ID never stands alone on a line at desktop widths", async ({
+  page,
+}) => {
+  await open(page, "not-run-computer-use-off-request");
+  const card = page.locator('[data-testid="turn-error"][data-run="run-live"]');
+  await expect(card.getByRole("button", { name: "Copy request ID" })).toBeVisible();
+  for (const size of SIZES.filter((each) => !each.phone)) {
+    await page.setViewportSize({ width: size.width, height: size.height });
+    await settle(page);
+    expect(await quietAlone(card), size.name).toEqual([]);
   }
 });
 
