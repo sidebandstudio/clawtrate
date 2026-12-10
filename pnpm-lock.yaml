@@ -264,6 +264,9 @@ importers:
       '@types/ws':
         specifier: 8.18.2
         version: 8.18.2
+      vite:
+        specifier: 8.4.0
+        version: 8.4.0(@types/node@26.6.11)(jiti@2.7.0)(terser@5.51.2)
 
   packages/engine-client:
     dependencies:
