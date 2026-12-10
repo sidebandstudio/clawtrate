@@ -301,6 +301,12 @@ What it does:
 - `look`: `ready-to-install` or `installed`, with the system (`darwin` or `linux`), the machine type (`arm64` or `x64`), the user, the home folder and the engine found, or `windows`, `root`, `unsupported-system` (another system or machine type, or a Linux without GNU's C library 2.28 or newer) or `look-failed`.
 - `shownCommands`: the exact `ssh` lines the app shows under "Show what runs", built from the same constants.
 
+Known limits:
+
+- A box's own banner, or a command's own exit, can pick between `sign-in-failed`, `unreachable` and `ssh-failed`: the phrases are matched anywhere in `stderr`. It never puts any of that text in a state.
+- A Tailscale device with the same short name as one of the person's SSH aliases is merged with it, and can mark that alias Windows or offline.
+- A user name holding `@` is not accepted in a name.
+
 Installing, keeping the engine running, connecting, updating and removing come in the next piece; their result types are in `src/transport.ts`, marked not built yet. The tests (`packages/machines/test`) hand the package a made-up transport and never reach a machine.
 
 ## The record

@@ -15,7 +15,8 @@ Host=gpu-box  # the one with the card
 Host lab
 Include ~/.ssh/config.d/*
 `;
-const INCLUDED = "host Studio 8080\nHOST pi-kitchen\n\tHost 'quoted' -oProxyCommand=x a;b\n";
+const INCLUDED =
+  'host Studio 8080\nHOST pi-kitchen\n\tHost "quoted-box" "two words" \'single\' -oProxyCommand=x a;b\n';
 
 /** `tailscale status --json`, as its documented shape gives it, with only the fields read and a few more. */
 function peers(entries: Record<string, { DNSName: string; OS: string; Online: boolean }>) {
@@ -53,6 +54,7 @@ describe("foundMachines", () => {
       { name: "lab", from: ["ssh"], windows: false, online: null },
       { name: "gpu-box", from: ["ssh"], windows: false, online: null },
       { name: "pi-kitchen", from: ["ssh", "tailscale"], windows: false, online: false },
+      { name: "quoted-box", from: ["ssh"], windows: false, online: null },
       { name: "gaming-pc", from: ["tailscale"], windows: true, online: true },
       { name: "mini", from: ["tailscale"], windows: false, online: true },
     ]);
@@ -83,6 +85,25 @@ describe("foundMachines", () => {
         { name: "kept", from: ["ssh"], windows: false, online: null },
       ]);
     }
+  });
+
+  it("keeps the first peers by name past the bound, not the text's order", async () => {
+    const names = Array.from(
+      { length: FOUND_LIMIT + 10 },
+      (_, at) => `p-${String(at).padStart(3, "0")}`,
+    );
+    const backwards = peers(
+      Object.fromEntries(
+        [...names]
+          .reverse()
+          .map((name) => [
+            name,
+            { DNSName: `${name}.tailnet.example.`, OS: "linux", Online: true },
+          ]),
+      ),
+    );
+    const found = await foundMachines(fakeTransport({ settings: [], peers: backwards }));
+    expect(found.map((machine) => machine.name)).toEqual(names.slice(0, FOUND_LIMIT));
   });
 
   it("lists at most its bound", async () => {

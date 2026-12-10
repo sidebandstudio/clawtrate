@@ -49,14 +49,13 @@ export async function foundMachines(
       same.online = peer.online;
     }
   }
-  tailscaleOnly.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   return [...found.values(), ...tailscaleOnly].slice(0, FOUND_LIMIT);
 }
 
 /**
- * Every plain name on a `Host` line of one settings text, in the order written. A pattern (`*`,
- * `?`, `!`) or anything else that is not a host (`HOST_PATTERN`) is left out; `Match` lines give
- * none. `Include` lines are the transport's: it hands each included file as a text of its own.
+ * Every plain name on a `Host` line of one settings text, in the order written; a name in double
+ * quotes is read without them. A pattern (`*`, `?`, `!`) or anything else that is not a host
+ * (`HOST_PATTERN`) is left out; `Match` lines give none. `Include` lines are the transport's: it hands each included file as a text of its own.
  */
 export function settingsHosts(text: string): string[] {
   if (text.length > SETTINGS_TEXT_LIMIT) return [];
@@ -64,9 +63,10 @@ export function settingsHosts(text: string): string[] {
   for (const raw of text.split("\n")) {
     const line = /^\s*([A-Za-z]+)(?:\s*=\s*|\s+)(.*)$/.exec(raw.trimEnd());
     if (line === null || line[1]?.toLowerCase() !== "host") continue;
-    for (const word of (line[2] ?? "").split(/\s+/)) {
+    for (const [word, quoted, plain] of (line[2] ?? "").matchAll(/"([^"]*)"|(\S+)/g)) {
       if (word.startsWith("#")) break;
-      if (isHost(word)) names.push(word);
+      const name = quoted ?? plain ?? "";
+      if (isHost(name)) names.push(name);
     }
   }
   return names;
@@ -76,7 +76,7 @@ export function settingsHosts(text: string): string[] {
  * The peers in `tailscale status --json`'s text, this computer left out. For each value of `Peer`
  * it reads `DNSName` (the short name is its first label), `Online` and `OS`; of `Self`, only
  * `DNSName`. A peer whose short name is not a host (`HOST_PATTERN`) is left out; a text that is
- * not that shape gives none.
+ * not that shape gives none. Past `FOUND_LIMIT`, the first by name are kept, not the text's order.
  */
 export function tailscalePeers(text: string): Omit<FoundMachine, "from">[] {
   if (text.length > PEERS_TEXT_LIMIT) return [];
@@ -98,9 +98,10 @@ export function tailscalePeers(text: string): Omit<FoundMachine, "from">[] {
       windows: peer.OS === "windows",
       online: typeof peer.Online === "boolean" ? peer.Online : null,
     });
-    if (peers.length === FOUND_LIMIT) break;
   }
-  return peers;
+  return peers
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    .slice(0, FOUND_LIMIT);
 }
 
 function shortName(dnsName: unknown): string | null {

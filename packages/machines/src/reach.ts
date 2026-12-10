@@ -36,6 +36,8 @@ export const SSH_PHRASES: readonly {
   { phrase: "Operation timed out", state: "unreachable" },
   // "connect to host … port …: No route to host": the network has no way to the box.
   { phrase: "No route to host", state: "unreachable" },
+  // "connect to host … port …: Host is down" (macOS and the BSDs): the box does not answer on its network.
+  { phrase: "Host is down", state: "unreachable" },
   // "connect to host … port …: Network is unreachable": this computer has no network to it.
   { phrase: "Network is unreachable", state: "unreachable" },
   // "Could not resolve hostname …": the name has no address.
