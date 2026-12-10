@@ -434,6 +434,72 @@
       "license": "CC0 1.0 (MiniMax under MiniMax's own terms, simple-icons PR 13982)",
       "note": "Simple Icons distributes its icon paths under CC0 1.0, except where an upstream mark carries its own terms (MiniMax, recorded in simple-icons PR 13982). Brand marks remain trademarks of their respective owners.",
       "shipsIn": ["desktop"]
+    },
+    {
+      "id": "rune-icons-claude-code",
+      "name": "Claude Code logo, from Rune Icons",
+      "sourceUrl": "https://github.com/Runeicons/runeicons",
+      "sourceDetail": "public/brand-logos/claude-code.svg at 0da26cdcd739, licence as constants/brand-logos.ts lists it: MIT",
+      "repoPath": "packages/ui/src/agent-logos.ts",
+      "marks": ["Claude Code"],
+      "license": "MIT",
+      "note": "Rune Icons lists this logo as published under MIT (constants/brand-logos.ts). It is not covered by Rune Icons' own licence, and it remains a mark of its owner, shown only to identify the program.",
+      "shipsIn": ["desktop"]
+    },
+    {
+      "id": "rune-icons-codex",
+      "name": "Codex logo, from Rune Icons",
+      "sourceUrl": "https://github.com/Runeicons/runeicons",
+      "sourceDetail": "public/brand-logos/codex-openai.svg at 0da26cdcd739, licence as constants/brand-logos.ts lists it: MIT",
+      "repoPath": "packages/ui/src/agent-logos.ts",
+      "marks": ["Codex"],
+      "license": "MIT",
+      "note": "Rune Icons lists this logo as published under MIT (constants/brand-logos.ts). It is not covered by Rune Icons' own licence, and it remains a mark of its owner, shown only to identify the program.",
+      "shipsIn": ["desktop"]
+    },
+    {
+      "id": "rune-icons-hermes",
+      "name": "Hermes logo, from Rune Icons",
+      "sourceUrl": "https://github.com/Runeicons/runeicons",
+      "sourceDetail": "public/brand-logos/nousresearch-hermes.svg at 0da26cdcd739, licence as constants/brand-logos.ts lists it: MIT",
+      "repoPath": "packages/ui/src/agent-logos.ts",
+      "marks": ["Hermes"],
+      "license": "MIT",
+      "note": "Rune Icons lists this logo as published under MIT (constants/brand-logos.ts). It is not covered by Rune Icons' own licence, and it remains a mark of its owner, shown only to identify the program.",
+      "shipsIn": ["desktop"]
+    },
+    {
+      "id": "rune-icons-tailscale",
+      "name": "Tailscale logo, from Rune Icons",
+      "sourceUrl": "https://github.com/Runeicons/runeicons",
+      "sourceDetail": "public/brand-logos/tailscale.svg at 0da26cdcd739, licence as constants/brand-logos.ts lists it: CC0-1.0",
+      "repoPath": "packages/ui/src/agent-logos.ts",
+      "marks": ["Tailscale"],
+      "license": "CC0 1.0",
+      "note": "Rune Icons lists this logo as published under CC0 1.0 (constants/brand-logos.ts). It is not covered by Rune Icons' own licence, and it remains a mark of its owner, shown only to identify the program.",
+      "shipsIn": ["desktop"]
+    },
+    {
+      "id": "rune-icons-anthropic",
+      "name": "Anthropic logo, from Rune Icons",
+      "sourceUrl": "https://github.com/Runeicons/runeicons",
+      "sourceDetail": "public/brand-logos/anthropic.svg at 0da26cdcd739, licence as constants/brand-logos.ts lists it: CC0-1.0",
+      "repoPath": "packages/ui/src/agent-logos.ts",
+      "marks": ["Anthropic"],
+      "license": "CC0 1.0",
+      "note": "Rune Icons lists this logo as published under CC0 1.0 (constants/brand-logos.ts). It is not covered by Rune Icons' own licence, and it remains a mark of its owner, shown only to identify the program.",
+      "shipsIn": ["desktop"]
+    },
+    {
+      "id": "openclaw-mark",
+      "name": "OpenClaw logo",
+      "sourceUrl": "https://github.com/openclaw/openclaw",
+      "sourceDetail": "ui/public/favicon.svg at e44c89bdee5f, drawn at rest with its gradient as one colour",
+      "repoPath": "packages/ui/src/agent-logos.ts",
+      "marks": ["OpenClaw"],
+      "license": "MIT",
+      "copyright": "Copyright (c) 2026 OpenClaw Foundation",
+      "shipsIn": ["desktop"]
     }
   ],
   "runtimeNotes": [

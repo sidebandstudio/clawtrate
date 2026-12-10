@@ -124,16 +124,13 @@
   width: 36px;
   height: 36px;
   border-radius: 10px;
-  font-weight: 700;
-  color: #111;
+  background: var(--bg-pane);
+  color: var(--text);
 }
 
-.fr-mark[data-agent="claude"] {
-  background: #d97757;
-}
-
-.fr-mark[data-agent="codex"] {
-  background: #e9eaec;
+.fr-mark svg {
+  width: 22px;
+  height: 22px;
 }
 
 .fr-state {

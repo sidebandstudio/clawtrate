@@ -6,24 +6,19 @@ type Failure = Extract<AgentInstallEnd, { result: "failed" }>["reason"];
 
 /** What each agent is, as the page names it. */
 export const AGENT_FACTS: Readonly<
-  Record<
-    EngineAgentKind,
-    { name: string; maker: string; plan: string; account: string; mark: string }
-  >
+  Record<EngineAgentKind, { name: string; maker: string; plan: string; account: string }>
 > = {
   claude: {
     name: "Claude Code",
     maker: "Anthropic",
     plan: "Your Claude plan",
     account: "Claude account",
-    mark: "C",
   },
   codex: {
     name: "Codex",
     maker: "OpenAI",
     plan: "Your ChatGPT plan",
     account: "ChatGPT account",
-    mark: "⌘",
   },
 };
 

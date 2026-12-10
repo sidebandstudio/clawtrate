@@ -11,6 +11,8 @@ import {
   type GatewayAccount,
 } from "@clawtrate/core";
 import { useState, type ReactNode } from "react";
+import { AgentLogo } from "../AgentLogo.tsx";
+import { ENGINE_AGENT_LOGOS } from "../agent-logos.ts";
 import { Creature } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
@@ -406,9 +408,7 @@ export function FirstRun({
     return (
       <li key={agent} className="fr-agent" data-agent={agent} data-state={state}>
         <div className="fr-row">
-          <span className="fr-mark" data-agent={agent} aria-hidden="true">
-            {facts.mark}
-          </span>
+          <AgentLogo logo={ENGINE_AGENT_LOGOS[agent]} className="fr-mark" />
           <div className="fr-grow">
             <p className="fr-name">{facts.name}</p>
             <p className="fr-line">{line}</p>
