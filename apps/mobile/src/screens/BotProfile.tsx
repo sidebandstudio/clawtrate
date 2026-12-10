@@ -36,6 +36,7 @@ import {
   profileWords,
   type createProfileReader,
 } from "../profile-read.ts";
+import { agentNameOf, agentSkillWords } from "../engine-profile.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { Usage } from "./Usage.tsx";
@@ -363,13 +364,17 @@ export function BotProfile({
     settings.status === "ready" && settings.value.hasOwnModel && !settings.value.model.cut
       ? parseModelRef(settings.value.model.text)
       : null;
-  // agents.list can omit the account suffix config.get keeps for the same model.
-  const effortModel =
-    configuredModel &&
-    !bot.cut?.includes("model") &&
-    (!bot.model ||
-      bot.model === formatModelRef(configuredModel) ||
-      bot.model === `${configuredModel.provider}/${configuredModel.model}`)
+  // agents.list can omit the account suffix config.get keeps for the same model. On the engine a
+  // bot names its model by its id alone, and its agent's default is a model whose effort it sets.
+  const effortModel = engine
+    ? settings.status === "ready" && !settings.value.model.cut
+      ? parseModelRef(settings.value.model.text)
+      : null
+    : configuredModel &&
+        !bot.cut?.includes("model") &&
+        (!bot.model ||
+          bot.model === formatModelRef(configuredModel) ||
+          bot.model === `${configuredModel.provider}/${configuredModel.model}`)
       ? configuredModel
       : null;
   const profileModel =
@@ -390,6 +395,8 @@ export function BotProfile({
       ? settings.value.model
       : null;
   const model = details.status === "ready" ? details.value?.name?.trim() : null;
+  // On the engine a model that reports no effort has no Effort at all.
+  const noEffort = engine && details.status === "ready" && !details.value?.levels.length;
   const modelName = model
     ? clean(model)
     : configured?.text
@@ -497,59 +504,67 @@ export function BotProfile({
                   value={modelName}
                   valueProps={{ testID: "profile-model-value" }}
                 />
-                <View style={{ gap: S["space-2"] }}>
-                  {(at === null || settings.status !== "ready") && (
-                    <NameValueRow label="Effort" labelProps={{ weight: "medium" }} />
-                  )}
-                  {at !== null && (
-                    <Result
-                      result={settings}
-                      subject="effort"
-                      retry={retrySettings}
-                      retryId="profile-effort-retry"
-                    >
-                      {(value) => (
-                        <>
-                          <NameValueRow
-                            label="Effort"
-                            labelProps={{ weight: "medium" }}
-                            value={
-                              value.effort.text
-                                ? levelWord(cleanValue(value.effort))
-                                : "Not reported"
-                            }
-                            valueProps={{ testID: "profile-effort-value" }}
-                          />
-                          {identityStamp && effortModel && (
-                            <ProfileEffort
-                              key={JSON.stringify([settingsKey, effortModel])}
-                              bot={bot}
-                              shown={identityStamp}
-                              model={effortModel}
-                              effort={value.effort.cut ? null : value.effort.text}
-                              levels={
-                                details.status === "ready"
-                                  ? { status: "ready", value: [...new Set(details.value?.levels)] }
-                                  : details
+                {!noEffort && (
+                  <View style={{ gap: S["space-2"] }}>
+                    {(at === null || settings.status !== "ready") && (
+                      <NameValueRow label="Effort" labelProps={{ weight: "medium" }} />
+                    )}
+                    {at !== null && (
+                      <Result
+                        result={settings}
+                        subject="effort"
+                        retry={retrySettings}
+                        retryId="profile-effort-retry"
+                      >
+                        {(value) => (
+                          <>
+                            <NameValueRow
+                              label="Effort"
+                              labelProps={{ weight: "medium" }}
+                              value={
+                                value.effort.text
+                                  ? levelWord(cleanValue(value.effort))
+                                  : "Not reported"
                               }
-                              retry={retryDetails}
-                              save={effortSave.model === bot.model ? effortSave.save : IDLE_EFFORT}
-                              setSave={(save) => setEffortSave({ model: bot.model, save })}
-                              reread={() => {
-                                setEffortSaves((n) => n + 1);
-                                retrySettings();
-                              }}
+                              valueProps={{ testID: "profile-effort-value" }}
                             />
-                          )}
-                        </>
-                      )}
-                    </Result>
-                  )}
-                </View>
+                            {identityStamp && effortModel && (
+                              <ProfileEffort
+                                key={JSON.stringify([settingsKey, effortModel])}
+                                bot={bot}
+                                shown={identityStamp}
+                                model={effortModel}
+                                effort={value.effort.cut ? null : value.effort.text}
+                                levels={
+                                  details.status === "ready"
+                                    ? {
+                                        status: "ready",
+                                        value: [...new Set(details.value?.levels)],
+                                      }
+                                    : details
+                                }
+                                retry={retryDetails}
+                                save={
+                                  effortSave.model === bot.model ? effortSave.save : IDLE_EFFORT
+                                }
+                                setSave={(save) => setEffortSave({ model: bot.model, save })}
+                                reread={() => {
+                                  setEffortSaves((n) => n + 1);
+                                  retrySettings();
+                                }}
+                              />
+                            )}
+                          </>
+                        )}
+                      </Result>
+                    )}
+                  </View>
+                )}
                 {settings.status === "ready" && (
                   <ProfileFastMode
                     key={settingsKey}
                     botId={bot.id}
+                    modelName={modelName}
                     shown={modelKey !== null && details.status === "loading" ? null : identityStamp}
                     setting={settings.value}
                     model={details.status === "ready" ? details.value : null}
@@ -640,8 +655,10 @@ export function BotProfile({
                           {rows.map((row) => {
                             const title = cleanValue(row.name);
                             const description = cleanValue(row.description);
-                            const status =
-                              row.enabled === null
+                            // The engine says nothing of a skill being on or off.
+                            const status = engine
+                              ? null
+                              : row.enabled === null
                                 ? "Status unavailable"
                                 : row.enabled
                                   ? "On"
@@ -743,17 +760,28 @@ export function BotProfile({
                               <Txt>{cleanValue(skill.description)}</Txt>
                             </Section>
                           )}
-                          <Section name="Instructions">
-                            {skillKey !== null ? (
-                              <Result result={card} subject="these instructions" retry={retryCard}>
-                                {(value) => <Document text={cleanValue(value)} />}
-                              </Result>
-                            ) : (
-                              <Txt color="text-muted">
-                                The gateway doesn't include instructions for this skill.
-                              </Txt>
-                            )}
-                          </Section>
+                          {/* On the engine an agent's own skill has no text here: one line says so. */}
+                          {engine && skillKey === null ? (
+                            <Txt color="text-muted" testID="profile-skill-agent">
+                              {agentSkillWords(agentNameOf(state.accounts, bot.id))}
+                            </Txt>
+                          ) : (
+                            <Section name="Instructions">
+                              {skillKey !== null ? (
+                                <Result
+                                  result={card}
+                                  subject="these instructions"
+                                  retry={retryCard}
+                                >
+                                  {(value) => <Document text={cleanValue(value)} />}
+                                </Result>
+                              ) : (
+                                <Txt color="text-muted">
+                                  The gateway doesn't include instructions for this skill.
+                                </Txt>
+                              )}
+                            </Section>
+                          )}
                         </>
                       )}
                     </>
