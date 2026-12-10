@@ -214,11 +214,12 @@ describe("models on the engine", () => {
     const patch = { model: "codex/gpt-b" };
     await me.apply({ type: "setTaskModel", task, stamp: stamp(me.client), patch });
     expect(sent("bot.update").slice(before.bot)).toEqual([{ botId, model: "gpt-b", effort: null }]);
-    expect(sent("task.model.set").slice(before.task)).toEqual([{ taskId: key, model: "gpt-b" }]);
+    expect(sent("task.model.set").slice(before.task)).toEqual([{ taskId: key, model: null }]);
 
     await until(me.client, () => me.client.bot(botId)?.model === "gpt-b");
     expect(me.client.bot(botId)?.fast).toBe(true);
-    expect(row()).toMatchObject({ modelOverride: "codex/gpt-b", fast: { mode: true, own: true } });
+    expect(row()).toMatchObject({ inheritedModel: "codex/gpt-b", fast: { mode: true, own: true } });
+    expect(row()?.modelOverride).toBeUndefined();
 
     // Back to the bot's model alone: the task's own effort stays.
     await me.apply({

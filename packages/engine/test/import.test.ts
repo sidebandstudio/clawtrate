@@ -153,7 +153,7 @@ async function engine(
   checkImports({ record });
   const handlers = {
     ...runner.handlers,
-    ...botEffectHandlers(botsRoot),
+    ...botEffectHandlers(record, botsRoot),
     ...importEffectHandlers({ record, botsRoot, importFrom: from }),
   };
   const worker = record.startWorker({ handlers });
@@ -757,7 +757,7 @@ describe("bringing bots over", () => {
     record.commit({ id: "stop-2", kind: "import.stop", payload: { importId }, at: 2 });
     const worker = record.startWorker({
       handlers: {
-        ...botEffectHandlers(botsRoot),
+        ...botEffectHandlers(record, botsRoot),
         ...importEffectHandlers({ record, botsRoot, importFrom: from }),
       },
     });

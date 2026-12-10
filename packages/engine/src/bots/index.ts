@@ -23,7 +23,6 @@ import {
   BOT_FOLDER,
   PICTURE_MAX_BYTES,
   botJson,
-  checkClosedTo,
   checkLabel,
   checkName,
   checkFast,
@@ -34,11 +33,9 @@ import {
   parseBot,
   PERMISSIONS,
   PICTURE_FILES,
-  withClosedTo,
   withLabel,
   type Bot,
   type BotAgent,
-  type BotClosedTo,
   type BotPermissions,
   type PictureFile,
   type PictureInput,
@@ -179,22 +176,6 @@ export interface NewBot {
   permissions?: BotPermissions;
   /** When it was made, in milliseconds; now by default. */
   at?: number;
-}
-
-export interface BotChange {
-  name?: string;
-  /** Null clears it. */
-  label?: string | null;
-  agent?: BotAgent;
-  model?: string | null;
-  effort?: string | null;
-  fast?: boolean;
-  permissions?: BotPermissions;
-  /**
-   * What the record says it is closed to; absent or `[]`, it is open. The file's own is never kept:
-   * the record's is the one that holds.
-   */
-  closedTo?: BotClosedTo;
 }
 
 export interface BotFile {
@@ -667,9 +648,7 @@ function openBot(
   id: string,
   repair = false,
 ): { folder: string; folders: Folder[]; bot: Bot } {
-  if (!BOT_FOLDER.test(id) || isDeviceName(id)) throw new BotError("invalid", "not a bot's id");
-  const folder = join(root, id);
-  const folders = walk(folder, [], false) as Folder[];
+  const { folder, folders } = botFolder(root, id);
   const read = readFile(folders, "bot.json", BOT_JSON_MAX_BYTES);
   const bot = read === undefined ? undefined : parseBot(read.text, id);
   if (read === undefined || bot === undefined) throw new BotError("invalid", "not a bot");
@@ -678,6 +657,13 @@ function openBot(
     writeFile(folders, "CLAUDE.md", CLAUDE_MD);
   }
   return { folder, folders, bot };
+}
+
+/** The bot's folder, by its id, without reading its `bot.json`. */
+function botFolder(root: string, id: string): { folder: string; folders: Folder[] } {
+  if (!BOT_FOLDER.test(id) || isDeviceName(id)) throw new BotError("invalid", "not a bot's id");
+  const folder = join(root, id);
+  return { folder, folders: walk(folder, [], false) as Folder[] };
 }
 
 /** The bot's `bot.json`. It writes nothing. */
@@ -714,53 +700,36 @@ export function listBots(root: string): BotList {
 }
 
 /**
- * Renames the bot or changes its label, agent, model, effort, fast, permissions or closedTo: one
- * write of `bot.json`.
+ * Writes `bot.json` as `bot` says, whole: the record's bot. Nothing of the old file is read or
+ * kept, so one that is missing or not JSON is written over. `bot` must be one `bot.json` can hold.
  */
-export function updateBot(root: string, id: string, change: BotChange): Bot {
+export function writeBot(root: string, id: string, bot: Bot): Bot {
   return guard(label(id), () => {
-    const { folders, bot } = openBot(root, id, true);
-    const { label: _label, closedTo: _closedTo, ...rest } = bot;
-    const label = change.label === undefined ? (bot.label ?? null) : checkLabel(change.label);
-    const closedTo = change.closedTo === undefined ? null : checkClosedTo(change.closedTo, id);
-    const next: Bot = {
-      ...rest,
-      name: change.name === undefined ? bot.name : checkName(change.name),
-      ...withLabel(label),
-      agent: change.agent === undefined ? bot.agent : checkOneOf(AGENTS, change.agent, "agent"),
-      model: change.model === undefined ? bot.model : checkSetting(change.model, "model"),
-      effort: change.effort === undefined ? bot.effort : checkSetting(change.effort, "effort"),
-      fast: change.fast === undefined ? bot.fast : checkFast(change.fast),
-      permissions:
-        change.permissions === undefined
-          ? bot.permissions
-          : checkOneOf(PERMISSIONS, change.permissions, "permissions"),
-      ...withClosedTo(closedTo),
-    };
+    const { folder, folders } = botFolder(root, id);
+    const next = held(bot, id);
     writeFile(folders, "bot.json", botJson(next));
+    if (entryAt(join(folder, "CLAUDE.md")) === undefined)
+      writeFile(folders, "CLAUDE.md", CLAUDE_MD);
     return next;
   });
 }
 
+/** `bot` under `id`, as `parseBot` reads it back, or refused when it is no bot. */
+function held(bot: Bot, id: string): Bot {
+  const next = parseBot(botJson({ ...bot, id }), id);
+  if (next === undefined) throw new BotError("invalid", "not a bot");
+  return next;
+}
+
 /**
  * Gives the bot a picture file or a description, or none, and removes a picture file it replaced.
- * `bot.json` keeps `closedTo` as the record says it is, never as the file has it.
+ * The rest of `bot.json` is written from `kept`, the record's bot, as `writeBot` writes it.
  */
-export function setPicture(
-  root: string,
-  id: string,
-  input: PictureInput | null,
-  closedTo: BotClosedTo | null = null,
-): Bot {
+export function setPicture(root: string, id: string, input: PictureInput | null, kept: Bot): Bot {
   return guard(label(id), () => {
-    const { folder, folders, bot } = openBot(root, id, true);
+    const { folder, folders } = botFolder(root, id);
     const picture = input === null ? undefined : checkPicture(input);
-    const { closedTo: _closedTo, ...rest } = bot;
-    const next: Bot = {
-      ...rest,
-      picture: picture?.picture ?? null,
-      ...withClosedTo(checkClosedTo(closedTo, id)),
-    };
+    const next = held({ ...kept, picture: picture?.picture ?? null }, id);
     if (picture?.bytes !== undefined) writeFile(folders, next.picture as string, picture.bytes);
     writeFile(folders, "bot.json", botJson(next));
     for (const file of PICTURE_FILES) {
@@ -1285,7 +1254,8 @@ export function readBotPicture(
  */
 export function turnText(root: string, id: string): string {
   return guard(label(id), () => {
-    const { folder } = openBot(root, id);
+    // Its settings are the record's: the turn needs only its folder, not its `bot.json`.
+    const { folder } = botFolder(root, id);
     const read = (name: string, max: number, cut: boolean): ReadResult | undefined => {
       try {
         return readOwn(folder, name, max, cut);
