@@ -2,9 +2,10 @@
 // `clawtrate-engine --home <folder> --secret-fd <n>`: runs the engine for the app that starts it.
 // Standard output carries one line, `{"port":…,"engineId":…}`, once it listens; the engine closes
 // when its standard input ends or it is asked to stop.
-// `clawtrate-engine serve`, `pair`, `status`, `sharing off` and `tunnel off`: the engine with no app
-// (`serve.ts`). `clawtrate-engine service install`, `uninstall` and `status`: `serve` kept running
-// (`service.ts`).
+// `clawtrate-engine serve`, `pair`, `status`, `sharing off` and `tunnel on|off`: the engine with no
+// app (`serve.ts`). `clawtrate-engine service install`, `uninstall` and `status`: `serve` kept
+// running (`service.ts`). `clawtrate-engine --version` (or `version`): the engine's version, the wire's
+// protocol and the record's schema, with `--json` as one JSON object.
 import { createReadStream } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -15,7 +16,9 @@ import type { AgentAdapter } from "@clawtrate/agents";
 import { spawnSetUpProgram } from "./agents/setup.ts";
 import type { ImportFrom } from "./import/work.ts";
 import { askControl } from "./control.ts";
+import { SCHEMA_VERSION } from "./schema.ts";
 import { realEngineOptions } from "./real.ts";
+import { Refusal, refusalJson } from "./refusal.ts";
 import {
   personCommandUnavailable,
   runPair,
@@ -23,11 +26,14 @@ import {
   runSharingOff,
   runStatus,
   runTunnelOff,
+  runTunnelOn,
 } from "./serve.ts";
 import { runBounded, runService } from "./service.ts";
 import type { Computer } from "./situation.ts";
 import { tailscaleStarter } from "./tunnel/tunnel.ts";
 import { PortTakenError, startEngine, type Engine } from "./start.ts";
+import { ENGINE_VERSION } from "./version.ts";
+import { ENGINE_PROTOCOL } from "./wire/frames.ts";
 
 /** The owner's secret is refused past this many bytes. */
 export const MAX_SECRET_BYTES = 1024;
@@ -149,11 +155,26 @@ const fail = (error: unknown): never => {
   process.exit(exitCodeOf(error));
 };
 
+/**
+ * `fail`, for a command run with `--json`: the refusal's fixed word as one JSON object on standard
+ * output, and nothing on standard error.
+ */
+const failFor =
+  (argv: readonly string[]) =>
+  (error: unknown): never => {
+    if (!argv.includes("--json")) return fail(error);
+    process.stdout.write(refusalJson(error));
+    process.exit(exitCodeOf(error));
+  };
+
 /** `serve`, `pair`, `status` or `sharing off`, run for the person at this computer. */
 async function personCommand(command: string, argv: readonly string[]): Promise<void> {
   const { platform } = process;
   const unavailable = personCommandUnavailable(command, platform);
-  if (unavailable !== undefined) return fail(new Error(unavailable));
+  const json =
+    command === "pair" || command === "status" || (command === "tunnel" && argv[0] === "on");
+  const fail = failFor(json ? argv : []);
+  if (unavailable !== undefined) return fail(new Refusal(unavailable, "platform"));
   const personHome = homedir();
   const { stdout } = process;
   if (command === "serve") {
@@ -171,14 +192,18 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
       setUp: { start: spawnSetUpProgram, home: personHome },
       stdout,
       stop: stop.signal,
+      ...(process.geteuid === undefined ? {} : { euid: process.geteuid() }),
     }).catch(fail);
     await closed.catch(fail);
   } else if (command === "pair") {
     await runPair({ argv, personHome, platform, stdout }).catch(fail);
   } else if (command === "status") {
-    await runStatus({ argv, personHome, platform, stdout }).catch(fail);
+    process.exit(await runStatus({ argv, personHome, platform, stdout }).catch(fail));
+  } else if (command === "tunnel" && argv[0] === "on") {
+    await runTunnelOn({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
   } else if (argv[0] !== "off") {
-    fail(new Error(`Use: clawtrate-engine ${command} off [--home <folder>]`));
+    const which = command === "tunnel" ? "on|off" : "off";
+    fail(new Refusal(`Use: clawtrate-engine ${command} ${which} [--home <folder>]`, "usage"));
   } else if (command === "tunnel") {
     await runTunnelOff({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
   } else {
@@ -191,6 +216,7 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
 async function serviceCommand(argv: readonly string[]): Promise<void> {
   const { platform, env } = process;
   const personHome = homedir();
+  const fail = failFor(argv);
   const config = env.XDG_CONFIG_HOME?.startsWith("/")
     ? env.XDG_CONFIG_HOME
     : join(personHome, ".config");
@@ -200,25 +226,48 @@ async function serviceCommand(argv: readonly string[]): Promise<void> {
     personHome,
     node: process.execPath,
     entry: import.meta.filename,
+    version: ENGINE_VERSION,
     path: env.PATH ?? "",
     unitFolder:
       platform === "darwin"
         ? join(personHome, "Library", "LaunchAgents")
         : join(config, "systemd", "user"),
     uid: process.getuid?.() ?? -1,
+    euid: process.geteuid?.() ?? -1,
     user: userInfo().username,
     // The system's own service programs: run here alone, never in a test.
-    starter: (command) => runBounded(command),
+    starter: (command, deadline) => runBounded(command, deadline === undefined ? {} : { deadline }),
     ask: (home) => askControl(home, { request: "status" }, platform),
     stdout: process.stdout,
   }).catch(fail);
   process.exit(0);
 }
 
+/** What `--version` prints: one line a person reads, or with `json` one JSON object. */
+export function versionText(json: boolean): string {
+  if (json) {
+    return `${JSON.stringify({ version: ENGINE_VERSION, protocol: ENGINE_PROTOCOL, schema: SCHEMA_VERSION })}\n`;
+  }
+  const which =
+    ENGINE_VERSION === "source"
+      ? " run from source"
+      : ENGINE_VERSION === "unversioned"
+        ? ", an unversioned build"
+        : ` ${ENGINE_VERSION}`;
+  return `clawtrate-engine${which}, protocol ${ENGINE_PROTOCOL}, record schema ${SCHEMA_VERSION}\n`;
+}
+
 const PERSON_COMMANDS = new Set(["serve", "pair", "status", "sharing", "tunnel"]);
 
 async function main(): Promise<void> {
   const [command, ...rest] = process.argv.slice(2);
+  if (command === "--version" || command === "version") {
+    if (rest.some((arg) => arg !== "--json")) {
+      failFor(rest)(new Refusal("Use: clawtrate-engine --version [--json]", "usage"));
+    }
+    process.stdout.write(versionText(rest.includes("--json")));
+    process.exit(0);
+  }
   if (command !== undefined && PERSON_COMMANDS.has(command)) return personCommand(command, rest);
   if (command === "service") return serviceCommand(rest);
   const started: { running?: Promise<RunningEngine> } = {};

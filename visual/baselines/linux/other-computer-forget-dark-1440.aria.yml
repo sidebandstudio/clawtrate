@@ -18,7 +18,7 @@
     - heading "Phones and other apps" [level=4]
     - text: Connect a phone Makes a setup code for studio.
     - button "Make a code"
-    - paragraph: Turning sharing off, and signing an agent in, are done on studio itself.
+    - paragraph: Turning sharing off is done on studio itself.
     - alertdialog "Forget studio?":
       - heading "Forget studio?" [level=2]
       - paragraph: This Mac will need a new setup code to connect again.

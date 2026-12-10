@@ -250,6 +250,8 @@ export type Bot = {
    * bot remade under the same id has another.
    */
   createdAt?: number;
+  /** On the engine, the id of the bot's last rename while it can be undone (`bot.rename.undo`). */
+  renameId?: string;
   /** Paths of fields cut to their bound (an avatar too large to keep is dropped). */
   cut?: string[];
 };
@@ -628,6 +630,10 @@ export type EngineAgent = {
   installing: boolean;
   /** An install started earlier that never finished: the person runs `installCommand`. */
   installUnfinished: boolean;
+  /** Signed out where this session can't reach the program's sign-in: it goes by code. */
+  signedOutBecause?: "unreachable";
+  /** The program's version, when the look learned it. */
+  version?: string;
   signingIn: boolean;
   /** How the last sign-in the engine started ended. */
   lastSignIn: "finished" | "not-finished" | "code-refused" | "expired" | "failed" | null;
@@ -649,18 +655,43 @@ export type AgentInstallEnd =
         | "cannot-start";
     };
 
-/** How `signInAgent` started: the engine's own answer, which holds no address or code. */
+/**
+ * How `signInAgent` started: the engine's own answer. An away one's address, and the device way's
+ * code, are for the screen that asked alone: never kept in the state, a log or an error.
+ */
 export type AgentSignInStart =
-  { result: "started" | "already" } | { result: "failed"; reason: string };
+  | { result: "started" | "already" }
+  | { result: "started"; way: "paste"; url: string; expiresAt: number }
+  | { result: "started"; way: "device"; url: string; code: string; expiresAt: number }
+  | { result: "failed"; reason: string };
 
 /**
  * A line the engine wrote in a task: `skill-left`, something in a place of the bot's skills left as
  * it was (`in-the-way` at a skill's name, or the `place` itself), with the path in the bot's
- * folder; `skills-left`, how many more a turn left than it named.
+ * folder; `skills-left`, how many more a turn left than it named; `bot-made`, the task's bot made
+ * the bot `botId`, given the job `job` (cut, `jobCut`), which `makeId` undoes; `bot-renamed`, the
+ * task's bot renamed itself, which `renameId` undoes. `undone` once the record says so.
  */
 export type EngineLine =
   | { kind: "skill-left"; reason: "in-the-way" | "place"; name: string | null; path: string }
-  | { kind: "skills-left"; count: number };
+  | { kind: "skills-left"; count: number }
+  | {
+      kind: "bot-made";
+      botId: string;
+      name: string;
+      makeId: string;
+      job: string;
+      jobCut: boolean;
+      undone: boolean;
+    }
+  | {
+      kind: "bot-renamed";
+      botId: string;
+      renameId: string;
+      from: string;
+      to: string;
+      undone: boolean;
+    };
 
 /** A reply's reference to the message it answers, as the gateway stores it (F-067). */
 export type ReplyReference = {

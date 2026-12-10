@@ -12079,7 +12079,12 @@ describe("the iOS app", () => {
           await steps(`engine-join-ended-${tag}`, [
             waitFor({ id: "engine-session-ended" }, 60_000),
             scrollTo({ id: "engine-ended", text: lit(ENGINE_CODE_WORDS.ended(computer)) }, "DOWN"),
-            scrollTo({ id: "engine-ended-why", text: lit(ENGINE_CODE_WORDS.endedWhy) }, "DOWN"),
+            // At the largest size on a hosted runner this is several slow swipes away.
+            scrollTo(
+              { id: "engine-ended-why", text: lit(ENGINE_CODE_WORDS.endedWhy) },
+              "DOWN",
+              SETTINGS_SCROLL_MS,
+            ),
             scrollTo({ id: "engine-ended-scan", text: lit(SETUP_CODE_WORDS.scan) }, "DOWN"),
             scrollTo({ id: "forget-computer" }, "DOWN"),
           ]);

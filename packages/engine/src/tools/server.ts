@@ -7,7 +7,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { RequestAnswer } from "@clawtrate/agents";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import engine from "../../package.json" with { type: "json" };
+import { ENGINE_VERSION } from "../version.ts";
 import type { EngineRecord } from "../record.ts";
 import type { ToolGrants } from "../turns/runner.ts";
 import type { StoredEvent } from "../types.ts";
@@ -237,7 +237,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     if (grant.calls.size >= MAX_CALLS_IN_FLIGHT) return void response.writeHead(429).end();
     const call = new AbortController();
     grant.calls.add(call);
-    const server = new McpServer({ name: "clawtrate", version: engine.version });
+    const server = new McpServer({ name: "clawtrate", version: ENGINE_VERSION });
     const context = contextFor(grant, call.signal);
     for (const tool of TOOLS) register(server, tool, context);
     // Plain JSON: no tool sends anything before its result, so no call needs a stream.

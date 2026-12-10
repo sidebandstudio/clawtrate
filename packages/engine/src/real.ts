@@ -2,15 +2,15 @@
 // they pass a scripted agent and a made-up environment to `startEngine` themselves.
 import { arch, homedir, hostname, release, type } from "node:os";
 import { ClaudeAdapter, CodexAdapter, type AgentAdapter } from "@clawtrate/agents";
-import engine from "../package.json" with { type: "json" };
 import { withInstallerFolders } from "./agents/installers.ts";
 import type { ImportFrom } from "./import/work.ts";
 import type { Computer } from "./situation.ts";
+import { ENGINE_VERSION } from "./version.ts";
 
 /** The adapter for each agent kind a bot can run on: the only way to the agents' real programs. */
 export const realAgents = (): Map<string, AgentAdapter> =>
   new Map<string, AgentAdapter>([
-    ["codex", new CodexAdapter({ version: engine.version })],
+    ["codex", new CodexAdapter({ version: ENGINE_VERSION })],
     ["claude", new ClaudeAdapter()],
   ]);
 

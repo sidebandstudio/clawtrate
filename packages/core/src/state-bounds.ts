@@ -842,6 +842,24 @@ const engineLine = union<EngineLine, "kind">("kind")({
     kind: ENUM,
     count: NUMBER,
   }),
+  // A made bot's job is cut to 300 characters.
+  "bot-made": object<Extract<EngineLine, { kind: "bot-made" }>>()({
+    kind: ENUM,
+    botId: ID,
+    name: NAME,
+    makeId: ID,
+    job: text(MAX_REPLY_PREVIEW_CHARS),
+    jobCut: FLAG,
+    undone: FLAG,
+  }),
+  "bot-renamed": object<Extract<EngineLine, { kind: "bot-renamed" }>>()({
+    kind: ENUM,
+    botId: ID,
+    renameId: ID,
+    from: NAME,
+    to: NAME,
+    undone: FLAG,
+  }),
 });
 const item = flagged<TranscriptItem>()({
   id: ID,
@@ -1030,6 +1048,7 @@ const bot = flagged<Bot>()({
   isDefault: FLAG,
   ownerless: FLAG,
   createdAt: NUMBER,
+  renameId: ID,
 });
 const nameLine = object<NameLine>()({
   botId: ID,
@@ -2024,6 +2043,8 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       installCommand: text(512),
       installing: FLAG,
       installUnfinished: FLAG,
+      signedOutBecause: ENUM,
+      version: text(100),
       signingIn: FLAG,
       lastSignIn: ENUM,
     }),

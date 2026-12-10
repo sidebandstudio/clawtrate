@@ -42,6 +42,11 @@ const ready = (state: StateView, botId: string): boolean => state.bot(botId)?.st
 const NOTHING: Decision = { events: [], effects: [] };
 const TARGETS: readonly CheckInTarget[] = ["new-task", "one-task"];
 const NOT_READY = "That bot is not ready.";
+/** Why a call or command about a routine is refused while its bot is not ready. */
+const notReady = (state: StateView, botId: string): string => {
+  const name = state.bot(botId)?.name;
+  return name === undefined ? NOT_READY : `${name} isn't ready yet.`;
+};
 
 const text = (payload: Payload, key: string): string | undefined => {
   const value = payload[key];
@@ -147,7 +152,7 @@ function run(
     reason = "Its last run has not finished.";
   } else if (!ready(state, checkIn.botId)) {
     status = "failed";
-    reason = NOT_READY;
+    reason = `${state.bot(checkIn.botId)?.name ?? "The bot"} wasn't ready to run it.`;
   } else {
     // A bot's own check-in is its words, never the person's.
     const from = checkIn.madeBy === "bot" ? { fromBot: checkIn.botId } : {};
@@ -239,7 +244,8 @@ export function createCheckIn(
 ): Decision {
   const { payload, at } = command;
   const botId = text(payload, "botId");
-  if (botId === undefined || !ready(state, botId)) return { refused: NOT_READY };
+  if (botId === undefined) return { refused: NOT_READY };
+  if (!ready(state, botId)) return { refused: notReady(state, botId) };
   const fields = fieldsOf(payload, false);
   if (typeof fields === "string") return { refused: fields };
   const sourceId = text(payload, "source") ?? null;
@@ -297,7 +303,7 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     const checkIn = checkInOf(state, command);
     if (checkIn === undefined) return GONE;
     if (checkIn.enabled) return NOTHING;
-    if (!ready(state, checkIn.botId)) return { refused: NOT_READY };
+    if (!ready(state, checkIn.botId)) return { refused: notReady(state, checkIn.botId) };
     const { schedule } = checkIn;
     if (schedule.kind === "once" && state.ranAt(checkIn.id, schedule.at)) {
       return { refused: "It has already run at that time." };
@@ -331,7 +337,7 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
   "checkin.run"(state, command, newId) {
     const checkIn = checkInOf(state, command);
     if (checkIn === undefined) return GONE;
-    if (!ready(state, checkIn.botId)) return { refused: NOT_READY };
+    if (!ready(state, checkIn.botId)) return { refused: notReady(state, checkIn.botId) };
     return run(state, checkIn, command.at, command.at, newId);
   },
 

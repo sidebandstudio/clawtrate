@@ -34,6 +34,8 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
     theme: bot.label,
     model: bot.model,
     isDefault: false,
+    // Undo of a rename is offered only for the one it can still undo.
+    ...(bot.renameId !== null && bot.previousName !== null ? { renameId: bot.renameId } : {}),
   };
 }
 
@@ -116,6 +118,8 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
   installCommand: agent.installCommand,
   installing: agent.installing,
   installUnfinished: agent.installUnfinished,
+  ...(agent.signedOutBecause === undefined ? {} : { signedOutBecause: agent.signedOutBecause }),
+  ...(agent.version === undefined ? {} : { version: agent.version }),
   signingIn: agent.signingIn,
   lastSignIn: agent.lastSignIn,
 });
