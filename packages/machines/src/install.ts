@@ -21,6 +21,8 @@ const INSTALL_STEPS: readonly InstallStep[] = [
   "root",
   "home",
   "folder",
+  "busy",
+  "current",
   "temp",
   "no-hash-tool",
   "unpack",
@@ -29,6 +31,7 @@ const INSTALL_STEPS: readonly InstallStep[] = [
   "move",
   "link",
   "bin-link",
+  "check",
   "stopped",
 ];
 

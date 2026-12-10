@@ -1,7 +1,7 @@
 // The package's scripts themselves, run with `sh -c` on this computer in a scratch home. The `PATH`
 // holds only links to the standard tools the scripts name and stand-ins made here: no real `curl`
 // or `wget` is on it, so nothing can reach the network.
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -10,20 +10,31 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
+import { promisify } from "node:util";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { readLines } from "../src/look.ts";
-import { INSTALL_SCRIPT, REMOVE_SCRIPT, SCRIPTS, scriptCommand } from "../src/scripts.ts";
+import {
+  INSTALL_LOCK_STALE_MINUTES,
+  INSTALL_SCRIPT,
+  REMOVE_SCRIPT,
+  SCRIPTS,
+  scriptCommand,
+} from "../src/scripts.ts";
 
 const TOOLS = [
   "sh",
   "id",
   "uname",
   "mkdir",
+  "rmdir",
+  "find",
   "mktemp",
   "head",
   "wc",
@@ -37,6 +48,7 @@ const TOOLS = [
   "rm",
   "mv",
   "ln",
+  "sleep",
 ];
 const TARGET = "darwin-arm64";
 
@@ -249,6 +261,78 @@ describe("the install script", () => {
     expect(readFileSync(join(s.home, ".local", "bin", "clawtrate-engine"), "utf8")).toBe(
       "someone else's\n",
     );
+  });
+});
+
+describe("the install script's own safety", () => {
+  const installArgsFor = (s: Scratch, version: string, pkg: { size: number; sha256: string }) =>
+    scriptCommand(INSTALL_SCRIPT, [
+      version,
+      "https://downloads.example/engine.tar.gz",
+      String(pkg.size),
+      pkg.sha256,
+      TARGET,
+      s.home,
+    ]);
+
+  it("refuses a current that is a real folder before anything is downloaded", () => {
+    const s = scratch();
+    const pkg = makePackage(s.root, "1.2.3");
+    standIn(s.bin, "curl", `: > '${join(s.root, "downloaded")}'\ncat '${pkg.file}'`);
+    mkdirSync(join(program(s), "current"), { recursive: true });
+    const said = installFrom(s, "1.2.3", pkg);
+    expect([said?.get("result"), said?.get("at")]).toEqual(["install-failed", "current"]);
+    expect(existsSync(join(s.root, "downloaded"))).toBe(false);
+    expect(readdirSync(join(program(s), "current"))).toEqual([]);
+    expect(leftovers(s)).toEqual([]);
+  });
+
+  it("replaces a version current names that is no longer whole: a second install repairs it", () => {
+    const s = scratch();
+    const pkg = makePackage(s.root, "1.2.3");
+    downloader(s, pkg.file);
+    expect(installFrom(s, "1.2.3", pkg)?.get("result")).toBe("installed");
+    rmSync(join(program(s), "1.2.3", "lib", "node"));
+    expect(installFrom(s, "1.2.3", pkg)?.get("result")).toBe("installed");
+    expect(readFileSync(join(program(s), "1.2.3", "lib", "node"), "utf8")).toBe(
+      "a stand-in for Node.js\n",
+    );
+    expect(readlinkSync(join(program(s), "current"))).toBe("1.2.3");
+    expect(leftovers(s)).toEqual([]);
+  });
+
+  it("lets one install run at a time: a second at once is busy, and the first is whole", async () => {
+    const s = scratch();
+    const pkg = makePackage(s.root, "1.2.3");
+    standIn(s.bin, "curl", `sleep 1\ncat '${pkg.file}'`);
+    const env = { HOME: s.home, PATH: s.bin };
+    const start = () =>
+      promisify(execFile)("/bin/sh", ["-c", installArgsFor(s, "1.2.3", pkg)], {
+        env,
+        encoding: "utf8",
+      });
+    const results = (await Promise.all([start(), start()])).map(({ stdout }) => {
+      const said = readLines(stdout);
+      return `${said?.get("result")}:${said?.get("at") ?? ""}`;
+    });
+    expect(results.sort()).toEqual(["install-failed:busy", "installed:"]);
+    expect(readlinkSync(join(program(s), "current"))).toBe("1.2.3");
+    expect(leftovers(s)).toEqual([]);
+  });
+
+  it("takes over a stale lock, and leaves a live one to its run", () => {
+    const s = scratch();
+    const pkg = makePackage(s.root, "1.2.3");
+    downloader(s, pkg.file);
+    const lock = join(program(s), ".install-lock");
+    mkdirSync(lock, { recursive: true });
+    const said = installFrom(s, "1.2.3", pkg);
+    expect([said?.get("result"), said?.get("at")]).toEqual(["install-failed", "busy"]);
+    expect(existsSync(lock)).toBe(true);
+    const stale = new Date(Date.now() - (INSTALL_LOCK_STALE_MINUTES + 5) * 60_000);
+    utimesSync(lock, stale, stale);
+    expect(installFrom(s, "1.2.3", pkg)?.get("result")).toBe("installed");
+    expect(leftovers(s)).toEqual([]);
   });
 });
 

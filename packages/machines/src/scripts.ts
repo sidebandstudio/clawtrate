@@ -23,46 +23,68 @@ const HOME_GUARD = [
 /** Renames a new link over an old one: `mv -h` on macOS, `mv -T` elsewhere, so a link to a folder is replaced, never moved into. */
 const MV_LINK = `mvlink() { if [ "$(uname -s)" = Darwin ]; then mv -h -f "$1" "$2"; else mv -T -f "$1" "$2"; fi; }`;
 
+/** A lock older than this many minutes is a gone run's, and is taken over: past the install's own time limit. */
+export const INSTALL_LOCK_STALE_MINUTES = 30;
+
 /**
  * Install. Arguments: `$1` version, `$2` URL, `$3` size, `$4` SHA-256, `$5` target (one of the
  * package's four constant words) and `$6` the look's home. Tools: `sh` and its built-ins (`printf`,
- * `test`, `command`, `trap`, `umask`, `case`), `id`, `uname`, `mkdir`, `mktemp`, `curl` or `wget`,
- * `head`, `wc`, `cat`, `shasum` or `sha256sum`, `tar` (with gzip), `ls`, `readlink`, `rm`, `mv`,
- * `ln`. It trusts no tool's output but what it asked for with a fixed argument list.
+ * `test`, `command`, `trap`, `umask`, `case`), `id`, `uname`, `mkdir`, `rmdir`, `mktemp`, `find`,
+ * `curl` or `wget`, `head`, `wc`, `cat`, `shasum` or `sha256sum`, `tar` (with gzip), `ls`,
+ * `readlink`, `rm`, `mv`, `ln`. It trusts no tool's output but what it asked for with a fixed
+ * argument list, and signals nothing.
  * 1. Refuses root, and runs only in the look's home.
- * 2. Makes `~/.clawtrate-engine/program` (0700, as `umask 077` makes everything it creates) and a
- *    temporary folder in it with `mktemp -d`, removed on every way out, a signal's included.
- * 3. Downloads with `curl` (https only, redirects to https only, at most 5, 15 minutes), else
- *    `wget` (5 redirects, a minute's silence at most), through `head -c` one byte past the size,
- *    keeping the tool's exit code: too many bytes or a wrong size is `checksum-mismatch`, a tool
- *    that failed or none is `no-download`.
- * 4. Checks the SHA-256 (`shasum -a 256`, else `sha256sum`; neither: nothing is installed).
- * 5. Unpacks with `tar` into the temporary folder; requires the one top folder
- *    `clawtrate-engine-<version>-<target>`, with `bin`, `lib`, `bin/clawtrate-engine`, `lib/node`
- *    and `lib/engine.mjs` there and none a link, the three files plain files.
- * 6. Runs the unpacked program's `--version --json`, whose first line must start
+ * 2. Makes `~/.clawtrate-engine/program` (0700, as `umask 077` makes everything it creates).
+ * 3. One install at a time: makes the folder `program/.install-lock` with `mkdir`, which only one
+ *    run can do; a second run answers `busy`. A lock older than `INSTALL_LOCK_STALE_MINUTES`
+ *    (`find -mmin`) was left by a run that is gone, and is taken over the same way, by one run only.
+ *    The lock is removed on every way out, a signal's included.
+ * 4. Refuses a `current` that is there but is not a link (`current`): it is never moved into.
+ * 5. Makes a temporary folder in `program/` with `mktemp -d`, removed on every way out. Every name
+ *    it makes on the way, the new links included, is inside it, so nothing of one run is another's.
+ * 6. Downloads with `curl` (https only, redirects to https only, at most 5, 15 minutes), else
+ *    `wget` (5 redirects, a minute's silence at most; it can't hold a redirect to https, so the size
+ *    and hash are what guard it), through `head -c` one byte past the size, keeping the tool's exit
+ *    code: too many bytes or a wrong size is `checksum-mismatch`, a tool that failed or none is
+ *    `no-download`.
+ * 7. Checks the SHA-256 (`shasum -a 256`, else `sha256sum`; neither: nothing is installed).
+ * 8. Unpacks with `tar` into the temporary folder and requires the one top folder
+ *    `clawtrate-engine-<version>-<target>` to be whole (`whole`): it, `bin` and `lib` folders and no
+ *    links, and `bin/clawtrate-engine`, `lib/node` and `lib/engine.mjs` plain files.
+ * 9. Runs the unpacked program's `--version --json`, whose first line must start
  *    `{"version":"<version>",`.
- * 7. Moves the folder to `program/<version>`: a folder of that name that `current` does not name is
- *    replaced; one it names is left as it is.
- * 8. Points `current` at it: a new link renamed over the old (`mvlink`).
- * 9. Makes `~/.local/bin` if needed and its `clawtrate-engine` link to
+ * 10. Puts it at `program/<version>`. A folder of that name that `current` names and that is whole
+ *    is kept. Any other, the one `current` names included when it is not whole, is renamed into the
+ *    temporary folder (removed with it) and the checked copy renamed into its place: two renames in
+ *    one folder, so `current` points at nothing only between them. An engine running from the old
+ *    copy keeps the files it has open and runs on; the next step's `service install` starts it again
+ *    on the new one.
+ * 11. Points `current` at it: a new link, made in the temporary folder, renamed over the old
+ *    (`mvlink`).
+ * 12. Makes `~/.local/bin` if needed and its `clawtrate-engine` link to
  *    `program/current/bin/clawtrate-engine` the same way; a file there that is not a link is left
  *    and the install fails at `bin-link`.
+ * 13. Checks what it claims (`check`): `current` is a link to `<version>`, `program/<version>` is
+ *    whole, and the `~/.local/bin` link leads to `current`'s program. Only then `installed`.
  * It prints `key=length:value` lines: one `result` (`installed`, `no-download`,
  * `checksum-mismatch` or `install-failed`) and, for `install-failed`, one `at`.
  */
 export const INSTALL_SCRIPT = [
   PUT,
-  `v=$1; u=$2; n=$3; s=$4; t=$5; h=$6; tmp=; fail=install-failed`,
-  `fin() { if [ -n "$tmp" ]; then rm -rf "$tmp"; fi; put result "$1"; if [ -n "$2" ]; then put at "$2"; fi; exit 0; }`,
+  `v=$1; u=$2; n=$3; s=$4; t=$5; h=$6; tmp=; locked=; fail=install-failed`,
+  `fin() { if [ -n "$tmp" ]; then rm -rf "$tmp"; fi; if [ -n "$locked" ]; then rmdir "$locked"; fi; put result "$1"; if [ -n "$2" ]; then put at "$2"; fi; exit 0; }`,
   `trap "fin install-failed stopped" HUP INT TERM`,
   `umask 077`,
   ...HOME_GUARD,
   `if [ "$h" = "$HOME" ]; then :; else fin install-failed home; fi`,
   MV_LINK,
+  `whole() { for x in "" /bin /lib /bin/clawtrate-engine /lib/node /lib/engine.mjs; do if [ -L "$1$x" ]; then return 1; fi; done; if [ -d "$1/bin" ] && [ -d "$1/lib" ]; then :; else return 1; fi; for x in bin/clawtrate-engine lib/node lib/engine.mjs; do if [ -f "$1/$x" ]; then :; else return 1; fi; done; return 0; }`,
   `p="$h/.clawtrate-engine/program"`,
   `if [ -L "$h/.clawtrate-engine" ] || [ -L "$p" ]; then fin install-failed folder; fi`,
   `mkdir -p "$p" || fin install-failed folder`,
+  `l="$p/.install-lock"`,
+  `if mkdir "$l" 2>/dev/null; then locked=$l; elif [ -n "$(find "$l" -maxdepth 0 -type d -mmin +${INSTALL_LOCK_STALE_MINUTES} 2>/dev/null)" ] && rmdir "$l" 2>/dev/null && mkdir "$l" 2>/dev/null; then locked=$l; else fin install-failed busy; fi`,
+  `if [ -L "$p/current" ]; then :; elif [ -e "$p/current" ]; then fin install-failed current; fi`,
   `tmp=$(mktemp -d "$p/.install-XXXXXX") || fin install-failed temp`,
   `f="$tmp/package.tar.gz"`,
   `if command -v curl >/dev/null 2>&1; then { curl --proto =https --proto-redir =https --location --max-redirs 5 --fail --silent --max-time 900 -- "$u" 2>/dev/null; echo "$?" > "$tmp/code"; } | head -c "$((n + 1))" > "$f"; elif command -v wget >/dev/null 2>&1; then { wget --quiet --max-redirect=5 --timeout=60 --tries=1 -O - -- "$u" 2>/dev/null; echo "$?" > "$tmp/code"; } | head -c "$((n + 1))" > "$f"; else fin no-download; fi`,
@@ -77,20 +99,18 @@ export const INSTALL_SCRIPT = [
   `top="clawtrate-engine-$v-$t"`,
   `if [ "$(ls -A "$tmp/unpacked")" = "$top" ]; then :; else fin install-failed contents; fi`,
   `d="$tmp/unpacked/$top"`,
-  `for x in "" /bin /lib /bin/clawtrate-engine /lib/node /lib/engine.mjs; do if [ -L "$d$x" ]; then fin install-failed contents; fi; done`,
-  `for x in bin/clawtrate-engine lib/node lib/engine.mjs; do if [ -f "$d/$x" ]; then :; else fin install-failed contents; fi; done`,
+  `whole "$d" || fin install-failed contents`,
   `a=$("$d/bin/clawtrate-engine" --version --json 2>/dev/null | head -n 1)`,
   `case $a in "{\\"version\\":\\"$v\\","*) ;; *) fin install-failed version;; esac`,
   `dest="$p/$v"`,
   `cur=$(readlink "$p/current" 2>/dev/null)`,
-  `if { [ "$cur" = "$v" ] || [ "$cur" = "$dest" ]; } && [ -d "$dest" ]; then :; else rm -rf "$dest" && mv "$d" "$dest" || fin install-failed move; fi`,
-  `rm -f "$p/.current-new"`,
-  `ln -s "$v" "$p/.current-new" && mvlink "$p/.current-new" "$p/current" || fin install-failed link`,
+  `if { [ "$cur" = "$v" ] || [ "$cur" = "$dest" ]; } && whole "$dest"; then :; else if [ -e "$dest" ] || [ -L "$dest" ]; then mv "$dest" "$tmp/old" || fin install-failed move; fi; mv "$d" "$dest" || fin install-failed move; fi`,
+  `ln -s "$v" "$tmp/current" && mvlink "$tmp/current" "$p/current" || fin install-failed link`,
   `b="$h/.local/bin"`,
   `mkdir -p "$b" || fin install-failed bin-link`,
   `if [ -L "$b/clawtrate-engine" ]; then :; elif [ -e "$b/clawtrate-engine" ]; then fin install-failed bin-link; fi`,
-  `rm -f "$b/.clawtrate-engine-new"`,
-  `ln -s "$p/current/bin/clawtrate-engine" "$b/.clawtrate-engine-new" && mvlink "$b/.clawtrate-engine-new" "$b/clawtrate-engine" || fin install-failed bin-link`,
+  `ln -s "$p/current/bin/clawtrate-engine" "$tmp/bin-link" && mvlink "$tmp/bin-link" "$b/clawtrate-engine" || fin install-failed bin-link`,
+  `if [ -L "$p/current" ] && [ "$(readlink "$p/current")" = "$v" ] && whole "$dest" && [ "$(readlink "$b/clawtrate-engine")" = "$p/current/bin/clawtrate-engine" ]; then :; else fin install-failed check; fi`,
   `fin installed`,
 ].join("; ");
 

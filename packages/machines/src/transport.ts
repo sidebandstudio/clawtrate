@@ -334,11 +334,14 @@ export interface ReleasePackage {
  * - `look`: the look handed in is not one of a box the engine can go on.
  * - `root`, `home`: the script ran as root, or not in the look's home.
  * - `folder`, `temp`: the program folder or its temporary folder could not be made (or is a link).
+ * - `busy`: another install holds the box's install lock.
+ * - `current`: `current` is there and is not a link; nothing was downloaded.
  * - `no-hash-tool`: neither `shasum` nor `sha256sum` is there, so nothing could be checked.
  * - `unpack`, `contents`: the tarball did not unpack, or did not hold the one expected folder and
  *   its files as plain files.
  * - `version`: the unpacked program does not answer the package's version.
  * - `move`, `link`, `bin-link`: the version's folder, `current` or `~/.local/bin`'s link.
+ * - `check`: after the swap, `current`, the version's folder or the link was not what was made.
  * - `stopped`: the script was ended by a signal.
  * - `no-answer`: the script's answer could not be read (it timed out, was cut or said nothing known).
  */
@@ -347,6 +350,8 @@ export type InstallStep =
   | "root"
   | "home"
   | "folder"
+  | "busy"
+  | "current"
   | "temp"
   | "no-hash-tool"
   | "unpack"
@@ -355,6 +360,7 @@ export type InstallStep =
   | "move"
   | "link"
   | "bin-link"
+  | "check"
   | "stopped"
   | "no-answer";
 
