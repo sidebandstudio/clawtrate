@@ -214,6 +214,8 @@ export const lit = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
  */
 export const stampPattern = (at: number) =>
   `(?:Today|Yesterday) ${lit(clockTime(at))}`.replace(/\s/g, ".");
+/** The time that ends a task row's accessible name: "now", a clock time, a day or a date, none with a comma. */
+export const ROW_TIME = ", [^,]+";
 
 export const see = (selector: Selector | string): Step => ({ assertVisible: selector });
 export const notSee = (selector: Selector | string): Step => ({ assertNotVisible: selector });

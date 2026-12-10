@@ -213,6 +213,7 @@ import {
   RETRY_AT_ONCE_MS,
   running,
   rgb,
+  ROW_TIME,
   screen,
   screenText,
   sharedFolders,
@@ -3935,7 +3936,7 @@ describe("the iOS app", () => {
     await gatewayCall("sessions.patch", { key, unread: true });
     const row = (unread: boolean) => ({
       id: `task-${lit(key)}`,
-      text: `${lit(title)}${unread ? ", unread" : ""}`,
+      text: `${lit(title)}${unread ? ", unread" : ""}${ROW_TIME}`,
     });
     try {
       // Read on this read-only connection, kept on the phone: the gateway still calls it unread.
@@ -7805,7 +7806,7 @@ describe("the iOS app", () => {
     await ask(needs.key, "#ask-needs");
     await replied(needs.key, "I'll wait for your answer before I plan the route.");
     await steps("late-question-task-waits", [
-      waitFor({ ...task, text: lit(`${needs.title}, needs you`) }, 120_000),
+      waitFor({ ...task, text: lit(`${needs.title}, needs you`) + ROW_TIME }, 120_000),
     ]);
     await shoot("late-question-waiting-task");
     await steps("late-question-stays-open", [
@@ -7875,7 +7876,7 @@ describe("the iOS app", () => {
     await steps("late-question-default", [
       tap({ id: "back", text: "Back to Pip's tasks" }),
       waitFor(task, 60_000),
-      notSee({ ...task, text: lit(`${needs.title}, needs you`) }),
+      notSee({ ...task, text: lit(`${needs.title}, needs you`) + ROW_TIME }),
       waitFor(cache, 60_000),
       tap(cache),
       waitFor(openCard, 120_000),
@@ -8780,7 +8781,7 @@ describe("the iOS app", () => {
       const since = Date.now();
       await steps("parallel-working", [
         tap({ id: "back", text: "Back to Marlow's tasks" }),
-        ...tasks.map(({ row, title }) => waitFor({ ...row, text: lit(`${title}, working`) })),
+        ...tasks.map(({ row, title }) => waitFor({ ...row, text: lit(`${title}, working, now`) })),
       ]);
       await shoot("parallel-tasks-working");
       const untilMs = Date.now();
@@ -10878,7 +10879,10 @@ describe("the iOS app", () => {
           event === "question.requested" && (payload as { runId?: string })?.runId === runId,
         180_000,
       );
-      const task = { id: `task-${lit(waiting.key)}`, text: lit(`${waiting.title}, needs you`) };
+      const task = {
+        id: `task-${lit(waiting.key)}`,
+        text: lit(`${waiting.title}, needs you`) + ROW_TIME,
+      };
       await steps("value-waiting", [waitFor(task, 120_000)]);
       await take("question-waiting-task", task);
 
