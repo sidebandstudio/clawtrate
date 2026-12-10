@@ -1,0 +1,528 @@
+// Bring your bots over: one sheet, opened from the first run or the machine's ready page. The
+// sources found, then a source's bots, every one ticked, each with what it runs on; one press
+// brings them over in the engine, which carries on after Close. Then what came, Open and Undo, and
+// what stayed behind in plain groups. The sources are only read.
+import {
+  defaultAvatar,
+  type Bot,
+  type EngineAgent,
+  type EngineAgentKind,
+  type EngineImport,
+  type ImportBotPreview,
+} from "@clawtrate/core";
+import { useState, type ReactNode } from "react";
+import { AgentLogo } from "../AgentLogo.tsx";
+import { Avatar, Creature } from "../Avatar.tsx";
+import { Dialog } from "../bots/Dialog.tsx";
+import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
+import { AGENT_FACTS } from "../setup/first-run-words.ts";
+import {
+  botStates,
+  readyAgents,
+  runsOn,
+  tickedAtFirst,
+  type BringOver,
+  type BringRun,
+  type Found,
+  type FoundHome,
+} from "./run.ts";
+import { BRING_WORDS as W, countsWords, leftGroups, PRODUCT_NAMES } from "./words.ts";
+import "../setup/first-run.css";
+import "./bring.css";
+
+/** A bot's line in the list: what it holds, or, brought over before, what is new since. */
+export function chooseLine(bot: ImportBotPreview, anyBefore: boolean): string {
+  const counts = countsWords({ chats: bot.chats, routines: bot.schedules, skills: bot.skills });
+  if (!bot.before) return anyBefore ? [W.isNew, counts].filter(Boolean).join(" · ") : counts;
+  const since = bot.new;
+  if (since === undefined || !tickedAtFirst(bot)) return `${W.alreadyHere} · ${W.nothingNew}`;
+  return since.chats > 0 ? `${W.alreadyHere} · ${W.newChats(since.chats)}` : W.alreadyHere;
+}
+
+/** The press: how many bots go over, or only what is new when one was brought before. */
+export function pressWords(chosen: readonly ImportBotPreview[]): string {
+  return chosen.some((bot) => bot.before) ? W.bringNew : W.bring(chosen.length);
+}
+
+function Head({
+  title,
+  onBack,
+  onClose,
+}: {
+  title: string;
+  onBack?: (() => void) | undefined;
+  onClose: () => void;
+}) {
+  return (
+    <div className="other-sheet-head bring-head">
+      {onBack && (
+        <button
+          type="button"
+          className="icon-button bring-back"
+          aria-label={W.back}
+          title={W.back}
+          onClick={onBack}
+        >
+          <BackIcon />
+        </button>
+      )}
+      <h2 id="bring-title" tabIndex={-1}>
+        {title}
+      </h2>
+      <button
+        type="button"
+        className="icon-button"
+        aria-label={W.close}
+        title={W.close}
+        onClick={onClose}
+      >
+        <CloseIcon />
+      </button>
+    </div>
+  );
+}
+
+/** A bot's face: its own once it is here, else the creature its source gives it. */
+function Face({
+  source,
+  bot,
+  landed,
+}: {
+  source: string;
+  bot?: Bot | undefined;
+  landed?: boolean;
+}) {
+  return (
+    <span className="bring-face" data-landed={landed ? "" : undefined}>
+      {bot ? (
+        <Avatar bot={bot} className="bring-avatar" />
+      ) : (
+        <span className="avatar bring-avatar" aria-hidden="true">
+          <Creature choice={defaultAvatar(source)} />
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** Panels 2 and 8: each source found, with its own sentence and button when it can't be read. */
+function Sources({
+  homes,
+  where,
+  onChoose,
+  onAgain,
+}: {
+  homes: readonly FoundHome[];
+  where: string;
+  onChoose: (home: FoundHome) => void;
+  onAgain: () => void;
+}) {
+  const shown = homes.filter((home) => home.bots === null || home.bots.length > 0);
+  return (
+    <>
+      <p className="bring-lede">{W.lede}</p>
+      {shown.length > 0 && (
+        <ul className="fr-card">
+          {shown.map((home) => (
+            <li key={home.id} className="fr-row bring-row" data-testid="bring-source">
+              <AgentLogo logo={home.product} className="fr-mark" />
+              <div className="fr-grow">
+                <p className="fr-name">{PRODUCT_NAMES[home.product]}</p>
+                {home.bots === null ? (
+                  <p className="fr-line bring-warn">{W.notClosed(home.product)}</p>
+                ) : (
+                  <p className="fr-line">{W.onThisComputer(home.bots.length, where)}</p>
+                )}
+              </div>
+              <button
+                type="button"
+                className="button"
+                data-size="sm"
+                onClick={() => (home.bots === null ? onAgain() : onChoose(home))}
+              >
+                {home.bots === null ? W.tryAgain : W.bringOver}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="other-fine bring-fine">{W.keysNever}</p>
+    </>
+  );
+}
+
+/** Panels 3 and 9: every bot ticked, its counts, and what it runs on; one press. */
+function Choose({
+  home,
+  ready,
+  onBring,
+}: {
+  home: FoundHome & { bots: ImportBotPreview[] };
+  ready: readonly EngineAgentKind[];
+  onBring: (bots: BringRun["bots"]) => void;
+}) {
+  const [ticked, setTicked] = useState(
+    () => new Set(home.bots.filter(tickedAtFirst).map((bot) => bot.source)),
+  );
+  const [agents, setAgents] = useState<Record<string, EngineAgentKind | null>>(() =>
+    Object.fromEntries(home.bots.map((bot) => [bot.source, runsOn(bot.model, ready)])),
+  );
+  const anyBefore = home.bots.some((bot) => bot.before);
+  const chosen = home.bots.filter((bot) => ticked.has(bot.source) && agents[bot.source] != null);
+  const toggle = (source: string) =>
+    setTicked((was) => {
+      const next = new Set(was);
+      if (!next.delete(source)) next.add(source);
+      return next;
+    });
+  return (
+    <>
+      <p className="bring-colhead">{W.runsOn}</p>
+      <ul className="fr-card">
+        {home.bots.map((bot) => {
+          const on = ticked.has(bot.source);
+          const agent = agents[bot.source] ?? null;
+          return (
+            <li
+              key={bot.source}
+              className="fr-row bring-row"
+              data-off={on ? undefined : ""}
+              data-testid="bring-bot"
+            >
+              <input
+                type="checkbox"
+                className="bring-tick"
+                checked={on}
+                aria-label={bot.name}
+                onChange={() => toggle(bot.source)}
+              />
+              <Face source={bot.source} />
+              <div className="fr-grow">
+                <p className="fr-name">{bot.name}</p>
+                <p className="fr-line">{chooseLine(bot, anyBefore)}</p>
+              </div>
+              {on && agent !== null && ready.length > 1 ? (
+                <select
+                  className="bring-pick"
+                  aria-label={`${W.runsOn}, ${bot.name}`}
+                  value={agent}
+                  onChange={(event) =>
+                    setAgents({ ...agents, [bot.source]: event.target.value as EngineAgentKind })
+                  }
+                >
+                  {ready.map((each) => (
+                    <option key={each} value={each}>
+                      {AGENT_FACTS[each].name}
+                    </option>
+                  ))}
+                </select>
+              ) : on && agent !== null ? (
+                <span className="bring-word">{AGENT_FACTS[agent].name}</span>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+      <p className="other-fine bring-fine">{anyBefore ? W.keptHere : W.footnote(home.product)}</p>
+      <div className="bring-foot">
+        <span className="fr-sp" />
+        <button
+          type="button"
+          className="button"
+          data-variant="primary"
+          disabled={chosen.length === 0}
+          onClick={() =>
+            onBring(chosen.map((bot) => ({ ...bot, agent: agents[bot.source] as EngineAgentKind })))
+          }
+        >
+          {pressWords(chosen)}
+        </button>
+      </div>
+    </>
+  );
+}
+
+/** The counts a bot's row shows once it is here: what came, routines paused by their reason. */
+function cameLine(run: BringRun, source: string, bot: ImportBotPreview): string {
+  const result = run.results.flatMap((each) => each.bots).find((each) => each.source === source);
+  if (result === undefined)
+    return countsWords({ chats: bot.chats, routines: bot.schedules, skills: bot.skills });
+  const { came, paused } = result;
+  return countsWords(
+    { chats: came.chats ?? 0, routines: came.schedules ?? 0, skills: came.skills ?? 0 },
+    paused,
+  );
+}
+
+/** Panel 4: each bot as it lands; Close leaves it running, Stop keeps what landed. */
+function Bringing({
+  run,
+  running,
+  bots,
+  onStop,
+}: {
+  run: BringRun;
+  running: EngineImport | undefined;
+  bots: readonly Bot[];
+  onStop: () => void;
+}) {
+  const states = botStates(run, running);
+  const ids = botIds(run);
+  return (
+    <>
+      <ul className="fr-card">
+        {run.bots.map((bot, at) => {
+          const state = states[at]!;
+          const here = state === "here";
+          return (
+            <li
+              key={bot.source}
+              className="fr-row bring-row"
+              data-next={state === "next" ? "" : undefined}
+              data-testid="bring-landing"
+            >
+              <Face
+                source={bot.source}
+                bot={bots.find((each) => each.id === ids.get(bot.source))}
+                landed={here}
+              />
+              <div className="fr-grow">
+                <p className="fr-name">{bot.name}</p>
+                {typeof state === "object" ? (
+                  <>
+                    <p className="fr-line">{W.chatsOf(state.done, state.total)}</p>
+                    <div className="bring-bar" aria-hidden="true">
+                      <i style={{ width: `${(state.done / Math.max(state.total, 1)) * 100}%` }} />
+                    </div>
+                  </>
+                ) : (
+                  <p className="fr-line">{here ? cameLine(run, bot.source, bot) : W.next}</p>
+                )}
+              </div>
+              {here && (
+                <span className="fr-state">
+                  <i className="fr-dot" data-tone="ok" />
+                  {W.here}
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <div className="bring-foot">
+        <p className="fr-line">{W.canClose}</p>
+        <span className="fr-sp" />
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          disabled={run.stopped}
+          onClick={onStop}
+        >
+          {W.stop}
+        </button>
+      </div>
+    </>
+  );
+}
+
+/** Each chosen bot's id here, once its run gave one. */
+const botIds = (run: BringRun): Map<string, string> =>
+  new Map(
+    run.results
+      .flatMap((each) => each.bots)
+      .flatMap((bot) => (bot.botId === null ? [] : [[bot.source, bot.botId] as const])),
+  );
+
+/** Panel 5: the bots that are here, Open each; what stayed behind; Undo while the sheet is open. */
+function Landed({
+  run,
+  bots,
+  onOpen,
+  onLeft,
+  onUndo,
+  onDone,
+}: {
+  run: BringRun;
+  bots: readonly Bot[];
+  onOpen: (botId: string) => void;
+  onLeft: () => void;
+  onUndo: () => void;
+  onDone: () => void;
+}) {
+  const ids = botIds(run);
+  const here = run.bots.filter((bot) => ids.has(bot.source));
+  const results = run.results.flatMap((each) => each.bots);
+  const left: Record<string, number> = {};
+  for (const bot of results)
+    for (const [code, n] of Object.entries(bot.left)) left[code] = (left[code] ?? 0) + n;
+  const { total } = leftGroups(left);
+  const paused = results.some((bot) => (bot.came.schedules ?? 0) > 0 && bot.paused > 0);
+  const canUndo = !run.undone && run.bots.some((bot) => !bot.before && ids.has(bot.source));
+  return (
+    <>
+      {here.length > 0 && (
+        <ul className="fr-card">
+          {here.map((bot) => {
+            const botId = ids.get(bot.source)!;
+            return (
+              <li key={bot.source} className="fr-row bring-row" data-testid="bring-here">
+                <Face source={bot.source} bot={bots.find((each) => each.id === botId)} landed />
+                <div className="fr-grow">
+                  <p className="fr-name">{bot.name}</p>
+                  <p className="fr-line">{cameLine(run, bot.source, bot)}</p>
+                </div>
+                {!run.undone && (
+                  <button
+                    type="button"
+                    className="button"
+                    data-size="sm"
+                    onClick={() => onOpen(botId)}
+                  >
+                    {W.open}
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {paused && <p className="other-fine bring-fine">{W.pausedNote}</p>}
+      {total > 0 && (
+        <button type="button" className="bring-unfold" onClick={onLeft}>
+          {W.stayedBehind(total)}
+          <ChevronIcon />
+        </button>
+      )}
+      <div className="bring-foot">
+        {canUndo && (
+          <button type="button" className="button" onClick={onUndo}>
+            {W.undo}
+          </button>
+        )}
+        <span className="fr-sp" />
+        <button type="button" className="button" data-variant="primary" onClick={onDone}>
+          {W.done}
+        </button>
+      </div>
+    </>
+  );
+}
+
+/** Panel 6: what stayed behind, in plain groups with their counts. */
+function Left({ run }: { run: BringRun }) {
+  const left: Record<string, number> = {};
+  for (const bot of run.results.flatMap((each) => each.bots))
+    for (const [code, n] of Object.entries(bot.left)) left[code] = (left[code] ?? 0) + n;
+  return (
+    <ul className="fr-card">
+      {leftGroups(left).groups.map((group) => (
+        <li key={group.title} className="fr-row bring-row" data-testid="bring-left">
+          <div className="fr-grow">
+            <p className="fr-name">{group.title}</p>
+            {group.line && <p className="fr-line">{group.line}</p>}
+          </div>
+          <span className="bring-num">{group.count}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+type View = { at: "sources" } | { at: "choose"; home: string } | { at: "left" };
+
+export function BringBotsOver({
+  found,
+  over,
+  agents,
+  running,
+  bots,
+  where,
+  initial = { at: "sources" },
+  onAgain,
+  onOpen,
+  onClose,
+}: {
+  found: Found;
+  over: BringOver;
+  agents: readonly EngineAgent[];
+  running: EngineImport | undefined;
+  bots: readonly Bot[];
+  /** Where the bots are found: "this computer", or a machine's name on its engine. */
+  where: string;
+  initial?: View;
+  onAgain: () => void;
+  onOpen: (botId: string) => void;
+  onClose: () => void;
+}) {
+  const [view, setView] = useState<View>(initial);
+  const { run } = over;
+  const ready = readyAgents(agents);
+  const choosing =
+    view.at === "choose" ? found.homes.find((home) => home.id === view.home) : undefined;
+  // A run under way, or ended and not closed, is what the sheet shows.
+  const ended = run !== null && run.current === null && run.queue.length === 0;
+  const landed = run === null ? 0 : botIds(run).size;
+  let title: string;
+  let body: ReactNode;
+  let back: (() => void) | undefined;
+  if (run !== null && !ended) {
+    title = W.bringing(run.bots.length);
+    body = <Bringing run={run} running={running} bots={bots} onStop={over.stop} />;
+  } else if (run !== null && view.at === "left") {
+    title = W.whatStayed;
+    body = <Left run={run} />;
+    back = () => setView({ at: "sources" });
+  } else if (run !== null) {
+    title = W.areHere(landed);
+    body = (
+      <Landed
+        run={run}
+        bots={bots}
+        onOpen={(botId) => {
+          over.clear();
+          onOpen(botId);
+        }}
+        onLeft={() => setView({ at: "left" })}
+        onUndo={() => void over.undo()}
+        onDone={() => {
+          over.clear();
+          onClose();
+        }}
+      />
+    );
+  } else if (choosing?.bots) {
+    title = W.from(choosing.product);
+    body = (
+      <Choose
+        home={{ ...choosing, bots: choosing.bots }}
+        ready={ready}
+        onBring={(chosen) => over.start(choosing.id, choosing.product, chosen)}
+      />
+    );
+    back = () => setView({ at: "sources" });
+  } else {
+    title = W.title;
+    body = (
+      <Sources
+        homes={found.homes}
+        where={where}
+        onChoose={(home) => setView({ at: "choose", home: home.id })}
+        onAgain={onAgain}
+      />
+    );
+  }
+  // Closed once it has ended, Undo is no longer offered.
+  const close = () => {
+    if (ended) over.clear();
+    onClose();
+  };
+  return (
+    <Dialog kind="confirm" labelledBy="bring-title" onClose={close} testId="bring-bots-over">
+      <div className="b-confirm other-sheet bring-sheet">
+        <Head title={title} onBack={back} onClose={close} />
+        {body}
+      </div>
+    </Dialog>
+  );
+}

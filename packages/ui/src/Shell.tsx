@@ -88,6 +88,8 @@ import { setBotSettingsOpener } from "./bots/settings-request.ts";
 import { NewBot } from "./bots/NewBot.tsx";
 import { BotComputer } from "./setup/BotComputer.tsx";
 import { FirstRun } from "./setup/FirstRun.tsx";
+import { BringBotsOver } from "./import/BringBotsOver.tsx";
+import { useBringOver, useFound } from "./import/run.ts";
 import { WhereBotsLive } from "./setup/WhereBotsLive.tsx";
 import { setAgentsPageHandler } from "./setup/agents-page.ts";
 import { sendSetup, setSetupAskHandler, type SetupAsk } from "./bots/setup-ask.ts";
@@ -497,6 +499,8 @@ export function Shell({
   useEffect(() => setAgentsPageHandler((open) => setAgentsPage({ open })), []);
   const agentsPageOpen =
     interactive && engineAgents.length > 0 && (agentsPage === null ? firstBotSetup : !!agentsPage);
+  // Bring your bots over, opened from the first run or the machine's ready page.
+  const [bringOpen, setBringOpen] = useState(false);
   // In the desktop app on this computer's own engine, the first run asks first where the bots
   // live (WhereBotsLive); on a machine set up over SSH it goes on there, by its name.
   const machine = state.connection.machine;
@@ -539,6 +543,7 @@ export function Shell({
     importing ||
     botComputer !== null ||
     agentsPageOpen ||
+    bringOpen ||
     deviceSheetOpen;
   useEffect(() => {
     if (firstBotSetup && firstGateway !== null)
@@ -737,6 +742,10 @@ export function Shell({
   // refuses then is no longer held here, and the task shown says why, as for a refused open,
   // unless an open of it the Shell asked for since is still to answer.
   const bridge = useBridge();
+  // What the engine found to bring over, read when the first run opens; the run itself is held
+  // here, so it carries on after its sheet is closed.
+  const { found, again: lookAgain } = useFound(bridge, agentsPageOpen || bringOpen);
+  const bringOver = useBringOver(bridge, state.engineImport);
   useEffect(
     () =>
       bridge.onReopenRefused?.((key, error) => {
@@ -1782,11 +1791,33 @@ export function Shell({
                 ? { lingerCommand: typeof lingerCommand === "string" ? lingerCommand : null }
                 : null
             }
+            found={found}
+            onBringOver={() => setBringOpen(true)}
             onStart={() => {
               setAgentsPage(false);
               openNewBot();
             }}
             onClose={() => setAgentsPage(false)}
+          />
+        )}
+        {bringOpen && state.connection.engine && (
+          <BringBotsOver
+            found={found}
+            over={bringOver}
+            agents={engineAgents}
+            running={state.engineImport}
+            bots={state.bots}
+            where={onMachine ? (state.connection.computer ?? "this computer") : "this computer"}
+            onAgain={lookAgain}
+            onOpen={(botId) => {
+              setBringOpen(false);
+              setAgentsPage(false);
+              selection.selectBot(botId);
+            }}
+            onClose={() => {
+              setBringOpen(false);
+              lookAgain();
+            }}
           />
         )}
         {botComputer !== null && (

@@ -669,6 +669,8 @@ export type ImportCounts = Record<string, number>;
 export type ImportBotPreview = {
   source: string;
   name: string;
+  /** The model it ran on there, when the engine names it. */
+  model?: string;
   skills: number;
   schedules: number;
   chats: number;

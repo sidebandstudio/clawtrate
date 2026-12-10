@@ -1,6 +1,7 @@
 // The words of a line the engine wrote in a task (`engineLine`), for any screen: plain text, no
 // React and no DOM, so the phone takes them too. A path is given apart, for the code face.
 import type { EngineLine } from "@clawtrate/core";
+import { freshStartWords } from "./import/words.ts";
 
 /** A line's words: `path`, when it has one, goes between `before` and `after`. */
 export type EngineLineWords = { before: string; path: string | null; after: string };
@@ -18,6 +19,8 @@ export function engineLineWords(
   working = false,
 ): EngineLineWords | null {
   switch (line.kind) {
+    case "fresh-start":
+      return plain(freshStartWords(line.product, line.at, bot).title);
     case "skill-left": {
       if (line.reason === "place") {
         return { before: `${bot}'s skills couldn't be set up in `, path: line.path, after: "." };

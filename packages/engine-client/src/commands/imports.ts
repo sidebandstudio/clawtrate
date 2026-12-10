@@ -70,7 +70,17 @@ export const IMPORT_COMMANDS = {
       product = page.product;
       for (const bot of page.bots) {
         const { source, name, skills, schedules, chats, left, before } = bot;
-        bots.push({ source, name, skills, schedules, chats, left, before, ...pick(bot.new) });
+        bots.push({
+          source,
+          name,
+          ...(typeof bot.model === "string" ? { model: bot.model } : {}),
+          skills,
+          schedules,
+          chats,
+          left,
+          before,
+          ...pick(bot.new),
+        });
       }
       after = page.next;
     }
