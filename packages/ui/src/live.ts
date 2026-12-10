@@ -42,6 +42,7 @@ import {
   type Run,
   type Transcript,
 } from "@clawtrate/core";
+import { machineName } from "./format.ts";
 
 /** The state avatar's states (section 4). */
 export type AvatarState =
@@ -483,6 +484,37 @@ export type NotRunWay = "model" | "account";
 
 export type NotRunWords = { title: string; reason: string; ways: NotRunWay[] };
 
+/** The connection's word on where it is: the engine, and the machine its bots live on. */
+export type EngineConnection = { engine?: true | undefined; computer?: string | undefined };
+
+/** The engine's not-run line: no gateway, and the machine named where the fault was its. */
+function engineNotRunWords(
+  ending: Extract<RunEnding, { kind: "not-run" | "not-started" }>,
+  bot: string,
+  earlier: boolean,
+  connection: EngineConnection,
+): NotRunWords {
+  const title = earlier ? "An earlier message didn't run" : "This message didn't run";
+  const cause = ending.kind === "not-run" ? ending.cause : null;
+  switch (cause?.kind) {
+    case "still-setting-up":
+      // "Try again." follows on the card only where Try again is offered (`turnErrorOf`).
+      return { title, reason: "The task was still being set up.", ways: [] };
+    case "passing-fault":
+      return { title, reason: `A passing fault on ${machineName(connection)} stopped it.`, ways: [] };
+    case "other":
+      return namesModel(cause)
+        ? { title, reason: "Try again, or choose another model for this bot.", ways: ["model"] }
+        : { title, reason: "The reason is under Details.", ways: [] };
+    case undefined:
+    case "unsaid":
+      return { title, reason: "No reason was given.", ways: [] };
+    default:
+      // The rest are the gateway's account routing and its Codex plugin: their words stay.
+      return { ...notRunWords(ending, bot, earlier), title };
+  }
+}
+
 /**
  * What the line under a message the gateway couldn't run says (#663, F-480): the gateway's reason
  * in plain words and what to do, or its own words when they are none of the known kinds. Nothing
@@ -492,7 +524,10 @@ export function notRunWords(
   ending: Extract<RunEnding, { kind: "not-run" | "not-started" }>,
   bot: string,
   earlier = false,
+  /** The connection the message went on: on the engine, its own words. */
+  connection?: EngineConnection,
 ): NotRunWords {
+  if (connection?.engine === true) return engineNotRunWords(ending, bot, earlier, connection);
   if (ending.kind === "not-started")
     return {
       title: "The gateway didn't start a run for this message",
@@ -682,7 +717,11 @@ export function steersOutside(run: Run, transcript: Transcript): OutgoingMessage
  * client's only when its own Stop of that run stands (`stopRequestedAt`, cleared when the gateway
  * refused it; a typed `/stop` marks the exact runs its answer names).
  */
-export function endingOf(run: Run, _transcript?: Transcript): RunEnding | null {
+export function endingOf(
+  run: Run,
+  _transcript?: Transcript,
+  connection?: EngineConnection,
+): RunEnding | null {
   if (run.state === "completed" && run.finishedBeforeStop) return { kind: "finished-before-stop" };
   if (neverStarted(run)) return { kind: "not-started" };
   if (run.state === "stopped") {
@@ -704,7 +743,12 @@ export function endingOf(run: Run, _transcript?: Transcript): RunEnding | null {
     if (run.ending?.timeoutPhase && cause?.kind !== "computer-use-timeout")
       return { kind: "gateway-timeout", reason: run.error?.message ?? null };
     if (beforeRun) return { kind: "not-run", cause };
-    return { kind: "failed", reason: run.error?.message || "The gateway gave no reason." };
+    return {
+      kind: "failed",
+      reason:
+        run.error?.message ||
+        (connection?.engine === true ? "No reason was given." : "The gateway gave no reason."),
+    };
   }
   return null;
 }
@@ -828,14 +872,15 @@ export function turnErrorOf(
   transcript: Transcript,
   taskKey: string,
   bot: string,
-  /** On the engine: the engine's limit stopped it, set now perhaps to another length. */
-  engine = false,
+  /** On the engine: its own words, and its limit stopped it, set now perhaps to another length. */
+  connection?: EngineConnection,
 ) {
+  const engine = connection?.engine === true;
   // No message is known to have started it: said to be for an earlier one, with no Try again.
   const earlier = forEarlierMessage(run, transcript);
   const notRun =
     ending.kind === "not-run" || ending.kind === "not-started"
-      ? notRunWords(ending, bot, earlier)
+      ? notRunWords(ending, bot, earlier, connection)
       : null;
   // A message the gateway couldn't run while the task was still being set up is a race of its own
   // (#1314): a second one is no sign that sending again won't help, and says the same.

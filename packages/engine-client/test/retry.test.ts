@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto";
 import {
   AttachmentStore,
-  GATEWAY_CHANGED_MESSAGE,
+  CHANGED_WHILE_CHOOSING,
   parseBridgeCommand,
   validateAttachmentMeta,
   type BridgeSession,
@@ -213,7 +213,7 @@ describe("a message whose turn never started, on the engine", () => {
     for (const type of ["retryNotRun", "dismissNotRun"] as const) {
       // As the card sends it, through the bridge's check of a command.
       const command = parseBridgeCommand({ type, key, runId: turn.id, stamp: earlier });
-      await expect(session.apply(command)).rejects.toThrow(GATEWAY_CHANGED_MESSAGE);
+      await expect(session.apply(command)).rejects.toThrow(CHANGED_WHILE_CHOOSING);
     }
     expect(frames(me, "message.send")).toHaveLength(1);
     expect(frames(me, "message.delete")).toHaveLength(0);

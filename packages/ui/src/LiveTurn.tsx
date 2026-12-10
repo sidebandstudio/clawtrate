@@ -369,7 +369,7 @@ export function RunEnding({
     transcript,
     taskKey,
     bot.name,
-    connection?.engine === true,
+    connection ?? undefined,
   );
   // A turn the engine's agent wouldn't run on its model, effort or speed: the engine's words, once.
   const refused = connection?.engine === true && run.error?.kind === "model-refused";

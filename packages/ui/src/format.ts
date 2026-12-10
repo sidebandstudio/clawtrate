@@ -57,6 +57,19 @@ export function fullDate(timestamp: number | null): string {
   });
 }
 
+/**
+ * On the engine, the machine its bots live on, as a sentence names it: "this Mac" or "this PC" for
+ * the engine's own owner, the machine's name to a paired app, and "your machine" when it isn't
+ * told (`connection.computer`). `start`: at the head of a sentence, "This Mac", "Your machine".
+ */
+export function machineName(connection: { computer?: string | undefined }, start = false): string {
+  const name =
+    connection.computer === undefined || connection.computer === "this computer"
+      ? "your machine"
+      : connection.computer;
+  return start ? name.replace(/^(this|your) /, (word) => word[0]!.toUpperCase() + word.slice(1)) : name;
+}
+
 export function gatewayLabel(url: string | null): string {
   if (!url) return "No gateway";
   try {

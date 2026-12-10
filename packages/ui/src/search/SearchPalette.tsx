@@ -28,7 +28,7 @@ import {
 } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
-import { gatewayLabel, rowTime } from "../format.ts";
+import { gatewayLabel, machineName, rowTime } from "../format.ts";
 import { ClockIcon, FileIcon, LinkIcon, SearchIcon, SettingsIcon } from "../icons.tsx";
 import { withoutSaidErrors } from "../live.ts";
 import { SETTINGS_SECTIONS, sectionNameOn, type SettingsSection } from "../Settings.tsx";
@@ -225,6 +225,8 @@ export function SearchPalette({
 
   const connected = state.connection.status === "connected";
   const gatewayName = gatewayLabel(state.connection.gatewayUrl);
+  // On the engine, the machine searched, as its lines name it.
+  const where = state.connection.engine ? machineName(state.connection) : undefined;
   const botsById = useMemo(() => new Map(state.bots.map((bot) => [bot.id, bot])), [state.bots]);
   const taskByKey = useMemo(
     () => new Map(Object.values(state.tasksByBot).flatMap((list) => list.map((t) => [t.key, t]))),
@@ -279,7 +281,7 @@ export function SearchPalette({
       setMessages({ status: "searching" });
       await lanes.current.messages;
       if (gen !== generation.current) return;
-      const asked = withDeadline(bridge.invoke({ type: "searchMessages", query: q, botId: null }));
+      const asked = withDeadline(bridge.invoke({ type: "searchMessages", query: q, botId: null }), where);
       lanes.current.messages = asked.then(
         () => {},
         () => {},
@@ -297,7 +299,7 @@ export function SearchPalette({
         if (gen === generation.current) setMessages({ status: "failed", error: reason(error) });
       }
     },
-    [bridge],
+    [bridge, where],
   );
 
   const routinePage = useCallback(
@@ -306,7 +308,7 @@ export function SearchPalette({
       else setRoutines((now) => (now.status === "done" ? { ...now, more: "loading" } : now));
       await lanes.current.routines;
       if (gen !== generation.current) return;
-      const asked = withDeadline(bridge.invoke({ type: "searchRoutines", query: q, offset }));
+      const asked = withDeadline(bridge.invoke({ type: "searchRoutines", query: q, offset }), where);
       lanes.current.routines = asked.then(
         () => {},
         () => {},
@@ -337,7 +339,7 @@ export function SearchPalette({
           );
       }
     },
-    [bridge],
+    [bridge, where],
   );
 
   const searchFileBots = useCallback(
@@ -362,6 +364,7 @@ export function SearchPalette({
           try {
             const result = await withDeadline(
               bridge.invoke({ type: "searchFiles", query: q, botId }),
+              where,
             );
             settled = { botId, state: "done", result };
           } catch (error) {
@@ -381,7 +384,7 @@ export function SearchPalette({
         });
       }
     },
-    [bridge, pooled],
+    [bridge, pooled, where],
   );
 
   /** Ask every gateway source for the latest text, once. */
@@ -491,6 +494,7 @@ export function SearchPalette({
           try {
             const reply = await withDeadline(
               bridge.invoke({ type: "searchMessages", query: q, botId }),
+              where,
             );
             if (gen === generation.current) set(botId, { state: "done", reply });
           } catch (error) {
@@ -500,7 +504,7 @@ export function SearchPalette({
       };
       for (let i = 0; i < POOL; i += 1) void lane();
     },
-    [bridge],
+    [bridge, where],
   );
 
   const retryEachBot = useCallback(
@@ -520,13 +524,13 @@ export function SearchPalette({
             : now,
         );
       set({ state: "pending" });
-      withDeadline(bridge.invoke({ type: "searchMessages", query: q, botId })).then(
+      withDeadline(bridge.invoke({ type: "searchMessages", query: q, botId }), where).then(
         (reply) => gen === generation.current && set({ state: "done", reply }),
         (error: unknown) =>
           gen === generation.current && set({ state: "failed", error: reason(error) }),
       );
     },
-    [bridge],
+    [bridge, where],
   );
 
   /** The place a result names, checked against what the app keeps now (`goneLineIn`). */
@@ -554,6 +558,7 @@ export function SearchPalette({
           wasListed: open.wasListed,
         },
         withoutSaidErrors,
+        where,
       );
       if (outcome === null) return;
       if (outcome.status === "open") {
@@ -569,7 +574,7 @@ export function SearchPalette({
       }
       setOpening({ ...open, status: outcome.status, line: outcome.line });
     },
-    [onOpen, botName],
+    [onOpen, botName, where],
   );
   useEffect(() => {
     if (opening?.status === "loading") finishOpening(opening);
@@ -913,8 +918,8 @@ export function SearchPalette({
         if (bot.state === "failed") {
           lines.push(
             bot.timedOut
-              ? `${name}: the gateway didn't answer in 8 seconds.`
-              : `${name}: the gateway refused the search: ${bot.error ?? ""}.`,
+              ? `${name}: ${where ?? "the gateway"} didn't answer in 8 seconds.`
+              : `${name}: ${where ?? "the gateway"} refused the search: ${bot.error ?? ""}.`,
           );
           retries.push(
             action(`files:retry:${bot.botId}`, `Try again for ${name}`, () =>
@@ -945,7 +950,9 @@ export function SearchPalette({
             ...(fileNote === rowKey
               ? {
                   note: {
-                    text: "Opening a file from search is unavailable until the gateway can bind the read to the workspace searched.",
+                    text: where
+                      ? `Find it in ${name}'s Files to open it.`
+                      : "Opening a file from search is unavailable until the gateway can bind the read to the workspace searched.",
                   },
                 }
               : {}),
@@ -1061,6 +1068,7 @@ export function SearchPalette({
     listedBotsNow,
     state.discovery,
     state.connection.engine,
+    where,
     tasks,
     taskByKey,
     botsById,

@@ -1,7 +1,7 @@
 // The models a bot or a task runs on, from the agents' lists the shell carries: the lists as the
 // screens read them, a look that reads them again, a bot's fast mode, and a task's own choice.
 import {
-  GATEWAY_CHANGED_MESSAGE,
+  CHANGED_WHILE_CHOOSING,
   MAX_REFRESH_NAME_CHARS,
   MAX_REFRESH_NAMES,
   NO_FAST_MODE,
@@ -93,7 +93,7 @@ export const MODEL_COMMANDS = {
     heldTo(client, command.stamp);
     const { connectedAt } = command;
     if (connectedAt != null && connectedAt !== client.state.connection.connectedAt) {
-      throw new Error(GATEWAY_CHANGED_MESSAGE);
+      throw new Error(CHANGED_WHILE_CHOOSING);
     }
     const { key, botId } = command.task;
     const bot = client.bot(botId);

@@ -6,7 +6,7 @@ import {
   copyName,
   fromBase64,
   gatewayStamp,
-  GATEWAY_CHANGED_MESSAGE,
+  CHANGED_WHILE_CHOOSING,
   MAX_BOT_FILE_INSTRUCTION_BYTES,
   MAX_SHOWN_NAME_CHARS,
   megabytes,
@@ -211,7 +211,7 @@ export const BOT_COPY_COMMANDS = {
   },
   async duplicateBot(command, { client }) {
     if (!sameRead(client, command.stamp))
-      return { kind: "not-sent", message: GATEWAY_CHANGED_MESSAGE };
+      return { kind: "not-sent", message: CHANGED_WHILE_CHOOSING };
     const name = copyName(command.name);
     if (name === null)
       return { kind: "not-sent", message: "The bot needs a name. Nothing was made." };
@@ -281,7 +281,7 @@ export const BOT_COPY_COMMANDS = {
     }
     if (bytes === null)
       return notSent("The file is no longer here; choose it again. Nothing was made.");
-    if (!sameRead(client, command.stamp)) return notSent(GATEWAY_CHANGED_MESSAGE);
+    if (!sameRead(client, command.stamp)) return notSent(CHANGED_WHILE_CHOOSING);
     const parsed = readBotFile(bytes);
     const reason = parsed.ok ? filesRefused(parsed.file) : parsed.reason;
     if (!parsed.ok || reason !== null)

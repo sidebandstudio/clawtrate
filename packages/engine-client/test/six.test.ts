@@ -2,7 +2,7 @@
 // output, against a real engine in this process with its scripted agent.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { GATEWAY_CHANGED_MESSAGE } from "@clawtrate/core";
+import { CHANGED_WHILE_CHOOSING } from "@clawtrate/core";
 import type { ScriptStep } from "@clawtrate/agents";
 import { BOT_LABEL_MAX_CHARS, REACTION_NOT_ONE } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
@@ -86,7 +86,7 @@ describe("a bot's label, on the engine", () => {
     const { me, botId } = await task();
     const label = { type: "setBotLabel", botId, label: "Beds", seen: null } as const;
     await expect(me.apply({ ...label, stamp: earlier(me) })).rejects.toThrow(
-      GATEWAY_CHANGED_MESSAGE,
+      CHANGED_WHILE_CHOOSING,
     );
     expect(frames(me, "bot.update")).toEqual([]);
   });

@@ -1,7 +1,7 @@
 import { LIVE_UPDATES_NOT_STARTED, type ClawtrateState, type Transcript } from "@clawtrate/core";
 import { useEffect, useId, useState } from "react";
 import { ordinaryUpdate, updatingHere, updatingStripWords } from "./bots/update-words.ts";
-import { gatewayTitle } from "./format.ts";
+import { gatewayTitle, machineName } from "./format.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { taskInSync, type SyncPhase } from "./live-flags.ts";
 import { detailText } from "./strip-detail.ts";
@@ -122,7 +122,7 @@ export function stripFor(
       return {
         tone: "danger",
         text: `Can't reach ${gatewayTitle(connection)}`,
-        short: "Can't reach the gateway",
+        short: connection.engine ? `Can't reach ${machineName(connection)}` : "Can't reach the gateway",
         more: connection.error?.message ?? "showing saved messages",
         action: "retry",
         countdown: false,

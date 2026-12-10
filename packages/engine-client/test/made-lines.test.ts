@@ -4,7 +4,7 @@
 import type { ScriptStep } from "@clawtrate/agents";
 import {
   botMainConversation,
-  GATEWAY_CHANGED_MESSAGE,
+  CHANGED_WHILE_CHOOSING,
   noDesktopUpdates,
   setupMessage,
   type ClawtrateBridge,
@@ -190,7 +190,7 @@ describe("the line a bot made a bot, on the engine", () => {
 
     await expect(
       me.apply({ type: "undoNewBot", run: line.makeId, stamp: earlier }),
-    ).rejects.toThrow(GATEWAY_CHANGED_MESSAGE);
+    ).rejects.toThrow(CHANGED_WHILE_CHOOSING);
     const sent = me.sockets.flatMap((socket) => socket.sent);
     expect(sent.filter((frame) => frame.kind === "bot.make.undo")).toEqual([]);
   });

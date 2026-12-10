@@ -59,17 +59,18 @@ export function replyFlags(reply: Pick<MessageSearch, "indexing" | "archivedExcl
   ];
 }
 
+/** `where`: on the engine, the machine asked ("this Mac"); a gateway is "the gateway". */
 export class Deadline extends Error {
-  constructor() {
-    super("the gateway didn't answer in 8 seconds");
+  constructor(where = "the gateway") {
+    super(`${where} didn't answer in 8 seconds`);
   }
 }
 
 export const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-export function withDeadline<T>(promise: Promise<T>): Promise<T> {
+export function withDeadline<T>(promise: Promise<T>, where?: string): Promise<T> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Deadline()), DEADLINE_MS);
+    const timer = setTimeout(() => reject(new Deadline(where)), DEADLINE_MS);
     promise.then(
       (value) => {
         clearTimeout(timer);
@@ -366,6 +367,8 @@ export function openingOutcome(
   botName: (id: string) => string,
   open: OpeningHit,
   drawn: (transcript: Transcript) => Transcript,
+  /** On the engine, the machine the history was asked of. */
+  where = "the gateway",
 ): OpeningOutcome | null {
   const transcript = state.transcripts[open.key];
   if (!transcript || transcript.status === "loading") return null;
@@ -374,7 +377,7 @@ export function openingOutcome(
   if (transcript.status === "error")
     return {
       status: "failed",
-      line: SEARCH_WORDS.loadFailed(transcript.error ?? "the gateway refused"),
+      line: SEARCH_WORDS.loadFailed(transcript.error ?? `${where} refused`),
     };
   // The history read for this hit's own task, holding the message: only then does it open.
   if (transcript.sessionKey === open.key && messageOf(drawn(transcript), open.messageId))
