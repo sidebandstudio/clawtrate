@@ -413,7 +413,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
     test("Accounts: each through its program, beside that program's logo", async ({ page }) => {
       const settings = await inSettings(page, "light", "Accounts");
-      await expect(settings.locator('.b-choice .b-logo[data-logo="codex"] svg')).toBeVisible();
+      await expect(settings.locator('.b-choice .agent-tile[data-logo="codex"] svg')).toBeVisible();
       await expect(settings.locator('.b-logo[data-logo="none"]')).toHaveCount(0);
       await picture(page, `settings-engine-accounts-light-${size.name}.png`);
     });
