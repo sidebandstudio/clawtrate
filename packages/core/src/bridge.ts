@@ -823,6 +823,8 @@ export type BridgeCommand =
     }
   /** The bot's fast mode switch: `agents.entries.<bot>.fastModeDefault` alone (`fast-mode.ts`). */
   | { type: "setBotFastMode"; botId: string; on: boolean; stamp: GatewayStamp }
+  /** On the engine: whether the bot asks before it changes anything, held to the screen's stamp. */
+  | { type: "setBotPermissions"; botId: string; permissions: "full" | "ask"; stamp: GatewayStamp }
   /**
    * "Allow <model>" (#799): the model the button names, `provider` and `model` as the refusal
    * read them, onto the model list that refuses it, while the bot still runs on it.
@@ -1318,6 +1320,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   putBackModel: void;
   setBotEffort: void;
   setBotFastMode: void;
+  setBotPermissions: void;
   allowBotModel: void;
   undoModelAllowed: void;
   clearBotOrder: void;
@@ -2548,6 +2551,15 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "setBotFastMode",
         botId: botId(command.botId),
         on: command.on,
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "setBotPermissions":
+      if (command.permissions !== "full" && command.permissions !== "ask")
+        throw new Error("invalid permissions");
+      return {
+        type: "setBotPermissions",
+        botId: botId(command.botId),
+        permissions: command.permissions,
         stamp: gatewayStampOf(command.stamp),
       };
     case "undoModelAllowed":
@@ -4255,6 +4267,9 @@ class ViewerSession implements BridgeSession {
         );
       case "setBotFastMode":
         return client.setBotFastMode(command.botId, command.on, command.stamp);
+      case "setBotPermissions":
+        // Only the engine keeps whether a bot asks first.
+        throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
       case "allowBotModel":
         return client.allowBotModel(
           command.botId,

@@ -107,59 +107,24 @@
   - textbox "Message Otto"
   - button "Send" [disabled]
   - status
-- dialog "New bot":
+- dialog "Account":
   - banner:
-    - heading "New bot" [level=2]
+    - button "Back to the picture"
+    - heading "Account" [level=2]
     - button "Close"
-  - img "pip's picture"
-  - text: Name
-  - textbox "Name" [invalid]: pip
-  - alert: Another bot is already called Pip.
-  - text: What is it for?
-  - textbox "What is it for?":
-    - /placeholder: "For example: keeps my reading list and tells me what to read next"
-    - text: Keeps my notes.
-  - group:
-    - paragraph: Creature
-    - radiogroup "Creature":
-      - radio "Clawlings" [checked]
-      - radio "Shellfolk"
-      - radio "Lanterns"
-    - paragraph: Body
-    - radiogroup "Body":
-      - radio "Dome" [checked]
-      - radio "Tall"
-      - radio "Wide"
-      - radio "Round"
-    - paragraph: Eyes
-    - radiogroup "Eyes":
-      - radio "Two eyes" [checked]
-      - radio "Splayed eyes"
-      - radio "Short stalks"
-      - radio "One eye"
-    - paragraph: Claws
-    - radiogroup "Claws":
-      - radio "Even claws" [checked]
-      - radio "Fiddler claw"
-      - radio "Big claws"
-    - paragraph: Colour
-    - radiogroup "Colour":
-      - radio "Green"
-      - radio "Blue" [checked]
-      - radio "Orchid"
-      - radio "Violet"
-      - radio "Yellow"
-      - radio "Pink"
-      - radio "Sky"
-      - radio "Lime"
-      - radio "Black"
-      - radio "White"
-      - radio "Grey"
-      - radio "Teal"
-      - radio "Navy"
-      - radio "Magenta"
-    - button "Use your own picture"
+  - paragraph: Choose the account Viral runs on.
+  - radiogroup "Accounts":
+    - heading "Subscriptions" [level=4]
+    - list:
+      - listitem:
+        - radio "Your ChatGPT plan, Through Codex on this Mac." [checked]: Your ChatGPT plan Through Codex on this Mac.
+      - listitem:
+        - radio "Your Claude Max plan, Through Claude Code on this Mac., Not on this Mac" [disabled]: Your Claude Max plan Through Claude Code on this Mac. Not on this Mac
+      - listitem:
+        - radio "Work, Through Codex on this Mac., Not signed in" [disabled]: Work Through Codex on this Mac. Not signed in
+  - heading "Model" [level=4]
+  - paragraph: Codex's default
   - contentinfo:
-    - button "Next"
-  - status: Could not create the bot
+    - button "Create and set up"
+  - status
 - status

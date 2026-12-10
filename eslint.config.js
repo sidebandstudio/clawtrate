@@ -81,8 +81,11 @@ export default tseslint.config(
         "error",
         {
           patterns: [
-            // Its own files only: no Node module and no package.
-            { regex: "^(?!\\./)", message: "machines reaches nothing but its transport" },
+            // Its own files only, and the engine's version order: no Node module and no other package.
+            {
+              regex: "^(?!\\./|@clawtrate/engine/version$)",
+              message: "machines reaches nothing but its transport",
+            },
           ],
         },
       ],

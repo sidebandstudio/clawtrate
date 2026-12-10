@@ -2,7 +2,7 @@
 - region "Conversation":
   - button "Back to bots"
   - button "Otto, Disk almost full on the media box. Show details.": Otto
-  - button "Show work panel"
+  - button "Hide work panel" [pressed]
   - region "Transcript":
     - heading "Disk almost full on the media box" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
@@ -68,59 +68,33 @@
   - textbox "Message Otto"
   - button "Send" [disabled]
   - status
-- dialog "New bot":
-  - banner:
-    - heading "New bot" [level=2]
-    - button "Close"
-  - img "pip's picture"
-  - text: Name
-  - textbox "Name" [invalid]: pip
-  - alert: Another bot is already called Pip.
-  - text: What is it for?
-  - textbox "What is it for?":
-    - /placeholder: "For example: keeps my reading list and tells me what to read next"
-    - text: Keeps my notes.
-  - group:
-    - paragraph: Creature
-    - radiogroup "Creature":
-      - radio "Clawlings" [checked]
-      - radio "Shellfolk"
-      - radio "Lanterns"
-    - paragraph: Body
-    - radiogroup "Body":
-      - radio "Dome" [checked]
-      - radio "Tall"
-      - radio "Wide"
-      - radio "Round"
-    - paragraph: Eyes
-    - radiogroup "Eyes":
-      - radio "Two eyes" [checked]
-      - radio "Splayed eyes"
-      - radio "Short stalks"
-      - radio "One eye"
-    - paragraph: Claws
-    - radiogroup "Claws":
-      - radio "Even claws" [checked]
-      - radio "Fiddler claw"
-      - radio "Big claws"
-    - paragraph: Colour
-    - radiogroup "Colour":
-      - radio "Green"
-      - radio "Blue" [checked]
-      - radio "Orchid"
-      - radio "Violet"
-      - radio "Yellow"
-      - radio "Pink"
-      - radio "Sky"
-      - radio "Lime"
-      - radio "Black"
-      - radio "White"
-      - radio "Grey"
-      - radio "Teal"
-      - radio "Navy"
-      - radio "Magenta"
-    - button "Use your own picture"
-  - contentinfo:
-    - button "Next"
-  - status: Could not create the bot
+- button "Close work panel"
+- dialog "Work":
+  - button "Close work panel"
+  - button "Change Otto's picture"
+  - heading "Otto" [level=2]:
+    - button "Otto. Rename": Otto
+  - button "Change Otto's label, home server operations": home server operations
+  - tablist "Work":
+    - tab "Details"
+    - tab "Files"
+    - tab "Settings" [selected]
+  - tabpanel "Settings":
+    - heading "About" [level=3]
+    - button "Instructions How it works, 4 lines · Personality, 1 line"
+    - term: What it's for
+    - definition:
+      - 'button "What it''s for: Looks after the home server and tells me when something needs me.. Change"': Looks after the home server and tells me when something needs me.
+    - heading "Model" [level=3]
+    - 'button "Account: Your ChatGPT plan. Open."': Account Your ChatGPT plan
+    - 'button "Model: Codex''s default"': Model Codex's default
+    - 'button "Effort: Not offered" [disabled]': Effort Not offered
+    - text: Ask before changes Otto asks you before it changes anything or runs a command that changes something.
+    - switch "Ask before changes"
+    - button "Memory"
+    - heading "Manage" [level=3]
+    - button "Duplicate…"
+    - button "Export…"
+    - button "Delete bot…"
+  - status: Otto is no longer locked
 - status

@@ -233,12 +233,22 @@ const parseControlArgs = (argv: readonly string[], forPair: boolean, json = fals
     args: [...argv],
     options: {
       home: { type: "string" },
-      ...(forPair && { host: { type: "string" }, tailscale: { type: "boolean" } }),
+      ...(forPair && {
+        host: { type: "string" },
+        tailscale: { type: "boolean" },
+        here: { type: "boolean" },
+      }),
       ...(json && { json: { type: "boolean" } }),
     },
     strict: true,
     allowPositionals: false,
-  }).values as { home?: string; host?: string; tailscale?: boolean; json?: boolean };
+  }).values as {
+    home?: string;
+    host?: string;
+    tailscale?: boolean;
+    here?: boolean;
+    json?: boolean;
+  };
 
 /** Why the tunnel can't be turned on or off, as a sentence. */
 const TUNNEL_REASONS: Readonly<Record<string, string>> = {
@@ -293,6 +303,9 @@ async function ask(
 /**
  * Makes a code and prints it with the address and the link a phone opens; with `--json`, one
  * object: `{ code, host, expiresAt }`, `host` null for a code for this computer itself.
+ * `--here` makes a code for this computer itself: for a client that reaches the engine on its own
+ * loopback (through a forward from another computer, say). It prints only the code and when it
+ * ends, with `--json` `{ code, expiresAt }`, and writes nothing to the engine's settings.
  */
 export async function runPair(options: ControlCommandOptions): Promise<void> {
   const values = parseControlArgs(options.argv, true, true);
@@ -300,6 +313,12 @@ export async function runPair(options: ControlCommandOptions): Promise<void> {
   const { platform } = options;
   if (values.tailscale === true && values.host !== undefined) {
     throw new Refusal("--tailscale and --host can't be given together.", "usage");
+  }
+  if (values.here === true) {
+    if (values.host !== undefined || values.tailscale === true) {
+      throw new Refusal("--here can't be given with --host or --tailscale.", "usage");
+    }
+    return pairHere(home, values, options);
   }
   let given: string | undefined;
   if (values.host !== undefined) {
@@ -359,6 +378,24 @@ export async function runPair(options: ControlCommandOptions): Promise<void> {
       "",
     ].join("\n"),
   );
+}
+
+/** `pair --here`: a code for this computer itself, and when it ends; nothing kept. */
+async function pairHere(
+  home: string,
+  values: { home?: string; json?: boolean },
+  options: ControlCommandOptions,
+): Promise<void> {
+  const where = { home, given: values.home, platform: options.platform };
+  const answer = await ask(where, { request: "code", host: null });
+  const code = answer.code as string;
+  const expiresAt = new Date(answer.expiresAt as number);
+  if (values.json === true) {
+    options.stdout.write(`${JSON.stringify({ code, expiresAt: expiresAt.toISOString() })}\n`);
+    return;
+  }
+  const expires = expiresAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  options.stdout.write(`Code: ${code}\nGood once, until ${expires}, from this computer only.\n`);
 }
 
 /**

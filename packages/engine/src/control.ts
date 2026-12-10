@@ -41,7 +41,8 @@ export function checkControlPath(path: string, platform: NodeJS.Platform): void 
 }
 
 export type ControlRequest =
-  | { request: "code"; host?: string }
+  /** With `host` null, a code for this computer itself, which `pair --here` asks for. */
+  | { request: "code"; host?: string | null }
   | { request: "status" }
   | { request: "sharing-off" }
   | { request: "tunnel-on" }

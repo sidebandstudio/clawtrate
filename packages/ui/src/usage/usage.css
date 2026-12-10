@@ -85,6 +85,13 @@
   overflow-wrap: anywhere;
 }
 
+/* On the engine, the subscription's name beside its agent's logo. */
+.c-limit-named {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .c-limit-share {
   grid-area: share;
   margin-top: 10px;

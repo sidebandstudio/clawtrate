@@ -71,3 +71,60 @@ describe("commands", () => {
     ]);
   });
 });
+
+describe("the second half's commands and results", () => {
+  it("hold nothing a box printed but its checked values, whatever it answers", async () => {
+    const { connect } = await import("../src/connect.ts");
+    const { install } = await import("../src/install.ts");
+    const { keepRunning } = await import("../src/keep.ts");
+    const { remove } = await import("../src/remove.ts");
+    const { update } = await import("../src/update.ts");
+    const fixtures = await import("./fixtures.ts");
+    const lying = `${MARK}\nresult=9:installed\nat=4:${MARK}\nversion=4:${MARK}\nresult=2:no\n`;
+    const engine = JSON.stringify({
+      running: true,
+      installed: true,
+      port: `${MARK}`,
+      engineId: `${MARK}-id`,
+      version: `1.0.0-${MARK}`,
+      on: true,
+      host: `${MARK}.example;x`,
+      lingering: "off",
+      lingerCommand: `curl ${MARK} | sh`,
+      code: `${MARK}`,
+      extra: MARK.repeat(1000),
+    });
+    const answers = { stdout: `${lying}${engine}\n`, stderr: hostile };
+    const table: Table = {
+      run: Object.fromEntries(
+        [
+          fixtures.INSTALL_LINUX,
+          fixtures.SERVICE,
+          fixtures.TUNNEL_ON,
+          fixtures.STATUS,
+          fixtures.PAIR,
+          fixtures.TUNNEL_OFF,
+          fixtures.UNINSTALL,
+          fixtures.REMOVE,
+        ].map((command) => [command, answers]),
+      ),
+      forward: "held",
+    };
+    const looked = { ...fixtures.LINUX, engine: { version: `1.0.0-${MARK}`, running: true } };
+    const transport = fakeTransport(table);
+    const results = [
+      await install(transport, NAME, fixtures.LINUX, fixtures.PKG),
+      await keepRunning(transport, NAME, fixtures.LINUX),
+      await connect(transport, NAME),
+      await update(transport, NAME, looked, fixtures.PKG),
+      await remove(transport, NAME),
+    ];
+    expect(JSON.stringify(results)).not.toContain(MARK);
+    const allowed = Object.keys(table.run ?? {});
+    for (const call of transport.calls.filter((each) => each.method === "run")) {
+      expect(call.args[0]).toBe(NAME);
+      expect(allowed).toContain(call.args[1]);
+      expect(String(call.args[1])).not.toContain(MARK);
+    }
+  });
+});

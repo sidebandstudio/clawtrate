@@ -175,6 +175,15 @@ export const BOT_COMMANDS = {
     heldTo(client, command.stamp);
     await client.command("bot.update", { botId: command.botId, effort: command.effort });
   },
+  async setBotPermissions(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, permissions } = command;
+    const bot = client.bot(botId);
+    if (bot === undefined) throw new Error("This bot no longer exists.");
+    // Nothing changed: nothing is written.
+    if (bot.permissions === permissions) return;
+    await client.command("bot.update", { botId, permissions });
+  },
   async changeBotAccount(command, { client }) {
     heldTo(client, command.stamp);
     const { botId, effort } = command;
