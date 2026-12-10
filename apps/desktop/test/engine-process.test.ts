@@ -639,7 +639,7 @@ describe("the desktop app on its engine", () => {
     const window = runtime.session({});
     onTestFinished(() => window.dispose());
     // Let go, as when the engine didn't let the host back in: nothing dials by itself.
-    runtime.client.disconnect();
+    (runtime.client as unknown as { disconnect(): void }).disconnect();
     expect(runtime.client.state.connection.status).toBe("disconnected");
     await window.apply({ type: "retry" });
     await until(runtime, (state) => state.connection.status === "connected");

@@ -493,8 +493,8 @@ export function Editor({
         <p role="alert">
           {save.reason === "offline" ? (
             <>
-              <strong>Not saved.</strong> Clawtrate isn&apos;t connected to {on ?? "the gateway"}, so
-              nothing was sent.
+              <strong>Not saved.</strong> Clawtrate isn&apos;t connected to {on ?? "the gateway"},
+              so nothing was sent.
             </>
           ) : save.reason === "changed" ? (
             <>
@@ -527,14 +527,13 @@ export function Editor({
             </>
           ) : c.status === "unchanged" ? (
             <>
-              <strong>{who} still has this routine as it was.</strong> The save may not have
-              arrived yet. Check again in a moment.
+              <strong>{who} still has this routine as it was.</strong> The save may not have arrived
+              yet. Check again in a moment.
             </>
           ) : c.status === "missing" ? (
             <>
-              <strong>{who} has no routine from this form yet.</strong> The save may still
-              arrive. Saving again makes a new routine, so if the first save arrives too, there will
-              be two.
+              <strong>{who} has no routine from this form yet.</strong> The save may still arrive.
+              Saving again makes a new routine, so if the first save arrives too, there will be two.
             </>
           ) : (
             <>

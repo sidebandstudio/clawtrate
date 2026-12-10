@@ -1512,7 +1512,13 @@ export function Shell({
           onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
           onImportBot={() => setImporting(true)}
           importReason={importUnavailable(copyOffer(state.connection, info), state.connection)}
-          duplicateReason={(name) => copyUnavailable(name, copyOffer(state.connection, info), engineMachine(state.connection))}
+          duplicateReason={(name) =>
+            copyUnavailable(
+              name,
+              copyOffer(state.connection, info),
+              engineMachine(state.connection),
+            )
+          }
           routines={state.routines.routines}
           showRoutineRuns={state.showOtherToolSessions === true}
           routinesOpen={routinesOpen}

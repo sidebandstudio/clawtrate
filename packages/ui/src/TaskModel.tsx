@@ -35,7 +35,6 @@ import {
   rememberModelChange,
   rowAfter,
   unconfirmed,
-  UNCONFIRMED,
   type PaneRead,
 } from "./task-model.ts";
 import { TASK_TURN_UNREAD } from "@clawtrate/core";

@@ -501,7 +501,11 @@ function engineNotRunWords(
       // "Try again." follows on the card only where Try again is offered (`turnErrorOf`).
       return { title, reason: "The task was still being set up.", ways: [] };
     case "passing-fault":
-      return { title, reason: `A passing fault on ${machineName(connection)} stopped it.`, ways: [] };
+      return {
+        title,
+        reason: `A passing fault on ${machineName(connection)} stopped it.`,
+        ways: [],
+      };
     case "other":
       return namesModel(cause)
         ? { title, reason: "Try again, or choose another model for this bot.", ways: ["model"] }

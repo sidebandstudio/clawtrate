@@ -1607,7 +1607,9 @@ export function Conversation({
     body = (
       <EmptyState
         bot={bot}
-        title={connection.engine ? `Waiting for ${machineName(connection)}` : "Waiting for the gateway"}
+        title={
+          connection.engine ? `Waiting for ${machineName(connection)}` : "Waiting for the gateway"
+        }
         body="This conversation loads when the connection returns."
       />
     );

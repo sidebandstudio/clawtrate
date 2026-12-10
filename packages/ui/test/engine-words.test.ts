@@ -48,7 +48,7 @@ const MAC = { engine: true as const, computer: "this Mac" };
 const NOW = 1_795_000_000_000;
 
 /** A run that failed before it was handed to the agent, with `message` as its failure. */
-const notRun = (message: string | null): Run => ({
+const notRun = (message: string): Run => ({
   ...newRun("run-1", { state: "running", origin: "local", bound: true }, NOW),
   state: "failed",
   outcomeKnown: true,
@@ -57,14 +57,13 @@ const notRun = (message: string | null): Run => ({
 });
 
 type NotRunEnding = Extract<RunEnding, { kind: "not-run" | "not-started" }>;
-const endingFor = (message: string | null) => endingOf(notRun(message)) as NotRunEnding;
+const endingFor = (message: string) => endingOf(notRun(message)) as NotRunEnding;
 const cause = (kind: string, words: string | null = null) =>
   ({ kind: "not-run", cause: { kind, words } }) as NotRunEnding;
 
 describe("the not-run line on the engine", () => {
   it("names no gateway: its titles, and each reason the desk worded", () => {
-    const on = (ending: NotRunEnding, earlier = false) =>
-      notRunWords(ending, "Otto", earlier, MAC);
+    const on = (ending: NotRunEnding, earlier = false) => notRunWords(ending, "Otto", earlier, MAC);
     expect(on({ kind: "not-started" }).title).toBe("This message didn't run");
     expect(on({ kind: "not-started" }, true).title).toBe("An earlier message didn't run");
     expect(on({ kind: "not-run", cause: null }).title).toBe("This message didn't run");
@@ -140,7 +139,7 @@ describe("the machine's name", () => {
 
 describe("each changed line, on the engine and on a gateway", () => {
   it("deleting a bot", () => {
-    const read = { folder: "own", createdAt: 1, sharedWith: [], sharedOmitted: 0 } as const;
+    const read = { folder: "own" as const, createdAt: 1, sharedWith: [], sharedOmitted: 0 };
     expect(folderOption("Otto", read, "this Mac").line).toBe(
       "The bot's folder is deleted from this Mac.",
     );
@@ -275,9 +274,7 @@ describe("each changed line, on the engine and on a gateway", () => {
       "Your time. The schedule itself runs in this Mac's time zone.",
     );
     const other = { schedule: { kind: "other", name: "inbox" }, gated: false } as never;
-    expect(triggerWords(other, "this Mac")).toBe(
-      "This Mac's inbox trigger, not a clock schedule.",
-    );
+    expect(triggerWords(other, "this Mac")).toBe("This Mac's inbox trigger, not a clock schedule.");
   });
 
   it("a routine's instruction takes the engine's limit, and says so past it", () => {
@@ -355,7 +352,7 @@ describe("no engine screen says gateway", () => {
     computer: "studio",
     otherComputer: { name: "studio", host: "studio.example.net", current: true, here: "this Mac" },
   };
-  const notRunCard = (message: string | null) => {
+  const notRunCard = (message: string) => {
     const run = notRun(message);
     const transcript = {
       ...emptyActivity,
@@ -373,11 +370,11 @@ describe("no engine screen says gateway", () => {
         bridge: bridgeOf(connection),
         children: createElement(RunEndingCard, {
           run,
-          bot: { id: "otto", name: "Otto" } as never,
+          bot: { id: "otto", name: "Otto" },
           transcript,
           taskKey: "agent:otto:task",
           connection,
-        }),
+        } as never),
       }),
     );
   };
@@ -394,8 +391,11 @@ describe("no engine screen says gateway", () => {
     ],
     ["stopped", connectScreen({ status: "disconnected" }, null)],
     ["this Mac's version", connectScreen({ status: "error", error: version, ...MAC }, version)],
-    ["another machine's version", connectScreen({ status: "error", error: version, ...other }, version)],
-    ["not run, no reason", notRunCard(null)],
+    [
+      "another machine's version",
+      connectScreen({ status: "error", error: version, ...other }, version),
+    ],
+    ["not run, no reason", notRunCard("")],
     ["not run, the engine's reason", notRunCard("This bot no longer exists.")],
     ["not run, still setting up", notRunCard("session changed before sessions.create")],
   ];

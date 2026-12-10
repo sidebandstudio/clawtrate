@@ -363,14 +363,7 @@ export function RunEnding({
     );
   }
   // A message the gateway couldn't run: why, and the ways forward (#663).
-  const error = turnErrorOf(
-    run,
-    ending,
-    transcript,
-    taskKey,
-    bot.name,
-    connection ?? undefined,
-  );
+  const error = turnErrorOf(run, ending, transcript, taskKey, bot.name, connection ?? undefined);
   // A turn the engine's agent wouldn't run on its model, effort or speed: the engine's words, once.
   const refused = connection?.engine === true && run.error?.kind === "model-refused";
   const { notRun, repeated, cause, title, reason, details, resentAway, ...planned } = refused

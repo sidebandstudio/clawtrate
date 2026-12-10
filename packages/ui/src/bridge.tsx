@@ -33,8 +33,9 @@ export function useBridgeIfAny(): ClawtrateBridge | null {
 
 /** On the engine, the machine its bots live on, for words that name it; otherwise undefined. */
 export function useEngineMachine(): string | undefined {
-  const bridge = useBridgeIfAny();
-  return bridge ? engineMachine(bridge.getState().connection) : undefined;
+  // A view drawn without a host's state (markup alone) is on no engine.
+  const state = useBridgeIfAny()?.getState?.();
+  return state ? engineMachine(state.connection) : undefined;
 }
 
 /** The latest state snapshot from the host. */

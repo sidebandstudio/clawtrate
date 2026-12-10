@@ -314,9 +314,7 @@ export function MemoryView({
         <InfoTip id="memory-info" about={`${name}'s memory`} />
       </div>
       <InfoCard id="memory-info">{memoryInfo(name)}</InfoCard>
-      {!online && (
-        <p className="b-hint">Connect to {where ?? "the gateway"} to read memory.</p>
-      )}
+      {!online && <p className="b-hint">Connect to {where ?? "the gateway"} to read memory.</p>}
       {online && !data && <p role="status">Loading memory…</p>}
       {data && (
         <>

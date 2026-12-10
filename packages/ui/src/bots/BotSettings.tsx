@@ -599,7 +599,11 @@ export function BotSettings({
           onDelete={onDeleteBot}
           onDuplicate={onDuplicateBot}
           onExport={onExportBot}
-          duplicateReason={copyUnavailable(name, copyOffer(connection, info), engineMachine(connection))}
+          duplicateReason={copyUnavailable(
+            name,
+            copyOffer(connection, info),
+            engineMachine(connection),
+          )}
         />
       </div>
     );
@@ -855,7 +859,11 @@ export function BotSettings({
           onDelete={onDeleteBot}
           onDuplicate={onDuplicateBot}
           onExport={onExportBot}
-          duplicateReason={copyUnavailable(name, copyOffer(connection, info), engineMachine(connection))}
+          duplicateReason={copyUnavailable(
+            name,
+            copyOffer(connection, info),
+            engineMachine(connection),
+          )}
         />
         {foot}
       </div>

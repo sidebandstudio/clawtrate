@@ -281,7 +281,10 @@ export function SearchPalette({
       setMessages({ status: "searching" });
       await lanes.current.messages;
       if (gen !== generation.current) return;
-      const asked = withDeadline(bridge.invoke({ type: "searchMessages", query: q, botId: null }), where);
+      const asked = withDeadline(
+        bridge.invoke({ type: "searchMessages", query: q, botId: null }),
+        where,
+      );
       lanes.current.messages = asked.then(
         () => {},
         () => {},
@@ -308,7 +311,10 @@ export function SearchPalette({
       else setRoutines((now) => (now.status === "done" ? { ...now, more: "loading" } : now));
       await lanes.current.routines;
       if (gen !== generation.current) return;
-      const asked = withDeadline(bridge.invoke({ type: "searchRoutines", query: q, offset }), where);
+      const asked = withDeadline(
+        bridge.invoke({ type: "searchRoutines", query: q, offset }),
+        where,
+      );
       lanes.current.routines = asked.then(
         () => {},
         () => {},

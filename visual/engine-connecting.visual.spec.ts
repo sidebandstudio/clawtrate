@@ -17,7 +17,10 @@ async function connecting(page: Page, connection: Connection) {
 
 /** The app on another machine's bots, which aren't there to show (`OtherComputerCover`). */
 async function onOther(page: Page, connection: Connection) {
-  await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed&other=connected&engine=on`);
+  await openFixture(
+    page,
+    `scene=main&${OTTO_DISK}&access=admin&panel=closed&other=connected&engine=on`,
+  );
   await set(page, {
     engine: true,
     computer: "studio",
@@ -60,7 +63,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440")) {
 
     test("this Mac's engine starting: one line, no buttons", async ({ page }) => {
       await connecting(page, { status: "connecting" });
-      await expect(page.getByTestId("engine-starting")).toHaveText("Starting Clawtrate on this Mac…");
+      await expect(page.getByTestId("engine-starting")).toHaveText(
+        "Starting Clawtrate on this Mac…",
+      );
       await expect(page.getByRole("main").getByRole("button")).toHaveCount(0);
       await noGateway(page);
       await picture(page, `engine-connect-starting-dark-${size.name}.png`);
@@ -103,7 +108,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440")) {
     test("versions differ: another machine, then this Mac", async ({ page }) => {
       await onOther(page, { status: "error", error: VERSION_ERROR });
       const other = page.getByTestId("engine-version");
-      await expect(other.getByRole("heading")).toHaveText("studio runs another version of Clawtrate");
+      await expect(other.getByRole("heading")).toHaveText(
+        "studio runs another version of Clawtrate",
+      );
       await expect(other).toContainText("Update it there, then press Try again.");
       await expect(other.getByRole("button")).toHaveText(["Try again"]);
       await noGateway(page);

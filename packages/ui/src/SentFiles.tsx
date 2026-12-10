@@ -14,13 +14,13 @@ import {
   type SentAttachment,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type Ref } from "react";
-import { useBridge } from "./bridge.tsx";
+import { useBridge, useEngineMachine } from "./bridge.tsx";
 import { size } from "./Composer.tsx";
 import { FileIcon } from "./icons.tsx";
 import { OpenablePicture } from "./PictureViewer.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
 import { collectBytes } from "./work/content.ts";
-import { atStart, engineMachine } from "./format.ts";
+import { atStart } from "./format.ts";
 
 export type SentPictureShown =
   | { status: "loading" }
@@ -116,6 +116,7 @@ function SentPicture({
   file: SentAttachment;
 }) {
   const bridge = useBridge();
+  const on = useEngineMachine();
   const [shown, setShown] = useState<SentPictureShown>(
     messageKey ? { status: "loading" } : { status: "cannot-load" },
   );
@@ -164,7 +165,7 @@ function SentPicture({
       file={file}
       shown={shown}
       placeholder={placeholder}
-      on={engineMachine(bridge.getState().connection)}
+      on={on}
       onRetry={() => {
         setShown({ status: "loading" });
         setAttempt((n) => n + 1);

@@ -2594,32 +2594,32 @@ export function createFixtureBridge(
     info: options.engine
       ? { ...FIXTURE_INFO, kind: "desktop", engine: true }
       : options.other
-      ? { ...FIXTURE_INFO, kind: "desktop" }
-      : options.phone
-        ? {
-            ...FIXTURE_INFO,
-            kind: "desktop",
-            setup: { look: true, pair: true, platform: "darwin", phone: true },
-          }
-        : setupName
-          ? setupInfo(FIXTURE_INFO, setupName)
-          : options.removal
-            ? {
-                ...FIXTURE_INFO,
-                kind: "desktop",
-                setup: { look: true, pair: true, platform: "darwin", local: true, install: true },
-              }
-            : name === "access-pinned"
-              ? { ...FIXTURE_INFO, readOnly: true }
-              : name === "connect-full" ||
-                  name === "pairing-full" ||
-                  name === "access-narrowed" ||
-                  name === "access-offer" ||
-                  name === "access-plain" ||
-                  name === "access-plain-tailscale" ||
-                  options.fullPairing
-                ? { ...FIXTURE_INFO, fullControl: true }
-                : FIXTURE_INFO,
+        ? { ...FIXTURE_INFO, kind: "desktop" }
+        : options.phone
+          ? {
+              ...FIXTURE_INFO,
+              kind: "desktop",
+              setup: { look: true, pair: true, platform: "darwin", phone: true },
+            }
+          : setupName
+            ? setupInfo(FIXTURE_INFO, setupName)
+            : options.removal
+              ? {
+                  ...FIXTURE_INFO,
+                  kind: "desktop",
+                  setup: { look: true, pair: true, platform: "darwin", local: true, install: true },
+                }
+              : name === "access-pinned"
+                ? { ...FIXTURE_INFO, readOnly: true }
+                : name === "connect-full" ||
+                    name === "pairing-full" ||
+                    name === "access-narrowed" ||
+                    name === "access-offer" ||
+                    name === "access-plain" ||
+                    name === "access-plain-tailscale" ||
+                    options.fullPairing
+                  ? { ...FIXTURE_INFO, fullControl: true }
+                  : FIXTURE_INFO,
     getState: () => snapshot,
     subscribe(listener) {
       listeners.add(listener);

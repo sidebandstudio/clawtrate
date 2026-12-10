@@ -122,7 +122,9 @@ export function stripFor(
       return {
         tone: "danger",
         text: `Can't reach ${gatewayTitle(connection)}`,
-        short: connection.engine ? `Can't reach ${machineName(connection)}` : "Can't reach the gateway",
+        short: connection.engine
+          ? `Can't reach ${machineName(connection)}`
+          : "Can't reach the gateway",
         more: connection.error?.message ?? "showing saved messages",
         action: "retry",
         countdown: false,

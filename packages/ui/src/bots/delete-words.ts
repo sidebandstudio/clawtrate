@@ -199,7 +199,12 @@ const listedLine = (
 ): ResultLine => {
   const who = on === undefined ? "The gateway" : atStart(on);
   return outcome.listed === false
-    ? { text: on === undefined ? `The gateway no longer lists ${name}.` : `${name} is no longer on ${on}.` }
+    ? {
+        text:
+          on === undefined
+            ? `The gateway no longer lists ${name}.`
+            : `${name} is no longer on ${on}.`,
+      }
     : outcome.listed === true
       ? {
           // Named only as the gateway names it: never given the deleted bot's name.

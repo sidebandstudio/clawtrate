@@ -195,7 +195,7 @@ export function useWholeReads(
         (itemId) => bridge.invoke({ type: "readHistoryItem", key: taskKey, itemId }),
         source,
         holdPlace,
-        bridge.getState().connection.engine === true,
+        bridge.getState?.().connection.engine === true,
       ),
   );
   useEffect(() => reads.setSource(source), [reads, source]);
