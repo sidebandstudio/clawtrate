@@ -366,6 +366,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(tab.getByTestId("account-word")).toHaveCount(0);
       await expect(tab.getByRole("switch", { name: /Fast mode/ })).toHaveCount(0);
       await expect(tab.getByText(/gateway/)).toHaveCount(0);
+      // Its model reports no effort levels: no Effort control, and Model takes the row.
+      await expect(tab.getByTestId("effort-select")).toHaveCount(0);
       await picture(page, `bot-settings-bound-engine-dark-${size.name}.png`);
       // A subscription's longest name (60 characters) is never cut: it wraps, inside the row.
       const long = "Work subscription for the client projects of the design team";

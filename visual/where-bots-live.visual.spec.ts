@@ -360,8 +360,23 @@ for (const theme of ["dark", "light"] as const) {
         await expect(refused.getByRole("alert")).toHaveText(
           "That isn't a name ssh can use. Try one like homelab or you@server.example.com.",
         );
-        await expect(refused.getByRole("textbox")).toHaveValue("-o proxy");
+        const field = refused.getByRole("textbox");
+        await expect(field).toHaveValue("-o proxy");
+        await expect(field).toHaveAttribute("aria-invalid", "true");
+        await expect(field).toBeFocused();
+        await expect(refused.getByRole("button", { name: "Add" })).toHaveAttribute(
+          "aria-disabled",
+          "true",
+        );
         await picture(page, name("bad-name"));
+        // The first edit clears the ring and the words, and Add comes back.
+        await field.press("End");
+        await field.press("x");
+        await expect(refused.getByRole("alert")).toHaveCount(0);
+        await expect(field).not.toHaveAttribute("aria-invalid");
+        await expect(refused.getByRole("button", { name: "Add" })).not.toHaveAttribute(
+          "aria-disabled",
+        );
       });
 
       for (const [n, step, results, title] of STEPS)
@@ -383,7 +398,7 @@ for (const theme of ["dark", "light"] as const) {
         await machineRun(page, run("studio", "installing", "running", STEPS[1]![2]));
         const shown = page.getByTestId("machine-run");
         await shown.getByRole("button", { name: "Show what runs" }).click();
-        await expect(shown.getByText(SHOWN[0]!)).toBeVisible();
+        await expect(shown.getByText(SHOWN[0]!.replace("NAME", "studio"))).toBeVisible();
         expect(await calls(page)).toContainEqual({ type: "machineShown", step: "installing" });
         await picture(page, name("step-2-shown"));
       });
@@ -468,17 +483,33 @@ test.describe("Where your bots live: each other stopped state, dark, at 1440", (
     await picture(page, "where-bots-live-unreachable-tailscale-dark-1440.png");
   });
 
-  test("4: a Windows machine, said under the field", async ({ page }) => {
+  test("4: a Windows machine, said in plain words under the field; Add waits for a new name", async ({
+    page,
+  }) => {
     await open(page);
     await added(page, "gamebox");
     await machineRun(
       page,
       run("gamebox", "connected", "stopped", { reach: REACHED, look: { state: "windows" } }),
     );
-    await expect(page.getByTestId("add-machine").getByRole("alert")).toHaveText(
+    const said = page.getByTestId("add-machine");
+    await expect(said.getByRole("status")).toHaveText(
       "gamebox runs Windows. Clawtrate can't run bots on Windows yet.",
     );
+    await expect(said.getByRole("alert")).toHaveCount(0);
+    await expect(said.getByRole("textbox")).not.toHaveAttribute("aria-invalid");
+    await expect(said.getByRole("button", { name: "Add" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
     await picture(page, "where-bots-live-windows-dark-1440.png");
+    await said.getByRole("textbox").press("Enter");
+    expect(
+      (await calls(page)).filter((call) => (call as { type: string }).type === "machineAdd"),
+    ).toHaveLength(1);
+    await said.getByRole("textbox").fill("homelab");
+    await expect(said.getByRole("status")).toHaveCount(0);
+    await expect(said.getByRole("button", { name: "Add" })).not.toHaveAttribute("aria-disabled");
   });
 
   test("Use this Mac goes on to the first run here", async ({ page }) => {

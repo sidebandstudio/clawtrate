@@ -123,7 +123,7 @@
 }
 
 .other-field:focus-within {
-  border-color: var(--accent-line);
+  border-color: var(--ring, var(--accent-line));
 }
 
 .other-sheet p.other-fine {

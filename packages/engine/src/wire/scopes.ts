@@ -113,6 +113,9 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "device.code.create": "manage",
   "device.revoke": "manage",
   "device.rename": "manage",
+  // A device's own push address, set or cleared by that device's socket alone.
+  "device.push.set": "read",
+  "device.push.clear": "read",
   // It turns every device out, and only the owner's own app can let one in again.
   "sharing.off": "owner",
   // They add or remove an entry in the tunnel program on the engine's computer.

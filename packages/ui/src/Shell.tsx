@@ -1817,6 +1817,7 @@ export function Shell({
         {duplicating && (
           <DuplicateBot
             bot={duplicating}
+            bots={state.bots}
             connection={state.connection}
             info={info}
             accounts={state.accounts.accounts}
