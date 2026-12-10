@@ -15,10 +15,6 @@ async function refusedUnder(page: Page, field: Locator, typed: string) {
   await expect(field).toHaveAccessibleDescription(TAKEN);
   await expect(field).toHaveValue(typed);
   await expect(field).toBeFocused();
-  await page.screenshot({ path: `/Users/aldo/review-scratch/app-name-refusal-effort/${[...typed].map((c) => c.charCodeAt(0)).join("")}-1440.png` });
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.screenshot({ path: `/Users/aldo/review-scratch/app-name-refusal-effort/${[...typed].map((c) => c.charCodeAt(0)).join("")}-phone.png` });
-  await page.setViewportSize({ width: 1440, height: 900 });
   await field.focus();
   await field.press("End");
   await field.press("Backspace");

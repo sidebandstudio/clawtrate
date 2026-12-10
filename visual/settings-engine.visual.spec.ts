@@ -293,6 +293,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(tab.getByTestId("account-word")).toHaveCount(0);
       await expect(tab.getByRole("switch", { name: /Fast mode/ })).toHaveCount(0);
       await expect(tab.getByText(/gateway/)).toHaveCount(0);
+      // Its model reports no effort levels: no Effort control, and Model takes the row.
+      await expect(tab.getByTestId("effort-select")).toHaveCount(0);
       await picture(page, `bot-settings-bound-engine-dark-${size.name}.png`);
       // A subscription's longest name (60 characters) is never cut: it wraps, inside the row.
       const long = "Work subscription for the client projects of the design team";
@@ -327,23 +329,6 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       await expect(menu.getByRole("menuitem", { name: /^Refresh/ })).toBeVisible();
       await expect(menu.getByRole("menuitem", { name: "View more" })).toHaveCount(0);
-    });
-
-    test("a model that reports no effort levels: no Effort control, and Model takes the row", async ({
-      page,
-    }) => {
-      await openFixture(page, PANE);
-      await onEngine(page, true, true);
-      const tab = page.getByTestId("bot-settings");
-      await tab.getByTestId("model-select").click();
-      await page
-        .getByRole("menu", { name: "Model" })
-        .getByRole("menuitemradio", { name: "GPT-5.5 mini" })
-        .click();
-      await expect(tab.getByTestId("model-select")).toHaveAccessibleName("Model: GPT-5.5 mini");
-      await expect(tab.getByTestId("effort-select")).toHaveCount(0);
-      await expect(tab.getByText("Not offered")).toHaveCount(0);
-      await picture(page, `bot-settings-no-effort-engine-dark-${size.name}.png`);
     });
 
     test("a bound bot whose agent lists its models: model, effort and fast mode", async ({
