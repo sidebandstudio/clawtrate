@@ -504,13 +504,15 @@ export function FirstRun({
 
   // Bring your bots over: shown when bots are found; on a machine's ready page also when its
   // OpenClaw has none. It opens once one agent is ready.
-  const byProduct = found?.status === "ready" ? foundByProduct(found) : [];
+  // While it looks again, what it found before stays.
+  const looked = found != null && found.status !== "idle" ? found : null;
+  const byProduct = looked === null ? [] : foundByProduct(looked);
   const foundBots = byProduct.reduce((total, each) => total + each.bots, 0);
   const emptyOpenClaw =
     machine !== null &&
     foundBots === 0 &&
-    found?.status === "ready" &&
-    found.homes.some((home) => home.product === "openclaw" && home.bots?.length === 0);
+    looked !== null &&
+    looked.homes.some((home) => home.product === "openclaw" && home.bots?.length === 0);
   /** On a machine's ready page, Bring them over is the main button once one agent is ready. */
   const bringLeads = machine !== null && ready && foundBots > 0;
   const faces = (found?.homes ?? [])

@@ -183,7 +183,7 @@ describe("what came over", () => {
         ],
       },
     ],
-    undone: false,
+    undoing: false,
   });
 
   it("says routines are paused from their reason, never from their words", () => {

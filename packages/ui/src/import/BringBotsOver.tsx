@@ -358,7 +358,7 @@ function Landed({
     for (const [code, n] of Object.entries(bot.left)) left[code] = (left[code] ?? 0) + n;
   const { total } = leftGroups(left);
   const paused = results.some((bot) => (bot.came.schedules ?? 0) > 0 && bot.paused > 0);
-  const canUndo = !run.undone && run.bots.some((bot) => !bot.before && ids.has(bot.source));
+  const canUndo = run.bots.some((bot) => !bot.before && ids.has(bot.source));
   return (
     <>
       {here.length > 0 && (
@@ -372,7 +372,7 @@ function Landed({
                   <p className="fr-name">{bot.name}</p>
                   <p className="fr-line">{cameLine(run, bot.source, bot)}</p>
                 </div>
-                {!run.undone && (
+                {!run.undoing && (
                   <button
                     type="button"
                     className="button"
@@ -396,7 +396,7 @@ function Landed({
       )}
       <div className="bring-foot">
         {canUndo && (
-          <button type="button" className="button" onClick={onUndo}>
+          <button type="button" className="button" disabled={run.undoing} onClick={onUndo}>
             {W.undo}
           </button>
         )}
@@ -484,7 +484,12 @@ export function BringBotsOver({
           onOpen(botId);
         }}
         onLeft={() => setView({ at: "left" })}
-        onUndo={() => void over.undo()}
+        onUndo={() =>
+          void over.undo().then(() => {
+            onClose();
+            over.clear();
+          })
+        }
         onDone={() => {
           over.clear();
           onClose();

@@ -114,7 +114,8 @@ export type BringRun = {
   current: string | null;
   stopped: boolean;
   results: ImportResult[];
-  undone: boolean;
+  /** Undo is removing the bots it made. */
+  undoing: boolean;
 };
 
 /** Where each chosen bot is: here, under way with its chats read so far, or next. */
@@ -215,7 +216,7 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
         current: null,
         stopped: false,
         results: [],
-        undone: false,
+        undoing: false,
       };
       put(was);
       void next(was).then(() => check());
@@ -230,14 +231,15 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
     if (was.current !== null)
       void bridge.invoke({ type: "importStop", importId: was.current }).catch(() => {});
   }, [bridge, put]);
-  // Undo removes the bots this bringing over made, with their chats and routines, and nothing else.
+  // Undo removes the bots this bringing over made, with their chats and routines, and nothing
+  // else; the sheet closes once it has.
   const undo = useCallback(async () => {
     const was = held.current;
-    if (was === null) return;
+    if (was === null || was.undoing) return;
+    put({ ...was, undoing: true });
     const made = was.bots.filter((bot) => !bot.before).map((bot) => bot.source);
     for (const importId of was.imports)
       await bridge.invoke({ type: "importUndo", importId, sources: made }).catch(() => {});
-    put({ ...was, undone: true });
   }, [bridge, put]);
   const clear = useCallback(() => put(null), [put]);
   return { run, start, stop, undo, clear };
