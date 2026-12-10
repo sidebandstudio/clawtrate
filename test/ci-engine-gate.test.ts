@@ -59,7 +59,7 @@ describe("the engine-package job's gate", () => {
     for (const file of [
       "packages/engine/package.json",
       ...workspace,
-      "apps/desktop/src/renderer/public/third-party-notices.txt",
+      "packages/engine/third-party-notices.txt",
       "site/install.sh",
       ".npmrc",
       "package.json",

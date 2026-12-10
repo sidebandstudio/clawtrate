@@ -73,8 +73,8 @@ const VERSION = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/;
 
 /** The engine's built file, where `pnpm engine:build` writes it. */
 export const ENGINE_BUILT = "packages/engine/dist/engine.mjs";
-/** The notices the repository generates (`pnpm credits:build`), shipped in LICENSES/. */
-export const NOTICES = "apps/desktop/src/renderer/public/third-party-notices.txt";
+/** The engine's notices, which `pnpm credits:build` generates, shipped in LICENSES/. */
+export const NOTICES = "packages/engine/third-party-notices.txt";
 
 /** The files beside the tarballs, named apart from the desktop beta's on the same release. */
 export const FEED_FILE = "engine-feed.json";
@@ -418,7 +418,7 @@ function sourceEpoch(deps: Deps): number {
 /**
  * Builds the engine once, given the version and, signed, the team whose signature `update`
  * requires of the Node.js it unpacks; unsigned, no team. Then checks that the built file says
- * both. An engine from before `update` says no team at all, which only an unsigned build takes.
+ * both: the team, or null exactly for an unsigned build.
  */
 function buildEngine(deps: Deps, version: string, team: string | null): Buffer {
   const env: NodeJS.ProcessEnv = { ...deps.env, CLAWTRATE_ENGINE_VERSION: version };
@@ -437,8 +437,7 @@ function buildEngine(deps: Deps, version: string, team: string | null): Buffer {
   }
   if (said.status !== 0 || reported.version !== version)
     stop(`The built engine does not say it is ${version}.`);
-  const teamOk = team ? reported.team === team : reported.team === null || !("team" in reported);
-  if (!teamOk) stop(`The built engine does not say its team is ${team ?? "null"}.`);
+  if (reported.team !== team) stop(`The built engine does not say its team is ${team ?? "null"}.`);
   return readFileSync(file);
 }
 

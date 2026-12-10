@@ -155,8 +155,8 @@ jobs:
             apps/desktop/packaging/**
             apps/desktop/src/main/identity.ts
             apps/desktop/src/main/carried-plugins.ts
+            apps/desktop/src/main/engine-package.ts
             apps/desktop/src/main/update/**
-            apps/desktop/src/renderer/public/third-party-notices.txt
             site/install.sh
             packages/engine/**
             packages/agents/**
