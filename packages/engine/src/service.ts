@@ -58,11 +58,16 @@ export interface ServiceRun {
   stderr: string;
 }
 
-/** Runs a command, its program first, never through a shell; tests give a stand-in. */
-export type ServiceStarter = (command: readonly string[]) => Promise<ServiceRun>;
+/**
+ * Runs a command, its program first, never through a shell, ended past `deadline` milliseconds
+ * (`SERVICE_COMMAND_MS` when none is given); tests give a stand-in.
+ */
+export type ServiceStarter = (command: readonly string[], deadline?: number) => Promise<ServiceRun>;
 
 /** A service program that has not finished by then is ended. */
 export const SERVICE_COMMAND_MS = 30_000;
+/** `loginctl enable-linger` has this long of its own: it asks nothing and is tried only once. */
+export const LINGER_COMMAND_MS = 10_000;
 /** A service program that prints more than this, both outputs together, is ended. */
 export const MAX_SERVICE_OUTPUT = 64 * 1024;
 
@@ -149,6 +154,8 @@ export interface ServiceOptions {
   /** Where the unit is kept: `~/Library/LaunchAgents` on macOS, `~/.config/systemd/user` on Linux. */
   unitFolder: string;
   uid: number;
+  /** The effective user id, where the system has one: `install` refuses root, 0. */
+  euid: number;
   user: string;
   starter: ServiceStarter;
   /** Asks the engine on `home` for its status; rejects when none answers. */
@@ -186,6 +193,15 @@ type ServiceState = "running" | "stopped" | "unloaded" | "unknown";
 
 /** The exit status `launchctl print` gives for a service that is not loaded: "Could not find service". */
 const LAUNCHCTL_NOT_FOUND = 113;
+/**
+ * The exit statuses `launchctl bootstrap gui/<uid>` gives when the person has no session at the
+ * screen, which is where that domain lives: 112, "Could not find specified domain", and 125,
+ * "Domain does not support specified action". launchctl exits with its error's code.
+ */
+const LAUNCHCTL_NO_SESSION = new Set([112, 125]);
+/** The sentence for a Mac with nobody logged in at its screen. */
+export const NO_SESSION_LINE =
+  "Nobody is logged in at this Mac's screen, so the service has no session to start in; it starts when you next log in there.";
 
 const hasControlCharacter = (value: string): boolean =>
   [...value].some((char) => char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f);
@@ -531,6 +547,9 @@ async function runAll(
 ): Promise<void> {
   for (const command of commands) {
     const run = await starter(command);
+    if (command[1] === "bootstrap" && run.code !== null && LAUNCHCTL_NO_SESSION.has(run.code)) {
+      throw new Refusal(NO_SESSION_LINE, "no-session");
+    }
     // A launch agent that was not loaded can't be taken out; starting it says what is wrong.
     if (run.code !== 0 && command[1] !== "bootout") {
       throw new Error(`The service is in ${file}, but ${failed(command, run)}.`);
@@ -552,6 +571,18 @@ async function lingeringNow(options: ServiceOptions): Promise<Lingering> {
   ]);
   const said = run.code === 0 ? run.stdout.trim() : "";
   return said === "yes" ? "on" : said === "no" ? "off" : "unknown";
+}
+
+/**
+ * Lingering after `install` has tried to turn it on for the person's own user, when it was not on:
+ * with no `sudo`, nothing asked (`--no-ask-password`, standard input closed) and a short wait of
+ * its own; then it is looked at again.
+ */
+async function lingeringTried(options: ServiceOptions): Promise<Lingering> {
+  if ((await lingeringNow(options)) === "on") return "on";
+  const enable = ["loginctl", "--no-ask-password", "enable-linger", options.user];
+  await options.starter(enable, LINGER_COMMAND_MS);
+  return lingeringNow(options);
 }
 
 /** The line an administrator runs to turn lingering on for `user`. */
@@ -643,6 +674,7 @@ async function install(
   found: Found,
   { home, homeFlag, moves, json }: InstallHome,
 ): Promise<void> {
+  if (options.euid === 0) throw rootRefused();
   const { personHome, path, starter } = options;
   const log = join(home, SERVICE_LOG);
   const { node, entry } = stableProgram(options.node, options.entry);
@@ -688,14 +720,14 @@ async function install(
       );
     }
     if (state === "running") {
+      const lingering = options.platform === "linux" ? await lingeringTried(options) : undefined;
       options.stdout.write(
         json
           ? jsonLine({
               installed: true,
               running: true,
               unit: system.file,
-              ...(options.platform === "linux" &&
-                lingerJson(options.user, await lingeringNow(options))),
+              ...(lingering !== undefined && lingerJson(options.user, lingering)),
             })
           : `The engine is already installed as a service, in ${system.file}, and the system says it is running.\n`,
       );
@@ -730,6 +762,9 @@ async function install(
   );
 }
 
+/** `serve` and `service install` are never run as root. */
+export const rootRefused = (): Error => new Refusal("Clawtrate doesn't run bots as root.", "root");
+
 const runningAlready = (home: string): Error =>
   new Refusal(
     `An engine is already running in ${home}; stop it first, as a running engine and the service can't both hold its home.`,
@@ -742,7 +777,7 @@ async function finishInstall(
   { home, homeFlag, json }: Omit<InstallHome, "moves">,
   first: string,
 ): Promise<void> {
-  const lingering = options.platform === "linux" ? await lingeringNow(options) : undefined;
+  const lingering = options.platform === "linux" ? await lingeringTried(options) : undefined;
   if (json) {
     const running = system.stateOf(await options.starter(system.state)) === "running";
     options.stdout.write(

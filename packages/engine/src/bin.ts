@@ -189,6 +189,7 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
       setUp: { start: spawnSetUpProgram, home: personHome },
       stdout,
       stop: stop.signal,
+      ...(process.geteuid === undefined ? {} : { euid: process.geteuid() }),
     }).catch(fail);
     await closed.catch(fail);
   } else if (command === "pair") {
@@ -226,9 +227,10 @@ async function serviceCommand(argv: readonly string[]): Promise<void> {
         ? join(personHome, "Library", "LaunchAgents")
         : join(config, "systemd", "user"),
     uid: process.getuid?.() ?? -1,
+    euid: process.geteuid?.() ?? -1,
     user: userInfo().username,
     // The system's own service programs: run here alone, never in a test.
-    starter: (command) => runBounded(command),
+    starter: (command, deadline) => runBounded(command, deadline === undefined ? {} : { deadline }),
     ask: (home) => askControl(home, { request: "status" }, platform),
     stdout: process.stdout,
   }).catch(fail);

@@ -350,6 +350,30 @@ describe("serve", () => {
   });
 });
 
+describe("serve as root", () => {
+  it("is refused before anything is written", async () => {
+    const { personHome, home } = homes();
+    const { setUp } = setUpStand(personHome);
+    const out = output();
+    await expect(
+      runServe({
+        argv: ["--home", home, "--port", String(await freePort())],
+        agents: agents(),
+        env: {},
+        personHome,
+        platform: process.platform,
+        setUp,
+        stdout: out.stream,
+        stop: new AbortController().signal,
+        euid: 0,
+      }),
+    ).rejects.toThrow(new Refusal("Clawtrate doesn't run bots as root.", "root"));
+    expect(existsSync(home)).toBe(false);
+    expect(readdirSync(personHome)).toEqual([]);
+    expect(out.text).toBe("");
+  });
+});
+
 describe("the control socket", () => {
   it("makes a code, says the status and turns sharing off, as the owner", async () => {
     const { personHome, home } = homes();

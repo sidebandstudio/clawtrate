@@ -12,7 +12,7 @@ import type { AgentSetUp } from "./agents/setup.ts";
 import { askControl, NoEngineError, type ControlAnswer, type ControlRequest } from "./control.ts";
 import { hostName } from "./devices/devices.ts";
 import { Refusal } from "./refusal.ts";
-import { rotateServiceLog, SERVICE_ENV } from "./service.ts";
+import { rootRefused, rotateServiceLog, SERVICE_ENV } from "./service.ts";
 import type { ImportFrom } from "./import/work.ts";
 import type { Computer } from "./situation.ts";
 import { startEngine, type Engine } from "./start.ts";
@@ -155,6 +155,8 @@ export interface RunServeOptions {
   stop: AbortSignal;
   /** Makes the run's owner's secret; tests pass one they can look for. */
   makeSecret?: () => string;
+  /** The effective user id, where the system has one: root, 0, is refused before anything. */
+  euid?: number;
 }
 
 export interface Serving {
@@ -165,6 +167,7 @@ export interface Serving {
 
 /** Starts the engine in its home and keeps it running until `stop` aborts. */
 export async function runServe(options: RunServeOptions): Promise<Serving> {
+  if (options.euid === 0) throw rootRefused();
   const { values } = parseArgs({
     args: [...options.argv],
     options: { home: { type: "string" }, port: { type: "string" } },

@@ -21,11 +21,13 @@ import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { ControlAnswer } from "../src/control.ts";
 import { NoEngineError } from "../src/control.ts";
-import { refusalOf } from "../src/refusal.ts";
+import { Refusal, refusalOf } from "../src/refusal.ts";
 import {
   rotateServiceLog,
   runBounded,
   runService,
+  LINGER_COMMAND_MS,
+  NO_SESSION_LINE,
   SERVICE_LABEL,
   SERVICE_LOG,
   stableProgram,
@@ -53,6 +55,12 @@ interface Stand {
   state: "running" | "stopped" | "unloaded" | "unknown";
   /** Undefined: `loginctl` fails, as when the system has no record of the user. */
   lingering: boolean | undefined;
+  /** What `loginctl enable-linger` does: turns it on, is refused, is not there, or runs too long. */
+  enable: "on" | "refused" | "missing" | "slow";
+  /** The deadline each `enable-linger` was given. */
+  enableDeadlines: (number | undefined)[];
+  /** What `launchctl bootstrap` gives, in place of success. */
+  bootstrap?: ServiceRun;
   /** What the engine on the home answers; undefined when none does. */
   answer: ControlAnswer | undefined;
   stopFails: boolean;
@@ -73,6 +81,8 @@ function stand(platform: "darwin" | "linux", home?: string): Stand {
     printed: () => chunks.join(""),
     state: "unloaded",
     lingering: false,
+    enable: "refused",
+    enableDeadlines: [],
     answer: undefined,
     stopFails: false,
     options: (argv, change = {}) => ({
@@ -85,8 +95,9 @@ function stand(platform: "darwin" | "linux", home?: string): Stand {
       path: PATH,
       unitFolder,
       uid: 501,
+      euid: 501,
       user: "person",
-      starter: (command) => {
+      starter: (command, deadline) => {
         s.commands.push([...command]);
         const run = (code: number, stdout = ""): Promise<ServiceRun> =>
           Promise.resolve({ code, stdout, stderr: code === 0 ? "" : "it failed\n" });
@@ -107,8 +118,30 @@ function stand(platform: "darwin" | "linux", home?: string): Stand {
             }[s.state],
           );
         }
+        if (command.includes("enable-linger")) s.enableDeadlines.push(deadline);
+        if (command[0] === "loginctl" && s.enable === "missing") {
+          return Promise.resolve({
+            code: null,
+            stdout: "",
+            stderr: "loginctl could not be started",
+          });
+        }
+        if (command[0] === "loginctl" && command.includes("enable-linger")) {
+          if (s.enable === "slow") {
+            return Promise.resolve({
+              code: null,
+              stdout: "",
+              stderr: "loginctl did not finish within 10 seconds",
+            });
+          }
+          if (s.enable === "on") s.lingering = true;
+          return s.enable === "on" ? run(0) : run(1);
+        }
         if (command[0] === "loginctl") {
           return s.lingering === undefined ? run(1) : run(0, s.lingering ? "yes\n" : "no\n");
+        }
+        if (command[1] === "bootstrap" && s.bootstrap !== undefined) {
+          return Promise.resolve(s.bootstrap);
         }
         if (s.stopFails && (command[1] === "bootout" || command[3] === "--now")) return run(1);
         return run(0);
@@ -211,6 +244,9 @@ const LINGER_OFF =
 const LINGER_ON = "Lingering is on for person, so the service keeps running after they log out.";
 const MAC_STATE = ["launchctl", "print", `gui/501/${SERVICE_LABEL}`];
 const LINGER = ["loginctl", "show-user", "person", "--property=Linger", "--value"];
+const ENABLE = ["loginctl", "--no-ask-password", "enable-linger", "person"];
+/** What `install` runs about lingering while it is off: a look, a try, and a look again. */
+const LINGER_TRIED = [LINGER, ENABLE, LINGER];
 
 /** A program as `status` prints it. */
 const shown = (program: string[]) =>
@@ -258,7 +294,7 @@ describe("service install", () => {
     expect(readFileSync(s.file, "utf8")).toBe(unit(s.home));
     expect(readFileSync(s.file, "utf8")).not.toContain("CLAWTRATE_SERVICE_MARKER");
     expect(statSync(s.file).mode & 0o777).toBe(0o644);
-    expect(s.commands).toEqual([...LINUX_START, LINGER]);
+    expect(s.commands).toEqual([...LINUX_START, ...LINGER_TRIED]);
     expect(s.printed().split("\n").at(-2)).toBe(
       "Lingering is off for person, so the service stops when they log out; an administrator turns it on with: sudo loginctl enable-linger person",
     );
@@ -398,7 +434,10 @@ describe("service install", () => {
       s.state = "running";
       s.answer = { ok: true, port: 4790, engineId: "e-1", sharing: false, devices: 0 };
       await runService(s.options(["install", "--home", s.home]));
-      expect(s.commands).toEqual([platform === "darwin" ? MAC_STATE : LINUX_STATE]);
+      // Nothing is written or started; on Linux lingering is tried, as by every install.
+      expect(s.commands).toEqual(
+        platform === "darwin" ? [MAC_STATE] : [LINUX_STATE, ...LINGER_TRIED],
+      );
       expect(lstatSync(s.file).ino).toBe(before.ino);
       expect(lstatSync(s.file).mtimeMs).toBe(before.mtimeMs);
       expect(s.printed().split("\n").at(-2)).toBe(
@@ -442,7 +481,7 @@ describe("service install", () => {
       expect(s.commands).toEqual([
         first,
         ...steps.map(bootstrap),
-        ...(platform === "linux" ? [LINGER] : []),
+        ...(platform === "linux" ? LINGER_TRIED : []),
       ]);
       expect(lstatSync(s.file).ino).toBe(before.ino);
       expect(s.printed().split("\n")[0]).toBe(`The service in ${s.file} ${said}`);
@@ -483,7 +522,7 @@ describe("service install", () => {
     const other = join(linux.root, "other home");
     await runService(linux.options(["install", "--home", other]));
     expect(readFileSync(linux.file, "utf8")).toBe(unit(other));
-    expect(linux.commands).toEqual([...LINUX_START, LINGER]);
+    expect(linux.commands).toEqual([...LINUX_START, ...LINGER_TRIED]);
   });
 
   it("keeps the home the unit names when no --home is given, and says when another moves it", async () => {
@@ -641,11 +680,103 @@ describe("a packaged engine's service", () => {
       s.answer = { ...s.answer, version: "2.0.0" };
       s.commands.length = 0;
       await run("2.0.0", ["install"]);
-      expect(s.commands).toEqual([state]);
+      expect(s.commands).toEqual([state, ...(platform === "linux" ? [LINGER] : [])]);
       expect(s.printed().split("\n").at(-2)).toBe(
         `The engine is already installed as a service, in ${s.file}, and the system says it is running.`,
       );
     }
+  });
+});
+
+describe("lingering at install", () => {
+  it("is tried for the person's own user, asking nothing, then looked at again", async () => {
+    const cases = [
+      ["on", LINGER_ON, LINGER_TRIED, { lingering: "on" }],
+      [
+        "refused",
+        LINGER_OFF,
+        LINGER_TRIED,
+        { lingering: "off", lingerCommand: "sudo loginctl enable-linger person" },
+      ],
+      [
+        "slow",
+        LINGER_OFF,
+        LINGER_TRIED,
+        { lingering: "off", lingerCommand: "sudo loginctl enable-linger person" },
+      ],
+      [
+        "missing",
+        "The system did not say whether lingering is on for person; to check: loginctl show-user person --property=Linger",
+        LINGER_TRIED,
+        { lingering: "unknown" },
+      ],
+    ] as const;
+    for (const [enable, line, commands, json] of cases) {
+      for (const asJson of [false, true]) {
+        const s = stand("linux");
+        s.enable = enable;
+        await runService(s.options(["install", "--home", s.home, ...(asJson ? ["--json"] : [])]));
+        expect(s.commands).toEqual([...LINUX_START, ...commands, ...(asJson ? [LINUX_STATE] : [])]);
+        expect(s.enableDeadlines).toEqual([LINGER_COMMAND_MS]);
+        if (asJson) expect(JSON.parse(s.printed())).toMatchObject(json);
+        else expect(s.printed().split("\n").at(-2)).toBe(line);
+      }
+    }
+  });
+
+  it("is not tried when it is already on, and never by status", async () => {
+    const s = stand("linux");
+    s.lingering = true;
+    await runService(s.options(["install", "--home", s.home]));
+    expect(s.commands).toEqual([...LINUX_START, LINGER]);
+    s.lingering = false;
+    s.commands.length = 0;
+    await runService(s.options(["status"]));
+    expect(s.commands.filter((command) => command.includes("enable-linger"))).toEqual([]);
+    expect(s.enableDeadlines).toEqual([]);
+  });
+});
+
+describe("root", () => {
+  it("is refused by install before anything is written or run", async () => {
+    for (const platform of ["darwin", "linux"] as const) {
+      const s = stand(platform);
+      const before = treeHash(s.root);
+      for (const argv of [["install"], ["install", "--json"]]) {
+        const refused = runService(s.options([...argv, "--home", s.home], { euid: 0 }));
+        await expect(refused).rejects.toThrow(
+          new Refusal("Clawtrate doesn't run bots as root.", "root"),
+        );
+      }
+      expect(treeHash(s.root)).toBe(before);
+      expect(s.commands).toEqual([]);
+      expect(s.printed()).toBe("");
+    }
+  });
+});
+
+describe("a Mac with nobody at the screen", () => {
+  it("is its own refusal, with one sentence, and the unit stays for the next login", async () => {
+    for (const [code, said] of [
+      [125, "Bootstrap failed: 125: Domain does not support specified action\n"],
+      [112, "Bootstrap failed: 112: Could not find specified domain\n"],
+    ] as const) {
+      const s = stand("darwin");
+      s.bootstrap = { code, stdout: "", stderr: said };
+      await expect(runService(s.options(["install", "--home", s.home]))).rejects.toThrow(
+        new Refusal(NO_SESSION_LINE, "no-session"),
+      );
+      expect(readFileSync(s.file, "utf8")).toBe(plist(s.home));
+    }
+    expect(NO_SESSION_LINE).toBe(
+      "Nobody is logged in at this Mac's screen, so the service has no session to start in; it starts when you next log in there.",
+    );
+    // Any other failure is said as before.
+    const s = stand("darwin");
+    s.bootstrap = { code: 5, stdout: "", stderr: "Bootstrap failed: 5: Input/output error\n" };
+    await expect(runService(s.options(["install", "--home", s.home]))).rejects.toThrow(
+      `The service is in ${s.file}, but launchctl bootstrap gui/501 ${s.file} failed: Bootstrap failed: 5: Input/output error.`,
+    );
   });
 });
 
