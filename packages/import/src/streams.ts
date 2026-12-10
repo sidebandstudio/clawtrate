@@ -5,6 +5,7 @@ import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
 import { WHY, findInside, isFile } from "./files.ts";
 import { MAX_LINE_CHARS } from "./limits.ts";
+import type { Skipped } from "./types.ts";
 
 /** Thrown by a source that can't be read, with the reason. */
 export class Refused extends Error {
@@ -16,6 +17,23 @@ export class Refused extends Error {
 }
 
 export const whyOf = (error: unknown) => (error instanceof Refused ? error.why : WHY.unreadable);
+
+/** A read of a chat's database that failed part way, with the reason. */
+export class ReadFailed extends Refused {}
+
+/**
+ * Ends a chat's read on a failure. One that may pass, the database still mid-write or busy, is
+ * thrown: the chat is cut short, and the next import reads it again. Any other is counted under
+ * `unreadableChats` and the read ends there: the chat ends with what was read, as reading it again
+ * would fail the same way.
+ */
+export function failedRead(skipped: Skipped[], where: string, why: string, shown = why): void {
+  if (why === WHY.notClosed) {
+    skipped.push({ what: "messages", where, why: shown });
+    throw new Refused(why);
+  }
+  skipped.push({ what: "messages", where, why: shown, left: "unreadableChats", count: 1 });
+}
 
 export type OpenFile = { fd: number; path: string; size: number };
 

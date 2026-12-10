@@ -186,6 +186,9 @@ export function readBlob(db: DatabaseSync, session: string, part: ArchivePart): 
   return (row?.archive_blob as Uint8Array | null | undefined) ?? new Uint8Array();
 }
 
+/** A folder inside a root, read without following a link out of the root. */
+export type Place = { root: string; rel: string };
+
 /** The `sessions/cold` folder beside the bot's `agent` folder, inside the home. */
 export function coldRel(databaseRel: string): string {
   const storeDir = dirname(databaseRel);
@@ -193,9 +196,9 @@ export function coldRel(databaseRel: string): string {
   return join(sessions, "cold");
 }
 
-/** Where a part is reported: its folder and its place, never a name taken from a row. */
-export const partWhere = (root: string, databaseRel: string, key: string, part: ArchivePart) =>
-  `${join(root, coldRel(databaseRel))} (${key}, part ${part.index + 1})`;
+/** Where a part in the archive folder `cold` is reported: the folder and its place, never a name taken from a row. */
+export const partWhere = (cold: Place, key: string, part: ArchivePart) =>
+  `${join(cold.root, cold.rel)} (${key}, part ${part.index + 1})`;
 
 const named = (part: ArchivePart) =>
   NAME.test(part.name) && part.name === `${part.sha256}.jsonl.zst`;
@@ -218,18 +221,14 @@ function mismatch(fd: number, size: number, part: ArchivePart): string | undefin
 
 /**
  * Why a part can't be trusted, or undefined when its name is its hash and its bytes are that
- * hash and size: the file's, closed again before this returns, or for an embedded part `blob`'s.
+ * hash and size: the file's in `cold`, closed again before this returns, or for an embedded part
+ * `blob`'s.
  */
-export function checkPart(
-  root: string,
-  databaseRel: string,
-  part: ArchivePart,
-  blob?: Uint8Array,
-): string | undefined {
+export function checkPart(cold: Place, part: ArchivePart, blob?: Uint8Array): string | undefined {
   if (!named(part)) return WHY.failedCheck;
   if (blob)
     return blob.length === part.bytes && sha256(blob) === part.sha256 ? undefined : WHY.failedCheck;
-  const opened = openInside(root, join(coldRel(databaseRel), part.name));
+  const opened = openInside(cold.root, join(cold.rel, part.name));
   if ("why" in opened) return opened.why;
   try {
     return mismatch(opened.fd, opened.size, part);
@@ -242,17 +241,16 @@ export function checkPart(
 
 /** A part opened for reading, once it passes the same check; the descriptor is then the stream's. */
 export function openPart(
-  root: string,
-  databaseRel: string,
+  cold: Place,
   part: ArchivePart,
   blob?: Uint8Array,
 ): { source: Readable } | { why: string } {
   if (!named(part)) return { why: WHY.failedCheck };
   if (blob) {
-    const why = checkPart(root, databaseRel, part, blob);
+    const why = checkPart(cold, part, blob);
     return why ? { why } : { source: Readable.from([Buffer.from(blob)]) };
   }
-  const opened = openInside(root, join(coldRel(databaseRel), part.name));
+  const opened = openInside(cold.root, join(cold.rel, part.name));
   if ("why" in opened) return opened;
   let why: string | undefined;
   try {

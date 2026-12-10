@@ -41,20 +41,13 @@ import { gatewayTitle } from "../../../../packages/ui/src/format.ts";
 import { addressWords } from "../presentation/gateway-state.ts";
 import * as Clipboard from "expo-clipboard";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import {
-  AppState,
-  Image,
-  KeyboardAvoidingView,
-  ScrollView,
-  TextInput,
-  useWindowDimensions,
-  View,
-} from "react-native";
+import { AppState, Image, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
 
 import MARK from "../../assets/logo-mark.png";
 import { addressAttemptInProgress, addressSubmission } from "../address.ts";
 import { Creature } from "../components/Creature.tsx";
 import { BackIcon, EyeIcon } from "../components/icons.tsx";
+import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { SwipeBack } from "../components/SwipeBack.tsx";
 import { HEADER_FONT_SCALE_LIMIT } from "../components/Top.tsx";
 import { Button, Dot, RoundButton, Txt } from "../components/ui.tsx";
@@ -104,7 +97,7 @@ function Column({
       style={{ flex: 1, backgroundColor: c.bg }}
       onAccessibilityEscape={onAccessibilityEscape}
     >
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+      <KeyboardPadding style={{ flex: 1 }}>
         <ScrollView
           testID={testID}
           keyboardShouldPersistTaps="handled"
@@ -137,7 +130,7 @@ function Column({
           </ScreenContent>
           {ensemble && <Ensemble />}
         </ScrollView>
-      </KeyboardAvoidingView>
+      </KeyboardPadding>
     </ScreenFrame>
   );
 }

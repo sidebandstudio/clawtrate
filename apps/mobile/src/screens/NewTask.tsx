@@ -12,8 +12,9 @@
 
 import type { Bot, ClawtrateState } from "@clawtrate/core";
 import { useState } from "react";
-import { KeyboardAvoidingView, ScrollView, View } from "react-native";
+import { ScrollView, View } from "react-native";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
+import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { Access } from "../components/Access.tsx";
 import { Avatar } from "../components/Avatar.tsx";
@@ -134,7 +135,7 @@ export function NewTask({
           )}
         </ScrollView>
       </View>
-      <KeyboardAvoidingView behavior="padding">
+      <KeyboardPadding>
         {writes ? (
           <Composer
             bot={bot}
@@ -157,7 +158,7 @@ export function NewTask({
             style={{ marginHorizontal: S["space-4"], marginBottom: S["space-2"] }}
           />
         )}
-      </KeyboardAvoidingView>
+      </KeyboardPadding>
     </ScreenFrame>
   );
 }

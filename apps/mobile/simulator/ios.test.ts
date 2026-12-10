@@ -1624,6 +1624,27 @@ describe("the iOS app", () => {
       } finally {
         if (canUnfold) await duoPosture("folded");
       }
+      // A long result list with the keyboard up (#2060), at its start and at its end. Dragging the
+      // list puts the keyboard away, so the end is reached first and the field tapped after.
+      await steps("search-long-list", [
+        typeInto("search-field", "e"),
+        waitFor({ id: "search-option-task:.*" }),
+        waitFor({ id: "search-option-message.*" }, 30_000),
+        still,
+      ]);
+      await shootPostures("search-keyboard-start");
+      await steps("search-long-list-end", [
+        {
+          repeat: {
+            times: 6,
+            commands: [{ swipe: { start: "50%,50%", end: "50%,15%", duration: 400 } }],
+          },
+        },
+        still,
+        tap({ id: "search-field" }),
+        still,
+      ]);
+      await shootPostures("search-keyboard-end");
       await steps("close-task-title-search", [
         tap({ id: "search-cancel" }),
         waitFor({ id: "home" }),

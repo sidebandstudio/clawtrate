@@ -1,5 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { linkSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  linkSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -674,10 +684,78 @@ describe("bringing bots over", () => {
     const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
     const row = await importAll(e);
     expect(row.status).toBe("done");
-    expect(row.bots[0]?.left).toMatchObject({ skillFilesUnwritten: 1 });
+    expect(row.bots[0]?.left).toMatchObject({ skillFilesUnwritten: 1, skillsIncomplete: 1 });
     expect(e.record.shell().bots.map((bot) => bot.name)).toEqual(["Pebble", "Scout"]);
     const pebble = row.bots[0]?.botId as string;
     expect(readdirSync(join(e.botsRoot, pebble, "skills/brew"))).toEqual(["SKILL.md"]);
+  });
+
+  it("records a skill only once every file of it is written, and tries it again on the next import", async () => {
+    const made = makeHome();
+    const notes = join(made.mainWorkspace, "skills/brew/notes.md");
+    write(notes, "Grind first.\n");
+    chmodSync(notes, 0o000);
+    onTestFinished(() => chmodSync(notes, 0o644));
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const first = await importAll(e);
+    expect(first.bots[0]?.left).toMatchObject({ skillFilesVanished: 1, skillsIncomplete: 1 });
+    const pebble = first.bots[0]?.botId as string;
+    expect(readdirSync(join(e.botsRoot, pebble, "skills/brew"))).toEqual(["SKILL.md"]);
+    const { homes } = (await ask(e.peer, "read", "import.homes", {})) as {
+      homes: { id: string }[];
+    };
+    const preview = (await ask(e.peer, "read", "import.preview", { home: homes[0]?.id })) as {
+      bots: { new: { skills: number } }[];
+    };
+    expect(preview.bots[0]?.new.skills).toBe(1);
+
+    chmodSync(notes, 0o644);
+    const second = await importAll(e);
+    expect(second.bots[0]?.came.skills).toBe(1);
+    expect(second.bots[0]?.left.skillsIncomplete).toBeUndefined();
+    expect(readdirSync(join(e.botsRoot, pebble, "skills/brew"))).toEqual(["SKILL.md", "notes.md"]);
+    expect((await importAll(e)).bots[0]?.came.skills).toBeUndefined();
+  });
+
+  it("lists and previews a home without checking its chats' archives, and counts a bad one when the chat is read", async () => {
+    const made = makeHome();
+    const cold = join(made.dir, "agents/main/sessions/cold");
+    for (const name of readdirSync(cold)) writeFileSync(join(cold, name), "changed");
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const { homes } = (await ask(e.peer, "read", "import.homes", {})) as {
+      homes: { id: string; readable: boolean }[];
+    };
+    expect(homes.map((home) => home.readable)).toEqual([true]);
+    const preview = (await ask(e.peer, "read", "import.preview", { home: homes[0]?.id })) as {
+      bots: { left: Record<string, number> }[];
+    };
+    expect(preview.bots[0]?.left.archivedMessages).toBe(0);
+    const row = await importAll(e);
+    expect(row.bots[0]?.left).toMatchObject({ archivedMessages: 2 });
+  });
+
+  it("brings a bot whose workspace is not on this computer, with its chats", async () => {
+    const made = makeHome();
+    rmSync(made.mainWorkspace, { recursive: true });
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const row = await importAll(e);
+    expect(row.bots[0]?.left).toMatchObject({ workspacesNotFound: 1 });
+    expect(row.bots[0]?.came).toMatchObject({ chats: 2 });
+    expect(row.bots[0]?.came.files).toBeUndefined();
+  });
+
+  it("takes the default bot's workspace from OPENCLAW_WORKSPACE_DIR in the engine's environment", async () => {
+    const made = makeHome();
+    const moved = tempDir("oc-workspace-");
+    write(join(moved, "SOUL.md"), "# Moved soul\n");
+    const e = await engine({
+      home: made.root,
+      env: { OPENCLAW_STATE_DIR: made.dir, OPENCLAW_WORKSPACE_DIR: moved },
+    });
+    const row = await importAll(e);
+    const pebble = row.bots[0]?.botId as string;
+    expect(readFileSync(join(e.botsRoot, pebble, "SOUL.md"), "utf8")).toBe("# Moved soul\n");
+    expect(row.bots[0]?.came.files).toBe(1);
   });
 
   it("updates a file that starts with a byte-order mark or is not UTF-8, and keeps it once changed here", async () => {
@@ -1503,6 +1581,50 @@ describe("a bot's main chat", () => {
     await importAll(e);
     expect(linesAt(e, mainOfBot())).toEqual([all]);
     expect(e.record.snapshot(mainOfBot()).messages).toHaveLength(all + 1);
+  });
+
+  /** Runs an import that holds the main chat's reader at its 100th message while `meanwhile` runs. */
+  async function holdAt100(e: Engine, meanwhile: () => void): Promise<ImportRow> {
+    let release = () => {};
+    pulled.byChat.clear();
+    const reached = new Promise<void>((resolve) => {
+      const until = new Promise<void>((resume) => (release = resume));
+      pulled.hold = { chat: "agent:main:main", at: 100, reached: resolve, until };
+    });
+    const running = importAll(e);
+    await reached;
+    meanwhile();
+    release();
+    return running;
+  }
+
+  it("cuts a main chat short when its database stays mid-write part way, waiting once, and finishes it on the next import", async () => {
+    const { made, e, mainOfBot } = await twoPages();
+    const journal = join(made.dir, "agents/main/agent/openclaw-agent.sqlite-journal");
+    const start = Date.now();
+    const first = await holdAt100(e, () => writeFileSync(journal, "a write that never ends"));
+    // One wait for the database, not one for each of its chats.
+    expect(Date.now() - start).toBeLessThan(6000);
+    expect(first.status).toBe("done");
+    expect(first.bots[0]?.left).toMatchObject({ chatsCutShort: 2 });
+    expect(first.bots[0]?.left.unreadableChats).toBeUndefined();
+    expect(linesAt(e, mainOfBot())).toEqual([]);
+    rmSync(journal);
+    pulled.byChat.clear();
+    const second = await importAll(e);
+    expect(second.bots[0]?.left.chatsCutShort).toBeUndefined();
+    expect(linesAt(e, mainOfBot())).toEqual([all]);
+    expect(e.record.snapshot(mainOfBot()).messages).toHaveLength(all + 1);
+  }, 30_000);
+
+  it("ends a main chat with what was read, and its line, when its database is gone part way", async () => {
+    const { made, e, mainOfBot } = await twoPages();
+    const db = join(made.dir, "agents/main/agent/openclaw-agent.sqlite");
+    const first = await holdAt100(e, () => renameSync(db, `${db}.away`));
+    expect(first.status).toBe("done");
+    expect(first.bots[0]?.left.chatsCutShort).toBeUndefined();
+    expect(first.bots[0]?.left).toMatchObject({ unreadableChats: 2 });
+    expect(linesAt(e, mainOfBot())).toHaveLength(1);
   });
 
   const FAILS: ScriptStep[] = [
