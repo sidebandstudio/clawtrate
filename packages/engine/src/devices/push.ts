@@ -2,7 +2,7 @@
 // address the device gave. What is sent names the moment's kind and ids alone: the sender has its
 // own fixed words for each kind, and nothing a bot or a person wrote ever leaves in one.
 import type { StateView, StoredEvent } from "../types.ts";
-import { ENGINE_PUSH, httpsAddressProblem } from "../version.ts";
+import { ENGINE_PUSH, httpsAddressProblem } from "../address.ts";
 
 /** What happened: a question or an approval card waits, or a turn ended finished or failed. */
 export type PushKind = "question" | "approval" | "finished" | "failed";

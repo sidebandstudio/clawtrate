@@ -11,12 +11,8 @@
 // engine sends no notification unless the same setting is in its environment when it runs.
 import { dirname, join } from "node:path";
 import { build } from "vite";
-import {
-  ADDRESS_MAX_CHARS,
-  httpsAddressProblem,
-  TEAM_ID_PATTERN,
-  VERSION_PATTERN,
-} from "../src/version.ts";
+import { ADDRESS_MAX_CHARS, httpsAddressProblem } from "../src/address.ts";
+import { TEAM_ID_PATTERN, VERSION_PATTERN } from "../src/version.ts";
 
 /** The built file's name, the same for every version. */
 export const ENGINE_FILE = "engine.mjs";

@@ -5,7 +5,6 @@
 declare const __CLAWTRATE_ENGINE_VERSION__: string | undefined;
 declare const __CLAWTRATE_ENGINE_TEAM_ID__: string | undefined;
 declare const __CLAWTRATE_ENGINE_FEED__: string | undefined;
-declare const __CLAWTRATE_ENGINE_PUSH__: string | undefined;
 
 /** A release's version, `unversioned` for a build given none, or `source` for a run from source. */
 export const ENGINE_VERSION: string =
@@ -29,42 +28,6 @@ export const ENGINE_FEED: string =
   typeof __CLAWTRATE_ENGINE_FEED__ === "string" && __CLAWTRATE_ENGINE_FEED__ !== ""
     ? __CLAWTRATE_ENGINE_FEED__
     : DEFAULT_FEED;
-
-/**
- * The sender that notifies a closed device, as the build was given it (`CLAWTRATE_ENGINE_PUSH_URL`,
- * checked by the build); undefined for a build given none and for a run from source. The same
- * setting in the environment of a running engine takes its place.
- */
-export const ENGINE_PUSH: string | undefined =
-  typeof __CLAWTRATE_ENGINE_PUSH__ === "string" && __CLAWTRATE_ENGINE_PUSH__ !== ""
-    ? __CLAWTRATE_ENGINE_PUSH__
-    : undefined;
-
-/** The longest address a build or the environment may name. */
-export const ADDRESS_MAX_CHARS = 2048;
-
-/**
- * Why `value` can't be an address the build or the environment names, or undefined when it can: an
- * `https://` address of ordinary URL characters, at most `ADDRESS_MAX_CHARS` long, with a host and
- * no user, password or fragment.
- */
-export function httpsAddressProblem(value: string): string | undefined {
-  if (value.length > ADDRESS_MAX_CHARS) return `is longer than ${ADDRESS_MAX_CHARS} characters`;
-  if (!value.startsWith("https://")) return "is not an https:// address";
-  if (!/^[A-Za-z0-9\-._~%!$&'()*+,;=:@/?]+$/.test(value)) {
-    return "holds a character an address does not";
-  }
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    return "is not an address";
-  }
-  if (url.username !== "" || url.password !== "") return "names a user or a password";
-  if (url.hash !== "" || value.includes("#")) return "has a fragment";
-  if (url.hostname === "") return "names no host";
-  return undefined;
-}
 
 /** A release's version as the build takes it: numbers with dots, then an optional `-` or `+` part. */
 export const VERSION_PATTERN = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/;
