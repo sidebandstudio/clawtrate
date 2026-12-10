@@ -89,8 +89,14 @@ export async function startEngineRuntime(
   else {
     // The owner's secret lives only in this process: the engine and its client are both here.
     const ownerSecret = randomBytes(32).toString("base64url");
-    const { home, agents, env } = given as Exclude<typeof given, { port: number }>;
-    engine = await startEngine({ home, ownerSecret, agents, env });
+    const { home, agents, env, importFrom } = given as Exclude<typeof given, { port: number }>;
+    engine = await startEngine({
+      home,
+      ownerSecret,
+      agents,
+      env,
+      ...(importFrom === undefined ? {} : { importFrom }),
+    });
     listening = { port: engine.port, ownerSecret, engineId: engine.engineId };
   }
   const client = createEngineClient({
