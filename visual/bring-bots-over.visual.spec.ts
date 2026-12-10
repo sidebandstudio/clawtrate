@@ -461,7 +461,7 @@ for (const theme of ["dark", "light"] as const) {
             const { clawtrateFixture } = window as unknown as {
               clawtrateFixture: { chooseFolder?: () => Promise<string | null> };
             };
-            clawtrateFixture.chooseFolder = async () => "/Users/someone/Backups/openclaw";
+            clawtrateFixture.chooseFolder = async () => "/Volumes/Backup/openclaw";
           });
           await opened.getByTestId("bring-folder").getByRole("button").click();
           return opened;
