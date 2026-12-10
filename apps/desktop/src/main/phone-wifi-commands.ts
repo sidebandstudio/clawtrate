@@ -9,11 +9,13 @@ import type { PhoneWifiHost } from "../host/phone-wifi.ts";
 
 export type PhoneWifiCommand = Extract<
   BridgeCommand,
-  { type: "phoneWifiCode" | "phoneRemove" | "sharingOff" }
+  { type: "phoneWifiCode" | "phoneWifiOn" | "phoneAddressCode" | "phoneRemove" | "sharingOff" }
 >;
 
 export const isPhoneWifiCommand = (command: BridgeCommand): command is PhoneWifiCommand =>
   command.type === "phoneWifiCode" ||
+  command.type === "phoneWifiOn" ||
+  command.type === "phoneAddressCode" ||
   command.type === "phoneRemove" ||
   command.type === "sharingOff";
 
@@ -28,6 +30,10 @@ export async function answerPhoneWifiCommand<C extends PhoneWifiCommand>(
   switch (command.type) {
     case "phoneWifiCode":
       return (await phone.code(caller)) as Answer;
+    case "phoneWifiOn":
+      return (await phone.on(caller)) as Answer;
+    case "phoneAddressCode":
+      return (await phone.addressCode(command.address, caller)) as Answer;
     case "phoneRemove":
       return (await phone.remove(command.deviceId, caller)) as Answer;
     default:

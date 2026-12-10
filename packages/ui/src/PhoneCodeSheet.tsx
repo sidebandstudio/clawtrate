@@ -10,9 +10,11 @@ import { copyText } from "./clipboard.ts";
 import { PhoneQr } from "./ConnectPhone.tsx";
 import { CheckIcon, CloseIcon } from "./icons.tsx";
 
-/** Where a code leads: a Tailscale name, or this computer on the same Wi-Fi. */
+/** Where a code leads: a Tailscale name, another secure address, or this computer on the Wi-Fi. */
 export type PhoneCodeLeads =
-  { kind: "tailscale"; host: string } | { kind: "wifi"; computer: string };
+  | { kind: "tailscale"; host: string }
+  | { kind: "address"; host: string }
+  | { kind: "wifi"; computer: string };
 
 /** A code to show: the link it is, the text its QR carries, where it leads and when it ends. */
 export type ShownPhoneCode = {
@@ -25,8 +27,11 @@ export type ShownPhoneCode = {
 /** The phone that joined with the code on screen, as the engine named it. */
 export type JoinedPhone = { deviceId: string; name: string };
 
+/** The time, kept whole on a narrow line: no break between its numbers and its AM or PM. */
 const clock = (ms: number) =>
-  new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  new Date(ms)
+    .toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+    .replace(/\s/g, "\u00a0");
 
 export const PHONE_SHEET_WORDS = {
   title: "Connect a phone",
@@ -35,7 +40,9 @@ export const PHONE_SHEET_WORDS = {
     `${
       leads.kind === "wifi"
         ? `It leads to ${leads.computer} on your Wi-Fi.`
-        : `It leads to ${leads.host}, a Tailscale name.`
+        : leads.kind === "address"
+          ? `It leads to ${leads.host}, an encrypted address.`
+          : `It leads to ${leads.host}, a Tailscale name.`
     } Expires at ${clock(expiresAtMs)}.`,
   copy: "Copy code",
   copied: "Copied.",
@@ -240,7 +247,7 @@ export function JoinedPanel({
         <p className="phone-sheet-line">{W.joinedLine}</p>
       </div>
       {removal === "failed" ? (
-        <p className="form-error" role="alert" data-testid="phone-remove-failed">
+        <p className="phone-stop" role="alert" data-testid="phone-remove-failed">
           {W.removeFailed(phone.name)}
         </p>
       ) : (

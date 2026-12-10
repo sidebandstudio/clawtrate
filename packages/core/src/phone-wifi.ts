@@ -42,3 +42,12 @@ export type PhoneJoined = { codeId: string; deviceId: string; name: string };
 
 /** Remove on the joined sheet: that device's session revoked. */
 export type PhoneRemoval = { kind: "removed" } | { kind: "failed" };
+
+/** Try again on the Sharing card: the local network turned on again, and no code made. */
+export type WifiOn = { kind: "on" } | Exclude<PhoneWifiCode, { kind: "made" }>;
+
+/** A code for a secure address the person typed: its link names that address, with no pin. */
+export type PhoneAddressCode = Extract<PhoneWifiCode, { kind: "made" }> | { kind: "failed" };
+
+/** The longest typed address the host reads. */
+export const MAX_PHONE_ADDRESS_CHARS = 300;

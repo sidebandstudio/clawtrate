@@ -94,3 +94,58 @@
 .settings-card-title[data-state="not-listening"] {
   color: var(--text-muted);
 }
+
+/* What stopped something, as setup says it: a plain grey line, never a red box. */
+.phone-stop,
+.other-sheet p.phone-stop {
+  margin: 10px 0 0;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--text-muted);
+  text-wrap: pretty;
+}
+
+/* Words that unfold the typed address in place: no fill, a small chevron that turns. */
+.phone-address-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 12px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--text-md);
+  font-weight: var(--weight-strong);
+  cursor: pointer;
+}
+
+.phone-address-toggle svg {
+  width: 14px;
+  height: 14px;
+  transition: transform 160ms ease-out;
+}
+
+.phone-address-toggle[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .phone-address-toggle svg {
+    transition: none;
+  }
+}
+
+.phone-address {
+  margin-top: 10px;
+}
+
+.phone-address .b-actions {
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
+.other-sheet .phone-address p.other-fine {
+  margin: 6px 0 0;
+}

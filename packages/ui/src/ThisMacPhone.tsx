@@ -8,7 +8,9 @@ import type { ConnectionState, HostInfo, PhoneWifiCode } from "@clawtrate/core";
 import { useId, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "./bridge.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
+import { ChevronIcon } from "./icons.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
+import { isTailscaleHost } from "./OtherComputer.tsx";
 import {
   PhoneCodeSheet,
   PhoneSheetHead,
@@ -48,6 +50,10 @@ export const WIFI_WORDS = {
     `Every phone and other app is removed, and ${here} can no longer be reached from them. Each needs a new setup code afterwards.`,
   turnOffChoice: "Turn off sharing",
   turnOffFailed: "Couldn't turn off sharing. It may still be on. Press Try again.",
+  addressFold: "Have a secure address?",
+  addressField: (here: string) => `A secure address for ${here}, if you have one`,
+  addressRule: (here: string) => `It must start with https:// and lead to ${here}.`,
+  addressFailed: "Clawtrate couldn't make a code.",
   cancel: "Cancel",
 } as const;
 
@@ -78,7 +84,8 @@ export type WifiScreen =
   | { kind: "offer" }
   | { kind: "turning" }
   | { kind: "problem"; answer: Exclude<PhoneWifiCode, { kind: "made" }> }
-  | { kind: "made"; code: Extract<PhoneWifiCode, { kind: "made" }> };
+  /** `host`: the secure address the person typed, for a code that leads there. */
+  | { kind: "made"; code: Extract<PhoneWifiCode, { kind: "made" }>; host?: string };
 
 /**
  * Why the Wi-Fi is on and doesn't listen, as the engine already says it to its owner: its port taken
@@ -197,11 +204,19 @@ export function PhoneRow({
  * listening, the Wi-Fi's line says so in grey, with why when the engine says it.
  */
 export function ThisMacSharing({ connection }: { connection: ConnectionState }) {
+  const bridge = useBridge();
   const [askingOff, setAskingOff] = useState(false);
+  const [turning, setTurning] = useState(false);
   const here = connection.computer ?? "this Mac";
   if (!connection.lan?.on) return null;
   const listening = connection.lan.listening;
   const problem = knownProblem(connection.lan);
+  const turnOn = () => {
+    if (turning) return;
+    setTurning(true);
+    // Its answer is in the shell: listening, or why not, which the line says.
+    void bridge.invoke({ type: "phoneWifiOn" }).finally(() => setTurning(false));
+  };
   return (
     <>
       <h4 className="b-group">{WIFI_WORDS.sharing}</h4>
@@ -220,6 +235,16 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
               problem && <small>{problemLine(problem, here)}</small>
             )}
           </span>
+          {!listening && (
+            <button
+              type="button"
+              className="button"
+              aria-disabled={turning || undefined}
+              onClick={turnOn}
+            >
+              {WIFI_WORDS.tryAgain}
+            </button>
+          )}
           <button
             type="button"
             className="button"
@@ -261,13 +286,32 @@ export function ThisMacPhoneSheet({
       setScreen(next);
     });
   };
+  const [address, setAddress] = useState<"busy" | "failed" | null>(null);
+  /** A code for the secure address the person typed; the sheet stays on the Wi-Fi while it is made. */
+  const askAddress = (text: string) => {
+    const mine = ++asked.current;
+    setAddress("busy");
+    bridge.invoke({ type: "phoneAddressCode", address: text }).then(
+      (answer) => {
+        if (mine !== asked.current) return;
+        setMaking(false);
+        if (answer.kind !== "made") return setAddress("failed");
+        setAddress(null);
+        setScreen({ kind: "made", code: answer, host: new URL(text.trim()).host });
+      },
+      () => mine === asked.current && setAddress("failed"),
+    );
+  };
   const here = connection.computer ?? "this Mac";
   const code: ShownPhoneCode | null =
     screen.kind === "made"
       ? {
           link: screen.code.link,
           qr: screen.code.link,
-          leads: { kind: "wifi", computer: computerName(connection) },
+          leads:
+            screen.host === undefined
+              ? { kind: "wifi", computer: computerName(connection) }
+              : { kind: isTailscaleHost(screen.host) ? "tailscale" : "address", host: screen.host },
           expiresAtMs: screen.code.expiresAtMs,
         }
       : null;
@@ -285,7 +329,12 @@ export function ThisMacPhoneSheet({
           joined={joined}
           making={making}
           // The code stays on screen while the new one is made.
-          onNewCode={() => ask(null)}
+          onNewCode={() => {
+            if (screen.kind === "made" && screen.host !== undefined) {
+              setMaking(true);
+              askAddress(`https://${screen.host}`);
+            } else ask(null);
+          }}
           onRemove={(phone) =>
             bridge.invoke({ type: "phoneRemove", deviceId: phone.deviceId }).then(
               (answer) => {
@@ -301,7 +350,9 @@ export function ThisMacPhoneSheet({
         <WifiOffer
           screen={screen}
           here={here}
+          address={address}
           onTurnOn={() => ask({ kind: "turning" })}
+          onAddress={askAddress}
           onClose={onClose}
         />
       )}
@@ -313,15 +364,22 @@ export function ThisMacPhoneSheet({
 export function WifiOffer({
   screen,
   here,
+  address = null,
   onTurnOn,
+  onAddress = () => {},
   onClose,
 }: {
   screen: WifiScreen;
   here: string;
+  /** A code for a typed address being made, or one that couldn't be. */
+  address?: "busy" | "failed" | null;
   onTurnOn: () => void;
+  onAddress?: (text: string) => void;
   onClose: () => void;
 }) {
   const info = useId();
+  const [unfolded, setUnfolded] = useState(false);
+  const [text, setText] = useState("");
   const turning = screen.kind === "turning";
   return (
     <div className="b-confirm other-sheet phone-sheet" data-screen={screen.kind}>
@@ -358,8 +416,82 @@ export function WifiOffer({
         {WIFI_WORDS.rowInfo(here)}
       </InfoCard>
       {screen.kind === "problem" && (
-        <p className="form-error" role="alert" data-testid="wifi-problem">
+        <p className="phone-stop" role="alert" data-testid="wifi-problem">
           {problemLine(screen.answer, here)}
+        </p>
+      )}
+      <button
+        type="button"
+        className="phone-address-toggle"
+        aria-expanded={unfolded}
+        onClick={() => setUnfolded(!unfolded)}
+      >
+        {WIFI_WORDS.addressFold}
+        <ChevronIcon aria-hidden="true" />
+      </button>
+      {unfolded && (
+        <AddressFields
+          here={here}
+          text={text}
+          state={address}
+          onText={setText}
+          onMake={() => onAddress(text)}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Whether a typed address is one to ask a code for: `https://` and something after it. */
+export const addressReady = (text: string) => /^https:\/\/\S+$/i.test(text.trim());
+
+/** Panel 4's typed address, unfolded, as it was: the field, Make a code and its rule. */
+export function AddressFields({
+  here,
+  text,
+  state,
+  onText,
+  onMake,
+}: {
+  here: string;
+  text: string;
+  state: "busy" | "failed" | null;
+  onText: (text: string) => void;
+  onMake: () => void;
+}) {
+  const ready = addressReady(text) && state !== "busy";
+  return (
+    <div className="phone-address" data-testid="phone-address">
+      <div className="other-field">
+        <input
+          type="url"
+          aria-label={WIFI_WORDS.addressField(here)}
+          placeholder={WIFI_WORDS.addressField(here)}
+          spellCheck={false}
+          autoComplete="off"
+          value={text}
+          onChange={(event) => onText(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && ready) onMake();
+          }}
+        />
+      </div>
+      <div className="b-actions">
+        <button
+          type="button"
+          className="button"
+          aria-disabled={!ready || undefined}
+          onClick={() => {
+            if (ready) onMake();
+          }}
+        >
+          {state === "busy" ? WIFI_WORDS.making : WIFI_WORDS.makeCode}
+        </button>
+      </div>
+      <p className="other-fine">{WIFI_WORDS.addressRule(here)}</p>
+      {state === "failed" && (
+        <p className="phone-stop" role="alert" data-testid="phone-address-failed">
+          {WIFI_WORDS.addressFailed}
         </p>
       )}
     </div>
@@ -414,7 +546,7 @@ export function TurnOffSharingBody({
       </h2>
       <p id="sharing-off-line">{WIFI_WORDS.turnOffLine(here)}</p>
       {state === "failed" && (
-        <p className="form-error" role="alert" data-testid="sharing-off-failed">
+        <p className="phone-stop" role="alert" data-testid="sharing-off-failed">
           {WIFI_WORDS.turnOffFailed}
         </p>
       )}

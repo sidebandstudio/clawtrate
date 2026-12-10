@@ -83,6 +83,20 @@ export function phoneWifiAnswer(
           );
       });
     }
+    case "phoneWifiOn":
+      // The port stays taken: the shell still says why.
+      return answered(
+        wifi === "not-listening" ? { kind: "port-taken", port: 4791 } : { kind: "on" },
+      );
+    case "phoneAddressCode": {
+      const host = new URL(command.address.trim()).host;
+      return answered({
+        kind: "made",
+        link: `clawtrate://pair?host=${host}&code=PICTURESONLYABCDEFGH`,
+        expiresAtMs: Date.now() + 5 * 60_000,
+        codeId: WIFI_CODE_ID,
+      });
+    }
     case "phoneRemove":
       return answered({ kind: wifi === "remove-fails" ? "failed" : "removed" });
     case "sharingOff":

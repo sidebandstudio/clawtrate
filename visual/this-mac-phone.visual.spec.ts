@@ -225,15 +225,43 @@ test.describe("A phone on the same Wi-Fi, with the Wi-Fi already on", () => {
     await picture(page, "this-mac-phone-wifi-not-listening-dark-1440.png");
   });
 
-  test("on and not listening: the Sharing card says so in grey, with why", async ({ page }) => {
-    const settings = await computer(page, "not-listening", "dark");
-    const card = settings.getByTestId("this-mac-sharing");
-    await expect(card.getByText("Not reachable on your Wi-Fi right now.")).toBeVisible();
+  test("the typed secure address, folded under the Wi-Fi and unfolded", async ({ page }) => {
+    const shown = await sheet(page, "off", "dark");
+    const fold = shown.getByRole("button", { name: "Have a secure address?" });
+    await expect(fold).toHaveAttribute("aria-expanded", "false");
+    await picture(page, "this-mac-phone-address-folded-dark-1440.png");
+    await fold.click();
+    const field = shown.getByRole("textbox", {
+      name: "A secure address for this Mac, if you have one",
+    });
+    await field.fill("https://mac.example.com");
     await expect(
-      card.getByText(
-        "Another program on this Mac is using port 4791. Close it, then press Try again.",
-      ),
+      shown.getByText("It must start with https:// and lead to this Mac."),
     ).toBeVisible();
-    await picture(page, "this-mac-phone-sharing-not-listening-dark-1440.png");
+    await picture(page, "this-mac-phone-address-dark-1440.png");
+    await shown.getByTestId("phone-address").getByRole("button", { name: "Make a code" }).click();
+    await expect(shown.getByTestId("phone-leads")).toHaveText(
+      /^It leads to mac\.example\.com, an encrypted address\. Expires at .+\.$/,
+    );
   });
+});
+
+test.describe("A phone on the same Wi-Fi, on and not listening, on the Sharing card", () => {
+  for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
+    test.describe(`at ${size.name}`, () => {
+      test.use(contextFor(size));
+
+      test("it says so in grey, with why, and Try again", async ({ page }) => {
+        const settings = await computer(page, "not-listening", "dark");
+        const card = settings.getByTestId("this-mac-sharing");
+        await expect(card.getByText("Not reachable on your Wi-Fi right now.")).toBeVisible();
+        await expect(
+          card.getByText(
+            "Another program on this Mac is using port 4791. Close it, then press Try again.",
+          ),
+        ).toBeVisible();
+        await expect(card.getByRole("button", { name: "Try again" })).toBeVisible();
+        await picture(page, `this-mac-phone-sharing-not-listening-dark-${size.name}.png`);
+      });
+    });
 });

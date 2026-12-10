@@ -28,6 +28,8 @@ import {
   ThisMacSharing,
   TurnOffSharingBody,
   WIFI_WORDS,
+  AddressFields,
+  addressReady,
   WifiOffer,
   wifiOffered,
   type WifiScreen,
@@ -152,7 +154,11 @@ describe("a phone on the same Wi-Fi as this Mac", () => {
   });
 
   it("says where a Wi-Fi code leads by this Mac's name, and a Tailscale code by its name", () => {
-    const at = new Date(EXPIRES).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    // The time is kept whole: no space in it a line could break at.
+    const at = new Date(EXPIRES)
+      .toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+      .replace(/\s/g, "\u00a0");
+    expect(at).not.toMatch(/[ \u202f]/);
     expect(computerName(owner())).toBe("homelab");
     expect(computerName(owner({ gatewayName: null }))).toBe("this Mac");
     const html = sheet(wifiCode);
@@ -168,6 +174,8 @@ describe("a phone on the same Wi-Fi as this Mac", () => {
     expect(tailscale).toContain(
       `It leads to studio.tailnet.example, a Tailscale name. Expires at ${at}.`,
     );
+    const typed = sheet({ ...wifiCode, leads: { kind: "address", host: "mac.example.com" } });
+    expect(typed).toContain(`It leads to mac.example.com, an encrypted address. Expires at ${at}.`);
     // None of the gateway's approving parts.
     expect(html).not.toContain("The phone will ask to");
   });
@@ -308,5 +316,63 @@ describe("a phone on the same Wi-Fi as this Mac", () => {
     );
     expect(html).not.toContain("Reachable on your Wi-Fi<");
     expect(html).toContain(">Turn off sharing…</button>");
+  });
+
+  it("says what stopped it in a plain grey line, never a red box, keeping its alert", () => {
+    const problem = offer({ kind: "problem", answer: { kind: "failed" } });
+    const off = render(
+      createElement(TurnOffSharingBody, {
+        here: "this Mac",
+        state: "failed",
+        onCancel() {},
+        onTurnOff() {},
+      }),
+    );
+    const removal = render(
+      createElement(JoinedPanel, {
+        phone: { deviceId: "device-1", name: "iPhone" },
+        removal: "failed",
+        onRemove() {},
+        onDone() {},
+      }),
+    );
+    for (const html of [problem, off, removal]) {
+      expect(html).toContain('class="phone-stop" role="alert"');
+      expect(html).not.toContain("form-error");
+    }
+  });
+
+  it("offers Try again on the Sharing card while the Wi-Fi is on and not listening, and only then", () => {
+    const card = (lan: NonNullable<ConnectionState["lan"]>) =>
+      render(createElement(ThisMacSharing, { connection: owner({ lan }) }), owner({ lan }));
+    const stopped = card({ on: true, listening: false, reason: "port-taken", port: 4791 });
+    expect(stopped).toContain(">Try again</button>");
+    expect(stopped).toContain(">Turn off sharing…</button>");
+    expect(card({ on: true, listening: true })).not.toContain("Try again");
+  });
+
+  it("folds the typed secure address under the Wi-Fi, as panel 4 had it", () => {
+    const folded = offer({ kind: "offer" });
+    expect(folded).toContain('aria-expanded="false"');
+    expect(folded).toContain("Have a secure address?");
+    expect(folded).not.toContain("A secure address for this Mac, if you have one");
+    const fields = (text: string, state: "busy" | "failed" | null = null) =>
+      render(
+        createElement(AddressFields, { here: "this Mac", text, state, onText() {}, onMake() {} }),
+      );
+    const empty = fields("");
+    expect(empty).toContain('placeholder="A secure address for this Mac, if you have one"');
+    expect(empty).toContain("It must start with https:// and lead to this Mac.");
+    expect(empty).toContain('aria-disabled="true">Make a code</button>');
+    expect(fields("https://mac.example.com")).toContain(">Make a code</button>");
+    expect(fields("https://mac.example.com")).not.toContain('aria-disabled="true">Make a code');
+    expect(fields("https://mac.example.com", "busy")).toContain(">Making a code…</button>");
+    expect(fields("https://mac.example.com", "failed")).toContain(
+      "Clawtrate couldn't make a code.",
+    );
+    expect(addressReady("https://mac.example.com")).toBe(true);
+    expect(addressReady("http://mac.example.com")).toBe(false);
+    expect(addressReady("mac.example.com")).toBe(false);
+    expect(addressReady("https://")).toBe(false);
   });
 });

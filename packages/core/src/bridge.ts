@@ -88,7 +88,14 @@ import {
   type OtherComputerRead,
 } from "./other-computer.ts";
 import { MAX_SSH_NAME_CHARS, type FoundMachine, type MachineResult } from "./ssh-machines.ts";
-import type { PhoneRemoval, PhoneWifiCode, SharingOff } from "./phone-wifi.ts";
+import {
+  MAX_PHONE_ADDRESS_CHARS,
+  type PhoneAddressCode,
+  type PhoneRemoval,
+  type PhoneWifiCode,
+  type SharingOff,
+  type WifiOn,
+} from "./phone-wifi.ts";
 import type { QuestionAnswer, RunRawRead, StepRead } from "./runs.ts";
 import {
   MAX_SIDEBAR_BOTS,
@@ -250,6 +257,10 @@ export type BridgeCommand =
    * down.
    */
   | { type: "phoneWifiCode" }
+  /** Only the local network turned on again, from the Sharing card. */
+  | { type: "phoneWifiOn" }
+  /** A code for a secure address the person typed, which leads to this computer. */
+  | { type: "phoneAddressCode"; address: string }
   | { type: "phoneRemove"; deviceId: string }
   | { type: "sharingOff" }
   /**
@@ -1210,6 +1221,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   otherComputerForget: void;
   otherComputerPhoneCode: OtherComputerPhoneCode;
   phoneWifiCode: PhoneWifiCode;
+  phoneWifiOn: WifiOn;
+  phoneAddressCode: PhoneAddressCode;
   phoneRemove: PhoneRemoval;
   sharingOff: SharingOff;
   machinesFound: FoundMachine[];
@@ -2911,8 +2924,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "otherComputerForget":
     case "otherComputerPhoneCode":
     case "phoneWifiCode":
+    case "phoneWifiOn":
     case "sharingOff":
       return { type: command.type };
+    case "phoneAddressCode":
+      if (typeof command.address !== "string" || command.address.length > MAX_PHONE_ADDRESS_CHARS)
+        throw new Error("That isn't an address Clawtrate can use.");
+      return { type: "phoneAddressCode", address: command.address };
     case "phoneRemove":
       if (typeof command.deviceId !== "string" || command.deviceId.length > MAX_ID_CHARS)
         throw new Error("Invalid device.");
@@ -4169,6 +4187,8 @@ class ViewerSession implements BridgeSession {
       case "otherComputerForget":
       case "otherComputerPhoneCode":
       case "phoneWifiCode":
+      case "phoneWifiOn":
+      case "phoneAddressCode":
       case "phoneRemove":
       case "sharingOff":
       case "machinesFound":

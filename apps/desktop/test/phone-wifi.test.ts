@@ -26,6 +26,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
+  addressHost,
   phoneWifiCode,
   phoneWifiHost,
   type OwnerCalls,
@@ -78,6 +79,81 @@ const refuse = (words: string) => () => {
 };
 
 describe("a phone on the same Wi-Fi, on the desktop host", () => {
+  it("turns only the Wi-Fi on for the Sharing card's Try again, and makes no code", async () => {
+    const { engine, calls } = engineOf({ "lan.on": listening });
+    const page = () => true;
+    expect(await answerPhoneWifiCommand({ type: "phoneWifiOn" }, engine, page)).toEqual({
+      kind: "on",
+    });
+    expect(calls).toEqual([["lan.on", {}]]);
+    const { engine: taken } = engineOf({ "lan.on": refuse(lanPortTaken(4791)) });
+    expect(await answerPhoneWifiCommand({ type: "phoneWifiOn" }, taken, page)).toEqual({
+      kind: "port-taken",
+      port: 4791,
+    });
+    expect(await answerPhoneWifiCommand({ type: "phoneWifiOn" }, engine, () => false)).toEqual({
+      kind: "failed",
+    });
+  });
+
+  it("reads a typed secure address as the engine names a host: https, a name, a port only if not 443", () => {
+    expect(addressHost("https://Mac.Example.com")).toBe("mac.example.com");
+    expect(addressHost(" https://mac.example.com/ ")).toBe("mac.example.com");
+    expect(addressHost("https://mac.example.com:443")).toBe("mac.example.com");
+    expect(addressHost("https://mac.example.com:8443")).toBe("mac.example.com:8443");
+    for (const refused of [
+      "http://mac.example.com",
+      "mac.example.com",
+      "https://mac.example.com/path",
+      "https://mac.example.com?x=1",
+      "https://mac.example.com#x",
+      "https://someone:secret@mac.example.com",
+      "wss://mac.example.com",
+      "",
+    ])
+      expect(addressHost(refused), refused).toBeNull();
+  });
+
+  it("makes a code for the typed address by the engine's own host, with no pin, and keeps its id", async () => {
+    const { engine, calls, paired } = engineOf({
+      "device.code.create": () => ({
+        code: "MADEUPCODEABCDEFGHIJ",
+        host: "mac.example.com",
+        expiresAt: 2_000,
+        codeId: "code-typed",
+      }),
+      "device.revoke": () => null,
+    });
+    const page = () => true;
+    const answer = await answerPhoneWifiCommand(
+      { type: "phoneAddressCode", address: "https://mac.example.com" },
+      engine,
+      page,
+    );
+    expect(calls).toEqual([["device.code.create", { host: "mac.example.com" }]]);
+    expect(answer).toEqual({
+      kind: "made",
+      link: "clawtrate://pair?host=mac.example.com&code=MADEUPCODEABCDEFGHIJ",
+      expiresAtMs: 2_000,
+      codeId: "code-typed",
+    });
+    // The phone that joined with it can be removed from its sheet.
+    paired("code-typed", "device-typed");
+    expect(
+      await answerPhoneWifiCommand({ type: "phoneRemove", deviceId: "device-typed" }, engine, page),
+    ).toEqual({ kind: "removed" });
+    // An address that isn't one asks the engine nothing.
+    const { engine: unasked, calls: none } = engineOf({});
+    expect(
+      await answerPhoneWifiCommand(
+        { type: "phoneAddressCode", address: "http://mac.example.com" },
+        unasked,
+        page,
+      ),
+    ).toEqual({ kind: "failed" });
+    expect(none).toEqual([]);
+  });
+
   it("removes no device that didn't join with a code made here, and none twice", async () => {
     const { engine, calls, paired, listeners } = engineOf({
       "lan.on": listening,
