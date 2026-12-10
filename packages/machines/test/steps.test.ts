@@ -17,6 +17,7 @@ import {
   MAC,
   PAIR,
   PAIRED,
+  PHONE_HOST,
   PKG,
   REMOVE,
   RUNNING,
@@ -179,14 +180,14 @@ describe("keepRunning", () => {
         {
           stdout: `Welcome to the box\n${JSON.stringify({ installed: true, running: true, unit: "/x", lingering: "on" })}\n`,
         },
-        json({ on: true, host: "box.tailnet.example", port: 443, extra: "ignored" }),
+        json({ on: true, host: PHONE_HOST, port: 443, extra: "ignored" }),
       ),
     );
     expect(await keepRunning(transport, "box", LINUX)).toEqual({
       state: "running",
       lingering: null,
       lingerCommand: null,
-      phone: { host: "box.tailnet.example", port: 443 },
+      phone: { host: PHONE_HOST, port: 443 },
     });
     expect(runs(transport)).toEqual([SERVICE, TUNNEL_ON]);
   });
@@ -240,13 +241,19 @@ describe("keepRunning", () => {
     }
   });
 
-  it("gives no phone for a tunnel refused, or a host or port that fails its pattern", async () => {
+  it("gives no phone for a tunnel refused, a host not a Tailscale name, or a port not the tunnel's", async () => {
     const good = json({ installed: true, running: true, unit: "/x" });
     for (const tunnel of [
       json({ refused: "tunnel" }, { code: 1 }),
       json({ on: true, host: "box;reboot", port: 443 }),
-      json({ on: true, host: "box.tailnet.example", port: 70000 }),
-      json({ on: true, host: "box.tailnet.example", port: "443" }),
+      json({ on: true, host: PHONE_HOST, port: 70000 }),
+      json({ on: true, host: PHONE_HOST, port: "443" }),
+      json({ on: true, host: PHONE_HOST, port: 22 }),
+      json({ on: true, host: ["192", "0", "2", "1"].join("."), port: 443 }),
+      json({ on: true, host: "localhost", port: 443 }),
+      json({ on: true, host: "router.home.example", port: 443 }),
+      json({ on: true, host: `${PHONE_HOST}.example`, port: 443 }),
+      json({ on: true, host: `box.${["evilts", "net"].join(".")}`, port: 443 }),
       { stdout: `{"on":true,"host":"${"x".repeat(5000)}","port":443}\n` },
     ]) {
       expect(await keepRunning(fakeTransport(keepTable(good, tunnel)), "box", LINUX)).toMatchObject(

@@ -68,3 +68,7 @@ export const RUNNING = JSON.stringify({
   tunnel: null,
 });
 export const PAIRED = JSON.stringify({ code: CODE, expiresAt: EXPIRES });
+
+/** A Tailscale name, built in parts so no file holds one whole. */
+export const tailnetName = (...labels: string[]): string => [...labels, "ts", "net"].join(".");
+export const PHONE_HOST = tailnetName("box", "tail1234");

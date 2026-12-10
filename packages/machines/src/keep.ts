@@ -1,7 +1,7 @@
 // Keep running: the engine as the person's own service on the box, started through their login
 // shell, then its own entry on Tailscale for the phone.
 import { boxNamed, type Box } from "./box.ts";
-import { callOptions, HOST_PATTERN, isWhole, portOf } from "./checks.ts";
+import { callOptions, isWhole } from "./checks.ts";
 import { lookUsable } from "./install.ts";
 import {
   lastJsonObject,
@@ -16,6 +16,18 @@ import type {
   StopSignal,
   Transport,
 } from "./transport.ts";
+
+/** A host label: a lower-case letter or digit at each end, letters, digits and `-` between; at most 63. */
+const LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
+
+/**
+ * The phone's host: a Tailscale name, `<machine>.<tailnet>.ts.net`, two labels before `ts.net`, all
+ * lower case. Never an address, `localhost` or another domain.
+ */
+export const PHONE_HOST_PATTERN = new RegExp(`^${LABEL}\\.${LABEL}\\.ts\\.net$`);
+
+/** The ports the engine's tunnel serves it on (`TUNNEL_PORTS` in the engine's `tunnel/tunnel.ts`). */
+export const PHONE_PORTS: readonly number[] = [443, 8443, 10_000];
 
 /** How long `service install` may take: it starts the service and waits for it. */
 export const SERVICE_TIMEOUT_MS = 2 * 60_000;
@@ -78,8 +90,8 @@ async function tunnelOn(box: Box, signal: StopSignal | undefined): Promise<Phone
   );
   if (!isWhole(answer) || answer.code !== 0) return null;
   const said = lastJsonObject(answer.stdout);
-  if (said?.on !== true || typeof said.host !== "string" || !HOST_PATTERN.test(said.host))
+  if (said?.on !== true || typeof said.host !== "string" || typeof said.port !== "number")
     return null;
-  const port = typeof said.port === "number" ? portOf(String(said.port)) : null;
-  return port === null ? null : { host: said.host, port };
+  if (!PHONE_HOST_PATTERN.test(said.host) || !PHONE_PORTS.includes(said.port)) return null;
+  return { host: said.host, port: said.port };
 }
