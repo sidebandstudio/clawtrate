@@ -213,6 +213,7 @@ import {
   RETRY_AT_ONCE_MS,
   running,
   rgb,
+  ROW_TIME,
   screen,
   screenText,
   sharedFolders,
@@ -274,6 +275,7 @@ import {
   engineHandedFiles,
   engineInstruction,
   engineLink,
+  enginePicture,
   engineSent,
   engineSkill,
   engineSkills,
@@ -3637,7 +3639,7 @@ describe("the iOS app", () => {
     await gatewayCall("sessions.patch", { key, unread: true });
     const row = (unread: boolean) => ({
       id: `task-${lit(key)}`,
-      text: `${lit(title)}${unread ? ", unread" : ""}`,
+      text: `${lit(title)}${unread ? ", unread" : ""}${ROW_TIME}`,
     });
     try {
       // Read on this read-only connection, kept on the phone: the gateway still calls it unread.
@@ -7507,7 +7509,7 @@ describe("the iOS app", () => {
     await ask(needs.key, "#ask-needs");
     await replied(needs.key, "I'll wait for your answer before I plan the route.");
     await steps("late-question-task-waits", [
-      waitFor({ ...task, text: lit(`${needs.title}, needs you`) }, 120_000),
+      waitFor({ ...task, text: lit(`${needs.title}, needs you`) + ROW_TIME }, 120_000),
     ]);
     await shoot("late-question-waiting-task");
     await steps("late-question-stays-open", [
@@ -7577,7 +7579,7 @@ describe("the iOS app", () => {
     await steps("late-question-default", [
       tap({ id: "back", text: "Back to Pip's tasks" }),
       waitFor(task, 60_000),
-      notSee({ ...task, text: lit(`${needs.title}, needs you`) }),
+      notSee({ ...task, text: lit(`${needs.title}, needs you`) + ROW_TIME }),
       waitFor(cache, 60_000),
       tap(cache),
       waitFor(openCard, 120_000),
@@ -8482,7 +8484,7 @@ describe("the iOS app", () => {
       const since = Date.now();
       await steps("parallel-working", [
         tap({ id: "back", text: "Back to Marlow's tasks" }),
-        ...tasks.map(({ row, title }) => waitFor({ ...row, text: lit(`${title}, working`) })),
+        ...tasks.map(({ row, title }) => waitFor({ ...row, text: lit(`${title}, working, now`) })),
       ]);
       await shoot("parallel-tasks-working");
       const untilMs = Date.now();
@@ -10580,7 +10582,10 @@ describe("the iOS app", () => {
           event === "question.requested" && (payload as { runId?: string })?.runId === runId,
         180_000,
       );
-      const task = { id: `task-${lit(waiting.key)}`, text: lit(`${waiting.title}, needs you`) };
+      const task = {
+        id: `task-${lit(waiting.key)}`,
+        text: lit(`${waiting.title}, needs you`) + ROW_TIME,
+      };
       await steps("value-waiting", [waitFor(task, 120_000)]);
       await take("question-waiting-task", task);
 
@@ -11818,6 +11823,84 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: a bot's picture: Change picture saves a creature to the engine, the profile shows it, and the editor opens on it again after a relaunch",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const [ada] = await engineBots(engine.url, engine.credential, ["Ada"]);
+      const change = { id: "profile-change-picture", text: lit("Change Ada's picture") };
+      const save = { id: "profile-edit-save" };
+      const openProfile: Step[] = [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${ada}` }, 60_000),
+        ...openBotTasks(ada!),
+        waitFor({ id: `bot-tasks-${ada}` }, 20_000),
+        tap({ id: "bot-name", text: "Ada" }),
+        waitFor({ id: "bot-profile" }, 20_000),
+        waitFor(change, 30_000),
+      ];
+      // A picker choice is a radio: iOS gives its state only in its words, never as `checked`.
+      const chosen = (id: string) => ({ id, text: "radio button, checked" });
+      // A row under the editor's header counts as in view before it can be pressed.
+      const choose = (id: string): Step[] => [
+        scrollTo({ id }, "DOWN"),
+        ...tapUntilShown({ id }, chosen(id), id),
+      ];
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        for (const [size, color] of [
+          ["large", "pink"],
+          ["accessibility-extra-extra-extra-large", "sky"],
+        ] as const) {
+          const tag = size === "large" ? "default" : "ax5";
+          textSize(size);
+          launch({ fresh: true, engine: true });
+          await steps(`engine-picture-edit-${tag}`, [
+            ...openProfile,
+            tap(change),
+            waitFor(save, 20_000),
+            ...choose("creature-lantern"),
+            ...choose(`creature-${color}`),
+            waitFor({ ...save, enabled: true }),
+          ]);
+          await shoot(`engine-picture-editor-${tag}`, "dark");
+          await steps(`engine-picture-save-${tag}`, [
+            scrollTo(save, "UP"),
+            tap(save),
+            waitGone(save, 60_000),
+            see(change),
+          ]);
+          await until(
+            "the engine holds the phone's creature",
+            async () => {
+              const saved = await enginePicture(engine.url, engine.credential, ada!);
+              const choice = saved === null ? null : choiceFromPicture(saved);
+              return choice?.family === "lantern" && choice.color === color;
+            },
+            60_000,
+          );
+          await shoot(`engine-picture-profile-${tag}`, "dark");
+          // Read again from the engine: the editor opens on the saved creature.
+          launch({ engine: true });
+          await steps(`engine-picture-reopen-${tag}`, [
+            ...openProfile,
+            tap(change),
+            waitFor(save, 20_000),
+            scrollTo(chosen("creature-lantern"), "DOWN"),
+            scrollTo(chosen(`creature-${color}`), "DOWN"),
+            see({ ...save, enabled: false }),
+          ]);
+          await shoot(`engine-picture-reopened-${tag}`, "dark");
+        }
+      } finally {
+        textSize("large");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
     "on the engine: New bot's set-up ask: Create and set up makes the bot and its main task opens with the ask to set itself up for its job",
     { tags: ["engine"] },
     async () => {
@@ -12324,7 +12407,7 @@ describe("the iOS app", () => {
             waitFor({ id: "usage-open" }),
             tap({ id: "usage-open" }),
             waitFor({ id: "usage-screen" }, 20_000),
-            scrollTo({ text: "No limits reported for (.* and )?Spare\\." }, "DOWN"),
+            scrollTo({ text: "No limits reported for (.* and )?Spare(, as of .*)?\\." }, "DOWN"),
             notSee({ text: ".*: no limits reported\\." }),
             notSee({ id: "usage-limits-retry" }),
           ]);

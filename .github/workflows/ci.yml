@@ -50,9 +50,9 @@ jobs:
   #
   # The engine-package job runs on a pull request only when it changes one of ENGINE_PATHS: the
   # packaging script and the files it imports, the engine and the workspace packages it bundles,
-  # the notices it ships, the install script whose team it reads, and the root files it installs
-  # from. test/ci-engine-gate.test.ts checks
-  # the list against the script's imports. Every push to main runs the job.
+  # the machines package whose macOS floor it holds Node.js to, the notices it ships, the install
+  # script whose team it reads, and the root files it installs from. test/ci-engine-gate.test.ts
+  # checks the list against the script's imports. Every push to main runs the job.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -155,12 +155,13 @@ jobs:
             apps/desktop/packaging/**
             apps/desktop/src/main/identity.ts
             apps/desktop/src/main/carried-plugins.ts
+            apps/desktop/src/main/engine-package.ts
             apps/desktop/src/main/update/**
-            apps/desktop/src/renderer/public/third-party-notices.txt
             site/install.sh
             packages/engine/**
             packages/agents/**
             packages/import/**
+            packages/machines/**
         run: |
           code=true
           macos=true
@@ -492,15 +493,33 @@ jobs:
           [ "$CHANGES" = "success" ]
           [ "$RESULT" = "success" ] || [ "$RESULT" = "skipped" ]
 
-  # `pnpm engine:package` for Linux, unsigned, then the packaged engine run through a link to its
-  # launcher, as an install lays it out. Signed packages are made on the maintainer's Mac.
+  # `pnpm engine:package` for each Linux target on its own architecture, unsigned, then the
+  # packaged engine run through a link to its launcher, as an install lays it out: here, then in a
+  # plain Ubuntu 24.04 container, which has no libatomic of its own, so the run there proves Node.js
+  # finds the one the package carries. patchelf is the version engine-pins.ts pins, from that
+  # release's static build, checked by SHA-256: Ubuntu's is another version, which the packaging
+  # refuses. Each SHA-256 is written as two halves, as engine-pins.ts writes its pins. Signed
+  # packages are made on the maintainer's Mac.
   engine-package:
     needs: changes
     if: needs.changes.outputs.engine == 'true'
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            runner: ubuntu-24.04
+            patchelf: patchelf-0.19.3-x86_64.tar.gz
+            patchelf-sha256: [38861b171079e440b25ac86483284f69, 0d0ee7921dba98b0c8fe04a9b0a11667]
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+            patchelf: patchelf-0.19.3-aarch64.tar.gz
+            patchelf-sha256: [2281dd071995b449b9ce7c53c71d6d56, ec3a280ae1cc66b779442abf624f7c10]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -509,22 +528,43 @@ jobs:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm engine:package --unsigned --targets linux-x64 --version 0.0.0-ci.1
-      - env:
-          TARBALL: .release/engine/0.0.0-ci.1/clawtrate-engine-0.0.0-ci.1-linux-x64.tar.gz
+      # The packaging sets the Linux Node.js's RUNPATH with it.
+      - name: patchelf, at its pinned version
+        env:
+          PATCHELF: ${{ matrix.patchelf }}
+          PATCHELF_SHA256: ${{ join(matrix.patchelf-sha256, '') }}
         run: |
+          curl -fsSL -o "$RUNNER_TEMP/$PATCHELF" "https://github.com/NixOS/patchelf/releases/download/0.19.3/$PATCHELF"
+          echo "$PATCHELF_SHA256  $RUNNER_TEMP/$PATCHELF" | sha256sum -c -
+          sudo tar -xzf "$RUNNER_TEMP/$PATCHELF" -C /usr/local ./bin/patchelf
+          patchelf --version
+      - run: pnpm engine:package --unsigned --targets "$TARGET" --version 0.0.0-ci.1
+      - run: |
           home="$RUNNER_TEMP/engine"
           mkdir -p "$home/program" "$home/bin"
-          tar -xzf "$TARBALL" -C "$home/program"
-          ln -s clawtrate-engine-0.0.0-ci.1-linux-x64 "$home/program/current"
+          tar -xzf ".release/engine/0.0.0-ci.1/clawtrate-engine-0.0.0-ci.1-$TARGET.tar.gz" -C "$home/program"
+          ln -s "clawtrate-engine-0.0.0-ci.1-$TARGET" "$home/program/current"
           ln -s ../program/current/bin/clawtrate-engine "$home/bin/clawtrate-engine"
+          # The patched Node.js's SHA-256, to compare with a Mac's package from the same commit.
+          sha256sum "$home/program/current/lib/node"
           said=$("$home/bin/clawtrate-engine" --version --json)
+          echo "$said"
+          node -e 'const v = JSON.parse(process.argv[1]).version; if (v !== "0.0.0-ci.1") { console.error(`The packaged engine says ${v}.`); process.exit(1); }' "$said"
+      - name: The packaged engine runs on a plain Ubuntu 24.04 server
+        run: |
+          home="$RUNNER_TEMP/engine"
+          if docker run --rm ubuntu:24.04 sh -c 'ls /lib/*/libatomic.so.1 /usr/lib/*/libatomic.so.1' 2>/dev/null; then
+            echo "ubuntu:24.04 has a libatomic of its own, so this run proves nothing." >&2
+            exit 1
+          fi
+          said=$(docker run --rm -v "$home:/engine:ro" ubuntu:24.04 /engine/bin/clawtrate-engine --version --json)
           echo "$said"
           node -e 'const v = JSON.parse(process.argv[1]).version; if (v !== "0.0.0-ci.1") { console.error(`The packaged engine says ${v}.`); process.exit(1); }' "$said"
 
   # The engine package's one check for branch protection, as `scenarios` is the scenario check's.
   # A skipped job counts as passed, and a failed changes job skips engine-package too. This passes
-  # when the job passed, or when the changes job succeeded and chose to skip it.
+  # when the job passed, or when the changes job succeeded and chose to skip it. The job's result
+  # covers both targets: it is a success only when each one's run is.
   engine:
     needs: [changes, engine-package]
     if: always()

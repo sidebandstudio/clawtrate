@@ -253,6 +253,9 @@ export function BotProfile({
     save: IDLE_EFFORT,
   });
   const [effortSaves, setEffortSaves] = useState(0);
+  // The engine refuses fast mode once it holds the new model, so the profile reloads for that model
+  // and the switch unmounts with the press: the refusal is kept here, for the model it was about.
+  const [fastRefused, setFastRefused] = useState<{ model: string | null } | null>(null);
   const at = profileConnection(state, stamp, bot.id);
   const scope = at === null ? null : JSON.stringify([stamp.target, stamp.gatewayId, at, bot.id]);
   const current = () => at !== null && profileConnection(client.store.get(), stamp, bot.id) === at;
@@ -498,16 +501,24 @@ export function BotProfile({
                 <Row name="Files" onPress={onFiles} id="profile-files" />
               </View>
               <View style={{ gap: gap }}>
+                {/* Each name is a heading, as a section's is, for VoiceOver's Headings rotor (#1947). */}
                 <NameValueRow
                   label="Model"
-                  labelProps={{ weight: "medium", testID: "profile-model-label" }}
+                  labelProps={{
+                    weight: "medium",
+                    accessibilityRole: "header",
+                    testID: "profile-model-label",
+                  }}
                   value={modelName}
                   valueProps={{ testID: "profile-model-value" }}
                 />
                 {!noEffort && (
                   <View style={{ gap: S["space-2"] }}>
                     {(at === null || settings.status !== "ready") && (
-                      <NameValueRow label="Effort" labelProps={{ weight: "medium" }} />
+                      <NameValueRow
+                        label="Effort"
+                        labelProps={{ weight: "medium", accessibilityRole: "header" }}
+                      />
                     )}
                     {at !== null && (
                       <Result
@@ -520,7 +531,7 @@ export function BotProfile({
                           <>
                             <NameValueRow
                               label="Effort"
-                              labelProps={{ weight: "medium" }}
+                              labelProps={{ weight: "medium", accessibilityRole: "header" }}
                               value={
                                 value.effort.text
                                   ? levelWord(cleanValue(value.effort))
@@ -568,6 +579,13 @@ export function BotProfile({
                     shown={modelKey !== null && details.status === "loading" ? null : identityStamp}
                     setting={settings.value}
                     model={details.status === "ready" ? details.value : null}
+                    refused={fastRefused !== null && fastRefused.model === bot.model}
+                    onRefused={() =>
+                      setFastRefused({
+                        model:
+                          client.store.get().bots.find((each) => each.id === bot.id)?.model ?? null,
+                      })
+                    }
                   />
                 )}
               </View>
