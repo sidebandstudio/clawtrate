@@ -100,6 +100,12 @@ function itemEvents(
     else turn.messages.set(item.id, text);
     return [{ type: "message", turnId: turn.id, id: item.id, text, streaming: !completed }];
   }
+  if (item.type === "fileChange") {
+    const paths = item.changes.flatMap(({ path, kind }) =>
+      kind.type === "update" && kind.move_path !== null ? [path, kind.move_path] : [path],
+    );
+    turn.changes.set(item.id, paths);
+  }
   const view = workItem(item, completed, hide);
   return view ? [{ type: "work_item", turnId: turn.id, id: item.id, ...view }] : [];
 }

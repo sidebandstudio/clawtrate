@@ -21,7 +21,7 @@ import { codexTurnChoice } from "./models.ts";
 import { permissionPolicy } from "./permissions.ts";
 import type { RateLimitSnapshot } from "./protocol/v2/RateLimitSnapshot.ts";
 import type { TurnStartResponse } from "./protocol/v2/TurnStartResponse.ts";
-import { describeAsk } from "./requests.ts";
+import { describeAsk, ownSettingsRefusal } from "./requests.ts";
 import { handshake, NoAnswerError, Rpc, type RpcId } from "./rpc.ts";
 import { Secrets } from "./scrub.ts";
 import { notificationEffect } from "./notifications.ts";
@@ -238,6 +238,12 @@ export class CodexSession implements AgentSession {
     const elsewhere = ask.codexTurnId && turn?.codexId && ask.codexTurnId !== turn.codexId;
     // Nobody can answer a request outside the running turn, so it is declined at once.
     if (!turn || elsewhere) return this.#rpc.respond(rpcId, ask.reply(ask.parts.map(() => null)));
+    // In ask, a change to the bot's own settings files is refused before the person sees it.
+    const refused =
+      this.#input.permissionMode === "ask"
+        ? ownSettingsRefusal(method, params, this.#input.cwd, (id) => turn.changes.get(id))
+        : undefined;
+    if (refused !== undefined) return this.#rpc.respond(rpcId, refused);
     for (const event of this.#asks.add(rpcId, ask, turn)) this.#emit(event);
   }
 
