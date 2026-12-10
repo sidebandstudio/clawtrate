@@ -99,8 +99,8 @@ async function socketInFront(dir: string, port: number) {
 }
 
 /**
- * The box: its engine in `dir`, and the transport that reaches it. `stop` ends every forward, the
- * owner's client and the engine.
+ * The box: its engine in `dir`, and the transport that reaches it. Its install step waits until
+ * `install.open()`. `stop` ends every forward, the owner's client and the engine.
  */
 export async function madeUpBox(dir: string) {
   const engine = await startEngine({
@@ -116,6 +116,9 @@ export async function madeUpBox(dir: string) {
   });
   await owner.connect({ url: `ws://127.0.0.1:${engine.port}/ws` });
   const fronts: { close(): Promise<void> }[] = [];
+  // The install waits here until `install.open()`, so a test sees the setup while it runs.
+  let open: () => void = () => {};
+  const opened = new Promise<void>((resolve) => (open = resolve));
   const named: Record<string, string> = {
     [TRUE_COMMAND]: "true",
     [LOOK_COMMAND]: "look",
@@ -126,7 +129,7 @@ export async function madeUpBox(dir: string) {
   };
   const installing = scriptCommand(INSTALL_SCRIPT, []);
   const transport: Transport = {
-    async run(_name, command) {
+    async run(_name, command, options) {
       const step = command.startsWith(installing) ? "install" : named[command];
       switch (step) {
         case "true":
@@ -143,6 +146,12 @@ export async function madeUpBox(dir: string) {
             engine: "no",
           });
         case "install":
+          await new Promise<void>((resolve, reject) => {
+            void opened.then(resolve);
+            options.signal?.addEventListener("abort", () => reject(options.signal?.reason), {
+              once: true,
+            });
+          });
           return lines({ result: "installed" });
         case "service":
           return json({ installed: true, running: true, lingering: "on" });
@@ -206,5 +215,5 @@ export async function madeUpBox(dir: string) {
     owner.stop();
     await engine.close();
   };
-  return { transport, stop };
+  return { transport, install: { open: () => open() }, stop };
 }

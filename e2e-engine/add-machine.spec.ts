@@ -89,8 +89,14 @@ test("Another machine, Add: set up over its steps, and the first run goes on the
     await sheet.getByRole("textbox").fill("box");
     await sheet.getByRole("button", { name: "Add" }).click();
 
-    // Setup, a step at a time, until the app works with the machine.
-    await expect(page.getByTestId("machine-run").getByText("box", { exact: true })).toBeVisible();
+    // Setup, a step at a time: held at the install while the page shows it, then let go.
+    const progress = page.getByTestId("machine-run");
+    await expect(progress.getByText("box", { exact: true })).toBeVisible();
+    await expect(progress.getByText("Step 2 of 4")).toBeVisible();
+    await expect(progress.getByText("Connected over SSH", { exact: true })).toBeVisible();
+    await expect(progress.getByText("As sam, with your own SSH setup.")).toBeVisible();
+    await expect(progress.getByText("Installing Clawtrate on box…", { exact: true })).toBeVisible();
+    box.install.open();
     const first = page.getByTestId("first-run");
     await expect(first.getByRole("heading", { name: "Where your bots live" })).toBeVisible({
       timeout: 30_000,
