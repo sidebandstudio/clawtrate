@@ -145,10 +145,20 @@ describe("a bot's own settings files", () => {
   it("go by where a path really leads, not by how it reads", () => {
     const { root, bot, other } = folders();
     const listed = ownSettings(bot);
-    // Read as written, this is the bot's `bot.json`; the link leads it to the other folder's.
+    // Resolved, this leads to the other folder's `bot.json`; as spelled it names the bot's own, so
+    // it is refused either way. A link that leads to the other folder's file is not.
     mkdirSync(join(other, "deep"));
     symlinkSync(join(other, "deep"), join(bot, "away"));
-    expect(listed([bot, "away", "..", "bot.json"].join(sep))).toBe(false);
+    expect(listed([bot, "away", "..", "bot.json"].join(sep))).toBe(true);
+    symlinkSync(join(other, "bot.json"), join(bot, "theirs.json"));
+    expect(listed(join(bot, "theirs.json"))).toBe(false);
+    expect(listed([bot, "away", "..", "..", "other", "bot.json"].join(sep))).toBe(false);
+    // But a path whose spelling, its `..` taken from the text, names a listed place is one, as a
+    // program that tidies a path before writing it would reach it.
+    symlinkSync(join(other, "deep"), join(bot, ".claude", "skills", "out"));
+    const spelled = [bot, ".claude", "skills", "out", "..", "..", "settings.json"].join(sep);
+    expect(listed(spelled)).toBe(true);
+    expect(namesOwnSettings(`echo x > ${spelled}`, bot, bot)).toBe(true);
     // Files of the same names elsewhere, and other files in the bot's folder.
     expect(listed(join(other, "bot.json"))).toBe(false);
     expect(listed(join(other, ".claude", "settings.json"))).toBe(false);

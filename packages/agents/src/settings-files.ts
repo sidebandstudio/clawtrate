@@ -3,7 +3,7 @@
 // be put to the person, who is told nothing, and the bot is told `OWN_SETTINGS_REFUSAL`. A file is
 // one of them by where it really is, not by how a path spells it (`systemPath` in `paths.ts`).
 
-import { basename, isAbsolute, join, sep } from "node:path";
+import { basename, isAbsolute, join, normalize, sep } from "node:path";
 import { type Lookups, SYSTEM_LOOKUPS, sameEntry, systemPath } from "./paths.ts";
 
 /** What the bot is told when it tries. */
@@ -84,10 +84,17 @@ export class OwnSettings {
     );
   }
 
-  /** Whether the absolute `path`, as resolved (`systemPath`), reaches a listed place. */
+  /**
+   * Whether the absolute `path` reaches a listed place: as resolved (`systemPath`), or as spelled,
+   * its `.` and `..` taken from the text, then resolved, as a program that tidies a path first
+   * would write it.
+   */
   path(path: string, look: Lookups = this.#look): boolean {
-    const at = systemPath(path, look);
-    return this.#places.some((place) => sameEntry(at, place, look));
+    for (const spelling of new Set([path, normalize(path)])) {
+      const at = systemPath(spelling, look);
+      if (this.#places.some((place) => sameEntry(at, place, look))) return true;
+    }
+    return false;
   }
 
   /**
