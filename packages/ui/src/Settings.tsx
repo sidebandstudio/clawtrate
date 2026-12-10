@@ -5,6 +5,7 @@
 // connection's facts on its Details page. A modal dialog: focus stays inside it,
 // Escape closes it, and focus returns to where it was.
 
+import { OtherComputerPane, WayInRow } from "./OtherComputer.tsx";
 import {
   INTERACTIVE_SCOPES,
   LOCAL_ROUTE_ONLY,
@@ -1655,7 +1656,11 @@ export function Settings({
   // On the engine this section is the computer the bots run on: its state, Details with its
   // version, and paired devices, which aren't read yet. A window can't connect or disconnect it.
   const computer = connection.computer ?? "this computer";
-  const enginePane = (
+  const enginePane = connection.otherComputer?.current ? (
+    <div className="settings-cards">
+      <OtherComputerPane connection={connection} />
+    </div>
+  ) : (
     <div className="settings-cards">
       <div className="facts settings-card">
         <div className="settings-card-row settings-gateway-row">
@@ -1682,6 +1687,7 @@ export function Settings({
         <NotYetRow thing="Connecting a phone" />
       </div>
       {phoneCard}
+      <WayInRow connection={connection} />
     </div>
   );
   const engineDetails = (

@@ -167,7 +167,8 @@ export async function withOtherComputer(
     if (kept === null) return state;
     const on = kept.current && remote !== null;
     const name = (on && remote!.state.connection.gatewayName) || kept.name || computerOf(kept.host);
-    const otherComputer: OtherComputer = { name, host: kept.host, current: on };
+    const here = localClient.state.connection.computer ?? "this computer";
+    const otherComputer: OtherComputer = { name, host: kept.host, current: on, here };
     const connection = on
       ? // Its engine, said by its name, before its first welcome too.
         { ...state.connection, engine: true as const, computer: name, otherComputer }

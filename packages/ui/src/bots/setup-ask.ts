@@ -28,10 +28,17 @@ export type SetupAsk = {
   id?: string;
   /** On the engine, why its last send was refused, in the engine's words: shown under its button. */
   refused?: string;
+  /**
+   * On the engine, for a bot a bot made: its whole job as read from it, shown before the ask is
+   * pressed. The ask itself doesn't repeat it: the bot has it whole as its own instructions.
+   */
+  job?: string;
 };
 
 export const JOB_PROMPT = "What is it for?";
 export const JOB_ROW = "What it's for";
+/** On the engine, the ask a bot a bot made is sent: its job is already its own instructions. */
+export const MADE_SETUP_ASK = "Set yourself up for the job you were made for.";
 /** The job field's example (New bot). */
 export const JOB_EXAMPLE = "For example: keeps my reading list and tells me what to read next";
 /** New bot's button on its last step: it makes the bot and asks it to set itself up. */

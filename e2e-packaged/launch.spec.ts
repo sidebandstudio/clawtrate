@@ -244,10 +244,11 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   }));
   expect(page_.require).toBe("undefined");
   expect(page_.process).toBe("undefined");
-  // The whole bridge: eight functions, the platform name and `notifications`. `attach` hands a
+  // The whole bridge: ten functions, the platform name and `notifications`. `attach` hands a
   // file's bytes to the main process for a later message, `save` hands it the bytes of a file
   // the Work pane holds to save where the person chooses, `openPicture` hands it a PNG the
-  // page drew of a picture to open in the default app, `setBadge` gives it the number of
+  // page drew of a picture to open in the default app, `pasteSetupLink` reads a setup link and
+  // nothing else from the clipboard, `setBadge` gives it the number of
   // unread tasks for the dock badge, `onChatLink` hears each Clawtrate link the main process
   // validated, never the raw link, and `notifications` keeps each bot's switch and hears the
   // notification the person chose; anything else here is a regression.
@@ -259,6 +260,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "onChatLink",
     "onState",
     "openPicture",
+    "pasteSetupLink",
     "platform",
     "save",
     "saveHanded",
