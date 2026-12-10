@@ -10,13 +10,13 @@ import { contextFor, expect, openFixture, picture, SIZES, type Theme } from "./f
 const FIRST = "scene=first-bot&access=admin&accounts=none&other=connected";
 
 const FOUND = [
-  { name: "devbox1", from: ["ssh", "tailscale"], windows: false, online: null },
+  { name: "studio", from: ["ssh", "tailscale"], windows: false, online: null },
   { name: "mac-mini", from: ["ssh"], windows: false, online: null },
-  { name: "mainpc", from: ["tailscale"], windows: true, online: true },
+  { name: "gamebox", from: ["tailscale"], windows: true, online: true },
 ];
 
 const SHOWN = [
-  "ssh -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o VerifyHostKeyDNS=no devbox1 'sh -s -- 0.9.0 https://example.com/engine.tgz' < install.sh",
+  "ssh -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o VerifyHostKeyDNS=no studio 'sh -s -- 0.9.0 https://example.com/engine.tgz' < install.sh",
 ];
 
 const AGENTS: EngineAgent[] = [
@@ -139,7 +139,7 @@ async function added(page: Page, name = "homelab") {
   return page.getByTestId("machine-run");
 }
 
-const REACHED = { state: "reached", user: "sam", hostName: "devbox1.example.net", port: 22 };
+const REACHED = { state: "reached", user: "sam", hostName: "studio.example.net", port: 22 };
 const LOOKED = {
   state: "ready-to-install",
   system: "linux",
@@ -153,7 +153,7 @@ const RUNNING = {
   state: "running",
   lingering: null,
   lingerCommand: null,
-  phone: { host: "devbox1.example.ts.net", port: 8443 },
+  phone: { host: "studio.example.net", port: 8443 },
 };
 
 /** Each step running, with the results before it. */
@@ -298,10 +298,10 @@ for (const theme of ["dark", "light"] as const) {
           shown.getByText("Found on your Tailscale and in your SSH settings"),
         ).toBeVisible();
         await expect(shown.getByText("Found in your SSH settings")).toBeVisible();
-        await expect(shown.getByRole("button", { name: "Use devbox1" })).toBeVisible();
+        await expect(shown.getByRole("button", { name: "Use studio" })).toBeVisible();
         await expect(shown.getByRole("button", { name: "Use this Mac" })).toBeVisible();
         await expect(shown.getByText("Clawtrate can't run bots on Windows yet.")).toBeVisible();
-        await expect(shown.getByRole("button", { name: "Use mainpc" })).toHaveCount(0);
+        await expect(shown.getByRole("button", { name: "Use gamebox" })).toHaveCount(0);
         await expect(shown.getByRole("button", { name: "Start" })).toBeDisabled();
         // Listed only: nothing was dialled.
         expect(await calls(page)).toEqual([{ type: "machinesFound" }]);
@@ -331,7 +331,7 @@ for (const theme of ["dark", "light"] as const) {
         );
         const refused = page.getByTestId("add-machine");
         await expect(refused.getByRole("alert")).toHaveText(
-          "That isn't a name ssh can use. Try one like devbox1 or you@server.example.com.",
+          "That isn't a name ssh can use. Try one like homelab or you@server.example.com.",
         );
         await expect(refused.getByRole("textbox")).toHaveValue("-o proxy");
         await picture(page, name("bad-name"));
@@ -340,9 +340,9 @@ for (const theme of ["dark", "light"] as const) {
       for (const [n, step, results] of STEPS)
         test(`2: step ${n} of 4 running`, async ({ page }) => {
           await open(page, FOUND, theme);
-          await page.getByRole("button", { name: "Use devbox1" }).click();
-          expect(await calls(page)).toContainEqual({ type: "machineAdd", name: "devbox1" });
-          await machineRun(page, run("devbox1", step, "running", results));
+          await page.getByRole("button", { name: "Use studio" }).click();
+          expect(await calls(page)).toContainEqual({ type: "machineAdd", name: "studio" });
+          await machineRun(page, run("studio", step, "running", results));
           const shown = page.getByTestId("machine-run");
           await expect(shown.getByText(`Step ${n} of 4`)).toBeVisible();
           await expect(shown.getByText("You can leave this page. Setup carries on.")).toBeVisible();
@@ -351,8 +351,8 @@ for (const theme of ["dark", "light"] as const) {
 
       test("2: the install step's Show what runs, open", async ({ page }) => {
         await open(page, FOUND, theme);
-        await page.getByRole("button", { name: "Use devbox1" }).click();
-        await machineRun(page, run("devbox1", "installing", "running", STEPS[1]![2]));
+        await page.getByRole("button", { name: "Use studio" }).click();
+        await machineRun(page, run("studio", "installing", "running", STEPS[1]![2]));
         const shown = page.getByTestId("machine-run");
         await shown.getByRole("button", { name: "Show what runs" }).click();
         await expect(shown.getByText(SHOWN[0]!)).toBeVisible();
@@ -429,26 +429,26 @@ test.describe("Where your bots live: each other stopped state, dark, at 1440", (
 
   test("5: a Tailscale name says to check Tailscale", async ({ page }) => {
     await open(page);
-    await page.getByRole("button", { name: "Use devbox1" }).click();
+    await page.getByRole("button", { name: "Use studio" }).click();
     await machineRun(
       page,
-      run("devbox1", "connected", "stopped", { reach: { state: "unreachable" } }),
+      run("studio", "connected", "stopped", { reach: { state: "unreachable" } }),
     );
     await expect(
-      page.getByText("Check that devbox1 is on and connected to Tailscale. Then press Try again."),
+      page.getByText("Check that studio is on and connected to Tailscale. Then press Try again."),
     ).toBeVisible();
     await picture(page, "where-bots-live-unreachable-tailscale-dark-1440.png");
   });
 
   test("4: a Windows machine, said under the field", async ({ page }) => {
     await open(page);
-    await added(page, "mainpc");
+    await added(page, "gamebox");
     await machineRun(
       page,
-      run("mainpc", "connected", "stopped", { reach: REACHED, look: { state: "windows" } }),
+      run("gamebox", "connected", "stopped", { reach: REACHED, look: { state: "windows" } }),
     );
     await expect(page.getByTestId("add-machine").getByRole("alert")).toHaveText(
-      "mainpc runs Windows. Clawtrate can't run bots on Windows yet.",
+      "gamebox runs Windows. Clawtrate can't run bots on Windows yet.",
     );
     await picture(page, "where-bots-live-windows-dark-1440.png");
   });

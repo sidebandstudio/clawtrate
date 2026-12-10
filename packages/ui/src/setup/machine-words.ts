@@ -3,7 +3,7 @@
 // result's `state` (and `at`), and takes nothing of the result's but the machine's name, the SSH
 // user it was reached as, and the two commands the package builds (`runOnce`, `lingerCommand`).
 // `here` is this computer as the app says it: "this Mac", or "this PC".
-import type { FoundMachine, MachineCall, MachineResult, MachineRun } from "@clawtrate/core";
+import type { MachineCall, MachineResult, MachineRun } from "@clawtrate/core";
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -28,11 +28,11 @@ export const MACHINE_WORDS = {
   start: "Start",
   // Add a machine.
   addTitle: "Add a machine",
-  addLede: "The name you use with ssh, like devbox1 or you@server.example.com.",
+  addLede: "The name you use with ssh, like homelab or you@server.example.com.",
   add: "Add",
   setupCode: "Have a setup code?",
   addFine: "Clawtrate uses your own SSH setup and keeps no keys or passwords.",
-  badName: "That isn't a name ssh can use. Try one like devbox1 or you@server.example.com.",
+  badName: "That isn't a name ssh can use. Try one like homelab or you@server.example.com.",
   runsWindows: (name: string) => `${name} runs Windows. Clawtrate can't run bots on Windows yet.`,
   // Setup, a step at a time.
   step: (n: number) => `Step ${n} of 4`,
@@ -147,11 +147,6 @@ export function stoppedAt(run: MachineRun): { call: MachineCall; result: Machine
   }
   return null;
 }
-
-/** A name ssh reaches over Tailscale: found there, or under `.ts.net`. */
-export const tailscaleName = (name: string, found: readonly FoundMachine[]) =>
-  name.toLowerCase().endsWith(".ts.net") ||
-  found.some((each) => each.name === name && each.from.includes("tailscale"));
 
 /**
  * The desk's words for the result a run stopped at, or null for a state the desk has none for.

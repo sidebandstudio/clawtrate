@@ -10,7 +10,7 @@ import { useBridge } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { ChevronIcon, CloseIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { useOpenOtherComputer } from "../OtherComputer.tsx";
+import { isTailscaleHost, useOpenOtherComputer } from "../OtherComputer.tsx";
 import { Code } from "./FirstRun.tsx";
 import { AddIcon, LaptopIcon, ServerIcon } from "./machine-icons.tsx";
 import {
@@ -18,13 +18,17 @@ import {
   MACHINE_WORDS as W,
   stoppedAt,
   stopWords,
-  tailscaleName,
   type LinePart,
   type StopWords,
 } from "./machine-words.ts";
 import "./first-run.css";
 
 const HERO = firstChoice("clawling", "blue");
+
+/** A name ssh reaches over Tailscale: found there, or a Tailscale address. */
+const tailscaleName = (name: string, found: readonly FoundMachine[]) =>
+  isTailscaleHost(name) ||
+  found.some((each) => each.name === name && each.from.includes("tailscale"));
 
 function Mark({ children }: { children: ReactNode }) {
   return (
