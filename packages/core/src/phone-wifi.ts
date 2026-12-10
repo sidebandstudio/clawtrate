@@ -9,6 +9,12 @@ export type LanState = {
   on: boolean;
   /** While its listener is open. */
   listening: boolean;
+  /**
+   * To the engine's owner only, while it is on and does not listen: why (its port taken by another
+   * program, its certificate missing, or anything else), and the port it keeps there.
+   */
+  reason?: "port-taken" | "no-certificate" | "failed";
+  port?: number;
 };
 
 /**

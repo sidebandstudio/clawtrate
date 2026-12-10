@@ -159,3 +159,81 @@ test.describe("A phone on the same Wi-Fi, when it can't turn on", () => {
       await picture(page, `this-mac-phone-${wifi}-dark-1440.png`);
     });
 });
+
+test.describe("A phone on the same Wi-Fi, when Remove or Turn off sharing fails", () => {
+  for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
+    test.describe(`at ${size.name}`, () => {
+      test.use(contextFor(size));
+
+      test("Turn off sharing failed: it stays open, says so, with Try again", async ({ page }) => {
+        const settings = await computer(page, "sharing-off-fails", "dark");
+        await settings.getByRole("button", { name: "Turn off sharing…" }).click();
+        const ask = page.getByTestId("sharing-off");
+        await ask.getByRole("button", { name: "Turn off sharing" }).click();
+        await expect(ask.getByTestId("sharing-off-failed")).toHaveText(
+          "Couldn't turn off sharing. It may still be on. Press Try again.",
+        );
+        await expect(ask.getByRole("button", { name: "Try again" })).toBeVisible();
+        await expect(ask.getByRole("button", { name: "Cancel" })).toBeVisible();
+        await picture(page, `this-mac-phone-sharing-off-failed-dark-${size.name}.png`);
+      });
+
+      test("Remove failed: panel 2 stays open, says so, with Try again", async ({ page }) => {
+        const shown = await sheet(page, "remove-fails", "dark");
+        await shown.getByRole("button", { name: "Turn on" }).click();
+        await expect(shown.getByText("iPhone is connected")).toBeVisible();
+        await shown.getByRole("button", { name: "Remove" }).click();
+        await page.getByTestId("phone-remove").getByRole("button", { name: "Remove" }).click();
+        await expect(shown.getByTestId("phone-remove-failed")).toHaveText(
+          "Couldn't remove iPhone. It may still be connected. Press Try again.",
+        );
+        await expect(shown.getByRole("button", { name: "Try again" })).toBeVisible();
+        await picture(page, `this-mac-phone-remove-failed-dark-${size.name}.png`);
+      });
+    });
+});
+
+test.describe("A phone on the same Wi-Fi, with the Wi-Fi already on", () => {
+  test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
+
+  test("Making a code… while the code is made", async ({ page }) => {
+    const settings = await computer(page, "on", "dark");
+    await hold(page);
+    await settings
+      .getByTestId("this-mac-phone")
+      .getByRole("button", { name: "Make a code" })
+      .click();
+    await expect(
+      settings.getByTestId("this-mac-phone").getByRole("button", { name: "Making a code…" }),
+    ).toBeVisible();
+    await picture(page, "this-mac-phone-making-code-dark-1440.png");
+    await release(page);
+    await expect(page.getByTestId("phone-leads")).toHaveText(LEADS);
+  });
+
+  test("on and not listening: the sheet opens on the refusal it knows", async ({ page }) => {
+    const settings = await computer(page, "not-listening", "dark");
+    await settings
+      .getByTestId("this-mac-phone")
+      .getByRole("button", { name: "Make a code" })
+      .click();
+    const shown = page.getByTestId("this-mac-phone-sheet");
+    await expect(shown.getByTestId("wifi-problem")).toHaveText(
+      "Another program on this Mac is using port 4791. Close it, then press Try again.",
+    );
+    await expect(shown.getByRole("button", { name: "Try again" })).toBeVisible();
+    await picture(page, "this-mac-phone-wifi-not-listening-dark-1440.png");
+  });
+
+  test("on and not listening: the Sharing card says so in grey, with why", async ({ page }) => {
+    const settings = await computer(page, "not-listening", "dark");
+    const card = settings.getByTestId("this-mac-sharing");
+    await expect(card.getByText("Not reachable on your Wi-Fi right now.")).toBeVisible();
+    await expect(
+      card.getByText(
+        "Another program on this Mac is using port 4791. Close it, then press Try again.",
+      ),
+    ).toBeVisible();
+    await picture(page, "this-mac-phone-sharing-not-listening-dark-1440.png");
+  });
+});

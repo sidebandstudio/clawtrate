@@ -40,6 +40,7 @@ export const PHONE_SHEET_WORDS = {
   copy: "Copy code",
   copied: "Copied.",
   newCode: "Make a new code",
+  making: "Making a code…",
   expired: "This code has expired.",
   joined: (name: string) => `${name} is connected`,
   joinedLine: "It can do everything in Clawtrate on this computer.",
@@ -48,6 +49,9 @@ export const PHONE_SHEET_WORDS = {
   done: "Done",
   removeTitle: (name: string) => `Remove ${name}?`,
   removeLine: "It stops working at once and needs a new setup code to connect again.",
+  removeFailed: (name: string) =>
+    `Couldn't remove ${name}. It may still be connected. Press Try again.`,
+  tryAgain: "Try again",
   cancel: "Cancel",
   close: "Close",
 } as const;
@@ -111,24 +115,48 @@ function CopyCode({ link }: { link: string }) {
 
 /**
  * Panel 1, the expired code, and panel 2 once `joined` names the phone that joined with this code.
- * `onRemove` is called with that phone after Remove has asked first; `onNewCode` asks the page for
- * a new code.
+ * `onRemove` is called with that phone after Remove has asked first, and says whether it was
+ * removed; the page closes the sheet when it was, and the sheet stays with Try again when it
+ * wasn't. `onNewCode` asks the page for a new code; `making` while it is made.
  */
 export function PhoneCodeSheet({
   code,
   joined,
+  making = false,
   onNewCode,
   onRemove,
   onClose,
 }: {
   code: ShownPhoneCode;
   joined: JoinedPhone | null;
+  making?: boolean;
   onNewCode: () => void;
-  onRemove: (phone: JoinedPhone) => void;
+  onRemove: (phone: JoinedPhone) => Promise<"removed" | "failed">;
   onClose: () => void;
 }) {
   const expired = useExpired(code.expiresAtMs);
   const [asking, setAsking] = useState(false);
+  const [removal, setRemoval] = useState<"removing" | "failed" | null>(null);
+  const remove = (phone: JoinedPhone) => {
+    setRemoval("removing");
+    onRemove(phone).then(
+      (answer) => setRemoval(answer === "removed" ? null : "failed"),
+      () => setRemoval("failed"),
+    );
+  };
+  const newCode = (primary: boolean) => (
+    <button
+      type="button"
+      className="button"
+      data-variant={primary ? "primary" : undefined}
+      aria-disabled={making || undefined}
+      onClick={() => {
+        if (!making) onNewCode();
+      }}
+    >
+      {making ? W.making : W.newCode}
+    </button>
+  );
   const titleRef = useRef<HTMLDivElement>(null);
   const screen = joined ? "joined" : expired ? "expired" : "code";
   // A sheet that changes its content moves focus to its title.
@@ -147,9 +175,7 @@ export function PhoneCodeSheet({
           </p>
           <div className="b-actions phone-sheet-foot">
             <CopyCode link={code.link} />
-            <button type="button" className="button" onClick={onNewCode}>
-              {W.newCode}
-            </button>
+            {newCode(false)}
           </div>
         </>
       )}
@@ -158,49 +184,83 @@ export function PhoneCodeSheet({
           <p className="phone-sheet-line" role="status" data-testid="phone-expired">
             {W.expired}
           </p>
-          <div className="b-actions phone-sheet-foot">
-            <button type="button" className="button" data-variant="primary" onClick={onNewCode}>
-              {W.newCode}
-            </button>
-          </div>
+          <div className="b-actions phone-sheet-foot">{newCode(true)}</div>
         </>
       )}
       {screen === "joined" && joined && (
         <>
-          <div className="phone-sheet-joined" role="status">
-            <span className="phone-sheet-mark" aria-hidden="true">
-              <CheckIcon />
-            </span>
-            <p className="phone-sheet-scan">{W.joined(joined.name)}</p>
-            <p className="phone-sheet-line">{W.joinedLine}</p>
-          </div>
-          <p className="phone-sheet-fine">{W.notYours}</p>
-          <div className="b-actions phone-sheet-foot">
-            <button
-              type="button"
-              className="button"
-              data-tone="danger"
-              onClick={() => setAsking(true)}
-            >
-              {W.remove}
-            </button>
-            <button type="button" className="button" data-variant="primary" onClick={onClose}>
-              {W.done}
-            </button>
-          </div>
+          <JoinedPanel
+            phone={joined}
+            removal={removal}
+            onRemove={() => {
+              // Asked first once; after a failure, Try again removes at once.
+              if (removal === "failed") remove(joined);
+              else if (removal === null) setAsking(true);
+            }}
+            onDone={onClose}
+          />
           {asking && (
             <RemoveAsk
               name={joined.name}
               onCancel={() => setAsking(false)}
               onRemove={() => {
                 setAsking(false);
-                onRemove(joined);
+                remove(joined);
               }}
             />
           )}
         </>
       )}
     </div>
+  );
+}
+
+/**
+ * Panel 2: the phone that joined, with Remove and Done. A removal that failed says so in place of
+ * the fine line, and Remove becomes Try again.
+ */
+export function JoinedPanel({
+  phone,
+  removal,
+  onRemove,
+  onDone,
+}: {
+  phone: JoinedPhone;
+  removal: "removing" | "failed" | null;
+  onRemove: () => void;
+  onDone: () => void;
+}) {
+  return (
+    <>
+      <div className="phone-sheet-joined" role="status">
+        <span className="phone-sheet-mark" aria-hidden="true">
+          <CheckIcon />
+        </span>
+        <p className="phone-sheet-scan">{W.joined(phone.name)}</p>
+        <p className="phone-sheet-line">{W.joinedLine}</p>
+      </div>
+      {removal === "failed" ? (
+        <p className="form-error" role="alert" data-testid="phone-remove-failed">
+          {W.removeFailed(phone.name)}
+        </p>
+      ) : (
+        <p className="phone-sheet-fine">{W.notYours}</p>
+      )}
+      <div className="b-actions phone-sheet-foot">
+        <button
+          type="button"
+          className="button"
+          data-tone="danger"
+          aria-disabled={removal === "removing" || undefined}
+          onClick={onRemove}
+        >
+          {removal === "failed" ? W.tryAgain : W.remove}
+        </button>
+        <button type="button" className="button" data-variant="primary" onClick={onDone}>
+          {W.done}
+        </button>
+      </div>
+    </>
   );
 }
 

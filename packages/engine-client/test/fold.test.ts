@@ -432,6 +432,21 @@ describe("the shell and the connection", () => {
     expect(foldShell(on, { ...shell("Garden"), lan }, read)).toBe(on);
     const off = foldShell(on, { ...shell("Garden"), lan: { on: false, listening: false } }, read);
     expect(off.connection.lan).toEqual({ on: false, listening: false });
+    // To the engine's owner alone, why it doesn't listen and the port it keeps there.
+    const asOwner = {
+      ...initialState,
+      connection: { ...initialState.connection, scopes: ["owner"] },
+    };
+    const taken = { on: true, listening: false, reason: "port-taken" as const, port: 4791 };
+    expect(foldShell(asOwner, { ...shell("Garden"), lan: taken }, read).connection.lan).toEqual(
+      taken,
+    );
+    expect(
+      foldShell(initialState, { ...shell("Garden"), lan: taken }, read).connection.lan,
+    ).toEqual({
+      on: true,
+      listening: false,
+    });
     // An engine that can't listen there gives no `lan`, and the connection shows none.
     expect(foldShell(off, shell("Garden"), read).connection).not.toHaveProperty("lan");
   });

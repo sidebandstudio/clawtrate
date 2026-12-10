@@ -12,13 +12,21 @@ import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { PhoneCodeSheet, PHONE_SHEET_WORDS, type ShownPhoneCode } from "../src/PhoneCodeSheet.tsx";
+import {
+  JoinedPanel,
+  PhoneCodeSheet,
+  PHONE_SHEET_WORDS,
+  type ShownPhoneCode,
+} from "../src/PhoneCodeSheet.tsx";
 import {
   computerName,
   joinedWith,
+  knownProblem,
+  PhoneRow,
   problemLine,
   ThisMacPhoneCards,
   ThisMacSharing,
+  TurnOffSharingBody,
   WIFI_WORDS,
   WifiOffer,
   wifiOffered,
@@ -73,13 +81,18 @@ const wifiCode: ShownPhoneCode = {
   expiresAtMs: EXPIRES,
 };
 
-const sheet = (code: ShownPhoneCode, joined: { deviceId: string; name: string } | null = null) =>
+const sheet = (
+  code: ShownPhoneCode,
+  joined: { deviceId: string; name: string } | null = null,
+  making = false,
+) =>
   render(
     createElement(PhoneCodeSheet, {
       code,
       joined,
+      making,
       onNewCode() {},
-      onRemove() {},
+      onRemove: async () => "removed" as const,
       onClose() {},
     }),
   );
@@ -206,5 +219,94 @@ describe("a phone on the same Wi-Fi as this Mac", () => {
     expect(WIFI_WORDS.turnOffLine("this Mac")).toBe(
       "Every phone and other app is removed, and this Mac can no longer be reached from them. Each needs a new setup code afterwards.",
     );
+  });
+
+  it("stays open when Turn off sharing failed, says so, and offers Try again beside Cancel", () => {
+    const body = (state: "asking" | "busy" | "failed") =>
+      render(
+        createElement(TurnOffSharingBody, {
+          here: "this Mac",
+          state,
+          onCancel() {},
+          onTurnOff() {},
+        }),
+      );
+    const asking = body("asking");
+    expect(asking).toContain(">Turn off sharing</button>");
+    expect(asking).not.toContain("Couldn't turn off sharing.");
+    const failed = body("failed");
+    expect(failed).toContain("Couldn't turn off sharing. It may still be on. Press Try again.");
+    expect(failed).toContain(">Try again</button>");
+    expect(failed).toContain(">Cancel</button>");
+    expect(failed).not.toContain(">Turn off sharing</button>");
+  });
+
+  it("keeps panel 2 open when Remove failed, says so, and offers Try again", () => {
+    const panel = (removal: "removing" | "failed" | null) =>
+      render(
+        createElement(JoinedPanel, {
+          phone: { deviceId: "device-1", name: "iPhone" },
+          removal,
+          onRemove() {},
+          onDone() {},
+        }),
+      );
+    expect(panel(null)).toContain("If that wasn't your phone, remove it.");
+    const failed = panel("failed");
+    expect(failed).toContain("Couldn't remove iPhone. It may still be connected. Press Try again.");
+    expect(failed).toContain(">Try again</button>");
+    expect(failed).toContain("iPhone is connected");
+    expect(failed).toContain(">Done</button>");
+    expect(failed).not.toContain("If that wasn't your phone, remove it.");
+  });
+
+  it("reads Making a code… while a code is made, on the row and on the sheet", () => {
+    const row = (making: boolean) => render(createElement(PhoneRow, { making, onPress() {} }));
+    expect(row(false)).toContain(">Make a code</button>");
+    expect(row(true)).toContain(">Making a code…</button>");
+    expect(row(true)).toContain('aria-disabled="true"');
+    expect(sheet(wifiCode, null, true)).toContain(">Making a code…</button>");
+    expect(sheet(wifiCode, null, false)).toContain(">Make a new code</button>");
+  });
+
+  it("opens on the refusal it already knows while the Wi-Fi is on and doesn't listen", () => {
+    expect(knownProblem({ on: true, listening: false, reason: "port-taken", port: 4791 })).toEqual({
+      kind: "port-taken",
+      port: 4791,
+    });
+    expect(knownProblem({ on: true, listening: false, reason: "no-certificate" })).toEqual({
+      kind: "failed",
+    });
+    expect(knownProblem({ on: true, listening: false, reason: "failed" })).toEqual({
+      kind: "failed",
+    });
+    // Port taken with no port known is anything else.
+    expect(knownProblem({ on: true, listening: false, reason: "port-taken" })).toEqual({
+      kind: "failed",
+    });
+    expect(knownProblem({ on: true, listening: true })).toBeNull();
+    expect(knownProblem({ on: false, listening: false })).toBeNull();
+    expect(knownProblem({ on: true, listening: false })).toBeNull();
+    expect(knownProblem(undefined)).toBeNull();
+    const html = offer({ kind: "problem", answer: { kind: "port-taken", port: 4791 } });
+    expect(html).toContain(
+      "Another program on this Mac is using port 4791. Close it, then press Try again.",
+    );
+    expect(html).toContain(">Try again</button>");
+  });
+
+  it("says in grey on the Sharing card that the Wi-Fi isn't reachable, with why", () => {
+    const lan = { on: true, listening: false, reason: "port-taken" as const, port: 4791 };
+    const html = render(
+      createElement(ThisMacSharing, { connection: owner({ lan }) }),
+      owner({ lan }),
+    );
+    expect(html).toContain("Not reachable on your Wi-Fi right now.");
+    expect(html).toContain('data-state="not-listening"');
+    expect(html).toContain(
+      "Another program on this Mac is using port 4791. Close it, then press Try again.",
+    );
+    expect(html).not.toContain("Reachable on your Wi-Fi<");
+    expect(html).toContain(">Turn off sharing…</button>");
   });
 });

@@ -5,7 +5,7 @@
 // out of the IPC handler.
 
 import type { BridgeCommand, BridgeResultFor } from "@clawtrate/core";
-import { phoneWifiCode, removePhone, sharingOff, type OwnerCalls } from "../host/phone-wifi.ts";
+import type { PhoneWifiHost } from "../host/phone-wifi.ts";
 
 export type PhoneWifiCommand = Extract<
   BridgeCommand,
@@ -17,20 +17,20 @@ export const isPhoneWifiCommand = (command: BridgeCommand): command is PhoneWifi
   command.type === "phoneRemove" ||
   command.type === "sharingOff";
 
-/** One of them, on `engine`, this computer's own; refused on a host without it. */
+/** One of them, on `phone`, this computer's own engine's; refused on a host without it. */
 export async function answerPhoneWifiCommand<C extends PhoneWifiCommand>(
   command: C,
-  engine: OwnerCalls | null,
+  phone: PhoneWifiHost | null,
   caller: () => boolean,
 ): Promise<BridgeResultFor<C>> {
   type Answer = BridgeResultFor<C>;
-  if (engine === null || !caller()) return { kind: "failed" } as Answer;
+  if (phone === null || !caller()) return { kind: "failed" } as Answer;
   switch (command.type) {
     case "phoneWifiCode":
-      return (await phoneWifiCode(engine, caller)) as Answer;
+      return (await phone.code(caller)) as Answer;
     case "phoneRemove":
-      return (await removePhone(engine, command.deviceId, caller)) as Answer;
+      return (await phone.remove(command.deviceId, caller)) as Answer;
     default:
-      return (await sharingOff(engine, caller)) as Answer;
+      return (await phone.sharingOff(caller)) as Answer;
   }
 }

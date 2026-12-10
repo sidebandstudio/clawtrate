@@ -5,7 +5,7 @@
 // open, and its pin only inside its link.
 
 import type { ConnectionState, HostInfo, PhoneWifiCode } from "@clawtrate/core";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "./bridge.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
@@ -30,6 +30,7 @@ export const WIFI_WORDS = {
   turnOn: "Turn on",
   turningOn: "Turning on…",
   tryAgain: "Try again",
+  making: "Making a code…",
   problems: {
     "port-taken": (port: number, here: string) =>
       `Another program on ${here} is using port ${port}. Close it, then press Try again.`,
@@ -39,12 +40,14 @@ export const WIFI_WORDS = {
   },
   sharing: "Sharing",
   reachable: "Reachable on your Wi-Fi",
+  notReachable: "Not reachable on your Wi-Fi right now.",
   reachableLine: (here: string) => `Phones on the same Wi-Fi as ${here}.`,
   turnOff: "Turn off sharing…",
   turnOffTitle: "Turn off sharing?",
   turnOffLine: (here: string) =>
     `Every phone and other app is removed, and ${here} can no longer be reached from them. Each needs a new setup code afterwards.`,
   turnOffChoice: "Turn off sharing",
+  turnOffFailed: "Couldn't turn off sharing. It may still be on. Press Try again.",
   cancel: "Cancel",
 } as const;
 
@@ -74,10 +77,21 @@ export const computerName = (connection: ConnectionState) =>
 export type WifiScreen =
   | { kind: "offer" }
   | { kind: "turning" }
-  /** A code is asked for while the Wi-Fi is already on: nothing new to say until it comes. */
-  | { kind: "making" }
   | { kind: "problem"; answer: Exclude<PhoneWifiCode, { kind: "made" }> }
   | { kind: "made"; code: Extract<PhoneWifiCode, { kind: "made" }> };
+
+/**
+ * Why the Wi-Fi is on and doesn't listen, as the engine already says it to its owner: its port taken
+ * by another program, or anything else. Null while it listens, while it is off, or with no reason.
+ */
+export function knownProblem(
+  lan: ConnectionState["lan"],
+): Exclude<PhoneWifiCode, { kind: "made" }> | null {
+  if (!lan?.on || lan.listening || lan.reason === undefined) return null;
+  return lan.reason === "port-taken" && lan.port !== undefined
+    ? { kind: "port-taken", port: lan.port }
+    : { kind: "failed" };
+}
 
 /** The words of a failure, as the table has them. */
 export function problemLine(
@@ -99,9 +113,60 @@ export const joinedWith = (
     ? { deviceId: joined.deviceId, name: joined.name }
     : null;
 
-/** Settings › Computer: Connect a phone, which opens the sheet. */
+/** Asks the host for a code for the Wi-Fi: the sheet's screen for its answer, never a rejection. */
+function useWifiCode() {
+  const bridge = useBridge();
+  return (): Promise<WifiScreen> =>
+    bridge.invoke({ type: "phoneWifiCode" }).then(
+      (answer): WifiScreen =>
+        answer.kind === "made" ? { kind: "made", code: answer } : { kind: "problem", answer },
+      (): WifiScreen => ({ kind: "problem", answer: { kind: "failed" } }),
+    );
+}
+
+/**
+ * Settings › Computer: Connect a phone. With the Wi-Fi listening its button makes the code, then
+ * opens the sheet on it; else the sheet opens on the Wi-Fi to turn on, or on why it doesn't listen.
+ */
 export function ThisMacPhoneCards({ connection }: { connection: ConnectionState }) {
-  const [open, setOpen] = useState(false);
+  const makeCode = useWifiCode();
+  const [making, setMaking] = useState(false);
+  const [opened, setOpened] = useState<WifiScreen | null>(null);
+  const press = () => {
+    if (making) return;
+    if (connection.lan?.listening !== true) {
+      const problem = knownProblem(connection.lan);
+      return setOpened(problem ? { kind: "problem", answer: problem } : { kind: "offer" });
+    }
+    setMaking(true);
+    void makeCode().then((screen) => {
+      setMaking(false);
+      setOpened(screen);
+    });
+  };
+  return (
+    <PhoneRow making={making} onPress={press}>
+      {opened && (
+        <ThisMacPhoneSheet
+          connection={connection}
+          initial={opened}
+          onClose={() => setOpened(null)}
+        />
+      )}
+    </PhoneRow>
+  );
+}
+
+/** The Connect a phone row: Make a code, which reads "Making a code…" while one is made. */
+export function PhoneRow({
+  making,
+  onPress,
+  children,
+}: {
+  making: boolean;
+  onPress: () => void;
+  children?: ReactNode;
+}) {
   return (
     <div className="facts settings-card" data-testid="this-mac-phone">
       <div className="settings-card-row">
@@ -116,29 +181,44 @@ export function ThisMacPhoneCards({ connection }: { connection: ConnectionState 
           className="button"
           data-variant="primary"
           aria-describedby="this-mac-phone-title"
-          onClick={() => setOpen(true)}
+          aria-disabled={making || undefined}
+          onClick={onPress}
         >
-          {WIFI_WORDS.makeCode}
+          {making ? WIFI_WORDS.making : WIFI_WORDS.makeCode}
         </button>
       </div>
-      {open && <ThisMacPhoneSheet connection={connection} onClose={() => setOpen(false)} />}
+      {children}
     </div>
   );
 }
 
-/** Settings › Computer, last: Sharing while the Wi-Fi is on, each way in its own line. */
+/**
+ * Settings › Computer, last: Sharing while the Wi-Fi is on, each way in its own line. On and not
+ * listening, the Wi-Fi's line says so in grey, with why when the engine says it.
+ */
 export function ThisMacSharing({ connection }: { connection: ConnectionState }) {
   const [askingOff, setAskingOff] = useState(false);
   const here = connection.computer ?? "this Mac";
   if (!connection.lan?.on) return null;
+  const listening = connection.lan.listening;
+  const problem = knownProblem(connection.lan);
   return (
     <>
       <h4 className="b-group">{WIFI_WORDS.sharing}</h4>
       <div className="facts settings-card" data-testid="this-mac-sharing">
         <div className="settings-card-row">
           <span className="settings-card-text">
-            <span className="settings-card-title other-wrap">{WIFI_WORDS.reachable}</span>
-            <small>{WIFI_WORDS.reachableLine(here)}</small>
+            <span
+              className="settings-card-title other-wrap"
+              data-state={listening ? undefined : "not-listening"}
+            >
+              {listening ? WIFI_WORDS.reachable : WIFI_WORDS.notReachable}
+            </span>
+            {listening ? (
+              <small>{WIFI_WORDS.reachableLine(here)}</small>
+            ) : (
+              problem && <small>{problemLine(problem, here)}</small>
+            )}
           </span>
           <button
             type="button"
@@ -155,45 +235,32 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
   );
 }
 
-/** The sheet: the code at once while the Wi-Fi is on, else the Wi-Fi to turn on. */
+/** The sheet, opened on `initial`: the code, the Wi-Fi to turn on, or why it couldn't. */
 export function ThisMacPhoneSheet({
   connection,
+  initial,
   onClose,
 }: {
   connection: ConnectionState;
+  initial: WifiScreen;
   onClose: () => void;
 }) {
   const bridge = useBridge();
-  const listening = connection.lan?.listening === true;
-  const [screen, setScreen] = useState<WifiScreen>(() =>
-    listening ? { kind: "making" } : { kind: "offer" },
-  );
+  const makeCode = useWifiCode();
+  const [screen, setScreen] = useState<WifiScreen>(initial);
+  const [making, setMaking] = useState(false);
   // Only the newest ask's answer is taken.
   const asked = useRef(0);
-  const ask = (shown: WifiScreen) => {
+  const ask = (shown: WifiScreen | null) => {
     const mine = ++asked.current;
-    setScreen(shown);
-    bridge.invoke({ type: "phoneWifiCode" }).then(
-      (answer) => {
-        if (mine !== asked.current) return;
-        setScreen(
-          answer.kind === "made" ? { kind: "made", code: answer } : { kind: "problem", answer },
-        );
-      },
-      () => {
-        if (mine === asked.current) setScreen({ kind: "problem", answer: { kind: "failed" } });
-      },
-    );
+    if (shown) setScreen(shown);
+    else setMaking(true);
+    void makeCode().then((next) => {
+      if (mine !== asked.current) return;
+      setMaking(false);
+      setScreen(next);
+    });
   };
-  // Opened with the Wi-Fi on, the code is made at once.
-  const started = useRef(false);
-  useEffect(() => {
-    if (started.current || !listening) return;
-    started.current = true;
-    ask({ kind: "making" });
-    // Once, as the sheet opens.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
   const here = connection.computer ?? "this Mac";
   const code: ShownPhoneCode | null =
     screen.kind === "made"
@@ -216,15 +283,18 @@ export function ThisMacPhoneSheet({
         <PhoneCodeSheet
           code={code}
           joined={joined}
-          onNewCode={() => ask({ kind: "making" })}
-          onRemove={(phone) => {
-            void bridge.invoke({ type: "phoneRemove", deviceId: phone.deviceId }).then(
+          making={making}
+          // The code stays on screen while the new one is made.
+          onNewCode={() => ask(null)}
+          onRemove={(phone) =>
+            bridge.invoke({ type: "phoneRemove", deviceId: phone.deviceId }).then(
               (answer) => {
                 if (answer.kind === "removed") onClose();
+                return answer.kind;
               },
-              () => {},
-            );
-          }}
+              () => "failed" as const,
+            )
+          }
           onClose={onClose}
         />
       ) : (
@@ -256,54 +326,61 @@ export function WifiOffer({
   return (
     <div className="b-confirm other-sheet phone-sheet" data-screen={screen.kind}>
       <PhoneSheetHead onClose={onClose} />
-      {screen.kind !== "making" && (
-        <>
-          <p>{WIFI_WORDS.lede(here)}</p>
-          <div className="facts settings-card" data-testid="wifi-row">
-            <div className="settings-card-row">
-              <span className="settings-card-text">
-                <span className="settings-card-title">
-                  {WIFI_WORDS.row} <InfoTip id={info} about={WIFI_WORDS.row} />
-                </span>
-                <small>{WIFI_WORDS.rowLine(here)}</small>
-              </span>
-              <button
-                type="button"
-                className="button"
-                data-variant="primary"
-                data-b-focus
-                aria-disabled={turning || undefined}
-                onClick={() => {
-                  if (!turning) onTurnOn();
-                }}
-              >
-                {turning
-                  ? WIFI_WORDS.turningOn
-                  : screen.kind === "problem"
-                    ? WIFI_WORDS.tryAgain
-                    : WIFI_WORDS.turnOn}
-              </button>
-            </div>
-          </div>
-          {/* Outside the card, whose rows are each drawn: the note shows only when it is opened. */}
-          <InfoCard id={info} block>
-            {WIFI_WORDS.rowInfo(here)}
-          </InfoCard>
-          {screen.kind === "problem" && (
-            <p className="form-error" role="alert" data-testid="wifi-problem">
-              {problemLine(screen.answer, here)}
-            </p>
-          )}
-        </>
+      <p>{WIFI_WORDS.lede(here)}</p>
+      <div className="facts settings-card" data-testid="wifi-row">
+        <div className="settings-card-row">
+          <span className="settings-card-text">
+            <span className="settings-card-title">
+              {WIFI_WORDS.row} <InfoTip id={info} about={WIFI_WORDS.row} />
+            </span>
+            <small>{WIFI_WORDS.rowLine(here)}</small>
+          </span>
+          <button
+            type="button"
+            className="button"
+            data-variant="primary"
+            data-b-focus
+            aria-disabled={turning || undefined}
+            onClick={() => {
+              if (!turning) onTurnOn();
+            }}
+          >
+            {turning
+              ? WIFI_WORDS.turningOn
+              : screen.kind === "problem"
+                ? WIFI_WORDS.tryAgain
+                : WIFI_WORDS.turnOn}
+          </button>
+        </div>
+      </div>
+      {/* Outside the card, whose rows are each drawn: the note shows only when it is opened. */}
+      <InfoCard id={info} block>
+        {WIFI_WORDS.rowInfo(here)}
+      </InfoCard>
+      {screen.kind === "problem" && (
+        <p className="form-error" role="alert" data-testid="wifi-problem">
+          {problemLine(screen.answer, here)}
+        </p>
       )}
     </div>
   );
 }
 
-/** Panel 6's Turn off sharing, in the table's words: everything Clawtrate added comes down. */
+/**
+ * Panel 6's Turn off sharing, in the table's words: everything Clawtrate added comes down. It
+ * closes once sharing is off; when it couldn't, it stays and says so, with Try again.
+ */
 function TurnOffSharing({ here, onClose }: { here: string; onClose: () => void }) {
   const bridge = useBridge();
-  const [busy, setBusy] = useState(false);
+  const [state, setState] = useState<"asking" | "busy" | "failed">("asking");
+  const turnOff = () => {
+    if (state === "busy") return;
+    setState("busy");
+    bridge.invoke({ type: "sharingOff" }).then(
+      (answer) => (answer.kind === "off" ? onClose() : setState("failed")),
+      () => setState("failed"),
+    );
+  };
   return (
     <Dialog
       kind="confirm"
@@ -313,30 +390,48 @@ function TurnOffSharing({ here, onClose }: { here: string; onClose: () => void }
       testId="sharing-off"
       role="alertdialog"
     >
-      <div className="b-confirm">
-        <h2 id="sharing-off-title" tabIndex={-1}>
-          {WIFI_WORDS.turnOffTitle}
-        </h2>
-        <p id="sharing-off-line">{WIFI_WORDS.turnOffLine(here)}</p>
-        <div className="b-actions">
-          <button type="button" className="button" data-b-focus onClick={onClose}>
-            {WIFI_WORDS.cancel}
-          </button>
-          <button
-            type="button"
-            className="button"
-            data-tone="danger"
-            aria-disabled={busy || undefined}
-            onClick={() => {
-              if (busy) return;
-              setBusy(true);
-              void bridge.invoke({ type: "sharingOff" }).finally(onClose);
-            }}
-          >
-            {WIFI_WORDS.turnOffChoice}
-          </button>
-        </div>
-      </div>
+      <TurnOffSharingBody here={here} state={state} onCancel={onClose} onTurnOff={turnOff} />
     </Dialog>
+  );
+}
+
+/** The confirmation's content: what it asks, and after a failure what happened, with Try again. */
+export function TurnOffSharingBody({
+  here,
+  state,
+  onCancel,
+  onTurnOff,
+}: {
+  here: string;
+  state: "asking" | "busy" | "failed";
+  onCancel: () => void;
+  onTurnOff: () => void;
+}) {
+  return (
+    <div className="b-confirm">
+      <h2 id="sharing-off-title" tabIndex={-1}>
+        {WIFI_WORDS.turnOffTitle}
+      </h2>
+      <p id="sharing-off-line">{WIFI_WORDS.turnOffLine(here)}</p>
+      {state === "failed" && (
+        <p className="form-error" role="alert" data-testid="sharing-off-failed">
+          {WIFI_WORDS.turnOffFailed}
+        </p>
+      )}
+      <div className="b-actions">
+        <button type="button" className="button" data-b-focus onClick={onCancel}>
+          {WIFI_WORDS.cancel}
+        </button>
+        <button
+          type="button"
+          className="button"
+          data-tone="danger"
+          aria-disabled={state === "busy" || undefined}
+          onClick={onTurnOff}
+        >
+          {state === "failed" ? WIFI_WORDS.tryAgain : WIFI_WORDS.turnOffChoice}
+        </button>
+      </div>
+    </div>
   );
 }

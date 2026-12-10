@@ -90,7 +90,7 @@ import {
 } from "./other-computer-commands.ts";
 import { answerMachineCommand, isMachineCommand } from "./machine-commands.ts";
 import { answerPhoneWifiCommand, isPhoneWifiCommand } from "./phone-wifi-commands.ts";
-import type { OwnerCalls } from "../host/phone-wifi.ts";
+import { phoneWifiHost, type OwnerEngine, type PhoneWifiHost } from "../host/phone-wifi.ts";
 import { ENGINE_PACKAGE } from "./engine-package.ts";
 import { machineTransport } from "./machines/transport.ts";
 import {
@@ -227,8 +227,8 @@ let engineProcess: DesktopEngine | null = null;
  * client, once it listens.
  */
 let engine: MachinesRuntime | null = null;
-/** This computer's own engine's client, as its owner, whichever computer's bots the app shows. */
-let thisMacEngine: OwnerCalls | null = null;
+/** A phone on the same Wi-Fi, on this computer's own engine, whichever computer's bots show. */
+let thisMacPhone: PhoneWifiHost | null = null;
 
 /** This Mac for the bot (`computer.ts`): the helper, the prompts and the pill; null off a Mac. */
 const thisMacHost = computerHost(
@@ -864,7 +864,7 @@ async function startOnEngine(): Promise<boolean> {
   )
     ? safeStorageBox(safeStorage, process.platform)
     : null;
-  thisMacEngine = started.client as unknown as OwnerCalls;
+  thisMacPhone = phoneWifiHost(started.client as unknown as OwnerEngine);
   engine = await withMachines({
     computers: await withOtherComputer({
       local: started,
@@ -1087,7 +1087,7 @@ async function main(): Promise<void> {
       return answerMachineCommand(command, engine, stillAppPage(event));
     // This computer on the same Wi-Fi, and Turn off sharing: the same guard, on its own engine.
     if (isPhoneWifiCommand(command))
-      return answerPhoneWifiCommand(command, thisMacEngine, stillAppPage(event));
+      return answerPhoneWifiCommand(command, thisMacPhone, stillAppPage(event));
     // A pasted setup code is a credential too: the same guard, and only kinds come back (F-508).
     if (isSetupCodeCommand(command))
       return answerSetupCodeCommand(command, gateway().setup, stillAppPage(event));

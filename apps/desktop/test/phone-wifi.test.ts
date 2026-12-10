@@ -25,7 +25,12 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { phoneWifiCode, type OwnerCalls } from "../src/host/phone-wifi.ts";
+import {
+  phoneWifiCode,
+  phoneWifiHost,
+  type OwnerCalls,
+  type OwnerEngine,
+} from "../src/host/phone-wifi.ts";
 import { startHostRuntime } from "../src/host/runtime.ts";
 import { answerPhoneWifiCommand } from "../src/main/phone-wifi-commands.ts";
 
@@ -33,18 +38,31 @@ const SECRET = "owner-secret-3b9e-4c1d-8a2f-6e0b-77d4";
 const ADDRESS = [192, 168, 1, 20].join(".");
 const PIN = "madeupPIN".padEnd(42, "q") + "A";
 
-/** An engine that answers each call as `answers` says, and keeps what it was asked. */
+/**
+ * An engine that answers each call as `answers` says, and keeps what it was asked; `paired` says a
+ * code was redeemed, as its notice does. `engine` is the host's side of the three on it.
+ */
 function engineOf(answers: Record<string, () => unknown>) {
   const calls: [string, Record<string, unknown>][] = [];
-  const engine: OwnerCalls = {
+  const listeners = new Set<(paired: { codeId: string; deviceId: string }) => void>();
+  const owner: OwnerEngine = {
     call: vi.fn(async (kind: string, payload: Record<string, unknown>) => {
       calls.push([kind, payload]);
       const answer = answers[kind];
       if (answer === undefined) throw new EngineRefusal("No such call.");
       return answer();
     }),
+    onDevicePaired(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
   };
-  return { engine, calls };
+  const engine = phoneWifiHost(owner);
+  onTestFinished(() => engine.stop());
+  const paired = (codeId: string, deviceId: string) => {
+    for (const listener of listeners) listener({ codeId, deviceId });
+  };
+  return { engine, calls, paired, listeners };
 }
 
 const listening = () => ({ port: 4791, pin: PIN, addresses: [ADDRESS] });
@@ -60,6 +78,32 @@ const refuse = (words: string) => () => {
 };
 
 describe("a phone on the same Wi-Fi, on the desktop host", () => {
+  it("removes no device that didn't join with a code made here, and none twice", async () => {
+    const { engine, calls, paired, listeners } = engineOf({
+      "lan.on": listening,
+      "device.code.create": made,
+      "device.revoke": () => null,
+    });
+    const page = () => true;
+    const remove = (deviceId: string) =>
+      answerPhoneWifiCommand({ type: "phoneRemove", deviceId }, engine, page);
+    // No code made here yet: a phone that joined with another's code is not this sheet's.
+    paired("code-1", "device-1");
+    expect(await remove("device-1")).toEqual({ kind: "failed" });
+    await answerPhoneWifiCommand({ type: "phoneWifiCode" }, engine, page);
+    paired("code-elsewhere", "device-2");
+    expect(await remove("device-2")).toEqual({ kind: "failed" });
+    expect(await remove("device-never")).toEqual({ kind: "failed" });
+    expect(calls.map(([kind]) => kind)).not.toContain("device.revoke");
+    paired("code-1", "device-3");
+    expect(await remove("device-3")).toEqual({ kind: "removed" });
+    expect(await remove("device-3")).toEqual({ kind: "failed" });
+    expect(calls.filter(([kind]) => kind === "device.revoke")).toHaveLength(1);
+    // Stopped, it follows the engine's notices no more.
+    engine.stop();
+    expect(listeners.size).toBe(0);
+  });
+
   it("answers only the app's own page, and asks this Mac's engine nothing otherwise", async () => {
     const { engine, calls } = engineOf({ "lan.on": listening, "device.code.create": made });
     for (const command of [
@@ -128,20 +172,32 @@ describe("a phone on the same Wi-Fi, on the desktop host", () => {
     }
   });
 
-  it("removes the phone that joined, and turns sharing off, by the engine's own calls", async () => {
-    const { engine, calls } = engineOf({ "device.revoke": () => null, "sharing.off": () => null });
+  it("removes the phone that joined with a code made here, and turns sharing off, by the engine's own calls", async () => {
+    const { engine, calls, paired } = engineOf({
+      "lan.on": listening,
+      "device.code.create": made,
+      "device.revoke": () => null,
+      "sharing.off": () => null,
+    });
     const page = () => true;
+    await answerPhoneWifiCommand({ type: "phoneWifiCode" }, engine, page);
+    paired("code-1", "device-1");
     expect(
       await answerPhoneWifiCommand({ type: "phoneRemove", deviceId: "device-1" }, engine, page),
     ).toEqual({ kind: "removed" });
     expect(await answerPhoneWifiCommand({ type: "sharingOff" }, engine, page)).toEqual({
       kind: "off",
     });
-    expect(calls).toEqual([
+    expect(calls.slice(2)).toEqual([
       ["device.revoke", { deviceId: "device-1" }],
       ["sharing.off", {}],
     ]);
-    const { engine: refusing } = engineOf({});
+    const { engine: refusing, paired: pairedThere } = engineOf({
+      "lan.on": listening,
+      "device.code.create": made,
+    });
+    await answerPhoneWifiCommand({ type: "phoneWifiCode" }, refusing, page);
+    pairedThere("code-1", "d");
     expect(
       await answerPhoneWifiCommand({ type: "phoneRemove", deviceId: "d" }, refusing, page),
     ).toEqual({ kind: "failed" });
@@ -259,10 +315,17 @@ describe("on a real engine, its local network on loopback alone", () => {
     expect(link.pin).toBe(pin);
     // The shell says it listens, and nothing of the state carries the pin.
     const state = await until(owner.store, (now) => now.connection.lan?.listening && now);
-    expect(state.connection.lan).toEqual({ on: true, listening: true });
+    // To its owner, the port it keeps there too; never its addresses.
+    expect(state.connection.lan).toEqual({
+      on: true,
+      listening: true,
+      port: Number(link.host.split(":")[1]),
+    });
     expect(JSON.stringify(state)).not.toContain(pin);
 
-    expect(await answerPhoneWifiCommand({ type: "sharingOff" }, owner, () => true)).toEqual({
+    expect(
+      await answerPhoneWifiCommand({ type: "sharingOff" }, phoneWifiHost(owner), () => true),
+    ).toEqual({
       kind: "off",
     });
     await until(owner.store, (now) => now.connection.lan?.on === false);

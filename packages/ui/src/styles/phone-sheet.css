@@ -89,3 +89,8 @@
 .phone-sheet > .info-tip-card {
   margin: 8px 0 0;
 }
+
+/* The Sharing card's Wi-Fi line while it is on and doesn't listen: in grey. */
+.settings-card-title[data-state="not-listening"] {
+  color: var(--text-muted);
+}

@@ -1050,7 +1050,7 @@ const connection = object<ConnectionState>()({
     payloadBytes: NUMBER,
     files: NUMBER,
   }),
-  lan: object<LanState>()({ on: FLAG, listening: FLAG }),
+  lan: object<LanState>()({ on: FLAG, listening: FLAG, reason: ENUM, port: NUMBER }),
   joined: object<PhoneJoined>()({ codeId: ID, deviceId: ID, name: NAME }),
 });
 const discovery = object<DiscoveryState>()({
