@@ -211,7 +211,7 @@ for (const theme of ["dark", "light"] as const) {
           ).toBeVisible();
           await expect(sheet.getByRole("button", { name: "Try again" })).toBeVisible();
           await expect(
-            sheet.getByRole("button", { name: "Only remove it from this Mac" }),
+            sheet.getByRole("button", { name: "Only remove it from this Mac", exact: true }),
           ).toBeVisible();
           await picture(page, name(`remove-failed-${at}`));
         });

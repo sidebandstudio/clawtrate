@@ -320,14 +320,16 @@ export function MachinePage({
       )}
       {onDetails && (
         <div className="facts settings-card">
-          <button type="button" className="b-open settings-card-row" onClick={onDetails}>
-            <span className="settings-card-text">
-              <span className="settings-card-title">{W.details}</span>
-            </span>
-            <span className="settings-card-open" aria-hidden="true">
-              <ChevronIcon />
-            </span>
-          </button>
+          <div>
+            <button type="button" className="b-open settings-card-row" onClick={onDetails}>
+              <span className="settings-card-text">
+                <span className="settings-card-title">{W.details}</span>
+              </span>
+              <span className="settings-card-open" aria-hidden="true">
+                <ChevronIcon />
+              </span>
+            </button>
+          </div>
         </div>
       )}
       {machine.kind !== "here" && (
@@ -454,9 +456,11 @@ export function RemoveSheet({
           </div>
         )}
         <div className="b-actions mh-remove-actions">
-          <button type="button" className="button" data-b-focus onClick={onClose}>
-            {W.cancel}
-          </button>
+          {!failed && (
+            <button type="button" className="button" data-b-focus onClick={onClose}>
+              {W.cancel}
+            </button>
+          )}
           {failed && (
             <span className="mh-only">
               <button type="button" className="button" disabled={busy} onClick={forget}>
