@@ -11390,10 +11390,9 @@ describe("the iOS app", () => {
         "What is eating the space?",
         "Earlier reply",
       );
-      // The latest task's second reply starts and is stopped: its last message is one the earlier
-      // task, answered once, doesn't have.
-      const latest = await engineWorking(url, credential, otto!);
-      await engineStop(url, credential, latest);
+      // The latest task's second reply hands over a picture and a file and ends: its last message
+      // is one the earlier task, answered once, doesn't have, and Wren is at rest after it.
+      const latest = await engineHandedFiles(url, credential, otto!);
       const tasks = await engineTasks(url, credential, otto!, 3);
       const shown = tasks.find((task) => task.key === latest)!;
       const before = tasks.find((task) => task.key === earlier)!;
