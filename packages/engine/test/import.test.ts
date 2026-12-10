@@ -126,6 +126,10 @@ vi.mock("@clawtrate/import", async (importOriginal) => {
   };
 });
 
+// Bot work of each kind held here waits until its promise settles: a removal or a restore being
+// written while an import runs.
+const botWork = { holds: new Map<string, Promise<void>>() };
+
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 const T0 = 1_764_500_000;
 
@@ -165,9 +169,16 @@ async function engine(
   onTestFinished(() => runner.close());
   checkBots({ record, botsRoot });
   checkImports({ record });
+  const held = Object.entries(botEffectHandlers(record, botsRoot)).map(([kind, handler]) => [
+    kind,
+    async (effect: Parameters<typeof handler>[0]) => {
+      await botWork.holds.get(kind);
+      return handler(effect);
+    },
+  ]);
   const handlers = {
     ...runner.handlers,
-    ...botEffectHandlers(record, botsRoot),
+    ...Object.fromEntries(held),
     ...importEffectHandlers({ record, botsRoot, importFrom: from, engineHome: home }),
   };
   const worker = record.startWorker({ handlers });
@@ -1167,6 +1178,330 @@ describe("schedules brought over", () => {
       expect(fired()).toBe(1);
     },
   );
+});
+
+describe("bringing bots over again after Undo", () => {
+  type Listed = { botId: string; name: string; sourceId?: string; importedFrom?: string };
+
+  async function openclawEngine() {
+    const made = makeHome();
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const { homes } = (await ask(e.peer, "read", "import.homes", {})) as {
+      homes: { id: string }[];
+    };
+    return { e, home: homes[0]?.id as string };
+  }
+
+  /** The app's Undo of a run: each bot the run made is removed. */
+  async function undo(e: Engine, row: ImportRow): Promise<void> {
+    for (const bot of row.bots.filter((each) => each.made === true)) {
+      expect(await ask(e.peer, "command", "bot.remove", { botId: bot.botId })).toEqual([]);
+    }
+    await e.worker.drain();
+  }
+
+  async function checkIns(e: Engine): Promise<Listed[]> {
+    const { checkIns: all } = (await ask(e.peer, "read", "checkins.list", {})) as {
+      checkIns: Listed[];
+    };
+    return all;
+  }
+
+  /** The rows that hold a source, read from the record file: bots, tasks and check-ins. */
+  function holders(e: Engine, source: string) {
+    const db = new DatabaseSync(join(e.home, "record.sqlite"), { readOnly: true });
+    try {
+      const ids = (sql: string) =>
+        db
+          .prepare(sql)
+          .all(source, `${source}%`)
+          .map((row) => String(row.id));
+      return {
+        bots: ids("SELECT id FROM bots WHERE source = ? OR source LIKE ?"),
+        tasks: ids("SELECT bot_id AS id FROM tasks WHERE source = ? OR source LIKE ?"),
+      };
+    } finally {
+      db.close();
+    }
+  }
+
+  /** A bot's tasks with what they hold, by title, without the bot's id. */
+  const chatsOf = (e: Engine, botId: string) =>
+    e.record
+      .shell()
+      .tasks.filter((task) => task.botId === botId)
+      .map((task) => ({ ...taskOf(e, task), bot: undefined }))
+      .sort((a, b) => a.title.localeCompare(b.title));
+
+  /** Per bot, what the run brought: its chats and its routines. */
+  const brought = (row: ImportRow) =>
+    row.bots.map((bot) => ({ chats: bot.came.chats, schedules: bot.came.schedules }));
+
+  /** What the first run brought, less the routine the person deleted ("Presents", the first bot's). */
+  const lessPresents = (row: ImportRow) =>
+    brought(row).map((bot, index) =>
+      index === 0 ? { ...bot, schedules: (bot.schedules ?? 0) - 1 } : bot,
+    );
+
+  /** The bots whose tasks hold a chat of `bot`: the one given, when it has chats. */
+  const tasksHeldBy = (bot: ImportRow["bots"][number], id: string | null) =>
+    (bot.came.chats ?? 0) > 0 ? [id] : [];
+
+  it("makes fresh bots with their chats and routines again, and the preview counts them as new", async () => {
+    const { e, home } = await openclawEngine();
+    const first = await importAll(e);
+    expect(first.bots.map((bot) => bot.made)).toEqual([true, true]);
+    const firstIds = first.bots.map((bot) => bot.botId as string);
+    // The person deletes one routine while its bot stays: it never comes over again.
+    const presents = (await checkIns(e)).find((each) => each.name === "Presents");
+    await ask(e.peer, "command", "checkin.remove", { checkInId: (presents as { id?: string }).id });
+    const kept = (await checkIns(e)).length;
+
+    await undo(e, first);
+    expect(e.record.shell().bots.filter((bot) => bot.status !== "removed")).toEqual([]);
+    const preview = (await ask(e.peer, "read", "import.preview", { home })) as {
+      bots: { before: boolean; new?: object; schedules: number; left: Record<string, number> }[];
+    };
+    for (const bot of preview.bots) {
+      expect(bot.before).toBe(false);
+      expect(bot.new).toBeUndefined();
+    }
+    expect(preview.bots[0]?.left.schedulesRemoved).toBe(1);
+
+    const again = await importAll(e);
+    expect(again.status).toBe("done");
+    expect(again.bots.map((bot) => bot.made)).toEqual([true, true]);
+    const ids = again.bots.map((bot) => bot.botId as string);
+    for (const id of ids) expect(firstIds).not.toContain(id);
+    expect(brought(again)).toEqual(lessPresents(first));
+    expect(again.bots.map((bot) => bot.came.schedules ?? 0)).toEqual(
+      preview.bots.map((bot) => bot.schedules),
+    );
+    expect(again.bots[0]?.left.schedulesRemoved).toBe(1);
+    // The fresh bots' tasks hold their chats; the removed bots' tasks hold none.
+    for (const [index, bot] of again.bots.entries()) {
+      const held = holders(e, bot.source);
+      expect(held.bots).toEqual([ids[index]]);
+      expect([...new Set(held.tasks)]).toEqual(tasksHeldBy(bot, bot.botId));
+    }
+    // Their routines are back, paused, on the fresh bots; the one deleted stays away.
+    const live = (await checkIns(e)).filter((each) => ids.includes(each.botId));
+    expect(live).toHaveLength(kept);
+    expect(live.map((each) => each.name)).not.toContain("Presents");
+    expect(live.every((each) => each.importedFrom === "openclaw")).toBe(true);
+  });
+
+  it("brings a purged bot over again as a fresh bot, and a routine deleted before stays away", async () => {
+    const { e } = await openclawEngine();
+    const first = await importAll(e);
+    const presents = (await checkIns(e)).find((each) => each.name === "Presents") as {
+      id?: string;
+    };
+    await ask(e.peer, "command", "checkin.remove", { checkInId: presents.id });
+    await undo(e, first);
+    for (const bot of first.bots) {
+      expect(await ask(e.peer, "command", "bot.purge", { botId: bot.botId })).toEqual([]);
+    }
+    await e.worker.drain();
+    expect(e.record.shell().bots).toEqual([]);
+
+    const again = await importAll(e);
+    expect(again.bots.map((bot) => bot.made)).toEqual([true, true]);
+    expect(brought(again)).toEqual(lessPresents(first));
+    expect(again.bots[0]?.left.schedulesRemoved).toBe(1);
+    expect((await checkIns(e)).map((each) => each.name)).not.toContain("Presents");
+  });
+
+  it("puts a removed bot back after it was brought over again, with one live bot on the source", async () => {
+    const { e } = await openclawEngine();
+    const first = await importAll(e);
+    await undo(e, first);
+    const again = await importAll(e);
+    const fresh = again.bots.map((bot) => bot.botId as string);
+    for (const bot of first.bots) {
+      expect(await ask(e.peer, "command", "bot.restore", { botId: bot.botId })).toEqual([]);
+    }
+    await e.worker.drain();
+    const statuses = e.record.shell().bots.map((bot) => bot.status);
+    expect(statuses).toEqual(statuses.map(() => "ready"));
+    expect(statuses).toHaveLength(4);
+    // The bot brought over again holds the source; the one put back has its chats, without it.
+    for (const [index, bot] of first.bots.entries()) {
+      const held = holders(e, bot.source);
+      expect(held.bots).toEqual([fresh[index]]);
+      expect([...new Set(held.tasks)]).toEqual(tasksHeldBy(bot, fresh[index] as string));
+      expect(chatsOf(e, bot.botId as string)).toEqual(chatsOf(e, fresh[index] as string));
+    }
+    const restored = (await checkIns(e)).filter((each) =>
+      first.bots.some((bot) => bot.botId === each.botId),
+    );
+    expect(restored).not.toEqual([]);
+    expect(restored.every((each) => each.importedFrom === undefined)).toBe(true);
+
+    // The next run fills the bots brought over again and makes none.
+    const third = await importAll(e);
+    expect(third.bots.map((bot) => bot.botId)).toEqual(fresh);
+    expect(third.bots.map((bot) => bot.made)).toEqual([undefined, undefined]);
+    expect(e.record.shell().bots).toHaveLength(4);
+  });
+
+  it("puts a removed bot back with its source when it was not brought over again", async () => {
+    const { e } = await openclawEngine();
+    const first = await importAll(e);
+    await undo(e, first);
+    for (const bot of first.bots) {
+      await ask(e.peer, "command", "bot.restore", { botId: bot.botId });
+    }
+    await e.worker.drain();
+    const again = await importAll(e);
+    expect(again.bots.map((bot) => bot.botId)).toEqual(first.bots.map((bot) => bot.botId));
+    expect(again.bots.map((bot) => bot.made)).toEqual([undefined, undefined]);
+    expect(e.record.shell().bots).toHaveLength(2);
+  });
+
+  /** Holds bot work of `kind` until the returned function is called. */
+  function hold(kind: string): () => void {
+    let release = () => {};
+    botWork.holds.set(kind, new Promise<void>((resolve) => (release = resolve)));
+    onTestFinished(() => {
+      release();
+      botWork.holds.delete(kind);
+    });
+    return () => (botWork.holds.delete(kind), release());
+  }
+
+  /** Starts bringing every bot over and waits until the import's work is running. */
+  async function startImport(e: Engine, home: string): Promise<() => ImportRow> {
+    const preview = (await ask(e.peer, "read", "import.preview", { home })) as Preview;
+    const bots = preview.bots.map((bot) => bot.source);
+    const made = (await ask(e.peer, "command", "import.start", {
+      home,
+      bots,
+      agent: "codex",
+    })) as string[];
+    await vi.waitFor(() => expect(effectsRunning(e, "import.run")).toBe(1));
+    // Long enough for the run to reach the first bot and wait on its work.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    return () => e.record.view((state) => state.importRow(made[0] as string)) as ImportRow;
+  }
+
+  function effectsRunning(e: Engine, kind: string): number {
+    const db = new DatabaseSync(join(e.home, "record.sqlite"), { readOnly: true });
+    try {
+      return Number(
+        db
+          .prepare("SELECT count(*) AS n FROM effects WHERE kind = ? AND status = 'running'")
+          .get(kind)?.n,
+      );
+    } finally {
+      db.close();
+    }
+  }
+
+  it("waits for a removal still being written, then makes fresh bots, never filling the one leaving", async () => {
+    const { e, home } = await openclawEngine();
+    const first = await importAll(e);
+    const firstIds = first.bots.map((bot) => bot.botId as string);
+    const release = hold("bot.remove");
+    for (const id of firstIds) await ask(e.peer, "command", "bot.remove", { botId: id });
+    await vi.waitFor(() => expect(effectsRunning(e, "bot.remove")).toBe(firstIds.length));
+    // Still ready until the removal is written.
+    expect(e.record.shell().bots.map((bot) => bot.status)).toEqual(["ready", "ready"]);
+    const before = firstIds.map((id) => chatsOf(e, id));
+
+    const row = await startImport(e, home);
+    expect(row().status).toBe("running");
+    release();
+    await vi.waitFor(() => expect(row().status).toBe("done"));
+    await e.worker.drain();
+    const again = row();
+    expect(again.bots.map((bot) => bot.made)).toEqual([true, true]);
+    for (const bot of again.bots) expect(firstIds).not.toContain(bot.botId);
+    // The bots leaving were not filled: their chats are as they were.
+    expect(firstIds.map((id) => chatsOf(e, id))).toEqual(before);
+    for (const id of firstIds) {
+      expect(e.record.view((state) => state.bot(id))?.status).toBe("removed");
+    }
+    for (const bot of again.bots) expect(holders(e, bot.source).bots).toEqual([bot.botId]);
+  });
+
+  it("waits for a restore still being written, then fills the bot put back, making no other", async () => {
+    const { e, home } = await openclawEngine();
+    const first = await importAll(e);
+    const firstIds = first.bots.map((bot) => bot.botId as string);
+    await undo(e, first);
+    const release = hold("bot.restore");
+    for (const id of firstIds) {
+      expect(await ask(e.peer, "command", "bot.restore", { botId: id })).toEqual([]);
+    }
+    await vi.waitFor(() => expect(effectsRunning(e, "bot.restore")).toBe(firstIds.length));
+    expect(e.record.shell().bots.map((bot) => bot.status)).toEqual(["removed", "removed"]);
+
+    const row = await startImport(e, home);
+    expect(row().status).toBe("running");
+    release();
+    await vi.waitFor(() => expect(row().status).toBe("done"));
+    await e.worker.drain();
+    const again = row();
+    expect(again.bots.map((bot) => bot.botId)).toEqual(firstIds);
+    expect(again.bots.map((bot) => bot.made)).toEqual([undefined, undefined]);
+    expect(e.record.shell().bots.map((bot) => bot.status)).toEqual(["ready", "ready"]);
+    for (const [index, bot] of first.bots.entries()) {
+      const held = holders(e, bot.source);
+      expect(held.bots).toEqual([firstIds[index]]);
+      expect([...new Set(held.tasks)]).toEqual(tasksHeldBy(bot, firstIds[index] as string));
+    }
+  });
+
+  it("gives the id of a bot it made whose making failed, so Undo can remove it", async () => {
+    const { e, home } = await openclawEngine();
+    chmodSync(e.botsRoot, 0o500);
+    onTestFinished(() => chmodSync(e.botsRoot, 0o700));
+    const first = await importAll(e);
+    chmodSync(e.botsRoot, 0o700);
+    const failed = e.record.shell().bots;
+    expect(failed.map((bot) => bot.status)).toEqual(["failed", "failed"]);
+    expect(first.bots.map((bot) => bot.made)).toEqual([true, true]);
+    expect(first.bots.map((bot) => bot.botId)).toEqual(failed.map((bot) => bot.id));
+    for (const bot of first.bots) expect(bot.left.botFailed).toBe(1);
+
+    await undo(e, first);
+    expect(e.record.shell().bots.map((bot) => bot.status)).toEqual(["removed", "removed"]);
+    const preview = (await ask(e.peer, "read", "import.preview", { home })) as {
+      bots: { before: boolean }[];
+    };
+    expect(preview.bots.map((bot) => bot.before)).toEqual([false, false]);
+    const again = await importAll(e);
+    expect(again.bots.map((bot) => bot.made)).toEqual([true, true]);
+    for (const bot of again.bots) {
+      expect(e.record.view((state) => state.bot(bot.botId as string))?.status).toBe("ready");
+    }
+  });
+
+  it("marks made only on the bots a run created, not on one it added a chat to", async () => {
+    const made = makeHermesHome();
+    const e = await engine({ home: made.root, env: {} });
+    const first = await importAll(e);
+    expect(first.bots.length).toBeGreaterThan(0);
+    expect(first.bots.every((bot) => bot.made === true)).toBe(true);
+    const db = new DatabaseSync(join(made.dir, "state.db"));
+    db.prepare(
+      "INSERT INTO sessions (id, source, started_at, title, archived) VALUES ('s-new', 'cli', ?, 'New chat', 0)",
+    ).run(T0 + 5000);
+    db.prepare(
+      "INSERT INTO messages (session_id, role, content, timestamp) VALUES (?, ?, ?, ?)",
+    ).run("s-new", "user", "Hello again", T0 + 5001);
+    db.close();
+    const again = await importAll(e);
+    expect(again.bots[0]?.came.chats).toBe(1);
+    expect(again.bots.map((bot) => bot.made)).toEqual(again.bots.map(() => undefined));
+    expect(again.bots.map((bot) => bot.botId)).toEqual(first.bots.map((bot) => bot.botId));
+    // The result as a client reads it carries the same.
+    const read = (await ask(e.peer, "read", "import.result", { importId: first.id })) as {
+      bots: { made?: boolean }[];
+    };
+    expect(read.bots.every((bot) => bot.made === true)).toBe(true);
+  });
 });
 
 describe("a bot's main chat", () => {

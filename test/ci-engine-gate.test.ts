@@ -1,5 +1,5 @@
 // The engine-package job in ci.yml runs on a pull request only when the pull request changes a
-// file `pnpm engine:package` uses: one of the changes job's ENGINE_PATHS. This checks that list
+// file `pnpm engine:package` uses: one of the plan's ENGINE_PATHS (.github/scripts/ci-plan.ts). This checks that list
 // against the script: every file it reaches through imports, the engine and the workspace
 // packages the engine bundles, the machines package whose macOS floor it reads, the notices it
 // ships, the install script whose team it reads, and the root files it installs from, .npmrc
@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { ENGINE_PATHS } from "../.github/scripts/ci-plan.ts";
 import { ENGINE_PATCHELF_VERSION } from "../apps/desktop/packaging/engine-pins.ts";
 import { reached, ROOT, tracked } from "./ci-gate.ts";
 
@@ -28,8 +29,6 @@ type Job = {
 const workflow = yaml.load(readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8")) as {
   jobs: Record<string, Job>;
 };
-const gate = workflow.jobs.changes!.steps.find((step) => step.env?.ENGINE_PATHS)!;
-const ENGINE_PATHS = gate.env!.ENGINE_PATHS!.split("\n").filter(Boolean);
 const covered = new Set(tracked(...ENGINE_PATHS.map((path) => `:(glob)${path}`)));
 
 const ENTRY = "apps/desktop/packaging/engine-package.ts";
@@ -89,12 +88,7 @@ describe("the engine-package job's gate", () => {
     expect(runs[container]).toContain('v !== "0.0.0-ci.1"');
     expect(runs[local]).toContain('v !== "0.0.0-ci.1"');
     expect(runs[local]).toContain("clawtrate-engine-0.0.0-ci.1-$TARGET.tar.gz");
-    const aggregate = workflow.jobs.engine!;
-    expect(aggregate.needs).toEqual(["changes", "engine-package"]);
-    expect(aggregate.if).toBe("always()");
-    const check = aggregate.steps.map((step) => step.run ?? "").join("\n");
-    expect(check).toContain('[ "$CHANGES" = "success" ]');
-    expect(check).toContain('[ "$RESULT" = "success" ] || [ "$RESULT" = "skipped" ]');
+    expect(workflow.jobs.check!.needs).toContain("engine-package");
   });
 
   it("lists every file the script reaches outside packages/", () => {

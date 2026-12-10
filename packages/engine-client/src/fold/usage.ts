@@ -70,11 +70,14 @@ function limitOf(subscription: ShellSubscription): SubscriptionLimit {
 
 export function limitsOf(subscriptions: readonly ShellSubscription[]): SubscriptionLimits {
   const providers = subscriptions.slice(0, MAX_LIMIT_PROVIDERS).map(limitOf);
-  // The figures are as of the oldest time any of them was seen.
+  // The figures are as of the oldest time any of them was seen. With no figures, the screens say
+  // the time of every subscription, so one never read leaves it out (#2211).
   const seen = providers.flatMap((each) => (each.seenAt === null ? [] : [each.seenAt]));
+  const covered =
+    seen.length === providers.length || providers.some((each) => each.windows.length > 0);
   return {
     status: "ok",
-    updatedAt: seen.length === 0 ? null : Math.min(...seen),
+    updatedAt: seen.length === 0 || !covered ? null : Math.min(...seen),
     providers,
     refreshing: false,
   };

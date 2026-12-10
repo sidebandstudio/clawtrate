@@ -6,19 +6,11 @@ name: Setup install
 # discarded after each job, and the script refuses anywhere else. A decoy default OpenClaw home
 # and a sentinel default service definition stand for a person's own OpenClaw and must come
 # through unchanged.
+#
+# By hand only: setting OpenClaw up is the gateway's path, and the app runs on its engine
+# (apps/desktop/src/engine/mode.ts), which sets nothing up.
 
 on:
-  pull_request:
-    paths:
-      - "apps/desktop/src/setup/**"
-      - "apps/desktop/src/main/**"
-      - "apps/desktop/src/host/**"
-      - "apps/desktop/test/hosted/**"
-      - "packages/core/src/setup.ts"
-      - "packages/core/src/bridge.ts"
-      - "packages/core/src/client.ts"
-      - "pnpm-lock.yaml"
-      - ".github/workflows/setup-install.yml"
   workflow_dispatch:
 
 permissions:
