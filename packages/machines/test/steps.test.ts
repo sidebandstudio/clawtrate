@@ -432,6 +432,25 @@ describe("connect", () => {
     }
   });
 
+  it("runs no pairing command for a forward that had already ended when it was held", async () => {
+    for (const how of ["end", "fail"] as const) {
+      const transport = fakeTransport(connectTable({ stdout: `${RUNNING}\n` }));
+      const forward = transport.forward.bind(transport);
+      transport.forward = async (name, remotePort, options) => {
+        const made = await forward(name, remotePort, options);
+        if (how === "end") transport.ending.end({ code: 255 });
+        else transport.ending.fail(new Error("the forward's process failed"));
+        return made;
+      };
+      expect(await connect(transport, "box"), how).toEqual({
+        state: "connect-failed",
+        at: "forward",
+      });
+      expect(runs(transport)).toEqual([STATUS, "forward"]);
+      expect(transport.closed.count).toBe(1);
+    }
+  });
+
   it("leaves no rejection unhandled when the forward's end rejects", async () => {
     const unhandled: unknown[] = [];
     const listen = (reason: unknown) => unhandled.push(reason);
@@ -486,7 +505,7 @@ describe("connect", () => {
     expect(paired.closed.count).toBe(1);
   });
 
-  it("refuses a socket path with a dot, a double dot, an empty part or a trailing slash", async () => {
+  it("refuses a socket path with a dot, a double dot, an empty part, a trailing slash or a colon", async () => {
     for (const socketPath of [
       "/made-up/../engine.sock",
       "/made-up/./engine.sock",
@@ -494,6 +513,7 @@ describe("connect", () => {
       "/made-up/forwards/",
       "/",
       "/..",
+      "/made-up/a:4790:engine.sock",
     ]) {
       const transport = fakeTransport(
         connectTable({ stdout: `${RUNNING}\n` }, undefined, { socketPath }),

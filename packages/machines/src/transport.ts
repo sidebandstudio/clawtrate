@@ -151,8 +151,10 @@ export const FORWARD_HOST = "127.0.0.1";
  * - It is made fresh for each forward, closed (mode 0700) from its creation, with nothing else in
  *   it; `ssh` creates the socket inside it.
  * - It stays, the app's own and closed, until `close()` is called, also when `ssh` ends on its own.
- *   Only `close()` removes it, and the socket. So a path the package handed on can never be taken
- *   by someone else while a caller may still dial it.
+ *   Once `forward()` has answered `forwarded`, only `close()` removes it, and the socket. So a path
+ *   the package handed on can never be taken by someone else while a caller may still dial it.
+ * - When `forward()` settles with anything but `forwarded` (a `forward-failed` answer, or a
+ *   rejection on an abort), the transport has removed the folder itself before it settles.
  *
  * Another program of the app's own user can reach the forward, as it can the folder; it cannot
  * reach the pairing code, which only `connect`'s caller is given.
@@ -164,7 +166,8 @@ export interface Forward {
    * owner and what already is at the path are the transport's alone to guarantee: the package
    * cannot see them. The package checks the path's text only, and refuses (closing the forward)
    * one that is not absolute, holds a character that is not printable ASCII, is longer than
-   * `SOCKET_PATH_LIMIT` bytes, has a `.`, `..` or empty part (`//`), or ends with `/`.
+   * `SOCKET_PATH_LIMIT` bytes, has a `.`, `..` or empty part (`//`), ends with `/`, or holds a `:`
+   * (which separates the parts of `ssh`'s `-L` argument).
    */
   readonly socketPath: string;
   /**
@@ -236,7 +239,9 @@ export interface Transport {
    * -L <socketPath>:<FORWARD_HOST>:<remotePort> -- <name>`: `ssh` creates the Unix socket at
    * `socketPath`, in a folder the transport made fresh and closed, inside a parent private to the
    * app's user, and keeps until `close()`, also after `ssh` ends (see `Forward`). Resolves once the
-   * socket is there, or with why it is not.
+   * socket is there, or with why it is not. When it settles with anything but `forwarded` (a
+   * failed answer, a time-out, or a rejection on an abort), the transport has removed the folder
+   * itself before it settles; once `forwarded` is answered, only `close()` removes it.
    */
   forward(name: string, remotePort: number, options: CallOptions): Promise<Forward | ForwardFailed>;
   /**
