@@ -38,6 +38,6 @@
   - alert: Another bot is already called Pip.
   - contentinfo:
     - button "Cancel"
-    - button "Duplicate"
+    - button "Duplicate" [disabled]
   - status: Couldn't duplicate Otto
 - status
