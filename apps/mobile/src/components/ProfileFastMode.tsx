@@ -25,6 +25,8 @@ export function ProfileFastMode({
   shown,
   setting,
   model,
+  refused,
+  onRefused,
 }: {
   botId: string;
   /** The model's name as the profile shows it. */
@@ -32,14 +34,15 @@ export function ProfileFastMode({
   shown: ShownStamp | null;
   setting: Setting;
   model: Pick<CatalogModel, "supportsFast"> | null;
+  /** A press raced a change of model to one that can't run fast: one line in the switch's place. */
+  refused: boolean;
+  onRefused: () => void;
 }) {
   const { client, send, redactExcerpt } = useRuntime();
   const mounted = useRef(false);
   const pressing = useRef(false);
   const [pending, setPending] = useState<boolean | null>(null);
   const [failure, setFailure] = useState<string>();
-  // A press that raced a change of model to one that can't run fast: one line in its place.
-  const [refused, setRefused] = useState(false);
   const [saved, setSaved] = useState<{ from: Setting; read: Setting }>();
   const current = saved?.from === setting ? saved.read : setting;
   const value = pending ?? isFast(current.fast ?? current.gatewayFast);
@@ -69,7 +72,7 @@ export function ProfileFastMode({
           queue: true,
         });
     } catch (error) {
-      if (error instanceof Error && error.message === NO_FAST_MODE) setRefused(true);
+      if (error instanceof Error && error.message === NO_FAST_MODE) onRefused();
       else setFailure(fastModeFailure(refusalWords(error, redactExcerpt)));
     } finally {
       pressing.current = false;
@@ -77,13 +80,13 @@ export function ProfileFastMode({
     }
   };
 
-  if (!offersFastMode(model)) return null;
   if (refused)
     return (
       <Txt testID="bot-fast-mode-refused" accessibilityRole="alert" color="text-muted">
         {noFastModeWords(modelName)}
       </Txt>
     );
+  if (!offersFastMode(model)) return null;
   return (
     <FastModeRow
       id="bot-fast-mode"

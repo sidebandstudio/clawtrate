@@ -253,6 +253,9 @@ export function BotProfile({
     save: IDLE_EFFORT,
   });
   const [effortSaves, setEffortSaves] = useState(0);
+  // The engine refuses fast mode once it holds the new model, so the profile reloads for that model
+  // and the switch unmounts with the press: the refusal is kept here, for the model it was about.
+  const [fastRefused, setFastRefused] = useState<{ model: string | null } | null>(null);
   const at = profileConnection(state, stamp, bot.id);
   const scope = at === null ? null : JSON.stringify([stamp.target, stamp.gatewayId, at, bot.id]);
   const current = () => at !== null && profileConnection(client.store.get(), stamp, bot.id) === at;
@@ -576,6 +579,13 @@ export function BotProfile({
                     shown={modelKey !== null && details.status === "loading" ? null : identityStamp}
                     setting={settings.value}
                     model={details.status === "ready" ? details.value : null}
+                    refused={fastRefused !== null && fastRefused.model === bot.model}
+                    onRefused={() =>
+                      setFastRefused({
+                        model:
+                          client.store.get().bots.find((each) => each.id === bot.id)?.model ?? null,
+                      })
+                    }
                   />
                 )}
               </View>
