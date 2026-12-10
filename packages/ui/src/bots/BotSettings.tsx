@@ -832,9 +832,7 @@ export function BotSettings({
                 permissions,
                 stamp: await screenStamp(bridge, shownOn),
               });
-              announce(
-                permissions === "ask" ? "Ask before changes on" : "Ask before changes off",
-              );
+              announce(permissions === "ask" ? "Ask before changes on" : "Ask before changes off");
             }}
           />
         )}
