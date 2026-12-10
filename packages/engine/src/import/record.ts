@@ -2,7 +2,9 @@
 // brings over carries the source id it came from, and `imported_files` keeps the hash of each
 // file as it was copied, so a second run adds only what is new. Only `import.start` and
 // `import.stop` are on the wire; the rest are the import's own, written by its effect.
+import { isAbsolute, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { NOT_ONE_LINE } from "@clawtrate/agents/text";
 import { AGENTS } from "../bots/bot.ts";
 import { createBot } from "../bots/record.ts";
 import type { Decider, Decision, NewEvent, Payload, Projector } from "../types.ts";
@@ -16,6 +18,19 @@ export type ImportStatus = "running" | "done" | "failed" | "stopped";
 
 /** A home as the reads name it: its product and a hash of its folder. */
 export const HOME_ID = /^(openclaw|hermes)-[0-9a-f]{16}$/;
+/** The longest path of a folder the person chooses as a home. */
+export const CHOSEN_PATH_MAX_CHARS = 4096;
+/** Why a chosen folder is refused, whichever check it failed. */
+export const CHOSEN_REFUSED = "That folder isn't an OpenClaw or Hermes home of yours.";
+
+/** A chosen folder's path as text the engine takes: absolute, resolved, one printable line. */
+export const isChosenPath = (path: unknown): path is string =>
+  typeof path === "string" &&
+  path.length <= CHOSEN_PATH_MAX_CHARS &&
+  isAbsolute(path) &&
+  resolve(path) === path &&
+  !NOT_ONE_LINE.test(path);
+
 /** The most bots one import may name. */
 export const MAX_IMPORT_BOTS = 500;
 const MAX_SOURCE_CHARS = 512;
@@ -296,8 +311,10 @@ export function newEntries(
 /** The wire's import commands. */
 export const IMPORT_DECIDERS: Record<string, Decider> = {
   "import.start"(state, command, newId) {
-    const { home, bots, agent } = command.payload;
+    const { home, path, bots, agent } = command.payload;
     if (typeof home !== "string" || !HOME_ID.test(home)) return { refused: "No such home." };
+    // A chosen folder is checked on the disk when the import runs, as a found home is looked for.
+    if (path !== undefined && !isChosenPath(path)) return { refused: CHOSEN_REFUSED };
     if (
       !Array.isArray(bots) ||
       bots.length === 0 ||
@@ -316,7 +333,13 @@ export const IMPORT_DECIDERS: Record<string, Decider> = {
       effects: [
         {
           kind: "import.run",
-          payload: { importId, home, bots: [...new Set(bots)], agent },
+          payload: {
+            importId,
+            home,
+            ...(path === undefined ? {} : { path }),
+            bots: [...new Set(bots)],
+            agent,
+          },
           diesWithAgent: true,
         },
       ],

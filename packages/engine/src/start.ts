@@ -315,7 +315,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...tools.readers(),
         ...(importFrom === undefined
           ? IMPORT_UNAVAILABLE.readers
-          : importReaders({ record, importFrom })),
+          : importReaders({ record, importFrom, engineHome: folder, botsRoot })),
       },
       callers: {
         ...botCallers({ record, botsRoot }),
@@ -380,7 +380,13 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...botEffectHandlers(record, botsRoot, (botId) => turns.closeBot(botId)),
         ...(importFrom === undefined
           ? {}
-          : importEffectHandlers({ record, botsRoot, importFrom, now: clock.now })),
+          : importEffectHandlers({
+              record,
+              botsRoot,
+              importFrom,
+              engineHome: folder,
+              now: clock.now,
+            })),
       },
       now: clock.now,
       wait: (ms) => new Promise((resolve) => clock.after(ms, resolve)),

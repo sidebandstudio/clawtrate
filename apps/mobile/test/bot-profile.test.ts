@@ -719,21 +719,24 @@ it("F-040 F-211 F-242 F-361: renders partial reads, opens documents, refreshes a
       JSON.stringify(view!.toJSON(), (key, value: unknown) =>
         key === "refreshControl" ? undefined : value,
       );
+    // VoiceOver's Headings rotor stops at Model and Effort, as before they shared a row (#1947),
+    // while Effort loads as well as once it is read: two rows, each a heading (#2210).
+    const headings = () =>
+      view!.root
+        .findAll(
+          (node) =>
+            node.type === ("Text" as ReactTestInstance["type"]) &&
+            node.props.accessibilityRole === "header",
+        )
+        .map((node) => node.children.join(""));
     expect(tree()).toContain("Loading ");
     expect(tree()).toContain("demo/one");
+    expect(headings()).toEqual(expect.arrayContaining(["Model", "Effort"]));
     await act(async () =>
       first.resolve({ config: { agents: { defaults: { thinkingDefault: "medium" } } } }),
     );
     expect(tree()).toContain("Medium");
-    // VoiceOver's Headings rotor stops at Model and Effort, as before they shared a row (#1947).
-    const headings = view!.root
-      .findAll(
-        (node) =>
-          node.type === ("Text" as ReactTestInstance["type"]) &&
-          node.props.accessibilityRole === "header",
-      )
-      .map((node) => node.children.join(""));
-    expect(headings).toEqual(expect.arrayContaining(["Model", "Effort"]));
+    expect(headings()).toEqual(expect.arrayContaining(["Model", "Effort"]));
     expect(tree()).toContain("Couldn't load SOUL.md.");
     expect(tree()).not.toContain(token);
     gateway.handlers["agents.files.get"] = (params) => {
