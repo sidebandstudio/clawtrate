@@ -55,7 +55,7 @@ export const OTHER_WORDS = {
   copyCode: "Copy code",
   doneThere: (name: string) =>
     `Turning sharing off, and signing an agent in, are done on ${name} itself.`,
-  cantReach: (name: string) => `Can't reach ${name}.`,
+  cantReach: (name: string) => `Can't reach ${name}`,
   cantReachLine: "Clawtrate keeps trying. Your bots keep running there.",
   /** What to check, by the kind of address the computer has. */
   check: (name: string, tailscale: boolean) =>

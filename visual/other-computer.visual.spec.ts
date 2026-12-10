@@ -135,7 +135,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("5: can't reach it, keeps trying, says what to check, and Try now", async ({ page }) => {
       await open(page, { status: "reconnecting" }, false);
       const screen = page.getByTestId("other-screen");
-      await expect(screen.getByText("Can't reach studio.")).toBeVisible();
+      await expect(screen.getByText("Can't reach studio", { exact: true })).toBeVisible();
       await expect(
         screen.getByText("Clawtrate keeps trying. Your bots keep running there."),
       ).toBeVisible();
