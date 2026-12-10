@@ -724,6 +724,15 @@ it("F-040 F-211 F-242 F-361: renders partial reads, opens documents, refreshes a
       first.resolve({ config: { agents: { defaults: { thinkingDefault: "medium" } } } }),
     );
     expect(tree()).toContain("Medium");
+    // VoiceOver's Headings rotor stops at Model and Effort, as before they shared a row (#1947).
+    const headings = view!.root
+      .findAll(
+        (node) =>
+          node.type === ("Text" as ReactTestInstance["type"]) &&
+          node.props.accessibilityRole === "header",
+      )
+      .map((node) => node.children.join(""));
+    expect(headings).toEqual(expect.arrayContaining(["Model", "Effort"]));
     expect(tree()).toContain("Couldn't load SOUL.md.");
     expect(tree()).not.toContain(token);
     gateway.handlers["agents.files.get"] = (params) => {

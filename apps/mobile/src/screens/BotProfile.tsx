@@ -498,16 +498,24 @@ export function BotProfile({
                 <Row name="Files" onPress={onFiles} id="profile-files" />
               </View>
               <View style={{ gap: gap }}>
+                {/* Each name is a heading, as a section's is, for VoiceOver's Headings rotor (#1947). */}
                 <NameValueRow
                   label="Model"
-                  labelProps={{ weight: "medium", testID: "profile-model-label" }}
+                  labelProps={{
+                    weight: "medium",
+                    accessibilityRole: "header",
+                    testID: "profile-model-label",
+                  }}
                   value={modelName}
                   valueProps={{ testID: "profile-model-value" }}
                 />
                 {!noEffort && (
                   <View style={{ gap: S["space-2"] }}>
                     {(at === null || settings.status !== "ready") && (
-                      <NameValueRow label="Effort" labelProps={{ weight: "medium" }} />
+                      <NameValueRow
+                        label="Effort"
+                        labelProps={{ weight: "medium", accessibilityRole: "header" }}
+                      />
                     )}
                     {at !== null && (
                       <Result
@@ -520,7 +528,7 @@ export function BotProfile({
                           <>
                             <NameValueRow
                               label="Effort"
-                              labelProps={{ weight: "medium" }}
+                              labelProps={{ weight: "medium", accessibilityRole: "header" }}
                               value={
                                 value.effort.text
                                   ? levelWord(cleanValue(value.effort))
