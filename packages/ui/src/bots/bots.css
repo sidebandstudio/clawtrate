@@ -236,6 +236,12 @@
   text-align: center;
 }
 
+/* Its refusal, under it, centred as the name is. */
+.b-name + .b-field-error {
+  margin-top: 4px;
+  text-align: center;
+}
+
 /* new: a bot's job in its Settings: one row whose text wraps, changed in place. */
 .b-job-fact > div {
   flex-wrap: wrap;
