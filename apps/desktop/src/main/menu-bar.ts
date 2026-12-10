@@ -9,8 +9,7 @@ import type { ClawtrateState } from "@clawtrate/core";
 export type MenuBarAction = "open" | "quit";
 
 export type MenuBarLine =
-  | { kind: "name"; label: string }
-  | { kind: "count"; label: string }
+  | { kind: "state"; label: string }
   | { kind: "separator" }
   | { kind: "action"; label: string; action: MenuBarAction };
 
@@ -44,15 +43,14 @@ export function menuBarOf(platform: string, engine: Engine): MenuBar | null {
   return {
     count: working > 0 ? String(working) : "",
     lines: [
-      { kind: "name", label: "Clawtrate" },
-      ...(working > 0
-        ? [
-            {
-              kind: "count" as const,
-              label: `${working} ${working === 1 ? "bot" : "bots"} working on this Mac`,
-            },
-          ]
-        : []),
+      // The first line always says the state, so Quit's "stop bots" never reads as a surprise.
+      {
+        kind: "state",
+        label:
+          working === 0
+            ? "No bots working right now"
+            : `${working} ${working === 1 ? "bot" : "bots"} working on this Mac`,
+      },
       { kind: "separator" },
       { kind: "action", label: "Open Clawtrate", action: "open" },
       { kind: "action", label: "Quit and stop bots on this Mac", action: "quit" },

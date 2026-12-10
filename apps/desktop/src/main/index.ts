@@ -1456,7 +1456,8 @@ if (app.requestSingleInstanceLock()) {
   app.on("second-instance", (_event, argv) => {
     if (quitting) return;
     const link = linkArgument(argv);
-    if (link === null) bringForward();
+    // With only the menu bar item up there is no window to bring forward: one opens.
+    if (link === null) openWindow();
     else openLink(link);
   });
   // Windows: the link the app was started with.

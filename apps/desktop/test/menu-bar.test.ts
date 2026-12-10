@@ -33,7 +33,7 @@ describe("bots on this Mac keep working with the window closed", () => {
     expect(words(none)).toEqual({
       count: "",
       lines: [
-        { kind: "name", label: "Clawtrate" },
+        { kind: "state", label: "No bots working right now" },
         { kind: "separator" },
         { kind: "action", label: "Open Clawtrate", action: "open" },
         { kind: "action", label: "Quit and stop bots on this Mac", action: "quit" },
@@ -42,12 +42,11 @@ describe("bots on this Mac keep working with the window closed", () => {
 
     const one = words(engine({ a: ["running", "running"], b: ["idle"] }));
     expect(one?.count).toBe("1");
-    expect(one?.lines[1]).toEqual({ kind: "count", label: "1 bot working on this Mac" });
+    expect(one?.lines[0]).toEqual({ kind: "state", label: "1 bot working on this Mac" });
 
     const two = words(engine({ a: ["done", "running"], b: ["running"], c: ["queued"] }));
     expect(two?.count).toBe("2");
     expect(two?.lines.map((line) => ("label" in line ? line.label : "—"))).toEqual([
-      "Clawtrate",
       "2 bots working on this Mac",
       "—",
       "Open Clawtrate",
@@ -88,6 +87,14 @@ describe("bots on this Mac keep working with the window closed", () => {
     const closed = main.slice(main.indexOf('app.on("window-all-closed"'));
     expect(closed.slice(0, closed.indexOf("\n});"))).toMatch(
       /const stays = staysOnLastClose\(process\.platform, [^\n]+\n\s+if \(stays && [^\n]+\n\s+else app\.quit\(\);$/,
+    );
+  });
+
+  it("opens a window for a second launch with no link, since only the menu bar item may be up", () => {
+    const main = readFileSync(new URL("../src/main/index.ts", import.meta.url), "utf8");
+    const second = main.slice(main.indexOf('app.on("second-instance"'));
+    expect(second.slice(0, second.indexOf("\n  });"))).toMatch(
+      /if \(link === null\) openWindow\(\);\n\s+else openLink\(link\);$/,
     );
   });
 });
