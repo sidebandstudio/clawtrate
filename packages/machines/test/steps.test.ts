@@ -7,7 +7,7 @@ import { keepRunning } from "../src/keep.ts";
 import { remove } from "../src/remove.ts";
 import type { Answer, Looked } from "../src/transport.ts";
 import { update } from "../src/update.ts";
-import { fakeTransport, lines, LOCAL_PORT, type Table } from "./fake.ts";
+import { fakeTransport, lines, LOCAL_SOCKET, type Table } from "./fake.ts";
 import {
   CODE,
   ENGINE_ID,
@@ -278,7 +278,7 @@ describe("connect", () => {
     const result = await connect(transport, "box");
     expect(result).toMatchObject({
       state: "connected",
-      localPort: LOCAL_PORT,
+      socketPath: LOCAL_SOCKET,
       enginePort: 4790,
       code: CODE,
       expiresAt: EXPIRES,
@@ -360,6 +360,33 @@ describe("connect", () => {
     const whole = fakeTransport(connectTable({ stdout: `${RUNNING}\n` }));
     expect(await connect(whole, "box")).toMatchObject({ state: "connected" });
     expect(whole.closed.count).toBe(0);
+  });
+
+  it("refuses a socket path that is not absolute, short and printable, and closes the forward", async () => {
+    for (const socketPath of [
+      "relative/engine.sock",
+      "",
+      `/${"a".repeat(100)}`,
+      "/tmp/a\nb.sock",
+      "/tmp/caf\u00e9.sock",
+    ]) {
+      const transport = fakeTransport(
+        connectTable({ stdout: `${RUNNING}\n` }, undefined, { socketPath }),
+      );
+      expect(await connect(transport, "box"), JSON.stringify(socketPath)).toEqual({
+        state: "connect-failed",
+        at: "forward",
+      });
+      expect(transport.closed.count).toBe(1);
+      expect(runs(transport)).toEqual([STATUS, "forward"]);
+    }
+    const longest = `/${"a".repeat(99)}`;
+    expect(
+      await connect(
+        fakeTransport(connectTable({ stdout: `${RUNNING}\n` }, undefined, { socketPath: longest })),
+        "box",
+      ),
+    ).toMatchObject({ state: "connected", socketPath: longest });
   });
 
   it("keeps a version that is not a release's out", async () => {

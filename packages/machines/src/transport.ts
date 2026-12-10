@@ -126,11 +126,26 @@ export const SSH_QUIET_OPTIONS = [
  */
 export const SSH_RUN_OPTIONS = ["-o", "ClearAllForwardings=yes"] as const;
 
-/** A forward that is held: a free port on this computer's loopback leads to the box's loopback port. */
+/** The longest socket path the package takes, in bytes: short enough for a socket on every system. */
+export const SOCKET_PATH_LIMIT = 100;
+
+/** Where on the box a forward leads: the loopback address the engine listens on. */
+export const FORWARD_HOST = "127.0.0.1";
+
+/**
+ * A forward that is held: a Unix socket of the app's own on this computer leads to the engine's
+ * port on the box's loopback. Never a local TCP port, which another local process, another user's
+ * included, could take between its choice and its bind, or connect to afterwards.
+ */
 export interface Forward {
   readonly state: "forwarded";
-  /** The local port, on the loopback address only. */
-  readonly localPort: number;
+  /**
+   * The socket's path. The transport makes a folder for it fresh, mode 0700, so only the app's own
+   * user can enter it, has `ssh` create the socket inside it, and removes the folder when the
+   * forward closes. "forwarded" means `ssh`'s own socket is there. An absolute path of printable
+   * ASCII characters, at most `SOCKET_PATH_LIMIT` bytes; the package refuses any other.
+   */
+  readonly socketPath: string;
   /** Resolves once with the `ssh` process's end, whether `close` ended it or it dropped. */
   readonly ended: Promise<Answer>;
   /** Ends the `ssh` process; resolves when it has exited. Closing twice is harmless. */
@@ -190,9 +205,10 @@ export interface Transport {
     options: CallOptions,
   ): Promise<Answer>;
   /**
-   * `ssh <SSH_SAFE_OPTIONS> <SSH_QUIET_OPTIONS> -N -o ExitOnForwardFailure=yes -L <local>:<remote>
-   * -- <name>`, both ends on the loopback address, `<local>` a free port the transport picks.
-   * Resolves once the forward is listening, or with why it is not.
+   * `ssh <SSH_SAFE_OPTIONS> <SSH_QUIET_OPTIONS> -N -o ExitOnForwardFailure=yes
+   * -L <socketPath>:<FORWARD_HOST>:<remotePort> -- <name>`: `ssh` creates the Unix socket at
+   * `socketPath`, in a folder the transport made fresh with mode 0700 (see `Forward`). Resolves once
+   * the socket is there, or with why it is not.
    */
   forward(name: string, remotePort: number, options: CallOptions): Promise<Forward | ForwardFailed>;
   /**
@@ -424,10 +440,10 @@ export type ConnectStep = "status" | "forward" | "pair";
 
 /**
  * `connect`, for a machine set up now or before:
- * - `connected`: a forward is held from `localPort` on this computer's loopback to the engine on the
- *   box, and `code` is a pairing code good once until `expiresAt`. The app redeems the code at once
- *   through the forward, sending the `Host` header of the engine's own loopback name and
- *   `enginePort` (the engine answers only to that), and keeps the device's credential as for any
+ * - `connected`: a forward is held from the Unix socket at `socketPath` on this computer to the
+ *   engine on the box, and `code` is a pairing code good once until `expiresAt`. The app's client
+ *   dials the socket path and redeems the code at once through it, sending the `Host` header of
+ *   the engine's own loopback name and `enginePort` (the engine answers only to that), and keeps the device's credential as for any
  *   engine. **The code is in this field and nowhere else**: the package keeps nothing, and puts it
  *   in no other field, error or shown command.
  * - `not-running`: the engine does not answer on the box.
@@ -437,7 +453,8 @@ export type ConnectStep = "status" | "forward" | "pair";
 export type ConnectResult =
   | {
       readonly state: "connected";
-      readonly localPort: number;
+      /** The forward's socket, which the client dials. */
+      readonly socketPath: string;
       readonly enginePort: number;
       /** Resolves once with the forward's end. */
       readonly ended: Promise<Answer>;

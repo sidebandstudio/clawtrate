@@ -12,7 +12,14 @@ import {
   STATUS_SCRIPT,
   TUNNEL_ON_SCRIPT,
 } from "./scripts.ts";
-import { SSH_SAFE_OPTIONS, type Looked, type StepId } from "./transport.ts";
+import { FORWARD_HOST, SSH_SAFE_OPTIONS, type Looked, type StepId } from "./transport.ts";
+
+/**
+ * The forward as a person would read it, with placeholders for the app's socket path and the
+ * engine's port, which only the app and the box know.
+ */
+export const shownForward = (name: string): string =>
+  ["ssh", ...SSH_SAFE_OPTIONS, "-N", "-L", `<socket>:${FORWARD_HOST}:<port>`, name].join(" ");
 
 /**
  * Each command `ssh` runs for `step` on the box named `name`, as a person would type it: `ssh`, the
@@ -25,8 +32,8 @@ import { SSH_SAFE_OPTIONS, type Looked, type StepId } from "./transport.ts";
  *   SHA-256, the target and the home: none is secret), given the look and the package; nothing
  *   without them.
  * - `keep-running`: `service install` through the person's shell, then `tunnel on`.
- * - `connect`: `status`, then the pairing command. Never a code: the command is shown, not what it
- *   answers. The forward between them is `ssh`'s own and runs no command.
+ * - `connect`: `status`, the forward (`shownForward`, its socket path and port as `<socket>` and
+ *   `<port>`), then the pairing command. Never a code: the command is shown, not what it answers.
  * A name that is not one shows nothing.
  */
 export function shownCommands(
@@ -51,6 +58,10 @@ export function shownCommands(
         scriptCommand(TUNNEL_ON_SCRIPT, []),
       ]);
     case "connect":
-      return shown([scriptCommand(STATUS_SCRIPT, []), scriptCommand(PAIR_SCRIPT, [])]);
+      return [
+        ...shown([scriptCommand(STATUS_SCRIPT, [])]),
+        shownForward(name),
+        ...shown([scriptCommand(PAIR_SCRIPT, [])]),
+      ];
   }
 }

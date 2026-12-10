@@ -3,7 +3,12 @@
 import { boxNamed } from "./box.ts";
 import { callOptions, isVersion, isWhole, portOf } from "./checks.ts";
 import { lastJsonObject, PAIR_SCRIPT, scriptCommand, STATUS_SCRIPT } from "./scripts.ts";
-import type { ConnectResult, StopSignal, Transport } from "./transport.ts";
+import {
+  SOCKET_PATH_LIMIT,
+  type ConnectResult,
+  type StopSignal,
+  type Transport,
+} from "./transport.ts";
 
 export const STATUS_TIMEOUT_MS = 30_000;
 export const FORWARD_TIMEOUT_MS = 30_000;
@@ -47,6 +52,7 @@ export async function connect(
   // Every way out but `connected` closes the forward, a rejection or an abort included.
   let handed = false;
   try {
+    if (!isSocketPath(forward.socketPath)) return { state: "connect-failed", at: "forward" };
     const pair = await box.run(
       scriptCommand(PAIR_SCRIPT, []),
       callOptions(PAIR_TIMEOUT_MS, signal),
@@ -60,7 +66,7 @@ export async function connect(
     handed = true;
     return {
       state: "connected",
-      localPort: forward.localPort,
+      socketPath: forward.socketPath,
       enginePort,
       ended: forward.ended,
       close: () => forward.close(),
@@ -72,4 +78,17 @@ export async function connect(
   } finally {
     if (!handed) await forward.close();
   }
+}
+
+/**
+ * A socket path the transport may hand back: absolute, printable ASCII only (so its length is its
+ * bytes), at most `SOCKET_PATH_LIMIT`.
+ */
+export function isSocketPath(path: unknown): path is string {
+  return (
+    typeof path === "string" &&
+    path.startsWith("/") &&
+    path.length <= SOCKET_PATH_LIMIT &&
+    [...path].every((character) => character >= " " && character <= "~")
+  );
 }

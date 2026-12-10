@@ -5,7 +5,7 @@ import { keepRunning } from "../src/keep.ts";
 import { look, LOOK_COMMAND, WINDOWS_PROBE } from "../src/look.ts";
 import { reach, TRUE_COMMAND } from "../src/reach.ts";
 import { shownCommands } from "../src/shown.ts";
-import type { StepId } from "../src/transport.ts";
+import { FORWARD_HOST, type StepId } from "../src/transport.ts";
 import { fakeTransport, lines } from "./fake.ts";
 import {
   INSTALL_LINUX,
@@ -19,7 +19,9 @@ import {
   TUNNEL_ON,
 } from "./fixtures.ts";
 
-const SSH = "ssh -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o VerifyHostKeyDNS=no studio";
+const SAFE = "ssh -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o VerifyHostKeyDNS=no";
+const SSH = `${SAFE} studio`;
+const FORWARD_LINE = `${SAFE} -N -L <socket>:${FORWARD_HOST}:<port> studio`;
 
 /** What each step ran, through a made-up transport. */
 async function ran(step: StepId): Promise<unknown[]> {
@@ -52,9 +54,10 @@ describe("shownCommands", () => {
     for (const step of ["connected", "installing", "keep-running", "connect"] as const) {
       const commands = await ran(step);
       expect(commands.length, step).toBeGreaterThan(0);
-      expect(shownCommands(step, "studio", { looked: LINUX, pkg: PKG }), step).toEqual(
-        commands.map((command) => `${SSH} ${String(command)}`),
-      );
+      const expected = commands.map((command) => `${SSH} ${String(command)}`);
+      // The forward runs no command: it is shown between `status` and the pairing, as typed.
+      if (step === "connect") expected.splice(1, 0, FORWARD_LINE);
+      expect(shownCommands(step, "studio", { looked: LINUX, pkg: PKG }), step).toEqual(expected);
     }
   });
 

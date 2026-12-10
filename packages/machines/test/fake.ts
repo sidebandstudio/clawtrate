@@ -14,16 +14,16 @@ export interface Table {
   known?: Partial<Answer>;
   /** Answers to `run`, by command. */
   run?: Readonly<Record<string, Partial<Answer>>>;
-  /** What `forward` gives: held on a made-up local port, or failed. */
-  forward?: "held" | "failed";
+  /** What `forward` gives: held at a made-up socket (or the path given), or failed. */
+  forward?: "held" | "failed" | { socketPath: string };
 }
 
 export function answer(partial: Partial<Answer> = {}): Answer {
   return { code: 0, stdout: "", stderr: "", timedOut: false, cut: false, ...partial };
 }
 
-/** The local port a held forward is on. */
-export const LOCAL_PORT = 50123;
+/** The socket a held forward is at. */
+export const LOCAL_SOCKET = "/made-up/app-forwards/x7f3/engine.sock";
 
 export function fakeTransport(
   table: Table,
@@ -59,7 +59,7 @@ export function fakeTransport(
         return { state: "forward-failed", answer: answer({ code: 255 }) };
       return {
         state: "forwarded",
-        localPort: LOCAL_PORT,
+        socketPath: typeof table.forward === "object" ? table.forward.socketPath : LOCAL_SOCKET,
         ended: new Promise<Answer>(() => {}),
         close: async () => {
           closed.count += 1;
