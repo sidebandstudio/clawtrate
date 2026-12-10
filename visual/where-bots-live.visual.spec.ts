@@ -398,7 +398,7 @@ for (const theme of ["dark", "light"] as const) {
         await machineRun(page, run("studio", "installing", "running", STEPS[1]![2]));
         const shown = page.getByTestId("machine-run");
         await shown.getByRole("button", { name: "Show what runs" }).click();
-        await expect(shown.getByText(SHOWN[0]!)).toBeVisible();
+        await expect(shown.getByText(SHOWN[0]!.replace("NAME", "studio"))).toBeVisible();
         expect(await calls(page)).toContainEqual({ type: "machineShown", step: "installing" });
         await picture(page, name("step-2-shown"));
       });
