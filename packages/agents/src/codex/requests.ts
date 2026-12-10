@@ -3,7 +3,7 @@
 
 import { isAbsolute } from "node:path";
 import type { RequestAnswer, RequestOption } from "../adapter.ts";
-import { engineToolPrompt } from "../engine-tools.ts";
+import { engineCard, type EngineServer } from "../engine-tools.ts";
 import { fromFolder, OWN_SETTINGS_REFUSAL, type OwnSettings } from "../settings-files.ts";
 import { shownPath } from "../text.ts";
 import type { ApplyPatchApprovalParams } from "./protocol/ApplyPatchApprovalParams.ts";
@@ -207,13 +207,13 @@ export const APPROVE_TOOL_CALL = { action: "accept", content: {}, _meta: null };
  * What a request from Codex asks, or null for a method this adapter does not answer. With `own`
  * (asking, the bot's listed places), a root to grant that would let the bot write one is not
  * offered for the session: the change is allowed once. A call of the engine's own tool
- * (`engineServer`, its server's name) says what the bot wants to do, from the call's input.
+ * (`engine`, its server) says what the bot wants to do, from the call's input.
  */
 export function describeAsk(
   method: string,
   params: unknown,
   own?: OwnSettings,
-  engineServer?: string,
+  engine?: EngineServer,
 ): CodexAsk | null {
   const grantsOwn = (root: string | null | undefined) =>
     own !== undefined &&
@@ -296,11 +296,11 @@ export function describeAsk(
         { id: DECLINE, label: "Decline" },
         { id: "cancel", label: "Cancel" },
       ];
-      const call = engineToolCall(method, params, engineServer);
+      const call = engineToolCall(method, params, engine?.name);
       const prompt =
         call === undefined
           ? lines(p.message, p.mode === "url" ? p.url : null)
-          : engineToolPrompt(call.tool, call.input);
+          : engineCard(engine!, call.tool, call.input);
       return {
         codexTurnId: p.turnId,
         parts: [approval(prompt, options)],

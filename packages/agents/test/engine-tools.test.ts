@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { CanUseTool, HookInput } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import type { AgentEvent, Recording, RequestEvent } from "../src/index.ts";
+import type { AgentEvent, EngineToolCard, Recording, RequestEvent } from "../src/index.ts";
 import { Asks } from "../src/claude/asks.ts";
 import { codexLaunch } from "../src/codex/launch.ts";
 import {
@@ -21,7 +21,7 @@ const ASKING: readonly (readonly [string, Record<string, unknown>, string])[] = 
   [
     "message_bot",
     { bot: "Ada", message: "Can you check the build?" },
-    "Message Ada: Can you check the build?",
+    'Message "Ada": Can you check the build?',
   ],
   [
     "make_bot",
@@ -74,7 +74,7 @@ describe("a card for one of the engine's tools", () => {
     const long = `${"word ".repeat(100)}end`;
     const message = engineToolPrompt("message_bot", { bot: "B".repeat(500), message: long });
     expect(message).toBe(
-      `Message ${"B".repeat(CARD_NAME_MAX_CHARS)}: ${"word ".repeat(CARD_WORDS_MAX_CHARS / 5 - 1)}word…`,
+      `Message "${"B".repeat(CARD_NAME_MAX_CHARS)}": ${"word ".repeat(CARD_WORDS_MAX_CHARS / 5 - 1)}word…`,
     );
     const broken = engineToolPrompt("make_bot", { name: "Sc\nout‮", job: "one\r\ntwo\u0007" });
     expect(broken).toBe("Make a bot named Sc out: one two");
@@ -96,13 +96,18 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
 };
 
 /** Asking, with the engine's server given at launch; the events it raises. */
-function asking(server: string | null = SERVER, ask = true) {
+function asking(server: string | null = SERVER, ask = true, card?: EngineToolCard) {
   const events: AgentEvent[] = [];
+  const engine = server === null ? undefined : { name: server, card };
   return {
     events,
-    asks: new Asks((event) => events.push(event), ask, undefined, undefined, server ?? undefined),
+    asks: new Asks((event) => events.push(event), ask, undefined, undefined, engine),
   };
 }
+
+/** The engine's words for a message to the bot first made as Scout, now called Helper. */
+const HELPER: EngineToolCard = (tool, input) =>
+  tool === "message_bot" && input.bot === "scout" ? "Message Helper: Check the build" : undefined;
 
 /** What `decide` does for one call: allowed at once, or the request it raised, then declined. */
 async function decided(
@@ -143,6 +148,21 @@ describe("in ask, Claude Code's permission callback", () => {
     }
   });
 
+  it("names a message's bot as the engine resolves it, else as typed, in quotes", async () => {
+    const options = { title: "Message Bot" };
+    const to = (bot: string) => ({ bot, message: "Check the build" });
+    expect(
+      await decided(asking(SERVER, true, HELPER), named("message_bot"), to("scout"), options),
+    ).toMatchObject({
+      prompt: "Message Helper: Check the build",
+    });
+    expect(
+      await decided(asking(SERVER, true, HELPER), named("message_bot"), to("Nobody"), options),
+    ).toMatchObject({
+      prompt: 'Message "Nobody": Check the build',
+    });
+  });
+
   it("asks with words for a tool of the engine's server on neither list", async () => {
     const raised = await decided(asking(), named("tidy_folder"), { folder: "out" }, { title: "T" });
     expect(raised).toMatchObject({ prompt: "Tidy folder: out" });
@@ -178,7 +198,7 @@ describe("in ask, Claude Code's permission callback", () => {
     const events: AgentEvent[] = [];
     const stand = {
       events,
-      asks: new Asks((event) => events.push(event), true, undefined, folder, SERVER),
+      asks: new Asks((event) => events.push(event), true, undefined, folder, { name: SERVER }),
     };
     /** The hook, then the person's rules (deny, ask, allow), then the mode (default), then the callback. */
     const use = async (toolName: string, input: Record<string, unknown>, rules: Rules = NONE) => {
@@ -205,7 +225,7 @@ describe("in ask, Claude Code's permission callback", () => {
     }
     expect(stand.events).toEqual([]);
     expect(await use(named("message_bot"), { bot: "Ada", message: "Hi" })).toMatchObject({
-      prompt: "Message Ada: Hi",
+      prompt: 'Message "Ada": Hi',
     });
     // The refusal of a write to the bot's settings files is unchanged and still comes first.
     expect(await use("Write", { file_path: join(folder, "bot.json"), content: "{}" })).toBe(
@@ -260,7 +280,12 @@ const TOOL_SERVER = { url: "http://127.0.0.1:4100/mcp", bearerToken: "tok-engine
 
 describe("in ask, the Codex adapter", () => {
   /** Plays one asking turn whose request is `request`; the requests it showed, each declined. */
-  async function played(request: Record<string, unknown>, result: unknown, toolServer = true) {
+  async function played(
+    request: Record<string, unknown>,
+    result: unknown,
+    toolServer = true,
+    card?: EngineToolCard,
+  ) {
     const folder = join(tempDir("codex-engine-tools-"), "bot");
     mkdirSync(folder);
     const play = playCodex(codexAsks(folder, request, result));
@@ -268,6 +293,7 @@ describe("in ask, the Codex adapter", () => {
       cwd: folder,
       permissionMode: "ask",
       ...(toolServer ? { toolServer: TOOL_SERVER } : {}),
+      ...(card === undefined ? {} : { engineToolCard: card }),
     });
     await session.startTurn({
       turnId: "turn-1",
@@ -300,6 +326,13 @@ describe("in ask, the Codex adapter", () => {
       const shown = await played(elicitation(tool, input), DECLINED);
       expect(shown).toMatchObject([{ kind: "approval", prompt: words }]);
     }
+    const to = (bot: string) => elicitation("message_bot", { bot, message: "Check the build" });
+    expect(await played(to("scout"), DECLINED, true, HELPER)).toMatchObject([
+      { prompt: "Message Helper: Check the build" },
+    ]);
+    expect(await played(to("Nobody"), DECLINED, true, HELPER)).toMatchObject([
+      { prompt: 'Message "Nobody": Check the build' },
+    ]);
     const other = await played(elicitation("tidy_folder", { folder: "out" }), DECLINED);
     expect(other).toMatchObject([{ prompt: "Tidy folder: out" }]);
   });

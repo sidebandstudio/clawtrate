@@ -2,10 +2,23 @@
 // no card, and what a card says for the rest. The engine's tool server is known by the name the
 // engine gives it at launch (`TOOL_SERVER_NAME`), never by a tool's name alone.
 
+import type { EngineToolCard, OpenSessionInput } from "./adapter.ts";
 import { cleanText } from "./text.ts";
 
 /** The name each program knows the engine's own tool server by. */
 export const TOOL_SERVER_NAME = "clawtrate";
+
+/** The engine's own tool server as an adapter knows it: its name, and the engine's card words. */
+export interface EngineServer {
+  readonly name: string;
+  readonly card?: EngineToolCard | undefined;
+}
+
+/** The session's engine server: only when the engine gave it a tool server. */
+export const engineServer = (input: OpenSessionInput): EngineServer | undefined =>
+  input.toolServer === undefined
+    ? undefined
+    : { name: TOOL_SERVER_NAME, card: input.engineToolCard };
 
 /**
  * The engine's tools that need no card when asking: each reaches only the person or the bot
@@ -48,6 +61,12 @@ function firstWords(value: unknown): string | undefined {
   return `${(space > 0 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }
 
+/** A name as it was typed, in straight quotes, so it is not read as a known bot's name. */
+const quoted = (value: unknown): string | undefined => {
+  const text = named(value);
+  return text === undefined ? undefined : `"${text}"`;
+};
+
 const joined = (head: string, rest: string | undefined) =>
   rest === undefined ? head : `${head}: ${rest}`;
 
@@ -73,12 +92,19 @@ const readable = (tool: string) => {
 
 /**
  * What a card says the bot wants to do with one of the engine's tools, built from the call's own
- * input, cleaned and bounded: never the tool's bare title.
+ * input, cleaned and bounded: never the tool's bare title. `known.botName`: the current name of
+ * the bot a message goes to, as the engine resolves it; without it the bot is named as typed.
  */
-export function engineToolPrompt(tool: string, input: Record<string, unknown>): string {
+export function engineToolPrompt(
+  tool: string,
+  input: Record<string, unknown>,
+  known: { readonly botName?: string } = {},
+): string {
   switch (tool) {
-    case "message_bot":
-      return joined(`Message ${named(input.bot) ?? "a bot"}`, firstWords(input.message));
+    case "message_bot": {
+      const to = named(known.botName) ?? quoted(input.bot) ?? "a bot";
+      return joined(`Message ${to}`, firstWords(input.message));
+    }
     case "make_bot": {
       const name = named(input.name);
       return joined(
@@ -99,3 +125,10 @@ export function engineToolPrompt(tool: string, input: Record<string, unknown>): 
     }
   }
 }
+
+/** A card's words for a call of the engine's tool: the engine's own when it gives any. */
+export const engineCard = (
+  server: EngineServer,
+  tool: string,
+  input: Record<string, unknown>,
+): string => server.card?.(tool, input) ?? engineToolPrompt(tool, input);

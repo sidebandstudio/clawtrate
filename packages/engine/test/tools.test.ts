@@ -346,6 +346,34 @@ describe("tools for agents", () => {
     }
   });
 
+  it("names on a message's card the bot it will go to, as that bot is called now", async () => {
+    const e = await engine();
+    const settled = () => until(e.record, (event) => event.kind === "bot.settled");
+    e.commit("bot.create", { name: "Scout", job: "", agent: "codex" });
+    await e.worker.drain();
+    let done = settled();
+    e.commit("bot.rename", { botId: "scout", name: "Helper" });
+    await done;
+    e.commit("bot.create", { name: "Scout", job: "", agent: "codex" });
+    await e.worker.drain();
+    const ids = e.record.shell().bots.map((bot) => `${bot.id}=${bot.name}`);
+    expect(ids).toEqual(expect.arrayContaining(["scout=Helper", "scout-2=Scout"]));
+    const { input } = await e.working();
+    const card = (bot: string) =>
+      input.engineToolCard?.("message_bot", { bot, message: "Check the build" });
+    // The id comes first, as message_bot sends: the bot first made as Scout, now Helper.
+    expect(card("scout")).toBe("Message Helper: Check the build");
+    expect(card("SCOUT")).toBe("Message Scout: Check the build");
+    expect(card("bo")).toBe("Message Bo: Check the build");
+    // No bot: the adapter's own sentence, the name in quotes as typed.
+    expect(card("Nobody")).toBeUndefined();
+    expect(input.engineToolCard?.("make_bot", { name: "Scout" })).toBeUndefined();
+    done = settled();
+    e.commit("bot.rename", { botId: "scout", name: "Keeper" });
+    await done;
+    expect(card("scout")).toBe("Message Keeper: Check the build");
+  });
+
   it("renames its own bot, with a line and an undo that holds only until the next rename", async () => {
     const e = await engine();
     const { taskId, token } = await e.working();

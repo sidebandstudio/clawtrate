@@ -24,7 +24,7 @@ import type { TurnStartResponse } from "./protocol/v2/TurnStartResponse.ts";
 import { APPROVE_TOOL_CALL, describeAsk, engineToolCall, ownSettingsRefusal } from "./requests.ts";
 import { handshake, NoAnswerError, Rpc, type RpcId } from "./rpc.ts";
 import { Secrets } from "./scrub.ts";
-import { OWN_TOOLS, TOOL_SERVER_NAME } from "../engine-tools.ts";
+import { engineServer, OWN_TOOLS, type EngineServer } from "../engine-tools.ts";
 import { OwnSettings } from "../settings-files.ts";
 import { notificationEffect } from "./notifications.ts";
 import type { CodexProcess } from "./transport.ts";
@@ -43,8 +43,8 @@ export class CodexSession implements AgentSession {
   readonly #secrets: Secrets;
   /** The bot's own settings files, looked up when asking: again at each turn's start. */
   readonly #own: OwnSettings | undefined;
-  /** The engine's tool server's name, when the session was given one. */
-  readonly #engineServer: string | undefined;
+  /** The engine's own tool server, when the session was given one. */
+  readonly #engine: EngineServer | undefined;
   readonly #endedTurns = new Set<string>();
   #state: SessionEvent = { type: "session", status: "starting" };
   #threadId: string | null = null;
@@ -60,7 +60,7 @@ export class CodexSession implements AgentSession {
     this.#input = input;
     this.#secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);
     this.#own = input.permissionMode === "ask" ? new OwnSettings(input.cwd) : undefined;
-    this.#engineServer = input.toolServer === undefined ? undefined : TOOL_SERVER_NAME;
+    this.#engine = engineServer(input);
     this.#rpc = new Rpc(
       process.transport,
       {
@@ -243,7 +243,7 @@ export class CodexSession implements AgentSession {
 
   #onRequest(rpcId: RpcId, method: string, params: unknown) {
     const own = this.#own;
-    const ask = describeAsk(method, params, own, this.#engineServer);
+    const ask = describeAsk(method, params, own, this.#engine);
     if (!ask) return this.#rpc.respondError(rpcId, -32601, `${method} is not supported`);
     const turn = this.#turn;
     const elsewhere = ask.codexTurnId && turn?.codexId && ask.codexTurnId !== turn.codexId;
@@ -256,7 +256,7 @@ export class CodexSession implements AgentSession {
         : ownSettingsRefusal(method, params, own, this.#input.cwd, (id) => turn.changes.get(id));
     if (refused !== undefined) return this.#rpc.respond(rpcId, refused);
     // In ask, the engine's own tools that reach only the person or the bot run with no card.
-    const call = own === undefined ? undefined : engineToolCall(method, params, this.#engineServer);
+    const call = own === undefined ? undefined : engineToolCall(method, params, this.#engine?.name);
     if (call !== undefined && OWN_TOOLS.has(call.tool)) {
       return this.#rpc.respond(rpcId, APPROVE_TOOL_CALL);
     }

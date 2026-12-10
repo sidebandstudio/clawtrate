@@ -12,6 +12,18 @@ export const MAX_REPLY_CHARS = 8000;
  */
 export const MAX_WAITING_CALLS = 2;
 
+/**
+ * The bot `bot` names, as `message_bot` sends to it: the bot with that id, else the one bot with
+ * that name in any case; undefined for none or several. A card names the bot from this too.
+ */
+export function botNamed<Bot extends { readonly id: string; readonly name: string }>(
+  bots: readonly Bot[],
+  bot: string,
+): Bot | undefined {
+  const named = bots.filter((each) => each.name.toLowerCase() === bot.toLowerCase());
+  return bots.find((each) => each.id === bot) ?? (named.length === 1 ? named[0] : undefined);
+}
+
 export const messageBot = defineTool({
   name: "message_bot",
   description:
@@ -27,10 +39,7 @@ export const messageBot = defineTool({
     wait: z.boolean().optional().describe("Whether to wait for its reply."),
   },
   async run({ bot, message, wait = false }, context) {
-    const { bots } = context.record.shell();
-    const named = bots.filter((each) => each.name.toLowerCase() === bot.toLowerCase());
-    const target =
-      bots.find((each) => each.id === bot) ?? (named.length === 1 ? named[0] : undefined);
+    const target = botNamed(context.record.shell().bots, bot);
     if (target === undefined) return refuse(`No bot is named ${bot}.`);
     if (target.id === context.botId) return refuse("You cannot message yourself.");
     if (target.status !== "ready")

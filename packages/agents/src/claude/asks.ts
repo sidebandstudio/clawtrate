@@ -23,7 +23,7 @@ import type {
 import type { AgentEvent, RequestAnswer, RequestEvent, RequestOption } from "../adapter.ts";
 import { isFileInside } from "../paths.ts";
 import { fromFolder, OWN_SETTINGS_REFUSAL, OwnSettings } from "../settings-files.ts";
-import { engineToolPrompt, OWN_TOOLS } from "../engine-tools.ts";
+import { engineCard, OWN_TOOLS, type EngineServer } from "../engine-tools.ts";
 import { shownPath } from "../text.ts";
 import { ASK_TOOL } from "./events.ts";
 
@@ -76,28 +76,28 @@ export class Asks {
   readonly #filesFolder: string | undefined;
   readonly #folder: string | undefined;
   readonly #own: OwnSettings | undefined;
-  readonly #engineServer: string | undefined;
+  readonly #engine: EngineServer | undefined;
   /** The turn the listed places were last looked up for. */
   #ownTurn: string | null | undefined;
   readonly #waiting = new Map<string, Waiting>();
 
   /**
    * `filesFolder`: the task's handed files, which a read takes without asking. `folder`: the bot's
-   * own, the session's `cwd`, whose settings files it may not change when asking. `engineServer`:
-   * the name the engine gave its own tool server at launch, when it gave one.
+   * own, the session's `cwd`, whose settings files it may not change when asking. `engine`: the
+   * engine's own tool server, by the name it gave it at launch, when it gave one.
    */
   constructor(
     emit: (event: AgentEvent) => void,
     asking: boolean,
     filesFolder?: string,
     folder?: string,
-    engineServer?: string,
+    engine?: EngineServer,
   ) {
     this.#emit = emit;
     this.#asking = asking;
     this.#filesFolder = filesFolder;
     this.#folder = folder;
-    this.#engineServer = engineServer;
+    this.#engine = engine;
     this.#own = asking && folder !== undefined ? new OwnSettings(folder) : undefined;
   }
 
@@ -193,7 +193,7 @@ export class Asks {
       "approval",
       engineTool === undefined
         ? approvalPrompt(toolName, input, options)
-        : engineToolPrompt(engineTool, input),
+        : engineCard(this.#engine!, engineTool, input),
       choices,
     );
     const answer = await this.#wait(event, false, options.signal);
@@ -228,7 +228,7 @@ export class Asks {
    * any other server, whatever it is called, is none.
    */
   #engineTool(toolName: string, options: ToolOptions): string | undefined {
-    const server = this.#engineServer;
+    const server = this.#engine?.name;
     const prefix = `mcp__${server}__`;
     if (server === undefined || !toolName.startsWith(prefix)) return undefined;
     if (options.mcpServer !== undefined && options.mcpServer.name !== server) return undefined;
