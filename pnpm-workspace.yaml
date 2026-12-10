@@ -30,5 +30,5 @@ overrides:
   # reading, until it runs out of memory (GHSA-37g9-w4hg-h9qr). The one copy in that range came
   # from @openclaw/gateway-client's Node entry, which only the development gateway and the update
   # check load; it requires ws's `lib/websocket.js`, `lib/websocket-server.js` and `lib/stream.js`
-  # by path, which 8.23.0 keeps. 8.23.0 is the version this repository already declares.
-  "ws@>=8.0.0 <8.23.0": 8.23.0
+  # by path, which 8.23.1 keeps. 8.23.1 is the version this repository already declares.
+  "ws@>=8.0.0 <8.23.1": 8.23.1
