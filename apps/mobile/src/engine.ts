@@ -116,7 +116,7 @@ export function engineClient(
   client: PhoneClient;
   session: BridgeSession;
   engine: EngineClient;
-  dials: (left: number | null) => void;
+  dials: (left: number | null) => number | null;
 } {
   let left: number | null = null;
   const gated = (address: string) => {
@@ -180,7 +180,9 @@ export function engineClient(
     session,
     engine,
     dials: (dials) => {
+      const before = left;
       left = dials;
+      return before;
     },
   };
 }

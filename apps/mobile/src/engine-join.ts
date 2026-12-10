@@ -137,8 +137,11 @@ export function engineCodes(join: EngineJoin, gateway?: SetupCodes): SetupCodes 
   };
 }
 
-/** How many more times the engine's client may dial; null for as often as it reconnects. */
-export type DialGate = (dials: number | null) => void;
+/**
+ * How many more times the engine's client may dial; null for as often as it reconnects. Returns
+ * the limit it replaced.
+ */
+export type DialGate = (dials: number | null) => number | null;
 
 /**
  * Let go of a session: what the phone keeps goes first, whatever else happens (`drop`). Then the
@@ -156,12 +159,12 @@ export async function forgetEngine(
   const { status } = engine.state.connection;
   const live = status === "connected" || status === "connecting" || status === "reconnecting";
   // No reconnect of the client's own from here: at most the one dial a revoke needs.
-  dials(status === "reconnecting" ? 1 : 0);
+  const before = dials(status === "reconnecting" ? 1 : 0);
   try {
     await drop();
   } catch (error) {
-    // Nothing was let go, so a live session dials as before rather than half stopped (#2074).
-    if (live) dials(null);
+    // Nothing was let go, so the session dials as before rather than half stopped (#2074).
+    dials(before);
     throw error;
   }
   if (!live) return engine.stop();

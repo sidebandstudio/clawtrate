@@ -600,8 +600,14 @@ describe("letting go of a session", () => {
       retry: vi.fn(),
       stop: vi.fn(),
     };
-    const dials = vi.fn();
-    return { engine, dials, call };
+    // The client's gate: the limit it is given, and the one it had before.
+    let left: number | null = null;
+    const dials = vi.fn((next: number | null) => {
+      const before = left;
+      left = next;
+      return before;
+    });
+    return { engine, dials, call, left: () => left };
   }
   const connect = (store: ReturnType<typeof client>["engine"]["store"]) =>
     store.update((state) => ({
@@ -617,7 +623,10 @@ describe("letting go of a session", () => {
       }),
     );
     const order: string[] = [];
-    dials.mockImplementation((left) => order.push(`dials ${left}`));
+    dials.mockImplementation((left) => {
+      order.push(`dials ${left}`);
+      return null;
+    });
     await forgetEngine(engine, "device-1", async () => void order.push("drop"), dials);
     expect(order).toEqual(["dials 0", "drop"]);
     await vi.waitFor(() => expect(engine.stop).toHaveBeenCalledTimes(1));
@@ -646,23 +655,32 @@ describe("letting go of a session", () => {
     expect(lost.call).not.toHaveBeenCalled();
   });
 
-  it("dials as before when what it keeps can't be dropped, and stops nothing (#2074)", async () => {
-    const { engine, dials, call } = client("connected");
-    const refused = new Error("The Keychain refused the delete.");
-    await expect(
-      forgetEngine(
-        engine,
-        "device-1",
-        async () => {
-          throw refused;
-        },
-        dials,
-      ),
-    ).rejects.toBe(refused);
-    expect(dials.mock.calls).toEqual([[0], [null]]);
-    expect(engine.stop).not.toHaveBeenCalled();
-    expect(call).not.toHaveBeenCalled();
-  });
+  // Disconnected is Settings' Disconnect; an error with no dials left is a session the engine ended.
+  it.each([
+    ["connected", null],
+    ["disconnected", null],
+    ["error", 0],
+  ] as const)(
+    "dials as before when what it keeps can't be dropped while %s, and stops nothing (#2074)",
+    async (status, limit) => {
+      const { engine, dials, call, left } = client(status);
+      dials(limit);
+      const refused = new Error("The Keychain refused the delete.");
+      await expect(
+        forgetEngine(
+          engine,
+          "device-1",
+          async () => {
+            throw refused;
+          },
+          dials,
+        ),
+      ).rejects.toBe(refused);
+      expect(left()).toBe(limit);
+      expect(engine.stop).not.toHaveBeenCalled();
+      expect(call).not.toHaveBeenCalled();
+    },
+  );
 
   it("sends nothing for a session that already ended", async () => {
     const { engine, dials, call } = client("error");
