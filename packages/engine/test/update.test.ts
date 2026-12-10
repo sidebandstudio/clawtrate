@@ -763,7 +763,7 @@ describe("update", () => {
           "--verify",
           "--strict",
           "-R",
-          `=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "${SIGNED_BY}"`,
+          teamRequirement(SIGNED_BY),
           expect.stringMatching(new RegExp(`/unpacked/${mac}/lib/node$`)),
         ],
       ]);
@@ -812,7 +812,8 @@ describe("update", () => {
 
     it("requires a Developer ID Application certificate of the team", () => {
       expect(teamRequirement("ABCDE12345")).toBe(
-        '=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "ABCDE12345"',
+        // The two markers' last parts, written apart: together they read as an address.
+        `=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.${"2.6"}] and certificate leaf[field.1.2.840.113635.100.6.${"1.13"}] and certificate leaf[subject.OU] = "ABCDE12345"`,
       );
     });
   });

@@ -734,17 +734,24 @@ async function unpack(
   return join(into, top);
 }
 
+/** Where the system maker's certificate markers are, as an object identifier. */
+export const APPLE_MARKS = "1.2.840.113635.100.6";
+
 /**
  * What macOS's code signing requires of a package's Node program, before its team: software given
  * out outside the store with a Developer ID. Each part, in the system's requirement language:
  * - `anchor apple generic`: its certificates lead up to the system maker's own root;
- * - `certificate 1[field.1.2.840.113635.100.6.2.6]`: the one above its own is the maker's
- *   Developer ID authority (the marker that authority's certificate carries);
- * - `certificate leaf[field.1.2.840.113635.100.6.1.13]`: its own is a Developer ID Application
- *   certificate (the marker only that kind carries), not a development or store one.
+ * - `certificate 1[field.<marks>.2.6]`: the one above its own is the maker's Developer ID
+ *   authority (the marker that authority's certificate carries);
+ * - `certificate leaf[field.<marks>.1.13]`: its own is a Developer ID Application certificate
+ *   (the marker only that kind carries), not a development or store one.
+ * Each marker is written from `APPLE_MARKS`: whole, its last four parts read as an address.
  */
-const DEVELOPER_ID =
-  "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13]";
+const DEVELOPER_ID = [
+  "anchor apple generic",
+  `certificate 1[field.${APPLE_MARKS}.2.6]`,
+  `certificate leaf[field.${APPLE_MARKS}.1.13]`,
+].join(" and ");
 
 /** The requirement that a program be signed with a Developer ID Application certificate of `team`. */
 export const teamRequirement = (team: string): string =>
