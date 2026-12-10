@@ -12,9 +12,12 @@ import {
   LOOK_COMMAND,
   PAIR_SCRIPT,
   scriptCommand,
+  REMOVE_SCRIPT,
   SERVICE_INSTALL_SCRIPT,
+  SERVICE_UNINSTALL_SCRIPT,
   STATUS_SCRIPT,
   TRUE_COMMAND,
+  TUNNEL_OFF_SCRIPT,
   TUNNEL_ON_SCRIPT,
   type Answer,
   type ReleasePackage,
@@ -100,7 +103,9 @@ async function socketInFront(dir: string, port: number) {
 
 /**
  * The box: its engine in `dir`, and the transport that reaches it. Its install step waits until
- * `install.open()`. `stop` ends every forward, the owner's client and the engine.
+ * `install.open()`. `stop` ends every forward, the owner's client and the engine. A removal goes
+ * through while `box.removes` is true, lingering left on; otherwise its service won't uninstall.
+ * Its engine keeps running either way: only its answers say it is gone, until the next install.
  */
 export async function madeUpBox(dir: string) {
   const engine = await startEngine({
@@ -126,7 +131,12 @@ export async function madeUpBox(dir: string) {
     [scriptCommand(TUNNEL_ON_SCRIPT, [])]: "tunnel-on",
     [scriptCommand(STATUS_SCRIPT, [])]: "status",
     [scriptCommand(PAIR_SCRIPT, [])]: "pair",
+    [scriptCommand(TUNNEL_OFF_SCRIPT, [])]: "tunnel-off",
+    [scriptCommand(SERVICE_UNINSTALL_SCRIPT, [])]: "uninstall",
+    [scriptCommand(REMOVE_SCRIPT, [])]: "remove",
   };
+  const box = { removes: true };
+  let uninstalled = false;
   const installing = scriptCommand(INSTALL_SCRIPT, []);
   const transport: Transport = {
     async run(_name, command, options) {
@@ -146,6 +156,7 @@ export async function madeUpBox(dir: string) {
             engine: "no",
           });
         case "install":
+          uninstalled = false;
           await new Promise<void>((resolve, reject) => {
             void opened.then(resolve);
             options.signal?.addEventListener("abort", () => reject(options.signal?.reason), {
@@ -157,7 +168,16 @@ export async function madeUpBox(dir: string) {
           return json({ installed: true, running: true, lingering: "on" });
         case "tunnel-on":
           return answer({ code: 1 });
+        case "tunnel-off":
+          return answer();
+        case "uninstall":
+          if (!box.removes) return answer({ code: 1 });
+          uninstalled = true;
+          return json({ installed: false });
+        case "remove":
+          return lines({ user: "sam", linger: "on", result: "removed" });
         case "status":
+          if (uninstalled) return json({ running: false });
           return json({
             running: true,
             port: engine.port,
@@ -215,5 +235,5 @@ export async function madeUpBox(dir: string) {
     owner.stop();
     await engine.close();
   };
-  return { transport, install: { open: () => open() }, stop };
+  return { transport, install: { open: () => open() }, stop, box };
 }
