@@ -43,7 +43,7 @@ import {
 } from "./engine-pins.ts";
 import {
   FEED_KEY_NAME,
-  FEED_PUBLIC_KEY,
+  FEED_PUBLIC_KEYS,
   readFeedKey,
   signFeed,
   signMacNodes,
@@ -378,7 +378,7 @@ export interface Deps {
   root: string;
   /** This user's release state folder, for the lock and the signing folder. */
   state: string;
-  feedPublicKey: string;
+  feedPublicKeys: readonly string[];
   /** Each Node.js tarball's SHA-256. */
   pins: Readonly<Record<EngineTarget, string>>;
   /** This user's download cache (`cacheFolder`). */
@@ -395,7 +395,7 @@ const DEPS = (): Deps => ({
   env: process.env,
   root: ROOT,
   state: releaseStateFolder(),
-  feedPublicKey: FEED_PUBLIC_KEY,
+  feedPublicKeys: FEED_PUBLIC_KEYS,
   pins: ENGINE_NODE_SHA256,
   cache: cacheFolder(process.platform, process.env, homedir()),
   exit: (code) => process.exit(code),
@@ -574,7 +574,7 @@ export async function packageEngine(options: Options, deps: Deps = DEPS()): Prom
     writeFileSync(join(staged, FEED_FILE), feed);
     written.push(SUMS_FILE, FEED_FILE);
     if (feedKey) {
-      writeFileSync(join(staged, SIGNATURE_FILE), signFeed(feed, feedKey, deps.feedPublicKey));
+      writeFileSync(join(staged, SIGNATURE_FILE), signFeed(feed, feedKey, deps.feedPublicKeys));
       written.push(SIGNATURE_FILE);
     }
     // The last chance for a queued signal before the output appears.

@@ -33,6 +33,14 @@ export function updateDefines(env: Env, now: Date): Record<string, string> {
   };
 }
 
+/** The largest engine-feed.json the engine reads (packages/engine/src/update.ts, MAX_FEED_BYTES). */
+export const ENGINE_FEED_LIMIT = 16 * 1024;
+/**
+ * The largest tarball the engine's update and the app's install take (MAX_PACKAGE_BYTES there,
+ * PACKAGE_SIZE_LIMIT in packages/machines).
+ */
+export const ENGINE_PACKAGE_LIMIT = 256 * 1024 * 1024;
+
 /**
  * The engine the app bundles, and the engine package its release ships beside it. The bundled
  * engine's version and team are CLAWTRATE_ENGINE_VERSION and CLAWTRATE_ENGINE_TEAM_ID: with no
@@ -73,13 +81,14 @@ export function enginePackage(
   const refuse = (why: string): never => {
     throw new Error(`CLAWTRATE_ENGINE_FEED (${path}) ${why}.`);
   };
-  let feed: { version?: unknown; files?: unknown };
+  let feed: { format?: unknown; version?: unknown; files?: unknown };
   try {
     feed = JSON.parse(text) as typeof feed;
   } catch {
     return refuse("is not JSON");
   }
   if (version === undefined) refuse("needs CLAWTRATE_ENGINE_VERSION");
+  if (feed.format !== 1) refuse("is not format 1");
   if (feed.version !== version) refuse(`is not for version ${version}`);
   const files = feed.files;
   if (typeof files !== "object" || files === null || Array.isArray(files))
@@ -94,8 +103,12 @@ export function enginePackage(
     ]!;
     const url = `https://github.com/${REPOSITORY}/releases/download/v${version}/clawtrate-engine-${version}-${target}.tar.gz`;
     if (file?.url !== url) refuse(`must give ${target}'s address as ${url}`);
-    if (!Number.isSafeInteger(file.size) || (file.size as number) <= 0)
-      refuse(`must give ${target}'s size as a positive whole number`);
+    if (
+      !Number.isSafeInteger(file.size) ||
+      (file.size as number) <= 0 ||
+      (file.size as number) > ENGINE_PACKAGE_LIMIT
+    )
+      refuse(`must give ${target}'s size as a whole number from 1 to ${ENGINE_PACKAGE_LIMIT}`);
     if (typeof file.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(file.sha256))
       refuse(`must give ${target}'s SHA-256 as 64 lower-case hex digits`);
     checked[target] = { url, size: file.size as number, sha256: file.sha256 as string };
