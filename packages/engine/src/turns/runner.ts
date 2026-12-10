@@ -286,6 +286,8 @@ interface Held {
   choice: TurnChoice;
   /** The tool servers it said did not start, each said once. */
   readonly failedServers: Set<string>;
+  /** Its agent session's model was told to the record: by this session, or before a resume. */
+  modelSaid: boolean;
 }
 
 /** A turn its handler is running. */
@@ -619,10 +621,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return;
     }
     const id = event.agentSessionId;
-    if (id === undefined || id === held.sessionId) return;
+    if (id === undefined) return;
+    // The same session again tells only of the model that answered, once: Claude Code says it
+    // with its first reply.
+    const again = id === held.sessionId;
+    if (again && (event.model === undefined || held.modelSaid)) return;
     held.sessionId = id;
+    held.modelSaid = event.model !== undefined;
     const { model, effort, tier } = event;
-    commitAs(taskId, `session:${taskId}:${held.subscription}:${id}`, "turn.session", {
+    const key = `session:${taskId}:${held.subscription}:${id}${again ? ":model" : ""}`;
+    commitAs(taskId, key, "turn.session", {
       taskId,
       agentSessionId: id,
       subscriptionId: held.subscription,
@@ -630,7 +638,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(effort === undefined ? {} : { effort }),
       ...(tier === undefined ? {} : { tier }),
     });
-    if (event.conversationGone || held.moved) {
+    if (!again && (event.conversationGone || held.moved)) {
       held.moved = false;
       commitAs(taskId, `fresh:${taskId}:${id}`, "turn.line", {
         taskId,
@@ -812,6 +820,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           subscription,
           moved,
           sessionId,
+          modelSaid: sessionId !== null,
           choice,
           failedServers: new Set(),
         };

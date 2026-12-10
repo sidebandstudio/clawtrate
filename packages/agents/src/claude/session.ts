@@ -26,11 +26,13 @@ import type {
   TurnFile,
   TurnInput,
 } from "../adapter.ts";
+import { UNHEARD_NOTICES } from "../adapter.ts";
 import { Secrets } from "../codex/scrub.ts";
 import { agentCommands, KEPT_OWN_COMMANDS, type OfferedCommand } from "../commands.ts";
 import { turnText } from "../context.ts";
 import { isPicture } from "../files.ts";
 import { OpenWork } from "../settle.ts";
+import { cleanText } from "../text.ts";
 import { Asks } from "./asks.ts";
 import { engineServer } from "../engine-tools.ts";
 import { failureOf, limitWindow, stampOf, Translator } from "./events.ts";
@@ -49,6 +51,8 @@ export const CHANGE_DEADLINE_MS = 30_000;
  * because the program ended is its end, not a refusal.
  */
 export const REFUSAL_SETTLE_MS = 200;
+/** The model Claude Code names on a message it made itself, such as its own error's. */
+const OWN_MESSAGE_MODEL = "<synthetic>";
 /** How much of standard error is kept, only to look for known texts in. */
 const STDERR_TAIL = 4096;
 /**
@@ -134,6 +138,14 @@ export class ClaudeSession implements AgentSession {
   #offers: Offers = { rows: null, changed: false, names: null, skills: [], terminal: [] };
   /** The list last reported, as JSON. */
   #reported: string | null = null;
+  /** Notices said before anyone listened, at most `UNHEARD_NOTICES`, for the first listener. */
+  #unheard: AgentEvent[] = [];
+  /** By agent session, the tool servers said not to have started: each is said once. */
+  readonly #failedServers = new Map<string, Set<string>>();
+  /** The session resumed, whose first frame's failed servers were said when it began. */
+  #resumedQuiet: string | undefined;
+  /** The agent sessions whose model has been said, and the one resumed: none is said again. */
+  readonly #modelSaid = new Set<string>();
 
   constructor(input: OpenSessionInput, deps: SessionDeps) {
     this.#input = input;
@@ -149,6 +161,8 @@ export class ClaudeSession implements AgentSession {
     );
     const resumed = input.resumeSessionId;
     this.#resuming = resumed !== undefined;
+    this.#resumedQuiet = resumed;
+    if (resumed !== undefined) this.#modelSaid.add(resumed);
     this.#inForce = {
       ...(input.model === undefined ? {} : { model: input.model }),
       ...(input.effort === undefined ? {} : { effort: input.effort }),
@@ -165,6 +179,7 @@ export class ClaudeSession implements AgentSession {
   subscribe(listener: (event: AgentEvent) => void): () => void {
     this.#listeners.add(listener);
     listener(this.#state);
+    for (const notice of this.#unheard.splice(0)) listener(notice);
     return () => this.#listeners.delete(listener);
   }
 
@@ -349,19 +364,17 @@ export class ClaudeSession implements AgentSession {
         this.#deps.log(`Claude Code could not reach tool server "${TOOL_SERVER_NAME}"`);
       }
       if (message.session_id !== this.#state.agentSessionId) {
-        // What it said it runs on: its model, and its fast mode's state as its tier; no effort.
-        const { model, fast_mode_state: tier } = message as {
-          model?: unknown;
-          fast_mode_state?: unknown;
-        };
+        // Its fast mode's state as its tier. Not its model: this frame names the model it was
+        // asked for before trying it, and the session's model is said by its first reply.
+        const { fast_mode_state: tier } = message as { fast_mode_state?: unknown };
         this.#emit({
           type: "session",
           status: "ready",
           agentSessionId: message.session_id,
-          ...(typeof model === "string" && model !== "" ? { model } : {}),
           ...(typeof tier === "string" && tier !== "" ? { tier } : {}),
         });
       }
+      this.#toolServers(message.session_id, message.mcp_servers);
       const listed = (value: unknown) => (Array.isArray(value) ? (value as string[]) : null);
       this.#offers.names = listed(message.slash_commands);
       this.#offers.skills = listed(message.skills) ?? [];
@@ -381,6 +394,7 @@ export class ClaudeSession implements AgentSession {
       return;
     }
     if (message.type === "result") return this.#result(message, stamp);
+    if (message.type === "assistant") this.#answeredBy(message);
     if (turn && this.#answering !== "ended") {
       for (const event of this.#translator.events(message, turn.id)) this.#emit(event);
     }
@@ -394,7 +408,8 @@ export class ClaudeSession implements AgentSession {
    * Claude Code's own, a skill too; a row without it is the person's, the bot's, a plugin's or a
    * tool server's, but only when some row in the list is marked: a list that marks none (names
    * alone, or a Claude Code that does not mark) counts every command in it, though no skill and
-   * no plugin's `plugin:name`, as Claude Code's own. Of its own only the names `KEPT_OWN_COMMANDS` gives are kept.
+   * no plugin's `plugin:name`, as Claude Code's own. Of its own, only the names
+   * `KEPT_OWN_COMMANDS` gives are kept.
    */
   #offered() {
     const { rows, names } = this.#offers;
@@ -426,6 +441,45 @@ export class ClaudeSession implements AgentSession {
     if (shown === this.#reported) return;
     this.#reported = shown;
     this.#emit({ type: "commands", commands });
+  }
+
+  /**
+   * Says each tool server the first frame gives as `failed`, once per name in an agent session; not
+   * one that needs a sign-in or is still starting. The first frame of the session resumed said its
+   * own when that session began: its names are only noted.
+   */
+  #toolServers(sessionId: string, servers: readonly { name: string; status: string }[]) {
+    const quiet = this.#resumedQuiet === sessionId;
+    this.#resumedQuiet = undefined;
+    const said = this.#failedServers.get(sessionId) ?? new Set<string>();
+    this.#failedServers.set(sessionId, said);
+    for (const { name, status } of Array.isArray(servers) ? servers : []) {
+      if (status !== "failed" || typeof name !== "string" || name === "" || said.has(name))
+        continue;
+      said.add(name);
+      if (!quiet) this.#emit({ type: "notice", notice: { kind: "tool_server_failed", name } });
+    }
+  }
+
+  /**
+   * Says the session's model once, from the first reply of the session's own model: the model
+   * that answered. Neither a subagent's reply nor a message Claude Code made itself names it, and
+   * a session resumed said its model when it began.
+   */
+  #answeredBy(message: Extract<SDKMessage, { type: "assistant" }>) {
+    const { agentSessionId: id, status, tier } = this.#state;
+    if (id === undefined || message.session_id !== id || this.#modelSaid.has(id)) return;
+    if (message.parent_tool_use_id !== null) return;
+    const model: unknown = message.message?.model;
+    if (!isModelId(model) || model === OWN_MESSAGE_MODEL) return;
+    this.#modelSaid.add(id);
+    this.#emit({
+      type: "session",
+      status,
+      agentSessionId: id,
+      model,
+      ...(tier === undefined ? {} : { tier }),
+    });
   }
 
   /** Reports the one window the event tells of, when it is new or a value in it changed. */
@@ -608,9 +662,17 @@ export class ClaudeSession implements AgentSession {
     const event = this.#secrets.value(raw);
     this.#open.track(event);
     if (event.type === "session") this.#state = event;
+    if (event.type === "notice" && this.#listeners.size === 0) {
+      if (this.#unheard.length < UNHEARD_NOTICES) this.#unheard.push(event);
+      return;
+    }
     for (const listener of [...this.#listeners]) listener(event);
   }
 }
+
+/** A model id as the engine takes one: text that cleaning leaves as it is. */
+const isModelId = (value: unknown): value is string =>
+  typeof value === "string" && value !== "" && cleanText(value, value.length) === value;
 
 /**
  * What Claude Code said it offers: `rows` from the start request's answer or its last change

@@ -1,8 +1,20 @@
 // What a bot's program says of itself, as lines in the task: a warning, at most one a turn and
 // the rest counted, and a tool server that did not start, once a session.
 import { randomUUID } from "node:crypto";
-import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  ClaudeAdapter,
+  parseRecording,
+  playRecording,
+  replayClaudeQuery,
+  ScriptedAgent,
+  type AgentAdapter,
+  type Recording,
+  type ScriptStep,
+} from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
 import { createTurnRunner, Live, type BotSetup, type StoredEvent } from "../src/index.ts";
 import { LINE_TOOL_SERVER_CHARS, LINE_WARNING_CHARS } from "../src/wire/frames.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
@@ -11,14 +23,14 @@ import { manualClock } from "./socket.ts";
 
 const BOT: BotSetup = { folder: "/bots/ada", agent: "codex", instructions: "Be brief." };
 
-function engine(agent: ScriptedAgent) {
+function engine(agent: AgentAdapter, bot: BotSetup = BOT) {
   const record = testRecord(recordPath(), { newId: randomUUID });
   const clock = manualClock();
   clock.advance(10_000);
   const runner = createTurnRunner({
     record,
-    agents: new Map([["codex", agent]]),
-    resolveBot: async () => BOT,
+    agents: new Map([[bot.agent, agent]]),
+    resolveBot: async () => bot,
     live: new Live(),
     clock,
   });
@@ -48,7 +60,13 @@ function engine(agent: ScriptedAgent) {
       .snapshot(taskId)
       .messages.filter((message) => message.role === "system" && message.line !== null)
       .map((message) => ({ text: message.text, line: message.line }));
-  return { turn, lines };
+  /** What each `agent.session` of the task said. */
+  const sessions = () =>
+    record
+      .eventsAfter(0, { taskId })
+      .filter((event) => event.kind === "agent.session")
+      .map((event) => event.payload);
+  return { turn, lines, sessions };
 }
 
 const warning = (text: string): ScriptStep => ({
@@ -174,5 +192,92 @@ describe("what a bot's program says of itself", () => {
     const name = (rest[0]?.line as { name: string }).name;
     expect(name.startsWith("docs yyy")).toBe(true);
     expect([...name].length).toBeLessThanOrEqual(LINE_TOOL_SERVER_CHARS);
+  });
+});
+
+/** A Claude Code recording of the agents package, each frame Claude Code sends given by `edit`. */
+function claudeRecording(name: string, edit: (frame: Record<string, unknown>) => unknown) {
+  const path = new URL(
+    `../../agents/test/recordings/${name}/claude_transcript.ndjson`,
+    import.meta.url,
+  );
+  const recording = parseRecording(readFileSync(path, "utf8"));
+  const entries = recording.entries.map((entry) =>
+    entry.type === "emit_inbound"
+      ? { ...entry, frame: edit(structuredClone(entry.frame) as Record<string, unknown>) }
+      : entry,
+  );
+  return { ...recording, entries } as Recording;
+}
+
+/**
+ * Claude Code's adapter on a recording: what the engine sends is compared by its kind only, and
+ * the `claude` it finds is a file nothing runs.
+ */
+function recordedClaude(recording: Recording) {
+  const player = playRecording(recording, {
+    normalize: (frame) => ({ type: (frame as { type?: unknown }).type }),
+  });
+  const folder = tempDir("notices-claude-");
+  const claudePath = join(folder, "claude");
+  writeFileSync(claudePath, "#!/bin/sh\nexit 1\n");
+  chmodSync(claudePath, 0o755);
+  const replay = replayClaudeQuery(player.transport);
+  const adapter = new ClaudeAdapter({ claudePath, run: replay.run, log: () => {} });
+  return { adapter, player };
+}
+
+const CLAUDE_BOT: BotSetup = { folder: "/bots/ada", agent: "claude", instructions: "Be brief." };
+
+describe("Claude Code's first frame and first reply, in the task", () => {
+  const servers = [
+    { name: "clawtrate", status: "failed" },
+    { name: "docs", status: "failed" },
+    { name: "mail", status: "needs-auth" },
+  ];
+
+  it("say each tool server that did not start, and the model that answered", async () => {
+    const recording = claudeRecording("simple", (frame) =>
+      frame.type === "system" && frame.subtype === "init"
+        ? { ...frame, mcp_servers: servers }
+        : frame.type === "assistant"
+          ? { ...frame, message: { ...(frame.message as object), model: "claude-sonnet-5-5" } }
+          : frame,
+    );
+    const { adapter, player } = recordedClaude(recording);
+    const e = engine(adapter, CLAUDE_BOT);
+    await e.turn();
+    player.finish();
+    expect(e.lines()).toEqual([
+      {
+        text: 'The tool server "clawtrate" didn\'t start.',
+        line: { kind: "tool-server-failed", name: "clawtrate" },
+      },
+      {
+        text: 'The tool server "docs" didn\'t start.',
+        line: { kind: "tool-server-failed", name: "docs" },
+      },
+    ]);
+    const id = recording.metadata?.nativeSessionId;
+    expect(e.sessions()).toEqual([
+      { agentSessionId: id, subscription: "claude", tier: "off" },
+      { agentSessionId: id, subscription: "claude", model: "claude-sonnet-5-5", tier: "off" },
+    ]);
+  });
+
+  it("say no model when no reply came from one", async () => {
+    // The first frame names the model asked for; only Claude Code's own error message follows.
+    const recording = claudeRecording("usage_limit", (frame) =>
+      frame.type === "system" && frame.subtype === "init"
+        ? { ...frame, model: "claude-unknown-9" }
+        : frame,
+    );
+    const { adapter, player } = recordedClaude(recording);
+    const e = engine(adapter, CLAUDE_BOT);
+    await e.turn();
+    player.finish();
+    const said = e.sessions();
+    expect(said).toHaveLength(1);
+    expect(said.some((payload) => "model" in payload)).toBe(false);
   });
 });
