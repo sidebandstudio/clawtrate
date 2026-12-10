@@ -1,0 +1,66 @@
+name: Stale drafts
+
+# Closes the owner's draft pull requests that have had no commit, comment or label change for 14
+# days, with one comment, unless they carry the label `keep-open`
+# (.github/scripts/stale-drafts.mjs). It never deletes a branch, never touches anyone else's pull
+# request and runs no pull request's code. A run by hand only lists what it would close, unless
+# told otherwise.
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only list what would be closed
+        type: boolean
+        default: true
+
+permissions:
+  pull-requests: write
+
+concurrency:
+  group: stale-drafts
+  cancel-in-progress: false
+
+jobs:
+  close:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Only the decision's script, from the default branch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        with:
+          script: |
+            const { COMMENT, decide, isCandidate } = await import(
+              `${process.env.GITHUB_WORKSPACE}/.github/scripts/stale-drafts.mjs`
+            );
+            const dryRun = process.env.DRY_RUN === "true";
+            const open = await github.paginate(github.rest.pulls.list, {
+              ...context.repo,
+              state: "open",
+              per_page: 100,
+            });
+            for (const pr of open.filter(isCandidate)) {
+              const timeline = await github.paginate(github.rest.issues.listEventsForTimeline, {
+                ...context.repo,
+                issue_number: pr.number,
+                per_page: 100,
+              });
+              const { close, why } = decide(pr, timeline, Date.now());
+              const action = !close ? "kept" : dryRun ? "would close" : "closing";
+              core.info(`#${pr.number} ${action}: ${why}`);
+              if (!close || dryRun) continue;
+              await github.rest.issues.createComment({
+                ...context.repo,
+                issue_number: pr.number,
+                body: COMMENT,
+              });
+              await github.rest.pulls.update({ ...context.repo, pull_number: pr.number, state: "closed" });
+            }

@@ -3,13 +3,16 @@ name: PR AI disclosure
 on:
   pull_request:
     types: [opened, edited, reopened, synchronize, ready_for_review]
+  # The required check reports for a merge group too; each pull request in it was checked before
+  # it entered the queue.
+  merge_group:
 
 permissions:
   contents: read
   pull-requests: read
 
 concurrency:
-  group: pr-ai-disclosure-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+  group: pr-ai-disclosure-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
   cancel-in-progress: true
 
 jobs:
@@ -18,12 +21,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - if: github.event_name == 'merge_group'
+        run: echo "Each pull request in the merge group was checked before it entered the queue."
       # Only the decision's script, from the same commit as this workflow.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: .github/scripts
           persist-credentials: false
-      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      - if: github.event_name == 'pull_request'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const { checkDisclosure } = await import(
