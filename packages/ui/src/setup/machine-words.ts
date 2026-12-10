@@ -27,11 +27,11 @@ export const MACHINE_WORDS = {
   start: "Start",
   // Add a machine.
   addTitle: "Add a machine",
-  addLede: "The name you use with ssh, like devbox1 or you@server.example.com.",
+  addLede: "The name you use with ssh, like homelab or you@server.example.com.",
   add: "Add",
   setupCode: "Have a setup code?",
   addFine: "Clawtrate uses your own SSH setup and keeps no keys or passwords.",
-  badName: "That isn't a name ssh can use. Try one like devbox1 or you@server.example.com.",
+  badName: "That isn't a name ssh can use. Try one like homelab or you@server.example.com.",
   runsWindows: (name: string) => `${name} runs Windows. Clawtrate can't run bots on Windows yet.`,
 } as const;
 

@@ -9,9 +9,9 @@ import { contextFor, expect, openFixture, picture, SIZES, type Theme } from "./f
 const FIRST = "scene=first-bot&access=admin&accounts=none&other=connected";
 
 const FOUND = [
-  { name: "devbox1", from: ["ssh", "tailscale"], windows: false, online: null },
+  { name: "studio", from: ["ssh", "tailscale"], windows: false, online: null },
   { name: "mac-mini", from: ["ssh"], windows: false, online: null },
-  { name: "mainpc", from: ["tailscale"], windows: true, online: true },
+  { name: "gamebox", from: ["tailscale"], windows: true, online: true },
 ];
 
 const AGENTS: EngineAgent[] = [
@@ -137,10 +137,10 @@ for (const theme of ["dark", "light"] as const) {
           shown.getByText("Found on your Tailscale and in your SSH settings"),
         ).toBeVisible();
         await expect(shown.getByText("Found in your SSH settings")).toBeVisible();
-        await expect(shown.getByRole("button", { name: "Use devbox1" })).toBeVisible();
+        await expect(shown.getByRole("button", { name: "Use studio" })).toBeVisible();
         await expect(shown.getByRole("button", { name: "Use this Mac" })).toBeVisible();
         await expect(shown.getByText("Clawtrate can't run bots on Windows yet.")).toBeVisible();
-        await expect(shown.getByRole("button", { name: "Use mainpc" })).toHaveCount(0);
+        await expect(shown.getByRole("button", { name: "Use gamebox" })).toHaveCount(0);
         await expect(shown.getByRole("button", { name: "Start" })).toBeDisabled();
         // Listed only: nothing was dialled.
         expect(await calls(page)).toEqual([{ type: "machinesFound" }]);
@@ -170,7 +170,7 @@ for (const theme of ["dark", "light"] as const) {
         );
         const refused = page.getByTestId("add-machine");
         await expect(refused.getByRole("alert")).toHaveText(
-          "That isn't a name ssh can use. Try one like devbox1 or you@server.example.com.",
+          "That isn't a name ssh can use. Try one like homelab or you@server.example.com.",
         );
         await expect(refused.getByRole("textbox")).toHaveValue("-o proxy");
         await picture(page, name("bad-name"));
@@ -184,18 +184,18 @@ test.describe("Where your bots live, dark, at 1440", () => {
 
   test("4: a Windows machine, said under the field", async ({ page }) => {
     await open(page);
-    const sheet = await addSheet(page, "mainpc");
+    const sheet = await addSheet(page, "gamebox");
     await sheet.getByRole("button", { name: "Add" }).click();
-    expect(await calls(page)).toContainEqual({ type: "machineAdd", name: "mainpc" });
+    expect(await calls(page)).toContainEqual({ type: "machineAdd", name: "gamebox" });
     await machineRun(
       page,
-      run("mainpc", "connected", "stopped", {
-        reach: { state: "reached", user: "sam", hostName: "mainpc.example.net", port: 22 },
+      run("gamebox", "connected", "stopped", {
+        reach: { state: "reached", user: "sam", hostName: "gamebox.example.net", port: 22 },
         look: { state: "windows" },
       }),
     );
     await expect(page.getByTestId("add-machine").getByRole("alert")).toHaveText(
-      "mainpc runs Windows. Clawtrate can't run bots on Windows yet.",
+      "gamebox runs Windows. Clawtrate can't run bots on Windows yet.",
     );
     await picture(page, "where-bots-live-windows-dark-1440.png");
   });
