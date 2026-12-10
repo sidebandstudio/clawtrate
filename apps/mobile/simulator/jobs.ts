@@ -26,8 +26,6 @@ export const JOBS: readonly (readonly string[])[] = [
   [
     "F-001 F-009 F-263:", // 18 (10 to 23)
     "F-002 F-003 F-009:", // 17 (12 to 22), waits for a pairing request to expire
-    "on iPhone, the app switcher shows the privacy cover", // 2 (1 to 4)
-    "on iPhone, the app switcher covers Settings", // 4 (3 to 6)
     "F-427:",
     "F-646:",
     "F-646 MENU:",

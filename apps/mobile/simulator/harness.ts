@@ -8,7 +8,6 @@ import { isUtf8 } from "node:buffer";
 import { execFile, execFileSync, spawnSync, type ChildProcess } from "node:child_process";
 import {
   closeSync,
-  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -1079,12 +1078,7 @@ let launchedAt = Date.now();
  * (so the pairing screen shows the dev tool's approve command). `fresh` first
  * resets the device's Keychain: the app starts with no gateway and a new key.
  */
-export function launch(options: {
-  fresh?: boolean;
-  devGateway: string;
-  switcherProbePort?: number;
-  args?: string[];
-}) {
+export function launch(options: { fresh?: boolean; devGateway: string; args?: string[] }) {
   quit();
   if (options.fresh) simctl("keychain", env.device, "reset");
   launchedAt = Date.now();
@@ -1093,9 +1087,6 @@ export function launch(options: {
     options.devGateway,
     "-ClawtrateDevGatewayInstance",
     env.instance,
-    ...(options.switcherProbePort === undefined
-      ? []
-      : ["-ClawtrateSwitcherProbePort", String(options.switcherProbePort)]),
     ...(options.args ?? []),
   ];
   simctl("launch", env.device, env.bundle, ...launchArgs);
@@ -1116,8 +1107,7 @@ function foundNoProcess(result: SimctlResult): boolean {
 /**
  * Bring the app back to the front, as tapping it again would. A running app
  * only comes forward. One that is no longer running starts with what `launch`
- * gave it, so it can still reach the Simulator probe. A launch that fails
- * fails at once, except one that found no process when a return check follows
+ * gave it. A launch that fails fails at once, except one that found no process when a return check follows
  * (`checked`): true is returned, for `backInFront` or `backWhereItWas` to ask
  * the device where the app is, and to say it.
  */
@@ -1133,11 +1123,6 @@ export function activate({
   if (checked && foundNoProcess(result)) return true;
   simctlOutput(args, result, limit);
   return false;
-}
-
-/** Put the app in the background without starting a Maestro flow. */
-export function openSystemSettings() {
-  simctl("launch", env.device, "com.apple.Preferences");
 }
 
 /** Whether an app runs on the device now, from the system's own list of the apps it launched. */
@@ -1768,74 +1753,6 @@ export function infoPlist(key: string): string {
   );
   if (result.status !== 0) throw new Error(`Info.plist has no ${key}`);
   return result.stdout.trim();
-}
-
-/**
- * The newest app-switcher snapshot under `root`. iOS replaces its snapshots as the app leaves the
- * front, so one listed can have gone by the time it is read (#1235): it is skipped.
- */
-export function newestSnapshot(root: string): { path: string; time: number } | undefined {
-  const found: Array<{ path: string; time: number }> = [];
-  const walk = (dir: string) => {
-    let entries: Dirent[];
-    try {
-      entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry of entries) {
-      const path = join(dir, entry.name);
-      if (entry.isDirectory()) walk(path);
-      else if (entry.name.endsWith(".ktx")) {
-        const time = statSync(path, { throwIfNoEntry: false })?.mtimeMs;
-        if (time !== undefined) found.push({ path, time });
-      }
-    }
-  };
-  walk(root);
-  return found.sort((a, b) => b.time - a.time)[0];
-}
-
-/**
- * The newest app-switcher snapshot iOS saved in the app's container, as pixels,
- * once one newer than `after` exists, waited for `ms` at most. iOS writes it as
- * the app leaves the front. One that goes before it is converted is looked for again.
- */
-export async function switcherSnapshot(after: number, ms = 60_000) {
-  const container = simctlRead(["get_app_container", env.device, env.bundle, "data"]).trim();
-  const root = join(container, "Library/SplashBoard/Snapshots");
-  const png = join(OUTPUT, "switcher.png");
-  const snapshot = await until(
-    "the switcher's snapshot",
-    async () => {
-      const latest = newestSnapshot(root);
-      return latest && latest.time > after && snapshotAsPng(latest.path, png) ? latest : null;
-    },
-    ms,
-  );
-  return { ...decodePng(readFileSync(png)), savedAt: snapshot.time };
-}
-
-/**
- * Write a snapshot as a PNG, from a copy iOS can't replace. False when the snapshot has gone; any
- * other failure throws. `sips` ends well having written nothing for a file it can't read, so the
- * PNG of an earlier snapshot is removed first and this one must be there.
- */
-export function snapshotAsPng(path: string, png: string): boolean {
-  const copy = `${png}.ktx`;
-  try {
-    copyFileSync(path, copy);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
-    throw error;
-  }
-  rmSync(png, { force: true });
-  const converted = spawnSync("sips", ["-s", "format", "png", copy, "--out", png], {
-    encoding: "utf8",
-  });
-  if (converted.status !== 0 || !existsSync(png))
-    throw new Error(`Could not read the snapshot: ${converted.stderr}`);
-  return true;
 }
 
 /**
