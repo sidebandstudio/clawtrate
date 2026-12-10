@@ -59,7 +59,8 @@ export interface SituationFacts extends Told {
  */
 export const ASKS_FIRST_TEXT =
   "In asks-first mode you don't need to ask before reading anything, outside your folder too. " +
-  `Before you change or run anything, the person is asked first. ${OWN_SETTINGS_RULE}`;
+  "Before you change anything or run a command that changes something, the person is asked " +
+  `first. ${OWN_SETTINGS_RULE}`;
 
 /** The situation text and the engine's rules stay under this many bytes; a tools text has its own size. */
 export const SITUATION_MAX_BYTES = 4200;
