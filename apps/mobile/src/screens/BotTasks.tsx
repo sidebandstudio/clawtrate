@@ -77,7 +77,9 @@ export function BotTasks({
     const regenerating = actions.regenerating(row.task);
     const rowState = regenerating ? "working" : row.state;
     const title = actions.title(row.task);
-    const spoken = taskLabel({ ...row.task, title }, rowState, row.unread);
+    const label = taskLabel({ ...row.task, title }, rowState, row.unread);
+    // With the time the row shows, as `taskRows` reads it (#1901).
+    const spoken = row.time ? `${label}, ${row.time}` : label;
     return { ...row, regenerating, state: rowState, title, spoken };
   });
   const stack = stacked(useWindowDimensions().fontScale);
