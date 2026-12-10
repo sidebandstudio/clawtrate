@@ -1,7 +1,7 @@
 // Bots on another computer, each panel of its design, dark, at 1440 and at phone width: the sheet
 // from Settings › Machines' Add a machine, with a link pasted and with "Where do I get one?"
-// unfolded, the other computer's page with a phone's code, and the window while it can't be
-// reached or let this Mac go. The host is the desktop app on its engine (`?other=`, the fixture's
+// unfolded, the other computer's page with a phone's code, Forget's question, and the window while
+// it can't be reached or let this Mac go. The host is the desktop app on its engine (`?other=`, the fixture's
 // `other-computer.ts`); every address and code is made up.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
@@ -115,6 +115,19 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await settings.getByRole("button", { name: "Make a code" }).click();
       await expect(settings.getByRole("button", { name: "Copy code" })).toBeVisible();
       await picture(page, `other-computer-phone-code-dark-${size.name}.png`);
+    });
+
+    test("Forget asks first, in the design's words", async ({ page }) => {
+      await open(page, { status: "connected" });
+      const settings = await computer(page);
+      await settings.locator('[data-machine="code"] .mh-open').click();
+      await settings.getByRole("button", { name: "Forget studio…" }).click();
+      const ask = page.getByTestId("other-forget");
+      await expect(ask.getByRole("heading", { name: "Forget studio?" })).toBeVisible();
+      await expect(
+        ask.getByText("This Mac will need a new setup code to connect again."),
+      ).toBeVisible();
+      await picture(page, `other-computer-forget-dark-${size.name}.png`);
     });
 
     test("5: can't reach it, keeps trying, says what to check, and Try now", async ({ page }) => {

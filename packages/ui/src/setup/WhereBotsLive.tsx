@@ -76,7 +76,7 @@ function Line({ parts }: { parts: readonly LinePart[] }) {
 }
 
 /** "Show what runs": the commands the host says a step runs there, unfolded in place. */
-export function ShowRuns({ step, open: opened = false }: { step: string; open?: boolean }) {
+function ShowRuns({ step, open: opened = false }: { step: string; open?: boolean }) {
   const bridge = useBridge();
   const [open, setOpen] = useState(opened);
   const [lines, setLines] = useState<readonly string[] | null>(null);
