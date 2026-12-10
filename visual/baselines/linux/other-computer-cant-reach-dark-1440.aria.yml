@@ -1,0 +1,15 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list
+  - status
+  - button "studio, reconnecting."
+  - button "Settings"
+- separator "Sidebar width"
+- text: Can't reach studio Clawtrate keeps trying. Your bots carry on there meanwhile. Reconnecting…
+- button "Use this Mac instead"
+- status

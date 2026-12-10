@@ -1472,6 +1472,11 @@ export type ClawtrateBridge = {
    */
   save?(file: { name: string; data: ArrayBuffer }): Promise<SaveResult>;
   /**
+   * Paste in Connect to another computer: the setup link the clipboard holds, as the desktop host
+   * writes it again, or null for anything else. Absent where the host has none.
+   */
+  pasteSetupLink?(): Promise<string | null>;
+  /**
    * Save a file a bot handed over on the engine to a file the person chooses: named by the task's
    * and the file's ids and the stamp of the engine its row was drawn from, never by its bytes,
    * which the host reads from the engine itself. Absent where the host has none.
