@@ -688,10 +688,13 @@ export function ModelPair({
   else rows.push(typeRow);
 
   const levels = menu.row?.levels ?? [];
+  // On the engine, a model with no levels has no Effort control: Model takes the row.
+  const noEffort = engine && levels.length === 0;
   return (
     <>
       <div
         className="b-pair"
+        data-alone={noEffort || undefined}
         ref={pairRef}
         onFocus={(event) => {
           const item =
@@ -725,14 +728,16 @@ export function ModelPair({
           disabled={disabled}
           testId="model-select"
         />
-        <Select
-          label="Effort"
-          value={levels.length > 0 && effort ? effort : "Not offered"}
-          choices={levels.map((level) => ({ value: level, label: levelWord(level) }))}
-          onChoose={onEffort}
-          disabled={disabled || levels.length === 0}
-          testId="effort-select"
-        />
+        {!noEffort && (
+          <Select
+            label="Effort"
+            value={levels.length > 0 && effort ? effort : "Not offered"}
+            choices={levels.map((level) => ({ value: level, label: levelWord(level) }))}
+            onChoose={onEffort}
+            disabled={disabled || levels.length === 0}
+            testId="effort-select"
+          />
+        )}
       </div>
       {typing && !disabled && (
         <div className="b-model-typed" data-testid="model-typed" ref={fieldRef}>

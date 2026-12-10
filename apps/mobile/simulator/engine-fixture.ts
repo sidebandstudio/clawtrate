@@ -357,10 +357,19 @@ export function engineSkill(
   );
 }
 
-/** Starts a task for the bot with its first message, as the owner, and resolves with its key. */
-export function engineTask(url: string, credential: string, botId: string, text: string) {
+/**
+ * Starts a task for the bot with its first message, as the owner, and resolves with its key. A
+ * `label` is its title; without one the engine names it.
+ */
+export function engineTask(
+  url: string,
+  credential: string,
+  botId: string,
+  text: string,
+  label: string | null = null,
+) {
   return asOwner(url, credential, async (_client, session) => {
-    const { key } = await session.apply({ type: "createTask", botId, text, label: null });
+    const { key } = await session.apply({ type: "createTask", botId, text, label });
     return key;
   });
 }
@@ -382,6 +391,16 @@ function settled<T>(client: EngineClient, what: string, pick: (state: ClawtrateS
     const stop = client.store.subscribe(check);
     check();
   });
+}
+
+/** The bot's tasks as its owner's client shows them, its main one among them, once it has `count`. */
+export function engineTasks(url: string, credential: string, botId: string, count = 1) {
+  return asOwner(url, credential, (client) =>
+    settled(client, `the bot's ${count} tasks`, (state) => {
+      const tasks = state.tasksByBot[botId] ?? [];
+      return tasks.length >= count && tasks.some((task) => task.isMain) && tasks;
+    }),
+  );
 }
 
 /**

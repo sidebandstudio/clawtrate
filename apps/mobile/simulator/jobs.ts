@@ -26,12 +26,7 @@ export const JOBS: readonly (readonly string[])[] = [
   [
     "F-001 F-009 F-263:", // 18 (10 to 23)
     "F-002 F-003 F-009:", // 17 (12 to 22), waits for a pairing request to expire
-    "on iPhone, the app switcher shows the privacy cover", // 2 (1 to 4)
     "on iPhone, the app switcher covers Settings", // 4 (3 to 6)
-    "F-427:",
-    "F-646:",
-    "F-646 MENU:",
-    "on iPhone, a bot's Tasks list", // 5 (3 to 8)
     "on iPhone, a dropped connection", // 6 (3 to 14)
     "F-068 F-073 F-097 F-106:", // 16, on one run
     "F-647:", // pairs with write and resends after a pre-run failure
@@ -52,7 +47,6 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-059:", // reads the task back after two turns
   ],
   [
-    "on iPhone at the largest text size", // 12 (7 to 15), with the job's pairing
     "F-507: on iPhone, a device without a camera", // no-camera and paste field
     "F-507: setup sends no credential", // exercises the Simulator TLS and redirect policy
     "F-507 F-509:", // pastes a code and waits for approval
@@ -89,7 +83,6 @@ export const JOBS: readonly (readonly string[])[] = [
   [
     "F-520:", // pairs with write and checks both first runs
     "F-035:", // pairs with write to open New bot
-    "F-618:", // with the job's read-only pairing
     "F-022 F-056 F-277 F-278:", // new, not timed yet
     "F-648:",
     "F-112 F-113 F-114 F-292 F-302 F-303:", // new, not timed yet
@@ -208,6 +201,13 @@ export const OWN_START: readonly string[] = [
   "on the engine: New bot's set-up ask:", // runs on an engine, with no gateway
   "on the engine: the bot profile:", // runs on an engine, with no gateway
   "on the engine: skill lines and marks:", // runs on an engine, with no gateway
+  "on the engine: on iPhone, the app switcher shows the privacy cover", // runs on an engine, with no gateway
+  "on the engine: F-427:", // runs on an engine, with no gateway
+  "on the engine: on iPhone, a bot's Tasks list", // runs on an engine, with no gateway
+  "on the engine: F-618:", // runs on an engine, with no gateway
+  "on the engine: F-646:", // runs on an engine, with no gateway
+  "on the engine: F-646 MENU:", // runs on an engine, with no gateway
+  "on the engine: on iPhone at the largest text size", // runs on an engine, with no gateway
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */

@@ -532,3 +532,18 @@ h2.wbl-title {
     transition: none;
   }
 }
+
+/* What the Add sheet says of a machine Clawtrate can't run bots on: words, not a refusal. */
+.other-sheet p.wbl-said {
+  margin: 0 0 14px;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+/* A refusal under Add a machine's field keeps the shared error's look over the sheet's own lines. */
+.other-sheet p.b-field-error {
+  margin: 0 0 14px;
+  font-size: var(--text-sm);
+  color: var(--danger);
+}
