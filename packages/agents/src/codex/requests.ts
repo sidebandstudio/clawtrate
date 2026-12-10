@@ -172,6 +172,36 @@ function permissionLines(profile: RequestPermissionProfile): string[] {
   ];
 }
 
+/** Codex's mark on an elicitation that asks to approve a call of a tool server's tool. */
+const TOOL_CALL_APPROVAL = "mcp_tool_call";
+
+/**
+ * The engine's tool and its input, when a request asks to approve a call of one: Codex's approval
+ * of a tool call, from the server the engine named `engineServer` at launch. Any other server's
+ * tool, whatever it is called, is none.
+ */
+export function engineToolCall(
+  method: string,
+  params: unknown,
+  engineServer: string | undefined,
+): { readonly tool: string; readonly input: Record<string, unknown> } | undefined {
+  if (method !== "mcpServer/elicitation/request" || engineServer === undefined) return undefined;
+  const p = params as McpServerElicitationRequestParams;
+  const meta = p._meta;
+  if (p.serverName !== engineServer || typeof meta !== "object" || meta === null) return undefined;
+  const {
+    codex_approval_kind: kind,
+    tool_name: tool,
+    tool_params: input,
+  } = meta as Record<string, unknown>;
+  if (kind !== TOOL_CALL_APPROVAL || typeof tool !== "string") return undefined;
+  const given = typeof input === "object" && input !== null && !Array.isArray(input) ? input : {};
+  return { tool, input: given as Record<string, unknown> };
+}
+
+/** Codex's reply that approves a call of a tool server's tool, once. */
+export const APPROVE_TOOL_CALL = { action: "accept", content: {}, _meta: null };
+
 /**
  * What a request from Codex asks, or null for a method this adapter does not answer. With `own`
  * (asking, the bot's listed places), a root to grant that would let the bot write one is not

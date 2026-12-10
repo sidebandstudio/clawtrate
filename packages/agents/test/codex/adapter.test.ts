@@ -397,6 +397,9 @@ describe("the Codex adapter", () => {
         `mcp_servers.clawtrate.bearer_token_env_var="${TOOL_SERVER_TOKEN_VARIABLE}"`,
         "-c",
         `shell_environment_policy.set.${TOOL_SERVER_TOKEN_VARIABLE}=""`,
+        // Asking: every approval of a tool call comes as an elicitation naming its server.
+        "-c",
+        "features.tool_call_mcp_elicitation=true",
       ],
       cwd: "<workspace>",
       env: { PATH: "/usr/bin", [TOOL_SERVER_TOKEN_VARIABLE]: token },

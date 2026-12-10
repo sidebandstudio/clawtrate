@@ -144,6 +144,7 @@ export class ClaudeSession implements AgentSession {
       input.permissionMode === "ask",
       input.filesFolder,
       input.cwd,
+      input.toolServer === undefined ? undefined : TOOL_SERVER_NAME,
     );
     const resumed = input.resumeSessionId;
     this.#resuming = resumed !== undefined;
