@@ -23,6 +23,9 @@ const HOME_GUARD = [
 /** Renames a new link over an old one: `mv -h` on macOS, `mv -T` elsewhere, so a link to a folder is replaced, never moved into. */
 const MV_LINK = `mvlink() { if [ "$(uname -s)" = Darwin ]; then mv -h -f "$1" "$2"; else mv -T -f "$1" "$2"; fi; }`;
 
+/** The most bytes of the unpacked program's `--version --json` answer the install script keeps. */
+export const VERSION_ANSWER_LIMIT = 4096;
+
 /** A lock older than this many minutes is a gone run's, and is taken over: past the install's own time limit. */
 export const INSTALL_LOCK_STALE_MINUTES = 30;
 
@@ -53,10 +56,12 @@ export const INSTALL_LOCK_STALE_MINUTES = 30;
  *    space left on device", as GNU's does; another `tar` that does not say so is `unpack`), and requires the one top folder
  *    `clawtrate-engine-<version>-<target>` to be whole (`whole`): it, `bin` and `lib` folders and no
  *    links, and `bin/clawtrate-engine`, `lib/node` and `lib/engine.mjs` plain files.
- * 9. Runs the unpacked program's `--version --json`, its output into a file in the temporary
- *    folder. A status other than 0 is `start`: the program did not run at all (126 or 127 when the
- *    system cannot run it or a library is missing, a signal's status when it crashed). Status 0 is
- *    the version check's own: the file's first line must start `{"version":"<version>",`, else
+ * 9. Runs the unpacked program's `--version --json`, its first `VERSION_ANSWER_LIMIT` bytes into a
+ *    file in the temporary folder (`head -c`, which ends a program that prints on), and its exit
+ *    status into another, as the download keeps its tool's. A status other than 0 is `start`: the
+ *    program did not run, or did not finish its answer (126 or 127 when the system cannot run it or
+ *    a library is missing, a signal's status when it crashed or was ended for printing on). Status 0
+ *    is the version check's own: the file's first line must start `{"version":"<version>",`, else
  *    `version`. Nothing the program printed leaves the box.
  * 10. Puts it at `program/<version>`. A folder of that name that `current` names and that is whole
  *    is kept. Any other, the one `current` names included when it is not whole, is renamed into the
@@ -109,7 +114,9 @@ export const INSTALL_SCRIPT = [
   `if [ "$(ls -A "$tmp/unpacked")" = "$top" ]; then :; else fin install-failed contents; fi`,
   `d="$tmp/unpacked/$top"`,
   `whole "$d" || fin install-failed contents`,
-  `"$d/bin/clawtrate-engine" --version --json > "$tmp/version" 2>/dev/null || fin install-failed start`,
+  `ver() { "$d/bin/clawtrate-engine" --version --json 2>/dev/null; echo "$?" > "$tmp/version-code"; }`,
+  `ver | head -c ${VERSION_ANSWER_LIMIT} > "$tmp/version"`,
+  `if [ "$(cat "$tmp/version-code" 2>/dev/null)" = 0 ]; then :; else fin install-failed start; fi`,
   `a=$(head -n 1 "$tmp/version")`,
   `case $a in "{\\"version\\":\\"$v\\","*) ;; *) fin install-failed version;; esac`,
   `dest="$p/$v"`,

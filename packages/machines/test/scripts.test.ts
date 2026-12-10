@@ -27,6 +27,7 @@ import {
   REMOVE_SCRIPT,
   SCRIPTS,
   scriptCommand,
+  VERSION_ANSWER_LIMIT,
 } from "../src/scripts.ts";
 
 const TOOLS = [
@@ -128,9 +129,11 @@ const downloader = (s: Scratch, file: string, code = 0, name = "curl") =>
   standIn(s.bin, name, `cat '${file}'\nexit ${code}`);
 
 function run(s: Scratch, script: string, args: readonly string[]) {
+  // Bounded, so a script that never ends fails the test rather than holding it.
   const stdout = execFileSync("/bin/sh", ["-c", scriptCommand(script, args)], {
     env: { HOME: s.home, PATH: s.bin },
     encoding: "utf8",
+    timeout: 30_000,
   });
   return readLines(stdout);
 }
@@ -149,6 +152,13 @@ function installFrom(
     TARGET,
     home,
   ]);
+}
+
+/** The bytes of every file under `path`, links not followed. */
+function bytesUnder(path: string): number {
+  const found = lstatSync(path);
+  if (!found.isDirectory()) return found.isFile() ? found.size : 0;
+  return readdirSync(path).reduce((sum, name) => sum + bytesUnder(join(path, name)), 0);
 }
 
 const program = (s: Scratch) => join(s.home, ".clawtrate-engine", "program");
@@ -236,6 +246,8 @@ describe("the install script", () => {
       ],
       // It runs and says nothing that is a version: that is the version check's own.
       [{ program: "#!/bin/sh\necho nothing\n" }, "version"],
+      // It prints without end: its answer is cut, and it is ended by its own output.
+      [{ program: "#!/bin/sh\nexec /usr/bin/yes\n" }, "start"],
     ] as const) {
       const s = scratch();
       const pkg = makePackage(s.root, "1.2.3", options);
@@ -244,6 +256,7 @@ describe("the install script", () => {
       expect([said?.get("result"), said?.get("at")]).toEqual(["install-failed", at]);
       expect(leftovers(s)).toEqual([]);
       expect(readdirSync(program(s))).toEqual([]);
+      expect(bytesUnder(s.home)).toBeLessThan(VERSION_ANSWER_LIMIT * 2);
     }
   });
 
@@ -383,6 +396,14 @@ describe("a full disk", () => {
   });
 });
 
+/** A scratch home whose `uname` says Linux and whose `id` says user `sam`, id 1000. */
+function linuxScratch(): Scratch {
+  const s = scratch(["uname", "id"]);
+  standIn(s.bin, "uname", "echo Linux");
+  standIn(s.bin, "id", 'case "$1" in -u) echo 1000;; -un) echo sam;; *) exit 1;; esac');
+  return s;
+}
+
 describe("the remove script", () => {
   it("removes the program and its link, and leaves the bots' data", () => {
     const s = scratch();
@@ -402,7 +423,9 @@ describe("the remove script", () => {
   });
 
   it("reads no lingering on a Mac", () => {
-    const said = run(scratch(), REMOVE_SCRIPT, []);
+    const s = scratch(["uname"]);
+    standIn(s.bin, "uname", "echo Darwin");
+    const said = run(s, REMOVE_SCRIPT, []);
     expect(said?.get("result")).toBe("removed");
     expect([said?.has("linger"), said?.has("user")]).toEqual([false, false]);
   });
@@ -414,20 +437,17 @@ describe("the remove script", () => {
       ["echo Linger=maybe", "unknown"],
       ["echo Failed to get user: No such user >&2; exit 1", "unknown"],
     ] as const) {
-      const s = scratch(["uname"]);
-      standIn(s.bin, "uname", "echo Linux");
+      const s = linuxScratch();
       standIn(s.bin, "loginctl", `printf "%s " "$@" > '${join(s.root, "asked")}'\n${answer}`);
       const said = run(s, REMOVE_SCRIPT, []);
       expect([said?.get("result"), said?.get("linger")], answer).toEqual(["removed", linger]);
-      expect(said?.get("user")).toBe(execFileSync("id", ["-un"], { encoding: "utf8" }).trim());
-      const uid = execFileSync("id", ["-u"], { encoding: "utf8" }).trim();
+      expect(said?.get("user")).toBe("sam");
       expect(readFileSync(join(s.root, "asked"), "utf8")).toBe(
-        `show-user --property=Linger -- ${uid} `,
+        "show-user --property=Linger -- 1000 ",
       );
     }
     // No `loginctl` at all: unknown.
-    const none = scratch(["uname"]);
-    standIn(none.bin, "uname", "echo Linux");
+    const none = linuxScratch();
     expect(run(none, REMOVE_SCRIPT, [])?.get("linger")).toBe("unknown");
   });
 

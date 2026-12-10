@@ -110,7 +110,9 @@ const LOOPBACK_PATTERN = /^(?:localhost|127(?:\.\d{1,3}){3}|(?:0{0,4}:){2,7}0{0,
  *   `/dev/null` or `none`; or
  * - the host is `localhost` or a loopback address, no host key alias is set, and the person's own
  *   settings say `NoHostAuthenticationForLocalhost yes`, with which `ssh` never checks, and so never
- *   keeps, a key for such a host (the package's runs force it off to check it).
+ *   keeps, a key for such a host (the package's runs force it off to check it). `ssh` tests the
+ *   address it connects to, so this holds only when it dials the host itself: with a `ProxyJump` or
+ *   `ProxyCommand` it connects through them and checks the key after all.
  */
 export function keepsNoKey(settings: Resolved): boolean {
   const keyFile = settings.userKnownHostsFile;
@@ -118,6 +120,8 @@ export function keepsNoKey(settings: Resolved): boolean {
   return (
     settings.noHostAuthenticationForLocalhost &&
     settings.hostKeyAlias === null &&
+    !settings.proxyJump &&
+    !settings.proxyCommand &&
     LOOPBACK_PATTERN.test(settings.hostName)
   );
 }
@@ -143,6 +147,10 @@ export interface Resolved {
   readonly userKnownHostsFile: string | null;
   /** The person's own `nohostauthenticationforlocalhost` is `yes`. */
   readonly noHostAuthenticationForLocalhost: boolean;
+  /** A `proxyjump` line is there and is not `none`. */
+  readonly proxyJump: boolean;
+  /** A `proxycommand` line is there and is not `none`. */
+  readonly proxyCommand: boolean;
 }
 
 /**
@@ -151,7 +159,8 @@ export interface Resolved {
  * The first four are checked against their patterns, and null is given when one needed is missing
  * or fails. The two files lines are each a list of paths split at spaces, kept as given: at most
  * `KNOWN_HOSTS_FILES_LIMIT`, none longer than 1024 characters or holding a control character.
- * The last is true only for `yes`.
+ * The last is true only for `yes`. `proxyjump` and `proxycommand` are read only for whether they
+ * are set: a line there that is not `none`.
  */
 export function readResolved(text: string): Resolved | null {
   const values = new Map<string, string>();
@@ -190,5 +199,12 @@ export function readResolved(text: string): Resolved | null {
     knownHostsFiles,
     userKnownHostsFile: userFiles[0] ?? null,
     noHostAuthenticationForLocalhost: values.get("nohostauthenticationforlocalhost") === "yes",
+    proxyJump: isSet(values.get("proxyjump")),
+    proxyCommand: isSet(values.get("proxycommand")),
   };
+}
+
+/** A setting `ssh -G` printed with a value other than `none`. */
+function isSet(value: string | undefined): boolean {
+  return value !== undefined && value !== "" && value !== "none";
 }

@@ -323,8 +323,9 @@ export interface Reached {
  *   the line to run once in a terminal.
  * - `key-not-kept`: as `host-unknown`, but the machine's own settings keep no key, so running `ssh`
  *   once cannot help: the known-hosts file `ssh` adds keys to (the first `userknownhostsfile`) is
- *   `/dev/null` or `none`, or the host is `localhost` or a loopback address, with no host key
- *   alias, and the person's settings say `NoHostAuthenticationForLocalhost yes`. No command.
+ *   `/dev/null` or `none`, or the host is `localhost` or a loopback address, reached directly (no
+ *   `ProxyJump` or `ProxyCommand`), with no host key alias, and the person's settings say
+ *   `NoHostAuthenticationForLocalhost yes`. No command.
  * - `sign-in-failed`: the box refused the sign-in.
  * - `unreachable`: the box could not be reached (its name included: one that does not resolve), or
  *   did not answer in time.
@@ -553,7 +554,8 @@ export type ConnectResult =
 /**
  * `update`: `updated` with `changed` false when the box's engine is the package's version or newer
  * and nothing was done; with `changed` true when it was installed and its service installed again.
- * Otherwise the state install or keeping it running stopped at.
+ * Otherwise the state install or keeping it running stopped at, `not-installed` included (the
+ * program was not there to start its service).
  */
 export type UpdateResult =
   | { readonly state: "updated"; readonly version: string; readonly changed: boolean }

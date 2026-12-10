@@ -143,6 +143,32 @@ describe("reach", () => {
         });
       }
     }
+    // Reached through a jump host or a proxy command, ssh checks the key after all.
+    for (const proxy of ["proxyjump jump.example.com\n", "proxycommand nc %h %p\n"]) {
+      const proxied = fakeTransport(
+        failing(
+          "",
+          { code: 1 },
+          settings("localhost", `nohostauthenticationforlocalhost yes\n${proxy}`),
+        ),
+      );
+      expect(await reach(proxied, "vm"), proxy).toEqual({
+        state: "host-unknown",
+        runOnce: "ssh vm",
+      });
+    }
+    // `none` is no proxy.
+    const direct = fakeTransport(
+      failing(
+        "",
+        { code: 1 },
+        settings(
+          "localhost",
+          "nohostauthenticationforlocalhost yes\nproxyjump none\nproxycommand none\n",
+        ),
+      ),
+    );
+    expect(await reach(direct, "vm")).toEqual({ state: "key-not-kept" });
     // Not a loopback host: the setting does not apply to it.
     const remote = fakeTransport(
       failing(
@@ -226,6 +252,8 @@ describe("readResolved", () => {
       knownHostsFiles: KNOWN_FILES,
       userKnownHostsFile: "~/.ssh/known_hosts",
       noHostAuthenticationForLocalhost: false,
+      proxyJump: false,
+      proxyCommand: false,
     });
   });
 
