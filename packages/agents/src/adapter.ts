@@ -422,7 +422,7 @@ export type TurnEndedEvent =
 /**
  * What the agent's program said of itself and not of a turn, in its own words: a warning, or that
  * a tool server of the session did not start. One said before anyone listened is given to the
- * first listener.
+ * first listener, at most `UNHEARD_NOTICES` of them.
  */
 export interface NoticeEvent {
   readonly type: "notice";
@@ -430,6 +430,9 @@ export interface NoticeEvent {
     | { readonly kind: "warning"; readonly text: string }
     | { readonly kind: "tool_server_failed"; readonly name: string };
 }
+
+/** At most this many notices are kept for a session's first listener. */
+export const UNHEARD_NOTICES = 16;
 
 export type AgentEvent =
   | SessionEvent

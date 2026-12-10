@@ -6,6 +6,7 @@
 import { firstChoice, type FoundMachine, type MachineRun } from "@clawtrate/core";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { Creature } from "../Avatar.tsx";
+import { CommandText } from "../CommandText.tsx";
 import { useBridge } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { ChevronIcon, CloseIcon } from "../icons.tsx";
@@ -108,7 +109,9 @@ function ShowRuns({ step, open: opened = false }: { step: string; open?: boolean
         <ol className="wbl-runs" id={listId}>
           {lines.map((line, index) => (
             <li key={index}>
-              <code>{line}</code>
+              <code>
+                <CommandText command={line} />
+              </code>
             </li>
           ))}
         </ol>
@@ -214,17 +217,21 @@ export function MachinesList({
   );
 }
 
-/** Panel 4: the machine's SSH name, or a setup code. `refusal`: said under the field. */
+/**
+ * Panel 4: the machine's SSH name, or a setup code. `said`: under the field, a refusal of the name
+ * (its ring in the error colour), or plain words for a machine Clawtrate can't run bots on. Either
+ * way Add is greyed until the name changes.
+ */
 export function AddMachine({
   name,
-  refusal,
+  said,
   onName,
   onAdd,
   onSetupCode,
   onClose,
 }: {
   name: string;
-  refusal: string | null;
+  said: { words: string; refused: boolean } | null;
   onName: (name: string) => void;
   onAdd: () => void;
   onSetupCode: () => void;
@@ -249,12 +256,12 @@ export function AddMachine({
         </button>
       </div>
       <p id={ledeId}>{W.addLede}</p>
-      <div className="other-field">
+      <div className="other-field" data-refused={said?.refused ? "" : undefined}>
         <input
           type="text"
           aria-labelledby={ledeId}
-          aria-invalid={refusal ? true : undefined}
-          aria-describedby={refusal ? errorId : undefined}
+          aria-invalid={said?.refused || undefined}
+          aria-describedby={said ? errorId : undefined}
           spellCheck={false}
           autoComplete="off"
           autoCapitalize="off"
@@ -266,9 +273,13 @@ export function AddMachine({
           }}
         />
       </div>
-      {refusal && (
-        <p className="form-error" id={errorId} role="alert">
-          {refusal}
+      {said && (
+        <p
+          className={said.refused ? "b-field-error" : "wbl-said"}
+          id={errorId}
+          role={said.refused ? "alert" : "status"}
+        >
+          {said.words}
         </p>
       )}
       <div className="b-actions other-sheet-foot wbl-add-foot">
@@ -280,7 +291,7 @@ export function AddMachine({
           type="button"
           className="button"
           data-variant="primary"
-          aria-disabled={name.trim() === "" || undefined}
+          aria-disabled={name.trim() === "" || said !== null || undefined}
           onClick={onAdd}
         >
           {W.add}
@@ -411,10 +422,12 @@ export function RunStopped({
 }) {
   const infoId = useId();
   const { button } = words;
+  const oneLine = !words.line && !words.code && !button && !words.shown;
   return (
     <ul className="fr-card">
       <li className="fr-agent">
-        <div className="fr-row wbl-top">
+        {/* One line is centred on its icon; more lines start level with its top. */}
+        <div className={oneLine ? "fr-row" : "fr-row wbl-top"}>
           <Mark>
             <ServerIcon />
           </Mark>
@@ -516,9 +529,11 @@ export function WhereBotsLive({
         ? stopWords(mine, stop, here, tailscaleName(mine.name, found))
         : unknownStop(mine.name);
   // A name ssh can't use, or a Windows machine: said under the field, where another can be typed.
-  const field = view.at === "add" ? { name: view.name, refusal: null } : null;
+  const field = view.at === "add" ? { name: view.name, said: null } : null;
   const refused =
-    view.at === "run" && words?.field ? { name: view.name, refusal: words.title } : field;
+    view.at === "run" && words?.field
+      ? { name: view.name, said: { words: words.title, refused: words.field === "refused" } }
+      : field;
   // Add a machine is a sheet over the machines; a run takes the page.
   const running = view.at === "run" && !refused;
   const shown: MachineRun = mine ?? {
@@ -584,9 +599,12 @@ export function WhereBotsLive({
         >
           <AddMachine
             name={refused.name}
-            refusal={refused.refusal}
+            said={refused.said}
             onName={(name) => setView({ at: "add", name })}
-            onAdd={() => add(refused.name)}
+            onAdd={() => {
+              // Greyed until the name changes: the same name says the same again.
+              if (refused.said === null) add(refused.name);
+            }}
             onSetupCode={() => openSetupCode()}
             onClose={() => setView({ at: "list" })}
           />

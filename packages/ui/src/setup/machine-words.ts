@@ -132,8 +132,11 @@ export type StopWords = {
   button?: "tryAgain" | "installAgain";
   /** "Show what runs" stays open below, for this step. */
   shown?: string;
-  /** Said under Add a machine's field instead, where another name can be typed. */
-  field?: boolean;
+  /**
+   * Said under Add a machine's field instead, where another name can be typed: `refused`, a name
+   * ssh can't use; `said`, a machine Clawtrate can't run bots on, which isn't a wrong name.
+   */
+  field?: "refused" | "said";
 };
 
 /** The package's word in `at`, when a result has one. */
@@ -185,9 +188,9 @@ export function stopWords(
   const notRunning = W.notRunningTitle(name);
   switch (result.state) {
     case "bad-name":
-      return { title: W.badName, field: true };
+      return { title: W.badName, field: "refused" };
     case "windows":
-      return { title: W.runsWindows(name), field: true };
+      return { title: W.runsWindows(name), field: "said" };
     case "root":
       return { title: W.rootTitle, line: [W.rootLine(name)] };
     case "host-unknown": {
