@@ -207,7 +207,17 @@ vi.mock("electron", () => {
       handle: (channel: string, handler: Listener) => recorded.handlers.set(channel, handler),
       on() {},
     },
-    nativeImage: { createFromBitmap: () => ({}) },
+    nativeImage: {
+      createFromBitmap: () => ({}),
+      createFromBuffer: () => ({ addRepresentation() {}, setTemplateImage() {} }),
+    },
+    // The menu bar item, while bots live on this Mac.
+    Menu: { buildFromTemplate: () => ({}) },
+    Tray: class {
+      setTitle() {}
+      setContextMenu() {}
+      destroy() {}
+    },
     nativeTheme: { shouldUseDarkColors: false },
     session: {
       defaultSession: {
