@@ -83,8 +83,11 @@ const TASK = {
   lastSequence: 3,
 };
 
-/** A task whose one message, with a file, started a turn that failed; `handed` as the engine says. */
-function stateWith(handed: boolean): ClawtrateState {
+/**
+ * A task whose one message, with a file, started a turn that failed; `handed` as the engine says.
+ * The phone is on the engine `on` now, which is the one the chat was opened on unless said.
+ */
+function stateWith(handed: boolean, on: typeof OPENED = OPENED): ClawtrateState {
   const turn: Turn = {
     id: "u1",
     taskId: KEY,
@@ -130,7 +133,7 @@ function stateWith(handed: boolean): ClawtrateState {
     requests: [],
     earlier: false,
   } as Parameters<typeof fromSnapshot>[0]);
-  const now = { ...OPENED, connectedAt: 5 };
+  const now = { ...on, connectedAt: 5 };
   return {
     ...initialState,
     connection: {
@@ -152,8 +155,8 @@ afterEach(async () => {
 });
 
 /** The card drawn on the engine, and what its presses send. */
-async function drawn(handed: boolean) {
-  const state = stateWith(handed);
+async function drawn(handed: boolean, on?: typeof OPENED) {
+  const state = stateWith(handed, on);
   const transcript = state.transcripts[KEY]!;
   const row = endingRows(transcript.runs[0]!, transcript, "Ada", true, [], true).find(
     (each): each is TurnErrorRow => each.kind === "turn-error",
@@ -204,6 +207,12 @@ describe("a failed turn's card on the engine, on iPhone: its presses", () => {
 
   it("Dismiss removes a message that never ran, held to the engine the chat was opened on", async () => {
     const { sent, press } = await drawn(false);
+    await press("turn-error-dismiss");
+    expect(sent).toEqual([{ type: "dismissNotRun", key: KEY, runId: "u1", stamp: OPENED }]);
+  });
+
+  it("Dismiss stays held to the engine the chat was opened on after the phone moved to another", async () => {
+    const { sent, press } = await drawn(false, { gatewayId: "engine-2", target: 2 });
     await press("turn-error-dismiss");
     expect(sent).toEqual([{ type: "dismissNotRun", key: KEY, runId: "u1", stamp: OPENED }]);
   });
