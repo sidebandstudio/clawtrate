@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  chmodSync,
   existsSync,
   linkSync,
   mkdirSync,
@@ -132,7 +133,7 @@ async function engine(
     tools,
   });
   onTestFinished(() => runner.close());
-  const bots = botEffectHandlers(root);
+  const bots = botEffectHandlers(record, root);
   const picture = bots["bot.picture"];
   if (options.picture !== undefined && picture !== undefined) {
     const wait = options.picture;
@@ -1035,6 +1036,54 @@ describe("tools for agents", () => {
     expect(shown()).toMatchObject({ ...held, name: "Nova", picture: { creature: "owl" } });
     expect(kept()).toMatchObject({ label: "Books", agent: "codex", ...settings });
     expect(await opened()).toEqual(asHeld);
+  });
+
+  it("changes a setting in its command's own commit, whether or not the bot's file can be written", async () => {
+    const e = await engine();
+    const folder = join(e.root, "ada");
+    const file = join(folder, "bot.json");
+    const shown = () => e.record.shell().bots.find((bot) => bot.id === "ada");
+    const opened = async () => {
+      const { input, token } = await e.working("ada");
+      return { model: input.model, permissionMode: input.permissionMode, token };
+    };
+    const asked = { model: "cheap", permissionMode: "ask" };
+
+    // A bot in full makes its own folder read-only; the person turns asking on.
+    chmodSync(folder, 0o555);
+    onTestFinished(() => chmodSync(folder, 0o755));
+    e.commit("bot.update", { botId: "ada", permissions: "ask", model: "cheap" });
+    // Shown at once, before its file is written, and the next turn runs on it.
+    expect(shown()).toMatchObject({ permissions: "ask", model: "cheap" });
+    expect(await opened()).toMatchObject(asked);
+    // The write fails: said as the bot's failure, and the row stays as the person set it.
+    await vi.waitFor(() => expect(shown()?.failure).not.toBeNull());
+    expect(shown()).toMatchObject({ permissions: "ask", model: "cheap" });
+    expect(readFileSync(file, "utf8")).not.toContain("cheap");
+    // Writable again, the next write catches the file up.
+    chmodSync(folder, 0o755);
+    e.commit("bot.update", { botId: "ada", label: "Books" });
+    await vi.waitFor(() => expect(shown()).toMatchObject({ label: "Books", failure: null }));
+    expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({
+      permissions: "ask",
+      model: "cheap",
+    });
+
+    // The bot breaks its own file: the next change holds, the file is written over, turns go on.
+    writeFileSync(file, "not json");
+    e.commit("bot.update", { botId: "ada", effort: "low" });
+    expect(shown()).toMatchObject({ effort: "low" });
+    const { token } = await opened();
+    await vi.waitFor(() =>
+      expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({
+        effort: "low",
+        permissions: "ask",
+      }),
+    );
+    writeFileSync(file, "not json");
+    expect(await opened()).toMatchObject(asked);
+    expect((await (await e.client(token)).call("rename_bot", { name: "Nova" })).error).toBe(false);
+    expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ name: "Nova", effort: "low" });
   });
 
   it("gives a bot's next session its instructions and soul as the bot left them", async () => {

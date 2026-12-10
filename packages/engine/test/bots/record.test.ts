@@ -97,13 +97,15 @@ async function engine(extraHandlers: Record<string, EffectHandler> = {}) {
   const root = tempDir("bots-");
   const calls: string[] = [];
   const handlers = Object.fromEntries(
-    Object.entries(botEffectHandlers(root)).map(([kind, handle]): [string, EffectHandler] => [
-      kind,
-      (effect) => {
-        calls.push(kind);
-        return handle(effect);
-      },
-    ]),
+    Object.entries(botEffectHandlers(record, root)).map(
+      ([kind, handle]): [string, EffectHandler] => [
+        kind,
+        (effect) => {
+          calls.push(kind);
+          return handle(effect);
+        },
+      ],
+    ),
   );
   const worker = record.startWorker({ handlers: { ...handlers, ...extraHandlers } });
   const server = await serve(record, {
@@ -572,7 +574,6 @@ describe("bots in the record", () => {
       expect(JSON.parse(String(stored?.payload_json))).toEqual({
         botId: "notes",
         picture: { creature: "owl", colour: "teal" },
-        bot: expect.objectContaining({ id: "notes", name: "Notes" }),
         requestId: "p-2",
       });
       await e.settle("notes");
@@ -851,7 +852,7 @@ describe("bots in the record", () => {
     const path = recordPath();
     const root = tempDir("bots-");
     const first = testRecord(path);
-    const worker = first.startWorker({ handlers: botEffectHandlers(root) });
+    const worker = first.startWorker({ handlers: botEffectHandlers(first, root) });
     commit(first, "bot.create", { ...NOTES, name: "Gone" }, "create-gone");
     await worker.drain();
     await worker.stop();
@@ -872,7 +873,7 @@ describe("bots in the record", () => {
     first.close();
 
     const second = testRecord(path, { newId: randomUUID });
-    await second.startWorker({ handlers: botEffectHandlers(root) }).drain();
+    await second.startWorker({ handlers: botEffectHandlers(second, root) }).drain();
     expect(status(second).half).toEqual(["ready", null]);
   });
 
@@ -897,7 +898,7 @@ describe("bots in the record", () => {
   it("tells a turn how a ready bot runs, and nothing for one that is not", async () => {
     const root = tempDir("bots-");
     const record = testRecord();
-    const worker = record.startWorker({ handlers: botEffectHandlers(root) });
+    const worker = record.startWorker({ handlers: botEffectHandlers(record, root) });
     commit(record, "bot.create", NOTES);
     commit(record, "bot.create", { ...NOTES, name: "Later" }, "create-later");
     await worker.drain();
@@ -1032,7 +1033,7 @@ describe("a bot made with its instructions", () => {
     const root = tempDir("bots-");
     const path = recordPath();
     const record = testRecord(path);
-    const real = botEffectHandlers(root);
+    const real = botEffectHandlers(record, root);
     const create = real["bot.create"] as EffectHandler;
     const hook: { before?: (() => void) | undefined } = {};
     const worker = record.startWorker({
@@ -1292,7 +1293,7 @@ describe("a bot made with its instructions", () => {
     const root = tempDir("bots-");
     const path = recordPath();
     const first = testRecord(path);
-    const worker = first.startWorker({ handlers: botEffectHandlers(root) });
+    const worker = first.startWorker({ handlers: botEffectHandlers(first, root) });
     commit(first, "bot.create", NOTES);
     await worker.drain();
     await worker.stop();
@@ -1306,7 +1307,7 @@ describe("a bot made with its instructions", () => {
     first.close();
 
     const second = testRecord(path, { newId: randomUUID });
-    await second.startWorker({ handlers: botEffectHandlers(root) }).drain();
+    await second.startWorker({ handlers: botEffectHandlers(second, root) }).drain();
     expect([status(second, "given"), status(second, "copy")]).toEqual(["ready", "ready"]);
     expect(readFileSync(join(root, "given", "AGENTS.md"), "utf8")).toBe("Mine.");
     expect(readFileSync(join(root, "copy", "AGENTS.md"), "utf8")).toBe("Shared.");
@@ -1507,7 +1508,7 @@ describe("a copy of a bot", () => {
     const root = tempDir("bots-");
     const path = recordPath();
     const record = testRecord(path);
-    const real = botEffectHandlers(root);
+    const real = botEffectHandlers(record, root);
     const create = real["bot.create"] as EffectHandler;
     const hook: { before?: (() => void) | undefined } = {};
     const worker = record.startWorker({
@@ -1849,7 +1850,7 @@ describe("a copy of a bot", () => {
     const root = tempDir("bots-");
     const path = recordPath();
     const first = testRecord(path);
-    const worker = first.startWorker({ handlers: botEffectHandlers(root) });
+    const worker = first.startWorker({ handlers: botEffectHandlers(first, root) });
     commit(first, "bot.create", NOTES);
     await worker.drain();
     await worker.stop();
@@ -1862,7 +1863,7 @@ describe("a copy of a bot", () => {
     first.close();
 
     const second = testRecord(path, { newId: randomUUID });
-    await second.startWorker({ handlers: botEffectHandlers(root) }).drain();
+    await second.startWorker({ handlers: botEffectHandlers(second, root) }).drain();
     expect(status(second)).toBe("ready");
     expect(readFileSync(join(root, "copy", "skills/plan/SKILL.md"), "utf8")).toBe("Plans.");
   });

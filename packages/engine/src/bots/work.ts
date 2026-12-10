@@ -47,7 +47,7 @@ import {
   writeBotFile,
 } from "./index.ts";
 import { BotError } from "./files.ts";
-import { pictureInput, sentence, type BotWork } from "./record.ts";
+import { heldBot, pictureInput, sentence, type BotWork } from "./record.ts";
 
 const text = (payload: Payload, key: string): string => String(payload[key]);
 const entryOf = (payload: Payload): string | null =>
@@ -91,9 +91,16 @@ function madeBefore(root: string, payload: Payload): Bot | undefined {
  * for `closeBot` to close the bot's open sessions before it moves the folder.
  */
 export function botEffectHandlers(
+  record: EngineRecord,
   botsRoot: string,
   closeBot: (botId: string) => Promise<void> = async () => {},
 ): Record<string, EffectHandler> {
+  /** The bot as the record holds it when its file is written: what `bot.json` gets. */
+  const heldNow = (botId: string): Bot => {
+    const row = record.view((state) => state.bot(botId));
+    if (row === undefined) throw new BotError("not-found", "no such bot");
+    return heldBot(row);
+  };
   return {
     "bot.create": report("create", (payload) => {
       const bot =
@@ -123,20 +130,21 @@ export function botEffectHandlers(
     "bot.move": report("create", (payload) => ({
       bot: moveBot(botsRoot, text(payload, "from"), text(payload, "botId")),
     })),
-    "bot.change": report("change", (payload) => ({
-      bot: writeBot(botsRoot, text(payload, "botId"), payload.bot as Bot),
-      ...(payload.set === undefined ? {} : { set: payload.set }),
-      ...(payload.rename === undefined ? {} : { rename: payload.rename }),
-    })),
-    "bot.picture": report("change", (payload) => ({
-      bot: setPicture(
-        botsRoot,
-        text(payload, "botId"),
-        pictureInput(payload.picture),
-        payload.bot as Bot,
-      ),
-      pictureSet: true,
-    })),
+    "bot.change": report("change", (payload) => {
+      const botId = text(payload, "botId");
+      // A rename's new name, which the row takes once it is written.
+      const { name } = payload;
+      const next = { ...heldNow(botId), ...(typeof name === "string" ? { name } : {}) };
+      return {
+        bot: writeBot(botsRoot, botId, next),
+        ...(payload.rename === undefined ? {} : { rename: payload.rename }),
+      };
+    }),
+    "bot.picture": report("change", (payload) => {
+      const botId = text(payload, "botId");
+      const bot = setPicture(botsRoot, botId, pictureInput(payload.picture), heldNow(botId));
+      return { bot, pictureSet: true };
+    }),
     "bot.remove": report("remove", async (payload) => {
       const botId = text(payload, "botId");
       await closeBot(botId);

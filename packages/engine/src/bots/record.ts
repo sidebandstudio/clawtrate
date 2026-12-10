@@ -1,9 +1,9 @@
 // The list of bots in the record. A command changes a row in its transaction and queues the file
-// work; the work's report (`bot.settle`) settles the row. The row holds the bot's settings: only a
-// command that names one changes it, with what the command gave, and every write of `bot.json`
-// writes the bot as the row has it, never reading a setting back. A row never shows a file change
-// that has not happened: a new bot is `creating` until its folder is made, and a change to
-// `bot.json` is counted in `pending` until it is written.
+// work; the work's report (`bot.settle`) settles the row. The row holds the bot's settings: a
+// command that names one sets it in its own commit, and the write of `bot.json` that follows only
+// catches the file up, writing the bot as the row has it when it runs; a failed write never changes
+// the row. A new bot is `creating` until its folder is made, a new name or picture shows once it is
+// written, and a change to `bot.json` is counted in `pending` until it is written.
 import type { DatabaseSync } from "node:sqlite";
 import { botChanged } from "../checkins/state.ts";
 import { forgetCommandsOf } from "./agent-commands.ts";
@@ -214,7 +214,7 @@ export function botView(db: DatabaseSync): BotView {
   };
 }
 
-/** The bot as its row holds it: what every write of its `bot.json` writes. */
+/** The bot as its row holds it: what a write of its `bot.json` writes. */
 export const heldBot = (row: BotRow): Bot => ({
   id: row.id,
   name: row.name,
@@ -400,6 +400,86 @@ function instructionsOf(state: StateView, payload: Payload): Payload {
   return { instructionsFrom: source.id };
 }
 
+/** What a bot's file work settles in its row. */
+function settle(state: StateView, command: Command, newId: () => string): Decision {
+  const { botId, work, ok, bot, entry, failure, rename, requestId, makeId, pictureSet } =
+    command.payload as {
+      botId: string;
+      work: BotWork;
+      ok: boolean;
+      bot?: Bot;
+      entry?: string | null;
+      failure?: BotFailure;
+      rename?: { id: string; by: "person" | "bot" | "undo"; taskId?: string; undoes?: string };
+      requestId?: string;
+      makeId?: string;
+      /** The work set, replaced or cleared the bot's picture. */
+      pictureSet?: true;
+    };
+  const row = state.bot(botId);
+  if (row === undefined) return NOTHING;
+  const failed = ok ? null : (failure ?? "unavailable");
+  if (work === "create") {
+    if (row.status !== "creating") return NOTHING;
+    return settled(
+      ok
+        ? { botId, status: "ready", bot, ...pictured(row, bot) }
+        : { botId, status: "failed", failure: failed },
+    );
+  }
+  if (work === "purge" && ok) {
+    return { events: [{ kind: "bot.purged", payload: { botId } }], effects: [] };
+  }
+  const patch: Payload = { botId, done: 1, failure: failed };
+  // The command the work was for, so what waits on it knows its own report.
+  if (typeof requestId === "string") patch.requestId = requestId;
+  if (ok && bot !== undefined) patch.bot = bot;
+  // What the row takes once it is written: a new name or picture. Never a setting the file held.
+  if (ok && rename !== undefined && bot !== undefined) patch.name = bot.name;
+  if (ok && pictureSet === true && bot !== undefined) {
+    Object.assign(patch, { picture: bot.picture, pictureRev: row.pictureRev + 1 });
+  }
+  if (ok && work === "remove") Object.assign(patch, { status: "removed", entry: entry ?? null });
+  if (ok && work === "restore") Object.assign(patch, { status: "ready", entry: null });
+  // An undo's removal marks the line of the make undone in the write that removes the bot.
+  const make = ok && work === "remove" && makeId !== undefined ? state.botMake(makeId) : undefined;
+  if (make !== undefined && state.message(make.messageId) !== undefined) {
+    const undone = { kind: "bot.make.undone", taskId: make.taskId, payload: { makeId } };
+    return { events: [{ kind: "bot.settled", payload: patch }, undone], effects: [] };
+  }
+  if (!ok || rename === undefined || bot === undefined) return settled(patch);
+  // An undo cannot itself be undone; any other rename keeps the name it replaced.
+  const undone = rename.by === "undo";
+  patch.rename = {
+    id: rename.id,
+    by: undone ? "person" : rename.by,
+    previous: undone ? null : row.name,
+  };
+  // An undo marks the line of the bot's own rename it undid, in the write that puts the name back.
+  const undid = undone && rename.undoes !== undefined ? state.renameLine(rename.undoes) : undefined;
+  if (undid !== undefined) {
+    const payload = { renameId: rename.undoes, messageId: undid.messageId };
+    const marked = { kind: "bot.rename.undone", taskId: undid.taskId, payload };
+    return { events: [{ kind: "bot.settled", payload: patch }, marked], effects: [] };
+  }
+  const { taskId } = rename;
+  const said = rename.by === "bot" && taskId !== undefined && state.task(taskId) !== undefined;
+  if (!said) return settled(patch);
+  const text = `${row.name} renamed itself ${bot.name}.`;
+  const renamed = {
+    kind: "bot-renamed",
+    botId,
+    renameId: rename.id,
+    from: nameInLine(row.name),
+    to: nameInLine(bot.name),
+    undone: false,
+  };
+  return {
+    events: [{ kind: "bot.settled", payload: patch }, line(state, taskId, text, newId, renamed)],
+    effects: [],
+  };
+}
+
 export const BOT_DECIDERS: Record<string, Decider> = {
   "bot.create": (state, command, newId) =>
     decide(() => {
@@ -508,7 +588,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       }
       return request(state.bot(botIdOf(command)), ["ready"], (row) => ({
         kind: "bot.change",
-        payload: { botId: row.id, bot: { ...heldBot(row), name }, rename, requestId: command.id },
+        payload: { botId: row.id, name, rename, requestId: command.id },
       }));
     }),
 
@@ -522,13 +602,9 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         return { refused: NOTHING_TO_UNDO };
       }
       const name = row.previousName;
-      return request(row, ["ready"], (held) => ({
+      return request(row, ["ready"], ({ id }) => ({
         kind: "bot.change",
-        payload: {
-          botId: held.id,
-          bot: { ...heldBot(held), name },
-          rename: { id: command.id, by: "undo", undoes: renameId },
-        },
+        payload: { botId: id, name, rename: { id: command.id, by: "undo", undoes: renameId } },
       }));
     }),
 
@@ -563,25 +639,21 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         const subscribed = { kind: "bot.subscribed", payload: { botId: row.id, subscription } };
         return { events: [subscribed], effects: [] };
       }
-      // The file is written as the record holds the bot, with the change; once it is written the row
-      // takes the settings named here, never the file's. With a new agent, the subscription changes
-      // with them.
-      const { label: _label, closedTo: _closedTo, ...rest } = heldBot(row);
-      const { label = row.label, ...settings } = change;
-      const bot = {
-        ...rest,
-        ...settings,
-        ...withLabel(label as string | null),
-        ...withClosedTo(closing ? closedTo : row.closedTo),
-      };
-      const set = { ...change, ...(subscription === undefined ? {} : { subscription }) };
+      // The settings are the record's from this commit, whatever the file says or whether it can
+      // be written; the write that follows catches the file up. With a new agent, the
+      // subscription changes with them.
       const decided = request(row, ["ready"], ({ id }) => ({
         kind: "bot.change",
-        payload: { botId: id, bot, set },
+        payload: { botId: id },
       }));
-      if (!closing || "refused" in decided) return decided;
-      const closed = { kind: "bot.closed", payload: { botId: row.id, closedTo } };
-      return { ...decided, events: [...decided.events, closed] };
+      if ("refused" in decided) return decided;
+      const events = [...decided.events];
+      if (Object.keys(change).length > 0 || subscription !== undefined) {
+        const set = { ...change, ...(subscription === undefined ? {} : { subscription }) };
+        events.push({ kind: "bot.set", payload: { botId: row.id, set } });
+      }
+      if (closing) events.push({ kind: "bot.closed", payload: { botId: row.id, closedTo } });
+      return { ...decided, events };
     }),
 
   "bot.picture": (state, command) =>
@@ -589,7 +661,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const { stored } = storedPicture(command.payload.picture);
       return request(state.bot(botIdOf(command)), ["ready"], (row) => ({
         kind: "bot.picture",
-        payload: { botId: row.id, picture: stored, bot: heldBot(row), requestId: command.id },
+        payload: { botId: row.id, picture: stored, requestId: command.id },
       }));
     }),
 
@@ -623,90 +695,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     }),
 
   /** The report of a bot's file work. Never refused, so the work is never run again. */
-  "bot.settle"(state, command, newId) {
-    const { botId, work, ok, bot, set, entry, failure, rename, requestId, makeId, pictureSet } =
-      command.payload as {
-        botId: string;
-        work: BotWork;
-        ok: boolean;
-        bot?: Bot;
-        /** The settings the command named, which the row takes once they are written. */
-        set?: Payload;
-        entry?: string | null;
-        failure?: BotFailure;
-        rename?: { id: string; by: "person" | "bot" | "undo"; taskId?: string; undoes?: string };
-        requestId?: string;
-        makeId?: string;
-        /** The work set, replaced or cleared the bot's picture. */
-        pictureSet?: true;
-      };
-    const row = state.bot(botId);
-    if (row === undefined) return NOTHING;
-    const failed = ok ? null : (failure ?? "unavailable");
-    if (work === "create") {
-      if (row.status !== "creating") return NOTHING;
-      return settled(
-        ok
-          ? { botId, status: "ready", bot, ...pictured(row, bot) }
-          : { botId, status: "failed", failure: failed },
-      );
-    }
-    if (work === "purge" && ok) {
-      return { events: [{ kind: "bot.purged", payload: { botId } }], effects: [] };
-    }
-    const patch: Payload = { botId, done: 1, failure: failed };
-    // The command the work was for, so what waits on it knows its own report.
-    if (typeof requestId === "string") patch.requestId = requestId;
-    if (ok && bot !== undefined) patch.bot = bot;
-    // What the row takes once it is written: the settings and the name the command gave, a
-    // picture. Never what the file held.
-    if (ok && set !== undefined) patch.set = set;
-    if (ok && rename !== undefined && bot !== undefined) patch.name = bot.name;
-    if (ok && pictureSet === true && bot !== undefined) {
-      Object.assign(patch, { picture: bot.picture, pictureRev: row.pictureRev + 1 });
-    }
-    if (ok && work === "remove") Object.assign(patch, { status: "removed", entry: entry ?? null });
-    if (ok && work === "restore") Object.assign(patch, { status: "ready", entry: null });
-    // An undo's removal marks the line of the make undone in the write that removes the bot.
-    const make =
-      ok && work === "remove" && makeId !== undefined ? state.botMake(makeId) : undefined;
-    if (make !== undefined && state.message(make.messageId) !== undefined) {
-      const undone = { kind: "bot.make.undone", taskId: make.taskId, payload: { makeId } };
-      return { events: [{ kind: "bot.settled", payload: patch }, undone], effects: [] };
-    }
-    if (!ok || rename === undefined || bot === undefined) return settled(patch);
-    // An undo cannot itself be undone; any other rename keeps the name it replaced.
-    const undone = rename.by === "undo";
-    patch.rename = {
-      id: rename.id,
-      by: undone ? "person" : rename.by,
-      previous: undone ? null : row.name,
-    };
-    // An undo marks the line of the bot's own rename it undid, in the write that puts the name back.
-    const undid =
-      undone && rename.undoes !== undefined ? state.renameLine(rename.undoes) : undefined;
-    if (undid !== undefined) {
-      const payload = { renameId: rename.undoes, messageId: undid.messageId };
-      const marked = { kind: "bot.rename.undone", taskId: undid.taskId, payload };
-      return { events: [{ kind: "bot.settled", payload: patch }, marked], effects: [] };
-    }
-    const { taskId } = rename;
-    const said = rename.by === "bot" && taskId !== undefined && state.task(taskId) !== undefined;
-    if (!said) return settled(patch);
-    const text = `${row.name} renamed itself ${bot.name}.`;
-    const renamed = {
-      kind: "bot-renamed",
-      botId,
-      renameId: rename.id,
-      from: nameInLine(row.name),
-      to: nameInLine(bot.name),
-      undone: false,
-    };
-    return {
-      events: [{ kind: "bot.settled", payload: patch }, line(state, taskId, text, newId, renamed)],
-      effects: [],
-    };
-  },
+  "bot.settle": settle,
 
   /**
    * At start, the bots root as found (`found`, the valid bots; `present`, every folder) against
@@ -856,6 +845,13 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     forgetCommandsOf(db, String(event.payload.botId));
   },
   "bot.adopted": (db, event) => insertBot(db, botOf(event), "ready"),
+  /** A person's `bot.update`: the settings it names, in its own commit. */
+  "bot.set"(db, event) {
+    const id = String(event.payload.botId);
+    setColumns(db, id, event.payload.set as Payload);
+    keepSubscription(db, id);
+    forgetCommandsOf(db, id);
+  },
   /** A person's `bot.update` naming `closedTo`, or an id taken off a list: the only writes of it. */
   "bot.closed"(db, event) {
     const { botId, closedTo } = event.payload;
@@ -873,8 +869,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     const { payload } = event;
     const id = String(payload.botId);
     const was = db.prepare("SELECT status FROM bots WHERE id = ?").get(id)?.status;
-    // Only what the command gave: never a setting read back from a file.
-    if (payload.set !== undefined) setColumns(db, id, payload.set as Payload);
+    // Only a name or a picture, once written: never a setting read from a file.
     if (typeof payload.name === "string") {
       db.prepare("UPDATE bots SET name = ? WHERE id = ?").run(payload.name, id);
     }

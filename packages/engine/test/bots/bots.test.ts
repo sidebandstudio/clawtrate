@@ -335,20 +335,20 @@ describe("bot folders", () => {
     expect(readBot(root, id).picture).toBe("picture.png");
     expect(readFileSync(join(root, id, "picture.png"))).toEqual(Buffer.from(PNG));
 
-    expect(setPicture(root, id, { bytes: JPEG }).picture).toBe("picture.jpg");
+    const kept = readBot(root, id);
+    expect(setPicture(root, id, { bytes: JPEG }, kept).picture).toBe("picture.jpg");
     expect(existsSync(join(root, id, "picture.png"))).toBe(false);
-    expect(setPicture(root, id, { creature: "owl", colour: "teal" }).picture).toEqual({
+    expect(setPicture(root, id, { creature: "owl", colour: "teal" }, kept).picture).toEqual({
       creature: "owl",
       colour: "teal",
     });
     expect(existsSync(join(root, id, "picture.jpg"))).toBe(false);
 
-    expect(refusal(() => setPicture(root, id, { bytes: new TextEncoder().encode("<svg/>") }))).toBe(
-      "invalid",
-    );
+    const svg = { bytes: new TextEncoder().encode("<svg/>") };
+    expect(refusal(() => setPicture(root, id, svg, kept))).toBe("invalid");
     const large = new Uint8Array(PICTURE_MAX_BYTES + 1);
     large.set(PNG);
-    expect(refusal(() => setPicture(root, id, { bytes: large }))).toBe("invalid");
+    expect(refusal(() => setPicture(root, id, { bytes: large }, kept))).toBe("invalid");
     expect(readBot(root, id).picture).toEqual({ creature: "owl", colour: "teal" });
   });
 });
