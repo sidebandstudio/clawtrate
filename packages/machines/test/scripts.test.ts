@@ -340,18 +340,29 @@ describe("the install script's own safety", () => {
   it("lets one install run at a time: a second at once is busy, and the first is whole", async () => {
     const s = scratch();
     const pkg = makePackage(s.root, "1.2.3");
-    standIn(s.bin, "curl", `sleep 1\ncat '${pkg.file}'`);
+    // The first run's download waits, inside its lock, until the test opens the gate: so the
+    // second run comes while the first holds the lock, however slow the computer is.
+    const gate = join(s.root, "gate");
+    standIn(s.bin, "curl", `while [ ! -e '${gate}' ]; do sleep 0.05; done\ncat '${pkg.file}'`);
     const env = { HOME: s.home, PATH: s.bin };
     const start = () =>
       promisify(execFile)("/bin/sh", ["-c", installArgsFor(s, "1.2.3", pkg)], {
         env,
         encoding: "utf8",
       });
-    const results = (await Promise.all([start(), start()])).map(({ stdout }) => {
-      const said = readLines(stdout);
-      return `${said?.get("result")}:${said?.get("at") ?? ""}`;
-    });
-    expect(results.sort()).toEqual(["install-failed:busy", "installed:"]);
+    const said = ({ stdout }: { stdout: string }) => {
+      const lines = readLines(stdout);
+      return `${lines?.get("result")}:${lines?.get("at") ?? ""}`;
+    };
+    const first = start();
+    const lock = join(program(s), ".install-lock");
+    for (let tries = 0; !existsSync(lock); tries += 1) {
+      if (tries > 600) throw new Error("the first run never took the lock");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    expect(said(await start())).toBe("install-failed:busy");
+    writeFileSync(gate, "");
+    expect(said(await first)).toBe("installed:");
     expect(readlinkSync(join(program(s), "current"))).toBe("1.2.3");
     expect(leftovers(s)).toEqual([]);
   });
