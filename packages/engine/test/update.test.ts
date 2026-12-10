@@ -663,6 +663,19 @@ describe("update", () => {
         "bad-package",
       ],
       [
+        "a refused package holding a folder its owner can't write in",
+        (s) =>
+          void serve(
+            s,
+            tarOf([
+              ...packageItems("2.0.0", "2.0.1"),
+              { name: `${top}/LICENSES/kept/`, type: "5", mode: 0o555 },
+              { name: `${top}/LICENSES/kept/MIT`, body: "x", mode: 0o444 },
+            ]),
+          ),
+        "bad-package",
+      ],
+      [
         "a new version that never answers",
         (s) => void serve(s, tarOf(packageItems("2.0.0", null))),
         "bad-package",
@@ -771,6 +784,65 @@ describe("update", () => {
       expect(await s.update(["--json"])).toBeUndefined();
       expect(s.ran.map((each) => each.command[0])).not.toContain("codesign");
     });
+  });
+
+  describe("tidying", () => {
+    it("removes an older version holding a folder its owner can't write in", async () => {
+      const s = stand(["1.0.0", "0.9.0"]);
+      const kept = join(s.root, "0.9.0", "LICENSES");
+      mkdirSync(kept);
+      writeFileSync(join(kept, "MIT"), "x");
+      chmodSync(kept, 0o500);
+      chmodSync(join(s.root, "0.9.0"), 0o500);
+      serve(s, systemPackage("2.0.0"));
+      expect(await s.update(["--json"])).toBeUndefined();
+      expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
+    });
+
+    it("removes what earlier runs left in the root at the start of a run, following no link", async () => {
+      const s = stand();
+      const outside = tempDir("update-outside-");
+      writeFileSync(join(outside, "theirs"), "x");
+      const left = join(s.root, ".update-a1b2c3");
+      mkdirSync(join(left, "unpacked", "kept"), { recursive: true });
+      chmodSync(join(left, "unpacked", "kept"), 0o500);
+      chmodSync(join(left, "unpacked"), 0o500);
+      symlinkSync("1.0.0", join(s.root, ".current-0a1b2c3d4e5f"));
+      symlinkSync("1.0.0", join(s.root, ".previous-0a1b2c3d4e5f"));
+      symlinkSync(outside, join(s.root, ".update-link"));
+      // Other names, and the same names deeper down, are not an earlier run's.
+      mkdirSync(join(s.root, ".other"));
+      mkdirSync(join(s.root, "1.0.0", ".update-mine"));
+      serve(s, tarOf(packageItems("1.0.0")), { version: "1.0.0" });
+      expect(await s.update(["--json"])).toBeUndefined();
+      expect(readdirSync(s.root).sort()).toEqual([".other", "1.0.0", "current"]);
+      expect(existsSync(join(s.root, "1.0.0", ".update-mine"))).toBe(true);
+      expect(readdirSync(outside)).toEqual(["theirs"]);
+    });
+
+    it.runIf(process.platform === "darwin")(
+      "never changes an update's answer, and is tried again at the next run",
+      async () => {
+        const s = stand(["1.0.0", "0.9.0"]);
+        await installService(s);
+        // A file nobody may remove until its flag is taken off: the older version stays.
+        const fixed = join(s.root, "0.9.0", "lib", "node");
+        execFileSync("chflags", ["uchg", fixed]);
+        try {
+          serve(s, systemPackage("2.0.0"));
+          expect(await s.update(["--json"])).toBeUndefined();
+          expect(JSON.parse(s.printed())).toEqual({ updated: true, from: "1.0.0", to: "2.0.0" });
+          expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+          expect(readdirSync(s.root).filter((name) => name.startsWith(".update-"))).toEqual([]);
+          expect(existsSync(join(s.root, "0.9.0"))).toBe(true);
+        } finally {
+          execFileSync("chflags", ["nouchg", fixed]);
+        }
+        serve(s, tarOf(packageItems("2.0.0")));
+        expect(await s.update(["--json"], { version: "2.0.0" })).toBeUndefined();
+        expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
+      },
+    );
   });
 
   describe("the swap", () => {

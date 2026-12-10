@@ -7,6 +7,7 @@
 // programs it runs from its caller, and the command (`bin.ts`) gives only the constants.
 import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
 import {
+  chmodSync,
   closeSync,
   createReadStream,
   createWriteStream,
@@ -673,23 +674,68 @@ function place(root: string, version: string, folder: string): void {
   }
   if (there) {
     if (sameFolder(join(root, CURRENT_LINK), target)) throw refuse("busy");
-    rmSync(target, { recursive: true, force: true });
+    removeTree(target);
   }
   renameSync(folder, target);
 }
 
-/** Removes every version's folder but the ones `current` and `previous` name. */
-function removeOlder(root: string): void {
-  const current = identity(join(root, CURRENT_LINK));
-  if (current === undefined) return;
-  const kept = [current, identity(join(root, PREVIOUS_LINK))];
-  for (const name of readdirSync(root)) {
-    if (!VERSION_PATTERN.test(name)) continue;
-    const path = join(root, name);
-    const found = lstatSync(path);
-    if (!found.isDirectory()) continue;
-    if (kept.some((each) => each?.dev === found.dev && each.ino === found.ino)) continue;
+/**
+ * Removes `path` and everything in it, never following a link: a folder in it that its owner can't
+ * write in, as a package may carry, is made writable to its owner first.
+ */
+export function removeTree(path: string): void {
+  try {
     rmSync(path, { recursive: true, force: true });
+    return;
+  } catch {
+    // A folder that can't be written in: opened below, then removed.
+  }
+  const open = (folder: string): void => {
+    if (!lstatSync(folder).isDirectory()) return;
+    chmodSync(folder, 0o700);
+    for (const name of readdirSync(folder)) open(join(folder, name));
+  };
+  open(path);
+  rmSync(path, { recursive: true, force: true });
+}
+
+/** What an earlier run left directly in `<root>`: its folder, and a link it made and did not rename. */
+const LEFTOVER = /^\.(?:update|current|previous)-/;
+
+/**
+ * Tidies `<root>`, as far as it can: removes what earlier runs left, and every version's folder but
+ * the ones `current` and `previous` name. What it can't remove is tried again at the next run.
+ */
+function tidy(root: string): void {
+  const current = identity(join(root, CURRENT_LINK));
+  const kept = [current, identity(join(root, PREVIOUS_LINK))];
+  let names: string[];
+  try {
+    names = readdirSync(root);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const path = join(root, name);
+    try {
+      if (LEFTOVER.test(name)) removeTree(path);
+      if (current === undefined || !VERSION_PATTERN.test(name)) continue;
+      const found = lstatSync(path);
+      if (!found.isDirectory()) continue;
+      if (kept.some((each) => each?.dev === found.dev && each.ino === found.ino)) continue;
+      removeTree(path);
+    } catch {
+      // Left for the next run.
+    }
+  }
+}
+
+/** What the link `previous` names, or undefined when there is none. */
+function previousOf(root: string): string | undefined {
+  try {
+    return readlinkSync(join(root, PREVIOUS_LINK));
+  } catch {
+    return undefined;
   }
 }
 
@@ -715,9 +761,10 @@ async function cameUp(
 }
 
 /**
- * Points `current` at `to`, then, with a service of this layout, restarts it and waits for its
- * engine on `to`; one that does not come up is sent back to `from`. Gives whether a service runs
- * `to` now, or false when there is none.
+ * Keeps `from` as `previous` and points `current` at `to`, then, with a service of this layout,
+ * restarts it and waits for its engine on `to`; one that does not come up is sent back to `from`,
+ * with `previous` as it was. Gives whether a service runs `to` now, or false when there is none.
+ * Once it has given, the switch has happened: nothing after it changes the answer.
  */
 async function switchTo(
   options: UpdateOptions,
@@ -727,12 +774,17 @@ async function switchTo(
   wait: number,
 ): Promise<boolean> {
   const service = packagedService({ platform: options.platform, ...options.service }, root);
+  const kept = previousOf(root);
+  // `previous` first: once `current` moves, the version it leaves is already kept.
+  swapLink(root, PREVIOUS_LINK, from);
   swapLink(root, CURRENT_LINK, to);
   if (service === undefined) return false;
   if (await cameUp(service, to, options.ask, wait)) return true;
   swapLink(root, CURRENT_LINK, from);
+  if (kept === undefined) rmSync(join(root, PREVIOUS_LINK), { force: true });
+  else swapLink(root, PREVIOUS_LINK, kept);
   await service.restart().catch(() => undefined);
-  removeOlder(root);
+  tidy(root);
   throw new Refusal(
     `The new version did not come up, so the engine is back on ${from}, the version it ran.`,
     "rolled-back",
@@ -759,6 +811,7 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
   const answer = (value: object): void =>
     void (json && options.stdout.write(`${JSON.stringify(value)}\n`));
   const waits = { ...UPDATE_WAITS, ...options.waits };
+  tidy(root);
   try {
     if (values.back === true) await goBack(options, root, waits.up, say, answer);
     else await update(options, root, waits, say, answer);
@@ -810,12 +863,15 @@ async function update(
     say(`Checked ${to}: its package is the signed one, and it says it is ${to}.`);
     place(root, to, folder);
   } finally {
-    rmSync(temp, { recursive: true, force: true });
+    try {
+      removeTree(temp);
+    } catch {
+      // Removed at the next run.
+    }
   }
   // 10 and 11.
   const running = await switchTo(options, root, from, to, waits.up);
-  swapLink(root, PREVIOUS_LINK, from);
-  removeOlder(root);
+  tidy(root);
   say(
     running
       ? `Now running ${to}.`
@@ -849,7 +905,6 @@ async function goBack(
     throw refuse("no-previous");
   }
   const running = await switchTo(options, root, from, to, wait);
-  swapLink(root, PREVIOUS_LINK, from);
   say(
     running
       ? `Now running ${to}, the version kept from before.`
