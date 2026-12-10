@@ -1,0 +1,32 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "main, primary bot": main
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "main, no task selected. Show details.": main
+  - button "Show work panel"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - text: Bots on another computer? Use this Mac to work with them.
+  - button "Connect"
+  - status
+- dialog "Clawtrate couldn't use your SSH setup.":
+  - list:
+    - listitem:
+      - heading "Clawtrate couldn't use your SSH setup." [level=2]
+      - paragraph:
+        - text: Check that
+        - code: ssh homelab
+        - text: works in Terminal, then press Try again.
+      - button "Try again"
+- status

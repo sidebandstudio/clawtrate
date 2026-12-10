@@ -498,14 +498,24 @@ export function Shell({
   const agentsPageOpen =
     interactive && engineAgents.length > 0 && (agentsPage === null ? firstBotSetup : !!agentsPage);
   // In the desktop app on this computer's own engine, the first run asks first where the bots
-  // live (WhereBotsLive).
+  // live (WhereBotsLive); on a machine set up over SSH it goes on there, by its name.
+  const machine = state.connection.machine;
+  const onMachine =
+    machine?.kept?.current === true && machine.kept.name === state.connection.computer;
   const [hereChosen, setHereChosen] = useState(false);
   const whereFirst =
     firstBotSetup &&
     (agentsPage === null || (agentsPage !== false && agentsPage.first === true)) &&
+    !onMachine &&
     !hereChosen &&
     info.kind === "desktop" &&
     state.connection.scopes.includes("owner");
+  const ran = machine?.run;
+  const ranOnMachine =
+    onMachine && ran && ran.name === machine.kept?.name && ran.status === "done"
+      ? ran.results.keepRunning
+      : undefined;
+  const lingerCommand = (ranOnMachine as { lingerCommand?: unknown } | undefined)?.lingerCommand;
   // Delete bot…: the bot as it was when chosen, so the result stays after it leaves the rail.
   const [deleting, setDeleting] = useState<{ id: string; name: string; isDefault: boolean } | null>(
     null,
@@ -1752,7 +1762,7 @@ export function Shell({
         {agentsPageOpen && whereFirst && (
           <WhereBotsLive
             here={state.connection.computer ?? "this computer"}
-            run={state.connection.machine?.run ?? null}
+            run={machine?.run ?? null}
             onThisMac={() => setHereChosen(true)}
             onClose={() => setAgentsPage(false)}
           />
@@ -1767,6 +1777,11 @@ export function Shell({
             hello={state.connection.hello}
             first={firstBotSetup}
             opened={agentsPage ? agentsPage.open : null}
+            machine={
+              onMachine
+                ? { lingerCommand: typeof lingerCommand === "string" ? lingerCommand : null }
+                : null
+            }
             onStart={() => {
               setAgentsPage(false);
               openNewBot();

@@ -1,0 +1,42 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "main, primary bot": main
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "main, no task selected. Show details.": main
+  - button "Show work panel"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - text: Bots on another computer? Use this Mac to work with them.
+  - button "Connect"
+  - status
+- dialog "Where your bots live":
+  - heading "Where your bots live" [level=2]
+  - list:
+    - listitem:
+      - paragraph: studio
+      - paragraph: Step 1 of 4
+      - list:
+        - listitem:
+          - paragraph: Connecting over SSH…
+          - paragraph: With your own SSH setup.
+          - button "Show what runs"
+        - listitem:
+          - paragraph: Install Clawtrate on studio
+        - listitem:
+          - paragraph: Keep it running
+          - paragraph: It starts with studio and keeps going.
+        - listitem:
+          - paragraph: Connect this Mac
+  - paragraph: You can leave this page. Setup carries on.
+- status
