@@ -190,7 +190,7 @@ test.describe("Where your bots live, dark, at 1440", () => {
     await machineRun(
       page,
       run("mainpc", "connected", "stopped", {
-        reach: { state: "reached", user: "aldo", hostName: "mainpc.example.net", port: 22 },
+        reach: { state: "reached", user: "sam", hostName: "mainpc.example.net", port: 22 },
         look: { state: "windows" },
       }),
     );
