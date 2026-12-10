@@ -3,7 +3,9 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import type { Recording } from "../../src/index.ts";
+import { notificationEffect } from "../../src/codex/notifications.ts";
 import { ownSettingsRefusal } from "../../src/codex/requests.ts";
+import { newTurn } from "../../src/codex/turn.ts";
 import { OWN_SETTINGS_REFUSAL, OwnSettings } from "../../src/settings-files.ts";
 import { loadRecording } from "../recordings.ts";
 import { closed, ended, playCodex, recordedText } from "./replay.ts";
@@ -109,5 +111,31 @@ describe("in ask, the Codex adapter", () => {
       ownSettingsRefusal("execCommandApproval", { command, cwd: folder }, own, folder, none);
     expect(exec(["bash", "-lc", "rm -rf ./.claude"])).toEqual(denied);
     expect(exec(["bash", "-lc", "ls"])).toBeUndefined();
+  });
+
+  it("keeps a change's paths when its item is seen before the turn's id is known", () => {
+    const folder = botFolder();
+    const turnState = newTurn("turn-1");
+    const item = {
+      type: "fileChange",
+      id: "patch-1",
+      changes: [{ path: join(folder, "bot.json"), kind: { type: "add" }, diff: "{}" }],
+      status: "inProgress",
+    };
+    notificationEffect(
+      "item/started",
+      { threadId: "thread-1", turnId: "codex-turn", item },
+      { threadId: "thread-1", turn: turnState, endedTurns: new Set(), hide: (text) => text },
+    );
+    expect(turnState.codexId).toBeNull();
+    expect(turnState.changes.get("patch-1")).toEqual([join(folder, "bot.json")]);
+    const refused = ownSettingsRefusal(
+      "item/fileChange/requestApproval",
+      { itemId: "patch-1" },
+      new OwnSettings(folder),
+      folder,
+      (id) => turnState.changes.get(id),
+    );
+    expect(refused).toEqual({ decision: "decline" });
   });
 });

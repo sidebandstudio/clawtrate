@@ -291,4 +291,14 @@ describe("the check's cost and its edges", () => {
     expect(namesOwnSettings("cp evil ../copy.txt", bot, bot)).toBe(true);
     expect(namesOwnSettings("echo x > notes.txt", bot, bot)).toBe(false);
   });
+
+  it("matches a folder spelled in the other Unicode form, for a file not made yet", () => {
+    const root = tempDir("own-settings-form-");
+    const composed = join(root, "caf\u00e9");
+    mkdirSync(composed);
+    const decomposed = join(root, "cafe\u0301");
+    expect(decomposed).not.toBe(composed);
+    expect(ownSettings(composed)(join(decomposed, ".mcp.json"))).toBe(true);
+    expect(ownSettings(decomposed)(join(composed, ".claude", "settings.local.json"))).toBe(true);
+  });
 });

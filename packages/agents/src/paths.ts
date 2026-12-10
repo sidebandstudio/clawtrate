@@ -157,17 +157,16 @@ function ignoresCase(path: string, look: Lookups): boolean {
 }
 
 /**
- * Whether two paths, each as `systemPath` gave it, are one place: the same path; the same but for
- * case where the file system does not tell case apart; or one entry under two names (a hard link).
+ * Whether two paths, each as `systemPath` gave it, are one place: the same path in one Unicode
+ * form; the same but for case where the file system does not tell case apart; or one entry under
+ * two names (a hard link).
  */
 export function sameEntry(one: string, other: string, look: Lookups = SYSTEM_LOOKUPS): boolean {
-  if (one === other) return true;
-  if (one.toLowerCase() === other.toLowerCase() && ignoresCase(other, look)) return true;
-  const [first, second] = [look.entry(one), look.entry(other)];
+  const [first, second] = [one.normalize("NFC"), other.normalize("NFC")];
+  if (first === second) return true;
+  if (first.toLowerCase() === second.toLowerCase() && ignoresCase(other, look)) return true;
+  const [here, there] = [look.entry(one), look.entry(other)];
   return (
-    first !== undefined &&
-    second !== undefined &&
-    first.dev === second.dev &&
-    first.ino === second.ino
+    here !== undefined && there !== undefined && here.dev === there.dev && here.ino === there.ino
   );
 }
