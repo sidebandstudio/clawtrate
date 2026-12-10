@@ -109,6 +109,9 @@ import type {
   AgentInstallEnd,
   AgentSignInStart,
   EngineAgentKind,
+  ImportHome,
+  ImportPreview,
+  ImportResult,
   ClawtrateState,
   GatewayStamp,
   PhoneStamp,
@@ -618,6 +621,17 @@ export type BridgeCommand =
   | { type: "stopAgentSignIn"; agent: EngineAgentKind; away?: true }
   /** The code an away sign-in's page showed, for that sign-in alone: kept nowhere. */
   | { type: "sendAgentSignInCode"; agent: EngineAgentKind; code: string }
+  /**
+   * On the engine, bringing bots over from another product's home on its computer: the homes it
+   * found, one home's bots, start bringing the chosen ones over on `agent`, stop, how one ended,
+   * and undo: remove the bots of `sources` that import made.
+   */
+  | { type: "importHomes" }
+  | { type: "importPreview"; home: string }
+  | { type: "importStart"; home: string; bots: string[]; agent: EngineAgentKind }
+  | { type: "importStop"; importId: string }
+  | { type: "importResult"; importId: string }
+  | { type: "importUndo"; importId: string; sources: string[] }
   /**
    * Claude Code on the Mac that runs the gateway (#1657): whether it is there and signed in to a
    * Claude plan. Answered by the desktop host for a gateway on its own Mac; any other host, and
@@ -1309,6 +1323,12 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   signInAgent: AgentSignInStart;
   stopAgentSignIn: void;
   sendAgentSignInCode: void;
+  importHomes: ImportHome[];
+  importPreview: ImportPreview;
+  importStart: { importId: string };
+  importStop: void;
+  importResult: ImportResult;
+  importUndo: void;
   loadModelCatalog: ModelList;
   refreshModels: ModelRefresh;
   checkLock: void;
@@ -1811,6 +1831,23 @@ function pressId(value: unknown): string {
   if (typeof value !== "string" || !/^[\w-]{8,64}$/.test(value))
     throw new Error("invalid press id");
   return value;
+}
+
+/** A home as the engine names one: its product and a hash of its folder. */
+function importHome(value: unknown): string {
+  if (typeof value !== "string" || !/^(openclaw|hermes)-[0-9a-f]{16}$/.test(value))
+    throw new Error("invalid home");
+  return value;
+}
+
+/** The most bots one import may name, as the engine takes them. */
+export const MAX_IMPORT_BOTS = 500;
+
+/** Bots of a home by their sources: at least one, each a short line. */
+function importSources(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_IMPORT_BOTS)
+    throw new Error("invalid bots");
+  return value.map((each) => shortText(each, 512, "bot"));
 }
 
 function flag(value: unknown): boolean {
@@ -2454,6 +2491,27 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         return { type: command.type, agent };
       return { type: command.type, agent, away: true };
     }
+    case "importHomes":
+      return { type: "importHomes" };
+    case "importPreview":
+      return { type: "importPreview", home: importHome(command.home) };
+    case "importStart":
+      if (command.agent !== "claude" && command.agent !== "codex") throw new Error("invalid agent");
+      return {
+        type: "importStart",
+        home: importHome(command.home),
+        bots: importSources(command.bots),
+        agent: command.agent,
+      };
+    case "importStop":
+    case "importResult":
+      return { type: command.type, importId: id(command.importId, "import") };
+    case "importUndo":
+      return {
+        type: "importUndo",
+        importId: id(command.importId, "import"),
+        sources: importSources(command.sources),
+      };
     case "dismissBotCreation":
       return command.failedOnly === true
         ? { type: "dismissBotCreation", failedOnly: true }
@@ -4169,7 +4227,13 @@ class ViewerSession implements BridgeSession {
       case "signInAgent":
       case "stopAgentSignIn":
       case "sendAgentSignInCode":
-        // Only the engine sets its agents' programs up.
+      case "importHomes":
+      case "importPreview":
+      case "importStart":
+      case "importStop":
+      case "importResult":
+      case "importUndo":
+        // Only the engine sets its agents' programs up, and brings bots over.
         throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
       case "loadModelCatalog":
         return this.fitList(await client.loadModelCatalog(command.provider));

@@ -5,6 +5,7 @@ import type {
   ClawtrateState,
   DiscoveryState,
   EngineAgent,
+  EngineImport,
   ReadStamp,
   Task,
   TaskFast,
@@ -125,6 +126,19 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
   lastSignIn: agent.lastSignIn,
 });
 
+/** The running import's counts, as the shell carries them; none while none runs. */
+const importOf = (shell: Shell): EngineImport | undefined => {
+  if (shell.import === undefined) return undefined;
+  const { id, product, bots, chats, messages } = shell.import;
+  return {
+    id,
+    product,
+    bots: { done: bots.done, total: bots.total },
+    chats: { done: chats.done, total: chats.total },
+    messages: { done: messages.done },
+  };
+};
+
 /** A bot is shown once its folder is made, and until it is removed. */
 export const shownBots = (shell: Shell): ShellBot[] =>
   shell.bots.filter((bot) => bot.status === "ready" || bot.status === "failed");
@@ -172,13 +186,19 @@ export function foldShell(
   const agents = shell.agents?.map(agentOf);
   const sameAgents =
     agents === undefined || JSON.stringify(agents) === JSON.stringify(state.engineAgents);
-  if (bots === state.bots && sameTasks && sameDiscovery && sameLimit && sameAgents) return state;
+  const running = importOf(shell);
+  const sameImport = JSON.stringify(running) === JSON.stringify(state.engineImport);
+  if (bots === state.bots && sameTasks && sameDiscovery && sameLimit && sameAgents && sameImport)
+    return state;
+  // An import that ended leaves the state.
+  const { engineImport: _ended, ...rest } = state;
   return {
-    ...state,
+    ...(sameImport ? state : rest),
     bots,
     tasksByBot: sameTasks ? state.tasksByBot : tasksByBot,
     discovery: sameDiscovery ? held : discovery,
     ...(sameLimit ? {} : { turnLimitMinutes: minutes }),
     ...(sameAgents ? {} : { engineAgents: agents }),
+    ...(sameImport || running === undefined ? {} : { engineImport: running }),
   };
 }

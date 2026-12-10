@@ -644,6 +644,58 @@ export type EngineAgent = {
   lastSignIn: "finished" | "not-finished" | "code-refused" | "expired" | "failed" | null;
 };
 
+/** Where bots are brought over from. */
+export type ImportProduct = "openclaw" | "hermes";
+
+/** How far the engine's running import has come, as its shell carries it. */
+export type EngineImport = {
+  id: string;
+  product: ImportProduct;
+  bots: { done: number; total: number };
+  chats: { done: number; total: number };
+  messages: { done: number };
+};
+
+/** A home of another product the engine found on its computer (`import.homes`). */
+export type ImportHome = { id: string; product: ImportProduct; readable: boolean };
+
+/** How many of something, by the engine's code: what came over, or what stayed behind and why. */
+export type ImportCounts = Record<string, number>;
+
+/**
+ * One bot of a home, as `import.preview` gives it: what it holds, what would stay behind, and
+ * whether it was brought over before (`before`), with what is `new` since.
+ */
+export type ImportBotPreview = {
+  source: string;
+  name: string;
+  skills: number;
+  schedules: number;
+  chats: number;
+  left: ImportCounts;
+  before: boolean;
+  new?: { files: number; skills: number; chats: number; schedules: number };
+};
+
+/** A home's bots, every page of its preview. */
+export type ImportPreview = { product: ImportProduct; bots: ImportBotPreview[] };
+
+/**
+ * How an import ended (`import.result`), each bot with what came and what stayed, and `paused`:
+ * how many of its routines are paused because they came over (`pausedReason: "imported"`).
+ */
+export type ImportResult = {
+  id: string;
+  status: "running" | "done" | "failed" | "stopped";
+  bots: {
+    source: string;
+    botId: string | null;
+    came: ImportCounts;
+    left: ImportCounts;
+    paused: number;
+  }[];
+};
+
 /** How `installAgent` ended: the engine's own answer. */
 export type AgentInstallEnd =
   | { result: "already" | "installed" }
@@ -678,6 +730,8 @@ export type AgentSignInStart =
  * task's bot renamed itself, which `renameId` undoes. `undone` once the record says so.
  */
 export type EngineLine =
+  /** `fresh-start`: what is above it was brought over from `product`; `at` is when. */
+  | { kind: "fresh-start"; product: ImportProduct; at: number }
   | { kind: "skill-left"; reason: "in-the-way" | "place"; name: string | null; path: string }
   | { kind: "skills-left"; count: number }
   | {
@@ -863,6 +917,8 @@ export type ClawtrateState = {
   turnLimitMinutes?: number;
   /** On the engine, each agent's program on its computer, as the engine last looked at it. */
   engineAgents?: EngineAgent[];
+  /** On the engine, the import running there, while one runs. */
+  engineImport?: EngineImport;
   /**
    * "Show external channel chats": whether `tasksByBot` lists chats that came in
    * through Discord, Telegram and other channels. Off by default, kept by the host.
