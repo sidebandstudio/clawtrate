@@ -1152,7 +1152,6 @@ export function createFixtureBridge(
     fileParams.state === null
       ? initial
       : { ...initial, transcripts: withFileRuns(initial.transcripts, now, fileParams) };
-  if (options.wifi) state = onThisMac(state, options.wifi);
   // Juniper's main conversation after a request for a new bot (F-628): its main conversation, and
   // for `made` and `written` the bot it made, Wren, with no conversation yet.
   if (accountParams.newbot) {
@@ -1315,6 +1314,8 @@ export function createFixtureBridge(
     }
     return transcripts ? { ...source, transcripts } : source;
   };
+  // Last, over what the scene and its access set: this Mac's engine, as its owner.
+  if (options.wifi) state = onThisMac(state, options.wifi);
   let snapshot = pageState(state);
   let holdSnapshots = false;
   let snapshotPending = false;
