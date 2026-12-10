@@ -5,6 +5,7 @@ import { WebSocket, WebSocketServer, type RawData } from "ws";
 import type { AgentWork } from "./agents/setup.ts";
 import type { DirectRequest } from "./bots/work.ts";
 import { createDevices, deviceCalls, type Caller } from "./devices/devices.ts";
+import { createPushNotifier, pushKindOf } from "./devices/push.ts";
 import { FOLLOW_PAGE } from "./log.ts";
 import type { EngineRecord } from "./record.ts";
 import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
@@ -55,6 +56,11 @@ export const MAX_PENDING_SOCKETS = 16;
 export const MAX_ANSWER_BYTES = 4 * 1024 * 1024;
 /** `close()` waits this long for a peer to answer its close before cutting the socket. */
 export const CLOSE_GRACE_MS = 1000;
+/**
+ * Every socket is sent the protocol's own ping this often; one that has not answered the last by
+ * the next is cut, so a device frozen in the background stops counting as connected.
+ */
+export const PING_INTERVAL_MS = 30_000;
 
 /** The time and the timers the server uses; tests pass one they move by hand. */
 export interface ServerClock {
@@ -112,6 +118,11 @@ export interface EngineServerOptions {
   tunnel?: Pick<Tunnel, "shell" | "subscribe" | "followed" | "host" | "freshHost">;
   /** A device session has been made or has ended. */
   sessionsChanged?: () => void;
+  /**
+   * The sender that notifies a device with a push address and no socket open of a question, an
+   * approval, or a turn's end; none sends nothing. `log` is told a fixed line when one fails.
+   */
+  push?: { url: string; log?: (line: string) => void };
 }
 
 type Answered = { value: unknown } | { refused: string };
@@ -166,6 +177,8 @@ interface Connection {
   inFlight: number;
   /** Aborts when the socket closes: a call still running for it is ended. */
   gone: AbortController;
+  /** Whether the socket has answered the last ping, or had none yet. */
+  answered: boolean;
 }
 
 const STATUS_TEXT: Record<number, string> = {
@@ -223,7 +236,7 @@ export function checkOwnerSecret(secret: unknown): void {
 export async function startEngineServer(options: EngineServerOptions): Promise<EngineServer> {
   const { record, ownerSecret, host = "127.0.0.1", port = 0 } = options;
   const { allowedOrigins = [], readers = {}, callers = {}, clock = SYSTEM_CLOCK, live } = options;
-  const { tools, programs, tunnel, sessionsChanged } = options;
+  const { tools, programs, tunnel, sessionsChanged, push } = options;
   const { bufferedAmount = (socket: WebSocket) => socket.bufferedAmount } = options;
   if (typeof host !== "string" || host === "") throw new Error("The host must be named.");
   checkOwnerSecret(ownerSecret);
@@ -245,6 +258,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     },
     sharingChanged: () => queueShell(),
   });
+  const notifier =
+    push === undefined
+      ? undefined
+      : createPushNotifier({
+          url: push.url,
+          clock,
+          gone: (id, address) => devices.dropPush(id, address),
+          ...(push.log === undefined ? {} : { log: push.log }),
+        });
   const deviceConnected = (id: string): boolean =>
     [...connections].some((connection) => connection.deviceId === id && !connection.refused);
   const readTable: Readonly<Record<string, DirectRequest | DirectCall>> = {
@@ -521,6 +543,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       live: new Map(),
       inFlight: 0,
       gone: new AbortController(),
+      answered: true,
     };
     connections.add(connection);
     const cancelDeadline = clock.after(HELLO_DEADLINE_MS, () => {
@@ -547,6 +570,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         // The record was closed first: what it last wrote stands.
       }
     });
+    socket.on("pong", () => (connection.answered = true));
     // `ws` closes the socket after an error of its own (a frame past its limit, bad UTF-8).
     socket.on("error", () => {});
   };
@@ -659,9 +683,64 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   };
 
+  /** The requests already notified of, by turn: a card raised once notifies once. */
+  const notified = new Map<string, Set<string>>();
+  /**
+   * The moment `event` is, if it is one, sent to every device that keeps a push address and has no
+   * socket open now. Only what is committed while the engine runs is a moment: a restart sends none
+   * again.
+   */
+  const notify = (event: StoredEvent): void => {
+    const { taskId, payload } = event;
+    const raised = event.kind === "request.changed" && payload.status === "open";
+    if (notifier === undefined || taskId === null || !(raised || event.kind === "turn.ended")) {
+      return;
+    }
+    const turnId = typeof payload.turnId === "string" ? payload.turnId : "";
+    if (raised) {
+      const requestId = String(payload.requestId);
+      const asked = notified.get(turnId) ?? new Set<string>();
+      if (asked.has(requestId)) return;
+      notified.set(turnId, asked.add(requestId));
+    } else notified.delete(turnId);
+    try {
+      const targets = devices.pushTargets().filter(({ id }) => !deviceConnected(id));
+      if (targets.length === 0) return;
+      const moment = record.view((state) => {
+        const kind = pushKindOf(event, state);
+        const botId = state.task(taskId)?.botId;
+        const bot = botId === undefined ? undefined : state.bot(botId);
+        return kind === undefined || bot === undefined
+          ? undefined
+          : { kind, botId: bot.id, botName: bot.name };
+      });
+      if (moment === undefined) return;
+      notifier.notify(targets, { ...moment, engineId: record.engineId, taskId });
+    } catch (error) {
+      lastError = error;
+    }
+  };
+
+  // The protocol's own ping, to every socket: one that did not answer the last is cut.
+  let cancelPing = (): void => {};
+  const ping = (): void => {
+    for (const connection of connections) {
+      const { socket } = connection;
+      if (!connection.answered) {
+        socket.terminate();
+        continue;
+      }
+      connection.answered = false;
+      if (socket.readyState === WebSocket.OPEN) socket.ping();
+    }
+    cancelPing = clock.after(PING_INTERVAL_MS, ping);
+  };
+  cancelPing = clock.after(PING_INTERVAL_MS, ping);
+
   const unsubscribe = record.subscribe((event) => {
     queueShell();
     markUnread(event);
+    notify(event);
     if (event.taskId === null) return;
     let text: string | undefined;
     for (const connection of connections) {
@@ -680,6 +759,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
 
   const shutDown = async (): Promise<void> => {
     unsubscribe();
+    cancelPing();
+    notifier?.close();
     unsubscribePrograms?.();
     unsubscribeTunnel?.();
     devices.close();

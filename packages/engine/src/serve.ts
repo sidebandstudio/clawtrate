@@ -150,6 +150,8 @@ export interface RunServeOptions {
   tunnel?: TunnelStarter;
   importFrom?: ImportFrom;
   computer?: Computer;
+  /** The notifications' sender; none sends nothing. */
+  pushUrl?: string;
   stdout: Writable;
   /** The engine closes once it aborts. */
   stop: AbortSignal;
@@ -179,7 +181,7 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
   // A settings file that can't be read or understood fails the start before anything else.
   readKept(home);
   rotateServiceLog(home, options.env[SERVICE_ENV] === "1");
-  const { agents, env, setUp, importFrom, computer, makeSecret = runSecret } = options;
+  const { agents, env, setUp, importFrom, computer, pushUrl, makeSecret = runSecret } = options;
   // The port is the engine's to keep, in its record: the one given, else the last one, else the
   // default. A taken one fails the start with the engine's own line, never moving to another.
   const engine = await startEngine({
@@ -194,6 +196,8 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     ...(options.tunnel === undefined ? {} : { tunnel: announced(options.tunnel, options.stdout) }),
     ...(importFrom === undefined ? {} : { importFrom }),
     ...(computer && { computer }),
+    ...(pushUrl === undefined ? {} : { pushUrl }),
+    log: (line) => void options.stdout.write(`${line}\n`),
   });
   const closed = new Promise<void>((resolve, reject) => {
     const close = (): void => void engine.close().then(resolve, reject);

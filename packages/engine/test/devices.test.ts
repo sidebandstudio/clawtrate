@@ -439,7 +439,7 @@ describe("migration 13", () => {
     record.close();
     const tables = ["bots", "tasks", "messages", "turns", "events", "receipts"];
     const db = new DatabaseSync(path);
-    db.exec("DROP TABLE devices; UPDATE meta SET value = '11' WHERE key = 'schema_version'");
+    db.exec("UPDATE meta SET value = '11' WHERE key = 'schema_version'");
     const read = (from: DatabaseSync) =>
       Object.fromEntries(
         tables.map((table) => [table, from.prepare(`SELECT * FROM ${table}`).all()]),
@@ -447,7 +447,8 @@ describe("migration 13", () => {
     // A record from before the client's mark has none: the column comes back at its default.
     db.exec("UPDATE messages SET by_client = 0");
     const before = read(db);
-    db.exec(BEFORE_MESSAGE_FILES);
+    // The later migrations' columns of the devices' table go with it.
+    db.exec(`${BEFORE_MESSAGE_FILES} DROP TABLE devices;`);
     db.close();
     expect(before.turns).toHaveLength(1);
 

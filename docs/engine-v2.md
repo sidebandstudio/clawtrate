@@ -411,6 +411,14 @@ Where a change goes:
 - A new call kind: its scope in `CALL_SCOPES`, and a caller in the `callers` passed in `start.ts`.
 - A new field on anything a client sees: its type in `src/wire/frames.ts`.
 
+### Notifications to a closed phone
+
+- `device.push.set` `{ address }` and `device.push.clear` `{}` (calls, `read`) set or clear the push address of the calling socket's own device; a socket with no device (the owner's own) is refused. An address is 1 to 512 printable ASCII characters. It is kept on the device's row alone (migration 29, `devices.push_address`), never in an event, a log line, an error or an answer, and `devices.list` does not show it. The same address again writes nothing. Revoking the device, its session ending, or `sharing.off` drops it with the row.
+- The engine notifies every device that keeps an address and has no socket open at that moment, once for each of four moments: `question` (a question card is raised), `approval` (an approval card is raised), `finished` and `failed` (a turn ends so). A routine's own run sends `question`, `approval` and `failed`, never `finished`. A stopped turn sends nothing. Only what is committed while the engine runs is a moment: a restart sends none again.
+- It `POST`s JSON `{ address, kind, engineId, botId, taskId, botName }` and nothing else to the sender's address; the bot's name is cleaned and cut so the body is at most `PUSH_BODY_MAX_BYTES` (2,048). The sender has its own words for each kind. Each device gets a request of its own, after the commit, and none holds or fails a turn. A network error or a 5xx is tried once more after `PUSH_RETRY_MS` (1 s), and an attempt not answered in `PUSH_TIMEOUT_MS` (10 s) counts as a network error; then it is dropped, with the fixed line `PUSH_FAILED_LINE` in `serve`'s output. A `410` drops that address from the device's row.
+- The sender's address is `CLAWTRATE_ENGINE_PUSH_URL` in the engine's environment, else the one the build was given under the same name (`https://` only, checked as the feed's is); with none, nothing is sent and nothing is kept to send. `startEngine` takes it as `pushUrl`, where an `http` address on this computer's loopback is taken too, for the tests' stand-in sender (`test/push-sender.ts`).
+- Every socket gets the WebSocket protocol's own ping every `PING_INTERVAL_MS` (30 s), on the server's clock; one that has not answered by the next ping is cut, so a phone frozen in the background stops counting as connected.
+
 ### Files with a message
 
 A person's file goes up in three calls (`tools/uploads.ts`), then a message carries it. Each needs `operate`.

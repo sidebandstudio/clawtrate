@@ -117,6 +117,8 @@ export interface RunEngineOptions {
   stdin: Readable;
   stdout: Writable;
   computer?: Computer;
+  /** The notifications' sender; none sends nothing. */
+  pushUrl?: string;
 }
 
 export interface RunningEngine {
@@ -129,7 +131,7 @@ export interface RunningEngine {
 export async function runEngine(options: RunEngineOptions): Promise<RunningEngine> {
   const { home, secretFd } = parseEngineArgs(options.argv);
   const ownerSecret = await readSecret(secretFd);
-  const { agents, env, importFrom, stdin, computer } = options;
+  const { agents, env, importFrom, stdin, computer, pushUrl } = options;
   const engine = await startEngine({
     home,
     ownerSecret,
@@ -137,6 +139,7 @@ export async function runEngine(options: RunEngineOptions): Promise<RunningEngin
     env,
     ...(importFrom === undefined ? {} : { importFrom }),
     ...(computer && { computer }),
+    ...(pushUrl === undefined ? {} : { pushUrl }),
   });
   const { port, engineId } = engine;
   options.stdout.write(`${JSON.stringify({ port, engineId })}\n`);

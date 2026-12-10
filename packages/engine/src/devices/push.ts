@@ -1,0 +1,183 @@
+// Notifications to a device with no socket open: the engine asks a sender to notify the push
+// address the device gave. What is sent names the moment's kind and ids alone: the sender has its
+// own fixed words for each kind, and nothing a bot or a person wrote ever leaves in one.
+import type { StateView, StoredEvent } from "../types.ts";
+import { ENGINE_PUSH, httpsAddressProblem } from "../version.ts";
+
+/** What happened: a question or an approval card waits, or a turn ended finished or failed. */
+export type PushKind = "question" | "approval" | "finished" | "failed";
+
+/** The environment setting that names the sender's address, https only. */
+export const PUSH_URL_ENV = "CLAWTRATE_ENGINE_PUSH_URL";
+/** A notification's whole body is this many bytes at most; the bot's name is cut to fit. */
+export const PUSH_BODY_MAX_BYTES = 2048;
+/** A network error or a 5xx is tried once more, this long after. */
+export const PUSH_RETRY_MS = 1000;
+/** An attempt the sender has not answered by then counts as a network error. */
+export const PUSH_TIMEOUT_MS = 10_000;
+/** The line logged for a notification that could not be sent: nothing of its address or answer. */
+export const PUSH_FAILED_LINE = "A notification to a device could not be sent.";
+/** The sender's answer that the address is no longer valid: it is dropped from the device. */
+export const PUSH_GONE_STATUS = 410;
+
+/**
+ * The sender's address for an engine started with `env`: its `CLAWTRATE_ENGINE_PUSH_URL` when set,
+ * else the build's. Https only: one that is not names none, and none sends nothing.
+ */
+export function pushUrlFrom(env: Readonly<Record<string, string | undefined>>): string | undefined {
+  const url = env[PUSH_URL_ENV]?.trim() || ENGINE_PUSH;
+  return url === undefined || httpsAddressProblem(url) !== undefined ? undefined : url;
+}
+
+/** Whether the engine may be given `url` as the sender's: https, or http on this computer's loopback. */
+export function pushUrlAllowed(url: string): boolean {
+  try {
+    const { protocol, hostname, username, password } = new URL(url);
+    if (username !== "" || password !== "") return false;
+    if (protocol === "https:") return true;
+    return protocol === "http:" && ["127.0.0.1", "[::1]", "localhost"].includes(hostname);
+  } catch {
+    return false;
+  }
+}
+
+export interface PushMoment {
+  kind: PushKind;
+  engineId: string;
+  botId: string;
+  taskId: string;
+  botName: string;
+}
+
+/** A device with a push address. */
+export interface PushTarget {
+  id: string;
+  address: string;
+}
+
+/** Controls, bidi marks and line breaks become spaces, and runs of space one. */
+const cleanName = (name: string): string =>
+  name
+    .replace(/[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim();
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** The JSON body for `address`: the six fields alone, the bot's name cleaned and cut to fit the bound. */
+export function pushBody(address: string, moment: PushMoment): string {
+  const { kind, engineId, botId, taskId } = moment;
+  const body = (botName: string): string =>
+    JSON.stringify({ address, kind, engineId, botId, taskId, botName });
+  const room = PUSH_BODY_MAX_BYTES - Buffer.byteLength(body(""));
+  let name = "";
+  let used = 0;
+  // Whole characters only, as written in JSON.
+  for (const { segment } of graphemes.segment(cleanName(moment.botName))) {
+    const bytes = Buffer.byteLength(JSON.stringify(segment)) - 2;
+    if (used + bytes > room) break;
+    name += segment;
+    used += bytes;
+  }
+  return body(name);
+}
+
+/**
+ * The kind of notification `event` is the moment of, or none: an open request is a question or an
+ * approval card, and a turn's end is `finished` or `failed`. A stopped turn sends nothing, and a
+ * routine's own run never `finished`.
+ */
+export function pushKindOf(event: StoredEvent, state: StateView): PushKind | undefined {
+  const { kind, payload } = event;
+  if (kind === "request.changed") {
+    if (payload.status !== "open") return undefined;
+    return payload.kind === "approval" ? "approval" : "question";
+  }
+  if (kind !== "turn.ended") return undefined;
+  if (payload.status === "failed") return "failed";
+  if (payload.status !== "finished") return undefined;
+  const turn = typeof payload.turnId === "string" ? state.turn(payload.turnId) : undefined;
+  const message = turn === undefined ? undefined : state.message(turn.messageId);
+  return message?.checkInId == null ? "finished" : undefined;
+}
+
+/** The time and the timers a notifier uses: the server's own. */
+export interface PushClock {
+  after(ms: number, fn: () => void): () => void;
+}
+
+export interface PushNotifierOptions {
+  /** The sender's address. */
+  url: string;
+  clock: PushClock;
+  /** The sender said `address` is no longer valid for the device `id`. */
+  gone(id: string, address: string): void;
+  log?: (line: string) => void;
+}
+
+export interface PushNotifier {
+  /** Sends `moment` to each target on its own, after this call returns; it never throws. */
+  notify(targets: readonly PushTarget[], moment: PushMoment): void;
+  /** Ends what is being sent and sends nothing more. */
+  close(): void;
+}
+
+export function createPushNotifier(options: PushNotifierOptions): PushNotifier {
+  const { url, clock, gone, log = () => {} } = options;
+  const closing = new AbortController();
+  const timers = new Set<() => void>();
+  const wait = (ms: number): Promise<void> =>
+    new Promise((resolve) => {
+      const cancel = clock.after(ms, () => {
+        timers.delete(cancel);
+        resolve();
+      });
+      timers.add(cancel);
+    });
+
+  /** One attempt: the sender's status, or undefined for no answer. Nothing of the answer is kept. */
+  const attempt = async (body: string): Promise<number | undefined> => {
+    const timeout = new AbortController();
+    const cancel = clock.after(PUSH_TIMEOUT_MS, () => timeout.abort());
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+        redirect: "error",
+        signal: AbortSignal.any([closing.signal, timeout.signal]),
+      });
+      await response.body?.cancel().catch(() => {});
+      return response.status;
+    } catch {
+      return undefined;
+    } finally {
+      cancel();
+    }
+  };
+
+  const deliver = async (target: PushTarget, body: string): Promise<void> => {
+    let status = await attempt(body);
+    if ((status === undefined || status >= 500) && !closing.signal.aborted) {
+      await wait(PUSH_RETRY_MS);
+      status = await attempt(body);
+    }
+    if (closing.signal.aborted) return;
+    if (status === PUSH_GONE_STATUS) return gone(target.id, target.address);
+    if (status === undefined || status < 200 || status >= 300) log(PUSH_FAILED_LINE);
+  };
+
+  return {
+    notify(targets, moment) {
+      if (closing.signal.aborted) return;
+      for (const target of targets) {
+        void deliver(target, pushBody(target.address, moment)).catch(() => {});
+      }
+    },
+    close() {
+      closing.abort();
+      for (const cancel of timers) cancel();
+      timers.clear();
+    },
+  };
+}

@@ -1,0 +1,598 @@
+// Notifications to a closed phone: the push address a device keeps, the four kinds sent to a
+// stand-in sender, and the ping that ends a socket that stopped answering.
+import { createServer as createTcpServer, type Socket } from "node:net";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/agents";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { WebSocket } from "ws";
+import { tempDir } from "../../../test/temp-dir.ts";
+import {
+  ENGINE_PROTOCOL,
+  PING_INTERVAL_MS,
+  PUSH_ADDRESS_MAX_CHARS,
+  PUSH_BODY_MAX_BYTES,
+  PUSH_FAILED_LINE,
+  PUSH_RETRY_MS,
+  pushBody,
+  pushUrlFrom,
+  startEngine,
+  type EngineRecord,
+} from "../src/index.ts";
+import { recordPath, testRecord } from "./helpers.ts";
+import { standInSender, type StandInSender } from "./push-sender.ts";
+import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
+
+const ADDRESS = "sealed-push-address-7f3a9c";
+const NO_DEVICE = "Only a paired device can keep a push address.";
+const BAD_ADDRESS = "That push address can't be used.";
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Long enough for a send that was going to happen to have come. */
+const settle = () => sleep(150);
+
+let ids = 0;
+
+async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
+  for (;;) {
+    const frame = await peer.next();
+    if (match(frame)) return frame;
+  }
+}
+
+async function ask(peer: Peer, t: "call" | "read", kind: string, payload: Frame = {}) {
+  const id = `ask-${++ids}`;
+  peer.send({ t, id, kind, payload });
+  const frame = await until(peer, (each) => each.t === "answer" && each.id === id);
+  return frame.ok === true ? { value: frame.value } : { refused: frame.reason };
+}
+
+async function command(peer: Peer, kind: string, payload: Frame): Promise<Frame> {
+  const id = `c-${++ids}`;
+  peer.send({ t: "command", id, kind, payload });
+  const result = await until(peer, (frame) => frame.t === "result" && frame.id === id);
+  expect(result).toMatchObject({ ok: true });
+  return result;
+}
+
+/** A device paired through the owner's code, its socket open. */
+async function pairDevice(port: number, me: Peer, name = "Phone") {
+  const made = await ask(me, "call", "device.code.create");
+  const { code } = (made as { value: { code: string } }).value;
+  const peer = await connect(port);
+  peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name } });
+  const welcome = await peer.next();
+  expect(welcome).toMatchObject({ t: "welcome" });
+  return { peer, id: (welcome as { device: { id: string } }).device.id };
+}
+
+/** Closes the device's socket and waits until the engine no longer counts it connected. */
+async function closeDevice(me: Peer, device: { peer: Peer; id: string }) {
+  device.peer.socket.close();
+  await device.peer.closed;
+  for (;;) {
+    const listed = await ask(me, "read", "devices.list");
+    const devices = (listed as { value: { id: string; connected: boolean }[] }).value;
+    if (!devices.some((each) => each.id === device.id && each.connected)) return;
+    await sleep(5);
+  }
+}
+
+/** A device that keeps `address` and has no socket open. */
+async function closedDevice(port: number, me: Peer, address = ADDRESS) {
+  const device = await pairDevice(port, me);
+  expect(await ask(device.peer, "call", "device.push.set", { address })).toEqual({ value: null });
+  await closeDevice(me, device);
+  return device;
+}
+
+describe("a device's push address", () => {
+  async function setUp(record: EngineRecord = testRecord()) {
+    const clock = manualClock();
+    const server = await serve(record, { clock });
+    return { record, clock, port: server.port, me: await owner(server.port) };
+  }
+
+  it("is set and cleared by the device's own socket alone, and refused for the owner's", async () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const rows = record.deviceRows();
+    const setPush = vi.fn(rows.setPush);
+    vi.spyOn(record, "deviceRows").mockReturnValue({ ...rows, setPush });
+    const { port, me } = await setUp(record);
+    expect(await ask(me, "call", "device.push.set", { address: ADDRESS })).toEqual({
+      refused: NO_DEVICE,
+    });
+    expect(await ask(me, "call", "device.push.clear")).toEqual({ refused: NO_DEVICE });
+    const device = await pairDevice(port, me);
+    const kept = () => {
+      const db = new DatabaseSync(path, { readOnly: true });
+      try {
+        return db.prepare("SELECT push_address FROM devices WHERE id = ?").get(device.id);
+      } finally {
+        db.close();
+      }
+    };
+    expect(kept()).toEqual({ push_address: null });
+    expect(await ask(device.peer, "call", "device.push.set", { address: ADDRESS })).toEqual({
+      value: null,
+    });
+    expect(kept()).toEqual({ push_address: ADDRESS });
+    // The same address again writes nothing.
+    expect(await ask(device.peer, "call", "device.push.set", { address: ADDRESS })).toEqual({
+      value: null,
+    });
+    expect(setPush).toHaveBeenCalledTimes(1);
+    expect(await ask(device.peer, "call", "device.push.clear")).toEqual({ value: null });
+    expect(kept()).toEqual({ push_address: null });
+    expect(await ask(device.peer, "call", "device.push.clear")).toEqual({ value: null });
+    expect(setPush).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses an address that is not 1 to 512 printable ASCII characters", async () => {
+    const { port, me } = await setUp();
+    const device = await pairDevice(port, me);
+    const bad = ["", "x".repeat(PUSH_ADDRESS_MAX_CHARS + 1), "two\nlines", "tab\there", "é", 42];
+    for (const address of [...bad, undefined]) {
+      expect(await ask(device.peer, "call", "device.push.set", { address })).toEqual({
+        refused: BAD_ADDRESS,
+      });
+    }
+    const longest = "~".repeat(PUSH_ADDRESS_MAX_CHARS);
+    for (const address of ["a", " !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~", longest]) {
+      expect(await ask(device.peer, "call", "device.push.set", { address })).toEqual({
+        value: null,
+      });
+    }
+  });
+
+  it("is in no stored event, receipt, effect or answer, and goes with a revoked device or sharing off", async () => {
+    const path = recordPath();
+    const { port, me } = await setUp(testRecord(path));
+    const first = await pairDevice(port, me);
+    const second = await pairDevice(port, me);
+    for (const device of [first, second]) {
+      await ask(device.peer, "call", "device.push.set", { address: ADDRESS });
+    }
+    const listed = await ask(me, "read", "devices.list");
+    expect(JSON.stringify(listed)).not.toContain(ADDRESS);
+    const db = new DatabaseSync(path, { readOnly: true });
+    onTestFinished(() => db.close());
+    const holding = (table: string, column: string) =>
+      db.prepare(`SELECT count(*) AS n FROM ${table} WHERE ${column} LIKE ?`).get(`%${ADDRESS}%`)
+        ?.n;
+    expect(holding("devices", "push_address")).toBe(2);
+    expect(holding("events", "payload_json")).toBe(0);
+    expect(holding("effects", "payload_json")).toBe(0);
+    expect(holding("receipts", "made_json || COALESCE(error, '')")).toBe(0);
+    for (const peer of [me, first.peer, second.peer]) {
+      expect(peer.texts.join("\n")).not.toContain(ADDRESS);
+    }
+    expect(await ask(me, "call", "device.revoke", { deviceId: first.id })).toEqual({ value: null });
+    expect(holding("devices", "push_address")).toBe(1);
+    expect(await ask(me, "call", "sharing.off")).toEqual({ value: null });
+    expect(holding("devices", "push_address")).toBe(0);
+  });
+});
+
+describe("the ping", () => {
+  it("ends a socket that does not answer by the next ping, and keeps one that does", async () => {
+    const clock = manualClock();
+    const server = await serve(testRecord(), { clock });
+    const me = await owner(server.port);
+    const silent = new WebSocket(`ws://127.0.0.1:${server.port}/ws`, { autoPong: false });
+    onTestFinished(() => silent.terminate());
+    await new Promise((resolve) => silent.once("open", resolve));
+    silent.send(JSON.stringify({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET }));
+    await new Promise((resolve) => silent.once("message", resolve));
+    const silentClosed = new Promise<void>((resolve) => silent.once("close", () => resolve()));
+    const pinged = (socket: WebSocket) => new Promise((resolve) => socket.once("ping", resolve));
+
+    let pings = [pinged(me.socket), pinged(silent)];
+    clock.advance(PING_INTERVAL_MS - 1);
+    clock.advance(1);
+    await Promise.all(pings);
+    // The owner's client has answered by the time a frame sent after the ping comes back.
+    me.send({ t: "ping" });
+    expect(await me.next()).toEqual({ t: "pong" });
+    pings = [pinged(me.socket)];
+    clock.advance(PING_INTERVAL_MS);
+    await silentClosed;
+    await Promise.all(pings);
+    me.send({ t: "ping" });
+    expect(await me.next()).toEqual({ t: "pong" });
+    clock.advance(PING_INTERVAL_MS);
+    me.send({ t: "ping" });
+    expect(await me.next()).toEqual({ t: "pong" });
+    expect(me.socket.readyState).toBe(WebSocket.OPEN);
+  });
+});
+
+describe("pushBody", () => {
+  it("holds the six fields alone and cuts a bot name of 10,000 characters to the bound", () => {
+    const moment = {
+      kind: "finished" as const,
+      engineId: "e".repeat(36),
+      botId: "b".repeat(36),
+      taskId: "t".repeat(36),
+    };
+    // The longest address, all of it characters JSON escapes.
+    const address = '"'.repeat(PUSH_ADDRESS_MAX_CHARS);
+    for (const botName of ["x".repeat(10_000), "\u{1f469}‍\u{1f4bb}".repeat(10_000)]) {
+      const body = pushBody(address, { ...moment, botName });
+      expect(Buffer.byteLength(body)).toBeLessThanOrEqual(PUSH_BODY_MAX_BYTES);
+      const parsed = JSON.parse(body) as Record<string, string>;
+      expect(Object.keys(parsed)).toEqual([
+        "address",
+        "kind",
+        "engineId",
+        "botId",
+        "taskId",
+        "botName",
+      ]);
+      expect(parsed.botName!.length).toBeGreaterThan(100);
+      expect(botName.startsWith(parsed.botName!)).toBe(true);
+    }
+    const cleaned = JSON.parse(pushBody("a", { ...moment, botName: " Ada\n‮\u0007 Bot " }));
+    expect(cleaned.botName).toBe("Ada Bot");
+  });
+
+  it("takes the sender's address from the environment, https only", () => {
+    expect(pushUrlFrom({})).toBeUndefined();
+    expect(pushUrlFrom({ CLAWTRATE_ENGINE_PUSH_URL: "https://push.example/notify" })).toBe(
+      "https://push.example/notify",
+    );
+    for (const url of ["http://push.example/notify", "https://push.example/notify#here", "nope"]) {
+      expect(pushUrlFrom({ CLAWTRATE_ENGINE_PUSH_URL: url })).toBeUndefined();
+    }
+  });
+});
+
+const say = (text: string): ScriptStep[] => [{ type: "say", pieces: [text] }];
+const FAIL: ScriptStep[] = [
+  { type: "say", pieces: ["Private words"] },
+  { type: "end", outcome: "failed", failure: { kind: "other", message: "Private failure" } },
+];
+const QUESTION: ScriptStep[] = [
+  { type: "ask", id: "q1", kind: "question", prompt: "Private question?" },
+];
+const APPROVAL: ScriptStep[] = [
+  { type: "ask", id: "a1", kind: "approval", prompt: "Private change?" },
+];
+/** Runs until it is stopped. */
+const HOLD: ScriptStep[] = [{ type: "pause", ms: 60_000 }];
+
+/**
+ * The scripted agent, each session it opens playing the next of `sessions`: a task's session opens
+ * with its first turn. A pause never ends by itself: such a turn runs until it is stopped.
+ */
+function scriptedSessions(sessions: ScriptStep[][][]): AgentAdapter {
+  const clock = { sleep: () => new Promise<void>(() => {}) };
+  const agent = new ScriptedAgent({ turns: [], clock });
+  let opened = 0;
+  return {
+    kind: agent.kind,
+    capabilities: () => agent.capabilities(),
+    openSession: (input) =>
+      new ScriptedAgent({ turns: sessions[opened++] ?? [], clock }).openSession(input),
+  };
+}
+
+/** An engine on the scripted agent with the stand-in as its sender, and the owner's socket. */
+async function engineWith(
+  sessions: ScriptStep[][][],
+  options: { pushUrl?: string; home?: string } = {},
+) {
+  const home = options.home ?? join(tempDir("engine-push-"), "home");
+  const clock = manualClock();
+  const lines: string[] = [];
+  const engine = await startEngine({
+    home,
+    ownerSecret: SECRET,
+    agents: new Map([["codex", scriptedSessions(sessions)]]),
+    env: {},
+    clock,
+    ...(options.pushUrl === undefined ? {} : { pushUrl: options.pushUrl }),
+    log: (line) => lines.push(line),
+  });
+  onTestFinished(() => engine.close());
+  const me = await owner(engine.port);
+  return { engine, clock, lines, me, home };
+}
+
+/** A bot made over the socket and ready, and a task of it the owner follows. */
+async function botAndTask(me: Peer) {
+  me.send({ t: "follow", stream: "shell" });
+  const { made } = await command(me, "bot.create", { name: "Ada", job: "Helps.", agent: "codex" });
+  const botId = (made as string[])[0] as string;
+  await until(
+    me,
+    (frame) =>
+      frame.t === "shell" &&
+      (frame.bots as Frame[]).some((bot) => bot.id === botId && bot.status === "ready"),
+  );
+  return { botId, taskId: await newTask(me, botId) };
+}
+
+async function newTask(me: Peer, botId: string) {
+  const task = await command(me, "task.create", { botId, title: "Plan" });
+  const taskId = (task.made as string[])[0] as string;
+  me.send({ t: "follow", stream: "task", taskId });
+  await until(me, (frame) => frame.t === "task.snapshot" && frame.taskId === taskId);
+  return taskId;
+}
+
+/** The first event of `kind` in the task, once it comes. */
+async function eventOf(me: Peer, taskId: string, kind: string) {
+  const frame = await until(
+    me,
+    (each) =>
+      each.t === "task.events" &&
+      each.taskId === taskId &&
+      (each.events as { kind: string }[]).some((event) => event.kind === kind),
+  );
+  return (frame.events as { kind: string; payload: Frame }[]).find((event) => event.kind === kind)!;
+}
+
+/** Sends a message and waits for what `kind` names in the task. */
+async function message(me: Peer, taskId: string, kind = "turn.ended") {
+  await command(me, "message.send", { taskId, text: "Hi" });
+  return eventOf(me, taskId, kind);
+}
+
+const parsed = (sender: StandInSender) =>
+  sender.bodies.map((body) => JSON.parse(body) as Record<string, string>);
+
+describe("notifications to a closed device", () => {
+  it("sends each kind once, with the six fields alone, to a device with an address and no socket", async () => {
+    const sender = await standInSender();
+    const { engine, me, lines } = await engineWith([[say("Done"), FAIL, APPROVAL], [QUESTION]], {
+      pushUrl: sender.url,
+    });
+    const { botId, taskId } = await botAndTask(me);
+    await closedDevice(engine.port, me);
+    const expected = (kind: string, task = taskId) => ({
+      address: ADDRESS,
+      kind,
+      engineId: engine.engineId,
+      botId,
+      taskId: task,
+      botName: "Ada",
+    });
+
+    await message(me, taskId);
+    await sender.received(1);
+    expect(parsed(sender)).toEqual([expected("finished")]);
+    expect((await message(me, taskId)).payload.status).toBe("failed");
+    await sender.received(2);
+    expect(parsed(sender)[1]).toEqual(expected("failed"));
+    await message(me, taskId, "request.changed");
+    await sender.received(3);
+    expect(parsed(sender)[2]).toEqual(expected("approval"));
+    const other = await newTask(me, botId);
+    await message(me, other, "request.changed");
+    await sender.received(4);
+    expect(parsed(sender)[3]).toEqual(expected("question", other));
+    await settle();
+    expect(sender.bodies).toHaveLength(4);
+    for (const words of ["Done", "Private", "Hi"]) {
+      expect(sender.bodies.join("\n")).not.toContain(words);
+    }
+    expect(lines.join("\n")).not.toContain(ADDRESS);
+  });
+
+  it("sends nothing while the device has a socket open, nor with no sender set", async () => {
+    const sender = await standInSender();
+    const { engine, me } = await engineWith([[say("One"), say("Two")]], { pushUrl: sender.url });
+    const { taskId } = await botAndTask(me);
+    const device = await pairDevice(engine.port, me);
+    await ask(device.peer, "call", "device.push.set", { address: ADDRESS });
+    await message(me, taskId);
+    await settle();
+    expect(sender.bodies).toEqual([]);
+    await closeDevice(me, device);
+    await message(me, taskId);
+    await sender.received(1);
+    await settle();
+    expect(parsed(sender).map((body) => body.kind)).toEqual(["finished"]);
+
+    const unset = await engineWith([[say("Three")]]);
+    const task = await botAndTask(unset.me);
+    await closedDevice(unset.engine.port, unset.me);
+    await message(unset.me, task.taskId);
+    await settle();
+    expect(sender.bodies).toHaveLength(1);
+  });
+
+  it("sends nothing to a device after its address is cleared, it is revoked, or sharing is off", async () => {
+    const sender = await standInSender();
+    const { engine, me } = await engineWith([[say("One"), say("Two")]], { pushUrl: sender.url });
+    const { taskId } = await botAndTask(me);
+    const cleared = await pairDevice(engine.port, me);
+    await ask(cleared.peer, "call", "device.push.set", { address: "cleared-address" });
+    expect(await ask(cleared.peer, "call", "device.push.clear")).toEqual({ value: null });
+    await closeDevice(me, cleared);
+    const revoked = await closedDevice(engine.port, me, "revoked-address");
+    expect(await ask(me, "call", "device.revoke", { deviceId: revoked.id })).toEqual({
+      value: null,
+    });
+    await closedDevice(engine.port, me, "kept-address");
+    await message(me, taskId);
+    await sender.received(1);
+    await settle();
+    expect(parsed(sender).map((body) => body.address)).toEqual(["kept-address"]);
+
+    expect(await ask(me, "call", "sharing.off")).toEqual({ value: null });
+    await closedDevice(engine.port, me, "paired-again");
+    await message(me, taskId);
+    await sender.received(2);
+    await settle();
+    expect(parsed(sender).map((body) => body.address)).toEqual(["kept-address", "paired-again"]);
+  });
+
+  it("sends a routine's question, approval and failure, never its finish; a stopped turn sends nothing", async () => {
+    const sender = await standInSender();
+    // Each run is a task of its own, its session the next; the person's task opens last.
+    const sessions = [[say("Checked")], [FAIL], [QUESTION], [APPROVAL], [HOLD, say("Person's")]];
+    const { engine, me } = await engineWith(sessions, { pushUrl: sender.url });
+    const { botId, taskId } = await botAndTask(me);
+    await closedDevice(engine.port, me);
+    const routine = async () => {
+      const { made } = await command(me, "checkin.create", {
+        botId,
+        name: "Inbox",
+        text: "Check the inbox.",
+        schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+      });
+      return (made as string[])[0] as string;
+    };
+    const seen = new Set<string>();
+    /** Runs the routine now; the task of the run, new each time. */
+    const runOf = async (checkInId: string) => {
+      await command(me, "checkin.run", { checkInId });
+      const runs = await ask(me, "read", "checkin.runs", { checkInId });
+      const listed = (runs as { value: { runs: { taskId: string }[] } }).value.runs;
+      const task = listed.map((run) => run.taskId).find((id) => !seen.has(id))!;
+      seen.add(task);
+      return task;
+    };
+    /** Waits until a turn of the task has ended. */
+    const ended = async (task: string) => {
+      me.send({ t: "follow", stream: "task", taskId: task });
+      const shown = await until(
+        me,
+        (frame) => frame.t === "task.snapshot" && frame.taskId === task,
+      );
+      const turnsShown = shown.turns as { status: string }[];
+      if (turnsShown.some((turn) => ["finished", "failed", "stopped"].includes(turn.status)))
+        return;
+      await eventOf(me, task, "turn.ended");
+    };
+
+    const first = await routine();
+    await ended(await runOf(first));
+    await ended(await runOf(first));
+    await sender.received(1);
+    const asked = await runOf(first);
+    await sender.received(2);
+    const second = await routine();
+    await runOf(second);
+    await sender.received(3);
+    expect(parsed(sender).map((body) => body.kind)).toEqual(["failed", "question", "approval"]);
+    expect(parsed(sender)[1]?.taskId).toBe(asked);
+
+    // A person's turn, stopped while it runs.
+    const began = await message(me, taskId, "turn.began");
+    await command(me, "turn.stop", { turnId: began.payload.turnId });
+    expect((await eventOf(me, taskId, "turn.ended")).payload.status).toBe("stopped");
+    await message(me, taskId);
+    await sender.received(4);
+    await settle();
+    expect(parsed(sender).map((body) => body.kind)).toEqual([
+      "failed",
+      "question",
+      "approval",
+      "finished",
+    ]);
+  });
+
+  it("tries once more after a 5xx and drops the notification after a second, with a fixed line", async () => {
+    const sender = await standInSender();
+    const { engine, me, clock, lines } = await engineWith([[say("One"), say("Two")]], {
+      pushUrl: sender.url,
+    });
+    const { taskId } = await botAndTask(me);
+    await closedDevice(engine.port, me);
+    /** Moves the clock until the sender has had `count` bodies: the retry waits on it. */
+    const retried = async (count: number) => {
+      while (sender.bodies.length < count) {
+        clock.advance(PUSH_RETRY_MS);
+        await sleep(10);
+      }
+    };
+
+    sender.answerNext(503);
+    await message(me, taskId);
+    await sender.received(1);
+    await retried(2);
+    await settle();
+    expect(sender.bodies).toHaveLength(2);
+    expect(sender.bodies[0]).toBe(sender.bodies[1]);
+    expect(lines).toEqual([]);
+
+    sender.answerNext(503);
+    sender.answerNext(503);
+    await message(me, taskId);
+    await sender.received(3);
+    await retried(4);
+    clock.advance(PUSH_RETRY_MS);
+    await settle();
+    expect(sender.bodies).toHaveLength(4);
+    expect(lines).toEqual([PUSH_FAILED_LINE]);
+  });
+
+  it("drops the device's address when the sender answers 410", async () => {
+    const sender = await standInSender();
+    const { engine, me, home } = await engineWith([[say("One"), say("Two")]], {
+      pushUrl: sender.url,
+    });
+    const { taskId } = await botAndTask(me);
+    const device = await closedDevice(engine.port, me);
+    sender.answerNext(410);
+    await message(me, taskId);
+    await sender.received(1);
+    await settle();
+    await message(me, taskId);
+    await settle();
+    expect(sender.bodies).toHaveLength(1);
+    await engine.close();
+    const db = new DatabaseSync(join(home, "record.sqlite"), { readOnly: true });
+    try {
+      expect(db.prepare("SELECT id, push_address FROM devices").all()).toEqual([
+        { id: device.id, push_address: null },
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("ends a turn on time when the sender never answers", async () => {
+    const held: Socket[] = [];
+    const silent = createTcpServer((socket) => held.push(socket));
+    await new Promise<void>((resolve) => silent.listen(0, "127.0.0.1", resolve));
+    onTestFinished(() => {
+      for (const socket of held) socket.destroy();
+      silent.close();
+    });
+    const { port } = silent.address() as { port: number };
+    const { engine, me } = await engineWith([[say("One"), say("Two")]], {
+      pushUrl: `http://127.0.0.1:${port}/notify`,
+    });
+    const { taskId } = await botAndTask(me);
+    await closedDevice(engine.port, me);
+    expect((await message(me, taskId)).payload.status).toBe("finished");
+    expect((await message(me, taskId)).payload.status).toBe("finished");
+    while (held.length === 0) await sleep(5);
+    await engine.close();
+  });
+
+  it("never sends a moment again after a restart", async () => {
+    const sender = await standInSender();
+    const home = join(tempDir("engine-push-"), "home");
+    const first = await engineWith([[QUESTION]], { pushUrl: sender.url, home });
+    const { taskId } = await botAndTask(first.me);
+    await closedDevice(first.engine.port, first.me);
+    await message(first.me, taskId, "request.changed");
+    await sender.received(1);
+    await first.engine.close();
+
+    // The open question's turn is stopped at the start; the next turn's end is a moment of its own.
+    const second = await engineWith([[say("Again")]], { pushUrl: sender.url, home });
+    second.me.send({ t: "follow", stream: "task", taskId });
+    await until(second.me, (frame) => frame.t === "task.snapshot" && frame.taskId === taskId);
+    await message(second.me, taskId);
+    await sender.received(2);
+    await settle();
+    expect(parsed(sender).map((body) => body.kind)).toEqual(["question", "finished"]);
+  });
+});
