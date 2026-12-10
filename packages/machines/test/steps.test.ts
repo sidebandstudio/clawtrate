@@ -324,6 +324,37 @@ describe("connect", () => {
     }
   });
 
+  it("closes the forward when the pairing command is aborted or the transport rejects", async () => {
+    const stop = new AbortController();
+    const aborted = fakeTransport(connectTable({ stdout: `${RUNNING}\n` }));
+    const run = aborted.run.bind(aborted);
+    aborted.run = (name, command, options) =>
+      command === PAIR
+        ? new Promise((_, reject) => {
+            options.signal?.addEventListener("abort", () => reject(new Error("aborted")), {
+              once: true,
+            });
+            stop.abort();
+          })
+        : run(name, command, options);
+    await expect(connect(aborted, "box", { signal: stop.signal })).rejects.toThrow("aborted");
+    expect(aborted.closed.count).toBe(1);
+
+    const rejecting = fakeTransport(connectTable({ stdout: `${RUNNING}\n` }));
+    const runAlso = rejecting.run.bind(rejecting);
+    rejecting.run = (name, command, options) =>
+      command === PAIR
+        ? Promise.reject(new Error("the transport failed"))
+        : runAlso(name, command, options);
+    await expect(connect(rejecting, "box")).rejects.toThrow("the transport failed");
+    expect(rejecting.closed.count).toBe(1);
+
+    // A connected result hands the forward on: it is not closed.
+    const whole = fakeTransport(connectTable({ stdout: `${RUNNING}\n` }));
+    expect(await connect(whole, "box")).toMatchObject({ state: "connected" });
+    expect(whole.closed.count).toBe(0);
+  });
+
   it("keeps a version that is not a release's out", async () => {
     const status = { stdout: `${JSON.stringify({ ...JSON.parse(RUNNING), version: "source" })}\n` };
     expect(await connect(fakeTransport(connectTable(status)), "box")).toMatchObject({

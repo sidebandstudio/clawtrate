@@ -44,23 +44,32 @@ export async function connect(
   const forward = await box.forward(enginePort, callOptions(FORWARD_TIMEOUT_MS, signal));
   if (forward.state !== "forwarded") return { state: "connect-failed", at: "forward" };
 
-  const pair = await box.run(scriptCommand(PAIR_SCRIPT, []), callOptions(PAIR_TIMEOUT_MS, signal));
-  const paired = isWhole(pair) && pair.code === 0 ? lastJsonObject(pair.stdout) : null;
-  const code = typeof paired?.code === "string" ? paired.code : "";
-  const expiresAt = typeof paired?.expiresAt === "string" ? paired.expiresAt : "";
-  if (!CODE_PATTERN.test(code) || !EXPIRES_PATTERN.test(expiresAt)) {
-    await forward.close();
-    return { state: "connect-failed", at: "pair" };
+  // Every way out but `connected` closes the forward, a rejection or an abort included.
+  let handed = false;
+  try {
+    const pair = await box.run(
+      scriptCommand(PAIR_SCRIPT, []),
+      callOptions(PAIR_TIMEOUT_MS, signal),
+    );
+    const paired = isWhole(pair) && pair.code === 0 ? lastJsonObject(pair.stdout) : null;
+    const code = typeof paired?.code === "string" ? paired.code : "";
+    const expiresAt = typeof paired?.expiresAt === "string" ? paired.expiresAt : "";
+    if (!CODE_PATTERN.test(code) || !EXPIRES_PATTERN.test(expiresAt)) {
+      return { state: "connect-failed", at: "pair" };
+    }
+    handed = true;
+    return {
+      state: "connected",
+      localPort: forward.localPort,
+      enginePort,
+      ended: forward.ended,
+      close: () => forward.close(),
+      code,
+      expiresAt,
+      engineId,
+      version,
+    };
+  } finally {
+    if (!handed) await forward.close();
   }
-  return {
-    state: "connected",
-    localPort: forward.localPort,
-    enginePort,
-    ended: forward.ended,
-    close: () => forward.close(),
-    code,
-    expiresAt,
-    engineId,
-    version,
-  };
 }
