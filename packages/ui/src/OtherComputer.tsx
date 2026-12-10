@@ -1,6 +1,7 @@
 // Bots on another computer: the way in, the sheet that pastes the other computer's setup link, and
-// what Settings › Computer says once the app works with that computer's bots. The host holds the
-// link's session; the screens only say what was pressed, and draw the connection they are given.
+// the cards Settings › Machines and the window draw once the app works with that computer's bots.
+// The host holds the link's session; the screens only say what was pressed, and draw the
+// connection they are given.
 
 import {
   type ConnectionState,
@@ -42,11 +43,8 @@ export const OTHER_WORDS = {
   leadsHere: (host: string, here: string) => `It leads to ${host}, on ${here}.`,
   where: "Where do I get one?",
   openThere: "Clawtrate is open on that computer",
-  openThereLine: "There: Settings, Computer, Connect a phone, then Copy code.",
+  openThereLine: "There: Settings, Machines, Connect a phone, then Copy code.",
   noWindow: "It runs there with no window",
-  runsOn: (name: string) => `Your bots run on ${name}`,
-  connected: "Connected",
-  useHere: (here: string) => `Use ${here} instead`,
   forget: (name: string) => `Forget ${name}…`,
   phones: "Phones and other apps",
   phone: "Connect a phone",
@@ -429,30 +427,14 @@ export function isTailscaleHost(host: string): boolean {
   return first === "fd7a" && second === "115c" && third === "a1e0";
 }
 
-/** "Use this Mac instead", in Settings › Computer; the window's cards leave it out. */
-function useWayBack(other: OtherComputer) {
-  const bridge = useBridge();
-  const open = useOpenOtherComputer();
-  const backHere = (
-    <button
-      type="button"
-      className="button"
-      onClick={() => void bridge.send({ type: "otherComputerUse", computer: "this" })}
-    >
-      {OTHER_WORDS.useHere(other.here)}
-    </button>
-  );
-  return { backHere, open, bridge };
-}
-
 /**
- * Panel 5: said once, keeps trying, says what to check, and Try now reconnects at once. `cover`:
- * the card the window shows instead of a chat, which starts the keyboard on Try now and has no
- * way back to this computer, whose bots are mostly elsewhere.
+ * Panel 7: said once, keeps trying, says what to check, and Try now reconnects at once. `cover`:
+ * the card the window shows instead of a chat, which starts the keyboard on Try now. Switching
+ * lives in Settings › Machines.
  */
 export function CantReachCard({ other, cover = false }: { other: OtherComputer; cover?: boolean }) {
   const main = useFocusOnShow(cover);
-  const { backHere, bridge } = useWayBack(other);
+  const bridge = useBridge();
   return (
     <div className="facts settings-card" data-testid="other-cant-reach">
       <div className="settings-card-row">
@@ -471,7 +453,6 @@ export function CantReachCard({ other, cover = false }: { other: OtherComputer; 
           <span className="settings-card-dot" aria-hidden="true" />
           {OTHER_WORDS.trying}
         </span>
-        {!cover && backHere}
         <button
           type="button"
           className="button"
@@ -489,7 +470,7 @@ export function CantReachCard({ other, cover = false }: { other: OtherComputer; 
 /** Panel 6: that engine let this computer go; a new link brings it back. `cover` as above. */
 export function EndedCard({ other, cover = false }: { other: OtherComputer; cover?: boolean }) {
   const main = useFocusOnShow(cover);
-  const { backHere, open } = useWayBack(other);
+  const open = useOpenOtherComputer();
   return (
     <div className="facts settings-card" data-testid="other-ended">
       <div className="settings-card-row">
@@ -501,7 +482,6 @@ export function EndedCard({ other, cover = false }: { other: OtherComputer; cove
         </span>
       </div>
       <div className="settings-card-row other-actions">
-        {!cover && backHere}
         <button
           type="button"
           className="button"
@@ -516,19 +496,9 @@ export function EndedCard({ other, cover = false }: { other: OtherComputer; cove
   );
 }
 
-/** Panels 4 to 6 in Settings › Computer, while the app works with the other computer's bots. */
-export function OtherComputerPane({ connection }: { connection: ConnectionState }) {
-  const other = connection.otherComputer!;
-  const state = otherState(connection);
-  if (state === "trying") return <CantReachCard other={other} />;
-  if (state === "ended") return <EndedCard other={other} />;
-  return <ConnectedCards other={other} />;
-}
-
-/** Panel 4: which computer, with the way back, and a phone's code for it. */
-function ConnectedCards({ other }: { other: OtherComputer }) {
-  const { backHere, bridge } = useWayBack(other);
-  const [forgetting, setForgetting] = useState(false);
+/** A phone's code for the other computer, and where its sharing is turned off. */
+export function OtherPhone({ other }: { other: OtherComputer }) {
+  const bridge = useBridge();
   const [code, setCode] = useState<{ link: string } | "asking" | "failed" | null>(null);
   const make = () => {
     setCode("asking");
@@ -539,31 +509,6 @@ function ConnectedCards({ other }: { other: OtherComputer }) {
   };
   return (
     <>
-      <div className="facts settings-card" data-testid="other-connected">
-        <div className="settings-card-row">
-          <Mark />
-          <span className="settings-card-text">
-            <span className="settings-card-title other-wrap">{OTHER_WORDS.runsOn(other.name)}</span>
-            <small>{other.host}</small>
-          </span>
-          <span className="settings-card-state">
-            <span className="settings-card-dot" data-tone="ok" aria-hidden="true" />
-            {OTHER_WORDS.connected}
-          </span>
-        </div>
-        <div className="settings-card-row other-actions">
-          {backHere}
-          <button
-            type="button"
-            className="button"
-            data-tone="danger"
-            onClick={() => setForgetting(true)}
-          >
-            {OTHER_WORDS.forget(other.name)}
-          </button>
-        </div>
-      </div>
-      <h4 className="b-group">{OTHER_WORDS.phones}</h4>
       <div className="facts settings-card" data-testid="other-phone">
         <div className="settings-card-row">
           <span className="settings-card-text">
@@ -594,13 +539,12 @@ function ConnectedCards({ other }: { other: OtherComputer }) {
         )}
       </div>
       <p className="settings-note">{OTHER_WORDS.doneThere(other.name)}</p>
-      {forgetting && <ForgetDialog other={other} onClose={() => setForgetting(false)} />}
     </>
   );
 }
 
 /** Forget asks first, in the design's words; Forget revokes this computer there, then lets go here. */
-function ForgetDialog({ other, onClose }: { other: OtherComputer; onClose: () => void }) {
+export function ForgetDialog({ other, onClose }: { other: OtherComputer; onClose: () => void }) {
   const bridge = useBridge();
   const [busy, setBusy] = useState(false);
   const cancel = useRef<HTMLButtonElement>(null);

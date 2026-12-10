@@ -115,19 +115,19 @@ const groups = (html: string) =>
 beforeAll(() => vi.stubGlobal("document", { activeElement: null }));
 
 describe("Settings on the engine", () => {
-  it("names the Gateway section Computer, and opens it for the machines' section; a gateway's list is unchanged", () => {
+  it("names the Gateway section Machines, and opens it for the machines' section; a gateway's list is unchanged", () => {
     const gateway = ["Accounts", "General", "Computer", "Usage", "Gateway", "Updates"];
     expect(nav(draw("general", false))).toEqual(gateway);
     expect(nav(draw("general", true))).toEqual([
       "Accounts",
       "General",
       "Usage",
-      "Computer",
+      "Machines",
       "Updates",
     ]);
-    // A section kept from a gateway's visit, or asked for by name, opens the engine's Computer.
+    // A section kept from a gateway's visit, or asked for by name, opens the engine's Machines.
     for (const html of [draw("computer", true), draw("gateway", true)])
-      expect(html).toContain('<h3 id="b-section-title" tabindex="-1">Computer');
+      expect(html).toContain('<h3 id="b-section-title" tabindex="-1">Machines');
   });
 
   it("General: no other chats, bot voice, check-ins, skills or bot guides; the turn limit is set as on a gateway", () => {
@@ -161,17 +161,18 @@ describe("Settings on the engine", () => {
     expect(groups(html)).toEqual(["Conversation"]);
   });
 
-  it("Computer: this Mac, running, and connecting a phone not available yet; nothing of a gateway's", () => {
+  it("Machines: this Mac where the bots live, running, Add a machine and a phone; nothing of a gateway's", () => {
     const gateway = draw("gateway", false);
     for (const part of ["OpenClaw settings", "Use another gateway", ">Switch<", ">Disconnect<"])
       expect(gateway).toContain(part);
 
     const html = draw("gateway", true);
-    expect(html).toContain('<span class="settings-card-title">This Mac</span>');
-    expect(html).toContain("<small>Your bots run here.</small>");
+    expect(html).toContain('This Mac<span class="mh-tag">Your bots</span>');
+    // The bots live here, and there are none yet.
+    expect(html).toContain("<small>No bots yet. Bots here work while this Mac is on.</small>");
     expect(html).toMatch(/data-testid="gateway-state">.*Running<\/span>/);
-    expect(html).toContain("Connecting a phone isn't available yet.");
-    expect(html).toContain('data-page="details"');
+    expect(html).toContain("Add a machine");
+    expect(html).toContain("Connect a phone to this Mac");
     for (const gone of [">Switch<", ">Disconnect<", "Use another gateway", "pairing", "OpenClaw"])
       expect(html).not.toContain(gone);
     expect(html).not.toContain("T3 Code");

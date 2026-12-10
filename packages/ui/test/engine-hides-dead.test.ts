@@ -604,10 +604,22 @@ describe("Settings' parts on the engine", () => {
       "Accounts",
       "General",
       "Usage",
-      "Computer",
+      "Machines",
       "Updates",
     ]);
     expect(engine[0]![2]).toBe(SETTINGS_SECTIONS[0]![2]);
+    // Machines has the desk's line, and is found by what it holds.
+    const machines = engine.find(([section]) => section === "gateway")!;
+    expect(machines[2]).toBe("Where your bots live, other machines, and phones");
+    expect(machines[3]).toEqual([
+      "computer",
+      "machine",
+      "server",
+      "SSH",
+      "phone",
+      "pair",
+      "devices",
+    ]);
     expect(settingEntries(false)).toEqual(SETTINGS_SECTIONS);
   });
 });
