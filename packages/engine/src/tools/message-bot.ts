@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { sameName } from "../bots/record.ts";
 import { cutAtWord } from "../tasks/commands.ts";
 import { MAX_TASK_CHAIN } from "./record.ts";
 import { defineTool, MAX_TASKS_PER_TURN, refuse, startCounted } from "./tool.ts";
@@ -20,7 +21,7 @@ export function botNamed<Bot extends { readonly id: string; readonly name: strin
   bots: readonly Bot[],
   bot: string,
 ): Bot | undefined {
-  const named = bots.filter((each) => each.name.toLowerCase() === bot.toLowerCase());
+  const named = bots.filter((each) => sameName(each.name, bot));
   return bots.find((each) => each.id === bot) ?? (named.length === 1 ? named[0] : undefined);
 }
 

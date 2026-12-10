@@ -374,6 +374,17 @@ describe("tools for agents", () => {
     expect(card("scout")).toBe("Message Keeper: Check the build");
   });
 
+  it("refuses its own bot a name another bot has, with the sentence a person's rename gets", async () => {
+    const e = await engine();
+    const { token } = await e.working();
+    const { call } = await e.client(token);
+    expect(await call("rename_bot", { name: "BO" })).toEqual({
+      text: "Another bot is already called Bo.",
+      error: true,
+    });
+    expect(e.record.shell().bots.find((bot) => bot.id === "ada")?.name).toBe("Ada");
+  });
+
   it("renames its own bot, with a line and an undo that holds only until the next rename", async () => {
     const e = await engine();
     const { taskId, token } = await e.working();
