@@ -31,10 +31,11 @@ export function KeyboardPadding({ style, onLayout, ...props }: ViewProps) {
   const keyboard = useRef<KeyboardMetrics | null>(null);
   const shown = useRef(0);
   useLayoutEffect(() => {
-    const move = (event: KeyboardEvent, up: boolean) => {
-      keyboard.current = up ? event.endCoordinates : null;
-      const next = overlap(frame.current, keyboard.current);
+    const move = (event: KeyboardEvent, at: KeyboardMetrics | null) => {
+      keyboard.current = at;
+      const next = overlap(frame.current, at);
       if (next === shown.current) return;
+      const up = next > shown.current;
       shown.current = next;
       Animated.timing(bottom, {
         toValue: next,
@@ -51,12 +52,16 @@ export function KeyboardPadding({ style, onLayout, ...props }: ViewProps) {
         useNativeDriver: false,
       }).start();
     };
-    const rise = Keyboard.addListener("keyboardWillShow", (event) => move(event, true));
-    const fall = Keyboard.addListener("keyboardWillHide", (event) => move(event, false));
-    return () => {
-      rise.remove();
-      fall.remove();
-    };
+    const listeners = [
+      Keyboard.addListener("keyboardWillShow", (event) => move(event, event.endCoordinates)),
+      // A keyboard that stays up can move with no show or hide: an iPhone Duo unfolding, or a
+      // hardware keyboard leaving only the bar above it (#2209).
+      Keyboard.addListener("keyboardWillChangeFrame", (event) =>
+        move(event, keyboard.current && event.endCoordinates),
+      ),
+      Keyboard.addListener("keyboardWillHide", (event) => move(event, null)),
+    ];
+    return () => listeners.forEach((listener) => listener.remove());
   }, [bottom]);
   return (
     <Animated.View

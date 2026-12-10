@@ -71,7 +71,6 @@ vi.mock("react-native", async () => {
     TextInput: forwardRef<unknown, object>((props, ref) =>
       createElement("TextInput", { ...props, ref }),
     ),
-    KeyboardAvoidingView: "KeyboardAvoidingView",
     useWindowDimensions: () => native.window,
     AccessibilityInfo: {
       ...motion.AccessibilityInfo,
