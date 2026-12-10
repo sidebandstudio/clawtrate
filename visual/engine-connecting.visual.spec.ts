@@ -9,13 +9,19 @@ import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES } from "./fi
 
 type Connection = Partial<ClawtrateState["connection"]>;
 
-/** The engine's connection screen before its first bots, with `connection` as the client has it. */
+/**
+ * The engine's connection screen before its first bots, with `connection` as the client has it,
+ * on This Mac: the browser's own platform is not the scene's.
+ */
 async function connecting(page: Page, connection: Connection) {
   await openFixture(page, "scene=connecting&engine=on");
-  await set(page, connection, false);
+  await set(page, { computer: "this Mac", ...connection });
 }
 
-/** The app on another machine's bots, which aren't there to show (`OtherComputerCover`). */
+/**
+ * The app on another machine's bots, which aren't there to show yet (`OtherComputerCover`): no
+ * bots or tasks read from it, so the window draws its card.
+ */
 async function onOther(page: Page, connection: Connection) {
   await openFixture(
     page,
@@ -24,25 +30,30 @@ async function onOther(page: Page, connection: Connection) {
   await set(page, {
     engine: true,
     computer: "studio",
-    otherComputer: { name: "studio", host: "studio.example.net", current: true, here: "this Mac" },
+    otherComputer: {
+      name: "studio",
+      host: "studio.example.net",
+      current: true,
+      here: "this Mac",
+    },
     ...connection,
   });
 }
 
-async function set(page: Page, connection: Connection, bots = true) {
-  await page.evaluate(
-    ({ connection, bots }) => {
-      const { clawtrateFixture } = window as unknown as {
-        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
-      };
-      clawtrateFixture.setState((state) => ({
-        ...state,
-        ...(bots ? {} : { bots: [], tasksByBot: {} }),
-        connection: { ...state.connection, ...connection },
-      }));
-    },
-    { connection, bots },
-  );
+/** The client's state with no bots or tasks read yet, and `connection` as given. */
+async function set(page: Page, connection: Connection) {
+  await page.evaluate((connection) => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+    };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      bots: [],
+      tasksByBot: {},
+      discovery: { ...state.discovery, tasksRead: null },
+      connection: { ...state.connection, ...connection },
+    }));
+  }, connection);
 }
 
 /** Nothing on the screen names a gateway, an address or a token. */
