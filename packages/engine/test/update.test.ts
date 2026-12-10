@@ -1,0 +1,853 @@
+// `update` with a made-up release only: a key pair made here, a feed signed with it, packages built
+// here around a stand-in `node` (a shell script that answers `--version --json`), all handed in
+// through a fetch stand-in. Nothing is fetched from anywhere; the service's programs and
+// `codesign` are stand-ins; only `tar` is the system's own.
+import { execFileSync, spawn } from "node:child_process";
+import { createHash, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { Writable } from "node:stream";
+import { gzipSync } from "node:zlib";
+import { describe, expect, it } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { NoEngineError, type ControlAnswer } from "../src/control.ts";
+import { Refusal, refusalOf } from "../src/refusal.ts";
+import { runBounded, runService, type ServiceRun } from "../src/service.ts";
+import {
+  MAX_PACKAGE_BYTES,
+  runUpdate,
+  swapLink,
+  teamRequirement,
+  UPDATE_FEED,
+  type UpdateFetch,
+  type UpdateOptions,
+  type UpdateRun,
+} from "../src/update.ts";
+import { UPDATE_KEYS } from "../src/update-keys.ts";
+
+const FEED = "https://feed.example/engine/feed.json";
+const PACKAGE = "https://files.example/engine/package.tar.gz";
+const SYSTEM = "linux-x64";
+/** The team the stand-in `codesign` says signed every Node program. */
+const SIGNED_BY = "ZYXWV98765";
+
+const keyPair = () => {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  return { pem: publicKey.export({ type: "spki", format: "pem" }).toString(), privateKey };
+};
+const KEY = keyPair();
+const OTHER = keyPair();
+
+const signature = (bytes: Buffer, key: KeyObject = KEY.privateKey): Buffer =>
+  Buffer.from(`${sign(null, bytes, key).toString("base64")}\n`);
+
+/** A stand-in Node program: it answers `--version --json` with `version`, or with nothing. */
+const standInNode = (version: string | null): string =>
+  version === null
+    ? "#!/bin/sh\nexec sleep 30\n"
+    : `#!/bin/sh\nprintf '%s\\n' '${JSON.stringify({ version, protocol: 1, schema: 1, team: null })}'\n`;
+
+interface Item {
+  name: string;
+  type?: "0" | "5" | "2" | "x";
+  body?: string;
+  link?: string;
+  mode?: number;
+}
+
+/** A gzipped ustar archive of `items`, written here byte by byte. */
+function tarOf(items: readonly Item[]): Buffer {
+  const blocks: Buffer[] = [];
+  for (const item of items) {
+    const body = Buffer.from(item.body ?? "");
+    const header = Buffer.alloc(512);
+    const number = (value: number, at: number, width: number) =>
+      header.write(`${value.toString(8).padStart(width - 1, "0")}\0`, at, "latin1");
+    header.write(item.name, 0, 100, "utf8");
+    number(item.mode ?? (item.type === "5" ? 0o755 : 0o644), 100, 8);
+    number(0, 108, 8);
+    number(0, 116, 8);
+    number(body.length, 124, 12);
+    number(0, 136, 12);
+    header.write("        ", 148, "latin1");
+    header.write(item.type ?? "0", 156, "latin1");
+    header.write(item.link ?? "", 157, 100, "utf8");
+    header.write("ustar\0" + "00", 257, "latin1");
+    let sum = 0;
+    for (const byte of header) sum += byte;
+    header.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148, "latin1");
+    blocks.push(header, body, Buffer.alloc((512 - (body.length % 512)) % 512));
+  }
+  blocks.push(Buffer.alloc(1024));
+  return gzipSync(Buffer.concat(blocks));
+}
+
+/** One pax record, its length counting itself. */
+const paxRecord = (key: string, value: string): string => {
+  const rest = ` ${key}=${value}\n`;
+  let length = rest.length + 1;
+  while (`${length}${rest}`.length !== length) length += 1;
+  return `${length}${rest}`;
+};
+
+const topOf = (version: string, system = SYSTEM) => `clawtrate-engine-${version}-${system}`;
+
+/** A package's entries: what a release holds, the stand-in Node answering `answers`. */
+function packageItems(version: string, answers: string | null = version, system = SYSTEM) {
+  const top = topOf(version, system);
+  return [
+    { name: `${top}/`, type: "5" },
+    { name: `${top}/bin/`, type: "5" },
+    {
+      name: `${top}/bin/clawtrate-engine`,
+      body: '#!/bin/sh\nexec "$(dirname "$0")/../lib/node" "$(dirname "$0")/../lib/engine.mjs" "$@"\n',
+      mode: 0o755,
+    },
+    { name: `${top}/lib/`, type: "5" },
+    { name: `${top}/lib/node`, body: standInNode(answers), mode: 0o755 },
+    { name: `${top}/lib/engine.mjs`, body: "// a stand-in engine\n" },
+    { name: `${top}/manifest.json`, body: JSON.stringify({ version }) },
+    { name: `${top}/LICENSES/`, type: "5" },
+  ] satisfies Item[];
+}
+
+/** A release package made by the system's own `tar`, as a publisher's would be. */
+function systemPackage(version: string, system = SYSTEM): Buffer {
+  const work = tempDir("update-package-");
+  const top = topOf(version, system);
+  for (const item of packageItems(version, version, system)) {
+    const path = join(work, item.name);
+    if (item.type === "5") mkdirSync(path, { recursive: true });
+    else {
+      writeFileSync(path, item.body ?? "");
+      chmodSync(path, item.mode ?? 0o644);
+    }
+  }
+  // A name past 100 characters: the archive carries it in a long-name header of its kind.
+  writeFileSync(
+    join(work, top, "LICENSES", `${"a-licence-with-a-long-name-".repeat(5)}.txt`),
+    "MIT",
+  );
+  const out = join(work, "package.tar.gz");
+  execFileSync("tar", ["-czf", out, "-C", work, top], {
+    env: { PATH: "/usr/bin:/bin", COPYFILE_DISABLE: "1" },
+  });
+  return readFileSync(out);
+}
+
+interface FeedChange {
+  version?: string;
+  format?: unknown;
+  file?: Record<string, unknown>;
+  files?: unknown;
+}
+
+/** A feed for `archive`, as JSON bytes with no line break inside. */
+function feedFor(archive: Buffer, change: FeedChange = {}): Buffer {
+  const file = {
+    url: PACKAGE,
+    size: archive.length,
+    sha256: createHash("sha256").update(archive).digest("hex"),
+    ...change.file,
+  };
+  return Buffer.from(
+    JSON.stringify({
+      format: change.format ?? 1,
+      version: change.version ?? "2.0.0",
+      releaseDate: "2026-12-01T00:00:00Z",
+      files: change.files ?? { [SYSTEM]: file, "darwin-arm64": file },
+    }),
+  );
+}
+
+/** A packaged layout at `<root>/<version>` for each version, `current` at the first. */
+function layout(versions: readonly string[]) {
+  const root = join(realpathSync(tempDir("update-")), "program");
+  for (const version of versions) {
+    mkdirSync(join(root, version, "lib"), { recursive: true });
+    mkdirSync(join(root, version, "bin"));
+    writeFileSync(join(root, version, "lib", "node"), standInNode(version), { mode: 0o755 });
+    writeFileSync(join(root, version, "lib", "engine.mjs"), "");
+  }
+  symlinkSync(versions[0]!, join(root, "current"));
+  return root;
+}
+
+/** Every path under `root`, with a link's target, so a change anywhere shows. */
+function tree(root: string, under = ""): string[] {
+  return readdirSync(join(root, under))
+    .sort()
+    .flatMap((name) => {
+      const path = join(under, name);
+      const found = lstatSync(join(root, path));
+      if (found.isSymbolicLink()) return [`${path} -> ${readlinkSync(join(root, path))}`];
+      if (found.isDirectory()) return [`${path}/`, ...tree(root, path)];
+      return [`${path} ${readFileSync(join(root, path), "utf8").length}`];
+    });
+}
+
+type Body = Buffer | (() => Response);
+
+interface Stand {
+  root: string;
+  unitFolder: string;
+  home: string;
+  /** What each address answers; a missing one is a 404. */
+  bodies: Map<string, Body>;
+  fetched: string[];
+  ran: { command: string[]; env: Readonly<Record<string, string>> }[];
+  /** The service programs asked for, in order. */
+  service: string[][];
+  /** The version the service's engine answers on; undefined when none answers. */
+  engine: string | undefined;
+  /** Whether an engine started on a new version comes up. */
+  comesUp: boolean;
+  printed: () => string;
+  /** The service's programs: recorded, and a restart starts the engine on `current`. */
+  starter: (command: readonly string[]) => Promise<ServiceRun>;
+  options: (argv?: readonly string[], change?: Partial<UpdateOptions>) => UpdateOptions;
+  /** `update` with `argv`; its refusal's reason, or undefined. */
+  update: (
+    argv?: readonly string[],
+    change?: Partial<UpdateOptions>,
+  ) => Promise<string | undefined>;
+}
+
+function stand(
+  versions: readonly string[] = ["1.0.0"],
+  platform: NodeJS.Platform = "linux",
+): Stand {
+  const root = layout(versions);
+  const chunks: string[] = [];
+  const s: Stand = {
+    root,
+    unitFolder: join(root, "..", "units"),
+    home: join(root, "..", "engine home"),
+    bodies: new Map(),
+    fetched: [],
+    ran: [],
+    service: [],
+    engine: versions[0],
+    comesUp: true,
+    printed: () => chunks.join(""),
+    options: (argv = [], change = {}) => {
+      const running = change.version ?? versions[0]!;
+      const fetch: UpdateFetch = (url) => {
+        s.fetched.push(url);
+        const body = s.bodies.get(url);
+        if (body === undefined) return Promise.resolve(new Response(null, { status: 404 }));
+        return Promise.resolve(typeof body === "function" ? body() : new Response(body));
+      };
+      const run: UpdateRun = (command, options) => {
+        s.ran.push({ command: [...command], env: options.env });
+        if (command[0] === "codesign") {
+          const signed = command[4] === teamRequirement(SIGNED_BY);
+          return Promise.resolve({ code: signed ? 0 : 3, stdout: "", stderr: "" });
+        }
+        return runBounded(command, options);
+      };
+      return {
+        argv,
+        platform,
+        arch: platform === "darwin" ? "arm64" : "x64",
+        euid: 501,
+        node: join(root, running, "lib", "node"),
+        entry: join(root, running, "lib", "engine.mjs"),
+        version: running,
+        team: undefined,
+        feed: FEED,
+        keys: [KEY.pem],
+        fetch,
+        run,
+        service: { unitFolder: s.unitFolder, uid: 501, starter: s.starter },
+        ask: (home) =>
+          home === s.home && s.engine !== undefined
+            ? Promise.resolve({ ok: true, version: s.engine } as ControlAnswer)
+            : Promise.reject(new NoEngineError("no socket")),
+        stdout: new Writable({
+          write(chunk: Buffer, _encoding, done) {
+            chunks.push(chunk.toString("utf8"));
+            done();
+          },
+        }),
+        waits: { up: 200, version: 2000 },
+        ...change,
+      };
+    },
+    update: (argv, change) =>
+      runUpdate(s.options(argv, change)).then(
+        () => undefined,
+        (error: unknown) => {
+          if (!(error instanceof Refusal)) throw error;
+          return refusalOf(error);
+        },
+      ),
+    starter: (command) => {
+      s.service.push([...command]);
+      // A restart starts the engine on the version `current` names, if it comes up.
+      if (command.includes("restart") || command[1] === "bootstrap") {
+        const named = readlinkSync(join(root, "current"));
+        s.engine = s.comesUp || named === versions[0] ? named : undefined;
+      }
+      return Promise.resolve({ code: 0, stdout: "", stderr: "" });
+    },
+  };
+  return s;
+}
+
+/** Installs the service from the layout's running version, as a person would have. */
+async function installService(s: Stand, platform: "linux" | "darwin" = "linux") {
+  const options = s.options();
+  await runService({
+    argv: ["install", "--home", s.home],
+    platform,
+    personHome: join(s.root, ".."),
+    node: options.node,
+    entry: options.entry,
+    version: options.version,
+    path: "/usr/bin:/bin",
+    unitFolder: s.unitFolder,
+    uid: 501,
+    euid: 501,
+    user: "person",
+    starter: s.starter,
+    ask: () => Promise.reject(new NoEngineError("no socket")),
+    stdout: new Writable({ write: (_chunk, _encoding, done) => done() }),
+  });
+  s.service.length = 0;
+}
+
+/** Serves `archive` as the package, with a feed for it signed by the test's key. */
+function serve(s: Stand, archive: Buffer, change: FeedChange = {}) {
+  const feed = feedFor(archive, change);
+  s.bodies.set(FEED, feed);
+  s.bodies.set(`${FEED}.sig`, signature(feed));
+  s.bodies.set(PACKAGE, archive);
+  return feed;
+}
+
+const restarts = (s: Stand) => s.service.filter((command) => command.includes("restart")).length;
+
+describe("update", () => {
+  it("brings a packaged engine to the newest release, keeps the one before, and removes older ones", async () => {
+    const s = stand(["1.0.0", "0.9.0"]);
+    await installService(s);
+    serve(s, systemPackage("2.0.0"));
+    expect(await s.update(["--json"])).toBeUndefined();
+    expect(JSON.parse(s.printed())).toEqual({ updated: true, from: "1.0.0", to: "2.0.0" });
+    expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+    expect(readlinkSync(join(s.root, "previous"))).toBe("1.0.0");
+    // 0.9.0 is gone; nothing of the download is left.
+    expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
+    expect(readFileSync(join(s.root, "2.0.0", "manifest.json"), "utf8")).toBe(
+      '{"version":"2.0.0"}',
+    );
+    // The feed, its signature, then the package, in that order and nothing else.
+    expect(s.fetched).toEqual([FEED, `${FEED}.sig`, PACKAGE]);
+    expect(restarts(s)).toBe(1);
+    expect(s.engine).toBe("2.0.0");
+    // The new version's own answer, with nothing of the caller's environment; no codesign on Linux.
+    const asked = s.ran.find((each) => each.command.includes("--version"))!;
+    expect(asked.command.slice(-2)).toEqual(["--version", "--json"]);
+    expect(asked.env).toEqual({});
+    expect(s.ran.map((each) => each.command[0])).not.toContain("codesign");
+    expect(s.ran.find((each) => each.command[0] === "tar")!.env).toEqual({ PATH: "/usr/bin:/bin" });
+  });
+
+  it("says each step to a person", async () => {
+    const s = stand();
+    serve(s, systemPackage("2.0.0"));
+    expect(await s.update()).toBeUndefined();
+    expect(s.printed()).toBe(
+      [
+        "Found version 2.0.0; this engine runs 1.0.0.",
+        "Downloaded 2.0.0.",
+        "Checked 2.0.0: its package is the signed one, and it says it is 2.0.0.",
+        "2.0.0 is now in use; an engine running now stays on 1.0.0 until it starts again.",
+        "",
+      ].join("\n"),
+    );
+    expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+  });
+
+  it("follows a redirect to https only", async () => {
+    const s = stand();
+    const archive = tarOf(packageItems("2.0.0"));
+    const feed = serve(s, archive);
+    const mirror = "https://mirror.example/feed.json";
+    s.bodies.set(FEED, () => new Response(null, { status: 302, headers: { location: mirror } }));
+    s.bodies.set(mirror, feed);
+    expect(await s.update(["--json"])).toBeUndefined();
+    expect(s.fetched).toEqual([FEED, mirror, `${FEED}.sig`, PACKAGE]);
+
+    const t = stand();
+    serve(t, archive);
+    t.bodies.set(
+      FEED,
+      () => new Response(null, { status: 302, headers: { location: "http://feed.example/x" } }),
+    );
+    expect(await t.update(["--json"])).toBe("no-feed");
+    expect(t.fetched).toEqual([FEED]);
+  });
+
+  it("answers that it is current when the feed's version is its own, and changes nothing", async () => {
+    const s = stand();
+    serve(s, tarOf(packageItems("1.0.0")), { version: "1.0.0" });
+    const before = tree(s.root);
+    expect(await s.update(["--json"])).toBeUndefined();
+    expect(JSON.parse(s.printed())).toEqual({ updated: false, current: "1.0.0" });
+    expect(tree(s.root)).toEqual(before);
+    expect(s.fetched).toEqual([FEED, `${FEED}.sig`]);
+  });
+
+  describe("refuses, writing nothing outside its own folder, which is gone after", () => {
+    const good = tarOf(packageItems("2.0.0"));
+    const top = topOf("2.0.0");
+    const withItem = (item: Item) => tarOf([...packageItems("2.0.0"), item]);
+    const outside = tempDir("update-outside-");
+    /** Each cause, what it serves, and its refusal. */
+    const cases: [string, (s: Stand) => void, string, Partial<UpdateOptions>?][] = [
+      [
+        "a wrong signature",
+        (s) => {
+          serve(s, good);
+          s.bodies.set(`${FEED}.sig`, signature(Buffer.from("another feed")));
+        },
+        "bad-signature",
+      ],
+      [
+        "a signature by a key not on the list",
+        (s) => {
+          const feed = serve(s, good);
+          s.bodies.set(`${FEED}.sig`, signature(feed, OTHER.privateKey));
+        },
+        "bad-signature",
+      ],
+      [
+        "a feed changed by one byte after signing",
+        (s) => {
+          const feed = serve(s, good);
+          const changed = Buffer.from(feed);
+          changed[changed.indexOf("2.0.0") + 4] = "1".charCodeAt(0);
+          s.bodies.set(FEED, changed);
+        },
+        "bad-signature",
+      ],
+      [
+        "a signature file with extra bytes",
+        (s) => {
+          const feed = serve(s, good);
+          s.bodies.set(`${FEED}.sig`, Buffer.concat([signature(feed), Buffer.from("AAAA\n")]));
+        },
+        "bad-signature",
+      ],
+      [
+        "a signature file with two line breaks",
+        (s) => {
+          const feed = serve(s, good);
+          s.bodies.set(`${FEED}.sig`, Buffer.concat([signature(feed), Buffer.from("\n")]));
+        },
+        "bad-signature",
+      ],
+      [
+        "a missing signature",
+        (s) => void (serve(s, good), s.bodies.delete(`${FEED}.sig`)),
+        "no-feed",
+      ],
+      [
+        "a feed past its bound",
+        (s) => {
+          const feed = Buffer.concat([serve(s, good), Buffer.alloc(16 * 1024, 0x20)]);
+          s.bodies.set(FEED, feed);
+          s.bodies.set(`${FEED}.sig`, signature(feed));
+        },
+        "no-feed",
+      ],
+      ["a valid old feed replayed", (s) => void serve(s, good, { version: "0.9.0" }), "not-newer"],
+      [
+        "a version the same by its order but not by its name",
+        (s) => void serve(s, good, { version: "1.0.0+again" }),
+        "not-newer",
+      ],
+      ["a feed of another format", (s) => void serve(s, good, { format: 2 }), "bad-feed"],
+      [
+        "a feed whose version is not one",
+        (s) => void serve(s, good, { version: "../2" }),
+        "bad-feed",
+      ],
+      [
+        "no entry for this system",
+        (s) => void serve(s, good, { files: { "darwin-arm64": {} } }),
+        "no-file",
+      ],
+      [
+        "an http address",
+        (s) => void serve(s, good, { file: { url: "http://files.example/p.tar.gz" } }),
+        "bad-feed",
+      ],
+      [
+        "a size too large",
+        (s) => void serve(s, good, { file: { size: MAX_PACKAGE_BYTES + 1 } }),
+        "bad-feed",
+      ],
+      [
+        "a size that is not whole",
+        (s) => void serve(s, good, { file: { size: 10.5 } }),
+        "bad-feed",
+      ],
+      [
+        "a hash that is not one",
+        (s) => void serve(s, good, { file: { sha256: "ab" } }),
+        "bad-feed",
+      ],
+      [
+        "a wrong hash",
+        (s) => void serve(s, good, { file: { sha256: "0".repeat(64) } }),
+        "bad-download",
+      ],
+      [
+        "a download shorter than the feed's size",
+        (s) => void (serve(s, good), s.bodies.set(PACKAGE, good.subarray(0, good.length - 1))),
+        "bad-download",
+      ],
+      [
+        "an archive with a path that climbs out",
+        (s) => void serve(s, withItem({ name: `${top}/../../escaped`, body: "x" })),
+        "bad-package",
+      ],
+      [
+        "an archive with an absolute path",
+        (s) => void serve(s, withItem({ name: join(outside, "escaped"), body: "x" })),
+        "bad-package",
+      ],
+      [
+        "an archive with a link pointing out",
+        (s) => void serve(s, withItem({ name: `${top}/lib/out`, type: "2", link: "../../.." })),
+        "bad-package",
+      ],
+      [
+        "an archive with a link to an absolute path",
+        (s) => void serve(s, withItem({ name: `${top}/lib/out`, type: "2", link: outside })),
+        "bad-package",
+      ],
+      [
+        "an archive whose pax header names a path outside",
+        (s) =>
+          void serve(
+            s,
+            tarOf([
+              ...packageItems("2.0.0"),
+              { name: "PaxHeader", type: "x", body: paxRecord("path", "../escaped") },
+              { name: `${top}/harmless`, body: "x" },
+            ]),
+          ),
+        "bad-package",
+      ],
+      [
+        "an archive with an entry beside its folder",
+        (s) => void serve(s, withItem({ name: "beside", body: "x" })),
+        "bad-package",
+      ],
+      [
+        "an archive with a missing file",
+        (s) =>
+          void serve(
+            s,
+            tarOf(packageItems("2.0.0").filter((item) => !item.name.endsWith("engine.mjs"))),
+          ),
+        "bad-package",
+      ],
+      [
+        "an archive that is not gzip",
+        (s) => void serve(s, Buffer.from("not an archive at all")),
+        "bad-package",
+      ],
+      [
+        "a new version that answers another version",
+        (s) => void serve(s, tarOf(packageItems("2.0.0", "2.0.1"))),
+        "bad-package",
+      ],
+      [
+        "a new version that never answers",
+        (s) => void serve(s, tarOf(packageItems("2.0.0", null))),
+        "bad-package",
+        { waits: { version: 300 } },
+      ],
+    ];
+    for (const [cause, set, reason, change] of cases) {
+      it(`for ${cause}`, async () => {
+        const s = stand();
+        set(s);
+        const before = tree(s.root);
+        expect(await s.update(["--json"], change)).toBe(reason);
+        // The command prints the refusal's word (`bin.ts`); before it, nothing was said.
+        expect(s.printed()).toBe("");
+        expect(tree(s.root)).toEqual(before);
+        expect(readdirSync(outside)).toEqual([]);
+        expect(s.service).toEqual([]);
+        // Nothing after the signature is read from a feed that did not pass it.
+        if (reason === "bad-signature") expect(s.fetched).toEqual([FEED, `${FEED}.sig`]);
+        // An archive's listing is read, and refused, before `tar` sees it.
+        if (
+          ["climbs", "absolute", "pointing", "pax", "beside", "missing"].some((w) =>
+            cause.includes(w),
+          )
+        ) {
+          expect(s.ran).toEqual([]);
+        }
+      });
+    }
+
+    it("for a hard link, a device or a name given twice", async () => {
+      for (const item of [
+        { name: `${top}/lib/hard`, type: "1", link: `${top}/lib/node` },
+        { name: `${top}/lib/fifo`, type: "6" },
+        { name: `${top}/lib/NODE`, body: "x" },
+      ] as const) {
+        const s = stand();
+        serve(s, tarOf([...packageItems("2.0.0"), item as unknown as Item]));
+        const before = tree(s.root);
+        expect(await s.update(["--json"])).toBe("bad-package");
+        expect(tree(s.root)).toEqual(before);
+        expect(s.ran).toEqual([]);
+      }
+    });
+
+    it("for a download longer than the feed's size, stopped the moment more arrives", async () => {
+      const s = stand();
+      serve(s, good);
+      let pulled = 0;
+      let cancelled = false;
+      s.bodies.set(
+        PACKAGE,
+        () =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              pull(controller) {
+                pulled += 1;
+                controller.enqueue(new Uint8Array(good.length));
+                if (pulled === 1000) controller.close();
+              },
+              cancel() {
+                cancelled = true;
+              },
+            }),
+          ),
+      );
+      const before = tree(s.root);
+      expect(await s.update(["--json"])).toBe("bad-download");
+      expect(tree(s.root)).toEqual(before);
+      expect(cancelled).toBe(true);
+      expect(pulled).toBeLessThan(5);
+    });
+  });
+
+  describe("on macOS", () => {
+    const mac = topOf("2.0.0", "darwin-arm64");
+
+    it("checks the new Node program is signed by the build's team", async () => {
+      const s = stand(["1.0.0"], "darwin");
+      serve(s, systemPackage("2.0.0", "darwin-arm64"));
+      expect(await s.update(["--json"], { team: SIGNED_BY })).toBeUndefined();
+      const asked = s.ran.filter((each) => each.command[0] === "codesign");
+      expect(asked.map((each) => each.command)).toEqual([
+        [
+          "codesign",
+          "--verify",
+          "--strict",
+          "-R",
+          `=anchor apple generic and certificate leaf[subject.OU] = "${SIGNED_BY}"`,
+          expect.stringMatching(new RegExp(`/unpacked/${mac}/lib/node$`)),
+        ],
+      ]);
+      expect(asked[0]!.env).toEqual({ PATH: "/usr/bin:/bin" });
+    });
+
+    it("refuses a Node program another team signed", async () => {
+      const s = stand(["1.0.0"], "darwin");
+      serve(s, systemPackage("2.0.0", "darwin-arm64"));
+      const before = tree(s.root);
+      expect(await s.update(["--json"], { team: "ABCDE12345" })).toBe("bad-package");
+      expect(tree(s.root)).toEqual(before);
+      // Refused before the new version is run.
+      expect(s.ran.some((each) => each.command.includes("--version"))).toBe(false);
+    });
+
+    it("skips the check in a build with no team", async () => {
+      const s = stand(["1.0.0"], "darwin");
+      serve(s, systemPackage("2.0.0", "darwin-arm64"));
+      expect(await s.update(["--json"])).toBeUndefined();
+      expect(s.ran.map((each) => each.command[0])).not.toContain("codesign");
+    });
+  });
+
+  describe("the swap", () => {
+    it("never leaves a moment with no current", async () => {
+      const root = layout(["1.0.0", "2.0.0"]);
+      const link = join(root, "current");
+      // Another process reads the link as fast as it can while this one swaps it.
+      const reader = spawn(
+        process.execPath,
+        [
+          "-e",
+          // Missing is ENOENT from either look. A read of the link's text that races the rename
+          // can fail otherwise on macOS (EINVAL, seen there): the link is there all the same.
+          `const fs = require("node:fs"); let read = 0, missing = 0; const end = Date.now() + 1500;
+           while (Date.now() < end) {
+             try { if (fs.lstatSync(process.argv[1]).isSymbolicLink()) read++; else missing++; } catch { missing++; }
+             try { fs.readlinkSync(process.argv[1]); } catch (error) { if (error.code === "ENOENT") missing++; }
+           }
+           process.stdout.write(JSON.stringify({ read, missing }));`,
+          link,
+        ],
+        { stdio: ["ignore", "pipe", "inherit"] },
+      );
+      let said = "";
+      reader.stdout.on("data", (chunk: Buffer) => (said += chunk.toString("utf8")));
+      const ended = new Promise((resolve) => reader.once("close", resolve));
+      let swaps = 0;
+      let done = false;
+      void ended.then(() => (done = true));
+      while (!done) {
+        swapLink(root, "current", swaps % 2 === 0 ? "2.0.0" : "1.0.0");
+        swaps += 1;
+        if (swaps % 20 === 0) await new Promise((resolve) => setImmediate(resolve));
+      }
+      const { read, missing } = JSON.parse(said) as { read: number; missing: number };
+      expect(missing).toBe(0);
+      expect(read).toBeGreaterThan(0);
+      expect(swaps).toBeGreaterThan(100);
+      expect(readdirSync(root).sort()).toEqual(["1.0.0", "2.0.0", "current"]);
+    });
+
+    it("after a crash between the move and the swap, runs on and takes the folder left", async () => {
+      // As a crash leaves it: the new version's folder there, `current` still at the old one.
+      const s = stand();
+      mkdirSync(join(s.root, "2.0.0", "lib"), { recursive: true });
+      writeFileSync(join(s.root, "2.0.0", "lib", "node"), "half of something");
+      expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+      serve(s, systemPackage("2.0.0"));
+      expect(await s.update(["--json"])).toBeUndefined();
+      expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+      expect(readFileSync(join(s.root, "2.0.0", "lib", "node"), "utf8")).toBe(standInNode("2.0.0"));
+    });
+  });
+
+  describe("going back", () => {
+    it("happens by itself when the new version's engine does not come up", async () => {
+      const s = stand();
+      await installService(s);
+      s.comesUp = false;
+      serve(s, systemPackage("2.0.0"));
+      expect(await s.update(["--json"])).toBe("rolled-back");
+      expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+      expect(existsSync(join(s.root, "previous"))).toBe(false);
+      // Restarted on the new version, then on the old; the new folder is not kept.
+      expect(restarts(s)).toBe(2);
+      expect(s.engine).toBe("1.0.0");
+      expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "current"]);
+    });
+
+    it("says so to a person, naming only the version that ran", async () => {
+      const s = stand();
+      await installService(s);
+      s.comesUp = false;
+      serve(s, systemPackage("2.0.0"));
+      await expect(runUpdate(s.options())).rejects.toThrow(
+        new Refusal(
+          "The new version did not come up, so the engine is back on 1.0.0, the version it ran.",
+          "rolled-back",
+        ),
+      );
+    });
+
+    it("by --back, to the version kept, fetching nothing", async () => {
+      const s = stand();
+      await installService(s);
+      serve(s, systemPackage("2.0.0"));
+      expect(await s.update(["--json"])).toBeUndefined();
+      s.service.length = 0;
+      s.fetched.length = 0;
+      const printed = s.printed().length;
+      expect(await s.update(["--back", "--json"], { version: "2.0.0" })).toBeUndefined();
+      expect(JSON.parse(s.printed().slice(printed))).toEqual({
+        back: true,
+        from: "2.0.0",
+        to: "1.0.0",
+      });
+      expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+      expect(readlinkSync(join(s.root, "previous"))).toBe("2.0.0");
+      expect(s.fetched).toEqual([]);
+      expect(restarts(s)).toBe(1);
+      expect(s.engine).toBe("1.0.0");
+    });
+
+    it("refuses no-previous with no version kept", async () => {
+      const s = stand();
+      const before = tree(s.root);
+      expect(await s.update(["--back", "--json"])).toBe("no-previous");
+      expect(tree(s.root)).toEqual(before);
+      // A previous link that names the version in use, or a folder without its files.
+      symlinkSync("1.0.0", join(s.root, "previous"));
+      expect(await s.update(["--back", "--json"])).toBe("no-previous");
+      mkdirSync(join(s.root, "0.9.0"));
+      swapLink(s.root, "previous", "0.9.0");
+      expect(await s.update(["--back", "--json"])).toBe("no-previous");
+      expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+      expect(s.fetched).toEqual([]);
+    });
+  });
+
+  describe("outside a packaged layout", () => {
+    it("refuses, and fetches nothing", async () => {
+      const s = stand();
+      serve(s, systemPackage("2.0.0"));
+      const checkout = "/made/up/person/clawtrate/packages/engine/src/bin.ts";
+      const cases: Partial<UpdateOptions>[] = [
+        { node: process.execPath, entry: checkout, version: "source" },
+        { entry: "/made/up/person/engine/dist/engine.mjs", version: "unversioned" },
+        // A layout's own files, from a build with no version.
+        { version: "unversioned" },
+        // A version that is not the one `current` names.
+        { node: join(s.root, "1.0.0", "lib", "node"), version: "1.0.1" },
+      ];
+      for (const change of cases) {
+        expect(await s.update(["--json"], change)).toBe("not-packaged");
+        expect(await s.update(["--back", "--json"], change)).toBe("not-packaged");
+      }
+      expect(s.fetched).toEqual([]);
+    });
+  });
+
+  it("refuses root and arguments it does not take before anything is fetched", async () => {
+    const s = stand();
+    serve(s, systemPackage("2.0.0"));
+    expect(await s.update(["--json"], { euid: 0 })).toBe("root");
+    for (const argv of [["--feed", FEED], ["now"], ["--key", KEY.pem]]) {
+      expect(await s.update(argv)).toBe("usage");
+    }
+    expect(s.fetched).toEqual([]);
+  });
+});
+
+describe("the keys", () => {
+  it("are exactly the release's one key, in a module of its own", async () => {
+    expect(UPDATE_KEYS).toEqual([
+      "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAI0uuwTIWBmSsmnOkEr2n29q10RrY+6lIOAnZJ27TqSM=\n-----END PUBLIC KEY-----\n",
+    ]);
+    expect(Object.keys(await import("../src/update-keys.ts"))).toEqual(["UPDATE_KEYS"]);
+    expect(UPDATE_KEYS).not.toContain(KEY.pem);
+    expect(UPDATE_FEED).toBe("https://clawtrate.dev/updates/engine/feed.json");
+  });
+});

@@ -28,6 +28,26 @@ export type RefusalReason =
   | "unit-value"
   /** A Mac with nobody logged in at its screen, so the service has no session to load into. */
   | "no-session"
+  /** `update`: the engine was not run from a release package, so it can't update itself. */
+  | "not-packaged"
+  /** `update`: the feed or its signature could not be fetched. */
+  | "no-feed"
+  /** `update`: the feed is not signed by a key the engine holds. */
+  | "bad-signature"
+  /** `update`: the signed feed can't be read as a release. */
+  | "bad-feed"
+  /** `update`: the release has no package for this system and architecture. */
+  | "no-file"
+  /** `update`: the feed's version is older than the running one. */
+  | "not-newer"
+  /** `update`: the package's size or hash is not the feed's. */
+  | "bad-download"
+  /** `update`: the package's contents, signature or version did not pass. */
+  | "bad-package"
+  /** `update`: the new version's engine did not come up, so the one that ran before is back. */
+  | "rolled-back"
+  /** `update --back`: no earlier version is kept. */
+  | "no-previous"
   /** Anything else. */
   | "failed";
 

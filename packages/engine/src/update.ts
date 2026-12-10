@@ -1,0 +1,784 @@
+// `clawtrate-engine update [--json]`: a packaged engine brings itself to the newest release, from
+// the signed feed at `UPDATE_FEED`; `update --back` goes back to the one version kept before it.
+// Each step takes nothing from what has not passed the step before it: the feed's signature is
+// checked over the bytes fetched before they are read, the package is checked against the signed
+// feed before it is unpacked, and the unpacked folder is checked before anything in it runs.
+// The feed's address and the keys are the build's own: `runUpdate` takes them, the fetch and the
+// programs it runs from its caller, and the command (`bin.ts`) gives only the constants.
+import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
+import {
+  closeSync,
+  createReadStream,
+  createWriteStream,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  readlinkSync,
+  readSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+import type { Writable } from "node:stream";
+import { Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { setTimeout as sleep } from "node:timers/promises";
+import { parseArgs } from "node:util";
+import { createGunzip } from "node:zlib";
+import type { ControlAnswer } from "./control.ts";
+import { Refusal, type RefusalReason } from "./refusal.ts";
+import {
+  CURRENT_LINK,
+  packagedService,
+  rootRefused,
+  stableProgram,
+  type PackagedService,
+  type ServiceOptions,
+  type ServiceRun,
+} from "./service.ts";
+import { compareVersions, TEAM_ID_PATTERN, VERSION_PATTERN } from "./version.ts";
+
+/** The release feed; its signature is beside it, at the same address with `.sig`. */
+export const UPDATE_FEED = "https://clawtrate.dev/updates/engine/feed.json";
+/** The link beside `current` that names the one version kept from before. */
+export const PREVIOUS_LINK = "previous";
+
+/** `feed.json` is refused past this size. */
+export const MAX_FEED_BYTES = 16 * 1024;
+/** `feed.json.sig` is refused past this size: 88 characters of base64 and a line break. */
+export const MAX_SIGNATURE_BYTES = 256;
+/** A feed's `size` must be at most this. */
+export const MAX_PACKAGE_BYTES = 256 * 1024 * 1024;
+/** The archive inside a package is refused past this size, unpacked. */
+export const MAX_UNPACKED_BYTES = 1024 * 1024 * 1024;
+/** An archive with more entries than this is refused. */
+export const MAX_ARCHIVE_ENTRIES = 10_000;
+/** An archive's long name or extended header is refused past this size. */
+const MAX_HEADER_DATA = 64 * 1024;
+/** Redirects followed for one fetch, each to https only. */
+export const MAX_REDIRECTS = 5;
+
+/** How long each step may take, in milliseconds. */
+export const UPDATE_WAITS = {
+  /** Each of `feed.json` and its signature, redirects included. */
+  feed: 30_000,
+  /** The package. */
+  download: 10 * 60_000,
+  /** `tar` unpacking it. */
+  unpack: 2 * 60_000,
+  /** `codesign` checking its Node program. */
+  codesign: 30_000,
+  /** The new version answering `--version --json`. */
+  version: 15_000,
+  /** The service's engine answering on the new version after its restart. */
+  up: 60_000,
+};
+/** How often the service's engine is asked for its version while it comes up. */
+const UP_POLL_MS = 500;
+
+/** The system's own programs, `tar` and `codesign`, are looked for here alone. */
+const SYSTEM_ENV: Readonly<Record<string, string>> = { PATH: "/usr/bin:/bin" };
+
+/** Fetches one address, never following a redirect itself; the real one is Node's `fetch`. */
+export type UpdateFetch = (
+  url: string,
+  init: { redirect: "manual"; signal: AbortSignal },
+) => Promise<Response>;
+
+/** Runs a program, never through a shell, with this environment alone; the real one is `runBounded`. */
+export type UpdateRun = (
+  command: readonly string[],
+  options: { deadline: number; env: Readonly<Record<string, string>>; cwd?: string },
+) => Promise<ServiceRun>;
+
+export interface UpdateOptions {
+  /** The arguments after `update`. */
+  argv: readonly string[];
+  platform: NodeJS.Platform;
+  arch: string;
+  euid: number;
+  /** The running engine: its Node program, its entry file and its version. */
+  node: string;
+  entry: string;
+  version: string;
+  /** The team a package's Node program must be signed by on macOS; none skips that check. */
+  team: string | undefined;
+  /** The feed's address and the keys its signature is checked against: the build's own. */
+  feed: string;
+  keys: readonly string[];
+  fetch: UpdateFetch;
+  run: UpdateRun;
+  /** Where the service's unit is, and how its programs are run (`service.ts`). */
+  service: Pick<ServiceOptions, "unitFolder" | "uid" | "starter">;
+  /** Asks the engine on `home` for its status; rejects when none answers. */
+  ask: (home: string) => Promise<ControlAnswer>;
+  stdout: Writable;
+  /** Shorter waits, for tests. */
+  waits?: Partial<typeof UPDATE_WAITS>;
+}
+
+type UpdateRefusal = Extract<
+  RefusalReason,
+  | "not-packaged"
+  | "no-feed"
+  | "bad-signature"
+  | "bad-feed"
+  | "no-file"
+  | "not-newer"
+  | "bad-download"
+  | "bad-package"
+  | "busy"
+  | "no-previous"
+  | "usage"
+  | "failed"
+>;
+
+/** One fixed sentence a refusal: none carries anything the feed or a package said. */
+const LINES: Readonly<Record<UpdateRefusal, string>> = {
+  "not-packaged":
+    "This engine was not run from a release package, so it can't update itself; update it the way it was installed.",
+  "no-feed": "The update feed could not be fetched; nothing is changed.",
+  "bad-signature": "The update feed is not signed by a key this engine holds; nothing is changed.",
+  "bad-feed": "The update feed can't be read as a release; nothing is changed.",
+  "no-file": "The release has no package for this system; nothing is changed.",
+  "not-newer": "The update feed offers an older version than this one; nothing is changed.",
+  "bad-download": "The package did not download whole and as signed; nothing is changed.",
+  "bad-package": "The package did not pass its checks; nothing is changed.",
+  busy: "The folder of the version offered is the one in use; nothing is changed.",
+  "no-previous": "No version from before is kept to go back to.",
+  usage: "Use: clawtrate-engine update [--back] [--json]",
+  failed:
+    "The update could not be finished: a file or folder of the engine's could not be changed.",
+};
+
+const refuse = (reason: UpdateRefusal): Refusal => new Refusal(LINES[reason], reason);
+
+/** A folder's identity, following links; undefined when there is nothing there. */
+function identity(path: string): { dev: number; ino: number } | undefined {
+  try {
+    const { dev, ino } = statSync(path);
+    return { dev, ino };
+  } catch {
+    return undefined;
+  }
+}
+
+const sameFolder = (a: string, b: string): boolean => {
+  const [x, y] = [identity(a), identity(b)];
+  return x !== undefined && y !== undefined && x.dev === y.dev && x.ino === y.ino;
+};
+
+const isFile = (path: string): boolean => {
+  try {
+    return lstatSync(path).isFile();
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * The packaged layout the engine runs from: `<root>/<version>/lib/{node,engine.mjs}`, with
+ * `<root>/current` the version's own folder. Anything else is refused `not-packaged`.
+ */
+function packagedRoot(node: string, entry: string, version: string): string {
+  if (!VERSION_PATTERN.test(version) || !stableProgram(node, entry).current) {
+    throw refuse("not-packaged");
+  }
+  const root = dirname(dirname(dirname(entry)));
+  if (!sameFolder(join(root, CURRENT_LINK), join(root, version))) throw refuse("not-packaged");
+  return root;
+}
+
+/**
+ * Points the link `name` in `root` at `target` with no moment without it: a new link beside it,
+ * renamed over it.
+ */
+export function swapLink(root: string, name: string, target: string): void {
+  const fresh = join(root, `.${name}-${randomBytes(6).toString("hex")}`);
+  symlinkSync(target, fresh);
+  try {
+    renameSync(fresh, join(root, name));
+  } catch (error) {
+    rmSync(fresh, { force: true });
+    throw error;
+  }
+}
+
+const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+
+/**
+ * Fetches `url` over https, following at most `MAX_REDIRECTS` redirects, each to https, and hands
+ * each piece of the body to `take`. Past `limit` bytes it stops before taking the piece that went
+ * over; past `deadline` milliseconds, all of it included, it stops. Gives the bytes taken.
+ */
+async function fetchBounded(
+  fetch: UpdateFetch,
+  url: string,
+  limit: number,
+  deadline: number,
+  take: (piece: Uint8Array) => void,
+): Promise<number> {
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), deadline);
+  try {
+    let at = new URL(url);
+    for (let hops = 0; ; hops += 1) {
+      if (at.protocol !== "https:") throw new Error("Not https.");
+      const response = await fetch(at.href, { redirect: "manual", signal: stop.signal });
+      if (REDIRECTS.has(response.status)) {
+        await response.body?.cancel();
+        const location = response.headers.get("location");
+        if (location === null || hops === MAX_REDIRECTS) throw new Error("A redirect too many.");
+        at = new URL(location, at);
+        continue;
+      }
+      if (response.status !== 200 || response.body === null) {
+        await response.body?.cancel();
+        throw new Error("Not found.");
+      }
+      const length = response.headers.get("content-length");
+      if (length !== null && Number(length) > limit) {
+        await response.body.cancel();
+        throw new Error("Too long.");
+      }
+      const reader = response.body.getReader();
+      let size = 0;
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) return size;
+          size += value.byteLength;
+          if (size > limit) throw new Error("Too long.");
+          take(value);
+        }
+      } finally {
+        await reader.cancel().catch(() => undefined);
+      }
+    }
+  } finally {
+    clearTimeout(timer);
+    stop.abort();
+  }
+}
+
+async function fetchSmall(
+  fetch: UpdateFetch,
+  url: string,
+  limit: number,
+  deadline: number,
+): Promise<Buffer> {
+  const pieces: Uint8Array[] = [];
+  try {
+    await fetchBounded(fetch, url, limit, deadline, (piece) => pieces.push(piece));
+  } catch {
+    throw refuse("no-feed");
+  }
+  return Buffer.concat(pieces);
+}
+
+/** Whether `signature`, the signature file's bytes, is a key's in `keys` over exactly `feed`. */
+export function signedBy(
+  keys: readonly string[],
+  feed: Uint8Array,
+  signature: Uint8Array,
+): boolean {
+  let text = Buffer.from(signature).toString("latin1");
+  if (text.endsWith("\n")) text = text.slice(0, -1);
+  // 64 bytes in base64, and nothing else.
+  if (!/^[A-Za-z0-9+/]{86}==$/.test(text)) return false;
+  const bytes = Buffer.from(text, "base64");
+  return keys.some((pem) => {
+    try {
+      const key = createPublicKey(pem);
+      return key.asymmetricKeyType === "ed25519" && verify(null, feed, key, bytes);
+    } catch {
+      return false;
+    }
+  });
+}
+
+interface Release {
+  version: string;
+  url: string;
+  size: number;
+  sha256: string;
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** The release for `system` in a feed whose signature has been checked. */
+function readFeed(bytes: Buffer, system: string): Release {
+  let feed: unknown;
+  try {
+    feed = JSON.parse(bytes.toString("utf8"));
+  } catch {
+    throw refuse("bad-feed");
+  }
+  if (!isObject(feed) || feed.format !== 1 || !isObject(feed.files)) throw refuse("bad-feed");
+  const { version, files } = feed;
+  if (typeof version !== "string" || !VERSION_PATTERN.test(version)) throw refuse("bad-feed");
+  if (!Object.hasOwn(files, system)) throw refuse("no-file");
+  const file = files[system];
+  if (!isObject(file)) throw refuse("bad-feed");
+  const { url, size, sha256 } = file;
+  let https = false;
+  try {
+    https = typeof url === "string" && new URL(url).protocol === "https:";
+  } catch {
+    // Not an address.
+  }
+  if (
+    !https ||
+    typeof size !== "number" ||
+    !Number.isSafeInteger(size) ||
+    size <= 0 ||
+    size > MAX_PACKAGE_BYTES ||
+    typeof sha256 !== "string" ||
+    !/^[0-9a-fA-F]{64}$/.test(sha256)
+  ) {
+    throw refuse("bad-feed");
+  }
+  return { version, url: url as string, size, sha256: sha256.toLowerCase() };
+}
+
+/** Downloads the release's package to `file`: exactly its size, and its SHA-256. */
+async function download(
+  fetch: UpdateFetch,
+  release: Release,
+  file: string,
+  deadline: number,
+): Promise<void> {
+  const hash = createHash("sha256");
+  const fd = openSync(file, "wx", 0o600);
+  let size: number;
+  try {
+    size = await fetchBounded(fetch, release.url, release.size, deadline, (piece) => {
+      hash.update(piece);
+      for (let at = 0; at < piece.byteLength;) at += writeSync(fd, piece, at);
+    });
+  } catch {
+    throw refuse("bad-download");
+  } finally {
+    closeSync(fd);
+  }
+  if (size !== release.size || hash.digest("hex") !== release.sha256) throw refuse("bad-download");
+}
+
+/** One entry of a tar archive, as `tar` reads it. */
+export interface TarEntry {
+  name: string;
+  /** The type flag: `0` a file, `5` a folder, `2` a link, and the others. */
+  type: string;
+  /** A link's target. */
+  link: string;
+}
+
+const text = (bytes: Buffer): string => {
+  const end = bytes.indexOf(0);
+  return bytes.subarray(0, end === -1 ? bytes.length : end).toString("utf8");
+};
+
+const octal = (bytes: Buffer): number => {
+  // A number in base 256 is never needed under the bounds here.
+  if ((bytes[0]! & 0x80) !== 0) throw new Error("A number in base 256.");
+  const digits = text(bytes).trim();
+  if (!/^[0-7]*$/.test(digits)) throw new Error("Not a number.");
+  return digits === "" ? 0 : Number.parseInt(digits, 8);
+};
+
+/** The records of a pax extended header: `<length> <key>=<value>\n`. */
+function paxRecords(data: Buffer): Map<string, string> {
+  const records = new Map<string, string>();
+  let at = 0;
+  while (at < data.length) {
+    const space = data.indexOf(0x20, at);
+    const length = Number(data.subarray(at, space).toString("latin1"));
+    if (space === -1 || !Number.isSafeInteger(length) || length <= 0 || at + length > data.length) {
+      throw new Error("A broken pax record.");
+    }
+    const record = data.subarray(space + 1, at + length).toString("utf8");
+    const equals = record.indexOf("=");
+    if (equals === -1 || !record.endsWith("\n")) throw new Error("A broken pax record.");
+    records.set(record.slice(0, equals), record.slice(equals + 1, -1));
+    at += length;
+  }
+  return records;
+}
+
+/**
+ * The entries of the tar archive in `file`, read here before `tar` sees it: ustar names with their
+ * prefix, pax `path` and `linkpath`, GNU long names. Anything that would change where an entry's
+ * data lies or what it is named in another way (a pax `size`, a GNU sparse name) is refused.
+ */
+export function listTar(file: string): TarEntry[] {
+  const fd = openSync(file, "r");
+  try {
+    const total = fstatSync(fd).size;
+    const read = (at: number, length: number): Buffer => {
+      const bytes = Buffer.alloc(length);
+      if (at + length > total || readSync(fd, bytes, 0, length, at) !== length) {
+        throw new Error("The archive ends early.");
+      }
+      return bytes;
+    };
+    const entries: TarEntry[] = [];
+    let pax = new Map<string, string>();
+    let longName: string | undefined;
+    let longLink: string | undefined;
+    for (let at = 0; ;) {
+      const header = read(at, 512);
+      if (header.every((byte) => byte === 0)) return entries;
+      let sum = 0;
+      for (let i = 0; i < 512; i += 1) sum += i >= 148 && i < 156 ? 0x20 : header[i]!;
+      if (sum !== octal(header.subarray(148, 156))) throw new Error("A broken header.");
+      const size = octal(header.subarray(124, 136));
+      const type = header[156] === 0 ? "0" : String.fromCharCode(header[156]!);
+      const dataAt = at + 512;
+      at = dataAt + Math.ceil(size / 512) * 512;
+      if (at > total) throw new Error("The archive ends early.");
+      const data = (): Buffer => {
+        if (size > MAX_HEADER_DATA) throw new Error("A header too long.");
+        return read(dataAt, size);
+      };
+      if (type === "x" || type === "g") {
+        const records = paxRecords(data());
+        for (const key of records.keys()) {
+          const named = key === "path" || key === "linkpath";
+          if (key === "size" || key.startsWith("GNU.sparse") || (type === "g" && named)) {
+            throw new Error("A pax record that is not taken.");
+          }
+        }
+        if (type === "x") pax = records;
+        continue;
+      }
+      if (type === "L") longName = text(data());
+      else if (type === "K") longLink = text(data());
+      if (type === "L" || type === "K") continue;
+      const prefix =
+        header.subarray(257, 263).toString("latin1") === "ustar\0"
+          ? text(header.subarray(345, 500))
+          : "";
+      const own = text(header.subarray(0, 100));
+      entries.push({
+        name: pax.get("path") ?? longName ?? (prefix === "" ? own : `${prefix}/${own}`),
+        type,
+        link: pax.get("linkpath") ?? longLink ?? text(header.subarray(157, 257)),
+      });
+      pax = new Map();
+      longName = longLink = undefined;
+      if (entries.length > MAX_ARCHIVE_ENTRIES) throw new Error("Too many entries.");
+    }
+  } finally {
+    closeSync(fd);
+  }
+}
+
+const hasControlCharacter = (value: string): boolean =>
+  [...value].some((char) => char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f);
+
+/**
+ * Whether every entry stays inside the one folder `top`: files, folders and links only, no
+ * absolute path, no `..`, no name twice, and links that point only down, never out or up; and the
+ * engine's two files are there as files.
+ */
+export function entriesStayIn(entries: readonly TarEntry[], top: string): boolean {
+  const seen = new Set<string>();
+  const files = new Set<string>();
+  for (const { name, type, link } of entries) {
+    if (!["0", "5", "2"].includes(type) || name.startsWith("/") || hasControlCharacter(name)) {
+      return false;
+    }
+    const parts = name.split("/").filter((part) => part !== "" && part !== ".");
+    if (parts.includes("..")) return false;
+    // `./`, the archive's own folder.
+    if (parts.length === 0 && type === "5") continue;
+    if (parts[0] !== top || (parts.length === 1 && type !== "5")) return false;
+    // A file system that does not tell case apart takes two names that differ in case for one.
+    const key = parts.join("/").toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    if (type === "2") {
+      const to = link.split("/");
+      if (link === "" || link.startsWith("/") || to.includes("..") || hasControlCharacter(link)) {
+        return false;
+      }
+    }
+    if (type === "0") files.add(parts.slice(1).join("/"));
+  }
+  return files.has("lib/node") && files.has("lib/engine.mjs");
+}
+
+/** Unpacks `archive` into `temp` and gives the package's folder there, or refuses `bad-package`. */
+async function unpack(
+  run: UpdateRun,
+  archive: string,
+  temp: string,
+  top: string,
+  deadline: number,
+): Promise<string> {
+  const tar = join(temp, "package.tar");
+  let size = 0;
+  const bounded = new Transform({
+    transform(piece: Buffer, _encoding, done) {
+      size += piece.length;
+      done(size > MAX_UNPACKED_BYTES ? new Error("Too large.") : null, piece);
+    },
+  });
+  let entries: TarEntry[];
+  try {
+    await pipeline(
+      createReadStream(archive),
+      createGunzip(),
+      bounded,
+      createWriteStream(tar, { flags: "wx", mode: 0o600 }),
+    );
+    entries = listTar(tar);
+  } catch {
+    throw refuse("bad-package");
+  }
+  if (!entriesStayIn(entries, top)) throw refuse("bad-package");
+  const into = join(temp, "unpacked");
+  mkdirSync(into);
+  const ran = await run(["tar", "-x", "-f", tar, "-C", into], { deadline, env: SYSTEM_ENV });
+  const folder = join(into, top);
+  const whole =
+    ran.code === 0 &&
+    readdirSync(into).join("/") === top &&
+    lstatSync(folder).isDirectory() &&
+    isFile(join(folder, "lib", "node")) &&
+    isFile(join(folder, "lib", "engine.mjs"));
+  if (!whole) throw refuse("bad-package");
+  return folder;
+}
+
+/** The requirement that a program be signed with a Developer ID of `team`. */
+export const teamRequirement = (team: string): string =>
+  `=anchor apple generic and certificate leaf[subject.OU] = "${team}"`;
+
+/** Refuses `bad-package` unless `node` is signed by `team`, as the system's `codesign` checks. */
+async function checkTeam(run: UpdateRun, node: string, team: string, deadline: number) {
+  if (!TEAM_ID_PATTERN.test(team)) throw refuse("bad-package");
+  const command = ["codesign", "--verify", "--strict", "-R", teamRequirement(team), node];
+  if ((await run(command, { deadline, env: SYSTEM_ENV })).code !== 0) throw refuse("bad-package");
+}
+
+/** Refuses `bad-package` unless the package's own engine says it is `version`. */
+async function checkVersion(run: UpdateRun, folder: string, version: string, deadline: number) {
+  const lib = join(folder, "lib");
+  const command = [join(lib, "node"), join(lib, "engine.mjs"), "--version", "--json"];
+  const ran = await run(command, { deadline, env: {}, cwd: folder });
+  let said: unknown;
+  try {
+    said = JSON.parse(ran.stdout);
+  } catch {
+    // Said nothing a program reads.
+  }
+  if (ran.code !== 0 || !isObject(said) || said.version !== version) throw refuse("bad-package");
+}
+
+/**
+ * Moves the checked folder to `<root>/<version>`. A folder of that name already there is not
+ * trusted: it is removed, unless it is the one `current` names.
+ */
+function place(root: string, version: string, folder: string): void {
+  const target = join(root, version);
+  let there = false;
+  try {
+    lstatSync(target);
+    there = true;
+  } catch {
+    // Nothing there.
+  }
+  if (there) {
+    if (sameFolder(join(root, CURRENT_LINK), target)) throw refuse("busy");
+    rmSync(target, { recursive: true, force: true });
+  }
+  renameSync(folder, target);
+}
+
+/** Removes every version's folder but the ones `current` and `previous` name. */
+function removeOlder(root: string): void {
+  const current = identity(join(root, CURRENT_LINK));
+  if (current === undefined) return;
+  const kept = [current, identity(join(root, PREVIOUS_LINK))];
+  for (const name of readdirSync(root)) {
+    if (!VERSION_PATTERN.test(name)) continue;
+    const path = join(root, name);
+    const found = lstatSync(path);
+    if (!found.isDirectory()) continue;
+    if (kept.some((each) => each?.dev === found.dev && each.ino === found.ino)) continue;
+    rmSync(path, { recursive: true, force: true });
+  }
+}
+
+/** Restarts the service and waits for its engine to answer on `version`. */
+async function cameUp(
+  service: PackagedService,
+  version: string,
+  ask: UpdateOptions["ask"],
+  wait: number,
+): Promise<boolean> {
+  try {
+    await service.restart();
+  } catch {
+    return false;
+  }
+  const until = Date.now() + wait;
+  for (;;) {
+    const answer = await ask(service.home).catch(() => undefined);
+    if (answer?.ok === true && answer.version === version) return true;
+    if (Date.now() >= until) return false;
+    await sleep(UP_POLL_MS);
+  }
+}
+
+/**
+ * Points `current` at `to`, then, with a service of this layout, restarts it and waits for its
+ * engine on `to`; one that does not come up is sent back to `from`. Gives whether a service runs
+ * `to` now, or false when there is none.
+ */
+async function switchTo(
+  options: UpdateOptions,
+  root: string,
+  from: string,
+  to: string,
+  wait: number,
+): Promise<boolean> {
+  const service = packagedService({ platform: options.platform, ...options.service }, root);
+  swapLink(root, CURRENT_LINK, to);
+  if (service === undefined) return false;
+  if (await cameUp(service, to, options.ask, wait)) return true;
+  swapLink(root, CURRENT_LINK, from);
+  await service.restart().catch(() => undefined);
+  removeOlder(root);
+  throw new Refusal(
+    `The new version did not come up, so the engine is back on ${from}, the version it ran.`,
+    "rolled-back",
+  );
+}
+
+/** `update` or `update --back`, as `argv` says. */
+export async function runUpdate(options: UpdateOptions): Promise<void> {
+  let values: { back?: boolean; json?: boolean };
+  try {
+    ({ values } = parseArgs({
+      args: [...options.argv],
+      options: { back: { type: "boolean" }, json: { type: "boolean" } },
+      strict: true,
+      allowPositionals: false,
+    }));
+  } catch {
+    throw refuse("usage");
+  }
+  if (options.euid === 0) throw rootRefused();
+  const root = packagedRoot(options.node, options.entry, options.version);
+  const json = values.json === true;
+  const say = (line: string): void => void (json || options.stdout.write(`${line}\n`));
+  const answer = (value: object): void =>
+    void (json && options.stdout.write(`${JSON.stringify(value)}\n`));
+  const waits = { ...UPDATE_WAITS, ...options.waits };
+  try {
+    if (values.back === true) await goBack(options, root, waits.up, say, answer);
+    else await update(options, root, waits, say, answer);
+  } catch (error) {
+    // An error of the computer's own may name a path the feed gave: only the fixed sentence is said.
+    throw error instanceof Refusal ? error : refuse("failed");
+  }
+}
+
+type Say = (line: string) => void;
+type Answer = (value: object) => void;
+
+async function update(
+  options: UpdateOptions,
+  root: string,
+  waits: typeof UPDATE_WAITS,
+  say: Say,
+  answer: Answer,
+): Promise<void> {
+  const { fetch, version: from } = options;
+  // 1 and 2: the feed and its signature, checked over the exact bytes before they are read.
+  const feed = await fetchSmall(fetch, options.feed, MAX_FEED_BYTES, waits.feed);
+  const signature = await fetchSmall(fetch, `${options.feed}.sig`, MAX_SIGNATURE_BYTES, waits.feed);
+  if (!signedBy(options.keys, feed, signature)) throw refuse("bad-signature");
+  // 3: the release for this system.
+  const system = `${options.platform}-${options.arch}`;
+  const release = readFeed(feed, system);
+  const to = release.version;
+  // 4: newer only.
+  if (to === from) {
+    say(`This engine is on ${from}, the newest version.`);
+    answer({ updated: false, current: from });
+    return;
+  }
+  if (compareVersions(to, from) <= 0) throw refuse("not-newer");
+  say(`Found version ${to}; this engine runs ${from}.`);
+  // 5 to 9 in a folder of its own inside the root, so the last move is a rename.
+  const temp = mkdtempSync(join(root, ".update-"));
+  try {
+    const archive = join(temp, "package.tar.gz");
+    await download(fetch, release, archive, waits.download);
+    say(`Downloaded ${to}.`);
+    const top = `clawtrate-engine-${to}-${system}`;
+    const folder = await unpack(options.run, archive, temp, top, waits.unpack);
+    if (options.platform === "darwin" && options.team !== undefined) {
+      await checkTeam(options.run, join(folder, "lib", "node"), options.team, waits.codesign);
+    }
+    await checkVersion(options.run, folder, to, waits.version);
+    say(`Checked ${to}: its package is the signed one, and it says it is ${to}.`);
+    place(root, to, folder);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+  // 10 and 11.
+  const running = await switchTo(options, root, from, to, waits.up);
+  swapLink(root, PREVIOUS_LINK, from);
+  removeOlder(root);
+  say(
+    running
+      ? `Now running ${to}.`
+      : `${to} is now in use; an engine running now stays on ${from} until it starts again.`,
+  );
+  answer({ updated: true, from, to });
+}
+
+/** `update --back`: `current` to the version `previous` names, and `previous` to this one. */
+async function goBack(
+  options: UpdateOptions,
+  root: string,
+  wait: number,
+  say: Say,
+  answer: Answer,
+): Promise<void> {
+  const from = options.version;
+  let to: string;
+  try {
+    to = readlinkSync(join(root, PREVIOUS_LINK));
+  } catch {
+    throw refuse("no-previous");
+  }
+  const lib = join(root, to, "lib");
+  if (
+    !VERSION_PATTERN.test(to) ||
+    sameFolder(join(root, CURRENT_LINK), join(root, to)) ||
+    !isFile(join(lib, "node")) ||
+    !isFile(join(lib, "engine.mjs"))
+  ) {
+    throw refuse("no-previous");
+  }
+  const running = await switchTo(options, root, from, to, wait);
+  swapLink(root, PREVIOUS_LINK, from);
+  say(
+    running
+      ? `Now running ${to}, the version kept from before.`
+      : `${to}, the version kept from before, is now in use; an engine running now stays on ${from} until it starts again.`,
+  );
+  answer({ back: true, from, to });
+}
