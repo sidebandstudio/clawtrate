@@ -7,7 +7,7 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import type { DirectCall } from "../server.ts";
 import type { TurnClock } from "../turns/runner.ts";
-import type { ShellLan } from "../wire/frames.ts";
+import { lanPortTaken, type ShellLan } from "../wire/frames.ts";
 import { LAN_ADDRESS_LOOK_MS, privateAddresses } from "./addresses.ts";
 import { BONJOUR_TYPE, bonjourName, type Bonjour, type BonjourPublished } from "./bonjour.ts";
 import {
@@ -34,8 +34,7 @@ export const LAN_NO_CERT_LINE =
 export const LAN_BONJOUR_FAILED_LINE = "The engine could not be published on Bonjour.";
 
 /** The local network's port is taken: it does not move, since a device points at it. */
-export const lanPortTaken = (port: number): string =>
-  `Port ${port} is in use by another program; the engine keeps its local network port for its devices.`;
+export { lanPortTaken };
 export const LAN_BAD_PORT = "The port is a number from 1024 to 65535.";
 /** How long a peer may take over its TLS handshake and its request: the server's hello deadline. */
 export const LAN_HANDSHAKE_MS = 10_000;

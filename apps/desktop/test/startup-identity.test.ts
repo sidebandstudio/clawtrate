@@ -262,6 +262,8 @@ vi.mock("../src/host/runtime.ts", async () => {
                 store: { subscribe: () => () => {} },
                 stop() {},
                 setSetup() {},
+                // The engine's word that a code was redeemed, followed for Connect a phone.
+                onDevicePaired: () => () => {},
               }),
               info: {},
               policy: watched("policy", {}),
