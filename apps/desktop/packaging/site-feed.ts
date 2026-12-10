@@ -28,7 +28,7 @@
 // passed. The Site workflow runs it on every deploy, from main only;
 // docs/development/releases.md has the flow.
 
-import { createHash } from "node:crypto";
+import { createHash, createPublicKey, verify } from "node:crypto";
 import {
   appendFileSync,
   cpSync,
@@ -42,6 +42,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { UPDATE_KEYS } from "../../../packages/engine/src/update-keys.ts";
 import { GITHUB_RELEASE_ASSETS, releaseAssetRedirect } from "../src/main/update/address.ts";
 import { isNewer, parseVersion, versionTrack } from "../src/main/update/version.ts";
 import {
@@ -63,6 +64,7 @@ import {
   REPOSITORY,
   type LatestMac,
 } from "./beta-files.ts";
+import { ENGINE_TARGETS } from "./engine-pins.ts";
 import { artifactName } from "./feed.ts";
 
 export interface ReleaseRow {
@@ -133,12 +135,18 @@ async function releaseFile(get: Get, url: string): Promise<Response> {
   return response;
 }
 
-/** A release's JSON file as text, only if its bytes are the ones GitHub's digest names. */
-async function releaseJson(get: Get, tag: string, asset: ReleaseRow["assets"][number]) {
+/** A release's file, only if its bytes are the ones GitHub's digest names. */
+async function releaseBytes(get: Get, tag: string, asset: ReleaseRow["assets"][number]) {
   const response = await releaseFile(get, asset.browser_download_url);
   const bytes = Buffer.from(await response.arrayBuffer());
   if (asset.digest !== `sha256:${createHash("sha256").update(bytes).digest("hex")}`)
     throw new Error(`${asset.name} on ${tag} is not the file GitHub's digest names.`);
+  return bytes;
+}
+
+/** A release's JSON file as text, only if its bytes are the ones GitHub's digest names. */
+async function releaseJson(get: Get, tag: string, asset: ReleaseRow["assets"][number]) {
+  const bytes = await releaseBytes(get, tag, asset);
   // Exactly these bytes are written back: invalid UTF-8 is refused and a BOM is kept.
   return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
 }
@@ -431,6 +439,106 @@ export async function writeSiteFeed(
   return release.tag_name;
 }
 
+/** The site's folder for the engine's update feed, which the engine reads (packages/engine). */
+export const ENGINE_FOLDER = "updates/engine";
+/** A beta's engine files, as engine-package.ts names them on its release. */
+export const ENGINE_FEED_NAME = "engine-feed.json";
+export const ENGINE_SIGNATURE_NAME = "engine-feed.json.sig";
+export const engineTarball = (version: string, target: string) =>
+  `clawtrate-engine-${version}-${target}.tar.gz`;
+const engineNames = (version: string) => [
+  ENGINE_FEED_NAME,
+  ENGINE_SIGNATURE_NAME,
+  ...ENGINE_TARGETS.map((target) => engineTarball(version, target)),
+];
+
+/** The newest published beta that carries the engine's feed, its signature and four tarballs. */
+export function newestEngine(rows: readonly ReleaseRow[]): ReleaseRow | null {
+  let best: { row: ReleaseRow; version: NonNullable<ReturnType<typeof parseVersion>> } | null =
+    null;
+  for (const row of rows) {
+    if (row.draft || !row.prerelease || !row.tag_name.startsWith("v")) continue;
+    const version = parseVersion(row.tag_name.slice(1));
+    if (!version || versionTrack(version) !== "nightly") continue;
+    const names = row.assets.map((asset) => asset.name);
+    if (!engineNames(row.tag_name.slice(1)).every((name) => names.includes(name))) continue;
+    if (!best || isNewer(version, best.version)) best = { row, version };
+  }
+  return best?.row ?? null;
+}
+
+/**
+ * Writes the newest engine-carrying beta's engine-feed.json and its signature, byte for byte, to
+ * updates/engine/feed.json and feed.json.sig, and returns that beta's tag; null, writing nothing,
+ * when no beta carries them. First it checks, refusing on any difference: GitHub's digest of
+ * both files, the signature over the feed's exact bytes by one of `keys` (the engine's own,
+ * update-keys.ts), the feed's version against the release's, and each target's address, size and
+ * SHA-256 against that release's tarball as GitHub lists it.
+ */
+export async function writeEngineFeed(
+  site: string,
+  get: Get,
+  rows: readonly ReleaseRow[],
+  keys: readonly string[] = UPDATE_KEYS,
+): Promise<string | null> {
+  const release = newestEngine(rows);
+  if (!release) return null;
+  const tag = release.tag_name;
+  const version = tag.slice(1);
+  const asset = (name: string) => release.assets.find((candidate) => candidate.name === name)!;
+  const refuse = (why: string): never => {
+    throw new Error(`The engine feed of ${tag} ${why}, so nothing deploys.`);
+  };
+  const feed = await releaseBytes(get, tag, asset(ENGINE_FEED_NAME));
+  const signature = await releaseBytes(get, tag, asset(ENGINE_SIGNATURE_NAME));
+  const base64 = signature.toString("latin1").replace(/\n$/, "");
+  const raw = Buffer.from(base64, "base64");
+  if (
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(base64) ||
+    raw.toString("base64") !== base64 ||
+    raw.length !== 64
+  )
+    refuse("has a signature that is not one Ed25519 signature in base64");
+  if (!keys.some((key) => verify(null, feed, createPublicKey(key), raw)))
+    refuse("is not signed by a key the engine takes");
+  let parsed: { format?: unknown; version?: unknown; files?: unknown };
+  try {
+    parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(feed)) as typeof parsed;
+  } catch {
+    return refuse("is not JSON");
+  }
+  if (parsed.format !== 1) refuse("is not format 1");
+  if (parsed.version !== version) refuse(`is for ${String(parsed.version)}, not ${version}`);
+  const files = parsed.files as Record<string, { url?: unknown; size?: unknown; sha256?: unknown }>;
+  if (
+    typeof files !== "object" ||
+    files === null ||
+    Object.keys(files).sort().join() !== [...ENGINE_TARGETS].sort().join()
+  )
+    refuse(`does not list exactly ${ENGINE_TARGETS.join(", ")}`);
+  for (const target of ENGINE_TARGETS) {
+    const tarball = asset(engineTarball(version, target));
+    const entry = files[target]!;
+    const address = `${releaseFolder(tag)}${tarball.name}`;
+    if (entry.url !== address) refuse(`does not give ${target} at ${address}`);
+    if (
+      tarball.state !== "uploaded" ||
+      tarball.browser_download_url !== address ||
+      !Number.isSafeInteger(entry.size) ||
+      tarball.size !== entry.size ||
+      typeof entry.sha256 !== "string" ||
+      !/^[0-9a-f]{64}$/.test(entry.sha256) ||
+      tarball.digest !== `sha256:${entry.sha256}`
+    )
+      refuse(`does not name ${tarball.name} as GitHub holds it`);
+  }
+  const folder = join(site, ENGINE_FOLDER);
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "feed.json"), feed);
+  writeFileSync(join(folder, "feed.json.sig"), signature);
+  return tag;
+}
+
 /** The Mac download page, a template the assembly fills from the beta it serves. */
 export const DOWNLOAD_PAGE = join("download", "mac", "index.html");
 /** The install script, whose pinned team must be the beta's. */
@@ -460,12 +568,15 @@ export async function assembleSite(
   get: Get,
   token: string | undefined,
   pin: string | null = LEGACY_BETA_PIN,
-): Promise<string> {
+  keys: readonly string[] = UPDATE_KEYS,
+): Promise<{ tag: string; engine: string | null }> {
   if (!existsSync(join(source, "index.html")))
     throw new Error(`${source}/index.html does not exist: there is no site to deploy.`);
   for (const name of FEED_FOLDERS)
     if (existsSync(join(source, name)))
       throw new Error(`${source}/${name}/ is reserved for a generated Beta feed.`);
+  if (existsSync(join(source, ENGINE_FOLDER)))
+    throw new Error(`${source}/${ENGINE_FOLDER}/ is reserved for the generated engine feed.`);
   for (const required of [DOWNLOAD_PAGE, INSTALL_SCRIPT])
     if (!existsSync(join(source, required)))
       throw new Error(`${source}/${required} does not exist: there is no site to deploy.`);
@@ -481,6 +592,7 @@ export async function assembleSite(
     const tag = await writeSiteFeed(work, get, token, rows, pin);
     if (!tag)
       throw new Error("No published beta: the download page cannot be filled, so nothing deploys.");
+    const engine = await writeEngineFeed(work, get, rows, keys);
     const latest = JSON.parse(
       readFileSync(join(work, BETA_FOLDER, LATEST_MAC_NAME), "utf8"),
     ) as LatestMac;
@@ -523,7 +635,7 @@ export async function assembleSite(
       );
     mkdirSync(output, { recursive: true });
     cpSync(work, output, { recursive: true });
-    return tag;
+    return { tag, engine };
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -541,14 +653,18 @@ export async function main(
     console.error("usage: node apps/desktop/packaging/site-feed.ts <site source> <output folder>");
     return 2;
   }
-  const tag = await assembleSite(source, output, get, env.GITHUB_TOKEN, pin);
+  const { tag, engine } = await assembleSite(source, output, get, env.GITHUB_TOKEN, pin);
   const pinned = pin === null ? "" : `v${pin}`;
-  // The deploy job checks both betas are still published before deploying them.
-  if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `tag=${tag}\npinned=${pinned}\n`);
+  // The deploy job checks every beta served is still published before deploying them.
+  if (env.GITHUB_OUTPUT)
+    appendFileSync(env.GITHUB_OUTPUT, `tag=${tag}\npinned=${pinned}\nengine=${engine ?? ""}\n`);
   console.log(
     pinned
       ? `The site, its Beta feed and its download page are from ${tag}. The legacy Beta feed is pinned to ${pinned}.`
       : `The site, both Beta feeds and its download page are from ${tag}.`,
+  );
+  console.log(
+    engine ? `The engine feed is from ${engine}.` : "No beta carries the engine: no engine feed.",
   );
   return 0;
 }

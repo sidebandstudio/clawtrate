@@ -5,6 +5,7 @@
 import { createPrivateKey, createPublicKey, sign, verify, type KeyObject } from "node:crypto";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { UPDATE_KEYS } from "../../../packages/engine/src/update-keys.ts";
 import { TEAM_ID } from "./beta-files.ts";
 import type { EngineTarget } from "./engine-pins.ts";
 import type { Stopping } from "./engine-stop.ts";
@@ -30,11 +31,8 @@ function stop(message: string): never {
 /** The vault's name for the feed's signing key, a PKCS#8 PEM. */
 export const FEED_KEY_NAME = "CLAWTRATE_ENGINE_FEED_ED25519_PRIVATE_KEY";
 
-/** The key the engine checks feed.json.sig with. The engine ships the same one. */
-export const FEED_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
-MCowBQYDK2VwAyEAI0uuwTIWBmSsmnOkEr2n29q10RrY+6lIOAnZJ27TqSM=
------END PUBLIC KEY-----
-`;
+/** The key feed.json.sig is made with: the newest the engine checks it with (update-keys.ts). */
+export const FEED_PUBLIC_KEY = UPDATE_KEYS.at(-1)!;
 
 /** The feed's signing key from the vault, read as readSecrets reads the others; null when it has none. */
 export function readFeedKey(runner: Run): KeyObject | null {

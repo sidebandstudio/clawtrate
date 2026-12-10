@@ -8,7 +8,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { checkPackage, type ReleasePackage } from "@clawtrate/machines";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { artifactName, makeFeed } from "../packaging/feed.ts";
 import {
   checkMacSignature,
@@ -19,10 +20,12 @@ import {
 } from "../packaging/signing.ts";
 import {
   checkoutCommit,
+  engineDefines,
   releaseDate,
   updateDefines,
   withCommit,
 } from "../packaging/update-defines.ts";
+import type { EnginePackage } from "../src/main/engine-package.ts";
 import { parseFeed } from "../src/main/update/feed.ts";
 
 const APP = join(import.meta.dirname, "..");
@@ -328,7 +331,9 @@ describe("the constants the build writes for the update engine", () => {
 
   it("electron-vite writes them into the main process's bundle only", () => {
     const config = readFileSync(join(APP, "electron.vite.config.ts"), "utf8");
-    expect(config).toContain("define: updateDefines(buildEnv, new Date()),");
+    expect(config).toContain(
+      "define: { ...updateDefines(buildEnv, new Date()), ...engineDefines(buildEnv) },",
+    );
     // F-561: the build's environment, with this checkout's commit unless the build names one.
     expect(config).toContain("const buildEnv = withCommit(process.env, process.cwd());");
     expect(config.indexOf("define:")).toBeLessThan(config.indexOf("preload:"));
@@ -447,4 +452,159 @@ it("accepts the example release feed in the decision", () => {
     "mac-arm64",
   );
   expect(result).toMatchObject({ ok: true, feed: { file: { size: expect.any(Number) } } });
+});
+
+/** An engine feed, as a test changes it. */
+type Feed = {
+  version: string;
+  files: Record<string, { url: string; size: number; sha256: string }>;
+  [field: string]: unknown;
+};
+
+describe("the engine the app bundles, and the engine package its release ships", () => {
+  const VERSION = "0.1.1-beta.20261210.1";
+  const TARGETS = ["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64"] as const;
+  const url = (target: string, version = VERSION) =>
+    `https://github.com/sidebandstudio/clawtrate/releases/download/v${version}/clawtrate-engine-${version}-${target}.tar.gz`;
+  const feed = (change: (feed: Feed) => void = () => undefined) => {
+    const made: Feed = {
+      format: 1,
+      version: VERSION,
+      releaseDate: "2026-12-10T00:00:00.000Z",
+      files: Object.fromEntries(
+        TARGETS.map((target, at) => [
+          target,
+          { url: url(target), size: 1000 + at, sha256: String(at).repeat(64) },
+        ]),
+      ),
+    };
+    change(made);
+    return `${JSON.stringify(made, null, 2)}\n`;
+  };
+  const defines = (text: string, env: Record<string, string> = {}) =>
+    engineDefines(
+      {
+        CLAWTRATE_ENGINE_VERSION: VERSION,
+        CLAWTRATE_ENGINE_FEED: "/staged/engine-feed.json",
+        ...env,
+      },
+      (path) => {
+        expect(path).toBe("/staged/engine-feed.json");
+        return text;
+      },
+    );
+
+  it("without the variables, leaves the version undefined, the team empty and the package null", () => {
+    expect(engineDefines({}, () => expect.unreachable("no file is read"))).toEqual({
+      __CLAWTRATE_ENGINE_TEAM_ID__: '""',
+      __CLAWTRATE_ENGINE_PACKAGE__: "null",
+    });
+  });
+
+  it("gives the bundled engine the release's version and team", () => {
+    expect(
+      engineDefines({ CLAWTRATE_ENGINE_VERSION: VERSION, CLAWTRATE_ENGINE_TEAM_ID: "ABCDE12345" }),
+    ).toEqual({
+      __CLAWTRATE_ENGINE_VERSION__: JSON.stringify(VERSION),
+      __CLAWTRATE_ENGINE_TEAM_ID__: '"ABCDE12345"',
+      __CLAWTRATE_ENGINE_PACKAGE__: "null",
+    });
+    expect(() => engineDefines({ CLAWTRATE_ENGINE_VERSION: "latest" })).toThrow(
+      "CLAWTRATE_ENGINE_VERSION is not a version",
+    );
+    expect(() => engineDefines({ CLAWTRATE_ENGINE_TEAM_ID: "abc" })).toThrow(
+      "CLAWTRATE_ENGINE_TEAM_ID is not a team identifier",
+    );
+  });
+
+  it("carries the staged feed's version and files, and nothing else of it, as JSON text", () => {
+    const text = defines(feed()).__CLAWTRATE_ENGINE_PACKAGE__!;
+    const pkg = JSON.parse(JSON.parse(text) as string) as EnginePackage;
+    expect(Object.keys(pkg)).toEqual(["version", "files"]);
+    expect(pkg.version).toBe(VERSION);
+    expect(Object.keys(pkg.files)).toEqual([...TARGETS]);
+    expect(pkg.files["linux-x64"]).toEqual({
+      url: url("linux-x64"),
+      size: 1002,
+      sha256: "2".repeat(64),
+    });
+  });
+
+  it.each([
+    ["a missing target", (f: Feed) => delete f.files["linux-arm64"], "must list exactly"],
+    [
+      "an extra target",
+      (f: Feed) => (f.files["win32-x64"] = f.files["linux-x64"]!),
+      "must list exactly",
+    ],
+    [
+      "a wrong address",
+      (f: Feed) => (f.files["darwin-x64"]!.url = url("darwin-arm64")),
+      "darwin-x64's address",
+    ],
+    [
+      "another release's address",
+      (f: Feed) => (f.files["linux-x64"]!.url = url("linux-x64", "0.1.1-beta.20261209.1")),
+      "linux-x64's address",
+    ],
+    ["a size of 0", (f: Feed) => (f.files["linux-x64"]!.size = 0), "positive whole number"],
+    [
+      "a size that is not whole",
+      (f: Feed) => (f.files["linux-x64"]!.size = 1.5),
+      "positive whole number",
+    ],
+    [
+      "an upper-case SHA-256",
+      (f: Feed) => (f.files["linux-x64"]!.sha256 = "A".repeat(64)),
+      "64 lower-case hex",
+    ],
+    [
+      "a short SHA-256",
+      (f: Feed) => (f.files["linux-x64"]!.sha256 = "a".repeat(63)),
+      "64 lower-case hex",
+    ],
+    [
+      "another version",
+      (f: Feed) => (f.version = "0.1.1-beta.20261209.1"),
+      `is not for version ${VERSION}`,
+    ],
+  ])("refuses the build for a feed with %s", (_, change, why) => {
+    expect(() => defines(feed(change))).toThrow(why);
+  });
+
+  it("refuses a feed without the version it must match, or that is not JSON", () => {
+    expect(() =>
+      engineDefines({ CLAWTRATE_ENGINE_FEED: "/staged/engine-feed.json" }, () => feed()),
+    ).toThrow("needs CLAWTRATE_ENGINE_VERSION");
+    expect(() => defines("{")).toThrow("is not JSON");
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  it("is read through src/main/engine-package.ts: null without the define, the package with it", async () => {
+    vi.resetModules();
+    expect((await import("../src/main/engine-package.ts")).ENGINE_PACKAGE).toBeNull();
+    vi.stubGlobal(
+      "__CLAWTRATE_ENGINE_PACKAGE__",
+      JSON.parse(defines(feed()).__CLAWTRATE_ENGINE_PACKAGE__!),
+    );
+    vi.resetModules();
+    const { ENGINE_PACKAGE } = await import("../src/main/engine-package.ts");
+    expect(ENGINE_PACKAGE?.version).toBe(VERSION);
+    expect(ENGINE_PACKAGE?.files["darwin-arm64"].url).toBe(url("darwin-arm64"));
+    // The shape the machines package takes as it is.
+    const taken: ReleasePackage | null = ENGINE_PACKAGE;
+    expect(checkPackage(taken)).toEqual(ENGINE_PACKAGE);
+  });
+
+  it("is read from the define in that module alone", () => {
+    const readers = spawnSync("grep", ["-rl", "__CLAWTRATE_ENGINE_PACKAGE__", "src"], {
+      cwd: APP,
+      encoding: "utf8",
+    }).stdout.trim();
+    expect(readers).toBe("src/main/engine-package.ts");
+  });
 });

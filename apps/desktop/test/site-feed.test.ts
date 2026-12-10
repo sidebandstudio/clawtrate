@@ -2,7 +2,7 @@
 // only after checking the feed and latest-mac.json against each other and the
 // release's tag. GitHub's API and downloads are stand-ins here.
 
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -26,10 +26,16 @@ import {
   makeLatestMac,
   releaseFolder,
 } from "../packaging/beta-files.ts";
+import { UPDATE_KEYS } from "../../../packages/engine/src/update-keys.ts";
+import { FEED_FILE, SIGNATURE_FILE, tarballName } from "../packaging/engine-package.ts";
 import { artifactName } from "../packaging/feed.ts";
 import {
   assembleSite,
   betaNotes,
+  ENGINE_FEED_NAME,
+  ENGINE_SIGNATURE_NAME,
+  engineTarball,
+  writeEngineFeed,
   whatsNewFile,
   main,
   newestBeta,
@@ -671,7 +677,7 @@ describe("assembling the site", () => {
 
   it("fills the download page from the beta it serves, and copies the rest", async () => {
     fixture();
-    expect(await assembleSite(source, output, oneBeta, undefined)).toBe(tag);
+    expect((await assembleSite(source, output, oneBeta, undefined)).tag).toBe(tag);
     const page = readFileSync(join(output, "download/mac/index.html"), "utf8");
     const zip = (key: string) => `${releaseFolder(tag)}Clawtrate-${version}-${key}.zip`;
     expect(page).toContain(`<p>Beta ${version}</p>`);
@@ -708,7 +714,7 @@ describe("assembling the site", () => {
         );
       return oneBeta(url, headers);
     };
-    expect(await assembleSite(source, output, listed, undefined)).toBe(tag);
+    expect((await assembleSite(source, output, listed, undefined)).tag).toBe(tag);
     const page = readFileSync(join(output, "download/mac/index.html"), "utf8");
     expect(page).toContain(
       `<h3>${version} <span class="whats-new-current">This beta</span></h3>` +
@@ -838,7 +844,7 @@ describe("assembling the site", () => {
         );
       return oneBeta(url, headers);
     };
-    expect(await assembleSite(source, output, awkward, undefined)).toBe(tag);
+    expect((await assembleSite(source, output, awkward, undefined)).tag).toBe(tag);
     const page = readFileSync(join(output, "download/mac/index.html"), "utf8");
     // In a replacement string these would be read as patterns, and the token as one left unfilled.
     expect(page).toContain("<li>Costs $&amp; and $` and $&#39; and $$ and $1</li>");
@@ -897,7 +903,7 @@ describe("assembling the site", () => {
     const outputs = join(root, "github-output");
     writeFileSync(outputs, "earlier=1\n");
     expect(await main([source, output], { GITHUB_OUTPUT: outputs }, oneBeta)).toBe(0);
-    expect(readFileSync(outputs, "utf8")).toBe(`earlier=1\ntag=${tag}\npinned=\n`);
+    expect(readFileSync(outputs, "utf8")).toBe(`earlier=1\ntag=${tag}\npinned=\nengine=\n`);
   });
 
   it("leaves the output as it was when it refuses, so a rerun into it works", async () => {
@@ -907,7 +913,7 @@ describe("assembling the site", () => {
     );
     expect(existsSync(output)).toBe(false);
     fixture();
-    expect(await assembleSite(source, output, oneBeta, undefined)).toBe(tag);
+    expect((await assembleSite(source, output, oneBeta, undefined)).tag).toBe(tag);
     expect(readFileSync(join(output, "updates/beta/feed.json"), "utf8")).toBe(files(version).feed);
   });
 
@@ -1042,7 +1048,7 @@ describe("F-559: the two Beta feed folders", () => {
     const outputs = join(root, "github-output");
     expect(await main([source, output], { GITHUB_OUTPUT: outputs }, github(), PINNED)).toBe(0);
     // The deploy job rechecks both betas.
-    expect(readFileSync(outputs, "utf8")).toBe(`tag=v${NEWEST}\npinned=v${PINNED}\n`);
+    expect(readFileSync(outputs, "utf8")).toBe(`tag=v${NEWEST}\npinned=v${PINNED}\nengine=\n`);
     expect(read(LEGACY_BETA_FOLDER, "feed.json")).toBe(files(PINNED, BETA_FEED_URL).feed);
     expect(read(LEGACY_BETA_FOLDER, "latest-mac.json")).toBe(files(PINNED).latest);
     expect(read(BETA_FOLDER, "feed.json")).toBe(files(NEWEST).feed);
@@ -1141,7 +1147,7 @@ describe("F-559: the two Beta feed folders", () => {
     // Unpinned, the newest 1,000 are enough, as before, and the site assembles.
     asked.length = 0;
     rmSync(output, { recursive: true, force: true });
-    expect(await assembleSite(source, output, get, "t", null)).toBe(`v${NEWEST}`);
+    expect((await assembleSite(source, output, get, "t", null)).tag).toBe(`v${NEWEST}`);
     expect(asked).toEqual(pages(10));
   });
 
@@ -1199,5 +1205,308 @@ describe("F-559: the two Beta feed folders", () => {
       `The legacy Beta feed is pinned to ${PINNED}, whose release does not record that its build reads ${BETA_FEED_URL}, so nothing deploys.`,
     );
     expect(existsSync(output)).toBe(false);
+  });
+});
+
+/** An engine feed, as a test changes it. */
+type Feed = {
+  version: string;
+  files: Record<string, { url: string; size: number; sha256: string }>;
+  [field: string]: unknown;
+};
+
+describe("the engine's update feed", () => {
+  const VERSION = "0.1.1-beta.20261210.1";
+  const TAG = `v${VERSION}`;
+  const TARGETS = ["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64"] as const;
+  const keys = generateKeyPairSync("ed25519");
+  const KEY = String(keys.publicKey.export({ format: "pem", type: "spki" }));
+  const other = generateKeyPairSync("ed25519");
+  let site: string;
+  beforeEach(() => {
+    site = mkdtempSync(join(tmpdir(), "clawtrate-site-"));
+  });
+  afterEach(() => rmSync(site, { recursive: true, force: true }));
+
+  const tarballSha = (target: string) => createHash("sha256").update(target).digest("hex");
+  /** The feed as engine-package.ts writes it, with an awkward trailing space kept byte for byte. */
+  function engineFeed(version = VERSION, change: (feed: Feed) => void = () => {}) {
+    const feed: Feed = {
+      format: 1,
+      version,
+      releaseDate: "2026-12-10T00:00:00.000Z",
+      files: Object.fromEntries(
+        TARGETS.map((target, at) => [
+          target,
+          {
+            url: `${releaseFolder(`v${version}`)}${engineTarball(version, target)}`,
+            size: 5000 + at,
+            sha256: tarballSha(target),
+          },
+        ]),
+      ),
+    };
+    change(feed);
+    return Buffer.from(`${JSON.stringify(feed, null, 2)} \n`);
+  }
+  const signed = (feed: Buffer, key = keys.privateKey) =>
+    Buffer.from(`${sign(null, feed, key).toString("base64")}\n`);
+
+  /** A beta's row with its engine files, each JSON file's digest its own bytes'. */
+  function engineRow(
+    version: string,
+    feed: Buffer,
+    signature: Buffer,
+    tarball: (target: string, at: number) => { size: number; digest: string } = (target, at) => ({
+      size: 5000 + at,
+      digest: `sha256:${tarballSha(target)}`,
+    }),
+  ): ReleaseRow {
+    const base = row(version);
+    const tag = `v${version}`;
+    const own = (name: string, bytes: Buffer) => ({
+      name,
+      size: bytes.length,
+      digest: `sha256:${createHash("sha256").update(bytes).digest("hex")}`,
+      state: "uploaded",
+      browser_download_url: `${releaseFolder(tag)}${name}`,
+    });
+    return {
+      ...base,
+      assets: [
+        ...base.assets,
+        own(ENGINE_FEED_NAME, feed),
+        own(ENGINE_SIGNATURE_NAME, signature),
+        ...TARGETS.map((target, at) => ({
+          name: engineTarball(version, target),
+          ...tarball(target, at),
+          state: "uploaded",
+          browser_download_url: `${releaseFolder(tag)}${engineTarball(version, target)}`,
+        })),
+      ],
+    };
+  }
+  /** GitHub serving each release's engine-feed.json and its signature. */
+  const serving =
+    (served: Record<string, Buffer>): Get =>
+    async (url) => {
+      const body = served[url];
+      return body ? new Response(body) : new Response("", { status: 404 });
+    };
+  const at = (tag: string, name: string) => `${releaseFolder(tag)}${name}`;
+
+  it("names its files as engine-package.ts writes them", () => {
+    expect(ENGINE_FEED_NAME).toBe(FEED_FILE);
+    expect(ENGINE_SIGNATURE_NAME).toBe(SIGNATURE_FILE);
+    for (const target of TARGETS)
+      expect(engineTarball(VERSION, target)).toBe(tarballName(VERSION, target));
+  });
+
+  it("checks the feed with the engine's own keys", async () => {
+    const feed = engineFeed();
+    const sig = signed(feed);
+    const get = serving({
+      [at(TAG, ENGINE_FEED_NAME)]: feed,
+      [at(TAG, ENGINE_SIGNATURE_NAME)]: sig,
+    });
+    // Signed with a key update-keys.ts doesn't list.
+    await expect(writeEngineFeed(site, get, [engineRow(VERSION, feed, sig)])).rejects.toThrow(
+      "is not signed by a key the engine takes",
+    );
+    expect(UPDATE_KEYS.length).toBeGreaterThan(0);
+  });
+
+  it("writes the newest engine-carrying beta's feed and signature byte for byte", async () => {
+    const older = "0.1.1-beta.20261209.1";
+    const feed = engineFeed();
+    const sig = signed(feed);
+    const old = engineFeed(older);
+    const oldSig = signed(old);
+    const get = serving({
+      [at(TAG, ENGINE_FEED_NAME)]: feed,
+      [at(TAG, ENGINE_SIGNATURE_NAME)]: sig,
+      [at(`v${older}`, ENGINE_FEED_NAME)]: old,
+      [at(`v${older}`, ENGINE_SIGNATURE_NAME)]: oldSig,
+    });
+    // A newer beta without the engine's files is passed over.
+    const rows = [
+      engineRow(older, old, oldSig),
+      engineRow(VERSION, feed, sig),
+      row("0.1.1-beta.20261211.1"),
+    ];
+    expect(
+      await writeEngineFeed(site, get, rows, [
+        other.publicKey.export({ format: "pem", type: "spki" }) as string,
+        KEY,
+      ]),
+    ).toBe(TAG);
+    expect(readFileSync(join(site, "updates/engine/feed.json")).equals(feed)).toBe(true);
+    expect(readFileSync(join(site, "updates/engine/feed.json.sig")).equals(sig)).toBe(true);
+    expect(readdirSync(join(site, "updates/engine")).sort()).toEqual([
+      "feed.json",
+      "feed.json.sig",
+    ]);
+  });
+
+  it("writes no engine feed, and fails nothing, when no beta carries one", async () => {
+    const feed = engineFeed();
+    const sig = signed(feed);
+    // One tarball short is no engine release.
+    const short = engineRow(VERSION, feed, sig);
+    short.assets = short.assets.filter((asset) => !asset.name.endsWith("linux-arm64.tar.gz"));
+    const drafted = { ...engineRow(VERSION, feed, sig), draft: true };
+    for (const rows of [[row(VERSION)], [short], [drafted]])
+      expect(await writeEngineFeed(site, serving({}), rows, [KEY])).toBeNull();
+    expect(existsSync(join(site, "updates"))).toBe(false);
+  });
+
+  it.each<[string, () => { rows: ReleaseRow[]; served: Record<string, Buffer> }, string]>([
+    [
+      "a bad signature",
+      () => {
+        const feed = engineFeed();
+        const sig = signed(feed, other.privateKey);
+        return { rows: [engineRow(VERSION, feed, sig)], served: { feed, sig } };
+      },
+      "is not signed by a key the engine takes",
+    ],
+    [
+      "a signature over other bytes",
+      () => {
+        const feed = engineFeed();
+        const sig = signed(Buffer.from(feed.toString().trimEnd() + "\n"));
+        return { rows: [engineRow(VERSION, feed, sig)], served: { feed, sig } };
+      },
+      "is not signed by a key the engine takes",
+    ],
+    [
+      "a signature that is not base64",
+      () => {
+        const feed = engineFeed();
+        const sig = Buffer.from("not a signature\n");
+        return { rows: [engineRow(VERSION, feed, sig)], served: { feed, sig } };
+      },
+      "not one Ed25519 signature in base64",
+    ],
+    [
+      "a tarball GitHub's digest says is another file",
+      () => {
+        const feed = engineFeed();
+        const sig = signed(feed);
+        const rows = [
+          engineRow(VERSION, feed, sig, (target, n) => ({
+            size: 5000 + n,
+            digest: `sha256:${tarballSha(target === "linux-x64" ? "other" : target)}`,
+          })),
+        ];
+        return { rows, served: { feed, sig } };
+      },
+      `does not name ${engineTarball(VERSION, "linux-x64")} as GitHub holds it`,
+    ],
+    [
+      "a tarball of another size",
+      () => {
+        const feed = engineFeed();
+        const sig = signed(feed);
+        const rows = [
+          engineRow(VERSION, feed, sig, (target, n) => ({
+            size: 5000 + n + (target === "darwin-x64" ? 1 : 0),
+            digest: `sha256:${tarballSha(target)}`,
+          })),
+        ];
+        return { rows, served: { feed, sig } };
+      },
+      `does not name ${engineTarball(VERSION, "darwin-x64")} as GitHub holds it`,
+    ],
+    [
+      "a feed GitHub's digest says is another file",
+      () => {
+        const feed = engineFeed();
+        const sig = signed(feed);
+        const served = Buffer.from(feed.toString().replace("5000", "5001"));
+        return { rows: [engineRow(VERSION, feed, sig)], served: { feed: served, sig } };
+      },
+      `${ENGINE_FEED_NAME} on ${TAG} is not the file GitHub's digest names`,
+    ],
+    [
+      "a feed of another version",
+      () => {
+        const feed = engineFeed(VERSION, (f) => (f.version = "0.1.1-beta.20261209.1"));
+        const sig = signed(feed);
+        return { rows: [engineRow(VERSION, feed, sig)], served: { feed, sig } };
+      },
+      `is for 0.1.1-beta.20261209.1, not ${VERSION}`,
+    ],
+    [
+      "an address on another release",
+      () => {
+        const feed = engineFeed(VERSION, (f) => {
+          f.files["linux-x64"]!.url = at(
+            "v0.1.1-beta.20261209.1",
+            engineTarball(VERSION, "linux-x64"),
+          );
+        });
+        const sig = signed(feed);
+        return { rows: [engineRow(VERSION, feed, sig)], served: { feed, sig } };
+      },
+      "does not give linux-x64 at",
+    ],
+    [
+      "a target missing",
+      () => {
+        const feed = engineFeed(VERSION, (f) => delete f.files["darwin-arm64"]);
+        const sig = signed(feed);
+        return { rows: [engineRow(VERSION, feed, sig)], served: { feed, sig } };
+      },
+      "does not list exactly",
+    ],
+  ])("refuses, writing nothing, %s", async (_, made, why) => {
+    const { rows, served } = made();
+    const get = serving({
+      [at(TAG, ENGINE_FEED_NAME)]: served.feed!,
+      [at(TAG, ENGINE_SIGNATURE_NAME)]: served.sig!,
+    });
+    await expect(writeEngineFeed(site, get, rows, [KEY])).rejects.toThrow(why);
+    expect(existsSync(join(site, "updates"))).toBe(false);
+  });
+
+  it("is assembled into the site beside the Beta feed, and its beta passed on for the recheck", async () => {
+    const root = mkdtempSync(join(tmpdir(), "clawtrate-site-"));
+    try {
+      const source = join(root, "site");
+      mkdirSync(join(source, "download/mac"), { recursive: true });
+      writeFileSync(join(source, "index.html"), "<!doctype html><title>Clawtrate</title>");
+      writeFileSync(join(source, "download/mac/index.html"), "<p>__CLAWTRATE_BETA_VERSION__</p>");
+      writeFileSync(join(source, "install.sh"), 'CLAWTRATE_TEAM_ID="TEAMID1234"\n');
+      const feed = engineFeed();
+      const sig = signed(feed);
+      const { feed: macFeed, latest } = files(VERSION);
+      const get: Get = async (url) => {
+        if (url.startsWith("https://api.github.com/"))
+          return new Response(JSON.stringify([engineRow(VERSION, feed, sig)]));
+        const body = {
+          [at(TAG, "feed.json")]: macFeed,
+          [at(TAG, "latest-mac.json")]: latest,
+          [at(TAG, ENGINE_FEED_NAME)]: feed,
+          [at(TAG, ENGINE_SIGNATURE_NAME)]: sig,
+        }[url];
+        if (body !== undefined) return new Response(body);
+        return url.endsWith(".zip") ? new Response(ZIP) : new Response("", { status: 404 });
+      };
+      const output = join(root, "_site");
+      expect(await assembleSite(source, output, get, undefined, null, [KEY])).toEqual({
+        tag: TAG,
+        engine: TAG,
+      });
+      expect(readFileSync(join(output, "updates/engine/feed.json")).equals(feed)).toBe(true);
+      expect(readFileSync(join(output, "updates/engine/feed.json.sig")).equals(sig)).toBe(true);
+      // A source with its own engine folder is refused.
+      mkdirSync(join(source, "updates/engine"), { recursive: true });
+      await expect(
+        assembleSite(source, join(root, "again"), get, undefined, null, [KEY]),
+      ).rejects.toThrow("updates/engine/ is reserved for the generated engine feed.");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

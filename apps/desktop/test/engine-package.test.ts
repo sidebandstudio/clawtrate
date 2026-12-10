@@ -16,6 +16,7 @@ import {
 import { dirname, join } from "node:path";
 import { isMainThread } from "node:worker_threads";
 import { describe, expect, it } from "vitest";
+import { UPDATE_KEYS } from "../../../packages/engine/src/update-keys.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   cacheFolder,
@@ -49,7 +50,6 @@ import {
   type RunResult,
 } from "../packaging/release-beta.ts";
 
-const ROOT = join(import.meta.dirname, "../../..");
 const VERSION = "0.1.1-beta.20261209.1";
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const TEAM = "ABCDE12345";
@@ -456,21 +456,24 @@ describe("an unsigned package", () => {
     ]);
   });
 
-  it("leaves the team unset even when the environment names one, and takes an engine that says none", async () => {
-    const w = world({ platform: "linux", reportTeam: () => ({}) });
+  it("leaves the team unset even when the environment names one", async () => {
+    const w = world({ platform: "linux" });
     w.deps.env = { ...w.deps.env, CLAWTRATE_ENGINE_TEAM_ID: TEAM };
     await packageEngine(parseOptions(["--version", VERSION, "--unsigned"], w.root), w.deps);
     const build = w.calls.find((call) => call.command === "pnpm")!;
     expect(build.env).not.toHaveProperty("CLAWTRATE_ENGINE_TEAM_ID");
   });
 
-  it("refuses an unsigned engine that says it has a team", async () => {
-    const w = world({ platform: "linux", reportTeam: () => ({ team: TEAM }) });
-    await expect(
-      packageEngine(parseOptions(["--version", VERSION, "--unsigned"], w.root), w.deps),
-    ).rejects.toThrow("The built engine does not say its team is null.");
-    expect(existsSync(outOf(w.root))).toBe(false);
-  });
+  it.each([{ team: TEAM }, {}, { team: "" }])(
+    "refuses an unsigned engine whose team is not null exactly (%j)",
+    async (said) => {
+      const w = world({ platform: "linux", reportTeam: () => said });
+      await expect(
+        packageEngine(parseOptions(["--version", VERSION, "--unsigned"], w.root), w.deps),
+      ).rejects.toThrow("The built engine does not say its team is null.");
+      expect(existsSync(outOf(w.root))).toBe(false);
+    },
+  );
 
   it("writes the feed and the sums under the engine's own names", async () => {
     const { root, deps } = world({ platform: "linux" });
@@ -535,12 +538,8 @@ describe("the feed's signature", () => {
     );
   });
 
-  it("is checked against a key the engine's update-keys.ts lists, once that file exists", () => {
-    const file = join(ROOT, "packages/engine/src/update-keys.ts");
-    if (!existsSync(file)) return;
-    const body = FEED_PUBLIC_KEY.split("\n").filter((line) => line && !line.startsWith("-----"));
-    expect(body).toHaveLength(1);
-    expect(readFileSync(file, "utf8"), "update-keys.ts lists FEED_PUBLIC_KEY").toContain(body[0]);
+  it("is checked against a key the engine's update-keys.ts lists", () => {
+    expect(UPDATE_KEYS).toContain(FEED_PUBLIC_KEY);
   });
 });
 
