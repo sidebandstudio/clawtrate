@@ -1,21 +1,33 @@
 // The visual tests: the interface in its fixture mode, with no gateway. They
 // build the fixture (apps/desktop/vite.fixture.config.ts), serve it on a
-// loopback port, and compare screenshots with baselines committed under
-// visual/baselines/<platform>/. Font rendering differs between operating
-// systems, so the baselines are only valid on the platform in their path.
-// The Linux ones, drawn in the pinned image (visual/linux/), are the gate.
+// loopback port, and check each screen's words, names and states against the
+// `.aria.yml` records under visual/baselines/linux/, with the rule checks of
+// visual/fixture.ts. The records hold on every system; no Docker is needed.
+// Pictures are taken only on request (CLAWTRATE_VISUAL_PICTURES, below).
 import { defineConfig, devices } from "@playwright/test";
 
 // 5341 unless CLAWTRATE_FIXTURE_PORT names another; the fixture's own config reads the same variable.
 const PORT = Number(process.env.CLAWTRATE_FIXTURE_PORT ?? 5341);
 
 /**
+ * Pictures. Unset: none is taken or compared. `capture`: each is saved under
+ * test-results/visual/pictures/ by its name, compared with nothing. `compare`: each is also
+ * compared with the PNG under visual/baselines/<platform>/; font rendering differs between
+ * systems, so those are only valid on the system in their path, and in that mode the records
+ * are read from there too.
+ */
+export const PICTURES = process.env.CLAWTRATE_VISUAL_PICTURES || undefined;
+if (PICTURES !== undefined && PICTURES !== "capture" && PICTURES !== "compare")
+  throw new Error(
+    `CLAWTRATE_VISUAL_PICTURES is "${PICTURES}": leave it unset, or capture, or compare`,
+  );
+
+/**
  * The macOS set: the specs where macOS draws what the Linux image cannot (#392), the
  * shortcuts sheet's ⌘ ⇧ ⌥ ⌃, search's ↵, the reactions' emoji, and the whole window as macOS
- * rasterises its text. Only these keep baselines under visual/baselines/darwin/, so a Mac runs
- * only these. Every spec runs in the Linux image (`pnpm visual:linux`), against
- * visual/baselines/linux/. CLAWTRATE_VISUAL_ALL_SPECS lists every spec on a Mac too, for the
- * parity check's listing.
+ * rasterises its text. Only these keep pictures under visual/baselines/darwin/, so a Mac
+ * comparing pictures runs only these, and so does CI's macos job. CLAWTRATE_VISUAL_ALL_SPECS
+ * lists every spec there too, for the parity check's listing.
  */
 export const MACOS_SPECS = [
   "visual/shortcuts.visual.spec.ts",
@@ -23,7 +35,10 @@ export const MACOS_SPECS = [
   "visual/messages.visual.spec.ts",
   "visual/shell.visual.spec.ts",
 ];
-const macosSetOnly = process.platform === "darwin" && !process.env.CLAWTRATE_VISUAL_ALL_SPECS;
+const macosSetOnly =
+  process.platform === "darwin" &&
+  !process.env.CLAWTRATE_VISUAL_ALL_SPECS &&
+  (PICTURES === "compare" || !!process.env.CI);
 
 export default defineConfig({
   testDir: "visual",
@@ -31,7 +46,10 @@ export default defineConfig({
   // A folder of its own: Playwright empties its output folder when a run starts, and the
   // end-to-end runs keep theirs under test-results/ while they run.
   outputDir: "test-results/visual",
-  snapshotPathTemplate: "{testDir}/baselines/{platform}/{arg}{ext}",
+  snapshotPathTemplate:
+    PICTURES === "compare"
+      ? "{testDir}/baselines/{platform}/{arg}{ext}"
+      : "{testDir}/baselines/linux/{arg}{ext}",
   timeout: 60_000,
   fullyParallel: true,
   // Playwright's default is half the cores, which is one worker on CI's three-core macOS runner.

@@ -396,9 +396,10 @@ jobs:
       - run: pnpm test:desktop-updates
       - run: pnpm package:mac
 
-  # Every screenshot test, in the pinned Linux image (visual/linux/), against
-  # visual/baselines/linux/, split by test across four runners. This is the screenshot gate;
-  # the macos job runs the small macOS set.
+  # Every screenshot test, in the pinned Linux image (visual/linux/), against the text records in
+  # visual/baselines/linux/ and the rule checks, with no picture taken (CLAWTRATE_VISUAL_PICTURES
+  # unset), split by test across four runners. This is the screenshot gate; the macos job runs
+  # the small macOS set.
   visual-linux:
     needs: changes
     if: needs.changes.outputs.visual == 'true'

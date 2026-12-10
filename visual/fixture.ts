@@ -5,14 +5,16 @@ import {
   type Page,
   type PageAssertionsToHaveScreenshotOptions,
 } from "@playwright/test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { basename } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, relative } from "node:path";
+import { PICTURES } from "../playwright.visual.config.ts";
 
 /**
- * `expect` for the visual specs. Its `toHaveScreenshot` also compares the accessibility
- * snapshot of what was shot, its words, names and states, exactly, with a `.aria.yml` file
- * kept beside the image. The pixel tolerance lets a changed sentence pass, since a few words
- * move fewer pixels than it allows; the text comparison does not (#272).
+ * `expect` for the visual specs. Its `toHaveScreenshot` compares the accessibility snapshot of
+ * what was shot, its words, names and states, exactly, with a `.aria.yml` file under
+ * visual/baselines/, and runs the rule checks below. The picture is `CLAWTRATE_VISUAL_PICTURES`'s:
+ * unset, none is taken; `capture` saves it under test-results/visual/pictures/ by its name and
+ * compares nothing; `compare` also compares it with the PNG beside the text (#272).
  */
 export const expect = baseExpect.extend({
   async toHaveScreenshot(
@@ -24,7 +26,7 @@ export const expect = baseExpect.extend({
     let pictureFailed = false;
     failures.push(...(await bareButtons(target, name)));
     try {
-      await baseExpect(target).toHaveScreenshot(name, options);
+      await takePicture(target, name, options);
     } catch (error) {
       pictureFailed = true;
       failures.push(error instanceof Error ? error.message : String(error));
@@ -37,13 +39,8 @@ export const expect = baseExpect.extend({
       failures.push(error instanceof Error ? error.message : String(error));
       // A picture inside the tolerance writes no actual one, yet a baseline whose text changed
       // is recorded fresh, so the test's output (CI's results artifact) gets the picture too.
-      if (!pictureFailed) {
-        const path = test.info().outputPath(name.replace(/\.png$/, "-actual.png"));
-        const shot = { path, animations: "disabled", caret: "hide", scale: "css" } as const;
-        await ("goto" in target
-          ? target.screenshot({ ...shot, fullPage: options?.fullPage ?? false })
-          : target.screenshot(shot));
-      }
+      if (PICTURES === "compare" && !pictureFailed)
+        await shoot(target, test.info().outputPath(name.replace(/\.png$/, "-actual.png")), options);
     }
     return {
       pass: failures.length === 0,
@@ -107,7 +104,7 @@ export const pictureOnly = baseExpect.extend({
   ) {
     const failures = await bareButtons(target, name);
     try {
-      await baseExpect(target).toHaveScreenshot(name, options);
+      await takePicture(target, name, options);
     } catch (error) {
       failures.push(error instanceof Error ? error.message : String(error));
     }
@@ -118,6 +115,29 @@ export const pictureOnly = baseExpect.extend({
     };
   },
 });
+
+/** The picture `CLAWTRATE_VISUAL_PICTURES` asks for: none, one saved, or one compared. */
+async function takePicture(
+  target: Page | Locator,
+  name: string,
+  options?: PageAssertionsToHaveScreenshotOptions,
+): Promise<void> {
+  if (PICTURES === "compare") await baseExpect(target).toHaveScreenshot(name, options);
+  if (PICTURES === "capture")
+    await shoot(target, join(test.info().project.outputDir, "pictures", name), options);
+}
+
+async function shoot(
+  target: Page | Locator,
+  path: string,
+  options?: PageAssertionsToHaveScreenshotOptions,
+): Promise<void> {
+  mkdirSync(dirname(path), { recursive: true });
+  const shot = { path, animations: "disabled", caret: "hide", scale: "css" } as const;
+  await ("goto" in target
+    ? target.screenshot({ ...shot, fullPage: options?.fullPage ?? false })
+    : target.screenshot(shot));
+}
 
 /**
  * Scenes whose pictures hold a button, not the ordinary one, with no fill of its own on its
@@ -181,7 +201,8 @@ async function matchText(region: Locator, name: string): Promise<void> {
     }
     // Only an update writes a baseline: one written here would let CI's retry pass.
     await keepActual(path, actual);
-    throw new Error(`No text snapshot at ${path}. \`pnpm visual:update\` writes it.`);
+    const spec = relative(info.config.rootDir, info.file);
+    throw new Error(`No text snapshot at ${path}. \`pnpm visual:update ${spec}\` writes it.`);
   }
   const expected = readFileSync(path, "utf8");
   if (actual === expected) return;
