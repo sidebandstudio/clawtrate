@@ -26,7 +26,7 @@ const ASKING: readonly (readonly [string, Record<string, unknown>, string])[] = 
   [
     "make_bot",
     { name: "Scout", job: "Watches the nightly build." },
-    "Make a bot named Scout: Watches the nightly build.",
+    "Make a bot named Scout: Watches the nightly build, also asking first",
   ],
   [
     "schedule_check_in",
@@ -45,7 +45,9 @@ const title = (tool: string) =>
 describe("a card for one of the engine's tools", () => {
   it("says what the bot wants to do, from the call's input", () => {
     for (const [tool, input, words] of ASKING) expect(engineToolPrompt(tool, input)).toBe(words);
-    expect(engineToolPrompt("make_bot", { name: "Scout" })).toBe("Make a bot named Scout");
+    expect(engineToolPrompt("make_bot", { name: "Scout" })).toBe(
+      "Make a bot named Scout, also asking first",
+    );
     const at = { text: "Wish them luck", at: "2026-12-24T09:00:00+01:00" };
     expect(engineToolPrompt("schedule_check_in", at)).toBe(
       "Schedule a routine: Wish them luck, at 2026-12-24T09:00:00+01:00",
@@ -70,7 +72,7 @@ describe("a card for one of the engine's tools", () => {
   it("still says something with its fields missing, and is never the bare title", () => {
     expect(engineToolPrompt("message_bot", {})).toBe("Message a bot");
     expect(engineToolPrompt("message_bot", { bot: "  ", message: 4 })).toBe("Message a bot");
-    expect(engineToolPrompt("make_bot", {})).toBe("Make a bot");
+    expect(engineToolPrompt("make_bot", {})).toBe("Make a bot, also asking first");
     expect(engineToolPrompt("schedule_check_in", {})).toBe("Schedule a routine");
     expect(engineToolPrompt("tidy_folder", {})).toBe("Tidy folder, with nothing given");
     for (const tool of [...ASKING.map(([name]) => name), ...OWN_TOOLS, "tidy_folder"]) {
@@ -87,7 +89,7 @@ describe("a card for one of the engine's tools", () => {
       `Message "${"B".repeat(CARD_NAME_MAX_CHARS)}": ${"word ".repeat(CARD_WORDS_MAX_CHARS / 5 - 1)}word…`,
     );
     const broken = engineToolPrompt("make_bot", { name: "Sc\nout‮", job: "one\r\ntwo\u0007" });
-    expect(broken).toBe("Make a bot named Sc out: one two");
+    expect(broken).toBe("Make a bot named Sc out: one two, also asking first");
     const longest = engineToolPrompt("schedule_check_in", {
       name: "n".repeat(500),
       text: "t".repeat(500),

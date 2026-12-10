@@ -106,11 +106,14 @@ export function engineToolPrompt(
       return joined(`Message ${to}`, firstWords(input.message));
     }
     case "make_bot": {
+      // The new bot takes its maker's agent, model and permissions, and a card is made only when
+      // the maker asks first: so does the new bot.
       const name = named(input.name);
-      return joined(
+      const what = joined(
         name === undefined ? "Make a bot" : `Make a bot named ${name}`,
         firstWords(input.job),
       );
+      return `${what.replace(/[.,;:!?]+$/u, "")}, also asking first`;
     }
     case "schedule_check_in": {
       const name = quoted(input.name);
