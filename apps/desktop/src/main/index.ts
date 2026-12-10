@@ -89,6 +89,7 @@ import {
   pastedSetupLink,
 } from "./other-computer-commands.ts";
 import { answerMachineCommand, isMachineCommand } from "./machine-commands.ts";
+import { ENGINE_PACKAGE } from "./engine-package.ts";
 import { machineTransport } from "./machines/transport.ts";
 import {
   answerClaudeCodeCommand,
@@ -869,8 +870,8 @@ async function startOnEngine(): Promise<boolean> {
     // The person's own `ssh`, settings and agent; the home as the system has it.
     transport: machineTransport({ env: process.env, home: userInfo().homedir }),
     store: sealedMachineStore(join(app.getPath("userData"), "machine"), box),
-    // No engine package in this build yet: an install answers `no-package`.
-    pkg: null,
+    // The engine package this build's release ships; a build given none answers `no-package`.
+    pkg: ENGINE_PACKAGE,
     deviceName: deviceNameOf(hostname()),
   });
   return true;

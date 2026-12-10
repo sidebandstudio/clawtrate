@@ -80,7 +80,7 @@ function limitResetsAt(limits: RateLimitSnapshot | null): string | undefined {
   );
   if (windows.length === 0 || windows.some((window) => window?.resetsAt == null)) return undefined;
   const latest = Math.max(...windows.map((window) => window!.resetsAt!));
-  return new Date(latest * 1000).toISOString();
+  return isoFromSeconds(latest);
 }
 
 function httpStatus(info: CodexErrorInfo | null): number | null {

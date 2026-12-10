@@ -2,6 +2,7 @@
 import {
   INSTALL_SCRIPT,
   PAIR_SCRIPT,
+  PHONE_PAIR_SCRIPT,
   REMOVE_SCRIPT,
   scriptCommand,
   SERVICE_INSTALL_SCRIPT,
@@ -50,6 +51,7 @@ export const SERVICE = scriptCommand(SERVICE_INSTALL_SCRIPT, []);
 export const TUNNEL_ON = scriptCommand(TUNNEL_ON_SCRIPT, []);
 export const STATUS = scriptCommand(STATUS_SCRIPT, []);
 export const PAIR = scriptCommand(PAIR_SCRIPT, []);
+export const PHONE_PAIR = scriptCommand(PHONE_PAIR_SCRIPT, []);
 export const TUNNEL_OFF = scriptCommand(TUNNEL_OFF_SCRIPT, []);
 export const UNINSTALL = scriptCommand(SERVICE_UNINSTALL_SCRIPT, []);
 export const REMOVE = scriptCommand(REMOVE_SCRIPT, []);

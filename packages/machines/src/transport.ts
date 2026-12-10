@@ -385,7 +385,7 @@ export type LookFailure =
 export type LookResult = Looked | LookFailure;
 
 /** The steps the app shows, each with its "Show what runs". */
-export type StepId = "connected" | "installing" | "keep-running" | "connect" | "remove";
+export type StepId = "connected" | "installing" | "keep-running" | "connect" | "phone" | "remove";
 
 // ---------------------------------------------------------------------------------------------
 // The release package the app hands `install` and `update`: made by the app's own release, and
@@ -549,6 +549,38 @@ export type ConnectResult =
   | { readonly state: "not-installed" }
   | { readonly state: "not-running" }
   | { readonly state: "connect-failed"; readonly at: ConnectStep }
+  | { readonly state: "bad-name" };
+
+/**
+ * Where a phone code stopped: `status`, the command gave no whole answer (`ssh` failed, or it timed
+ * out or was cut); `pair`, the engine's answer was not a good code for a Tailscale address.
+ */
+export type PhoneCodeStep = "status" | "pair";
+
+/**
+ * `phoneCode`, for a phone to pair with the engine on the box:
+ * - `made`: `code` is a pairing code good once until `expiresAt`, for the engine at `phone`, the
+ *   box's own Tailscale address (checked as `keepRunning`'s `phone` is). **The caller shows the
+ *   code to the person, for their phone, and keeps it nowhere**: the package keeps nothing, and
+ *   puts it in no other field, error or shown command.
+ * - `no-phone`: the engine has no address a phone can reach (Tailscale can't serve it); no code.
+ * - `not-installed`: the box has no engine's program at all (`sh` found none: exit 127).
+ * - `not-running`: the engine is installed and does not answer on the box.
+ * - `phone-code-failed`: with `at`.
+ * - `bad-name`: the name is not one; nothing ran.
+ */
+export type PhoneCodeResult =
+  | {
+      readonly state: "made";
+      readonly code: string;
+      /** When the code ends, as an ISO 8601 time. */
+      readonly expiresAt: string;
+      readonly phone: PhoneAddress;
+    }
+  | { readonly state: "no-phone" }
+  | { readonly state: "not-installed" }
+  | { readonly state: "not-running" }
+  | { readonly state: "phone-code-failed"; readonly at: PhoneCodeStep }
   | { readonly state: "bad-name" };
 
 /**
