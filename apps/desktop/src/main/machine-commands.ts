@@ -1,0 +1,61 @@
+// Machines reached over SSH, on the desktop host. Adding one runs commands on the person's own
+// machine, so these are answered here and not by a window's session: only for the app's own page
+// while it is still there (`caller`), and always as a value. Nothing is thrown out of the IPC handler.
+
+import type { BridgeCommand, BridgeResultFor } from "@clawtrate/core";
+import type { MachinesRuntime } from "../host/machines.ts";
+
+export type MachineCommand = Extract<
+  BridgeCommand,
+  {
+    type:
+      | "machinesFound"
+      | "machineAdd"
+      | "machineShown"
+      | "machineConnectAgain"
+      | "machineRemove"
+      | "machineUse";
+  }
+>;
+
+export const isMachineCommand = (command: BridgeCommand): command is MachineCommand =>
+  command.type.startsWith("machine");
+
+/** One of them, for the page `caller` says is still the app's own; refused on a host without the engine. */
+export async function answerMachineCommand<C extends MachineCommand>(
+  command: C,
+  machines: MachinesRuntime | null,
+  caller: () => boolean,
+): Promise<BridgeResultFor<C>> {
+  type Answer = BridgeResultFor<C>;
+  // Refused, as a value of the command's own kind.
+  const refused = () =>
+    (command.type === "machinesFound" || command.type === "machineShown"
+      ? []
+      : command.type === "machineRemove"
+        ? { state: "remove-failed", at: "no-answer" }
+        : undefined) as Answer;
+  if (machines === null || !caller()) return refused();
+  try {
+    switch (command.type) {
+      case "machinesFound":
+        return (await machines.found()).map((found) => ({
+          ...found,
+          from: [...found.from],
+        })) as Answer;
+      case "machineAdd":
+        return machines.add(command.name) as Answer;
+      case "machineShown":
+        return machines.shown(command.step) as Answer;
+      case "machineConnectAgain":
+        return machines.connectAgain() as Answer;
+      case "machineRemove":
+        return (await machines.remove()) as Answer;
+      default:
+        return (await machines.useMachine(command.computer)) as Answer;
+    }
+  } catch {
+    // Nothing of the error: its words may be a machine's.
+    return refused();
+  }
+}

@@ -1,0 +1,46 @@
+// Bots on a machine reached over SSH: the desktop app on its engine lists the person's machines,
+// sets Clawtrate up on one step by step, and works with its bots through a forward of its own. The
+// host holds the machine and answers these; a window only says what was pressed. Every result is
+// the machines package's own object, with its fixed words, never a machine's text.
+
+/** A machine the person may pick, listed only, never reached: the package's `FoundMachine`. */
+export type FoundMachine = {
+  name: string;
+  from: ("ssh" | "tailscale")[];
+  windows: boolean;
+  online: boolean | null;
+};
+
+/**
+ * One call's result, as the machines package gave it: its `state`, and the fields the package
+ * gives with that state (`at`, `runOnce`, `lingerCommand`, `phone`, …), each its own fixed word or
+ * checked value.
+ */
+export type MachineResult = { readonly state: string };
+
+/** The package's calls a run makes, in order. */
+export type MachineCall = "reach" | "look" | "install" | "keepRunning" | "connect";
+
+/** Adding a machine, or connecting it again: the latest run, until the next one starts. */
+export type MachineRun = {
+  /** The machine, by the name the person gave. */
+  name: string;
+  /** The step shown (the package's `StepId`): `connected`, `installing`, `keep-running`, `connect`. */
+  step: string;
+  /** `done` once the app works with the machine; `stopped` when a call's result stopped it. */
+  status: "running" | "done" | "stopped";
+  /** Each finished call's result, as the package gave it. A connection's own never carries its code. */
+  results: { [call in MachineCall]?: MachineResult };
+};
+
+/** The machine on the connection the window draws. */
+export type MachineState = {
+  /** The machine kept here, by its name; `current` while the app works with its bots. */
+  kept: { name: string; current: boolean } | null;
+  run: MachineRun | null;
+};
+
+/** The longest name a machine command takes: `user@host` at its longest. */
+export const MAX_SSH_NAME_CHARS = 286;
+/** The most JSON characters of a run's results kept in the state. */
+export const MAX_MACHINE_RESULTS_CHARS = 2048;

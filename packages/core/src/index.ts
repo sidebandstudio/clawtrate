@@ -79,6 +79,7 @@ export * from "./waiting.ts";
 export * from "./machines.ts";
 export * from "./phone-code.ts";
 export * from "./other-computer.ts";
+export * from "./ssh-machines.ts";
 export * from "./device-approval.ts";
 export * from "./bot-copy.ts";
 export * from "./bot-file.ts";
