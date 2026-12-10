@@ -180,7 +180,8 @@ export function App({
       here={state.connection.otherComputer?.here ?? state.connection.computer ?? "this computer"}
     >
       <ThisComputerStage.Provider value={setStaged}>
-        <HelpProvider open={openHelp}>
+        {/* Get help has no checks on the engine yet: it isn't offered there. */}
+        <HelpProvider open={info.engine === true || state.connection.engine ? null : openHelp}>
           <div className="app" data-connection={lost ? "lost" : undefined}>
             {(screen === "shell" || otherScreen) && (
               <TitleBar

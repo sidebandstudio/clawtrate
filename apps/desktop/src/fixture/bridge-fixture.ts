@@ -977,6 +977,8 @@ export function createFixtureBridge(
     phone?: string | null;
     /** Bots on another computer (`?other=`, `other-computer.ts`): the desktop host answers them. */
     other?: string | null;
+    /** The host runs on the engine from its start (`?engine=on`): its connection screen is the engine's. */
+    engine?: boolean;
     /**
      * A pasted setup code (`?code=`, F-508): what the host finds in whatever is pasted (`ready`
      * unless `cleartext`, `unsafe-address`, `expired`, `invalid` or `full-access`; `port`, one at port 8443), and with `refused`, a ready
@@ -2589,7 +2591,9 @@ export function createFixtureBridge(
 
   return {
     desktopUpdates: options.desktopUpdates ?? noDesktopUpdates,
-    info: options.other
+    info: options.engine
+      ? { ...FIXTURE_INFO, kind: "desktop", engine: true }
+      : options.other
       ? { ...FIXTURE_INFO, kind: "desktop" }
       : options.phone
         ? {

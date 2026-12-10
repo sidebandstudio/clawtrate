@@ -182,10 +182,16 @@
   height: 14px;
 }
 
-/* The first run's quiet row, under Get started. */
+/* The first run's quiet row, on a line of its own under Get started, which stays centred. */
 .empty-way-in {
-  width: min(420px, calc(100vw - 32px));
+  display: grid;
+  flex-basis: 100%;
+  justify-items: center;
   margin-top: var(--space-6);
+}
+
+.empty-way-in > * {
+  width: min(420px, calc(100vw - 32px));
 }
 
 /* Where a chat would be while the other computer's bots aren't there to show: one card, centred

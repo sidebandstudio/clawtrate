@@ -708,7 +708,9 @@ export function SearchPalette({
       id: "bots",
       name: "Bots",
       count: botRows.length,
-      lines: discoveryFailed ? [SEARCH_WORDS.botsStale] : [],
+      lines: discoveryFailed
+        ? [where === undefined ? SEARCH_WORDS.botsStale : SEARCH_WORDS.botsStaleOn(where)]
+        : [],
       sections: [{ line: null, rows: botRows }],
       actions: [],
       searching: false,

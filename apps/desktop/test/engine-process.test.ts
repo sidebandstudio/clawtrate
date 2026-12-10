@@ -260,6 +260,27 @@ describe("the engine's process, from the main process", () => {
     expect(children).toHaveLength(9);
   });
 
+  it("starts at once on a Try again while it waits to start again, and leaves a running one", async () => {
+    const { engine, children, pending } = supervised();
+    children[0]!.listening(4100);
+    await engine.ready;
+    // Listening: nothing to start.
+    engine.startNow();
+    expect(children).toHaveLength(1);
+    children[0]!.emit("exit", 1);
+    await settle();
+    expect(pending()).toEqual([RETRY_FIRST_MS]);
+    engine.startNow();
+    expect(children).toHaveLength(2);
+    expect(pending()).toEqual([]);
+    // Starting already: a second press starts no other.
+    engine.startNow();
+    expect(children).toHaveLength(2);
+    const stopped = engine.stop();
+    children[1]!.emit("exit", 0);
+    await stopped;
+  });
+
   it("backs off to the cap when the engine ends just after it listens, and starts over after a long run", async () => {
     const { engine, children, move, pending } = supervised();
     const waits: number[] = [];
@@ -608,6 +629,21 @@ describe("the desktop app on its engine", () => {
     // A task made from the window.
     const { key } = await window.apply({ type: "newTask", botId, label: null });
     await until(runtime, (state) => !!state.tasksByBot[botId]?.some((task) => task.key === key));
+  });
+
+  it("a window's Try again brings the client back to the engine that listens", async () => {
+    const engine = inProcessEngine(join(tempDir("engine-process-"), "home"));
+    const desktop = startDesktopEngine(engine);
+    onTestFinished(() => desktop.stop());
+    const runtime = await desktop.started;
+    const window = runtime.session({});
+    onTestFinished(() => window.dispose());
+    // Let go, as when the engine didn't let the host back in: nothing dials by itself.
+    runtime.client.disconnect();
+    expect(runtime.client.state.connection.status).toBe("disconnected");
+    await window.apply({ type: "retry" });
+    await until(runtime, (state) => state.connection.status === "connected");
+    expect(engine.starts).toHaveLength(1);
   });
 
   it("after the engine's process ends unasked, starts it again where it was and reconnects", async () => {

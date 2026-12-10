@@ -37,8 +37,12 @@ export const SEARCH_WORDS = {
   notConnected: (sources: string, gateway: string) =>
     `${sources} weren't searched: ${gateway} isn't connected.`,
   botsStale: "Couldn't load the gateway's bots. Showing the bots loaded before.",
+  /** On the engine, the machine whose bots couldn't be loaded. */
+  botsStaleOn: (on: string) => `Couldn't load the bots on ${on}. Showing the ones loaded before.`,
   tasksStale: "Couldn't load the task list. Titles in the tasks loaded before.",
   botsStaleStatus: "Couldn't load the gateway's bots. Searched the bots loaded before.",
+  botsStaleStatusOn: (on: string) =>
+    `Couldn't load the bots on ${on}. Searched the ones loaded before.`,
   tasksStaleStatus: "Couldn't load the task list. Searched the titles of the tasks loaded before.",
   opening: "Opening…",
   openLatest: "Open the task at its latest",
