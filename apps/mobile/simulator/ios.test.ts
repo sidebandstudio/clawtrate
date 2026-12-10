@@ -276,6 +276,7 @@ import {
   engineTask,
   HANDED,
   OWN_SKILL,
+  SKILLS_IN_THE_WAY,
   refusedLink,
   revokeDevices,
 } from "./engine-fixture.ts";
@@ -11813,7 +11814,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: skill lines and marks: the \"/\" menu marks the bot's own skill with its name and \"'s own\", uncut at the largest text size, and the agent's skill and command not at all, and a chosen skill's chip reads Skill",
+    "on the engine: skill lines and marks: a chat shows what the bot's skills left as it was, a line for each and one for the rest; the \"/\" menu marks the bot's own skill with its name and \"'s own\", uncut at the largest text size, and the agent's skill and command not at all, and a chosen skill's chip reads Skill",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -11831,19 +11832,36 @@ describe("the iOS app", () => {
       const agentSkill = { id: "composer-menu-row", text: lit("/weeding, Pull the weeds.") };
       const agentCommand = { id: "composer-menu-row", text: lit("/review, Review the changes") };
       const chip = { id: "token-chip", text: lit(`Skill, /${OWN_SKILL}`) };
+      // The last of the five lines a turn says, by its path, and the one that counts the rest.
+      const last = SKILLS_IN_THE_WAY[4]!;
+      const inTheWay = {
+        id: "engine-line",
+        text: lit(
+          `The skill "${last}" isn't set up: something at .claude/skills/${last} is in the way. It was left as it is.`,
+        ),
+      };
+      const more = { id: "engine-line", text: lit("1 more couldn't be set up.") };
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
         for (const size of ["large", "accessibility-extra-extra-extra-large"] as const) {
           const tag = size === "large" ? "default" : "ax5";
           textSize(size);
           launch({ fresh: true, engine: true });
-          await steps(`engine-skill-marks-${tag}`, [
+          await steps(`engine-skill-lines-${tag}`, [
             waitFor({ id: "home" }, 120_000),
             waitFor({ id: `bot-${bot}` }, 60_000),
             ...openBotTasks(bot!),
             waitFor(task, 60_000),
             tap(task),
             waitFor({ id: "composer-field" }, 60_000),
+            // At the largest size the chat can open above its newest rows.
+            { tapOn: { id: "jump-to-latest", optional: true } },
+            waitGone({ id: "jump-to-latest" }, 20_000),
+            waitFor(more, 60_000),
+            see(inTheWay),
+          ]);
+          await shoot(`engine-skill-lines-${tag}`, "dark");
+          await steps(`engine-skill-marks-${tag}`, [
             typeInto("composer-field", "/"),
             waitFor(own, 60_000),
             // At the largest size the list shows only its first row; the agent's are below it.

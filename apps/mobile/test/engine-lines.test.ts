@@ -14,11 +14,12 @@ import { describe, expect, it, vi } from "vitest";
 import { EngineLine } from "../src/components/EngineLine.tsx";
 import { shownEngineLine } from "../src/presentation/engine-lines.ts";
 import { FONTS } from "../src/theme/index.ts";
+import type * as ThemeModule from "../src/theme/index.ts";
 import { chatRows } from "../src/transcript.ts";
 
 vi.mock("react-native", () => ({ Text: "Text", View: "View" }));
 vi.mock("../src/theme/index.ts", async (load) => {
-  const theme = await load<typeof import("../src/theme/index.ts")>();
+  const theme = await load<typeof ThemeModule>();
   return { ...theme, useTheme: () => theme.themeFor("dark") };
 });
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
