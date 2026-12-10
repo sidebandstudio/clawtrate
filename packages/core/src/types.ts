@@ -252,6 +252,8 @@ export type Bot = {
   createdAt?: number;
   /** On the engine, the id of the bot's last rename while it can be undone (`bot.rename.undo`). */
   renameId?: string;
+  /** On the engine, whether the bot asks before it changes anything ("ask") or never ("full"). */
+  permissions?: "full" | "ask";
   /** Paths of fields cut to their bound (an avatar too large to keep is dropped). */
   cut?: string[];
 };
