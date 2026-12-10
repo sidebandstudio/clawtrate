@@ -1502,6 +1502,34 @@ button.thread-link:hover {
   color: var(--text-muted);
 }
 
+/* A bot's whole job before its ask is pressed: read-only, never cut, scrolling in its box. */
+.empty .empty-job {
+  display: grid;
+  gap: 4px;
+  width: min(60ch, 100%);
+  margin-top: var(--space-3);
+  text-align: start;
+}
+
+.empty .empty-job h2 {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-muted);
+}
+
+.empty .empty-job p {
+  max-width: none;
+  max-height: 40vh;
+  overflow-y: auto;
+  padding: 10px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-bubble);
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* new: an empty state offers its next step where it explains it. */
 .empty-actions {
   display: flex;
