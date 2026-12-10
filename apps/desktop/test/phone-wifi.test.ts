@@ -26,6 +26,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { phoneWifiCode, type OwnerCalls } from "../src/host/phone-wifi.ts";
+import { startHostRuntime } from "../src/host/runtime.ts";
 import { answerPhoneWifiCommand } from "../src/main/phone-wifi-commands.ts";
 
 const SECRET = "owner-secret-3b9e-4c1d-8a2f-6e0b-77d4";
@@ -250,7 +251,7 @@ describe("on a real engine, its local network on loopback alone", () => {
     await until(owner.store, (state) => state.connection.lan?.on === false);
 
     const answer = await phoneWifiCode(owner, () => true);
-    expect(answer.kind).toBe("made");
+    expect(answer).toMatchObject({ kind: "made", codeId: expect.any(String) });
     const link = parseEngineLink((answer as { link: string }).link)!;
     expect(link.host).toMatch(/^127\.0\.0\.1:\d+$/);
     expect(link.host).not.toBe(`127.0.0.1:${engine.port}`);
@@ -265,5 +266,49 @@ describe("on a real engine, its local network on loopback alone", () => {
       kind: "off",
     });
     await until(owner.store, (now) => now.connection.lan?.on === false);
+  });
+});
+
+describe("the phone that joined, on this Mac's own engine as the app runs it", () => {
+  it("is the code's id and the phone's name once its code is redeemed, and turns no other code's sheet", async () => {
+    const runtime = await startHostRuntime({
+      kind: "desktop",
+      displayName: "Clawtrate Desktop",
+      engine: { home: join(tempDir("phone-joined-"), "home"), agents: new Map(), env: {} },
+    });
+    onTestFinished(() => runtime.stop());
+    const owner = runtime.client as unknown as OwnerCalls;
+    // The engine's loopback address, where the client dialled it.
+    const port = new URL(runtime.client.state.connection.gatewayUrl!).port;
+    /** A phone that redeems `code` on this engine's loopback. */
+    const redeem = (code: string, name: string) => {
+      const phone = createEngineClient({
+        pair: { code, name },
+        onPaired() {},
+        open: (url) => new WebSocket(url) as unknown as EngineSocket,
+      });
+      onTestFinished(() => phone.stop());
+      void phone.connect({ url: `ws://127.0.0.1:${port}/ws` });
+    };
+    type Made = { code: string; codeId: string };
+    const first = (await owner.call("device.code.create", {})) as Made;
+    expect(runtime.client.state.connection.joined).toBeUndefined();
+    redeem(first.code, "iPhone");
+    const joined = await until(runtime.client.store, (state) => state.connection.joined);
+    expect(joined).toEqual({ codeId: first.codeId, deviceId: expect.any(String), name: "iPhone" });
+    expect(JSON.stringify(runtime.client.state)).not.toContain(first.code);
+
+    // A second code redeemed: its notice is the latest, and the first code's sheet doesn't turn to it.
+    const second = (await owner.call("device.code.create", {})) as Made;
+    redeem(second.code, "iPad");
+    const next = await until(
+      runtime.client.store,
+      (state) => state.connection.joined?.codeId === second.codeId && state.connection.joined,
+    );
+    expect(next.name).toBe("iPad");
+    // The sheet turns only for the codeId it shows (`joinedWith`, tested with the screens): the
+    // latest notice is the second code's, so the first code's sheet stays on its code.
+    expect(next.codeId).not.toBe(first.codeId);
+    expect(next.deviceId).not.toBe(joined.deviceId);
   });
 });
