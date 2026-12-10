@@ -172,7 +172,18 @@ export function foldShell(
   const agents = shell.agents?.map(agentOf);
   const sameAgents =
     agents === undefined || JSON.stringify(agents) === JSON.stringify(state.engineAgents);
-  if (bots === state.bots && sameTasks && sameDiscovery && sameLimit && sameAgents) return state;
+  // The local network: whether it is on and listens, and, to the engine's owner alone, why it
+  // doesn't and the port it keeps there. Its addresses stay with the engine, and the pin is never
+  // in a shell.
+  const owner = state.connection.scopes.includes("owner");
+  const why = owner && shell.lan?.reason !== undefined && { reason: shell.lan.reason };
+  const port = owner && shell.lan?.port !== undefined && { port: shell.lan.port };
+  const lan = shell.lan && { on: shell.lan.on, listening: shell.lan.listening, ...why, ...port };
+  const held$ = state.connection.lan;
+  const sameLan = JSON.stringify(lan) === JSON.stringify(held$);
+  if (bots === state.bots && sameTasks && sameDiscovery && sameLimit && sameAgents && sameLan)
+    return state;
+  const { lan: _gone, ...connection } = state.connection;
   return {
     ...state,
     bots,
@@ -180,5 +191,6 @@ export function foldShell(
     discovery: sameDiscovery ? held : discovery,
     ...(sameLimit ? {} : { turnLimitMinutes: minutes }),
     ...(sameAgents ? {} : { engineAgents: agents }),
+    ...(sameLan ? {} : { connection: lan ? { ...connection, lan } : connection }),
   };
 }
