@@ -11861,6 +11861,27 @@ describe("the iOS app", () => {
             see(inTheWay),
           ]);
           await shoot(`engine-skill-lines-${tag}`, "dark");
+          if (size !== "large") {
+            // At this size one line fills the screen and its start is under the header: it is
+            // brought down to just below the header, slowly, so the chat doesn't glide on.
+            const boxes = await layout();
+            const header =
+              boxes.get("chat-header-overlay")?.[0] ?? boxes.get("chat-header-compact")?.[0];
+            const line = boxes
+              .get("engine-line")
+              ?.find(({ text }) => typeof text === "string" && text.includes(`skills/${last} `));
+            if (!header || !line)
+              throw new Error("The header or the last skill line isn't on screen.");
+            const x = Math.round((line.x1 + line.x2) / 2);
+            const from = Math.round(header.y2 + 40);
+            const to = Math.round(from + Math.max(0, header.y2 + 12 - line.y1));
+            await steps("engine-skill-lines-ax5-scroll", [
+              { swipe: { start: `${x},${from}`, end: `${x},${to}`, duration: 1500 } },
+              still,
+              see(inTheWay),
+            ]);
+            await shoot("engine-skill-lines-ax5-start", "dark");
+          }
           await steps(`engine-skill-marks-${tag}`, [
             typeInto("composer-field", "/"),
             waitFor(own, 60_000),
