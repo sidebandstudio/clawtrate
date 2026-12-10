@@ -3,6 +3,7 @@
 import { arch, homedir, hostname, release, type } from "node:os";
 import { ClaudeAdapter, CodexAdapter, type AgentAdapter } from "@clawtrate/agents";
 import { withInstallerFolders } from "./agents/installers.ts";
+import { pushUrlFrom } from "./devices/push.ts";
 import type { ImportFrom } from "./import/work.ts";
 import type { Computer } from "./situation.ts";
 import { ENGINE_VERSION } from "./version.ts";
@@ -51,6 +52,10 @@ export interface RealEngineOptions {
   env: Record<string, string>;
   importFrom: ImportFrom;
   computer: Computer;
+  /** The notifications' sender: `CLAWTRATE_ENGINE_PUSH_URL`, else the build's; none sends nothing. */
+  pushUrl?: string;
+  /** `CLAWTRATE_ENGINE_PUSH_URL` is set but can't be used: notifications are off. */
+  pushUnusable?: true;
 }
 
 /**
@@ -58,11 +63,14 @@ export interface RealEngineOptions {
  * process's environment. It reads no file and starts nothing: it only names the home folder.
  */
 export function realEngineOptions(env: NodeJS.ProcessEnv): RealEngineOptions {
+  const push = pushUrlFrom(env);
   return {
     agents: realAgents(),
     env: ownEnvironment(env),
     // The only place the person's own home folder is named.
     importFrom: { home: homedir(), env: { ...env } },
     computer: thisComputer(),
+    ...(push.url === undefined ? {} : { pushUrl: push.url }),
+    ...(push.unusable && { pushUnusable: true }),
   };
 }

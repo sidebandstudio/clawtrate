@@ -14,6 +14,8 @@ export interface DeviceRow {
   lastSeenAt: number;
   /** Once the device has shown it holds the token. */
   claimed: boolean;
+  /** Where its notifications go while it has no socket open; null when it gave none. */
+  pushAddress: string | null;
 }
 
 export interface DeviceRows {
@@ -23,6 +25,7 @@ export interface DeviceRows {
   rename(id: string, name: string): void;
   seen(id: string, at: number): void;
   claim(id: string): void;
+  setPush(id: string, address: string | null): void;
   sharing(): boolean;
   /** Off removes every row with it. */
   setSharing(on: boolean): void;
@@ -39,6 +42,7 @@ const toRow = (row: Record<string, unknown>): DeviceRow => ({
   createdAt: Number(row.created_at),
   lastSeenAt: Number(row.last_seen_at),
   claimed: row.claimed === 1,
+  pushAddress: row.push_address == null ? null : String(row.push_address),
 });
 
 export function deviceRows(db: DatabaseSync): DeviceRows {
@@ -65,6 +69,8 @@ export function deviceRows(db: DatabaseSync): DeviceRows {
     seen: (id, at) =>
       void db.prepare("UPDATE devices SET last_seen_at = ? WHERE id = ?").run(at, id),
     claim: (id) => void db.prepare("UPDATE devices SET claimed = 1 WHERE id = ?").run(id),
+    setPush: (id, address) =>
+      void db.prepare("UPDATE devices SET push_address = ? WHERE id = ?").run(address, id),
     sharing: () => readMeta(db, SHARING) === "on",
     setSharing(on) {
       transaction(db, () => {

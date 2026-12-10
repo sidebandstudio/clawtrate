@@ -30,7 +30,13 @@ import {
 } from "../src/index.ts";
 import { BotError, ownSkills, readBotSkill } from "../src/bots/index.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
-import { BEFORE_AGENT_COMMANDS, createTask, taskIdOf, testRecord } from "./helpers.ts";
+import {
+  BEFORE_AGENT_COMMANDS,
+  BEFORE_CLOSED_TO,
+  createTask,
+  taskIdOf,
+  testRecord,
+} from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 // A caller given only some scopes, for the test that needs one.
@@ -665,9 +671,7 @@ describe("a record from before only the kept kinds were kept", () => {
     await e.running.close();
     const db = new DatabaseSync(join(e.home, "record.sqlite"));
     // Back to 26: what the versions after 27 added is taken off too, so each can run again.
-    db.exec(
-      "ALTER TABLE bots DROP COLUMN closed_to_json; UPDATE meta SET value = '26' WHERE key = 'schema_version';",
-    );
+    db.exec(`${BEFORE_CLOSED_TO} UPDATE meta SET value = '26' WHERE key = 'schema_version';`);
     db.close();
 
     const again = await engine(e.home);

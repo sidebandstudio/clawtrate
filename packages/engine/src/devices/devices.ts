@@ -20,6 +20,8 @@ export const DEVICE_SESSION_TTL_MS = 30 * 24 * 60 * 60_000;
 export const UNCLAIMED_SESSION_MS = 10 * 60_000;
 /** A session's `lastSeenAt` is written at most once in this long. */
 export const LAST_SEEN_WRITE_MS = 60 * 60_000;
+/** A device's push address is this many characters at most. */
+export const PUSH_ADDRESS_MAX_CHARS = 512;
 /** What every device session has, for now. Never `owner`. */
 export const DEVICE_SCOPES: readonly Scope[] = ["read", "operate", "manage"];
 
@@ -68,6 +70,8 @@ interface Session {
   /** The last use this process saw, which may be later. */
   lastUse: number;
   claimed: boolean;
+  /** Where its notifications go while it has no socket open. */
+  pushAddress: string | null;
 }
 
 /** The time and the timers devices use: the server's own. */
@@ -112,6 +116,12 @@ export interface Devices {
   flush(id: string): void;
   revoke(id: string): boolean;
   rename(id: string, name: string): boolean;
+  /** Keeps `address` (or none) as the live session's push address; false for no such session. */
+  setPush(id: string, address: string | null): boolean;
+  /** The live sessions that keep a push address, with it. */
+  pushTargets(): { id: string; address: string }[];
+  /** Forgets the session's push address while it is still `address`: the sender said it is no longer valid. */
+  dropPush(id: string, address: string): void;
   list(connected: (id: string) => boolean): DeviceSummary[];
   /** Ends every session and drops every code. */
   off(): void;
@@ -258,6 +268,7 @@ export function createDevices(options: DevicesOptions): Devices {
         lastSeenAt: at,
         lastUse: at,
         claimed: false,
+        pushAddress: null,
       };
       rows.insert({ ...session, tokenHash: session.hash.toString("hex") });
       sessions.set(session.id, session);
@@ -301,6 +312,23 @@ export function createDevices(options: DevicesOptions): Devices {
       rows.rename(id, name);
       return true;
     },
+    setPush(id, address) {
+      const session = live().find((each) => each.id === id);
+      if (session === undefined) return false;
+      // The same address again writes nothing.
+      if (session.pushAddress === address) return true;
+      session.pushAddress = address;
+      rows.setPush(id, address);
+      return true;
+    },
+    pushTargets: () =>
+      live().flatMap(({ id, pushAddress: address }) => (address === null ? [] : [{ id, address }])),
+    dropPush(id, address) {
+      const session = sessions.get(id);
+      if (session?.pushAddress !== address) return;
+      session.pushAddress = null;
+      rows.setPush(id, null);
+    },
     list: (connected) =>
       live().map((session) => ({
         id: session.id,
@@ -338,6 +366,14 @@ type Answered = ReturnType<DirectRequest>;
 export type DeviceCall = (payload: Payload, caller: Caller) => Answered | Promise<Answered>;
 
 const NO_SUCH_DEVICE = "No such device.";
+const PUSH_NO_DEVICE = "Only a paired device can keep a push address.";
+const PUSH_BAD_ADDRESS = "That push address can't be used.";
+
+/** A push address: printable ASCII, 1 to `PUSH_ADDRESS_MAX_CHARS` characters. */
+export const isPushAddress = (value: unknown): value is string =>
+  typeof value === "string" &&
+  value.length <= PUSH_ADDRESS_MAX_CHARS &&
+  /^[\x20-\x7e]+$/.test(value);
 
 /**
  * The calls on devices. `closeAll` closes every socket of a device, whether or not its session is
@@ -386,6 +422,19 @@ export function deviceCalls(
       const id = deviceId(payload);
       if (!isDeviceName(payload.name)) return { refused: "That name can't be used." };
       if (id === undefined || !devices.rename(id, payload.name)) return { refused: NO_SUCH_DEVICE };
+      return { value: null };
+    },
+    // A device's own push address: only the calling socket's device, never another's. No answer
+    // carries the address back.
+    "device.push.set"(payload, caller) {
+      if (caller.deviceId === undefined) return { refused: PUSH_NO_DEVICE };
+      if (!isPushAddress(payload.address)) return { refused: PUSH_BAD_ADDRESS };
+      if (!devices.setPush(caller.deviceId, payload.address)) return { refused: NO_SUCH_DEVICE };
+      return { value: null };
+    },
+    "device.push.clear"(_payload, caller) {
+      if (caller.deviceId === undefined) return { refused: PUSH_NO_DEVICE };
+      if (!devices.setPush(caller.deviceId, null)) return { refused: NO_SUCH_DEVICE };
       return { value: null };
     },
     "sharing.off"() {
