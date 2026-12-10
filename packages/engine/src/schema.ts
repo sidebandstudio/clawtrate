@@ -581,6 +581,14 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE bots ADD COLUMN closed_to_json TEXT;
     `,
   },
+  {
+    version: 29,
+    // The sealed address a device's notifications go to while it has no socket open; null when it
+    // gave none. It goes with the device's row.
+    sql: `
+      ALTER TABLE devices ADD COLUMN push_address TEXT;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

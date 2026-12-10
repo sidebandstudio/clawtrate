@@ -1,9 +1,15 @@
 // A bot's name or label edited where it is shown (bots.md section 25): the text becomes a field
 // in its place. Enter or a click away saves, Escape leaves the value as it was, an unchanged value
-// sends nothing. A save that doesn't land keeps the text in the field with the reason under it.
+// sends nothing. A save that doesn't land keeps the text in the field with the reason under it,
+// until the text is edited.
 // What a save is held to (the value the field started from) is the caller's.
 
-import { MAX_BOT_LABEL_CHARS, MAX_BOT_NAME_CHARS, type Bot } from "@clawtrate/core";
+import {
+  LabelChangedError,
+  MAX_BOT_LABEL_CHARS,
+  MAX_BOT_NAME_CHARS,
+  type Bot,
+} from "@clawtrate/core";
 import { useEffect, useId, useRef, useState } from "react";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 
@@ -71,6 +77,8 @@ export function InPlaceField({
   const [text, setText] = useState(value);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Whether the error refuses the text, as against a label changed elsewhere: only a refusal is red.
+  const [refused, setRefused] = useState(false);
   const settled = useRef(false);
   const errorId = useId();
 
@@ -82,6 +90,7 @@ export function InPlaceField({
   const commit = async () => {
     if (busy || settled.current) return;
     if (!allowEmpty && emptyWords && !plain(text)) {
+      setRefused(true);
       setError(emptyWords);
       ref.current?.focus();
       return;
@@ -100,6 +109,7 @@ export function InPlaceField({
       onDone(true);
     } catch (failure) {
       setBusy(false);
+      setRefused(!(failure instanceof LabelChangedError));
       setError(failure instanceof Error ? failure.message : String(failure));
       ref.current?.focus();
     }
@@ -116,12 +126,17 @@ export function InPlaceField({
         placeholder={placeholder}
         aria-label={label}
         aria-invalid={error ? true : undefined}
+        data-refused={error && refused ? "" : undefined}
         aria-describedby={error ? errorId : undefined}
         aria-busy={busy || undefined}
         readOnly={busy}
         spellCheck={false}
         autoComplete="off"
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => {
+          setText(event.target.value);
+          // The refusal was of the text as it stood: an edit clears it.
+          setError(null);
+        }}
         onKeyDown={(event) => {
           if (event.key === "Enter") {
             event.preventDefault();
