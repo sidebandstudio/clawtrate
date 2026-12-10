@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FOUND_LIMIT, foundMachines, PEERS_TEXT_LIMIT, SETTINGS_TEXT_LIMIT } from "../src/found.ts";
-import { fakeTransport } from "./fake.ts";
+import { fakeTransport, settingsFiles } from "./fake.ts";
 
 const MAIN = `# My machines
 Host studio
@@ -47,7 +47,7 @@ const PEERS = peers({
 
 describe("foundMachines", () => {
   it("lists plain Host names in order, once each, merged with Tailscale's peers", async () => {
-    const transport = fakeTransport({ settings: [MAIN, INCLUDED], peers: PEERS });
+    const transport = fakeTransport({ settings: settingsFiles(MAIN, INCLUDED), peers: PEERS });
     expect(await foundMachines(transport)).toEqual([
       { name: "studio", from: ["ssh"], windows: false, online: null },
       { name: "lab", from: ["ssh"], windows: false, online: null },
@@ -64,7 +64,7 @@ describe("foundMachines", () => {
   });
 
   it("lists the settings alone when Tailscale is not on this computer", async () => {
-    const transport = fakeTransport({ settings: ["Host one two\n"], peers: null });
+    const transport = fakeTransport({ settings: settingsFiles("Host one two\n"), peers: null });
     expect((await foundMachines(transport)).map((machine) => machine.name)).toEqual(["one", "two"]);
   });
 
@@ -78,7 +78,7 @@ describe("foundMachines", () => {
       '{"Peer":{"x":{"DNSName":"-bad.tailnet.example."}}}',
       `{"Peer":{},"x":"${"y".repeat(PEERS_TEXT_LIMIT)}"}`,
     ]) {
-      const transport = fakeTransport({ settings: [big, "Host kept\n"], peers: text });
+      const transport = fakeTransport({ settings: settingsFiles(big, "Host kept\n"), peers: text });
       expect(await foundMachines(transport), text.slice(0, 40)).toEqual([
         { name: "kept", from: ["ssh"], windows: false, online: null },
       ]);
@@ -95,7 +95,10 @@ describe("foundMachines", () => {
         ]),
       ),
     );
-    const transport = fakeTransport({ settings: [`Host ${names.join(" ")}\n`], peers: many });
+    const transport = fakeTransport({
+      settings: settingsFiles(`Host ${names.join(" ")}\n`),
+      peers: many,
+    });
     const found = await foundMachines(transport);
     expect(found).toHaveLength(FOUND_LIMIT);
     expect(found[0]?.name).toBe("box-0");

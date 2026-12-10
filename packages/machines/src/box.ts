@@ -16,7 +16,12 @@ export interface Box {
   readonly name: string;
   run(command: string, options: RunOptions): Promise<Answer>;
   resolve(options: CallOptions): Promise<Answer>;
-  known(hostName: string, port: number, options: CallOptions): Promise<Answer>;
+  known(
+    hostName: string,
+    port: number,
+    files: readonly string[],
+    options: CallOptions,
+  ): Promise<Answer>;
   forward(remotePort: number, options: CallOptions): Promise<Forward | ForwardFailed>;
 }
 
@@ -27,7 +32,7 @@ export function boxNamed(transport: Transport, name: string): Box | null {
     name,
     run: (command, options) => transport.run(name, command, options),
     resolve: (options) => transport.resolve(name, options),
-    known: (hostName, port, options) => transport.known(hostName, port, options),
+    known: (hostName, port, files, options) => transport.known(hostName, port, files, options),
     forward: (remotePort, options) => transport.forward(name, remotePort, options),
   };
 }

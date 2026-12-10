@@ -19,7 +19,12 @@ export interface CallOptions {
 }
 
 export interface RunOptions extends CallOptions {
-  /** Written to the command's standard input, which is then closed. Without it, the input is empty. */
+  /**
+   * Written to the command's standard input, which is then closed. Without it, the input is empty.
+   * A string: in this version the box downloads the engine's program itself. Sending a file over the
+   * connection will be a separate call of its own (`send(name, command, localFile, options)`), not
+   * declared yet.
+   */
   readonly input?: string;
 }
 
@@ -50,28 +55,44 @@ export interface Answer {
   readonly cut: boolean;
 }
 
+// The options the transport gives `ssh`, in three lists, so there is one place they are written.
+// On `run`: `SSH_SAFE_OPTIONS`, `SSH_QUIET_OPTIONS`, `SSH_RUN_OPTIONS`, then `--`, the name and the
+// command. On `forward`: `SSH_SAFE_OPTIONS`, `SSH_QUIET_OPTIONS`, then the forward's own options.
+//
+// What stays the person's own: their host aliases and what each resolves to (host name, user,
+// port), a jump host or proxy command, their keys, identity files and agent. A jump host's hop is
+// its own `ssh` with the person's settings for that host: it gets none of these options.
+
 /**
- * The options the transport gives `ssh` on every `run` and `forward`, in this order, before `--`,
- * the name and the command. These make it refuse what it would otherwise ask about; `shownCommands`
- * shows them in the line a person sees.
+ * Shown to the person in "Show what runs" (`shownCommands`): the options that refuse what `ssh`
+ * would otherwise ask about.
  * - `StrictHostKeyChecking=yes`: a host that is not already among the person's known hosts is
- *   refused, never added.
+ *   refused, never added. This, not the package's own lookup, is what keeps a key from being taken.
  * - `UpdateHostKeys=no`: no key the host offers is ever written to the known hosts.
+ * - `VerifyHostKeyDNS=no`: a key is never taken from DNS.
  */
 export const SSH_SAFE_OPTIONS = [
   "-o",
   "StrictHostKeyChecking=yes",
   "-o",
   "UpdateHostKeys=no",
+  "-o",
+  "VerifyHostKeyDNS=no",
 ] as const;
 
 /**
- * The options that only keep `ssh` silent, given after `SSH_SAFE_OPTIONS`. `shownCommands` leaves
- * them out of the line a person sees.
+ * Not shown; on every `run` and `forward`. They keep `ssh` silent and keep anything of this
+ * computer's from going to the box.
  * - `BatchMode=yes`: no prompt of any kind; a sign-in that needs one fails.
  * - `PasswordAuthentication=no`, `KbdInteractiveAuthentication=no`: no password is ever tried.
  * - `ConnectTimeout=15`: a box that does not answer fails in 15 seconds.
  * - `-T`: no terminal is asked for.
+ * - `ForwardAgent=no`, `ForwardX11=no`: the person's agent and display stay on this computer.
+ * - `PermitLocalCommand=no`: no `LocalCommand` of the settings runs here.
+ * - `RemoteCommand=none`: the settings' own remote command never replaces the package's.
+ * - `ControlMaster=no`, `ControlPath=none`: a connection of its own, never one shared with a
+ *   session the person has open.
+ * - `LogLevel=ERROR`: only `ssh`'s errors reach `stderr`.
  */
 export const SSH_QUIET_OPTIONS = [
   "-o",
@@ -83,7 +104,27 @@ export const SSH_QUIET_OPTIONS = [
   "-o",
   "ConnectTimeout=15",
   "-T",
+  "-o",
+  "ForwardAgent=no",
+  "-o",
+  "ForwardX11=no",
+  "-o",
+  "PermitLocalCommand=no",
+  "-o",
+  "RemoteCommand=none",
+  "-o",
+  "ControlMaster=no",
+  "-o",
+  "ControlPath=none",
+  "-o",
+  "LogLevel=ERROR",
 ] as const;
+
+/**
+ * Not shown; on `run` only. `ClearAllForwardings=yes`: no forward the settings name is opened. It
+ * cannot go on `forward`, whose forward it would clear.
+ */
+export const SSH_RUN_OPTIONS = ["-o", "ClearAllForwardings=yes"] as const;
 
 /** A forward that is held: a free port on this computer's loopback leads to the box's loopback port. */
 export interface Forward {
@@ -102,31 +143,51 @@ export interface ForwardFailed {
   readonly answer: Answer;
 }
 
+/** One of the person's SSH settings files. */
+export interface SettingsFile {
+  /** Where the transport read it. The package never opens a path. */
+  readonly path: string;
+  readonly text: string;
+}
+
+/** The most bytes of Tailscale's status the transport hands over: 1 MiB. Past it, `peersText` is null. */
+export const PEERS_LIMIT_BYTES = 1024 * 1024;
+
 /**
  * What the app's main process does for the package. Every method resolves; only an abort rejects.
  * The `name` argument is always one the package checked (a plain alias or `user@host`, never
- * starting with `-`); the transport passes it to `ssh` as an argument of its own, after `--`, and
- * never puts it inside a shell text. A `command` is always a fixed text of the package's; the
- * transport passes it to `ssh` unchanged, as one argument after the name.
+ * starting with `-`, never digits alone); the transport passes it to `ssh` as an argument of its
+ * own, after `--`, and never puts it inside a shell text. A `command` is always a fixed text of the
+ * package's; the transport passes it to `ssh` unchanged, as one argument after the name.
  */
 export interface Transport {
   /**
-   * `ssh <SSH_SAFE_OPTIONS> <SSH_QUIET_OPTIONS> -- <name> <command>`: runs `command` on the box named
-   * `name` through the system's `ssh`, with the person's own settings and known hosts. It answers
-   * no prompt, uses no password and adds no key.
+   * `ssh <SSH_SAFE_OPTIONS> <SSH_QUIET_OPTIONS> <SSH_RUN_OPTIONS> -- <name> <command>`: runs
+   * `command` on the box named `name` through the system's `ssh`, with the person's own settings
+   * and known hosts. It answers no prompt, uses no password and adds no key.
    */
   run(name: string, command: string, options: RunOptions): Promise<Answer>;
   /**
    * `ssh -G -- <name>`: what the person's SSH settings resolve `name` to, one `key value` a line
-   * (`hostname`, `user`, `port`, `hostkeyalias` among them). Nothing is dialled.
+   * (`hostname`, `user`, `port`, `hostkeyalias`, `userknownhostsfile` and `globalknownhostsfile`
+   * among them). Nothing is dialled.
    */
   resolve(name: string, options: CallOptions): Promise<Answer>;
   /**
-   * `ssh-keygen -F <host>` against the person's known hosts files: `<host>` is `hostName` when
-   * `port` is 22 and `[hostName]:port` otherwise. Code 0 when found, 1 when not. Nothing is added
-   * or changed. The package passes the host key alias as `hostName` when the settings set one.
+   * Whether the host is among the person's known hosts: `ssh-keygen -F <host> -f <file>` for each
+   * of `files`, `<host>` being `hostName` when `port` is 22 and `[hostName]:port` otherwise. `files`
+   * are the paths `resolve`'s `userknownhostsfile` and `globalknownhostsfile` lines name, as given;
+   * each is handed to the lookup as its own argument, a leading `~/` meaning the person's home as
+   * `ssh` reads it. Code 0 when any file holds the host, 1 when none does. A file that is not there
+   * is "not found" in it, never a failure. Nothing is added or changed. The package passes the host
+   * key alias as `hostName` when the settings set one.
    */
-  known(hostName: string, port: number, options: CallOptions): Promise<Answer>;
+  known(
+    hostName: string,
+    port: number,
+    files: readonly string[],
+    options: CallOptions,
+  ): Promise<Answer>;
   /**
    * `ssh <SSH_SAFE_OPTIONS> <SSH_QUIET_OPTIONS> -N -o ExitOnForwardFailure=yes -L <local>:<remote>
    * -- <name>`, both ends on the loopback address, `<local>` a free port the transport picks.
@@ -134,14 +195,14 @@ export interface Transport {
    */
   forward(name: string, remotePort: number, options: CallOptions): Promise<Forward | ForwardFailed>;
   /**
-   * The texts of the person's SSH settings: `~/.ssh/config` first, then each file its `Include`
-   * lines name, in the order `ssh` reads them. An empty list when there is none. The package only
-   * parses them.
+   * The person's SSH settings files: `~/.ssh/config` first, then each file its `Include` lines
+   * name, followed as `ssh` follows them, in the order it reads them. An empty list when there is
+   * none. The package only parses the texts.
    */
-  settingsText(options: CallOptions): Promise<readonly string[]>;
+  settingsText(options: CallOptions): Promise<readonly SettingsFile[]>;
   /**
-   * `tailscale status --json`'s text when Tailscale is installed on this computer, or null when it
-   * is not or the call failed.
+   * `tailscale status --json`'s text when Tailscale is installed on this computer; null when it is
+   * not, the call failed, or the text is over `PEERS_LIMIT_BYTES`.
    */
   peersText(options: CallOptions): Promise<string | null>;
 }
@@ -176,11 +237,12 @@ export interface Reached {
 }
 
 /**
- * Why `reach` stopped, in the order it checks:
+ * Why `reach` stopped. It checks the name, resolves it, refuses a root user, then runs `true`;
+ * only when `ssh` itself fails does it look the host up in the known hosts.
  * - `bad-name`: the name is not a plain alias or `user@host` of allowed characters; nothing ran.
  * - `root`: the settings sign in as `root`; refused before anything is dialled.
- * - `host-unknown`: the host is not among the person's known hosts; `runOnce` is the line to run
- *   once in a terminal.
+ * - `host-unknown`: `ssh` failed and the host is not among the person's known hosts; `runOnce` is
+ *   the line to run once in a terminal.
  * - `sign-in-failed`: the box refused the sign-in.
  * - `unreachable`: the box could not be reached, or did not answer in time.
  * - `ssh-failed`: any other failure, including an answer that could not be read.

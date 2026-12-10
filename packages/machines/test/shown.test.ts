@@ -22,7 +22,7 @@ describe("shownCommands", () => {
     expect(shownCommands("connected", "studio")).toEqual(
       ran.map(
         (command) =>
-          `ssh -o StrictHostKeyChecking=yes -o UpdateHostKeys=no studio ${String(command)}`,
+          `ssh -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o VerifyHostKeyDNS=no studio ${String(command)}`,
       ),
     );
   });

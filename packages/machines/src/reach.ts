@@ -60,26 +60,28 @@ export async function reach(
   if (!isWhole(resolved) || resolved.code !== 0) return { state: "ssh-failed" };
   const settings = readResolved(resolved.stdout);
   if (settings === null) return { state: "ssh-failed" };
-  const { user, hostName, port, hostKeyAlias } = settings;
+  const { user, hostName, port, hostKeyAlias, knownHostsFiles } = settings;
   if (user === "root") return { state: "root" };
-
-  // With a host key alias, ssh looks the alias up alone, without the port.
-  const known = await box.known(
-    hostKeyAlias ?? hostName,
-    hostKeyAlias === null ? port : 22,
-    callOptions(KNOWN_TIMEOUT_MS, signal),
-  );
-  if (!isWhole(known)) return { state: "ssh-failed" };
-  if (known.code === 1) return { state: "host-unknown", runOnce: runOnceLine(box.name) };
-  if (known.code !== 0) return { state: "ssh-failed" };
 
   const proof = await box.run(TRUE_COMMAND, callOptions(TRUE_TIMEOUT_MS, signal));
   if (proof.timedOut) return { state: "unreachable" };
   if (!isWhole(proof)) return { state: "ssh-failed" };
   // Any code but ssh's own is the box's: the sign-in worked. A box whose shell has no `true`
   // (a Windows box) answers with another code; `look` says what it is.
-  if (proof.code === SSH_FAILED) return sshFailure(proof.stderr);
-  return { state: "reached", user, hostName, port };
+  if (proof.code !== SSH_FAILED) return { state: "reached", user, hostName, port };
+
+  // ssh itself failed: an unknown host first, then its own words. The lookup never gates the dial:
+  // strict host-key checking is what refuses a key, and a host ssh accepts in a way a lookup cannot
+  // see is never refused here. With a host key alias, ssh looks the alias up alone, without the port.
+  const known = await box.known(
+    hostKeyAlias ?? hostName,
+    hostKeyAlias === null ? port : 22,
+    knownHostsFiles,
+    callOptions(KNOWN_TIMEOUT_MS, signal),
+  );
+  if (!isWhole(known) || (known.code !== 0 && known.code !== 1)) return { state: "ssh-failed" };
+  if (known.code === 1) return { state: "host-unknown", runOnce: runOnceLine(box.name) };
+  return sshFailure(proof.stderr);
 }
 
 /** ssh's own failure, told by the first of its listed phrases in `stderr`, else `ssh-failed`. */
@@ -88,13 +90,27 @@ export function sshFailure(stderr: string): ReachFailure {
   return { state: found?.state ?? "ssh-failed" };
 }
 
+/** The most known-hosts files passed on, and the longest path. */
+export const KNOWN_HOSTS_FILES_LIMIT = 16;
+const KNOWN_HOSTS_PATH_LIMIT = 1024;
+
+export interface Resolved {
+  readonly user: string;
+  readonly hostName: string;
+  readonly port: number;
+  readonly hostKeyAlias: string | null;
+  /** The paths `userknownhostsfile` and `globalknownhostsfile` name, as given. */
+  readonly knownHostsFiles: readonly string[];
+}
+
 /**
- * `hostname`, `user`, `port` and `hostkeyalias` of `ssh -G`'s `key value` lines, each the first
- * of its key, each checked against its pattern; null when one needed is missing or fails.
+ * `hostname`, `user`, `port`, `hostkeyalias`, `userknownhostsfile` and `globalknownhostsfile` of
+ * `ssh -G`'s `key value` lines, each the first of its key. The first four are checked against
+ * their patterns, and null is given when one needed is missing or fails. The two files lines are
+ * each a list of paths split at spaces, kept as given: at most `KNOWN_HOSTS_FILES_LIMIT`, none
+ * longer than 1024 characters or holding a control character.
  */
-export function readResolved(
-  text: string,
-): { user: string; hostName: string; port: number; hostKeyAlias: string | null } | null {
+export function readResolved(text: string): Resolved | null {
   const values = new Map<string, string>();
   for (const line of text.split("\n")) {
     const pair = /^([a-z]+) (.*)$/.exec(line.trimEnd());
@@ -107,6 +123,16 @@ export function readResolved(
   const port = portOf(values.get("port") ?? "");
   const alias = values.get("hostkeyalias");
   if (!USER_PATTERN.test(user) || !HOST_NAME_PATTERN.test(hostName) || port === null) return null;
-  if (alias === undefined || alias === "none") return { user, hostName, port, hostKeyAlias: null };
-  return HOST_NAME_PATTERN.test(alias) ? { user, hostName, port, hostKeyAlias: alias } : null;
+  const hostKeyAlias = alias === undefined || alias === "none" ? null : alias;
+  if (hostKeyAlias !== null && !HOST_NAME_PATTERN.test(hostKeyAlias)) return null;
+  const knownHostsFiles = ["userknownhostsfile", "globalknownhostsfile"]
+    .flatMap((key) => (values.get(key) ?? "").split(" "))
+    .filter(
+      (path) =>
+        path !== "" &&
+        path.length <= KNOWN_HOSTS_PATH_LIMIT &&
+        [...path].every((character) => character >= " " && character !== "\u007f"),
+    )
+    .slice(0, KNOWN_HOSTS_FILES_LIMIT);
+  return { user, hostName, port, hostKeyAlias, knownHostsFiles };
 }

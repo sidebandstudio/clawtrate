@@ -1,14 +1,23 @@
 // The machines a person may pick: named by their SSH settings or by Tailscale. Listed only, never
 // reached: this asks the transport for nothing but the two texts.
 import { callOptions, isHost } from "./checks.ts";
-import type { FoundFrom, FoundMachine, StopSignal, Transport } from "./transport.ts";
+import {
+  PEERS_LIMIT_BYTES,
+  type FoundFrom,
+  type FoundMachine,
+  type StopSignal,
+  type Transport,
+} from "./transport.ts";
 
 /** The most machines listed. */
 export const FOUND_LIMIT = 64;
 /** A settings file longer than this many characters is not parsed. */
 export const SETTINGS_TEXT_LIMIT = 256 * 1024;
-/** Tailscale's status longer than this many characters is not parsed. */
-export const PEERS_TEXT_LIMIT = 4 * 1024 * 1024;
+/**
+ * Tailscale's status longer than this many characters is not parsed: the transport's own bound
+ * (`PEERS_LIMIT_BYTES`), since a text of that many bytes has no more characters.
+ */
+export const PEERS_TEXT_LIMIT = PEERS_LIMIT_BYTES;
 /** How long each of the two texts may take. */
 export const FOUND_TIMEOUT_MS = 5_000;
 
@@ -25,7 +34,7 @@ export async function foundMachines(
     string,
     { name: string; from: FoundFrom[]; windows: boolean; online: boolean | null }
   >();
-  for (const name of texts.flatMap(settingsHosts)) {
+  for (const name of texts.flatMap((file) => settingsHosts(file.text))) {
     const key = name.toLowerCase();
     if (!found.has(key)) found.set(key, { name, from: ["ssh"], windows: false, online: null });
   }

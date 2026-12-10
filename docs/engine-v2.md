@@ -291,12 +291,13 @@ Its rules:
 - It reads no file, starts no program, opens no socket and reads no environment variable. It has no Node or DOM types, and its lint rules refuse any import but its own files and the globals that reach out (`process`, `fetch`, `WebSocket` and others).
 - Every command it asks the transport to run is a fixed text built from constants: `true`, the look's script under `sh -c`, and `cmd /c ver`. The machine's name is never inside a command; the transport passes it to `ssh` as its own argument, after `--`. A value a box prints reaches a later command only after it passes its pattern, quoted by `shellQuote`.
 - Nothing a box prints is shown or kept beyond the home folder, the user's name and the engine's version, each checked against its pattern. A state is a fixed word; the app writes the sentences.
-- It never asks the transport to accept a host key, answer a prompt or use a password: `ssh` runs with `StrictHostKeyChecking=yes`, `UpdateHostKeys=no`, `BatchMode=yes` and no password or keyboard sign-in.
+- It never asks the transport to accept a host key, answer a prompt or use a password. The options `ssh` gets are the package's own three lists in `src/transport.ts`: `StrictHostKeyChecking=yes`, `UpdateHostKeys=no` and `VerifyHostKeyDNS=no` (shown to the person); `BatchMode=yes`, no password or keyboard sign-in, no agent or display forwarding, no local or settings' remote command, no shared connection (not shown); and `ClearAllForwardings=yes` on `run`. A person's aliases, jump host or proxy command, keys and agent stay theirs; a jump hop gets none of these options.
+- Every exported function that takes a name checks it first and calls nothing for one that fails (`bad-name`): the name reaches the transport only through `src/box.ts`, which a lint rule holds.
 
 What it does:
 
 - `foundMachines`: the plain `Host` names of the person's SSH settings and Tailscale's peers, with whether each is online and runs Windows. It reaches none of them.
-- `reach`: `reached`, or `bad-name`, `root`, `host-unknown` (with the `ssh <name>` line to run once), `sign-in-failed`, `unreachable` or `ssh-failed`. A root user is refused before anything is dialled and an unknown host before the box is reached.
+- `reach`: `reached`, or `bad-name`, `root`, `host-unknown` (with the `ssh <name>` line to run once), `sign-in-failed`, `unreachable` or `ssh-failed`. It resolves the name, refuses a root user before anything is dialled, then runs `true`. Only when `ssh` itself fails does it look the host up in the known-hosts files the settings name: strict host-key checking is what refuses a key, so the lookup never gates the dial.
 - `look`: `ready-to-install` or `installed`, with the system (`darwin` or `linux`), the machine type (`arm64` or `x64`), the user, the home folder and the engine found, or `windows`, `root`, `unsupported-system` (another system or machine type, or a Linux without GNU's C library 2.28 or newer) or `look-failed`.
 - `shownCommands`: the exact `ssh` lines the app shows under "Show what runs", built from the same constants.
 

@@ -1,6 +1,6 @@
 // A made-up transport: it answers from a table and records every call. Nothing here reaches a
 // machine; a method the table has no answer for fails the test.
-import type { Answer, Forward, ForwardFailed, Transport } from "../src/transport.ts";
+import type { Answer, Forward, ForwardFailed, SettingsFile, Transport } from "../src/transport.ts";
 
 export interface Call {
   readonly method: keyof Transport;
@@ -8,7 +8,7 @@ export interface Call {
 }
 
 export interface Table {
-  settings?: readonly string[];
+  settings?: readonly SettingsFile[];
   peers?: string | null;
   resolve?: Partial<Answer>;
   known?: Partial<Answer>;
@@ -39,8 +39,8 @@ export function fakeTransport(table: Table): Transport & { calls: Call[] } {
       record("resolve", [name, options]);
       return table.resolve === undefined ? missing("resolve") : answer(table.resolve);
     },
-    async known(hostName, port, options) {
-      record("known", [hostName, port, options]);
+    async known(hostName, port, files, options) {
+      record("known", [hostName, port, files, options]);
       return table.known === undefined ? missing("known") : answer(table.known);
     },
     async forward(name, remotePort, options): Promise<Forward | ForwardFailed> {
@@ -63,4 +63,9 @@ export function lines(values: Record<string, string>): string {
   return Object.entries(values)
     .map(([key, value]) => `${key}=${value.length}:${value}\n`)
     .join("");
+}
+
+/** Settings texts as the transport hands them, each under a made-up path. */
+export function settingsFiles(...texts: string[]): SettingsFile[] {
+  return texts.map((text, at) => ({ path: `/made-up/ssh/config-${at}`, text }));
 }
