@@ -8,7 +8,16 @@ import {
   type ClawtrateState,
   type GatewayAccount,
 } from "../packages/core/src/index.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES, THEMES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  SIZES,
+  THEMES,
+  type Theme,
+} from "./fixture.ts";
 
 const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
 const PANE = `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings`;
@@ -138,8 +147,10 @@ async function asksFirst(page: Page, permissions: "full" | "ask") {
   }, permissions);
 }
 
-async function openSettings(page: Page, ...path: string[]) {
-  await openFixture(page, ADMIN);
+const openSettings = (page: Page, ...path: string[]) => inSettings(page, "dark", ...path);
+
+async function inSettings(page: Page, theme: Theme, ...path: string[]) {
+  await openFixture(page, ADMIN, theme);
   await onEngine(page);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
@@ -426,6 +437,17 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       // Back on the Account page, which now names the account chosen.
       await expect(tab.getByRole("heading", { name: "Account" })).toBeVisible();
       await expect(tab.locator("dl.facts").first()).toContainText("Work");
+    });
+  });
+
+  test.describe(`Settings on the engine, light, at ${size.name}`, () => {
+    test.use(contextFor(size, "light"));
+
+    test("Accounts: each through its program, beside that program's logo", async ({ page }) => {
+      const settings = await inSettings(page, "light", "Accounts");
+      await expect(settings.locator('.b-choice .agent-tile[data-logo="codex"] svg')).toBeVisible();
+      await expect(settings.locator('.b-logo[data-logo="none"]')).toHaveCount(0);
+      await picture(page, `settings-engine-accounts-light-${size.name}.png`);
     });
   });
 }

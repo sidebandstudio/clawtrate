@@ -7,6 +7,8 @@
 
 import { labelKey, type AccountsState, type Bot, type GatewayAccount } from "@clawtrate/core";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { AgentLogo } from "../AgentLogo.tsx";
+import { ENGINE_AGENT_LOGOS } from "../agent-logos.ts";
 import { useBridge } from "../bridge.tsx";
 import { CheckIcon, ChevronIcon } from "../icons.tsx";
 import { ProviderLogo } from "./logos/ProviderLogo.tsx";
@@ -336,6 +338,10 @@ export function AccountRow({
     .filter(Boolean)
     .join(", ");
   const logo = KNOWN_PROVIDERS.find((each) => each.providers.includes(account.provider))?.logo;
+  // An account through Claude Code or Codex shows that program's logo.
+  const agent = Object.hasOwn(ENGINE_AGENT_LOGOS, account.provider)
+    ? ENGINE_AGENT_LOGOS[account.provider as keyof typeof ENGINE_AGENT_LOGOS]
+    : null;
   return (
     <li>
       <button
@@ -346,7 +352,11 @@ export function AccountRow({
         aria-label={`${spoken}. Open.`}
         onClick={onOpen}
       >
-        <ProviderLogo logo={logo ?? null} name={providerName(account.provider)} />
+        {agent ? (
+          <AgentLogo logo={agent} className="b-agent-logo" />
+        ) : (
+          <ProviderLogo logo={logo ?? null} name={providerName(account.provider)} />
+        )}
         {/* Its provider, then its label and who uses it: the id is on its page, not on the list
             (no machine words). */}
         {/* Its text and state on one line; where they don't fit, the state goes under the text. */}
