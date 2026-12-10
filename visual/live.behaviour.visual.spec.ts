@@ -2416,19 +2416,35 @@ test.describe("the phone", () => {
   test("F-480 F-654 #2068: a failed turn's Copy request ID never stands alone on a line at phone width", async ({
     page,
   }) => {
-    await open(page, "not-run-computer-use-off-request");
-    const card = page.locator('[data-testid="turn-error"][data-run="run-live"]');
-    await expect(card.locator(".turn-error-actions button")).toHaveText([
-      "Try again",
-      "Put back",
-      "Get help",
-      "Copy request ID",
-      "Details",
-    ]);
-    expect(await quietAlone(card)).toEqual([]);
-    await page.setViewportSize({ width: 320, height: 700 });
-    await settle(page);
-    expect(await quietAlone(card)).toEqual([]);
+    const phone = SIZES.find((size) => size.phone)!;
+    for (const [scene, buttons] of [
+      ["not-run-computer-use-off-request", ["Try again", "Put back", "Get help"]],
+      ["run-failed", ["Try again", "Get help"]],
+    ] as const) {
+      await page.setViewportSize({ width: phone.width, height: phone.height });
+      await open(page, scene);
+      const card = page.locator('[data-testid="turn-error"][data-run="run-live"]');
+      await expect(card.locator(".turn-error-actions button")).toHaveText([
+        ...buttons,
+        "Copy request ID",
+        "Details",
+      ]);
+      expect(await quietAlone(card), scene).toEqual([]);
+      await page.setViewportSize({ width: 320, height: 700 });
+      await settle(page);
+      expect(await quietAlone(card), scene).toEqual([]);
+      // A column a little narrower than the pair needs, as larger text makes it (#2206): the pair
+      // stays on one line rather than leaving Copy request ID alone above Details.
+      await card
+        .locator(".turn-error-actions")
+        .evaluate((actions) => (actions.style.maxWidth = "160px"));
+      const top = async (name: string) =>
+        (await card.getByRole("button", { name }).boundingBox())!.y;
+      expect(
+        Math.abs((await top("Copy request ID")) - (await top("Details"))),
+        scene,
+      ).toBeLessThanOrEqual(2);
+    }
   });
 });
 
@@ -2464,19 +2480,6 @@ test("F-480 F-654: a failed turn's actions stay on one line at desktop widths", 
     const boxes = await Promise.all([0, 1, 2, 3].map((i) => buttons.nth(i).boundingBox()));
     const ys = boxes.map((box) => box!.y);
     expect(Math.max(...ys) - Math.min(...ys)).toBeLessThanOrEqual(2);
-  }
-});
-
-test("F-480 F-654 #2068: a failed turn's Copy request ID never stands alone on a line at desktop widths", async ({
-  page,
-}) => {
-  await open(page, "not-run-computer-use-off-request");
-  const card = page.locator('[data-testid="turn-error"][data-run="run-live"]');
-  await expect(card.getByRole("button", { name: "Copy request ID" })).toBeVisible();
-  for (const size of SIZES.filter((each) => !each.phone)) {
-    await page.setViewportSize({ width: size.width, height: size.height });
-    await settle(page);
-    expect(await quietAlone(card), size.name).toEqual([]);
   }
 });
 
