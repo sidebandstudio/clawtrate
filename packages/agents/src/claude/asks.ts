@@ -3,8 +3,18 @@
 // an approval request, but for a read of a file handed to the task, and for a write to one of the
 // bot's own settings files, which is refused without one. Every request can be declined. Outside
 // the asking mode tools just run.
+// In the asking mode the same refusal also runs in a hook before each tool is used (`beforeTool`),
+// which Claude Code calls before any permission rule or mode decides, for a sub-agent's tool too:
+// a rule the person or "Always allow" added never lets such a write past it.
 
-import type { CanUseTool, PermissionResult } from "@anthropic-ai/claude-agent-sdk";
+import type {
+  CanUseTool,
+  HookInput,
+  HookJSONOutput,
+  PermissionResult,
+  PermissionRuleValue,
+  PermissionUpdate,
+} from "@anthropic-ai/claude-agent-sdk";
 import type { AgentEvent, RequestAnswer, RequestEvent, RequestOption } from "../adapter.ts";
 import { isFileInside } from "../paths.ts";
 import { fromFolder, OWN_SETTINGS_REFUSAL, OwnSettings } from "../settings-files.ts";
@@ -35,7 +45,12 @@ const WRITE_TOOLS: ReadonlyMap<string, string> = new Map([
   ["NotebookEdit", "notebook_path"],
 ]);
 
-/** What the check found for a tool call: a refusal, or a command too much to look into. */
+/** Tools whose rule "Always allow" may hand back when asking: they write no file. */
+const READING_TOOLS = new Set(["Read", "Glob", "Grep", "WebFetch", "WebSearch"]);
+/** Tools whose rule names a command: handed back only for one exact command. */
+const SHELL_TOOLS = new Set(["Bash", "PowerShell"]);
+
+/** What the shared check found for a tool call: a refusal, or a command too much to look into. */
 type Found = "refused" | "unchecked" | undefined;
 
 interface Waiting {
@@ -74,6 +89,43 @@ export class Asks {
     this.#filesFolder = filesFolder;
     this.#folder = folder;
     this.#own = asking && folder !== undefined ? new OwnSettings(folder) : undefined;
+  }
+
+  /**
+   * Answers the hook Claude Code calls before a tool is used (and before a skill's shell command
+   * runs), in the asking mode only: a write to one of the bot's own settings files, or a command
+   * naming one, is denied with `OWN_SETTINGS_REFUSAL`, whatever rules or modes would allow it. A
+   * command too much to look into is put to the person (`ask`) even when a rule allows it.
+   */
+  async beforeTool(turnId: string | null, input: HookInput): Promise<HookJSONOutput> {
+    const event = input.hook_event_name;
+    if (event !== "PreToolUse" && event !== "PreSkillShellCommand") return {};
+    const given = input.tool_input;
+    const toolInput = typeof given === "object" && given !== null ? given : {};
+    let found: Found;
+    try {
+      found = this.#refusal(
+        turnId,
+        input.tool_name,
+        toolInput as Record<string, unknown>,
+        input.cwd,
+      );
+    } catch {
+      found = "unchecked";
+    }
+    if (found === "refused") {
+      return {
+        hookSpecificOutput: {
+          hookEventName: event,
+          permissionDecision: "deny",
+          permissionDecisionReason: OWN_SETTINGS_REFUSAL,
+        },
+      };
+    }
+    if (found === "unchecked" && event === "PreToolUse") {
+      return { hookSpecificOutput: { hookEventName: event, permissionDecision: "ask" } };
+    }
+    return {};
   }
 
   /** Answers Claude Code's permission callback for a tool call of the turn `turnId`. */
@@ -116,7 +168,8 @@ export class Asks {
     if (this.#refusal(turnId, toolName, input) === "refused") {
       return { behavior: "deny", message: OWN_SETTINGS_REFUSAL, toolUseID };
     }
-    const always = (options.suggestions?.length ?? 0) > 0 && !options.suppressAlwaysAllowRule;
+    const lasting = this.#lasting(turnId, options.suggestions ?? []);
+    const always = lasting.length > 0 && !options.suppressAlwaysAllowRule;
     const choices = always
       ? [ALLOW_ONCE, ALWAYS_ALLOW, DECLINE_OPTION]
       : [ALLOW_ONCE, DECLINE_OPTION];
@@ -141,7 +194,7 @@ export class Asks {
       return {
         behavior: "allow",
         updatedInput: input,
-        updatedPermissions: options.suggestions ?? [],
+        updatedPermissions: lasting,
         toolUseID,
         decisionClassification: "user_permanent",
       };
@@ -170,7 +223,7 @@ export class Asks {
   }
 
   /**
-   * The check of the callback, when asking: a write by a file-writing tool to one
+   * The one check of the callback and the hook, when asking: a write by a file-writing tool to one
    * of the bot's own settings files, or a command whose text names one, is refused. A relative path
    * is read from the bot's folder and from `cwd`, the folder Claude Code says it is in. The listed
    * places are looked up again at a turn's first check.
@@ -198,6 +251,34 @@ export class Asks {
     if (typeof command !== "string") return undefined;
     const found = own.command(command, cwds);
     return found === "named" ? "refused" : found === "unchecked" ? "unchecked" : undefined;
+  }
+
+  /**
+   * What "Always allow" hands back: Claude Code's suggestions as they are, but when asking only
+   * those that add rules, each one unable to allow a write to a settings file or a command naming
+   * one. A change of mode (accepting edits, bypassing), a removal or replacement of rules, and a
+   * rule for a tool that writes or runs anything wider are never handed back; when nothing is
+   * left, "Always allow" is not offered.
+   */
+  #lasting(turnId: string | null, suggestions: readonly PermissionUpdate[]): PermissionUpdate[] {
+    if (!this.#asking) return [...suggestions];
+    return suggestions.filter(
+      (update) =>
+        update.type === "addRules" &&
+        (update.behavior !== "allow" || update.rules.every((rule) => this.#safeRule(turnId, rule))),
+    );
+  }
+
+  /** A rule that allows a reading tool, or one exact command (no wildcard) that names no listed place. */
+  #safeRule(turnId: string | null, rule: PermissionRuleValue): boolean {
+    if (READING_TOOLS.has(rule.toolName)) return true;
+    const content = rule.ruleContent?.trim() ?? "";
+    return (
+      SHELL_TOOLS.has(rule.toolName) &&
+      content !== "" &&
+      !content.includes("*") &&
+      this.#refusal(turnId, rule.toolName, { command: content }) === undefined
+    );
   }
 
   /** Emits the answered request; Claude Code gets its result once every part is answered. */

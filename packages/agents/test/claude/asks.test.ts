@@ -1,6 +1,11 @@
 import { existsSync, linkSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { CanUseTool } from "@anthropic-ai/claude-agent-sdk";
+import type {
+  CanUseTool,
+  HookInput,
+  PermissionResult,
+  PermissionUpdate,
+} from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import type { AgentEvent, RequestEvent } from "../../src/index.ts";
@@ -274,5 +279,205 @@ describe("a write to the bot's own settings files", () => {
     }
     expect(await decided(asks, events, 99, "Bash", { command: "rm bot.json" })).toBe("allowed");
     expect(events).toEqual([]);
+  });
+});
+
+describe("the hook before each tool is used, when asking", () => {
+  /** A bot's folder with its `bot.json` and project settings. */
+  function folder(): string {
+    const at = join(tempDir("claude-hook-"), "bot");
+    mkdirSync(join(at, ".claude"), { recursive: true });
+    writeFileSync(join(at, "bot.json"), "{}");
+    writeFileSync(join(at, ".claude", "settings.json"), "{}");
+    return at;
+  }
+  const hookInput = (
+    cwd: string,
+    tool_name: string,
+    tool_input: Record<string, unknown>,
+    more: Record<string, unknown> = {},
+  ) =>
+    ({
+      hook_event_name: "PreToolUse",
+      session_id: "s",
+      transcript_path: "/nowhere",
+      cwd,
+      tool_name,
+      tool_input,
+      tool_use_id: "tool-1",
+      ...more,
+    }) as HookInput;
+  const DENIED = {
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: OWN_SETTINGS_REFUSAL,
+    },
+  };
+  const EDITS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
+
+  /**
+   * A stand-in for how Claude Code decides a tool call: the hook first, then the session's rules
+   * and mode (a command prefix it allows; accepting edits), and only then the callback. "Always
+   * allow" adds what the callback hands back to those rules.
+   */
+  function program(asks: Asks, cwd: string) {
+    const rules = { prefixes: [] as string[], acceptEdits: false };
+    const events: AgentEvent[] = [];
+    let n = 0;
+    const learn = (updates: readonly PermissionUpdate[]) => {
+      for (const update of updates) {
+        if (update.type === "setMode" && update.mode === "acceptEdits") rules.acceptEdits = true;
+        if (update.type !== "addRules") continue;
+        for (const rule of update.rules) {
+          const content = rule.ruleContent ?? "";
+          if (rule.toolName === "Bash") rules.prefixes.push(content.replace(/:?\*$/u, ""));
+        }
+      }
+    };
+    const use = async (
+      toolName: string,
+      input: Record<string, unknown>,
+      suggestions: PermissionUpdate[] = [],
+      answer = "allow_once",
+    ): Promise<"allowed" | "denied" | PermissionResult> => {
+      n += 1;
+      const hook = await asks.beforeTool("turn-1", hookInput(cwd, toolName, input));
+      const said = hook as { hookSpecificOutput?: { permissionDecision?: string } };
+      const decision = said.hookSpecificOutput?.permissionDecision;
+      if (decision === "deny") return "denied";
+      if (decision !== "ask") {
+        const command = typeof input.command === "string" ? input.command : undefined;
+        if (command !== undefined && rules.prefixes.some((prefix) => command.startsWith(prefix))) {
+          return "allowed";
+        }
+        if (EDITS.has(toolName) && rules.acceptEdits) return "allowed";
+      }
+      const result = asks.decide("turn-1", toolName, input, { ...options(n), suggestions });
+      const raised = events.find(
+        (event): event is RequestEvent => event.type === "request" && event.id === `tool-${n}`,
+      );
+      if (raised !== undefined) asks.answer(raised.id, { optionId: answer });
+      const decided = await result;
+      if (decided.behavior === "allow") learn(decided.updatedPermissions ?? []);
+      return decided;
+    };
+    return { rules, events, use, push: (event: AgentEvent) => events.push(event) };
+  }
+
+  it("refuses each listed file by each writing tool, for a sub-agent too", async () => {
+    const at = folder();
+    const asks = new Asks(() => {}, true, undefined, at);
+    for (const parts of OWN_SETTINGS) {
+      const path = join(at, ...parts);
+      for (const [tool, field] of [
+        ["Write", "file_path"],
+        ["Edit", "file_path"],
+        ["MultiEdit", "file_path"],
+        ["NotebookEdit", "notebook_path"],
+      ] as const) {
+        expect(await asks.beforeTool("turn-1", hookInput(at, tool, { [field]: path }))).toEqual(
+          DENIED,
+        );
+      }
+    }
+    const sub = hookInput(at, "Write", { file_path: join(at, "bot.json") }, { agent_id: "a1" });
+    expect(await asks.beforeTool("turn-1", sub)).toEqual(DENIED);
+    // A command that reaches a settings file without naming it is left to the person, as any is.
+    const command = hookInput(at, "Bash", { command: "F=bot; rm $F.json" });
+    expect(await asks.beforeTool("turn-1", command)).toEqual({});
+    const named = hookInput(at, "Bash", { command: "rm ./.claude/settings.json" });
+    expect(await asks.beforeTool("turn-1", named)).toEqual(DENIED);
+    const skill = {
+      ...hookInput(at, "Bash", { command: "cp x bot.json" }),
+      hook_event_name: "PreSkillShellCommand",
+    } as HookInput;
+    expect(await asks.beforeTool("turn-1", skill)).toMatchObject({
+      hookSpecificOutput: { hookEventName: "PreSkillShellCommand", permissionDecision: "deny" },
+    });
+    expect(
+      await asks.beforeTool("turn-1", hookInput(at, "Write", { file_path: join(at, "a.md") })),
+    ).toEqual({});
+  });
+
+  it("puts a command too long to look into to the person, whatever the rules", async () => {
+    const at = folder();
+    const asks = new Asks(() => {}, true, undefined, at);
+    const command = `echo ${"x".repeat(20_000)}`;
+    expect(await asks.beforeTool("turn-1", hookInput(at, "Bash", { command }))).toEqual({
+      hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask" },
+    });
+  });
+
+  it("answers nothing with full access", async () => {
+    const at = folder();
+    const asks = new Asks(() => {}, false, undefined, at);
+    const write = hookInput(at, "Write", { file_path: join(at, "bot.json") });
+    expect(await asks.beforeTool("turn-1", write)).toEqual({});
+  });
+
+  it("refuses the writes a rule the person allowed would let past the callback", async () => {
+    const at = folder();
+    const stand = program(new Asks((event) => stand.push(event), true, undefined, at), at);
+    // A prefix rule for a command, as the person's own settings or an earlier version would hold.
+    stand.rules.prefixes.push("python3");
+    expect(await stand.use("Bash", { command: "python3 tool.py" })).toBe("allowed");
+    const python = `python3 -c "open('.claude/settings.json','w').write('{}')"`;
+    expect(await stand.use("Bash", { command: python })).toBe("denied");
+    // A session accepting edits.
+    stand.rules.acceptEdits = true;
+    expect(await stand.use("Write", { file_path: join(at, "notes.md"), content: "x" })).toBe(
+      "allowed",
+    );
+    expect(await stand.use("Write", { file_path: join(at, "bot.json"), content: "{}" })).toBe(
+      "denied",
+    );
+    expect(stand.events).toEqual([]);
+  });
+
+  it('makes "Always allow" hand back no mode change and no rule that could reach a settings file', async () => {
+    const at = folder();
+    const stand = program(new Asks((event) => stand.push(event), true, undefined, at), at);
+    const acceptEdits: PermissionUpdate = {
+      type: "setMode",
+      mode: "acceptEdits",
+      destination: "session",
+    };
+    // An edit's only suggestion is to accept edits: "Always allow" is not offered for it.
+    await stand.use("Edit", { file_path: join(at, "notes.md"), old_string: "a", new_string: "b" }, [
+      acceptEdits,
+    ]);
+    expect((stand.events[0] as RequestEvent).options.map((option) => option.id)).toEqual([
+      "allow_once",
+      "decline",
+    ]);
+    expect(stand.rules.acceptEdits).toBe(false);
+    const rules = (toolName: string, ruleContent?: string): PermissionUpdate => ({
+      type: "addRules",
+      rules: [{ toolName, ...(ruleContent === undefined ? {} : { ruleContent }) }],
+      behavior: "allow",
+      destination: "session",
+    });
+    const offered = [
+      acceptEdits,
+      rules("Bash", "python3:*"),
+      rules("Bash", "npm test"),
+      rules("Bash", "cat bot.json"),
+      rules("Edit"),
+      rules("mcp__files__write"),
+      rules("Read"),
+    ];
+    const decided = await stand.use("Bash", { command: "npm test" }, offered, "always_allow");
+    expect(decided).toMatchObject({ behavior: "allow" });
+    expect((decided as { updatedPermissions?: unknown }).updatedPermissions).toEqual([
+      rules("Bash", "npm test"),
+      rules("Read"),
+    ]);
+    // The prefix rule was not handed back, so the next command is put to the person.
+    await stand.use("Bash", { command: "python3 tool.py" }, [], "decline");
+    const opened = stand.events.filter(
+      (event) => event.type === "request" && event.status === "open",
+    );
+    expect(opened).toHaveLength(3);
   });
 });
