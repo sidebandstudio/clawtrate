@@ -8,6 +8,7 @@ import { isUtf8 } from "node:buffer";
 import { execFile, execFileSync, spawnSync, type ChildProcess } from "node:child_process";
 import {
   closeSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -1753,6 +1754,74 @@ export function infoPlist(key: string): string {
   );
   if (result.status !== 0) throw new Error(`Info.plist has no ${key}`);
   return result.stdout.trim();
+}
+
+/**
+ * The newest app-switcher snapshot under `root`. iOS replaces its snapshots as the app leaves the
+ * front, so one listed can have gone by the time it is read (#1235): it is skipped.
+ */
+export function newestSnapshot(root: string): { path: string; time: number } | undefined {
+  const found: Array<{ path: string; time: number }> = [];
+  const walk = (dir: string) => {
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else if (entry.name.endsWith(".ktx")) {
+        const time = statSync(path, { throwIfNoEntry: false })?.mtimeMs;
+        if (time !== undefined) found.push({ path, time });
+      }
+    }
+  };
+  walk(root);
+  return found.sort((a, b) => b.time - a.time)[0];
+}
+
+/**
+ * The newest app-switcher snapshot iOS saved in the app's container, as pixels,
+ * once one newer than `after` exists, waited for `ms` at most. iOS writes it as
+ * the app leaves the front. One that goes before it is converted is looked for again.
+ */
+export async function switcherSnapshot(after: number, ms = 60_000) {
+  const container = simctlRead(["get_app_container", env.device, env.bundle, "data"]).trim();
+  const root = join(container, "Library/SplashBoard/Snapshots");
+  const png = join(OUTPUT, "switcher.png");
+  const snapshot = await until(
+    "the switcher's snapshot",
+    async () => {
+      const latest = newestSnapshot(root);
+      return latest && latest.time > after && snapshotAsPng(latest.path, png) ? latest : null;
+    },
+    ms,
+  );
+  return { ...decodePng(readFileSync(png)), savedAt: snapshot.time, path: png };
+}
+
+/**
+ * Write a snapshot as a PNG, from a copy iOS can't replace. False when the snapshot has gone; any
+ * other failure throws. `sips` ends well having written nothing for a file it can't read, so the
+ * PNG of an earlier snapshot is removed first and this one must be there.
+ */
+export function snapshotAsPng(path: string, png: string): boolean {
+  const copy = `${png}.ktx`;
+  try {
+    copyFileSync(path, copy);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+  rmSync(png, { force: true });
+  const converted = spawnSync("sips", ["-s", "format", "png", copy, "--out", png], {
+    encoding: "utf8",
+  });
+  if (converted.status !== 0 || !existsSync(png))
+    throw new Error(`Could not read the snapshot: ${converted.stderr}`);
+  return true;
 }
 
 /**
@@ -4229,10 +4298,10 @@ export async function deadPort(): Promise<number> {
  * With CLAWTRATE_IOS_SHOTS set, the screen as it is now, in light and in dark.
  * A screenshot is evidence for the report, never an assertion; the wait after
  * changing the appearance only lets the screen redraw. Pass a drawn appearance
- * when the caller already checked the rendered pixels in that mode. Without a name, only report
- * whether screenshots were requested.
+ * when the caller already checked the rendered pixels in that mode, and a `picture` it read to keep
+ * that instead of the screen. Without a name, only report whether screenshots were requested.
  */
-export async function shoot(name?: string, drawn?: "light" | "dark") {
+export async function shoot(name?: string, drawn?: "light" | "dark", picture?: string) {
   const dir = process.env.CLAWTRATE_IOS_SHOTS;
   if (!dir) return;
   if (name === undefined) return true;
@@ -4242,7 +4311,9 @@ export async function shoot(name?: string, drawn?: "light" | "dark") {
       simctl("ui", env.device, "appearance", appearance);
       await new Promise((resolve) => setTimeout(resolve, 1500));
     }
-    screenshot(join(dir, `${name}-${appearance}.png`));
+    const file = join(dir, `${name}-${appearance}.png`);
+    if (picture) copyFileSync(picture, file);
+    else screenshot(file);
   }
   if (drawn) return true;
   simctl("ui", env.device, "appearance", "light");

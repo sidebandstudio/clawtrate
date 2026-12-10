@@ -728,7 +728,7 @@ The gateway keeps an unrenewed stream for up to 20 seconds before it closes it; 
 ### What is never captured
 
 - Frames are drawn and dropped. The app never writes one to disk, to a cache, to a log, to Raw, to a notification, or to a crash report, and offers no screenshot or recording of the view.
-- On the phone, the app switcher's picture, which iOS takes and keeps, can show the view as the app left it. The app puts no cover over it (`docs/decisions.md`, The app switcher).
+- When the app goes to the background on the phone, the view is covered before the system takes its snapshot for the app switcher.
 - Text typed while in control (section 18) is never shown back: the control's Raw records each `input` call with its kind and position, and "12 characters typed" in place of the text. Not built yet: the app keeps no Raw record of the `input` calls at all, so the typed text is not shown back because nothing of it is kept (F-142).
 - A read-only connection never receives a frame (section 19).
 
@@ -810,7 +810,7 @@ dock         "You have control" and its second line, full width ·
 - **The keyboard**: a 44-point round button with the keyboard icon at the page's bottom right, shown in control. It opens a field above the system keyboard, "Type into the page", with "Done". Each character typed is sent as text as it is typed; the field shows what was typed so the person can see it, clears when it closes, and is never stored. Return in the field shows "Enter isn't sent to the page. Tap the page's button instead."
 - **What reaches the page** is folded into one line above the dock; tapping it opens the full text of section 18's line, unchanged.
 - **The dock**: in control, first "You have control" and, right under it and full width, its standing second line, "Juniper's new browser actions are paused. Something it already started can still change this page." (section 18); then the question's first answer as a full-width 48-point button (primary); the next row holds its other answer and "Give back control" (quiet), side by side, each 48 points tall. With no question, "Give back control" is the dock's one full-width primary button. Watching, "Take control" is the dock's one button. The mode is in the top bar, so the dock does not repeat it. The hand-back steps, their messages and Cancel while waiting are the desktop's, in the dock.
-- When the app goes to the background, control is given back as for any other way of leaving.
+- When the app goes to the background, the view is covered before the system's snapshot (section 17), and control is given back as for any other way of leaving.
 
 **Keyboard and names.** In the full view, Tab moves through the bar's controls and the picture; the picture is one focusable region named "Juniper's browser, live" (and "…, you have control"). While in control and focused, typing goes to the page; Escape does not leave control, it moves focus to "Give back control", so that a reflex never hands back by accident and never sends Escape to the page either. ⌘↵ chooses the bar's primary button.
 

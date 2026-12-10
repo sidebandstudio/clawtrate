@@ -2,7 +2,7 @@
 // instance of the run's own (`pnpm mobile:check`). One session with the app,
 // in order: the first launch and its failures, pairing (expired, rejected,
 // approved), Home, a bot's tasks, reading, a live run, a dropped connection,
-// the largest text size, and Settings and a reinstall.
+// the largest text size, and Settings with the app switcher and a reinstall.
 // Each title starts with the parity rows it proves on iOS.
 
 import { createHash, randomBytes } from "node:crypto";
@@ -96,7 +96,7 @@ import { reactionName } from "../../../packages/ui/src/message-words.ts";
 import { DETAIL_SHOWN_CHARS, detailText } from "../../../packages/ui/src/strip-detail.ts";
 import { addressWords, SETTINGS_WORDS } from "../src/presentation/gateway-state.ts";
 import { WebSocket, WebSocketServer } from "ws";
-import { encodePng } from "../../../tools/brand/src/png.ts";
+import { decodePng, encodePng } from "../../../tools/brand/src/png.ts";
 import { checkPicture, pictureInHistory } from "./bot-pictures.ts";
 import { checkNewBotIdentity } from "./new-bot-identity.ts";
 import { checkCreaturePreview } from "./creature-preview.ts";
@@ -150,6 +150,7 @@ import {
   attemptsNotice,
   appLog,
   appLogRecords,
+  backInFront,
   backWhereItWas,
   closeWithin,
   CONNECT_FAILED_WARNING,
@@ -213,6 +214,7 @@ import {
   steps,
   still,
   stillWords,
+  switcherSnapshot,
   tap,
   backToBots,
   chatAction,
@@ -643,6 +645,79 @@ const openConversationSettings = [
  * nothing drawn in it (#1201). So it gets three times the minute it had.
  */
 const SHARE_SHEET_MS = 180_000;
+
+/**
+ * How far a switcher snapshot is from the privacy cover: its pixels off the background, at the
+ * mark's rounded edge and inside the mark. Null when its corner is neither cover background.
+ */
+function fromCover({ data, width, height }: Awaited<ReturnType<typeof switcherSnapshot>>) {
+  // SplashBoard can save either appearance's snapshot.
+  const corner = [data[0]!, data[1]!, data[2]!];
+  const bg = [rgb(LIGHT.bg), rgb(DARK.bg)].find((color) => near(corner, color, 4));
+  if (!bg) return null;
+  const mark = decodePng(readFileSync(join(import.meta.dirname, "../assets/logo-mark.png")));
+  const left = Math.floor((width - mark.width) / 2);
+  const top = Math.floor((height - mark.height) / 2);
+  // UIKit rounds the 56-point mark with a 16-point corner radius.
+  const radius = (16 / 56) * mark.width;
+  let background = 0;
+  let edge = 0;
+  let inMark = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    const color = [data[i]!, data[i + 1]!, data[i + 2]!];
+    const x = ((i / 4) % width) - left;
+    const y = Math.floor(i / 4 / width) - top;
+    if (data[i + 3] !== 255) {
+      background += 1;
+      continue;
+    }
+    if (x < 0 || y < 0 || x >= mark.width || y >= mark.height) {
+      if (!near(color, bg, 4)) background += 1;
+      continue;
+    }
+    const offset = (y * mark.width + x) * 4;
+    const cornerX = Math.max(radius - x - 0.5, x + 0.5 - (mark.width - radius), 0);
+    const cornerY = Math.max(radius - y - 0.5, y + 0.5 - (mark.height - radius), 0);
+    const distance = Math.hypot(cornerX, cornerY) - radius;
+    if (distance >= 2) {
+      if (!near(color, bg, 4)) background += 1;
+      continue;
+    }
+    const delta = bg.map((value, channel) => mark.data[offset + channel]! - value);
+    const alpha = mark.data[offset + 3]! / 255;
+    if (distance > -2) {
+      // UIKit varies the coverage of antialiased edges. Fit one alpha for all
+      // three channels and allow only a blend of the mark and its background.
+      const contrast = delta.reduce((sum, channel) => sum + channel * channel, 0);
+      const projection = delta.reduce(
+        (sum, channel, index) => sum + (color[index]! - bg[index]!) * channel,
+        0,
+      );
+      const coverage = contrast === 0 ? 0 : Math.max(0, Math.min(alpha, projection / contrast));
+      const blended = bg.map((value, channel) => value + delta[channel]! * coverage);
+      if (!near(color, blended, 16)) edge += 1;
+      continue;
+    }
+    const blended = bg.map((value, channel) => value + delta[channel]! * alpha);
+    if (!near(color, blended, 16)) inMark += 1;
+  }
+  return { background, edge, inMark, markPixels: mark.width * mark.height };
+}
+
+function expectSwitcherCover(snapshot: Awaited<ReturnType<typeof switcherSnapshot>>) {
+  const off = fromCover(snapshot);
+  if (!off) throw new Error("The snapshot corner does not match either cover background.");
+  expect(off.background).toBe(0);
+  expect(off.edge).toBe(0);
+  // The snapshot's colour conversion can change a few pixels inside the mark.
+  expect(off.inMark).toBeLessThan(off.markPixels * 0.002);
+}
+
+/** The snapshot shows the app, not the cover: far more than the mark differs from a blank page. */
+function expectNoCover(snapshot: Awaited<ReturnType<typeof switcherSnapshot>>) {
+  const off = fromCover(snapshot);
+  if (off) expect(off.background).toBeGreaterThan(snapshot.width * snapshot.height * 0.01);
+}
 
 let proxy: Proxy;
 /** The gateway as the app reaches it: through the check's proxy, which can drop it. */
@@ -1314,6 +1389,50 @@ describe("the iOS app", () => {
       ]);
     });
   }
+
+  it("on iPhone, the app switcher shows Home and covers a setup code", async ({ annotate }) => {
+    const shots = await shoot();
+    for (const appearance of shots ? (["light", "dark"] as const) : (["light"] as const)) {
+      if (shots) simctlOnce(["ui", env.device, "appearance", appearance]);
+      // Home holds nothing private, so the switcher's picture is Home itself (#2185).
+      const fromHome = leaving();
+      await steps(`switcher-home-${appearance}`, [{ pressKey: "home" }]);
+      const home = await switcherSnapshot(fromHome.since);
+      expectNoCover(home);
+      await shoot("switcher-home", appearance, home.path);
+      await backInFront((name) => steps(name, [waitFor({ id: "home" }, 30_000)]), {
+        ...fromHome,
+        noProcess: activate({ checked: true }),
+        annotate,
+      });
+      await steps(`switcher-code-open-${appearance}`, [
+        ...openSavedGateways,
+        tap({ id: "add-gateway" }),
+        waitFor({ id: "add-gateway-choices" }),
+        tap({ id: "paste-setup-code" }),
+        waitFor({ id: "setup-code-field" }),
+      ]);
+      // A setup code is a credential, so its page is covered before iOS saves the picture.
+      const fromCode = leaving();
+      await steps(`switcher-code-${appearance}`, [{ pressKey: "home" }]);
+      const code = await switcherSnapshot(fromCode.since);
+      expectSwitcherCover(code);
+      await shoot("switcher-setup-code", appearance, code.path);
+      // Leaving ends the code attempt, so the app comes back to Add gateway's choices.
+      await backInFront((name) => steps(name, [waitFor({ id: "add-gateway-choices" }, 30_000)]), {
+        ...fromCode,
+        noProcess: activate({ checked: true }),
+        annotate,
+      });
+      await steps(`switcher-code-back-${appearance}`, [
+        { swipe: { start: "1%,50%", end: "80%,50%", duration: 400 } },
+        waitFor({ id: "gateways" }),
+        tap({ id: "gateways-back" }),
+        waitFor({ id: "home" }),
+      ]);
+    }
+    if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
+  });
 
   it("F-015 F-017 F-019 F-562: on iPhone, Home lists the Main Bot first, then other bots by latest activity with their avatar, name, label, preview and time", async () => {
     const listed = await gatewayCall<{
