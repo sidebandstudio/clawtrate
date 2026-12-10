@@ -17,7 +17,7 @@ import type { ImportFrom } from "./import/work.ts";
 import type { Computer } from "./situation.ts";
 import { startEngine, type Engine } from "./start.ts";
 import { addArgs, removeArgs } from "./tunnel/tailscale.ts";
-import type { TunnelStarter } from "./tunnel/tunnel.ts";
+import { TUNNEL_NOT_AVAILABLE, type TunnelStarter } from "./tunnel/tunnel.ts";
 
 /** The port `serve` listens on when none was given and none was kept. */
 export const DEFAULT_SERVE_PORT = 4790;
@@ -258,7 +258,8 @@ const tunnelReason = (reason: unknown): string =>
 
 /** The tunnel as `status` shows it; undefined for an engine without one. */
 const tunnelOf = (status: Record<string, unknown>) =>
-  (status.tunnel ?? undefined) as { command: string; leftover?: { command: string } } | undefined;
+  (status.tunnel ?? undefined) as
+    { on: boolean; host?: string; command: string; leftover?: { command: string } } | undefined;
 
 const homeFlag = (given: string | undefined): string =>
   given === undefined ? "" : ` --home ${given}`;
@@ -396,6 +397,44 @@ export async function runStatus(options: ControlCommandOptions): Promise<number>
     `The engine ${String(status.engineId)} listens on 127.0.0.1:${String(status.port)}.\n${sharing}\n`,
   );
   return 0;
+}
+
+/**
+ * Turns the engine's own entry on Tailscale on and says the host it serves the engine at, as
+ * `pair --tailscale` does without making a code. With `--json`, one object: `{ on, host, port }`,
+ * as the engine's status then says them (`host` the name alone), or `{ on: false }`.
+ */
+export async function runTunnelOn(options: ControlCommandOptions): Promise<void> {
+  const values = parseControlArgs(options.argv, false, true);
+  const home = homeOf(values.home, options.personHome);
+  const where = { home, given: values.home, platform: options.platform };
+  const unavailable = (reason: string) =>
+    reason === TUNNEL_NOT_AVAILABLE.refused ? new Refusal(reason, "tunnel") : undefined;
+  const on = await ask(where, { request: "tunnel-on" }, unavailable);
+  if (on.result !== "on") {
+    const command = tunnelOf(await ask(where, { request: "status" }))?.command;
+    const byHand = command === undefined ? "" : ` To serve the engine by hand: ${command}`;
+    const reason = on.reason === "slow" ? "slow" : "tunnel";
+    throw new Refusal(`${tunnelReason(on.reason)}${byHand}`, reason);
+  }
+  const shown = tunnelOf(await ask(where, { request: "status" }));
+  const host = shown?.on === true ? shown.host : undefined;
+  if (values.json === true) {
+    const at = host?.lastIndexOf(":") ?? -1;
+    const served =
+      host === undefined
+        ? { on: false }
+        : at === -1
+          ? { on: true, host, port: 443 }
+          : { on: true, host: host.slice(0, at), port: Number(host.slice(at + 1)) };
+    options.stdout.write(`${JSON.stringify(served)}\n`);
+    return;
+  }
+  options.stdout.write(
+    host === undefined
+      ? `${tunnelReason("pending")}\n`
+      : `Tailscale serves this engine at ${host}.\n`,
+  );
 }
 
 /** Removes the engine's own entry on Tailscale, and names what it leaves for a person to remove. */

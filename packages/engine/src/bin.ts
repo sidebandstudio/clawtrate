@@ -2,9 +2,9 @@
 // `clawtrate-engine --home <folder> --secret-fd <n>`: runs the engine for the app that starts it.
 // Standard output carries one line, `{"port":…,"engineId":…}`, once it listens; the engine closes
 // when its standard input ends or it is asked to stop.
-// `clawtrate-engine serve`, `pair`, `status`, `sharing off` and `tunnel off`: the engine with no app
-// (`serve.ts`). `clawtrate-engine service install`, `uninstall` and `status`: `serve` kept running
-// (`service.ts`). `clawtrate-engine --version` (or `version`): the engine's version, the wire's
+// `clawtrate-engine serve`, `pair`, `status`, `sharing off` and `tunnel on|off`: the engine with no
+// app (`serve.ts`). `clawtrate-engine service install`, `uninstall` and `status`: `serve` kept
+// running (`service.ts`). `clawtrate-engine --version` (or `version`): the engine's version, the wire's
 // protocol and the record's schema, with `--json` as one JSON object.
 import { createReadStream } from "node:fs";
 import { homedir, userInfo } from "node:os";
@@ -26,6 +26,7 @@ import {
   runSharingOff,
   runStatus,
   runTunnelOff,
+  runTunnelOn,
 } from "./serve.ts";
 import { runBounded, runService } from "./service.ts";
 import type { Computer } from "./situation.ts";
@@ -170,7 +171,9 @@ const failFor =
 async function personCommand(command: string, argv: readonly string[]): Promise<void> {
   const { platform } = process;
   const unavailable = personCommandUnavailable(command, platform);
-  const fail = failFor(command === "pair" || command === "status" ? argv : []);
+  const json =
+    command === "pair" || command === "status" || (command === "tunnel" && argv[0] === "on");
+  const fail = failFor(json ? argv : []);
   if (unavailable !== undefined) return fail(new Refusal(unavailable, "platform"));
   const personHome = homedir();
   const { stdout } = process;
@@ -196,8 +199,11 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
     await runPair({ argv, personHome, platform, stdout }).catch(fail);
   } else if (command === "status") {
     process.exit(await runStatus({ argv, personHome, platform, stdout }).catch(fail));
+  } else if (command === "tunnel" && argv[0] === "on") {
+    await runTunnelOn({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
   } else if (argv[0] !== "off") {
-    fail(new Error(`Use: clawtrate-engine ${command} off [--home <folder>]`));
+    const which = command === "tunnel" ? "on|off" : "off";
+    fail(new Refusal(`Use: clawtrate-engine ${command} ${which} [--home <folder>]`, "usage"));
   } else if (command === "tunnel") {
     await runTunnelOff({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
   } else {

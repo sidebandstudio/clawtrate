@@ -40,6 +40,7 @@ import {
   runSharingOff,
   runStatus,
   runTunnelOff,
+  runTunnelOn,
   SERVE_FILE,
 } from "../src/serve.ts";
 import { exitCodeOf, PORT_TAKEN_EXIT } from "../src/bin.ts";
@@ -889,6 +890,90 @@ describe("the tunnel through the control socket", () => {
     });
     expect(await ask("tunnel-off")).toMatchObject({ ok: false });
     expect((await ask("status")).tunnel).toBeNull();
+  });
+});
+
+describe("tunnel on", () => {
+  const tunnelOn = async (personHome: string, home: string, json = false) => {
+    const out = output();
+    await runTunnelOn({
+      argv: ["--home", home, ...(json ? ["--json"] : [])],
+      personHome,
+      platform: process.platform,
+      stdout: out.stream,
+    });
+    return out.text;
+  };
+  const reasonOf = (promise: Promise<unknown>) =>
+    promise.then(
+      () => "none",
+      (error: unknown) => refusalOf(error),
+    );
+
+  it("turns the engine's entry on and says its host, making no code", async () => {
+    const { personHome, home } = homes();
+    const stand = tunnelStand();
+    const serving = await serveIn(
+      personHome,
+      ["--home", home, "--port", String(await freePort())],
+      stand.starter,
+    );
+    const started = serving.out.text;
+    expect(await tunnelOn(personHome, home)).toBe(`Tailscale serves this engine at ${HOST}.\n`);
+    expect(serving.out.text.slice(started.length)).toBe(
+      "Tailscale now serves this engine, on HTTPS port 443.\n",
+    );
+    // Already on: the same answer, and nothing added again.
+    expect(JSON.parse(await tunnelOn(personHome, home, true))).toEqual({
+      on: true,
+      host: HOST,
+      port: 443,
+    });
+    expect(serving.out.text.slice(started.length).split("\n")).toHaveLength(2);
+    expect(await askControl(home, { request: "status" }, process.platform)).toMatchObject({
+      sharing: false,
+    });
+  });
+
+  it("gives the port with the host when the entry is on another port", async () => {
+    const { personHome, home } = homes();
+    const stand = tunnelStand();
+    const serving = await serveIn(
+      personHome,
+      ["--home", home, "--port", String(await freePort())],
+      stand.starter,
+    );
+    stand.byHand(8443, `http://127.0.0.1:${serving.engine.port}`);
+    expect(JSON.parse(await tunnelOn(personHome, home, true))).toEqual({
+      on: true,
+      host: HOST,
+      port: 8443,
+    });
+    expect(await tunnelOn(personHome, home)).toBe(
+      `Tailscale serves this engine at ${HOST}:8443.\n`,
+    );
+  });
+
+  it("refuses as pair --tailscale does, with a fixed word", async () => {
+    const { personHome, home } = homes();
+    expect(await reasonOf(tunnelOn(personHome, home, true))).toBe("no-engine");
+    const serving = await serveIn(
+      personHome,
+      ["--home", home, "--port", String(await freePort())],
+      tunnelStand({ found: false }).starter,
+    );
+    await expect(tunnelOn(personHome, home)).rejects.toThrow(
+      new Refusal(
+        `Tailscale is not on this computer. To serve the engine by hand: tailscale serve --bg --https=443 http://127.0.0.1:${serving.engine.port}`,
+        "tunnel",
+      ),
+    );
+    // An engine given no tunnel.
+    const other = homes();
+    await serveIn(other.personHome, ["--home", other.home, "--port", String(await freePort())]);
+    await expect(tunnelOn(other.personHome, other.home, true)).rejects.toThrow(
+      new Refusal("This engine does not set up a tunnel.", "tunnel"),
+    );
   });
 });
 
