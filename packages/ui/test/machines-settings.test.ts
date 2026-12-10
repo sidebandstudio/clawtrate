@@ -1,17 +1,20 @@
 // Settings › Machines on the engine: a machine's state row follows its connection, for this Mac, a
-// machine added over SSH and a computer added with a setup code. Every name is made up.
+// machine added over SSH and a computer added with a setup code; and a failed removal says what
+// the frame says for its `at`. Every name is made up.
 import {
   initialState,
   type ClawtrateBridge,
   type ConnectionState,
   type FoundMachine,
   type HostInfo,
+  type MachineResult,
 } from "@clawtrate/core";
 import type * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { removeFailed } from "../src/setup/machine-words.ts";
 import { MachinePage, machinesOf, type Machine } from "../src/setup/MachinesSection.tsx";
 
 vi.mock("react", async (importOriginal) => {
@@ -45,11 +48,11 @@ const ENDED = {
 };
 
 /** The app on the machine added over SSH, as the host shows it. */
-const onBox = (change: Partial<ConnectionState> = {}): ConnectionState => ({
+const onBox = (change: Partial<ConnectionState> = {}, revoked = false): ConnectionState => ({
   ...base,
   computer: "homelab",
   otherComputer: { name: "homelab", host: "homelab", current: true, here: "this Mac" },
-  machine: { kept: { name: "homelab", current: true, revoked: false, removal: null }, run: null },
+  machine: { kept: { name: "homelab", current: true, revoked, removal: null }, run: null },
   ...change,
 });
 /** The app on a computer added with a setup code. */
@@ -82,7 +85,7 @@ function page(connection: ConnectionState, shown: Machine = machine(connection))
         hereState: null,
         other: shown.kind === "here" ? null : (connection.otherComputer ?? null),
         onDetails: null,
-        onForget: () => {},
+        onRemove: () => {},
         onClose: () => {},
       }),
     }),
@@ -90,11 +93,13 @@ function page(connection: ConnectionState, shown: Machine = machine(connection))
 }
 
 describe("a machine's state row", () => {
-  it("this Mac: where its bots work", () => {
-    expect(page(base)).toContain("Bots work while this Mac is on.");
+  it("this Mac: where its bots work, and no Remove", () => {
+    const html = page(base);
+    expect(html).toContain("Bots work while this Mac is on.");
+    expect(html).not.toContain("Remove");
   });
 
-  it("over SSH: connected over SSH or Tailscale, and can't reach it with Try now", () => {
+  it("over SSH: connected over SSH or Tailscale, can't reach it with Try now, not connected with Connect again", () => {
     expect(page(onBox())).toContain("Connected · over SSH");
     const tailnet: FoundMachine = {
       name: "homelab",
@@ -109,6 +114,15 @@ describe("a machine's state row", () => {
     expect(trying).toContain("Clawtrate keeps trying. Your bots keep running there.");
     expect(trying).toContain(">Try now<");
     expect(trying).not.toContain("Connected ·");
+
+    // Let go there, by the engine's error or the host's word.
+    for (const ended of [page(onBox(ENDED)), page(onBox({ status: "reconnecting" }, true))]) {
+      expect(ended).toContain("This Mac is no longer connected to homelab");
+      expect(ended).toContain("It was removed there, or went unused for 30 days.<");
+      expect(ended).not.toContain("setup code");
+      expect(ended).toContain(">Connect again<");
+    }
+    expect(page(onBox())).toContain(">Remove Clawtrate from homelab…<");
 
     // Kept, but not the one in use: nothing is known of its connection.
     const kept = machinesOf(
@@ -135,7 +149,7 @@ describe("a machine's state row", () => {
       "It was removed there, or went unused for 30 days. To use it again, paste a new setup code.",
     );
     expect(ended).toContain(">Paste a setup code<");
-    expect(page(onCode())).toContain(">Forget studio…<");
+    expect(page(onCode())).toContain(">Remove studio from this Mac…<");
   });
 
   it("lists where the bots live first, and the others with Switch", () => {
@@ -143,5 +157,42 @@ describe("a machine's state row", () => {
       ["ssh", true],
       ["here", false],
     ]);
+    // A machine kept after a failed removal is no longer in use, and shown as not connected.
+    const kept = machinesOf(
+      {
+        ...base,
+        machine: {
+          kept: {
+            name: "homelab",
+            current: false,
+            revoked: true,
+            removal: { state: "remove-failed" },
+          },
+          run: null,
+        },
+      },
+      [],
+    );
+    expect(kept.map(({ kind, current, state }) => [kind, current, state])).toEqual([
+      ["here", true, null],
+      ["ssh", false, "ended"],
+    ]);
+  });
+});
+
+describe("a failed removal", () => {
+  const failed = (at: string) =>
+    removeFailed({ state: "remove-failed", at } as MachineResult, "homelab");
+
+  it("says it couldn't reach the machine when nothing answered, claiming nothing of what is there", () => {
+    for (const at of ["reach", "no-answer"])
+      expect(failed(at)).toBe("Couldn't reach homelab to remove Clawtrate.");
+  });
+
+  it("says it couldn't remove Clawtrate for every other at", () => {
+    for (const at of ["running", "service", "root", "home", "link", "program"])
+      expect(failed(at)).toBe(
+        "Couldn't remove Clawtrate from homelab. It's still installed there, and your bots keep running.",
+      );
   });
 });

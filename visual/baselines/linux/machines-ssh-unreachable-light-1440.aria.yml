@@ -16,6 +16,7 @@
     - text: Can't reach homelab Clawtrate keeps trying. Your bots keep running there. Check that homelab is on and online. Reconnecting…
     - button "Try now"
     - button "Details"
+    - button "Remove Clawtrate from homelab…"
   - status
 - navigation "Bots":
   - button "Routines"

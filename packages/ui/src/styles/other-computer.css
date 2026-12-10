@@ -328,7 +328,53 @@
   margin-left: 0;
 }
 
-/* The red row at the end, set apart as Delete bot… is. */
+/* Remove, at the end and set apart, as Delete bot… is. */
 .mh-remove {
   margin: 16px 2px 0;
+}
+
+.mh-removed {
+  margin: 0 0 12px;
+  color: var(--text-muted);
+}
+
+.mh-removed .fr-code {
+  margin-top: 8px;
+}
+
+.mh-runs {
+  margin: -4px 0 12px;
+}
+
+.mh-remove-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.mh-remove-head .icon-button {
+  flex: none;
+  margin: -4px -6px 0 0;
+}
+
+/* A failed removal's two buttons, full width, one under the other. */
+.mh-failed-actions {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.mh-failed-actions .button {
+  width: 100%;
+}
+
+.mh-only .button {
+  flex: 1;
+}
+
+.mh-only {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }

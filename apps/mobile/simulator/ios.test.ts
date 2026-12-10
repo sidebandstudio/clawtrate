@@ -12445,7 +12445,8 @@ describe("the iOS app", () => {
             waitFor({ id: "usage-open" }),
             tap({ id: "usage-open" }),
             waitFor({ id: "usage-screen" }, 20_000),
-            scrollTo({ text: "No limits reported for (.* and )?Spare(, as of .*)?\\." }, "DOWN"),
+            // Spare was never read, so no time is said of it (#2211).
+            scrollTo({ text: "No limits reported for (.* and )?Spare\\." }, "DOWN"),
             notSee({ text: ".*: no limits reported\\." }),
             notSee({ id: "usage-limits-retry" }),
           ]);

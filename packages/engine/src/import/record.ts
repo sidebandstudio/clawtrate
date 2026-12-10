@@ -6,7 +6,7 @@ import { isAbsolute, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { NOT_ONE_LINE } from "@clawtrate/agents/text";
 import { AGENTS } from "../bots/bot.ts";
-import { createBot } from "../bots/record.ts";
+import { botWorkWaitingSql, createBot } from "../bots/record.ts";
 import type { Decider, Decision, NewEvent, Payload, Projector } from "../types.ts";
 import type { ImportProgress, ShellImport, TaskLine } from "../wire/frames.ts";
 
@@ -92,6 +92,8 @@ export interface ImportedBot {
   source: string;
   /** The bot here, once it is made or found. */
   botId: string | null;
+  /** True when this run made the bot (its own `import.bot`); absent when it filled one already here. */
+  made?: true;
   came: Counts;
   left: Counts;
 }
@@ -119,8 +121,12 @@ export type ChatEntry =
 export interface ImportView {
   importRow(id: string): ImportRow | undefined;
   runningImport(): ImportRow | undefined;
-  /** The bot brought over from `source`, whatever its status. */
+  /**
+   * The bot brought over from `source` while it holds it: a removed bot's source is free once its
+   * bot work has settled, so a bot still being removed or put back holds it.
+   */
   botOfSource(source: string): string | undefined;
+  /** The task brought over from `source`, while its bot holds its source. */
   taskOfSource(source: string): string | undefined;
   /** Whether the task is an imported chat's own, rather than one a person talks in that holds one. */
   isImportedTask(taskId: string): boolean;
@@ -162,6 +168,9 @@ const toImport = (row: Row): ImportRow => {
 
 const RUNNING = "SELECT * FROM imports WHERE status = 'running' ORDER BY rowid LIMIT 1";
 
+/** Whether the row of `bots` holds its source: it is not removed, or its bot work is waiting. */
+const HOLDS_SOURCE = `(bots.status <> 'removed' OR ${botWorkWaitingSql("bots.id")})`;
+
 export function importView(db: DatabaseSync): ImportView {
   const one = (sql: string, ...values: string[]): Row | undefined => db.prepare(sql).get(...values);
   return {
@@ -173,8 +182,14 @@ export function importView(db: DatabaseSync): ImportView {
       const row = one(RUNNING);
       return row === undefined ? undefined : toImport(row);
     },
-    botOfSource: (source) => one("SELECT id FROM bots WHERE source = ?", source)?.id as string,
-    taskOfSource: (source) => one("SELECT id FROM tasks WHERE source = ?", source)?.id as string,
+    botOfSource: (source) =>
+      one(`SELECT id FROM bots WHERE source = ? AND ${HOLDS_SOURCE}`, source)?.id as string,
+    taskOfSource: (source) =>
+      one(
+        `SELECT tasks.id FROM tasks JOIN bots ON bots.id = tasks.bot_id
+         WHERE tasks.source = ? AND ${HOLDS_SOURCE}`,
+        source,
+      )?.id as string,
     isImportedTask: (taskId) =>
       one("SELECT imported FROM tasks WHERE id = ?", taskId)?.imported === 1,
     needsLine: (taskId) =>
@@ -561,7 +576,18 @@ export const IMPORT_PROJECTORS: Record<string, Projector> = {
   },
   "import.bot"(db, event) {
     const botId = String(event.payload.botId);
-    db.prepare("UPDATE bots SET source = ? WHERE id = ?").run(String(event.payload.source), botId);
+    const source = String(event.payload.source);
+    // A bot still holding the source is a removed one whose work has settled (the decider found no
+    // holder): it gives the source up, with its chats' and its routines', so the bot made again
+    // holds them alone. Put back later, it comes back without them.
+    const held = "SELECT id FROM bots WHERE source = ? AND id <> ?";
+    db.prepare(`UPDATE tasks SET source = NULL WHERE bot_id IN (${held})`).run(source, botId);
+    db.prepare(`UPDATE check_ins SET source_id = NULL WHERE bot_id IN (${held})`).run(
+      source,
+      botId,
+    );
+    db.prepare("UPDATE bots SET source = NULL WHERE source = ? AND id <> ?").run(source, botId);
+    db.prepare("UPDATE bots SET source = ? WHERE id = ?").run(source, botId);
     // Hashes kept for a bot of this id that was deleted are not this one's.
     db.prepare("DELETE FROM imported_files WHERE bot_id = ?").run(botId);
   },

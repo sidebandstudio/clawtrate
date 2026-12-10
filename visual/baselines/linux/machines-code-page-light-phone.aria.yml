@@ -10,7 +10,7 @@
     - button "Make a code"
     - paragraph: Turning sharing off is done on studio itself.
     - button "Details"
-    - button "Forget studio…"
+    - button "Remove studio from this Mac…"
   - status
 - region "Conversation":
   - button "Back to bots"
