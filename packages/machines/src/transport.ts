@@ -221,9 +221,12 @@ export interface FoundMachine {
   readonly name: string;
   /** Each place it was found, `ssh` first. */
   readonly from: readonly FoundFrom[];
-  /** Tailscale says its system is Windows. false when only the SSH settings name it. */
+  /** Tailscale says its system is Windows; false for a machine the SSH settings name. */
   readonly windows: boolean;
-  /** Tailscale says it is online now; null when only the SSH settings name it. */
+  /**
+   * Tailscale says it is online now; null for a machine the SSH settings name, even when a tailnet
+   * device shares its short name: that device may be another box.
+   */
   readonly online: boolean | null;
 }
 

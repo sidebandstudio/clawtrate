@@ -305,7 +305,7 @@ What it does:
 Known limits:
 
 - A box's own banner, or a command's own exit, can pick between `sign-in-failed`, `unreachable` and `ssh-failed`: the phrases are matched anywhere in `stderr`. It never puts any of that text in a state.
-- A Tailscale device with the same short name as one of the person's SSH aliases is merged with it, and can mark that alias Windows or offline.
+- A Tailscale device with the same short name as one of the person's SSH aliases is listed as one machine with it, though it may be another box. Nothing Tailscale says of it (Windows, offline) is carried onto the alias; the look says what the box is.
 - A user name holding `@` is not accepted in a name.
 
 Installing, keeping the engine running, connecting, updating and removing come in the next piece; their result types are in `src/transport.ts`, marked not built yet. The tests (`packages/machines/test`) hand the package a made-up transport and never reach a machine.
