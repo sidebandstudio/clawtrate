@@ -30,7 +30,7 @@ import {
   setPicture,
   turnText,
   TURN_MEMORY_MAX_BYTES,
-  updateBot,
+  writeBot,
   writeBotFile,
 } from "../../src/index.ts";
 
@@ -104,7 +104,8 @@ describe("bot folders", () => {
     );
     expect(readFileSync(join(folder, "CLAUDE.md"), "utf8")).toBe("@AGENTS.md\n");
 
-    const renamed = updateBot(root, bot.id, {
+    const renamed = writeBot(root, bot.id, {
+      ...bot,
       name: "Ada Two",
       model: "a-model",
       effort: "high",
@@ -129,12 +130,12 @@ describe("bot folders", () => {
     const json = join(root, bot.id, "bot.json");
     const many = Array.from({ length: CLOSED_TO_MAX_BOTS }, (_, i) => `bot-${i}`);
     for (const closedTo of [["bo", "cy"], "all", many] as const) {
-      expect(updateBot(root, bot.id, { closedTo })).toEqual({ ...bot, closedTo });
+      expect(writeBot(root, bot.id, { ...bot, closedTo })).toEqual({ ...bot, closedTo });
       expect(readBot(root, bot.id)).toEqual({ ...bot, closedTo });
       expect(JSON.parse(readFileSync(json, "utf8"))).toMatchObject({ closedTo });
     }
     // An empty list is everyone: nothing is kept.
-    expect(updateBot(root, bot.id, { closedTo: [] })).toEqual(bot);
+    expect(writeBot(root, bot.id, { ...bot, closedTo: [] })).toEqual(bot);
     expect(readFileSync(json, "utf8")).not.toContain("closedTo");
 
     const wrong = [
@@ -150,7 +151,7 @@ describe("bot folders", () => {
       [...many, "one-more"],
     ];
     for (const closedTo of wrong) {
-      expect(refusal(() => updateBot(root, bot.id, { closedTo } as never))).toBe("invalid");
+      expect(refusal(() => writeBot(root, bot.id, { ...bot, closedTo } as never))).toBe("invalid");
       // In the file, it is the file's fault: the folder is not a bot until it is put right.
       writeFileSync(json, JSON.stringify({ ...bot, closedTo }));
       expect(listBots(root)).toEqual({ bots: [], notBots: [{ folder: "ada", reason: "invalid" }] });
