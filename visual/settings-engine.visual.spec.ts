@@ -179,20 +179,18 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `settings-engine-general-dark-${size.name}.png`);
     });
 
-    test("Computer: this Mac running, connecting a phone not available yet", async ({ page }) => {
-      const settings = await openSettings(page, "Computer");
-      await expect(settings.getByText("Your bots run here.")).toBeVisible();
-      await expect(settings.getByTestId("gateway-state")).toHaveText("Running");
-      await expect(settings.getByText("Connecting a phone isn't available yet.")).toBeVisible();
-      for (const gone of ["Switch", "Disconnect"])
-        await expect(settings.getByRole("button", { name: gone })).toHaveCount(0);
-      await expect(settings.getByText(/OpenClaw|T3 Code|gateway/)).toHaveCount(0);
-      await picture(page, `settings-engine-computer-dark-${size.name}.png`);
-    });
-
-    test("Computer › Details: its version alone", async ({ page }) => {
-      const settings = await openSettings(page, "Computer", "Details");
+    // Machines itself (This Mac where the bots live, Add a machine, the phone) is drawn by
+    // machines-settings.visual.spec.ts; here only This Mac's Details.
+    test("Machines › This Mac › Details: its version alone", async ({ page }) => {
+      const settings = await openSettings(page, "Machines");
+      await settings.locator('[data-machine="here"] .mh-open').click();
+      await expect(settings.getByTestId("machine-page")).toBeVisible();
+      await settings
+        .getByRole("button", { name: /^Details/ })
+        .first()
+        .click();
       await expect(settings.getByTestId("gateway-facts").locator("dt")).toHaveText(["Version"]);
+      await expect(settings.getByText(/OpenClaw|T3 Code|gateway/)).toHaveCount(0);
       await picture(page, `settings-engine-details-dark-${size.name}.png`);
     });
 
