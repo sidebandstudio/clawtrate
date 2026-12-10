@@ -34,6 +34,10 @@ import {
 } from "../src/ConnectScreen.tsx";
 import { PROFILE_LINE, TAILSCALE_COMMAND, tailscaleHost } from "../src/tailscale.ts";
 
+/** A command chip's text as it reads: its words, without the boxes that keep each whole. */
+const commandText = (html: string) =>
+  [...html.matchAll(/<code>(.*?)<\/code>/g)].map((match) => match[1]!.replace(/<[^>]+>/g, ""));
+
 const full: HostInfo = { kind: "desktop", version: "test", devGateway: null, fullControl: true };
 // A private address is built from its parts: no tracked file carries one (`test/addresses.test.ts`).
 const ip = (...parts: number[]) => parts.join(".");
@@ -169,7 +173,7 @@ describe("F-002: the address form at a plain ws:// address", () => {
       expect(behind, url).toContain(escaped(READ_MEANS));
       expect(behind, url).toContain(escaped(PLAIN_ASKS_WHY));
       expect(behind, url).toContain(escaped(TAILSCALE_FULL_LINE));
-      expect(behind, url).toContain(`<code>${escaped(TAILSCALE_COMMAND)}</code>`);
+      expect(commandText(behind ?? ""), url).toContain(escaped(TAILSCALE_COMMAND));
       expect(behind, url).toContain('aria-label="Copy command"');
       expect(behind, url).toContain(escaped(PROFILE_LINE));
       // Nothing of it before the card: the line and the warning stay short.
@@ -236,7 +240,7 @@ describe("F-002: a connection at a plain ws:// address says what Clawtrate asks 
     expect(lan).not.toContain('data-testid="tailscale-way"');
     const tailnet = bar(connected(`ws://${ip(100, 101, 102, 103)}:18789`));
     expect(line(tailnet)).toBe(escaped(ASKS_READ_LINE));
-    expect(card(tailnet)).toContain(`<code>${escaped(TAILSCALE_COMMAND)}</code>`);
+    expect(commandText(card(tailnet) ?? "")).toContain(escaped(TAILSCALE_COMMAND));
     // Not drawn as a warning, and never a cause for the gateway's grant.
     expect(lan).not.toContain("form-warning");
     expect(lan).not.toContain("because its address");

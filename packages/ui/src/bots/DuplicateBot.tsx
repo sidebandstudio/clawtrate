@@ -493,6 +493,7 @@ export function DuplicateBot({
             data-b-focus=""
             data-testid="copy-name"
             aria-invalid={nameRefused ? true : undefined}
+            data-refused={nameRefused ? "" : undefined}
             aria-describedby={
               nameRefused
                 ? "b-copy-name-error"

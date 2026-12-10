@@ -57,6 +57,10 @@ import {
   type PhoneScreen,
 } from "../src/ConnectPhone.tsx";
 
+/** A command chip's text as it reads: its words, without the boxes that keep each whole. */
+const commandText = (html: string) =>
+  [...html.matchAll(/<code>(.*?)<\/code>/g)].map((match) => match[1]!.replace(/<[^>]+>/g, ""));
+
 const phoneHost: HostInfo = {
   kind: "desktop",
   version: "test",
@@ -231,7 +235,7 @@ describe("F-506: the code", () => {
   it("is a QR drawn here and the code, with when it expires, where it leads and what holding it means", () => {
     const html = screen({ kind: "made", code: CODE });
     expect(html).toContain('aria-label="QR code of the setup code"');
-    expect(html).toContain(`<code>${CODE.text}</code>`);
+    expect(commandText(html)).toContain(CODE.text);
     expect(html).toContain("Expires at ");
     expect(html).toContain("It leads to studio.tailnet.example, a Tailscale name.");
     expect(html).toContain(PHONE_CODE_HOLDING);
@@ -336,7 +340,7 @@ describe("F-506: a gateway that listens only on its own computer", () => {
     const card = html.slice(html.indexOf('<div class="info-tip-card" id="phone-tailscale"'));
     expect(card).toContain('role="note" hidden=""');
     expect(card).toContain(TAILSCALE_RUN_LINE);
-    expect(card).toContain(`<code>${TAILSCALE_COMMAND}</code>`);
+    expect(commandText(card)).toContain(TAILSCALE_COMMAND);
     expect(TAILSCALE_COMMAND).toBe(
       "openclaw config set gateway.bind loopback && openclaw config set gateway.tailscale.mode serve && openclaw gateway restart",
     );
