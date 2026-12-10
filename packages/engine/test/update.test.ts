@@ -763,7 +763,7 @@ describe("update", () => {
           "--verify",
           "--strict",
           "-R",
-          `=anchor apple generic and certificate leaf[subject.OU] = "${SIGNED_BY}"`,
+          `=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "${SIGNED_BY}"`,
           expect.stringMatching(new RegExp(`/unpacked/${mac}/lib/node$`)),
         ],
       ]);
@@ -780,11 +780,40 @@ describe("update", () => {
       expect(s.ran.some((each) => each.command.includes("--version"))).toBe(false);
     });
 
-    it("skips the check in a build with no team", async () => {
+    it("skips the check in a build with no team, and says so", async () => {
       const s = stand(["1.0.0"], "darwin");
       serve(s, systemPackage("2.0.0", "darwin-arm64"));
       expect(await s.update(["--json"])).toBeUndefined();
       expect(s.ran.map((each) => each.command[0])).not.toContain("codesign");
+      expect(JSON.parse(s.printed())).toEqual({
+        updated: true,
+        from: "1.0.0",
+        to: "2.0.0",
+        teamChecked: false,
+      });
+      const t = stand(["1.0.0"], "darwin");
+      serve(t, systemPackage("2.0.0", "darwin-arm64"));
+      expect(await t.update()).toBeUndefined();
+      expect(t.printed().split("\n")).toContain(
+        "This build has no signing team, so the package's own signature was not checked.",
+      );
+    });
+
+    it("says a check made in --json, and nothing of it on Linux", async () => {
+      const s = stand(["1.0.0"], "darwin");
+      serve(s, systemPackage("2.0.0", "darwin-arm64"));
+      expect(await s.update(["--json"], { team: SIGNED_BY })).toBeUndefined();
+      expect(JSON.parse(s.printed())).toMatchObject({ updated: true, teamChecked: true });
+      const linux = stand();
+      serve(linux, systemPackage("2.0.0"));
+      expect(await linux.update(["--json"])).toBeUndefined();
+      expect(JSON.parse(linux.printed())).not.toHaveProperty("teamChecked");
+    });
+
+    it("requires a Developer ID Application certificate of the team", () => {
+      expect(teamRequirement("ABCDE12345")).toBe(
+        '=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "ABCDE12345"',
+      );
     });
   });
 

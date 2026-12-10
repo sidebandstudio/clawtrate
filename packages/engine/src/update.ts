@@ -734,9 +734,21 @@ async function unpack(
   return join(into, top);
 }
 
-/** The requirement that a program be signed with a Developer ID of `team`. */
+/**
+ * What macOS's code signing requires of a package's Node program, before its team: software given
+ * out outside the store with a Developer ID. Each part, in the system's requirement language:
+ * - `anchor apple generic`: its certificates lead up to the system maker's own root;
+ * - `certificate 1[field.1.2.840.113635.100.6.2.6]`: the one above its own is the maker's
+ *   Developer ID authority (the marker that authority's certificate carries);
+ * - `certificate leaf[field.1.2.840.113635.100.6.1.13]`: its own is a Developer ID Application
+ *   certificate (the marker only that kind carries), not a development or store one.
+ */
+const DEVELOPER_ID =
+  "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13]";
+
+/** The requirement that a program be signed with a Developer ID Application certificate of `team`. */
 export const teamRequirement = (team: string): string =>
-  `=anchor apple generic and certificate leaf[subject.OU] = "${team}"`;
+  `=${DEVELOPER_ID} and certificate leaf[subject.OU] = "${team}"`;
 
 /** Refuses `bad-package` unless `node` is signed by `team`, as the system's `codesign` checks. */
 async function checkTeam(run: UpdateRun, node: string, team: string, deadline: number) {
@@ -961,6 +973,7 @@ async function update(
   if (!signedBy(options.keys, feed, signature)) throw refuse("bad-signature");
   // 3: the release for this system.
   const system = `${options.platform}-${options.arch}`;
+  const mac = options.platform === "darwin";
   const release = readFeed(feed, system);
   const to = release.version;
   // 4: newer only.
@@ -979,11 +992,14 @@ async function update(
     say(`Downloaded ${to}.`);
     const top = `clawtrate-engine-${to}-${system}`;
     const folder = await unpack(options.run, archive, temp, top, waits.unpack);
-    if (options.platform === "darwin" && options.team !== undefined) {
+    if (mac && options.team !== undefined) {
       await checkTeam(options.run, join(folder, "lib", "node"), options.team, waits.codesign);
     }
     await checkVersion(options.run, folder, to, waits.version);
     say(`Checked ${to}: its package is the signed one, and it says it is ${to}.`);
+    if (mac && options.team === undefined) {
+      say("This build has no signing team, so the package's own signature was not checked.");
+    }
     place(root, to, folder);
   } finally {
     try {
@@ -1000,7 +1016,8 @@ async function update(
       ? `Now running ${to}.`
       : `${to} is now in use; an engine running now stays on ${from} until it starts again.`,
   );
-  answer({ updated: true, from, to });
+  // On macOS, whether the Node program's team was checked: a build with no team skips it.
+  answer({ updated: true, from, to, ...(mac && { teamChecked: options.team !== undefined }) });
 }
 
 /** `update --back`: `current` to the version `previous` names, and `previous` to this one. */
