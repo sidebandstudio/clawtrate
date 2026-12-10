@@ -99,54 +99,57 @@ export const joinedWith = (
     ? { deviceId: joined.deviceId, name: joined.name }
     : null;
 
-/** Settings › Computer: Connect a phone, and, while the Wi-Fi is on, Sharing. */
+/** Settings › Computer: Connect a phone, which opens the sheet. */
 export function ThisMacPhoneCards({ connection }: { connection: ConnectionState }) {
   const [open, setOpen] = useState(false);
+  return (
+    <div className="facts settings-card" data-testid="this-mac-phone">
+      <div className="settings-card-row">
+        <span className="settings-card-text">
+          <span className="settings-card-title" id="this-mac-phone-title">
+            {WIFI_WORDS.phone}
+          </span>
+          <small>{WIFI_WORDS.phoneLine}</small>
+        </span>
+        <button
+          type="button"
+          className="button"
+          data-variant="primary"
+          aria-describedby="this-mac-phone-title"
+          onClick={() => setOpen(true)}
+        >
+          {WIFI_WORDS.makeCode}
+        </button>
+      </div>
+      {open && <ThisMacPhoneSheet connection={connection} onClose={() => setOpen(false)} />}
+    </div>
+  );
+}
+
+/** Settings › Computer, last: Sharing while the Wi-Fi is on, each way in its own line. */
+export function ThisMacSharing({ connection }: { connection: ConnectionState }) {
   const [askingOff, setAskingOff] = useState(false);
   const here = connection.computer ?? "this Mac";
+  if (!connection.lan?.on) return null;
   return (
     <>
-      <div className="facts settings-card" data-testid="this-mac-phone">
+      <h4 className="b-group">{WIFI_WORDS.sharing}</h4>
+      <div className="facts settings-card" data-testid="this-mac-sharing">
         <div className="settings-card-row">
           <span className="settings-card-text">
-            <span className="settings-card-title" id="this-mac-phone-title">
-              {WIFI_WORDS.phone}
-            </span>
-            <small>{WIFI_WORDS.phoneLine}</small>
+            <span className="settings-card-title other-wrap">{WIFI_WORDS.reachable}</span>
+            <small>{WIFI_WORDS.reachableLine(here)}</small>
           </span>
           <button
             type="button"
             className="button"
-            data-variant="primary"
-            aria-describedby="this-mac-phone-title"
-            onClick={() => setOpen(true)}
+            data-tone="danger"
+            onClick={() => setAskingOff(true)}
           >
-            {WIFI_WORDS.makeCode}
+            {WIFI_WORDS.turnOff}
           </button>
         </div>
       </div>
-      {connection.lan?.on && (
-        <>
-          <h4 className="b-group">{WIFI_WORDS.sharing}</h4>
-          <div className="facts settings-card" data-testid="this-mac-sharing">
-            <div className="settings-card-row">
-              <span className="settings-card-text">
-                <span className="settings-card-title">{WIFI_WORDS.reachable}</span>
-                <small>{WIFI_WORDS.reachableLine(here)}</small>
-              </span>
-              <button
-                type="button"
-                className="button"
-                data-tone="danger"
-                onClick={() => setAskingOff(true)}
-              >
-                {WIFI_WORDS.turnOff}
-              </button>
-            </div>
-          </div>
-        </>
-      )}
-      {open && <ThisMacPhoneSheet connection={connection} onClose={() => setOpen(false)} />}
       {askingOff && <TurnOffSharing here={here} onClose={() => setAskingOff(false)} />}
     </>
   );
@@ -281,10 +284,11 @@ export function WifiOffer({
                     : WIFI_WORDS.turnOn}
               </button>
             </div>
-            <InfoCard id={info} block>
-              {WIFI_WORDS.rowInfo(here)}
-            </InfoCard>
           </div>
+          {/* Outside the card, whose rows are each drawn: the note shows only when it is opened. */}
+          <InfoCard id={info} block>
+            {WIFI_WORDS.rowInfo(here)}
+          </InfoCard>
           {screen.kind === "problem" && (
             <p className="form-error" role="alert" data-testid="wifi-problem">
               {problemLine(screen.answer, here)}

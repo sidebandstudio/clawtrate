@@ -37,12 +37,12 @@
 }
 
 /* Copy code first, Make a new code at the other end; Remove first, Done at the other end. */
-.phone-sheet .phone-sheet-foot {
+.phone-sheet .b-actions.phone-sheet-foot {
   justify-content: space-between;
   margin-top: 4px;
 }
 
-.phone-sheet-foot > .button:only-of-type {
+.phone-sheet .b-actions.phone-sheet-foot > .button:only-of-type {
   margin-left: auto;
   margin-right: auto;
 }
@@ -84,4 +84,8 @@
   .phone-sheet-joined {
     animation: none;
   }
+}
+
+.phone-sheet > .info-tip-card {
+  margin: 8px 0 0;
 }

@@ -18,6 +18,7 @@ import {
   joinedWith,
   problemLine,
   ThisMacPhoneCards,
+  ThisMacSharing,
   WIFI_WORDS,
   WifiOffer,
   wifiOffered,
@@ -30,17 +31,25 @@ const PIN = "madeupPIN".padEnd(42, "q") + "A";
 const LINK = `clawtrate://pair?host=${ADDRESS}%3A4791&code=MADEUPCODEABCDEFGHIJ&pin=${PIN}`;
 const EXPIRES = Date.UTC(2026, 11, 10, 14, 46);
 
-const owner = (extra: Partial<ConnectionState> = {}): ConnectionState => ({
-  ...initialState.connection,
-  status: "connected",
-  engine: true,
-  computer: "this Mac",
-  gatewayName: "homelab.local",
-  scopes: ["read", "operate", "manage", "owner"],
-  canAdmin: true,
-  lan: { on: false, listening: false },
-  ...extra,
-});
+/** The owner's connection, with `extra` over it and the fields `without` names left out. */
+const owner = (
+  extra: Partial<ConnectionState> = {},
+  without: (keyof ConnectionState)[] = [],
+): ConnectionState => {
+  const connection: ConnectionState = {
+    ...initialState.connection,
+    status: "connected",
+    engine: true,
+    computer: "this Mac",
+    gatewayName: "homelab.local",
+    scopes: ["read", "operate", "manage", "owner"],
+    canAdmin: true,
+    lan: { on: false, listening: false },
+    ...extra,
+  };
+  for (const key of without) delete connection[key];
+  return connection;
+};
 
 function render(element: ReactElement, connection: ConnectionState = owner()): string {
   const state: ClawtrateState = { ...initialState, connection };
@@ -79,9 +88,9 @@ describe("a phone on the same Wi-Fi as this Mac", () => {
   it("is offered only to the desktop app as its own engine's owner, where the engine can listen there", () => {
     expect(wifiOffered(desktop, owner())).toBe(true);
     expect(wifiOffered({ kind: "web" }, owner())).toBe(false);
-    expect(wifiOffered(desktop, owner({ lan: undefined }))).toBe(false);
+    expect(wifiOffered(desktop, owner({}, ["lan"]))).toBe(false);
     expect(wifiOffered(desktop, owner({ scopes: ["read", "operate", "manage"] }))).toBe(false);
-    expect(wifiOffered(desktop, owner({ engine: undefined }))).toBe(false);
+    expect(wifiOffered(desktop, owner({}, ["engine"]))).toBe(false);
     expect(wifiOffered(desktop, owner({ status: "reconnecting" }))).toBe(false);
     const other = { name: "studio", host: "studio.example.net", current: true, here: "this Mac" };
     expect(wifiOffered(desktop, owner({ otherComputer: other }))).toBe(false);
@@ -173,8 +182,14 @@ describe("a phone on the same Wi-Fi as this Mac", () => {
   });
 
   it("shows Sharing while the Wi-Fi is on, with Turn off sharing…, and none while it's off", () => {
-    const cards = (lan: ConnectionState["lan"]) =>
-      render(createElement(ThisMacPhoneCards, { connection: owner({ lan }) }), owner({ lan }));
+    const cards = (lan: NonNullable<ConnectionState["lan"]>) =>
+      render(
+        createElement("div", null, [
+          createElement(ThisMacPhoneCards, { key: 1, connection: owner({ lan }) }),
+          createElement(ThisMacSharing, { key: 2, connection: owner({ lan }) }),
+        ]),
+        owner({ lan }),
+      );
     const off = cards({ on: false, listening: false });
     expect(off).toContain(WIFI_WORDS.phone);
     expect(off).toContain("Makes a setup code to scan.");

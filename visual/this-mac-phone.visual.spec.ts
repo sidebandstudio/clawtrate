@@ -50,7 +50,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         const shown = await sheet(page, "off", theme);
         await expect(shown.getByText("A phone needs a way to reach this Mac.")).toBeVisible();
         const row = shown.getByTestId("wifi-row");
-        await expect(row.getByText("On the same Wi-Fi")).toBeVisible();
+        await expect(row.getByText("On the same Wi-Fi", { exact: true })).toBeVisible();
         await expect(
           row.getByText("Your phone connects when it's on the same Wi-Fi as this Mac."),
         ).toBeVisible();
