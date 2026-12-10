@@ -1003,6 +1003,7 @@ const connection = object<ConnectionState>()({
     name: NAME,
     host: text(MAX_GATEWAY_URL_CHARS),
     current: FLAG,
+    here: NAME,
   }),
   sendLimits: object<SendLimits>()({
     imageBytes: NUMBER,

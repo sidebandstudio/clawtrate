@@ -229,7 +229,7 @@ describe("the Claude Code adapter, against recordings", () => {
     expect(asked).toMatchObject({
       kind: "approval",
       status: "open",
-      prompt: "Write: .claude-denied-write.txt",
+      prompt: "Write: /tmp/claude-replay-tool_call_denied_write/.claude-denied-write.txt",
       options: [
         { id: "allow_once", label: "Allow" },
         { id: "always_allow", label: "Always allow" },
@@ -571,6 +571,23 @@ describe("Claude turns are bound to the messages they sent, by uuid", () => {
       return { ...entry, frame: unstamped };
     });
     await steered({ ...recording, entries });
+  });
+
+  it("sends a steer starting with a kept command's name as words, never as the command", async () => {
+    // A steer has no command: the player refuses its message unless it carries `client_composed`.
+    const recording = loadRecording("steer_folded/claude_transcript.ndjson");
+    const text = "/review main";
+    const entries = recording.entries.map((entry) => {
+      const frame =
+        entry.type === "expect_outbound" ? (entry.frame as Record<string, unknown>) : null;
+      const message =
+        frame?.type === "prompt.offer" ? (frame.message as Record<string, unknown>) : null;
+      if (message?.priority !== "next") return entry;
+      const words = { ...message, message: { role: "user", content: text }, client_composed: true };
+      return { ...entry, frame: { ...frame, message: words } };
+    });
+    const metadata = { ...recording.metadata, prompts: [prompts(recording)[0], text] };
+    await steered({ ...recording, metadata, entries } as Recording);
   });
 
   it("compares each message's uuid with the recording's", async () => {

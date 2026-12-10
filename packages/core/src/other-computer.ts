@@ -10,6 +10,8 @@ export type OtherComputer = {
   host: string;
   /** Whether the app works with its bots now, rather than this computer's own. */
   current: boolean;
+  /** This computer, as the app says it on its own engine: "this Mac", "this PC". */
+  here: string;
 };
 
 /** A pasted setup link, read before anything connects. */

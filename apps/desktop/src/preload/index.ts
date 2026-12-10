@@ -41,6 +41,8 @@ export type DesktopHostApi = {
   }): Promise<HandedSaveResult>;
   /** Open a picture's bytes in the system's default app for its type; the main process checks them. */
   openPicture(file: { name: string; data: ArrayBuffer }): Promise<OpenPictureResult>;
+  /** A setup link the clipboard holds, as the main process writes it again; null for anything else. */
+  pasteSetupLink(): Promise<string | null>;
   /** Each Clawtrate link the app receives, validated by the main process, once. */
   onChatLink(listener: (link: ChatLinkDelivery) => void): () => void;
   /**
@@ -192,6 +194,7 @@ const api: DesktopHostApi = {
   save: (file) => ipcRenderer.invoke("clawtrate:save", file),
   saveHanded: (file) => ipcRenderer.invoke("clawtrate:saveHanded", file),
   openPicture: (file) => ipcRenderer.invoke("clawtrate:openPicture", file),
+  pasteSetupLink: () => ipcRenderer.invoke("clawtrate:pasteSetupLink"),
   onState(listener) {
     const handler = (_event: IpcRendererEvent, state: ClawtrateState) => listener(state);
     ipcRenderer.on("clawtrate:state", handler);
