@@ -168,7 +168,7 @@ export function readChats(
         what: "database",
         where: `${root}/${rel}`,
         why: read.why,
-        left: "unreadableStores",
+        left: read.why === WHY.newer ? "storesFromNewer" : "unreadableStores",
         count: 1,
       });
     return [];

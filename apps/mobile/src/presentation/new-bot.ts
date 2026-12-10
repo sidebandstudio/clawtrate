@@ -8,7 +8,11 @@ import {
   type GatewayStamp,
 } from "@clawtrate/core";
 import { useState } from "react";
-import { CREATE_AND_SET_UP, setupAskFor } from "../../../../packages/ui/src/bots/setup-ask.ts";
+import {
+  CREATE_AND_SET_UP,
+  MADE_SETUP_ASK,
+  setupAskFor,
+} from "../../../../packages/ui/src/bots/setup-ask.ts";
 import {
   defaultRef,
   firstEffort,
@@ -42,8 +46,19 @@ export const freshNewBot = (): NewBotDraft => ({
   account: null,
 });
 
-export function newBotSetup(botId: string, job: string, stamp: GatewayStamp, automatic: boolean) {
-  const ask = setupAskFor(botId, job, stamp);
+/**
+ * The ask a bot made with New bot opens with. On the engine (`engine`) its job is already its own
+ * instructions, so the ask doesn't repeat it (`MADE_SETUP_ASK`), as the desktop's New bot sends.
+ */
+export function newBotSetup(
+  botId: string,
+  job: string,
+  stamp: GatewayStamp,
+  automatic: boolean,
+  engine = false,
+) {
+  const made = setupAskFor(botId, job, stamp);
+  const ask = made && engine ? { ...made, text: MADE_SETUP_ASK } : made;
   // Even an ask waiting for a press belongs to the gateway that made the bot.
   return ask && !automatic ? { ...ask, state: "unasked" as const } : ask;
 }

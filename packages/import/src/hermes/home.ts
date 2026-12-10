@@ -5,7 +5,7 @@
 // leaves out are never opened. Which profile is active follows OpenClaw's Hermes importer
 // (extensions/migrate-hermes/source.ts).
 import { createHash } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { readdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import {
   WHY,
@@ -24,11 +24,12 @@ import type {
   OpenClawPicture,
   OpenClawSchedule,
   Skipped,
+  UnreadableHome,
 } from "../types.ts";
 import type { GaveUp } from "../database.ts";
 import { readHermesChats } from "./chats.ts";
 import { readHermesSchedules } from "./schedules.ts";
-import { readProfileMeta, readSkillSettings } from "./settings.ts";
+import { readProfileMeta, readProfileSettings } from "./settings.ts";
 import { readHermesSkills } from "./skills.ts";
 import { holdsSecrets } from "./secrets.ts";
 import { HERMES_WHY } from "./why.ts";
@@ -80,23 +81,35 @@ type Context = {
  * profile's settings. No database, chat or file is opened: a profile's database that can't be read
  * leaves that bot's chats behind, counted, and never the home.
  */
-export function canReadHermesHome(dir: string): boolean {
+export const canReadHermesHome = (dir: string): boolean => whyCantReadHermesHome(dir) === undefined;
+
+/**
+ * Why `canReadHermesHome` says no: the home's folder or its `profiles` can't be listed, or a
+ * profile's settings can't be read.
+ */
+export function whyCantReadHermesHome(dir: string): UnreadableHome | undefined {
+  const profiles = [dir];
   try {
     realpathSync(dir);
-    const profiles = [dir];
+    readdirSync(dir);
     const folder = findInside(dir, "profiles");
     if (isDir(folder))
       for (const entry of entries(folder.path))
         if (entry.isDirectory() && PROFILE_NAME.test(entry.name) && entry.name !== DEFAULT)
           profiles.push(join(folder.path, entry.name));
-    return profiles.every((profile) => {
+  } catch {
+    return "folder";
+  }
+  try {
+    const readable = profiles.every((profile) => {
       const skipped: Skipped[] = [];
       readProfileMeta(profile, skipped);
-      readSkillSettings(profile, skipped);
+      readProfileSettings(profile, skipped);
       return skipped.every((each) => each.what !== "settings");
     });
+    return readable ? undefined : "settings";
   } catch {
-    return false;
+    return "settings";
   }
 }
 
@@ -138,6 +151,8 @@ function readProfile(context: Context, id: string, dir: string, active: boolean)
   const owner = { home: context.homeId, agent: id };
   const picture = readPicture(dir, skipped);
   context.schedules.push(...readHermesSchedules(dir, owner, skipped));
+  const files = readFiles(dir, skipped);
+  const settings = readProfileSettings(dir, skipped);
   return {
     source: owner,
     id,
@@ -146,8 +161,9 @@ function readProfile(context: Context, id: string, dir: string, active: boolean)
     workspace: dir,
     active,
     ...(meta.previousNames.length > 0 ? { previousNames: meta.previousNames } : {}),
-    files: readFiles(dir, skipped),
-    skills: readHermesSkills(dir, readSkillSettings(dir, skipped), skipped),
+    ...(settings.model === undefined ? {} : { model: settings.model }),
+    files,
+    skills: readHermesSkills(dir, settings, skipped),
     chats: readHermesChats(dir, owner, skipped, context.gaveUp),
   };
 }

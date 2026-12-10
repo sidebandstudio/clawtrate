@@ -108,7 +108,7 @@ function NewBot({
   const wide = width > height;
   const keyboard = useKeyboardHeight(wide);
   const largeText = stacked(fontScale);
-  const { send, client, redact } = useRuntime();
+  const { send, client, redact, engine } = useRuntime();
   const { accounts, bots, connection } = state;
   const stamp = useOpenedOn(connection);
   const same = sameStamp(stamp, connection);
@@ -204,7 +204,7 @@ function NewBot({
     handledCreation.current = true;
     void send({ type: "dismissBotCreation" }).catch(() => {});
     announce(`Created ${redact(name)}`);
-    onCreated(botId, job ? newBotSetup(botId, job, stamp, automatic) : undefined);
+    onCreated(botId, job ? newBotSetup(botId, job, stamp, automatic, engine === true) : undefined);
   };
   useEffect(() => {
     // Core keeps a settled creation across a reconnect to the same gateway.
