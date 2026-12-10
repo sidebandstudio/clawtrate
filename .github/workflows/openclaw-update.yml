@@ -29,17 +29,12 @@ name: OpenClaw update
 #   own update while it waits for a reply in flight.
 # The busy, session and campaign jobs measure (`--measure`): the driver writes their verdict to the
 # run's summary and exits 0, because their outcome depends on timing or is the gateway's own (#572).
+#
+# By hand only: OpenClaw is the gateway's path, and the app runs on its engine
+# (apps/desktop/src/engine/mode.ts).
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "23 6 * * 1"
-  pull_request:
-    paths:
-      - packages/core/src/openclaw-update.ts
-      - packages/core/src/gateway-update.ts
-      - tools/openclaw-update-check/**
-      - .github/workflows/openclaw-update.yml
 
 permissions:
   contents: read
