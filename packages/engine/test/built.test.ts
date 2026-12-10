@@ -180,6 +180,7 @@ async function servesAndEnds(home: string, serving: Awaited<ReturnType<typeof se
     sharing: false,
     devices: 0,
     tunnel: { available: false, on: false, command: expect.any(String) },
+    lan: { on: false, listening: false, addresses: [] },
   });
 
   const paired = await run(

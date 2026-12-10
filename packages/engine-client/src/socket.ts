@@ -39,7 +39,13 @@ const CHECKS: Record<string, (frame: Members) => boolean> = {
     f.scopes.every((scope) => typeof scope === "string") &&
     (f.device === undefined || (isObject(f.device) && strings(f.device, ["id", "token"]))) &&
     (f.computer === undefined ||
-      (isObject(f.computer) && strings(f.computer, ["host", "os", "arch"]))),
+      (isObject(f.computer) && strings(f.computer, ["host", "os", "arch"]))) &&
+    (f.lan === undefined ||
+      (isObject(f.lan) &&
+        numbers(f.lan, ["port"]) &&
+        strings(f.lan, ["pin"]) &&
+        Array.isArray(f.lan.addresses) &&
+        f.lan.addresses.every((address) => typeof address === "string"))),
   refused: (f) =>
     f.reason === "protocol" ||
     f.reason === "credential" ||
