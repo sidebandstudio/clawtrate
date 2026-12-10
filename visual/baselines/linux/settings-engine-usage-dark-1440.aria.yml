@@ -13,9 +13,10 @@
     - button "Close settings"
     - heading "Usage" [level=3]
     - heading "Limits as of 5:38 PM" [level=4]
-    - text: OpenAI · Weekly 62% used Resets Nov 17.
-    - 'meter "OpenAI''s weekly limit: 62% used, as of 5:38 PM"'
-    - text: xAI No limits reported
+    - text: Claude Code · 5-hour 32% used Resets Nov 20.
+    - 'meter "Claude Code''s 5-hour limit: 32% used, as of 5:38 PM"'
+    - text: Codex · Weekly 64% used Resets Nov 20.
+    - 'meter "Codex''s weekly limit: 64% used, as of 5:38 PM"'
   - status
 - navigation "Bots":
   - button "Routines"
