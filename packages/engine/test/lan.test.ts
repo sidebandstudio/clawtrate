@@ -380,6 +380,7 @@ describe("the listener on the local network", () => {
     expect(made).toEqual({
       value: {
         code: expect.any(String),
+        codeId: expect.any(String),
         expiresAt: expect.any(Number),
         host: `127.0.0.1:${on.port}`,
         pin: on.pin,
@@ -410,6 +411,27 @@ describe("the listener on the local network", () => {
       ok: true,
       value: { host: `127.0.0.1:${on.port}`, pin: on.pin },
     });
+  });
+
+  it("says device.paired to the owner for a code redeemed over it, as by any other way in", async () => {
+    const { me } = await engineIn(join(tempDir("lan-"), "home"));
+    const on = await turnOn(me);
+    const made = await ask(me, "device.code.create");
+    const { code, codeId } = (made as { value: { code: string; codeId: string } }).value;
+    me.send({ t: "follow", stream: "shell" });
+    while ((await me.next()).t !== "shell");
+    const { frame } = await pairOver(on.port, on.pin, code);
+    const deviceId = (frame as { device: { id: string } }).device.id;
+    let notice = await me.next();
+    while (notice.t !== "device.paired") notice = await me.next();
+    expect(notice).toEqual({
+      t: "device.paired",
+      codeId,
+      deviceId,
+      name: "Phone",
+      pairedAt: expect.any(Number),
+    });
+    expect(JSON.stringify(notice)).not.toContain(code);
   });
 
   it("a device that finds another key fails on its side and gives away nothing", async () => {

@@ -17,6 +17,7 @@ import {
   ENGINE_PROTOCOL,
   isDeviceName,
   type ClientFrame,
+  type DevicePaired,
   type Payload,
   type ShellBot,
   type ShellSubscription,
@@ -104,6 +105,12 @@ export interface EngineClient extends HostClient {
   subscriptions(): readonly ShellSubscription[] | null;
   /** Called after each shell is folded in; what it returns stops that. */
   onShell(listener: () => void): () => void;
+  /**
+   * Called with each `device.paired` the engine sends: a code was redeemed, named by the `codeId`
+   * its `device.code.create` answer carried. Sent only to a client that holds `manage`, while it is
+   * connected; what it returns stops that.
+   */
+  onDevicePaired(listener: (paired: DevicePaired) => void): () => void;
 }
 
 export function createEngineClient(options: EngineClientOptions): EngineClient {
@@ -126,6 +133,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   /** The sequence of the latest shell, and commands waiting for the shell to reach theirs. */
   let shellSequence = 0;
   const shellListeners = new Set<() => void>();
+  const pairedListeners = new Set<(paired: DevicePaired) => void>();
   const reaching = new Set<{ sequence: number; done(): void; fail(error: Error): void }>();
   let address: string | null = null;
   /** The engine this client last spoke to: what it holds is that engine's. */
@@ -268,6 +276,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           );
         if (catchUp) fold();
         else asNews(fold);
+        return;
+      }
+      case "device.paired": {
+        const { codeId, deviceId, name, pairedAt } = frame;
+        for (const listener of [...pairedListeners]) listener({ codeId, deviceId, name, pairedAt });
         return;
       }
     }
@@ -507,6 +520,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     onShell(listener) {
       shellListeners.add(listener);
       return () => shellListeners.delete(listener);
+    },
+    onDevicePaired(listener) {
+      pairedListeners.add(listener);
+      return () => pairedListeners.delete(listener);
     },
   };
 

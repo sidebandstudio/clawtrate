@@ -65,6 +65,10 @@ import { ENGINE_VERSION } from "../src/version.ts";
 /** The run's owner's secret, looked for afterwards in the home and the output. */
 const RUN_SECRET = "serve-run-secret-7c41-2b9e-4d80-a6f3-1e5d";
 const HOST = "box.tailnet.example";
+/** A code's id, as the engine makes one: a random UUID. */
+const CODE_ID = expect.stringMatching(
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+);
 
 /**
  * A stand-in for the tunnel's program: it runs nothing and answers the four forms the engine uses.
@@ -401,6 +405,7 @@ describe("the control socket", () => {
       ok: true,
       host: HOST,
       code: expect.stringMatching(/^[A-Z2-7]{20}$/),
+      codeId: CODE_ID,
     });
     const peer = await connect(port, { host: HOST });
     peer.send({
@@ -962,6 +967,7 @@ describe("the local network through the control socket", () => {
     };
     expect(made).toEqual({
       code: expect.any(String),
+      codeId: CODE_ID,
       host,
       expiresAt: expect.any(String),
       pin: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
@@ -1014,6 +1020,7 @@ describe("the local network through the control socket", () => {
     // Both on: the tunnel, which reaches the engine from anywhere.
     expect(await json()).toEqual({
       code: expect.any(String),
+      codeId: CODE_ID,
       host: HOST,
       expiresAt: expect.any(String),
     });
@@ -1035,6 +1042,7 @@ describe("the local network through the control socket", () => {
     expect((await json("--host", "other.example:8443")).host).toBe("other.example:8443");
     expect(await json()).toEqual({
       code: expect.any(String),
+      codeId: CODE_ID,
       host: "other.example:8443",
       expiresAt: expect.any(String),
     });
@@ -1697,7 +1705,12 @@ describe("--json", () => {
     const text = await pairIn(personHome, ["--home", home, "--host", HOST, "--json"]);
     expect(text.endsWith("}\n") && text.split("\n").length).toBe(2);
     const said = JSON.parse(text) as { code: string; host: string; expiresAt: string };
-    expect(said).toEqual({ code: expect.any(String), host: HOST, expiresAt: expect.any(String) });
+    expect(said).toEqual({
+      code: expect.any(String),
+      codeId: CODE_ID,
+      host: HOST,
+      expiresAt: expect.any(String),
+    });
     expect(new Date(said.expiresAt).toISOString()).toBe(said.expiresAt);
     expect(Date.parse(said.expiresAt)).toBeGreaterThan(Date.now());
     const peer = await connect(serving.engine.port, { host: HOST });
@@ -1714,6 +1727,7 @@ describe("--json", () => {
     // The port and id are the serving engine's own.
     expect(said).toEqual({
       code: expect.any(String),
+      codeId: CODE_ID,
       expiresAt: expect.any(String),
       port: serving.engine.port,
       engineId: serving.engine.engineId,
