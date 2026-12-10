@@ -1,5 +1,6 @@
 // `clawtrate-engine serve`, `pair`, `status` and `sharing off`: the engine on a computer nobody
 // sits at. `serve` runs it in the foreground; the others reach it through its control socket.
+// `status` and `pair` take `--json`: one JSON object on standard output in place of the sentences.
 import { randomBytes } from "node:crypto";
 import { chmodSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
@@ -10,12 +11,13 @@ import type { AgentAdapter } from "@clawtrate/agents";
 import type { AgentSetUp } from "./agents/setup.ts";
 import { askControl, NoEngineError, type ControlAnswer, type ControlRequest } from "./control.ts";
 import { hostName } from "./devices/devices.ts";
-import { rotateServiceLog, SERVICE_ENV } from "./service.ts";
+import { Refusal } from "./refusal.ts";
+import { rootRefused, rotateServiceLog, SERVICE_ENV } from "./service.ts";
 import type { ImportFrom } from "./import/work.ts";
 import type { Computer } from "./situation.ts";
 import { startEngine, type Engine } from "./start.ts";
 import { addArgs, removeArgs } from "./tunnel/tailscale.ts";
-import type { TunnelStarter } from "./tunnel/tunnel.ts";
+import { TUNNEL_NOT_AVAILABLE, type TunnelStarter } from "./tunnel/tunnel.ts";
 
 /** The port `serve` listens on when none was given and none was kept. */
 export const DEFAULT_SERVE_PORT = 4790;
@@ -46,17 +48,20 @@ function readKept(home: string): Kept {
     text = readFileSync(path, "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
-    throw new Error(`The engine's settings file ${path} cannot be read.`, { cause: error });
+    throw new Refusal(`The engine's settings file ${path} cannot be read.`, "settings", {
+      cause: error,
+    });
   }
   // A host a person gave is never dropped for a file that cannot be read.
-  const garbled = new Error(
+  const garbled = new Refusal(
     `The engine's settings file ${path} cannot be understood; it is left as it is.`,
+    "settings",
   );
   let kept: unknown;
   try {
     kept = JSON.parse(text);
   } catch (error) {
-    throw new Error(garbled.message, { cause: error });
+    throw new Refusal(garbled.message, "settings", { cause: error });
   }
   if (typeof kept !== "object" || kept === null || Array.isArray(kept)) throw garbled;
   const { host } = kept as Record<string, unknown>;
@@ -79,12 +84,12 @@ function keep(home: string, change: Kept): void {
 const parsePort = (value: string | undefined): number | undefined => {
   if (value === undefined) return undefined;
   const port = /^\d{1,5}$/.test(value) ? Number(value) : NaN;
-  if (!validPort(port)) throw new Error("--port takes a number from 1 to 65535.");
+  if (!validPort(port)) throw new Refusal("--port takes a number from 1 to 65535.", "usage");
   return port;
 };
 
 const homeOf = (given: string | undefined, personHome: string): string => {
-  if (given === "") throw new Error("--home takes a folder.");
+  if (given === "") throw new Refusal("--home takes a folder.", "usage");
   return given ?? defaultServeHome(personHome);
 };
 
@@ -150,6 +155,8 @@ export interface RunServeOptions {
   stop: AbortSignal;
   /** Makes the run's owner's secret; tests pass one they can look for. */
   makeSecret?: () => string;
+  /** The effective user id, where the system has one: root, 0, is refused before anything. */
+  euid?: number;
 }
 
 export interface Serving {
@@ -160,6 +167,7 @@ export interface Serving {
 
 /** Starts the engine in its home and keeps it running until `stop` aborts. */
 export async function runServe(options: RunServeOptions): Promise<Serving> {
+  if (options.euid === 0) throw rootRefused();
   const { values } = parseArgs({
     args: [...options.argv],
     options: { home: { type: "string" }, port: { type: "string" } },
@@ -219,16 +227,18 @@ export interface ControlCommandOptions {
   stdout: Writable;
 }
 
-const parseControlArgs = (argv: readonly string[], forPair: boolean) =>
+/** The arguments of a command that reaches the engine; `json` only where the command takes it. */
+const parseControlArgs = (argv: readonly string[], forPair: boolean, json = false) =>
   parseArgs({
     args: [...argv],
     options: {
       home: { type: "string" },
       ...(forPair && { host: { type: "string" }, tailscale: { type: "boolean" } }),
+      ...(json && { json: { type: "boolean" } }),
     },
     strict: true,
     allowPositionals: false,
-  }).values as { home?: string; host?: string; tailscale?: boolean };
+  }).values as { home?: string; host?: string; tailscale?: boolean; json?: boolean };
 
 /** Why the tunnel can't be turned on or off, as a sentence. */
 const TUNNEL_REASONS: Readonly<Record<string, string>> = {
@@ -248,7 +258,8 @@ const tunnelReason = (reason: unknown): string =>
 
 /** The tunnel as `status` shows it; undefined for an engine without one. */
 const tunnelOf = (status: Record<string, unknown>) =>
-  (status.tunnel ?? undefined) as { command: string; leftover?: { command: string } } | undefined;
+  (status.tunnel ?? undefined) as
+    { on: boolean; host?: string; command: string; leftover?: { command: string } } | undefined;
 
 const homeFlag = (given: string | undefined): string =>
   given === undefined ? "" : ` --home ${given}`;
@@ -263,34 +274,38 @@ async function ask(
     answer = await askControl(home, request, platform);
   } catch (error) {
     if (error instanceof NoEngineError) {
-      throw new Error(
+      throw new Refusal(
         `No engine is running in ${home}; start one with: clawtrate-engine serve${homeFlag(given)}`,
+        "no-engine",
         { cause: error },
       );
     }
     throw error;
   }
   if (!answer.ok && answer.reason === "busy") {
-    throw new Error("The engine is busy; try again in a moment.");
+    throw new Refusal("The engine is busy; try again in a moment.", "busy");
   }
   if (!answer.ok)
     throw refused(answer.reason) ?? new Error(`The engine refused: ${answer.reason}.`);
   return answer;
 }
 
-/** Makes a code and prints it with the address and the link a phone opens. */
+/**
+ * Makes a code and prints it with the address and the link a phone opens; with `--json`, one
+ * object: `{ code, host, expiresAt }`, `host` null for a code for this computer itself.
+ */
 export async function runPair(options: ControlCommandOptions): Promise<void> {
-  const values = parseControlArgs(options.argv, true);
+  const values = parseControlArgs(options.argv, true, true);
   const home = homeOf(values.home, options.personHome);
   const { platform } = options;
   if (values.tailscale === true && values.host !== undefined) {
-    throw new Error("--tailscale and --host can't be given together.");
+    throw new Refusal("--tailscale and --host can't be given together.", "usage");
   }
   let given: string | undefined;
   if (values.host !== undefined) {
     given = hostName(values.host);
     if (given === undefined)
-      throw new Error("--host takes a name, with a port when it is not 443.");
+      throw new Refusal("--host takes a name, with a port when it is not 443.", "usage");
   }
   const status = await ask(
     { home, given: values.home, platform: options.platform },
@@ -304,7 +319,7 @@ export async function runPair(options: ControlCommandOptions): Promise<void> {
       const again = await ask({ home, given: values.home, platform }, { request: "status" });
       const command = tunnelOf(again)?.command;
       const byHand = command === undefined ? "" : ` To serve the engine by hand: ${command}`;
-      throw new Error(`${tunnelReason(on.reason)}${byHand}`);
+      throw new Refusal(`${tunnelReason(on.reason)}${byHand}`, "tunnel");
     }
     host = on.host as string;
   }
@@ -312,11 +327,12 @@ export async function runPair(options: ControlCommandOptions): Promise<void> {
   // With no host, the engine gives the one its tunnel serves it at, and makes no code without one.
   const noAddress = (reason: string) =>
     reason === "no-address"
-      ? new Error(
+      ? new Refusal(
           `This engine can only be reached from this computer. Give the address a tunnel serves port ${port} at, with: clawtrate-engine pair${homeFlag(values.home)} --host <name>; or let the engine add one on Tailscale, with: clawtrate-engine pair${homeFlag(values.home)} --tailscale`,
+          "no-address",
         )
       : reason === "slow"
-        ? new Error(`${tunnelReason(reason)} No code was made.`)
+        ? new Refusal(`${tunnelReason(reason)} No code was made.`, "slow")
         : undefined;
   const answer = await ask(
     { home, given: values.home, platform },
@@ -324,6 +340,11 @@ export async function runPair(options: ControlCommandOptions): Promise<void> {
     noAddress,
   );
   const code = answer.code as string;
+  if (values.json === true) {
+    const expiresAt = new Date(answer.expiresAt as number).toISOString();
+    options.stdout.write(`${JSON.stringify({ code, host: answer.host ?? null, expiresAt })}\n`);
+    return;
+  }
   host = answer.host as string;
   const expires = new Date(answer.expiresAt as number).toLocaleTimeString([], {
     hour: "2-digit",
@@ -340,14 +361,33 @@ export async function runPair(options: ControlCommandOptions): Promise<void> {
   );
 }
 
-/** Prints the engine's port and id, and whether sharing is on. */
-export async function runStatus(options: ControlCommandOptions): Promise<void> {
-  const values = parseControlArgs(options.argv, false);
+/**
+ * Prints the engine's port and id, and whether sharing is on. With `--json`, one object: `running`
+ * and `home`, and for a running engine its port, id, version, sharing, devices and tunnel; with
+ * none running, `{ running: false, home }` and the exit code 1, as the sentence has. Gives the
+ * exit code.
+ */
+export async function runStatus(options: ControlCommandOptions): Promise<number> {
+  const values = parseControlArgs(options.argv, false, true);
   const home = homeOf(values.home, options.personHome);
-  const status = await ask(
-    { home, given: values.home, platform: options.platform },
-    { request: "status" },
-  );
+  const json = values.json === true;
+  let status: ControlAnswer & { ok: true };
+  try {
+    status = await ask(
+      { home, given: values.home, platform: options.platform },
+      { request: "status" },
+    );
+  } catch (error) {
+    if (!json || !(error instanceof Refusal) || error.reason !== "no-engine") throw error;
+    options.stdout.write(`${JSON.stringify({ running: false, home })}\n`);
+    return 1;
+  }
+  if (json) {
+    const { port, engineId, version, sharing, devices, tunnel } = status;
+    const shown = { running: true, home, port, engineId, version, sharing, devices, tunnel };
+    options.stdout.write(`${JSON.stringify(shown)}\n`);
+    return 0;
+  }
   const devices = status.devices as number;
   const sharing =
     status.sharing === true
@@ -355,6 +395,45 @@ export async function runStatus(options: ControlCommandOptions): Promise<void> {
       : "Sharing is off.";
   options.stdout.write(
     `The engine ${String(status.engineId)} listens on 127.0.0.1:${String(status.port)}.\n${sharing}\n`,
+  );
+  return 0;
+}
+
+/**
+ * Turns the engine's own entry on Tailscale on and says the host it serves the engine at, as
+ * `pair --tailscale` does without making a code. With `--json`, one object: `{ on, host, port }`,
+ * as the engine's status then says them (`host` the name alone), or `{ on: false }`.
+ */
+export async function runTunnelOn(options: ControlCommandOptions): Promise<void> {
+  const values = parseControlArgs(options.argv, false, true);
+  const home = homeOf(values.home, options.personHome);
+  const where = { home, given: values.home, platform: options.platform };
+  const unavailable = (reason: string) =>
+    reason === TUNNEL_NOT_AVAILABLE.refused ? new Refusal(reason, "tunnel") : undefined;
+  const on = await ask(where, { request: "tunnel-on" }, unavailable);
+  if (on.result !== "on") {
+    const command = tunnelOf(await ask(where, { request: "status" }))?.command;
+    const byHand = command === undefined ? "" : ` To serve the engine by hand: ${command}`;
+    const reason = on.reason === "slow" ? "slow" : "tunnel";
+    throw new Refusal(`${tunnelReason(on.reason)}${byHand}`, reason);
+  }
+  const shown = tunnelOf(await ask(where, { request: "status" }));
+  const host = shown?.on === true ? shown.host : undefined;
+  if (values.json === true) {
+    const at = host?.lastIndexOf(":") ?? -1;
+    const served =
+      host === undefined
+        ? { on: false }
+        : at === -1
+          ? { on: true, host, port: 443 }
+          : { on: true, host: host.slice(0, at), port: Number(host.slice(at + 1)) };
+    options.stdout.write(`${JSON.stringify(served)}\n`);
+    return;
+  }
+  options.stdout.write(
+    host === undefined
+      ? `${tunnelReason("pending")}\n`
+      : `Tailscale serves this engine at ${host}.\n`,
   );
 }
 

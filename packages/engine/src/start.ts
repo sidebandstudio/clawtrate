@@ -329,7 +329,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       handlers: {
         ...runner.handlers,
         ...namer.handlers,
-        ...botEffectHandlers(botsRoot, (botId) => turns.closeBot(botId)),
+        ...botEffectHandlers(record, botsRoot, (botId) => turns.closeBot(botId)),
         ...(importFrom === undefined
           ? {}
           : importEffectHandlers({ record, botsRoot, importFrom, now: clock.now })),

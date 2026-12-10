@@ -103,7 +103,7 @@ async function engine(
   });
   onTestFinished(() => runner.close());
   const worker = record.startWorker({
-    handlers: { ...botEffectHandlers(root), ...runner.handlers },
+    handlers: { ...botEffectHandlers(record, root), ...runner.handlers },
     now: clock.now,
   });
   let n = 0;

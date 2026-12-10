@@ -23,7 +23,8 @@ import {
   readBotFile,
   turnText,
   TURN_MEMORY_MAX_BYTES,
-  updateBot,
+  readBot,
+  writeBot,
   writeBotFile,
 } from "../../src/index.ts";
 
@@ -251,7 +252,7 @@ describe("other changes between two steps", () => {
     expect(log.slice(created + 1)).toContain(`flush ${root}`);
 
     log.length = 0;
-    updateBot(root, id, { name: "Ada Two" });
+    writeBot(root, id, { ...readBot(root, id), name: "Ada Two" });
     const renamed = log.findIndex((line) => line.startsWith("rename"));
     const written = log[renamed]?.split(" ")[1] ?? "";
     expect(written).toContain(".bot.json.");
