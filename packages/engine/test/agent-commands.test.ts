@@ -664,7 +664,10 @@ describe("a record from before only the kept kinds were kept", () => {
     expect(await revOf(e.peer, botId)).toBe(1);
     await e.running.close();
     const db = new DatabaseSync(join(e.home, "record.sqlite"));
-    db.exec("UPDATE meta SET value = '26' WHERE key = 'schema_version';");
+    // Back to 26: what the versions after 27 added is taken off too, so each can run again.
+    db.exec(
+      "ALTER TABLE bots DROP COLUMN closed_to_json; UPDATE meta SET value = '26' WHERE key = 'schema_version';",
+    );
     db.close();
 
     const again = await engine(e.home);

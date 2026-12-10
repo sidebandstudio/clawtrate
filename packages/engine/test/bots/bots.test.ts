@@ -17,6 +17,7 @@ import {
   BOT_FILE_MAX_BYTES,
   BOT_JSON_MAX_BYTES,
   BotError,
+  CLOSED_TO_MAX_BOTS,
   createBot,
   listBots,
   PICTURE_MAX_BYTES,
@@ -120,6 +121,43 @@ describe("bot folders", () => {
     expect(readFileSync(join(folder, "SOUL.md"), "utf8")).toBe("Edited by hand.");
     expect(readFileSync(join(folder, "AGENTS.md"), "utf8")).toBe("My own rules.");
     expect(existsSync(join(root, "ada-two"))).toBe(false);
+  });
+
+  it("keeps who a bot is closed to in bot.json, all or other bots' ids, and a wrong value is no bot", () => {
+    const root = tempDir("bots-");
+    const bot = createBot(root, { name: "Ada", job: "", agent: "claude" });
+    const json = join(root, bot.id, "bot.json");
+    const many = Array.from({ length: CLOSED_TO_MAX_BOTS }, (_, i) => `bot-${i}`);
+    for (const closedTo of [["bo", "cy"], "all", many] as const) {
+      expect(updateBot(root, bot.id, { closedTo })).toEqual({ ...bot, closedTo });
+      expect(readBot(root, bot.id)).toEqual({ ...bot, closedTo });
+      expect(JSON.parse(readFileSync(json, "utf8"))).toMatchObject({ closedTo });
+    }
+    // An empty list is everyone: nothing is kept.
+    expect(updateBot(root, bot.id, { closedTo: [] })).toEqual(bot);
+    expect(readFileSync(json, "utf8")).not.toContain("closedTo");
+
+    const wrong = [
+      "some",
+      true,
+      {},
+      [1],
+      ["ada"],
+      ["bo", "bo"],
+      ["Bo"],
+      ["bo/x"],
+      ["con"],
+      [...many, "one-more"],
+    ];
+    for (const closedTo of wrong) {
+      expect(refusal(() => updateBot(root, bot.id, { closedTo } as never))).toBe("invalid");
+      // In the file, it is the file's fault: the folder is not a bot until it is put right.
+      writeFileSync(json, JSON.stringify({ ...bot, closedTo }));
+      expect(listBots(root)).toEqual({ bots: [], notBots: [{ folder: "ada", reason: "invalid" }] });
+    }
+    writeFileSync(json, JSON.stringify({ ...bot, closedTo: [] }));
+    expect(listBots(root).bots).toEqual([bot]);
+    expect(readFileSync(json, "utf8")).toBe(`${JSON.stringify(bot, null, 2)}\n`);
   });
 
   it("reports a folder without a bot.json, or with one naming another id, as not a bot and leaves it", () => {

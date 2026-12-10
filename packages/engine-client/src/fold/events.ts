@@ -85,6 +85,18 @@ const editRequest = (
   ),
 });
 
+/** The line the event says is undone, marked so, as the engine's projector marks its row. */
+function lineUndone(record: TaskRecord, match: (line: NonNullable<Message["line"]>) => boolean) {
+  return {
+    ...record,
+    messages: change(
+      record.messages,
+      (message) => message.line !== null && match(message.line),
+      (message) => ({ ...message, line: { ...message.line!, undone: true } as Message["line"] }),
+    ),
+  };
+}
+
 /** One an event kind; the kinds a transcript doesn't draw are left out. */
 export const PROJECT: Record<string, Projector> = {
   "message.sent"(record, event) {
@@ -227,6 +239,16 @@ export const PROJECT: Record<string, Projector> = {
       items: all,
     };
   },
+  "bot.make.undone": (record, event) =>
+    lineUndone(
+      record,
+      (line) => line.kind === "bot-made" && line.makeId === text(event.payload, "makeId"),
+    ),
+  "bot.rename.undone": (record, event) =>
+    lineUndone(
+      record,
+      (line) => line.kind === "bot-renamed" && line.renameId === text(event.payload, "renameId"),
+    ),
   "turn.queued": (record, event) =>
     queue(record, event, text(event.payload, "turnId"), text(event.payload, "messageId")),
   "turn.began": (record, event) =>

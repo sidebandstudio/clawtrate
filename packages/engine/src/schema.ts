@@ -573,6 +573,14 @@ const MIGRATIONS: { version: number; sql: string }[] = [
         commands_json = NULL, commands_at = NULL, commands_under = NULL;
     `,
   },
+  {
+    version: 28,
+    // The other bots a bot takes no new task from, as its `bot.json` keeps them: "all" or a list
+    // of ids, as JSON; null when everyone may message it.
+    sql: `
+      ALTER TABLE bots ADD COLUMN closed_to_json TEXT;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

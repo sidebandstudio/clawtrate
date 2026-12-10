@@ -46,6 +46,7 @@ import {
 import { checkInstructions } from "../../src/bots/index.ts";
 import type * as Scopes from "../../src/wire/scopes.ts";
 import {
+  BEFORE_CLOSED_TO,
   BEFORE_KEPT_COMMANDS,
   BEFORE_PICTURE_REV,
   createTask,
@@ -310,6 +311,134 @@ describe("bots in the record", () => {
     expect(testRecord(path).shell().bots).toMatchObject([{ id: "bot-1", label: null }]);
   });
 
+  it("closes a bot to other bots by a person's update, shown only when set, and a copy is open", async () => {
+    const e = await engine();
+    await e.ready();
+    await e.ready({ ...NOTES, name: "Pens" });
+    const kept = () => JSON.parse(readFileSync(join(e.root, "notes", "bot.json"), "utf8")) as Frame;
+    const shown = (id: string) => e.shells.at(-1)?.bots.find((each) => each.id === id);
+    expect(Object.keys(shown("notes") ?? {})).not.toContain("closedTo");
+    e.calls.length = 0;
+
+    await e.command("bot.update", { botId: "notes", closedTo: ["pens"] });
+    expect(await e.settle("notes")).toMatchObject({ closedTo: ["pens"], failure: null });
+    expect(kept()).toMatchObject({ permissions: "full", closedTo: ["pens"] });
+    expect(e.row("notes")).toMatchObject({ closed_to_json: '["pens"]' });
+    // Another change keeps it.
+    await e.command("bot.update", { botId: "notes", model: "m-1" });
+    expect(await e.settle("notes")).toMatchObject({ closedTo: ["pens"], model: "m-1" });
+    for (const closedTo of ["some", ["notes"], ["pens", "pens"], ["Pens"]]) {
+      expect(await e.command("bot.update", { botId: "notes", closedTo })).toEqual(
+        expect.objectContaining({
+          ok: false,
+          reason:
+            'A bot is closed to "all" or to at most 64 other bots, each named once by its id.',
+        }),
+      );
+    }
+
+    // A copy is open to everyone, whatever its source is closed to.
+    await e.command("bot.duplicate", { botId: "notes", name: "Copy" });
+    const copy = await e.settle("copy");
+    expect(copy).toMatchObject({ status: "ready", model: "m-1" });
+    expect(Object.keys(copy ?? {})).not.toContain("closedTo");
+    expect(readFileSync(join(e.root, "copy", "bot.json"), "utf8")).not.toContain("closedTo");
+
+    await e.command("bot.update", { botId: "notes", closedTo: "all" });
+    expect(await e.settle("notes")).toMatchObject({ closedTo: "all" });
+    await e.command("bot.update", { botId: "notes", closedTo: [] });
+    expect(Object.keys((await e.settle("notes")) ?? {})).not.toContain("closedTo");
+    expect(Object.keys(kept())).not.toContain("closedTo");
+    expect(e.row("notes")).toMatchObject({ closed_to_json: null });
+    // Each change was one write of bot.json.
+    expect(e.calls).toEqual(["bot.change", "bot.change", "bot.create", "bot.change", "bot.change"]);
+
+    // A deleted bot's id stays on the list, and a bot made later under its name gets another.
+    await e.command("bot.update", { botId: "notes", closedTo: ["pens"] });
+    await e.settle("notes");
+    await e.command("bot.remove", { botId: "pens" });
+    await e.settle("pens");
+    await e.command("bot.purge", { botId: "pens" });
+    await e.settle("pens");
+    expect(shown("pens")).toBeUndefined();
+    expect(await e.ready({ ...NOTES, name: "Pens" })).toBe("pens-2");
+    expect(shown("notes")).toMatchObject({ closedTo: ["pens"] });
+  });
+
+  it("takes who a bot is closed to from the record alone, never from its bot.json", async () => {
+    const e = await engine();
+    await e.ready();
+    const file = join(e.root, "notes", "bot.json");
+    const kept = () => JSON.parse(readFileSync(file, "utf8")) as Frame;
+    const shown = (id: string) => e.record.shell().bots.find((each) => each.id === id);
+    const tamper = (closedTo: unknown) =>
+      writeFileSync(file, JSON.stringify({ ...kept(), closedTo }));
+    await e.command("bot.update", { botId: "notes", closedTo: ["pens"] });
+    await e.settle("notes");
+
+    // A person's label, over a file that says otherwise, puts the file back.
+    tamper("all");
+    await e.command("bot.update", { botId: "notes", label: "Weekly" });
+    expect(await e.settle("notes")).toMatchObject({ label: "Weekly", closedTo: ["pens"] });
+    expect(kept()).toMatchObject({ closedTo: ["pens"] });
+
+    // Edited by hand while the engine was stopped: not taken at start, put back at the next write.
+    tamper("all");
+    checkBots({ record: e.record, botsRoot: e.root });
+    expect(shown("notes")).toMatchObject({ status: "ready", closedTo: ["pens"] });
+    expect(kept()).toMatchObject({ closedTo: "all" });
+    await e.command("bot.rename", { botId: "notes", name: "Journal" });
+    await e.settle("notes");
+    expect(kept()).toMatchObject({ name: "Journal", closedTo: ["pens"] });
+
+    // A folder with no row is taken in open to everyone, and its file loses the field when written.
+    createBot(e.root, { name: "Quill", job: "", agent: "codex" });
+    writeFileSync(
+      join(e.root, "quill", "bot.json"),
+      JSON.stringify({
+        ...JSON.parse(readFileSync(join(e.root, "quill", "bot.json"), "utf8")),
+        closedTo: "all",
+      }),
+    );
+    checkBots({ record: e.record, botsRoot: e.root });
+    expect(shown("quill")).toMatchObject({ status: "ready" });
+    expect(Object.keys(shown("quill") ?? {})).not.toContain("closedTo");
+    await e.command("bot.update", { botId: "quill", model: "m-1" });
+    await e.settle("quill");
+    expect(readFileSync(join(e.root, "quill", "bot.json"), "utf8")).not.toContain("closedTo");
+  });
+
+  it("takes an id off every list when a folder of that id is taken in at start", async () => {
+    const e = await engine();
+    await e.ready();
+    for (const name of ["Pens", "Ink"]) await e.ready({ ...NOTES, name });
+    await e.command("bot.update", { botId: "notes", closedTo: ["pens", "ink"] });
+    await e.command("bot.update", { botId: "ink", closedTo: ["pens"] });
+    await e.settle("ink");
+    await e.command("bot.remove", { botId: "pens" });
+    await e.settle("pens");
+    await e.command("bot.purge", { botId: "pens" });
+    await e.settle("pens");
+    // A pens folder put back while the engine was stopped.
+    createBot(e.root, { name: "Pens", job: "", agent: "codex" });
+    checkBots({ record: e.record, botsRoot: e.root });
+    const shown = (id: string) => e.record.shell().bots.find((each) => each.id === id);
+    expect(shown("pens")).toMatchObject({ status: "ready" });
+    expect(shown("notes")).toMatchObject({ closedTo: ["ink"] });
+    expect(Object.keys(shown("ink") ?? {})).not.toContain("closedTo");
+  });
+
+  it("opens a record from before closed bots with every bot open", () => {
+    const path = recordPath();
+    testRecord(path).close();
+    const db = new DatabaseSync(path);
+    db.exec(`${BEFORE_CLOSED_TO} UPDATE meta SET value = '27' WHERE key = 'schema_version';`);
+    db.close();
+    const [bot] = testRecord(path).shell().bots;
+    expect(bot).toMatchObject({ id: "bot-1" });
+    expect(Object.keys(bot ?? {})).not.toContain("closedTo");
+  });
+
   it("renames, updates and gives a picture, each with one write, shown in the shell", async () => {
     const e = await engine();
     await e.ready();
@@ -388,6 +517,7 @@ describe("bots in the record", () => {
       expect(JSON.parse(String(stored?.payload_json))).toEqual({
         botId: "notes",
         picture: { creature: "owl", colour: "teal" },
+        closedTo: null,
         requestId: "p-2",
       });
       await e.settle("notes");
