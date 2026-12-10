@@ -1,0 +1,105 @@
+// The first run asks where the bots live; Another machine, then Add, sets Clawtrate up on a made-up
+// machine over its steps, and the first run's agents step goes on there, by the machine's name.
+// The host is the desktop app's on its engine, run in this process: this computer's engine, the
+// machines runtime over a box made up here (machine-box.ts), and the web host serving the built
+// renderer. Its machine commands are answered as the desktop host answers them.
+import { expect, test } from "@playwright/test";
+import type { BridgeSession } from "../packages/core/src/index.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { EngineSocket } from "../packages/engine-client/src/index.ts";
+import { sealedMachineStore, withMachines } from "../apps/desktop/src/host/machines.ts";
+import { sealedComputerStore, withOtherComputer } from "../apps/desktop/src/host/other-computer.ts";
+import { startHostRuntime, type EngineHostRuntime } from "../apps/desktop/src/host/runtime.ts";
+import {
+  answerMachineCommand,
+  isMachineCommand,
+} from "../apps/desktop/src/main/machine-commands.ts";
+import { createAccessToken, startWebHost } from "../apps/desktop/src/web-host/server.ts";
+import { lookingAgents, madeUpBox, PKG } from "./machine-box.ts";
+
+test("Another machine, Add: set up over its steps, and the first run goes on there", async ({
+  page,
+}) => {
+  // Short: a forward's socket path is at most 100 bytes.
+  const dir = mkdtempSync(join(tmpdir(), "cm-"));
+  const stops: (() => Promise<unknown>)[] = [];
+  try {
+    const local = (await startHostRuntime({
+      kind: "web",
+      displayName: "Clawtrate Web",
+      engine: { home: join(dir, "here"), agents: lookingAgents(), env: {} },
+    })) as EngineHostRuntime;
+    stops.push(() => local.stop());
+    const box = await madeUpBox(dir);
+    stops.push(box.stop);
+    const open = (url: string) => new WebSocket(url) as unknown as EngineSocket;
+    const machines = await withMachines({
+      computers: await withOtherComputer({
+        local,
+        store: sealedComputerStore(join(dir, "other"), null),
+        open,
+        deviceName: "Clawtrate e2e",
+      }),
+      transport: box.transport,
+      store: sealedMachineStore(join(dir, "machine"), null),
+      pkg: PKG,
+      deviceName: "Clawtrate e2e",
+    });
+    stops.unshift(() => machines.close());
+    // The desktop app's own page: its machine commands go to the host, as its main process does.
+    const runtime = {
+      ...machines,
+      info: { ...machines.info, kind: "desktop" as const },
+      session(policy: Parameters<EngineHostRuntime["session"]>[0]): BridgeSession {
+        const session = machines.session(policy);
+        return {
+          ...session,
+          apply: (command) =>
+            isMachineCommand(command)
+              ? answerMachineCommand(command, machines, () => true)
+              : session.apply(command),
+          openTasks: () => session.openTasks(),
+          computerViewer: () => session.computerViewer(),
+          dispose: () => session.dispose(),
+        };
+      },
+    };
+    const token = createAccessToken();
+    const host = startWebHost({
+      runtime,
+      staticDir: process.env.CLAWTRATE_E2E_STATIC!,
+      host: "127.0.0.1",
+      port: 0,
+      accessToken: token,
+    });
+    stops.unshift(() => host.close());
+    await new Promise((listening) => host.server.once("listening", listening));
+    const { port } = host.server.address() as AddressInfo;
+    await page.goto(`http://127.0.0.1:${port}/?token=${token}`);
+
+    // First run: where the bots live. The machine in the SSH settings is listed, not reached.
+    const where = page.getByTestId("where-bots-live");
+    await expect(where.getByRole("heading", { name: "Welcome to Clawtrate" })).toBeVisible();
+    await expect(where.getByText("Found in your SSH settings")).toBeVisible();
+    await where.getByRole("button", { name: /^Another machine/ }).click();
+    const sheet = page.getByTestId("add-machine");
+    await sheet.getByRole("textbox").fill("box");
+    await sheet.getByRole("button", { name: "Add" }).click();
+
+    // Setup, a step at a time, until the app works with the machine.
+    await expect(page.getByTestId("machine-run").getByText("box", { exact: true })).toBeVisible();
+    const first = page.getByTestId("first-run");
+    await expect(first.getByRole("heading", { name: "Where your bots live" })).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(first.getByText("On box", { exact: true })).toBeVisible();
+    await expect(first.getByRole("heading", { name: "What your bots run on" })).toBeVisible();
+    await expect(first.locator('[data-agent="codex"]')).toBeVisible();
+  } finally {
+    for (const stop of stops) await stop().catch(() => {});
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
