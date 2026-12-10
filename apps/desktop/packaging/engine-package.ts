@@ -55,8 +55,10 @@ import {
   type LinuxTarget,
 } from "./engine-pins.ts";
 import {
+  codesignNodes,
   FEED_KEY_NAME,
   FEED_PUBLIC_KEYS,
+  notarizeNodes,
   readFeedKey,
   signFeed,
   signMacNodes,
@@ -71,6 +73,7 @@ import {
   Stop,
   type Run,
   type Secrets,
+  type Signing,
 } from "./release-beta.ts";
 import { INSTALL_SCRIPT, TEAM_PLACEHOLDER } from "./site-feed.ts";
 
@@ -551,7 +554,8 @@ export interface Deps {
   exit: (code: number) => void;
 }
 
-const DEPS = (): Deps => ({
+/** The real tools and places: what `pnpm engine:package` runs with. */
+export const DEPS = (): Deps => ({
   runner: run,
   fetch: realFetch,
   platform: process.platform,
@@ -647,8 +651,22 @@ function moveIntoPlace(staged: string, out: string): void {
   renameSync(staged, out);
 }
 
+/**
+ * What a signed run is given by a release that already holds this user's release lock and a
+ * release keychain on the search list (release-beta.ts): that keychain, and a private folder of
+ * the release's to notarize from. Given one, the run takes no lock and makes no keychain.
+ */
+export interface EngineSession {
+  signing: Signing;
+  folder: string;
+}
+
 /** The whole run. Returns the files it wrote to `options.out`, by name. */
-export async function packageEngine(options: Options, deps: Deps = DEPS()): Promise<string[]> {
+export async function packageEngine(
+  options: Options,
+  deps: Deps = DEPS(),
+  session?: EngineSession,
+): Promise<string[]> {
   const { version, targets, out, unsigned } = options;
   const macTargets = targets.filter((target) => target.startsWith("darwin-"));
   const stopping = new Stopping(deps.exit);
@@ -665,10 +683,12 @@ export async function packageEngine(options: Options, deps: Deps = DEPS()): Prom
       stop("A signed feed lists all four targets: leave out --targets, or pass --unsigned.");
     if (deps.runner("git", ["status", "--porcelain"], { cwd: deps.root }).stdout.trim())
       stop("Commit or remove local changes first: a signed release is made from a clean checkout.");
-    const read = readSecrets(deps.runner);
-    if (!read.ok)
-      stop(`The vault has no value for ${read.missing.join(", ")}. Nothing was written.`);
-    secrets = read.secrets;
+    if (!session) {
+      const read = readSecrets(deps.runner);
+      if (!read.ok)
+        stop(`The vault has no value for ${read.missing.join(", ")}. Nothing was written.`);
+      secrets = read.secrets;
+    }
     feedKey = readFeedKey(deps.runner);
     if (!feedKey) stop(`The vault has no value for ${FEED_KEY_NAME}. Nothing was written.`);
   }
@@ -683,7 +703,7 @@ export async function packageEngine(options: Options, deps: Deps = DEPS()): Prom
   if (!existsSync(notices)) stop(`${NOTICES} is missing; run pnpm credits:build.`);
   const gpl = join(deps.root, GPL3);
   if (targets.some(isLinuxTarget) && !existsSync(gpl)) stop(`${GPL3} is missing.`);
-  const team = secrets ? pinnedTeam(deps.root) : null;
+  const team = unsigned ? null : pinnedTeam(deps.root);
 
   const parent = dirname(out);
   mkdirSync(parent, { recursive: true });
@@ -722,16 +742,14 @@ export async function packageEngine(options: Options, deps: Deps = DEPS()): Prom
       console.log(`${target}: libatomic checked against its pins; Node.js's RUNPATH is $ORIGIN.`);
     }
 
-    // Signed in place.
-    if (secrets)
-      await signMacNodes(
-        deps.runner,
-        secrets,
-        deps.state,
-        macTargets.map((target) => ({ target, file: nodeFile(target, "node") })),
-        team!,
-        stopping,
-      );
+    // Signed in place: with the session's keychain when given one, else under a lock of its own.
+    const macNodes = macTargets.map((target) => ({ target, file: nodeFile(target, "node") }));
+    if (team && session) {
+      await codesignNodes(deps.runner, session.signing, macNodes, team, stopping);
+      await notarizeNodes(deps.runner, session.signing, session.folder, macNodes, team, stopping);
+    } else if (team) {
+      await signMacNodes(deps.runner, secrets!, deps.state, macNodes, team, stopping);
+    }
 
     const staged = join(work, "out");
     mkdirSync(staged);
