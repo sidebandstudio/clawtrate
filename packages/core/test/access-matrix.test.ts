@@ -4,10 +4,10 @@
 // nothing reaches the gateway that it would refuse.
 
 import { describe, expect, it } from "vitest";
-import { ClawtrateClient } from "../src/client.ts";
+import { ClawtrateClient, ROUTE_IDENTITY_CHANGED, type ClientOptions } from "../src/client.ts";
 import { initialScopeUpgrade } from "../src/types.ts";
 import { ADMIN_SCOPES, INTERACTIVE_SCOPES, READ_SCOPES } from "../src/scopes.ts";
-import { agentEvent, FAST, KEY, openTask, questionRecord, URL_A } from "./client-harness.ts";
+import { agentEvent, FAST, KEY, ONCE, openTask, questionRecord, URL_A } from "./client-harness.ts";
 import {
   deferred,
   FakeGateway,
@@ -344,6 +344,228 @@ describe("an upgrade waiting when the connection stops for good", () => {
     await until(() => client.state.connection.status === "error");
     expect(client.state.connection.upgrade).toMatchObject({ status: "approved", error: null });
     expect(client.state.connection.upgrade.stopped).not.toBe(true);
+    client.stop();
+  });
+});
+
+describe("writes waiting for access when the connection stops in other ways (#2009)", () => {
+  const ROUTE = ".openclaw-clawtrate";
+  const mismatch = {
+    ok: false as const,
+    error: {
+      code: "INVALID_REQUEST",
+      message: "protocol mismatch",
+      details: { code: "PROTOCOL_MISMATCH", expectedProtocol: 5 },
+    },
+  };
+  const pairing = (requestId: string, recommendedNextStep?: string) => ({
+    ok: false as const,
+    error: {
+      code: "NOT_PAIRED",
+      message: "device pairing required",
+      details: {
+        code: "PAIRING_REQUIRED",
+        reason: "not-paired",
+        requestId,
+        deviceId: "device-1",
+        requestedRole: "operator",
+        requestedScopes: [...READ_SCOPES],
+        ...(recommendedNextStep ? { recommendedNextStep } : {}),
+      },
+    },
+  });
+
+  /** A route the host proves while `proved`, saying why once a proof of it refused a socket. */
+  function provedRoute(gateway: FakeGateway, proved: () => boolean) {
+    let refused: string | null = null;
+    return {
+      createSocket: (url: string) => gateway.createWebSocket(url),
+      verify: async () => {
+        refused = proved() ? null : "This computer's gateway couldn't be checked.";
+        return refused === null;
+      },
+      refusal: () => refused,
+    };
+  }
+
+  const routed = () =>
+    memoryStorage({
+      connection: JSON.stringify({ url: URL_A, token: null, route: ROUTE }),
+      [tokenKey(URL_A)]: JSON.stringify({
+        token: "device-token",
+        grantedScopes: READ_SCOPES,
+        heldScopes: READ_SCOPES,
+        route: ROUTE,
+      }),
+    });
+
+  /** A read connection whose answer to a question waits for access, its request pending. */
+  async function waitingAnswer(
+    options: (gateway: FakeGateway) => {
+      storage?: ReturnType<typeof memoryStorage>;
+      client?: ClientOptions;
+    } = () => ({}),
+  ) {
+    const gateway = gatewayWithWork();
+    gateway.handlers["device.scopes.requestUpgrade"] = () => ({ requestId: "up-5" });
+    gateway.handlers["device.scopes.waitUpgrade"] = () => new Promise(() => {});
+    const opened = await openTask({ gateway, held: READ_SCOPES, ...options(gateway) });
+    gateway.emit("agent", agentEvent("run-1", 1, "lifecycle", { phase: "start" }));
+    gateway.emit("question.requested", questionRecord("ask_1", "run-1"));
+    await until(() => opened.transcript().questions.length === 1);
+    const answer = opened.client.answerQuestion(KEY, "ask_1", { color: ["Blue"] }).then(
+      () => "answered",
+      (error: Error) => error.message,
+    );
+    await until(() => opened.client.state.connection.upgrade.status === "pending");
+    expect(opened.client.pendingAccessWaiters).toBe(1);
+    return { client: opened.client, gateway, answer };
+  }
+
+  const stoppedRequest = {
+    status: "error",
+    scopes: [...INTERACTIVE_SCOPES],
+    requestId: null,
+    approveCommand: null,
+    approveNote: null,
+    error: null,
+    stopped: true,
+  };
+
+  it.each([
+    {
+      stop: "the gateway greets with a protocol outside this client's range",
+      run: async () => {
+        const waiting = await waitingAnswer();
+        waiting.gateway.connectReply = (params) => ({
+          ok: true,
+          payload: { ...helloOk((params as ConnectParams).scopes, "device-token"), protocol: 5 },
+        });
+        waiting.gateway.dropAll();
+        await until(() => waiting.client.state.connection.error?.code === "PROTOCOL_MISMATCH");
+        return { waiting, upgrade: stoppedRequest };
+      },
+    },
+    {
+      stop: "the gateway refuses the connect for its protocol",
+      run: async () => {
+        const waiting = await waitingAnswer();
+        waiting.gateway.connectReply = () => mismatch;
+        waiting.gateway.dropAll();
+        await until(() => waiting.client.state.connection.error?.code === "PROTOCOL_MISMATCH");
+        return { waiting, upgrade: stoppedRequest };
+      },
+    },
+    {
+      stop: "the gateway's pairing request for this device ends",
+      run: async () => {
+        const waiting = await waitingAnswer();
+        let asked = 0;
+        waiting.gateway.connectReply = () => pairing(`req-${(asked += 1)}`);
+        waiting.gateway.dropAll();
+        await until(() => waiting.client.state.connection.status === "pairing");
+        // Check now: the gateway answers with a new request, so the one shown is gone.
+        await waiting.client.retryNow();
+        await until(() => waiting.client.state.connection.error?.code === "PAIRING_ENDED");
+        return { waiting, upgrade: stoppedRequest };
+      },
+    },
+    {
+      stop: "the gateway asks this device to pair, and not to wait for it",
+      run: async () => {
+        const waiting = await waitingAnswer();
+        waiting.gateway.connectReply = () => pairing("req-1", "review_auth_configuration");
+        waiting.gateway.dropAll();
+        await until(() => waiting.client.state.connection.status === "pairing");
+        return { waiting, upgrade: stoppedRequest };
+      },
+    },
+    {
+      stop: "the host stops allowing the gateway before a reconnect",
+      run: async () => {
+        let allowed = true;
+        const waiting = await waitingAnswer(() => ({
+          client: { allowGatewayUrl: () => allowed },
+        }));
+        allowed = false;
+        waiting.gateway.dropAll();
+        await until(() => waiting.client.state.connection.error?.code === "GATEWAY_NOT_ALLOWED");
+        return { waiting, upgrade: stoppedRequest };
+      },
+    },
+    {
+      stop: "the host stops allowing the gateway before Retry",
+      run: async () => {
+        let allowed = true;
+        const waiting = await waitingAnswer(() => ({
+          client: { reconnect: ONCE.reconnect!, allowGatewayUrl: () => allowed },
+        }));
+        waiting.gateway.dropAll();
+        await until(() => waiting.client.state.connection.status === "reconnecting");
+        allowed = false;
+        await waiting.client.retryNow();
+        await until(() => waiting.client.state.connection.error?.code === "GATEWAY_NOT_ALLOWED");
+        // Nothing of the gateway's is kept, its request included.
+        return { waiting, upgrade: initialScopeUpgrade };
+      },
+    },
+    {
+      stop: "the host can no longer prove the gateway's route at Retry",
+      run: async () => {
+        let available = true;
+        const waiting = await waitingAnswer((gateway) => ({
+          storage: routed(),
+          client: {
+            reconnect: ONCE.reconnect!,
+            localConnect: () => (available ? provedRoute(gateway, () => true) : null),
+          },
+        }));
+        waiting.gateway.dropAll();
+        await until(() => waiting.client.state.connection.status === "reconnecting");
+        available = false;
+        await waiting.client.retryNow();
+        await until(() => waiting.client.state.connection.error?.code === "LOCAL_UNVERIFIED");
+        return { waiting, upgrade: stoppedRequest };
+      },
+    },
+    {
+      stop: "the host refuses a socket of the gateway's route",
+      run: async () => {
+        let proved = true;
+        const waiting = await waitingAnswer((gateway) => {
+          const route = provedRoute(gateway, () => proved);
+          return { storage: routed(), client: { localConnect: () => route } };
+        });
+        proved = false;
+        waiting.gateway.dropAll();
+        await until(() => waiting.client.state.connection.error?.code === "LOCAL_UNVERIFIED");
+        return { waiting, upgrade: stoppedRequest };
+      },
+    },
+    {
+      stop: "another gateway answers on the route",
+      run: async () => {
+        const identity = { id: "gateway-a" };
+        const storage = routed();
+        const waiting = await waitingAnswer((gateway) => {
+          gateway.handlers["gateway.identity.get"] = () => ({ deviceId: identity.id });
+          const route = provedRoute(gateway, () => true);
+          return { storage, client: { localConnect: () => route } };
+        });
+        await until(() => storage.data.get("connection")!.includes("gateway-a"));
+        identity.id = "gateway-b";
+        waiting.gateway.dropAll();
+        await until(() => waiting.client.state.connection.error?.code === ROUTE_IDENTITY_CHANGED);
+        return { waiting, upgrade: stoppedRequest };
+      },
+    },
+  ])("$stop: the request ends and the waiting answer fails", async ({ run }) => {
+    const { waiting, upgrade } = await run();
+    const { client, gateway, answer } = waiting;
+    expect(client.state.connection.upgrade).toMatchObject(upgrade);
+    expect(client.pendingAccessWaiters).toBe(0);
+    expect(await answer).toBe("The connection stopped.");
+    expect(gateway.calls("question.resolve")).toEqual([]);
     client.stop();
   });
 });

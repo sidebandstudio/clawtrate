@@ -5329,6 +5329,15 @@ export class ClawtrateClient {
     };
   }
 
+  /**
+   * A stop nothing retries after (#2009): writes waiting for access fail, and the patch ends a
+   * request still waiting. The connection's own error says why.
+   */
+  private accessStopped(): Partial<ConnectionState> {
+    this.rejectAccessWaiters(new Error("The connection stopped."));
+    return this.stoppedUpgrade(false);
+  }
+
   /** Reject every operation waiting for access, without changing what is being asked for. */
   private rejectAccessWaiters(error: Error): void {
     this.upgradeWanted = false;
@@ -13731,6 +13740,8 @@ export class ClawtrateClient {
     if (generation !== this.generation) return;
 
     if (!this.isAllowed(settings.url)) {
+      // Only its waiting writes need ending: the state below starts again, the request with it.
+      this.accessStopped();
       this.rows = new Map();
       this.store.set({
         ...initialState,
@@ -13928,6 +13939,7 @@ export class ClawtrateClient {
             this.setConnection({
               status: "error",
               retryAt: null,
+              ...this.accessStopped(),
               error: {
                 code: "GATEWAY_NOT_ALLOWED",
                 message: new GatewayNotAllowedError(settings.url).message,
@@ -13966,6 +13978,7 @@ export class ClawtrateClient {
             this.setConnection({
               status: "error",
               retryAt: null,
+              ...this.accessStopped(),
               error: {
                 code: "LOCAL_UNVERIFIED",
                 message: `Clawtrate couldn't verify what is listening at ${hostOf(settings.url)}.`,
@@ -14563,6 +14576,7 @@ export class ClawtrateClient {
           this.setConnection({
             status: "error",
             retryAt: null,
+            ...this.accessStopped(),
             protocol: hello.protocol,
             serverVersion: this.isSetup(settings.url)
               ? setupVersion(hello.server.version)
@@ -14632,6 +14646,7 @@ export class ClawtrateClient {
           this.setConnection({
             status: "error",
             retryAt: null,
+            ...this.accessStopped(),
             error: { code: "LOCAL_UNVERIFIED", message: refused, hint: LOCAL_WAY_ON },
           });
           return;
@@ -14903,6 +14918,7 @@ export class ClawtrateClient {
         status: "error",
         pairing: null,
         retryAt: null,
+        ...this.accessStopped(),
         error: {
           code: "PROTOCOL_MISMATCH",
           message: protocolMessage(mismatch),
@@ -14926,6 +14942,7 @@ export class ClawtrateClient {
           status: "error",
           pairing: null,
           retryAt: null,
+          ...this.accessStopped(),
           error: { ...PAIRING_ENDED, hint: null },
         });
         this.endTypedAttempt(url);
@@ -14953,12 +14970,15 @@ export class ClawtrateClient {
         url,
         setup ? "" : requestId,
       );
+      const nextStep = details.recommendedNextStep;
+      const terminal = nextStep !== undefined && nextStep !== "wait_then_retry";
       // The gateway is back and answering: it is no longer restarting.
       clearTimeout(this.restartTimer);
       this.setConnection({
         status: "pairing",
         error: null,
         restart: null,
+        ...(terminal ? this.accessStopped() : {}),
         pairing: {
           requestId: setup ? "" : requestId,
           deviceId: !setup && typeof details.deviceId === "string" ? details.deviceId : deviceId,
@@ -14972,8 +14992,6 @@ export class ClawtrateClient {
       });
       // The request id stays the same while we retry, so keep trying quietly
       // and connect as soon as an operator approves it.
-      const nextStep = details.recommendedNextStep;
-      const terminal = nextStep !== undefined && nextStep !== "wait_then_retry";
       if (terminal) this.endTypedAttempt(url);
       if (terminal && setup) {
         // Its code is gone and nothing retries: an approval wait that can't end is not shown.
@@ -15387,6 +15405,7 @@ export class ClawtrateClient {
     this.setConnection({
       status: "error",
       retryAt: null,
+      ...this.accessStopped(),
       error: {
         code: ROUTE_IDENTITY_CHANGED,
         message:
