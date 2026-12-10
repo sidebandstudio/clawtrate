@@ -39,7 +39,7 @@ function owners(name) {
 const chosen = new Set();
 for (const path of readFileSync(0, "utf8").split("\n").filter(Boolean)) {
   if (/^visual\/[^/]+\.visual\.spec\.ts$/.test(path) && existsSync(path)) chosen.add(path);
-  const record = path.match(/^visual\/baselines\/linux\/(.+)\.aria\.yml$/);
+  const record = path.match(/^visual\/baselines\/[^/]+\/(.+)\.aria\.yml$/);
   if (record) for (const spec of owners(record[1])) chosen.add(spec);
 }
 for (const spec of [...chosen].sort()) console.log(spec);
