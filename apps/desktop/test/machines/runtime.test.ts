@@ -63,6 +63,7 @@ async function app(
   local: Awaited<ReturnType<typeof thisMac>>,
   transport: ReturnType<typeof boxTransport>["transport"],
   store: MachineStore,
+  retryFirstMs = 60_000,
 ) {
   const computers = await withOtherComputer({
     local,
@@ -77,6 +78,7 @@ async function app(
     pkg: PKG,
     deviceName: "Studio Mac",
     revokeWaitMs: 2_000,
+    retryFirstMs,
   });
   onTestFinished(() => runtime.close());
   return runtime;
@@ -97,16 +99,36 @@ const onMachine = (runtime: Awaited<ReturnType<typeof app>>) =>
       state,
   );
 
-/** A machine added through every step, with a bot of its own. */
-async function added(say: Say = {}) {
+/** A machine to add, with a bot of its own, and the app beside it. */
+async function added(say: Say = {}, retryFirstMs?: number) {
   const local = await thisMac();
   const box = await engineBox();
   await seedBox(box.owner);
   const fake = boxTransport(box, say);
   const path = join(tempDir("kept-"), "machine");
-  const runtime = await app(local, fake.transport, sealedMachineStore(path, fakeBox()));
+  const runtime = await app(
+    local,
+    fake.transport,
+    sealedMachineStore(path, fakeBox()),
+    retryFirstMs,
+  );
   return { local, box, fake, path, runtime };
 }
+
+/** The same, added through every step and in use. */
+async function inUse(say: Say = {}, retryFirstMs?: number) {
+  const made = await added(say, retryFirstMs);
+  made.runtime.add("box");
+  expect((await ended(made.runtime)).status).toBe("done");
+  await onMachine(made.runtime);
+  return made;
+}
+
+const keptOf = (runtime: Awaited<ReturnType<typeof app>>) =>
+  runtime.client.state.connection.machine?.kept ?? null;
+const forwardsOf = (fake: ReturnType<typeof boxTransport>) =>
+  fake.calls.filter((call) => call === "forward").length;
+const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 describe("a machine reached over SSH", () => {
   it("is added step by step, pairs once, and then the app lists only that engine's bots", async () => {
@@ -153,7 +175,12 @@ describe("a machine reached over SSH", () => {
     expect(connection.engine).toBe(true);
     expect(connection.computer).toBe("box");
     expect(connection.otherComputer).toMatchObject({ name: "box", current: true });
-    expect(connection.machine?.kept).toEqual({ name: "box", current: true });
+    expect(connection.machine?.kept).toEqual({
+      name: "box",
+      current: true,
+      revoked: false,
+      removal: null,
+    });
     // What runs there, from the package, for the step asked.
     expect(runtime.shown("connected")[0]).toMatch(/ssh .* box true$/);
     expect(runtime.shown("installing")[0]).toContain("engine-linux-x64.tar.gz");
@@ -244,68 +271,160 @@ describe("a machine reached over SSH", () => {
     });
   });
 
-  it("says it can't reach a machine whose forward dropped, and Connect again connects it again", async () => {
-    const { box, fake, runtime } = await added();
-    const session = runtime.session({});
-    onTestFinished(() => session.dispose());
+  it("goes on to connect after a Mac with nobody signed in, and stops there when the engine isn't running", async () => {
+    const { runtime } = await added({ service: { refused: "no-session" }, stopped: true });
     runtime.add("box");
-    await ended(runtime);
-    await onMachine(runtime);
+    const run = await ended(runtime);
+    expect(run).toMatchObject({ step: "connect", status: "stopped" });
+    expect(run.results.keepRunning).toEqual({ state: "no-session" });
+    expect(run.results.connect).toEqual({ state: "not-running" });
+  });
 
+  it("reconnects by itself when the forward drops, showing the machine not reached meanwhile", async () => {
+    const { box, fake, runtime } = await inUse({}, 20);
     await fake.drop();
     // The forward is closed, and the app keeps its frame: the machine, not reached.
     await until(runtime.client.store, (state) => state.connection.status === "reconnecting");
-    expect(fake.calls.at(-1)).toBe("close");
+    expect(fake.calls).toContain("close");
     expect(runtime.client.state.connection.otherComputer).toMatchObject({
       name: "box",
       current: true,
     });
-
-    // Try now on the card connects again over SSH, with this device's session.
-    await session.apply({ type: "retry" });
+    // No press: it connects again over SSH, with this device's session.
     await onMachine(runtime);
-    expect(fake.calls.slice(-3)).toEqual(["status", "forward", "pair"]);
+    expect(forwardsOf(fake)).toBe(2);
     expect(await box.devices()).toHaveLength(1);
     await until(runtime.client.store, (state) => botNames(state).join() === "Ada");
   });
 
-  it("removes: revokes this Mac there first, then removes Clawtrate, then forgets the machine", async () => {
-    const { fake, path, runtime } = await added();
-    runtime.add("box");
-    await ended(runtime);
+  it("reconnects at once on Try now, not waiting for its next try", async () => {
+    const { fake, runtime } = await inUse({}, 60_000);
+    const session = runtime.session({});
+    onTestFinished(() => session.dispose());
+    await fake.drop();
+    await until(runtime.client.store, (state) => state.connection.status === "reconnecting");
+    await pause(100);
+    expect(forwardsOf(fake)).toBe(1);
+    await session.apply({ type: "retry" });
     await onMachine(runtime);
+    expect(forwardsOf(fake)).toBe(2);
+  });
 
+  it("stops reconnecting once that engine ended this device's session, and says it isn't connected", async () => {
+    const { box, fake, runtime } = await inUse({}, 50);
+    const [device] = await box.devices();
+    await fake.drop();
+    await box.owner.call("device.revoke", { deviceId: device!.id });
+    await until(runtime.client.store, (state) => state.connection.machine?.kept?.revoked === true);
+    expect(runtime.client.state.connection.error?.code).toBe("DEVICE_SESSION_ENDED");
+    const tries = forwardsOf(fake);
+    await pause(500);
+    expect(forwardsOf(fake)).toBe(tries);
+    // Reconnecting by itself never pairs: no device came in in its place.
+    expect(await box.devices()).toEqual([]);
+  });
+
+  it("removes: revokes this Mac there first, then removes Clawtrate, then forgets the machine", async () => {
+    const { fake, path, runtime } = await inUse();
     expect(await runtime.remove()).toEqual({ state: "removed" });
     expect(fake.devicesAtRemoval).toEqual([[]]);
     expect(fake.calls.slice(-5)).toEqual(["close", "tunnel-off", "uninstall", "status", "remove"]);
     expect(await sealedMachineStore(path, fakeBox()).load()).toBeNull();
-    expect(runtime.client.state.connection.machine?.kept ?? null).toBeNull();
+    expect(keptOf(runtime)).toBeNull();
     await until(runtime.client.store, (state) => botNames(state).join() === "Mia");
   });
 
-  it("closes the forward on a switch to this Mac, and on quit", async () => {
-    const { fake, runtime } = await added();
-    runtime.add("box");
-    await ended(runtime);
-    await onMachine(runtime);
+  it("keeps a machine a removal failed on, not connected; Try again removes over SSH with no pairing", async () => {
+    const { fake, runtime } = await inUse();
+    const { say } = fake;
+    say.remove = { result: "remove-failed", at: "program" };
+    const failed = { state: "remove-failed", at: "program" };
+    expect(await runtime.remove()).toEqual(failed);
+    expect(keptOf(runtime)).toEqual({
+      name: "box",
+      current: false,
+      revoked: true,
+      removal: failed,
+    });
+    await until(runtime.client.store, (state) => botNames(state).join() === "Mia");
 
+    delete say.remove;
+    const before = fake.calls.length;
+    expect(await answerMachineCommand({ type: "machineRemove" }, runtime, () => true)).toEqual({
+      state: "removed",
+    });
+    expect(fake.calls.slice(before)).toEqual(["tunnel-off", "uninstall", "status", "remove"]);
+    expect(fake.codes).toHaveLength(1);
+    expect(keptOf(runtime)).toBeNull();
+  });
+
+  it("says a removal couldn't reach the machine when neither the revoke nor the removal got there", async () => {
+    const { fake, runtime } = await inUse();
+    const { say } = fake;
+    await runtime.useMachine("this");
+    say.down = true;
+    const unreached = { state: "remove-failed", at: "reach" };
+    expect(await runtime.remove()).toEqual(unreached);
+    expect(keptOf(runtime)).toEqual({
+      name: "box",
+      current: false,
+      revoked: false,
+      removal: unreached,
+    });
+  });
+
+  it("only forgets the machine here: Clawtrate and this Mac's session stay there", async () => {
+    const { box, fake, path, runtime } = await inUse();
+    await answerMachineCommand({ type: "machineForget" }, runtime, () => true);
+    expect(fake.calls.at(-1)).toBe("close");
+    expect(fake.calls).not.toContain("tunnel-off");
+    expect(await box.devices()).toHaveLength(1);
+    expect(await sealedMachineStore(path, fakeBox()).load()).toBeNull();
+    expect(keptOf(runtime)).toBeNull();
+    await until(runtime.client.store, (state) => botNames(state).join() === "Mia");
+  });
+
+  it("leaves the machine as it is when Use is pressed during a removal", async () => {
+    const { runtime } = await inUse();
+    await runtime.useMachine("this");
+    const run = runtime.client.state.connection.machine?.run;
+    const removing = runtime.remove();
+    await answerMachineCommand({ type: "machineUse", computer: "machine" }, runtime, () => true);
+    expect(keptOf(runtime)).toMatchObject({ name: "box", current: false });
+    expect(runtime.client.state.connection.machine?.run).toBe(run);
+    expect(await removing).toEqual({ state: "removed" });
+    expect(keptOf(runtime)).toBeNull();
+  });
+
+  it("closes the forward on a switch to this Mac, and on quit; then refuses every machine command", async () => {
+    const { fake, runtime } = await inUse();
     await answerMachineCommand({ type: "machineUse", computer: "this" }, runtime, () => true);
     expect(fake.calls.at(-1)).toBe("close");
     expect(botNames(runtime.client.state)).toEqual(["Mia"]);
-    expect(runtime.client.state.connection.machine?.kept).toEqual({ name: "box", current: false });
+    expect(keptOf(runtime)).toMatchObject({ name: "box", current: false });
 
     await answerMachineCommand({ type: "machineUse", computer: "machine" }, runtime, () => true);
     await onMachine(runtime);
-    expect(fake.calls.filter((call) => call === "forward")).toHaveLength(2);
+    expect(forwardsOf(fake)).toBe(2);
     await runtime.close();
     expect(fake.calls.at(-1)).toBe("close");
+
+    const calls = fake.calls.length;
+    const ask = (command: Parameters<typeof answerMachineCommand>[0]) =>
+      answerMachineCommand(command, runtime, () => true);
+    expect(await ask({ type: "machinesFound" })).toEqual([]);
+    expect(await ask({ type: "machineAdd", name: "box" })).toBeUndefined();
+    expect(await ask({ type: "machineRemove" })).toEqual({
+      state: "remove-failed",
+      at: "no-answer",
+    });
+    await ask({ type: "machineConnectAgain" });
+    await ask({ type: "machineUse", computer: "machine" });
+    expect(fake.calls.length).toBe(calls);
   });
 
   it("keeps the session through a restart, sealed, and connects again by itself", async () => {
-    const { local, box, fake, path, runtime } = await added();
-    runtime.add("box");
-    await ended(runtime);
-    await onMachine(runtime);
+    const { local, box, fake, path, runtime } = await inUse();
     await runtime.close();
 
     const again = await app(local, fake.transport, sealedMachineStore(path, fakeBox()));

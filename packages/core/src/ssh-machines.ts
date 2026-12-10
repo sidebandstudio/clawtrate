@@ -33,10 +33,24 @@ export type MachineRun = {
   results: { [call in MachineCall]?: MachineResult };
 };
 
+/** The machine kept here. */
+export type KeptMachineState = {
+  /** By the name the person gave. */
+  name: string;
+  /** While the app works with its bots. */
+  current: boolean;
+  /**
+   * This device's session there has ended: that engine let it go, or this app revoked it before a
+   * removal. The machine reads as not connected; Connect again pairs again over SSH.
+   */
+  revoked: boolean;
+  /** The latest removal's result, while the machine it didn't remove from stays kept here. */
+  removal: MachineResult | null;
+};
+
 /** The machine on the connection the window draws. */
 export type MachineState = {
-  /** The machine kept here, by its name; `current` while the app works with its bots. */
-  kept: { name: string; current: boolean } | null;
+  kept: KeptMachineState | null;
   run: MachineRun | null;
 };
 

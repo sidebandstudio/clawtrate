@@ -5,23 +5,29 @@
 import type { BridgeCommand, BridgeResultFor } from "@clawtrate/core";
 import type { MachinesRuntime } from "../host/machines.ts";
 
+/** The commands answered here, by their exact types. */
+const MACHINE_COMMANDS = new Set([
+  "machinesFound",
+  "machineAdd",
+  "machineShown",
+  "machineConnectAgain",
+  "machineRemove",
+  "machineForget",
+  "machineUse",
+] as const);
+
 export type MachineCommand = Extract<
   BridgeCommand,
-  {
-    type:
-      | "machinesFound"
-      | "machineAdd"
-      | "machineShown"
-      | "machineConnectAgain"
-      | "machineRemove"
-      | "machineUse";
-  }
+  { type: typeof MACHINE_COMMANDS extends Set<infer T> ? T : never }
 >;
 
 export const isMachineCommand = (command: BridgeCommand): command is MachineCommand =>
-  command.type.startsWith("machine");
+  (MACHINE_COMMANDS as ReadonlySet<string>).has(command.type);
 
-/** One of them, for the page `caller` says is still the app's own; refused on a host without the engine. */
+/**
+ * One of them, for the page `caller` says is still the app's own; refused on a host without the
+ * engine, and once the app is quitting.
+ */
 export async function answerMachineCommand<C extends MachineCommand>(
   command: C,
   machines: MachinesRuntime | null,
@@ -35,7 +41,7 @@ export async function answerMachineCommand<C extends MachineCommand>(
       : command.type === "machineRemove"
         ? { state: "remove-failed", at: "no-answer" }
         : undefined) as Answer;
-  if (machines === null || !caller()) return refused();
+  if (machines === null || machines.closed || !caller()) return refused();
   try {
     switch (command.type) {
       case "machinesFound":
@@ -51,6 +57,8 @@ export async function answerMachineCommand<C extends MachineCommand>(
         return machines.connectAgain() as Answer;
       case "machineRemove":
         return (await machines.remove()) as Answer;
+      case "machineForget":
+        return (await machines.forgetHere()) as Answer;
       default:
         return (await machines.useMachine(command.computer)) as Answer;
     }

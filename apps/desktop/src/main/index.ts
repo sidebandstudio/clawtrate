@@ -1391,6 +1391,8 @@ let programsEnded = false;
 let thisMacClosed = false;
 /** Set once the engine has closed and its process has ended: quitting then goes ahead. */
 let engineStopped = false;
+/** The longest a quit waits for a machine's forward to close. */
+const MACHINES_CLOSE_MS = 5_000;
 app.on("before-quit", (event) => {
   quitting = true;
   if (!mayQuit(event)) return;
@@ -1430,12 +1432,15 @@ app.on("before-quit", (event) => {
     return;
   }
   // The engine stops with the app: asked first, its process ended only past the deadline. A
-  // machine's forward, an `ssh` of its own, closes before it.
+  // machine's forward, an `ssh` of its own, closes before it, waited for at most 5 seconds (past
+  // the transport's own grace before it kills one).
   if (!engineStopped && engineProcess) {
     event.preventDefault();
     const stopping = engineProcess;
-    void Promise.resolve(engine?.close())
-      .catch(() => {})
+    void Promise.race([
+      Promise.resolve(engine?.close()).catch(() => {}),
+      new Promise<void>((done) => setTimeout(done, MACHINES_CLOSE_MS)),
+    ])
       .then(() => stopping.stop())
       .finally(() => {
         engineStopped = true;

@@ -158,6 +158,12 @@ export type Say = {
   install?: string;
   /** `service install`'s answer. */
   service?: Record<string, unknown>;
+  /** The engine there doesn't run. */
+  stopped?: boolean;
+  /** The removal script's lines. */
+  remove?: Record<string, string>;
+  /** The box is off the network: every `ssh` fails as one that can't connect. */
+  down?: boolean;
 };
 
 const answer = (partial: Partial<Answer> = {}): Answer => ({
@@ -172,9 +178,10 @@ const answer = (partial: Partial<Answer> = {}): Answer => ({
 const json = (value: unknown) => answer({ stdout: `${JSON.stringify(value)}\n` });
 
 /**
- * A transport whose box is `box`: it records what ran, by a short name (`true`, `look`, `install`,
- * `service`, `tunnel-on`, `status`, `forward`, `pair`, `close`, `tunnel-off`, `uninstall`,
- * `remove`), each code `pair` made, and what the box's engine let in when removal started.
+ * A transport whose box is `box`, answering as `say` says at each call (a test may change it). It
+ * records what ran, by a short name (`true`, `look`, `install`, `service`, `tunnel-on`, `status`,
+ * `forward`, `pair`, `close`, `tunnel-off`, `uninstall`, `remove`), each code `pair` made, and what
+ * the box's engine let in when removal started.
  */
 export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Say = {}) {
   const calls: string[] = [];
@@ -200,6 +207,8 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
       const step = command.startsWith(installing) ? "install" : named[command];
       if (step === undefined) throw new Error(`the box has no answer for ${command}`);
       calls.push(step);
+      if (say.down)
+        return answer({ code: 255, stderr: "ssh: connect to host box.example port 22: refused\n" });
       switch (step) {
         case "true":
           return answer(say.proof);
@@ -224,7 +233,7 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
           return answer({ code: 1 });
         case "status":
           return json(
-            uninstalled
+            uninstalled || say.stopped
               ? { running: false }
               : {
                   running: true,
@@ -253,7 +262,7 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
           uninstalled = true;
           return json({ installed: false });
         default:
-          return answer({ stdout: lines({ result: "removed" }) });
+          return answer({ stdout: lines(say.remove ?? { result: "removed" }) });
       }
     },
     async resolve() {
@@ -267,6 +276,7 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
     },
     async forward() {
       calls.push("forward");
+      if (say.down) return { state: "forward-failed", answer: answer({ code: 255 }) };
       const front = await socketInFront(box.engine.port);
       let end: (answer: Answer) => void = () => {};
       const ended = new Promise<Answer>((resolve) => (end = resolve));
@@ -295,5 +305,5 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
     await forward.front.close();
     forward.end();
   };
-  return { transport, calls, codes, devicesAtRemoval, forwards, drop };
+  return { transport, say, calls, codes, devicesAtRemoval, forwards, drop };
 }

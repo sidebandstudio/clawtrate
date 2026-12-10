@@ -246,13 +246,15 @@ export type BridgeCommand =
    * Bots on a machine reached over SSH (`ssh-machines.ts`), answered by the desktop host on its
    * engine: list the person's machines, add one by its SSH name (its progress is in
    * `connection.machine`), show what a step runs there, connect it again, remove Clawtrate from it,
-   * and go to its bots or back to this computer's.
+   * only forget it here (Clawtrate and its bots stay there), and go to its bots or back to this
+   * computer's.
    */
   | { type: "machinesFound" }
   | { type: "machineAdd"; name: string }
   | { type: "machineShown"; step: string }
   | { type: "machineConnectAgain" }
   | { type: "machineRemove" }
+  | { type: "machineForget" }
   | { type: "machineUse"; computer: "this" | "machine" }
   /** Set OpenClaw up on the host's computer, after the host's own dialog (`setup.ts`). */
   | { type: "setupInstall"; action?: InstallAction }
@@ -1202,6 +1204,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   machineShown: string[];
   machineConnectAgain: void;
   machineRemove: MachineResult;
+  machineForget: void;
   machineUse: void;
   setupInstall: void;
   setupInstalled: InstalledOpenClaw | null;
@@ -2912,6 +2915,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "machinesFound":
     case "machineConnectAgain":
     case "machineRemove":
+    case "machineForget":
       return { type: command.type };
     case "setupInstall":
       if (command.action === undefined) return { type: "setupInstall" };
@@ -4150,6 +4154,7 @@ class ViewerSession implements BridgeSession {
       case "machineShown":
       case "machineConnectAgain":
       case "machineRemove":
+      case "machineForget":
       case "machineUse":
         throw new Error(NO_OTHER_COMPUTER);
       case "cancelClaudeCodeSignIn":
