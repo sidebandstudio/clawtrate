@@ -132,15 +132,20 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `other-computer-forget-dark-${size.name}.png`);
     });
 
-    test("5: can't reach it, keeps trying, and offers the way back", async ({ page }) => {
+    test("5: can't reach it, keeps trying, says what to check, and Try now", async ({ page }) => {
       await open(page, { status: "reconnecting" }, false);
       const screen = page.getByTestId("other-screen");
-      await expect(screen.getByText("Can't reach studio")).toBeVisible();
+      await expect(screen.getByText("Can't reach studio.")).toBeVisible();
+      await expect(
+        screen.getByText("Clawtrate keeps trying. Your bots keep running there."),
+      ).toBeVisible();
+      await expect(screen.getByText("Check that studio is on and online.")).toBeVisible();
       await expect(screen.getByText("Reconnecting…", { exact: true })).toBeVisible();
       // The bots are there, out of sight: the rail says nothing of them.
       await expect(page.getByTestId("bot-list")).not.toContainText("No bots");
-      // The keyboard starts on the one thing to do.
-      await expect(screen.getByRole("button", { name: "Use this Mac instead" })).toBeFocused();
+      // The keyboard starts on the one thing to do; no way back to an empty Mac here.
+      await expect(screen.getByRole("button", { name: "Try now" })).toBeFocused();
+      await expect(screen.getByRole("button")).toHaveCount(1);
       // The app's frame stays: the rail's foot names the computer and its state; Settings stays.
       const foot = page.getByRole("button", { name: "studio" });
       await expect(foot).toContainText("Reconnecting…");
@@ -150,7 +155,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `other-computer-cant-reach-dark-${size.name}.png`);
     });
 
-    test("6: no longer connected, with the way back and a new code", async ({ page }) => {
+    test("6: no longer connected, with one button: a new code", async ({ page }) => {
       await open(page, {
         status: "error",
         error: { code: "DEVICE_SESSION_ENDED", message: "", hint: null },
@@ -158,6 +163,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const screen = page.getByTestId("other-screen");
       await expect(screen.getByText("This Mac is no longer connected to studio")).toBeVisible();
       await expect(screen.getByRole("button", { name: "Paste a setup code" })).toBeFocused();
+      await expect(screen.getByRole("button")).toHaveCount(1);
       const foot = page.getByRole("button", { name: "studio" });
       await expect(foot).toContainText("Not connected");
       await expect(foot.locator(".status-dot")).toHaveAttribute("data-status", "error");
