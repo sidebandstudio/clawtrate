@@ -58,6 +58,9 @@ importers:
       '@clawtrate/engine-client':
         specifier: workspace:*
         version: link:../../packages/engine-client
+      '@clawtrate/machines':
+        specifier: workspace:*
+        version: link:../../packages/machines
       '@clawtrate/ui':
         specifier: workspace:*
         version: link:../../packages/ui

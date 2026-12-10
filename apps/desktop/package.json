@@ -24,6 +24,7 @@
     "@clawtrate/core": "workspace:*",
     "@clawtrate/engine": "workspace:*",
     "@clawtrate/engine-client": "workspace:*",
+    "@clawtrate/machines": "workspace:*",
     "@clawtrate/ui": "workspace:*",
     "json5": "2.2.3",
     "react": "19.3.1",

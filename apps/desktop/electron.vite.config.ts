@@ -24,6 +24,7 @@ export default defineConfig({
           "@clawtrate/engine",
           "@clawtrate/engine-client",
           "@clawtrate/agents",
+          "@clawtrate/machines",
           "ws",
           "undici",
           "json5",
