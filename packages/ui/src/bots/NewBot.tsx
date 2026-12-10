@@ -2032,7 +2032,7 @@ export function NewBot({
         {createRefused && !busy && !preparing && (
           <Note tone="danger" testId="create-not-sent">
             <p>
-              Couldn&apos;t create {name}: {createRefused}
+              Couldn&apos;t create {name}. {createRefused}
             </p>
           </Note>
         )}

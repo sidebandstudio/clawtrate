@@ -197,7 +197,7 @@ test.describe("Another refusal on the engine at 1440", () => {
     const create = dialog.getByTestId("create");
     await create.click();
     const note = dialog.getByTestId("create-not-sent");
-    await expect(note).toHaveText(`Couldn't create Wren: ${OTHER}`);
+    await expect(note).toHaveText(`Couldn't create Wren. ${OTHER}`);
     // Still on the step it was pressed on: the name, on the first step, isn't shown.
     await expect(create).toBeVisible();
     await expect(dialog.getByRole("textbox", { name: "Name" })).toHaveCount(0);
@@ -215,7 +215,7 @@ test.describe("Another refusal on the engine at 1440", () => {
     const send = dialog.getByTestId("copy-send");
     await send.click();
     const note = dialog.getByTestId("copy-note");
-    await expect(note).toHaveText(`Couldn't duplicate Otto: ${OTHER}`);
+    await expect(note).toHaveText(`Couldn't duplicate Otto. ${OTHER}`);
     await refusedAbove(page, note, send, name);
     await picture(page, "bot-not-sent-duplicate-engine-dark-1440.png");
   });

@@ -185,7 +185,7 @@ export function DuplicateBot({
       setPhase({
         at: "form",
         source,
-        note: { text: `Couldn't duplicate ${source.name}: ${outcome.message}` },
+        note: { text: `Couldn't duplicate ${source.name}. ${outcome.message}` },
       });
       setSaid(`Couldn't duplicate ${source.name}`);
     } else if (outcome.kind === "refused") {
