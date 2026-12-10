@@ -58,19 +58,18 @@ export function sharedLine(
 export const FOLDER_OPTION = "Also remove this bot's workspace folder";
 export const TRASH_LINE =
   "Folders go to the Trash on the gateway's machine. The gateway removes a folder only if no other bot uses it.";
-/** On the engine the folder is the bot's own, and removing it deletes it outright. */
-const engineFolderLine = (on: string) => `The bot's folder is deleted from ${on}.`;
 
 /**
  * Whether the folder box is shown, and why it is disabled. A bot with no creation record has no
- * box: the gateway could be holding another bot under its id by the time the delete lands.
+ * box: the gateway could be holding another bot under its id by the time the delete lands. On the
+ * engine the box has no line: the folder is always the bot's own, and where it goes is said after.
  */
 export function folderOption(
   name: string,
   read: Pick<BotDeleteRead, "folder" | "createdAt" | "sharedWith" | "sharedOmitted">,
   /** On the engine, the machine the bot lives on. */
   on?: string,
-): { shown: boolean; enabled: boolean; line: string } {
+): { shown: boolean; enabled: boolean; line: string | null } {
   if (read.createdAt === null)
     return {
       shown: false,
@@ -87,7 +86,7 @@ export function folderOption(
   return {
     shown: true,
     enabled: canRemoveFolder(read),
-    line: on === undefined ? TRASH_LINE : engineFolderLine(on),
+    line: on === undefined ? TRASH_LINE : null,
   };
 }
 

@@ -479,19 +479,21 @@ export function DeleteBot({
                   type="checkbox"
                   checked={ticked}
                   disabled={!option.enabled || busy}
-                  aria-describedby="b-delete-folder"
+                  aria-describedby={option.line === null ? undefined : "b-delete-folder"}
                   onChange={(event) => setRemoveFolder(event.target.checked)}
                 />
                 <span>{FOLDER_OPTION}</span>
               </label>
             )}
-            <p
-              className="b-hint b-delete-folder"
-              id="b-delete-folder"
-              data-alone={option.shown ? undefined : true}
-            >
-              {option.line}
-            </p>
+            {option.line !== null && (
+              <p
+                className="b-hint b-delete-folder"
+                id="b-delete-folder"
+                data-alone={option.shown ? undefined : true}
+              >
+                {option.line}
+              </p>
+            )}
             <h3 className="b-group">{keepsHeading(on)}</h3>
             <ul className="b-list" data-testid="delete-stays">
               {lines.stays.map((line) => (

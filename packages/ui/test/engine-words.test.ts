@@ -38,7 +38,7 @@ import { CUT_WORDS, cutWords, wholeMessageText } from "../src/message-words.ts";
 import { problems, type Draft } from "../src/routines/draft.ts";
 import { triggerWords, zoneWords } from "../src/routines/schedule.ts";
 import { nextRunZoneWords, omittedWords } from "../src/routines/words.ts";
-import { Deadline, SEARCH_WORDS } from "../src/search/rules.ts";
+import { Deadline, SEARCH_WORDS, searchStatus } from "../src/search/rules.ts";
 import { deleteQuestion } from "../src/task-menu.ts";
 import { unconfirmed, UNCONFIRMED } from "../src/task-model.ts";
 import { restartWaitingMessages } from "../src/update-restart.ts";
@@ -140,9 +140,8 @@ describe("the machine's name", () => {
 describe("each changed line, on the engine and on a gateway", () => {
   it("deleting a bot", () => {
     const read = { folder: "own" as const, createdAt: 1, sharedWith: [], sharedOmitted: 0 };
-    expect(folderOption("Otto", read, "this Mac").line).toBe(
-      "The bot's folder is deleted from this Mac.",
-    );
+    // The box has no line on the engine: where the folder goes is said after the delete.
+    expect(folderOption("Otto", read, "this Mac").line).toBeNull();
     expect(folderOption("Otto", read).line).toMatch(/gateway's machine/);
     expect(removesHeading("this Mac")).toBe("This Mac removes");
     expect(removesHeading()).toBe("The gateway removes");
@@ -379,7 +378,26 @@ describe("no engine screen says gateway", () => {
     );
   };
 
+  /** Search's status lines when the bot list couldn't be read and no bot matched. */
+  const staleSearch = (where?: string) =>
+    searchStatus({
+      query: "disk",
+      pending: false,
+      groups: [{ id: "bots", count: 0 }],
+      firstReply: null,
+      discoveryFailed: true,
+      connected: true,
+      notSearched: null,
+      gatewayName: "this Mac",
+      ...(where === undefined ? {} : { where }),
+    }).join(" ");
+  // The engine's delete read: always the bot's own folder, with its creation time, so the lines
+  // for no creation record and an unknown folder are never drawn there.
+  const ownFolder = { folder: "own" as const, createdAt: 1, sharedWith: [], sharedOmitted: 0 };
+
   const screens: Array<[string, string]> = [
+    ["search, a bot list that couldn't be read", staleSearch("this Mac")],
+    ["the delete dialog's folder box", folderOption("Otto", ownFolder, "this Mac").line ?? ""],
     ["starting", connectScreen({ status: "connecting", gatewayUrl: "ws://127.0.0.1:1/ws" }, null)],
     ["loading", connectScreen({ status: "connected", ...MAC }, null)],
     [
@@ -400,12 +418,23 @@ describe("no engine screen says gateway", () => {
     ["not run, still setting up", notRunCard("session changed before sessions.create")],
   ];
 
+  it("keeps the gateway's search line on a gateway", () => {
+    expect(staleSearch()).toContain(SEARCH_WORDS.botsStaleStatus);
+    expect(staleSearch("this Mac")).toContain(
+      "Couldn't load the bots on this Mac. Searched the ones loaded before.",
+    );
+  });
+
   it.each(screens)("%s", (_, html) => {
     expect(html).not.toMatch(/gateway/i);
   });
 
   it("draws the connecting screen's words, with no form, address or token", () => {
-    const [starting, , failed, , version, otherVersion] = screens.map(([, html]) => html);
+    const drawn = (name: string) => screens.find(([each]) => each === name)![1];
+    const starting = drawn("starting");
+    const failed = drawn("didn't start");
+    const version = drawn("this Mac's version");
+    const otherVersion = drawn("another machine's version");
     expect(starting).toContain("Starting Clawtrate on this Mac…");
     expect(failed).toContain("Couldn&#x27;t start Clawtrate on this Mac.");
     expect(failed).toContain("Try again");

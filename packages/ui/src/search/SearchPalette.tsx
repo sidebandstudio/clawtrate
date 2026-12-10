@@ -1111,6 +1111,7 @@ export function SearchPalette({
     connected,
     notSearched: "Messages, files and routines",
     gatewayName,
+    where,
   });
 
   /** The rows and actions shown, in order, with the opening line and its action under its row. */

@@ -461,6 +461,8 @@ export function searchStatus(at: {
   connected: boolean;
   notSearched: string | null;
   gatewayName: string;
+  /** On the engine, the machine searched. */
+  where?: string | undefined;
 }): string[] {
   if (!at.query) return [];
   const found = at.groups.reduce((sum, group) => sum + group.count, 0);
@@ -474,7 +476,11 @@ export function searchStatus(at: {
         group.count > 0
           ? []
           : group.id === "bots"
-            ? [SEARCH_WORDS.botsStaleStatus]
+            ? [
+                at.where === undefined
+                  ? SEARCH_WORDS.botsStaleStatus
+                  : SEARCH_WORDS.botsStaleStatusOn(at.where),
+              ]
             : group.id === "tasks"
               ? [SEARCH_WORDS.tasksStaleStatus]
               : [],
