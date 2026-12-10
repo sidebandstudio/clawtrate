@@ -527,6 +527,12 @@ button.b-job-text {
   height: 20px;
 }
 
+/* An agent's own logo on the one tile (agent-logo.css), at the row's size. */
+.b-agent-logo {
+  width: 32px;
+  height: 32px;
+}
+
 .b-logo[data-logo="none"] {
   color: var(--text-muted);
 }

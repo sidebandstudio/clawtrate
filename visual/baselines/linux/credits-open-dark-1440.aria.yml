@@ -119,6 +119,12 @@
       - group: Lobe Icons (OpenAI, xAI) MIT
       - group: GitHub Primer Octicons (GitHub Copilot) MIT
       - group: Simple Icons (Claude, MiniMax, OpenRouter, OpenCode, Ollama, LM Studio) CC0 1.0 (MiniMax under MiniMax's own terms, simple-icons PR 13982)
+      - group: Claude Code logo, from Rune Icons (Claude Code) MIT
+      - group: Codex logo, from Rune Icons (Codex) MIT
+      - group: Hermes logo, from Rune Icons (Hermes) MIT
+      - group: Tailscale logo, from Rune Icons (Tailscale) CC0 1.0
+      - group: Anthropic logo, from Rune Icons (Anthropic) CC0 1.0
+      - group: OpenClaw logo (OpenClaw) MIT
       - group: Figtree (@fontsource-variable/figtree 5.3.0) OFL-1.1
       - group: JetBrains Mono (@fontsource-variable/jetbrains-mono 5.3.0) OFL-1.1
       - group: Electron and Chromium MIT and Chromium open-source licenses

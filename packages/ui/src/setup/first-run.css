@@ -68,6 +68,18 @@
   background: var(--bg-raised);
 }
 
+/* In light the raised surface is the page's own white: the card takes the surface the app's other
+   cards use, so it shows against the page. */
+:root[data-theme="light"] .fr-card {
+  background: var(--bg-bubble);
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] .fr-card {
+    background: var(--bg-bubble);
+  }
+}
+
 .fr-agent + .fr-agent {
   border-top: 1px solid var(--border);
 }
@@ -117,23 +129,10 @@
   cursor: pointer;
 }
 
+/* The agent's tile (agent-logo.css), at first run's size. */
 .fr-mark {
-  display: grid;
-  flex: none;
-  place-items: center;
   width: 36px;
   height: 36px;
-  border-radius: 10px;
-  font-weight: 700;
-  color: #111;
-}
-
-.fr-mark[data-agent="claude"] {
-  background: #d97757;
-}
-
-.fr-mark[data-agent="codex"] {
-  background: #e9eaec;
 }
 
 .fr-state {
