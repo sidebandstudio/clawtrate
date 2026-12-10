@@ -141,7 +141,7 @@ describe("a bot file's words on the engine", () => {
     expect(importUnavailable("offline", { engine: true })).toBe(
       "Not connected. Importing a bot needs the connection.",
     );
-    const studio = { name: "studio", host: "studio.example.com", current: true };
+    const studio = { name: "studio", host: "studio.example.com", current: true, here: "this Mac" };
     expect(importUnavailable("offline", { engine: true, otherComputer: studio })).toBe(
       "Not connected to studio. Importing a bot needs the connection.",
     );
