@@ -1,0 +1,31 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "main, primary bot": main
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "main, no task selected. Show details.": main
+  - button "Show work panel"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - text: Bots on another computer? Use this Mac to work with them.
+  - button "Connect"
+  - status
+- dialog "Couldn't tell what homelab runs. About Couldn't tell what homelab runs.":
+  - list:
+    - listitem:
+      - heading "Couldn't tell what homelab runs. About Couldn't tell what homelab runs." [level=2]:
+        - text: Couldn't tell what homelab runs.
+        - button "About Couldn't tell what homelab runs."
+      - paragraph: Press Try again.
+      - button "Try again"
+- status

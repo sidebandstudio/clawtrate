@@ -1,0 +1,31 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "main, primary bot": main
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "main, no task selected. Show details.": main
+  - button "Show work panel"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - text: Bots on another computer? Use this Mac to work with them.
+  - button "Connect"
+  - status
+- dialog "The download on homelab wasn't the right file, so Clawtrate didn't install it. About The download on homelab wasn't the right file, so Clawtrate didn't install it.":
+  - list:
+    - listitem:
+      - heading "The download on homelab wasn't the right file, so Clawtrate didn't install it. About The download on homelab wasn't the right file, so Clawtrate didn't install it." [level=2]:
+        - text: The download on homelab wasn't the right file, so Clawtrate didn't install it.
+        - button "About The download on homelab wasn't the right file, so Clawtrate didn't install it."
+      - paragraph: Press Try again.
+      - button "Try again"
+- status
