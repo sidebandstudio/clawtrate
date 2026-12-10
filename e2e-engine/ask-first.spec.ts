@@ -23,18 +23,18 @@ test("Ask before changes: off for a new bot, on from the record in a second wind
   page,
   context,
 }) => {
-  await seedBot(URL, "Sage");
-  const row = await askFirst(page, "Sage");
+  await seedBot(URL, "Heron");
+  const row = await askFirst(page, "Heron");
   await expect(row).not.toBeChecked();
   await expect(page.getByTestId("bot-ask-first-line")).toHaveText(
-    "Sage asks you before it changes anything or runs a command that changes something.",
+    "Heron asks you before it changes anything or runs a command that changes something.",
   );
 
   await row.click();
   await expect(row).toBeChecked();
   await expect(row).toBeEnabled();
 
-  const second = await askFirst(await context.newPage(), "Sage");
+  const second = await askFirst(await context.newPage(), "Heron");
   await expect(second).toBeChecked();
 
   await row.click();
