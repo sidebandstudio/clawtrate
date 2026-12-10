@@ -10,12 +10,15 @@
 // a command's arguments or environment: `security` imports the certificate
 // into a new keychain in a private temporary folder, and `notarytool` stores
 // the API key in that keychain as a profile. Both raw files are deleted before
-// the build starts. The build runs with a short list of ordinary variables plus
+// the build starts. With that keychain and under the same lock it packages the
+// engine for the same version, all four targets, signed (engine-package.ts),
+// and the app is built to carry that package. The build runs with a short list of ordinary variables plus
 // the keychain's path, the identity's hash and the profile's name, so neither
 // it nor anything it starts holds a secret. Then it checks a private copy of
 // each zip, app inside: signature, Gatekeeper, stapled ticket, bundle id,
-// version and architecture. From those verified copies it writes the zips, the
-// Beta feed, latest-mac.json, the release notes and release.json to
+// version, architecture and the engine package it carries. From those verified
+// copies it writes the zips, the Beta feed, latest-mac.json, the engine's files,
+// the release notes and release.json to
 // .release/beta/<version>/, and prints release.json's SHA-256. Only Apple's
 // notary service receives anything; nothing is published.
 //
@@ -70,8 +73,21 @@ import { packagedCarried } from "./carried-plugins.ts";
 import { OUTPUT_VARIABLE } from "./output.ts";
 import { RESERVATION_FILE, reserve, reservedBy } from "./reservation.ts";
 import { APP_ID, PRODUCT_NAME } from "./config.ts";
+import {
+  DEPS as ENGINE_DEPS,
+  FEED_FILE as ENGINE_FEED_FILE,
+  packageEngine,
+  pinnedTeam,
+  SIGNATURE_FILE as ENGINE_SIGNATURE_FILE,
+  SUMS_FILE as ENGINE_SUMS_FILE,
+  tarballName,
+  type EngineSession,
+} from "./engine-package.ts";
+import { ENGINE_TARGETS } from "./engine-pins.ts";
 import { artifactName, makeFeed } from "./feed.ts";
 import { newestBeta, pinnedBeta, type ReleaseRow } from "./site-feed.ts";
+import { enginePackage } from "./update-defines.ts";
+import type { EnginePackage } from "../src/main/engine-package.ts";
 
 const ROOT = join(import.meta.dirname, "../../..");
 const APP_DIR = join(ROOT, "apps/desktop");
@@ -466,6 +482,7 @@ export function buildEnvironment(
   epoch: number,
   reservation?: string,
   output?: string,
+  engine?: { version: string; team: string; feed: string },
 ): NodeJS.ProcessEnv {
   return {
     ...kept(base),
@@ -480,6 +497,14 @@ export function buildEnvironment(
     ...(reservation ? { CLAWTRATE_RELEASE_RESERVATION: reservation } : {}),
     // Where electron-builder writes: this run's own folder (output.ts).
     ...(output ? { [OUTPUT_VARIABLE]: output } : {}),
+    // The engine the app bundles, and the package the release ships (update-defines.ts).
+    ...(engine
+      ? {
+          CLAWTRATE_ENGINE_VERSION: engine.version,
+          CLAWTRATE_ENGINE_TEAM_ID: engine.team,
+          CLAWTRATE_ENGINE_FEED: engine.feed,
+        }
+      : {}),
   };
 }
 
@@ -589,16 +614,29 @@ function requireCarried(app: string, require: (ok: boolean, check: string) => vo
  * is the one its build reads (docs/decisions.md, "Moving betas to three numbers").
  */
 export function requireCompiledFeed(app: string): void {
+  const main = mainBundle(app);
+  if (!main.includes(JSON.stringify(BETA_FEED_URL)) || main.includes(LEGACY_BETA_FEED_URL))
+    stop(`${app} is not built to read ${BETA_FEED_URL} alone.`);
+}
+
+/**
+ * The app's main bundle must carry exactly the engine package this release ships: the JSON text
+ * the build fixes for src/main/engine-package.ts, as one string literal.
+ */
+export function requireCompiledPackage(app: string, pkg: EnginePackage): void {
+  if (!mainBundle(app).includes(JSON.stringify(JSON.stringify(pkg))))
+    stop(`${app} is not built with this release's engine package.`);
+}
+
+/** The app's main bundle from its app.asar. */
+function mainBundle(app: string): string {
   const archive = join(app, "Contents/Resources/app.asar");
-  let main: string;
   try {
     uncache(archive);
-    main = extractFile(archive, "out/main/index.js").toString("utf8");
+    return extractFile(archive, "out/main/index.js").toString("utf8");
   } catch {
     stop(`${app}: its main bundle could not be read from app.asar.`);
   }
-  if (!main.includes(JSON.stringify(BETA_FEED_URL)) || main.includes(LEGACY_BETA_FEED_URL))
-    stop(`${app} is not built to read ${BETA_FEED_URL} alone.`);
 }
 
 /**
@@ -676,14 +714,50 @@ function plannedBytes(name: string, bytes: Buffer): PlannedFile {
   };
 }
 
-/** A beta's files, in the order release.json lists them: the zips, the feed, latest-mac.json. */
+/**
+ * A beta's files, in the order release.json lists them: the zips, the feed, latest-mac.json,
+ * then the engine's files.
+ */
 export function releaseFiles(version: string): string[] {
   return [
     ...Object.values(MAC_ARCHITECTURES).map((key) => artifactName(version, key)),
     FEED_NAME,
     LATEST_MAC_NAME,
+    ...engineFiles(version),
   ];
 }
+
+/** The engine's files on a beta: its four tarballs, its feed, the feed's signature and the sums. */
+export function engineFiles(version: string): string[] {
+  return [
+    ...ENGINE_TARGETS.map((target) => tarballName(version, target)),
+    ENGINE_FEED_FILE,
+    ENGINE_SIGNATURE_FILE,
+    ENGINE_SUMS_FILE,
+  ];
+}
+
+/**
+ * Packages the engine for `version`, all four targets, signed, into `out`, with the lock and the
+ * keychain `session` the caller holds, and gives the team it was built for. The real one is
+ * `pnpm engine:package`'s run (engine-package.ts) through `runner`; the tests pass their own.
+ */
+export type PackEngine = (
+  runner: Run,
+  version: string,
+  out: string,
+  session: EngineSession,
+) => Promise<{ team: string }>;
+
+export const packEngine: PackEngine = async (runner, version, out, session) => {
+  const deps = { ...ENGINE_DEPS(), runner };
+  await packageEngine(
+    { version, targets: [...ENGINE_TARGETS], out, unsigned: false },
+    deps,
+    session,
+  );
+  return { team: pinnedTeam(deps.root) };
+};
 
 /** Every release GitHub has, drafts included, one compact JSON row per line. */
 function githubReleases(runner: Run): ReleaseRow[] {
@@ -1015,13 +1089,14 @@ export async function prepare(
   now: Date,
   places: Places = PLACES(),
   startBuilding: StartBuild = blockingBuild(runner),
+  packing: PackEngine = packEngine,
 ): Promise<void> {
   // One release at a time owns the keychain search list, from any checkout.
   // Kept only while a search list awaits restoring: the next run takes it
   // over once this run has ended, and restores the list first.
   const lock = { release: takeReleaseLock(places.state), keep: false };
   try {
-    await prepareLocked(runner, now, places, startBuilding, lock);
+    await prepareLocked(runner, now, places, startBuilding, packing, lock);
   } finally {
     if (!lock.keep) lock.release();
   }
@@ -1037,6 +1112,7 @@ async function prepareLocked(
   now: Date,
   places: Places,
   startBuilding: StartBuild,
+  packing: PackEngine,
   lock: { release: () => void; keep: boolean },
 ): Promise<void> {
   const { staging, appDir } = places;
@@ -1173,10 +1249,29 @@ async function prepareLocked(
       if (existsSync(join(temp, name))) stop(`${name} still exists. Nothing was built.`);
     // For the build only: restored as soon as it ends, and on every way out.
     searchListForBuild(runner, signing.keychain, temp, (restore) => (restoreList = restore));
+    // The engine for this version, signed with this keychain under this lock. It is made in the
+    // signing folder: the build starts only from a version folder that holds nothing yet.
+    const engineDir = join(temp, "engine");
+    const engine = await packing(runner, version, engineDir, { signing, folder: temp });
+    // Interrupted while packaging: the handler exits once the folder is removed.
+    if (interrupting) await new Promise(() => undefined);
+    const engineFeed = join(engineDir, ENGINE_FEED_FILE);
+    let enginePkg: EnginePackage;
+    try {
+      enginePkg = enginePackage(engineFeed, readFileSync(engineFeed, "utf8"), version);
+    } catch (error) {
+      stop(`The engine's feed is not this release's: ${(error as Error).message}`);
+    }
     building = startBuilding(
       process.execPath,
       [join(APP_DIR, "packaging/candidate-build.ts"), out, version],
-      { env: buildEnvironment(process.env, signing, epoch, owner, output) },
+      {
+        env: buildEnvironment(process.env, signing, epoch, owner, output, {
+          version,
+          team: engine.team,
+          feed: engineFeed,
+        }),
+      },
     );
     const build = await building.done;
     building = null;
@@ -1238,6 +1333,7 @@ async function prepareLocked(
       // The zip as it will be staged, after any second stapling.
       checkZip(zip);
       requireCompiledFeed(app);
+      requireCompiledPackage(app, enginePkg);
       if (checked.teamId !== signing.teamId)
         stop(`${key} is signed by team ${checked.teamId}, not ${signing.teamId}.`);
       teamId = checked.teamId;
@@ -1268,6 +1364,12 @@ async function prepareLocked(
     writeFileSync(join(out, FEED_NAME), feedText);
     writeFileSync(join(out, LATEST_MAC_NAME), latestText);
     writeFileSync(join(out, "notes.md"), releaseNotes(version, commit, zips));
+    // The engine's files as packaged, and as the apps were just checked to carry them.
+    const engineStaged = engineFiles(version).map((name) => {
+      const bytes = readFileSync(join(engineDir, name));
+      writeFileSync(join(out, name), bytes);
+      return plannedBytes(name, bytes);
+    });
     const plan: ReleasePlan = {
       version,
       tag,
@@ -1278,6 +1380,7 @@ async function prepareLocked(
         ...zips,
         plannedBytes(FEED_NAME, Buffer.from(feedText)),
         plannedBytes(LATEST_MAC_NAME, Buffer.from(latestText)),
+        ...engineStaged,
       ],
     };
     const record = Buffer.from(`${JSON.stringify(plan, null, 2)}\n`);
@@ -1395,6 +1498,20 @@ export function stagedRelease(
     if (latest[arch as keyof typeof MAC_ARCHITECTURES].sha256 !== zip.sha256)
       stop(`latest-mac.json's ${arch} file is not ${zip.name} as prepared.`);
   });
+  // The engine's feed names this version's four tarballs as prepared.
+  const enginePath = join(dir, ENGINE_FEED_FILE);
+  let enginePkg: EnginePackage;
+  try {
+    enginePkg = enginePackage(enginePath, readFileSync(enginePath, "utf8"), version);
+  } catch (error) {
+    stop((error as Error).message);
+  }
+  for (const target of ENGINE_TARGETS) {
+    const tarball = plan.files.find((file) => file.name === tarballName(version, target))!;
+    const entry = enginePkg.files[target];
+    if (entry.size !== tarball.size || entry.sha256 !== tarball.sha256)
+      stop(`The engine's feed does not name ${tarball.name} as prepared.`);
+  }
   const notes = releaseNotes(version, plan.commit, zips);
   if (readFileSync(join(dir, "notes.md"), "utf8") !== notes)
     stop("notes.md is not the notes this release's record makes.");
@@ -1948,6 +2065,7 @@ export async function main(
   runner: Run = run,
   platform: NodeJS.Platform = process.platform,
   places: Places = PLACES(),
+  packing: PackEngine = packEngine,
 ): Promise<number> {
   const [flag, version, record, extra] = argv;
   try {
@@ -1959,6 +2077,7 @@ export async function main(
         new Date(),
         places,
         runner === run ? startBuild : blockingBuild(runner),
+        packing,
       );
     } else if (flag === "--publish" && version && record && !extra) {
       if (!parseVersion(version)) stop(`${version} is not a version.`);

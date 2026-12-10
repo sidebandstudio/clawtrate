@@ -45,6 +45,7 @@ import {
   SECRET_NAMES,
   SECURITY,
   Stop,
+  takeReleaseLock,
   XCRUN,
   type Run,
   type RunResult,
@@ -544,6 +545,63 @@ describe("the feed's signature", () => {
 });
 
 describe("a signed package", () => {
+  it("signs with a release's own lock and keychain when given them, taking neither again", async () => {
+    const w = world();
+    // The release holds the lock: a second take by this run would refuse.
+    const release = takeReleaseLock(w.state);
+    const folder = tempDir("engine-session-");
+    const signing = {
+      keychain: "/held/release.keychain-db",
+      identity: "B".repeat(40),
+      teamId: TEAM,
+    };
+    try {
+      const written = await packageEngine(parseOptions(["--version", VERSION], w.root), w.deps, {
+        signing,
+        folder,
+      });
+      expect(written).toContain(SIGNATURE_FILE);
+    } finally {
+      release();
+    }
+    // No keychain made, no search list touched, and of the vault only the feed's key read.
+    expect(w.calls.filter((call) => call.command === SECURITY)).toEqual([]);
+    expect(w.searchList()).toEqual(w.original);
+    expect(w.calls.filter((call) => call.command === "fleet").map((call) => call.args[2])).toEqual([
+      FEED_KEY_NAME,
+    ]);
+    const signs = w.calls.filter(
+      (call) => call.command === "/usr/bin/codesign" && call.args.includes("--sign"),
+    );
+    expect(signs).toHaveLength(2);
+    for (const call of signs)
+      expect(call.args).toEqual(
+        expect.arrayContaining(["--sign", signing.identity, "--keychain", signing.keychain]),
+      );
+    const submit = w.calls.find((call) => call.command === XCRUN && call.args[1] === "submit")!;
+    expect(submit.args[2]).toBe(join(folder, "engine-node.zip"));
+    expect(submit.args).toEqual(expect.arrayContaining(["--keychain", signing.keychain]));
+    expect(readdirSync(w.state).filter((name) => name.startsWith("clawtrate-signing-"))).toEqual(
+      [],
+    );
+  });
+
+  it("refuses a given keychain of another team than the pinned one", async () => {
+    const w = world();
+    const signing = {
+      keychain: "/held/release.keychain-db",
+      identity: "B".repeat(40),
+      teamId: "ZZZZZ99999",
+    };
+    await expect(
+      packageEngine(parseOptions(["--version", VERSION], w.root), w.deps, {
+        signing,
+        folder: tempDir("engine-session-"),
+      }),
+    ).rejects.toThrow(`The Developer ID is team ZZZZZ99999, not the pinned team ${TEAM}.`);
+    expect(existsSync(outOf(w.root))).toBe(false);
+  });
+
   it("signs and notarizes the macOS Node.js, builds for the pinned team, and signs the feed", async () => {
     const w = world();
     const written = await packageEngine(parseOptions(["--version", VERSION], w.root), w.deps);
