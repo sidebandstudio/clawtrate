@@ -68,6 +68,7 @@ import {
   JOB_EXAMPLE,
   jobGiven,
   JOB_PROMPT,
+  MADE_SETUP_ASK,
   setupAskFor as setupFor,
   type SetupAsk,
 } from "./setup-ask.ts";
@@ -841,7 +842,11 @@ export function NewBot({
         if (opens) onCreated(botId);
       }
       // The first message goes on the connection this dialog was read on, or not at all.
-      else onCreated(botId, undefined, setupFor(botId, sent.job, { gatewayId: openedOn, target }));
+      else {
+        const ask = setupFor(botId, sent.job, { gatewayId: openedOn, target });
+        // On the engine the job is the bot's own instructions already: the ask doesn't repeat it.
+        onCreated(botId, undefined, engine && ask ? { ...ask, text: MADE_SETUP_ASK } : ask);
+      }
       return made;
     } catch {
       if (stands()) {

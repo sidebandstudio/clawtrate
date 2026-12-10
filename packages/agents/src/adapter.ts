@@ -39,6 +39,11 @@ export interface OpenSessionInput {
   /** Only true runs the program in its faster, costlier mode; otherwise it is told standard. */
   readonly fast?: boolean;
   readonly permissionMode?: PermissionMode;
+  /**
+   * The folder of the files handed to this task's turns, which the agent reads without asking in
+   * every mode: a plain file below it, reached with no link on the way. Nothing wider.
+   */
+  readonly filesFolder?: string;
   /** Values no event may show, as the caller names them; a tool server's token is always one. */
   readonly secrets?: readonly string[];
 }
@@ -58,6 +63,10 @@ export interface NameTaskInput {
   readonly signal?: AbortSignal;
   /** The name is cut to this many characters; `NAME_MAX_CHARS` when not given. */
   readonly maxChars?: number;
+  /** The bot's own model; the program's default when not given. A task's own model is not it. */
+  readonly model?: string;
+  /** The program's list of models as last read; not given when none was read. */
+  readonly models?: readonly Pick<AgentModel, "id" | "isDefault" | "efforts">[];
 }
 
 export interface AgentAdapter {
@@ -79,10 +88,38 @@ export interface AgentAdapter {
   look?(input: LookInput): Promise<AgentLook>;
   /**
    * The agent program's own sign-in, with no flags, of the program a session would start, on
-   * `home` when one is given; undefined when there is no program. It starts nothing.
+   * `home` when one is given; undefined when there is no program. It starts nothing. With `away`,
+   * the sign-in for a person at another computer: it opens nothing here, prints its page's address
+   * and takes the code that page shows on its standard input.
    */
-  signInLaunch?(input: LookInput): Promise<ProgramLaunch | undefined>;
+  signInLaunch?(input: SignInInput): Promise<ProgramLaunch | undefined>;
+  /**
+   * The sign-in for a person at another computer by the device way, in the program a session
+   * would start: a short code and a page's address to hand over, and nothing comes back.
+   */
+  deviceSignIn?(input: LookInput): Promise<DeviceSignInStart>;
 }
+
+export interface SignInInput extends LookInput {
+  readonly away?: boolean;
+}
+
+/** A device-way sign-in under way: its page, its short code, and its end. */
+export interface DeviceSignIn {
+  readonly url: string;
+  readonly code: string;
+  /**
+   * Settles once: the program said this login completed (`completed`), that its code ran out
+   * (`expired`), or it failed or the program ended (`failed`).
+   */
+  readonly ended: Promise<"completed" | "expired" | "failed">;
+  /** Cancels the login while it is pending, then ends the program by its own handle. */
+  stop(): Promise<void>;
+}
+
+export type DeviceSignInStart =
+  | { readonly started: DeviceSignIn }
+  | { readonly failed: "not-found" | "device-off" | "could-not-start" };
 
 export interface LookInput {
   readonly env: Readonly<Record<string, string>>;
@@ -116,11 +153,13 @@ export type AgentLook =
   | { readonly found: true; readonly couldNotLook: true }
   /**
    * `plan` is the plan's short name, only when the program reports a known one. `models` is the
-   * program's own list, as it gave it, only when it gave one.
+   * program's own list, as it gave it, only when it gave one. `signedOutBecause`, only when signed
+   * out: `unreachable` when this session cannot reach where the program keeps its sign-in.
    */
   | {
       readonly found: true;
       readonly signedIn: boolean;
+      readonly signedOutBecause?: "unreachable";
       readonly plan?: string;
       readonly models?: readonly AgentModel[];
     };
@@ -134,6 +173,8 @@ export interface AgentModel {
   readonly id: string;
   /** What the program calls it. */
   readonly name: string;
+  /** What the program says of it, when it says anything. */
+  readonly description?: string;
   readonly isDefault: boolean;
   /** What the program takes for each effort, in its order; empty when the model takes none. */
   readonly efforts: readonly string[];
@@ -231,6 +272,13 @@ export interface SessionEvent {
   readonly startupPhase?: string;
   /** The conversation asked to resume no longer exists, so a new one was started in its place. */
   readonly conversationGone?: true;
+  /**
+   * With the agent's session id: the model, effort and speed tier the program said it started the
+   * session on, as it said them; each left out when it said none.
+   */
+  readonly model?: string;
+  readonly effort?: string;
+  readonly tier?: string;
 }
 
 export interface TurnStartedEvent {
@@ -345,8 +393,8 @@ export type TurnFailure =
       readonly kind: "not_found" | "not_signed_in" | "process_ended" | "other";
       readonly message?: string;
     }
-  /** The program would not run the turn's model, effort or speed. Its own words are not kept. */
-  | { readonly kind: "model_refused" }
+  /** The program would not run the turn's model, effort or speed; `message`, its own words. */
+  | { readonly kind: "model_refused"; readonly message?: string }
   /** The agent did not answer this step of the protocol in time. */
   | { readonly kind: "no_answer"; readonly step: string; readonly message?: string };
 
@@ -363,6 +411,18 @@ export type TurnEndedEvent =
       readonly failure: TurnFailure;
     };
 
+/**
+ * What the agent's program said of itself and not of a turn, in its own words: a warning, or that
+ * a tool server of the session did not start. One said before anyone listened is given to the
+ * first listener.
+ */
+export interface NoticeEvent {
+  readonly type: "notice";
+  readonly notice:
+    | { readonly kind: "warning"; readonly text: string }
+    | { readonly kind: "tool_server_failed"; readonly name: string };
+}
+
 export type AgentEvent =
   | SessionEvent
   | TurnStartedEvent
@@ -371,4 +431,5 @@ export type AgentEvent =
   | RequestEvent
   | TurnEndedEvent
   | LimitsEvent
-  | CommandsEvent;
+  | CommandsEvent
+  | NoticeEvent;

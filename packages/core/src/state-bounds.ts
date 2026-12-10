@@ -8,6 +8,7 @@
 import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { T3CodeView } from "./t3-code.ts";
 import type { T3CodeState } from "./t3-sign-in.ts";
+import type { OtherComputer } from "./other-computer.ts";
 import {
   MAX_UPDATE_NOTE_CHARS,
   MAX_UPDATE_REASON_CHARS,
@@ -244,6 +245,7 @@ import type {
   QuietTail,
   ReadStamp,
   DiscoveryState,
+  EngineAgent,
   EngineLine,
   MessageReaction,
   PairingRequest,
@@ -840,6 +842,24 @@ const engineLine = union<EngineLine, "kind">("kind")({
     kind: ENUM,
     count: NUMBER,
   }),
+  // A made bot's job is cut to 300 characters.
+  "bot-made": object<Extract<EngineLine, { kind: "bot-made" }>>()({
+    kind: ENUM,
+    botId: ID,
+    name: NAME,
+    makeId: ID,
+    job: text(MAX_REPLY_PREVIEW_CHARS),
+    jobCut: FLAG,
+    undone: FLAG,
+  }),
+  "bot-renamed": object<Extract<EngineLine, { kind: "bot-renamed" }>>()({
+    kind: ENUM,
+    botId: ID,
+    renameId: ID,
+    from: NAME,
+    to: NAME,
+    undone: FLAG,
+  }),
 });
 const item = flagged<TranscriptItem>()({
   id: ID,
@@ -997,6 +1017,12 @@ const connection = object<ConnectionState>()({
   paired: FLAG,
   engine: FLAG,
   computer: NAME,
+  otherComputer: object<OtherComputer>()({
+    name: NAME,
+    host: text(MAX_GATEWAY_URL_CHARS),
+    current: FLAG,
+    here: NAME,
+  }),
   sendLimits: object<SendLimits>()({
     imageBytes: NUMBER,
     fileBytes: NUMBER,
@@ -1022,6 +1048,7 @@ const bot = flagged<Bot>()({
   isDefault: FLAG,
   ownerless: FLAG,
   createdAt: NUMBER,
+  renameId: ID,
 });
 const nameLine = object<NameLine>()({
   botId: ID,
@@ -1897,6 +1924,8 @@ const routine = object<Routine>()({
   lastEndedAt: NUMBER,
   lastStatus: ENUM,
   lastError: text(MAX_ROUTINE_RUN_TEXT_CHARS),
+  lastTurn: ENUM,
+  madeBy: ENUM,
   runningAt: NUMBER,
   deleteAfterRun: FLAG,
   gated: FLAG,
@@ -2004,6 +2033,20 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     expiresAt: NUMBER,
   }),
   turnLimitMinutes: NUMBER,
+  engineAgents: list(
+    2,
+    object<EngineAgent>()({
+      agent: ENUM,
+      state: ENUM,
+      canInstall: FLAG,
+      canSignIn: FLAG,
+      installCommand: text(512),
+      installing: FLAG,
+      installUnfinished: FLAG,
+      signingIn: FLAG,
+      lastSignIn: ENUM,
+    }),
+  ),
   showChannelChats: FLAG,
   voiceChanges: NUMBER,
   showOtherToolSessions: FLAG,

@@ -48,6 +48,7 @@ import {
   BOT_FILE_WORDS as W,
   botFileView,
   canLoadFiles,
+  canLoadHere,
   type BotFilePhase,
 } from "../src/presentation/bot-files.ts";
 import { chatRows } from "../src/transcript.ts";
@@ -392,6 +393,13 @@ describe("F-115: what a bot's file row says on iPhone", () => {
     expect(canLoadFiles("wss://gateway.example")).toBe(true);
     for (const url of ["ws://127.0.0.1:18789", "ws://gateway.example", "", null])
       expect(canLoadFiles(url)).toBe(false);
+  });
+
+  it("loads on the engine over its own socket, whatever its address; a gateway at ws:// can't", () => {
+    expect(canLoadHere(true, "ws://127.0.0.1:41234/ws")).toBe(true);
+    expect(canLoadHere(false, "ws://127.0.0.1:18789")).toBe(false);
+    expect(canLoadHere(false, "ws://gateway.example")).toBe(false);
+    expect(canLoadHere(false, "wss://gateway.example")).toBe(true);
   });
 
   it("F-115: says what the desktop says where both do the same", () => {

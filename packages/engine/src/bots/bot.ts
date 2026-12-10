@@ -1,22 +1,33 @@
 import { cleanText } from "@clawtrate/agents";
 import {
   AGENTS,
+  BOT_CREATE_CONTENT_MAX_BYTES,
   BOT_LABEL_MAX_CHARS,
+  CLOSED_TO_MAX_BOTS,
   NOT_ONE_LINE,
   PERMISSIONS,
   PICTURE_FILES,
 } from "../wire/frames.ts";
 import type {
   BotAgent,
+  BotClosedTo,
   BotPermissions,
   BotPicture,
   PictureDescription,
   PictureFile,
 } from "../wire/frames.ts";
-import { BotError } from "./files.ts";
+import { BotError, isDeviceName } from "./files.ts";
 
-export { AGENTS, BOT_LABEL_MAX_CHARS, NOT_ONE_LINE, PERMISSIONS, PICTURE_FILES };
-export type { BotAgent, BotPermissions, BotPicture, PictureDescription, PictureFile };
+export {
+  AGENTS,
+  BOT_CREATE_CONTENT_MAX_BYTES,
+  BOT_LABEL_MAX_CHARS,
+  CLOSED_TO_MAX_BOTS,
+  NOT_ONE_LINE,
+  PERMISSIONS,
+  PICTURE_FILES,
+};
+export type { BotAgent, BotClosedTo, BotPermissions, BotPicture, PictureDescription, PictureFile };
 
 /** A bot's folder name, which is also its id. */
 export const BOT_FOLDER = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -27,13 +38,6 @@ const TEXT_MAX_CHARS = 100;
 export const PICTURE_MAX_BYTES = 2 * 1024 * 1024;
 /** The longest base64 of a picture file. */
 export const PICTURE_MAX_BASE64 = Math.ceil(PICTURE_MAX_BYTES / 3) * 4;
-/**
- * The most one `bot.create` carries in its picture, job, instructions and soul together, counted
- * as they go on the wire: the picture's base64, and the texts as JSON writes them. The largest
- * picture fits with room for a job and some instructions, and a command this lets through fits a
- * frame.
- */
-export const BOT_CREATE_CONTENT_MAX_BYTES = 3 * 1024 * 1024;
 
 /** A picture as a caller gives it: a description, or the bytes of a PNG, JPEG or WebP file. */
 export type PictureInput = PictureDescription | { bytes: Uint8Array };
@@ -51,6 +55,8 @@ export interface Bot {
   /** Its turns run in the agent's faster, costlier mode only when true. */
   fast: boolean;
   permissions: BotPermissions;
+  /** The other bots it takes no new task from; absent when everyone may message it. */
+  closedTo?: BotClosedTo;
   createdAt: number;
 }
 
@@ -103,6 +109,46 @@ const isLabel = (value: unknown): value is string =>
 /** The label field of a `Bot`: there only when it has one. */
 export const withLabel = (label: string | null | undefined): { label?: string } =>
   label == null ? {} : { label };
+
+/**
+ * `closedTo` as a bot `id` keeps it: null for everyone (nothing, or an empty list), `all`, or the
+ * ids of other bots, each once; undefined when it is none of these.
+ */
+function closedToOf(value: unknown, id: string): BotClosedTo | null | undefined {
+  if (value === null || value === undefined) return null;
+  if (value === "all") return "all";
+  if (!Array.isArray(value) || value.length > CLOSED_TO_MAX_BOTS) return undefined;
+  const ids = value as unknown[];
+  const fine = ids.every(
+    (each, index) =>
+      typeof each === "string" &&
+      BOT_FOLDER.test(each) &&
+      !isDeviceName(each) &&
+      each !== id &&
+      ids.indexOf(each) === index,
+  );
+  if (!fine) return undefined;
+  return ids.length === 0 ? null : (ids as string[]);
+}
+
+/** The `closedTo` a person gives bot `id`, as `closedToOf` keeps it, or why it is refused. */
+export function checkClosedTo(value: unknown, id: string): BotClosedTo | null {
+  const closedTo = closedToOf(value, id);
+  if (closedTo !== undefined) return closedTo;
+  throw new BotError(
+    "invalid",
+    `a bot is closed to "all" or to at most ${CLOSED_TO_MAX_BOTS} other bots, each named once by its id`,
+  );
+}
+
+/** The closedTo field of a `Bot` or a shell's row: there only when it is set. */
+export const withClosedTo = (
+  closedTo: BotClosedTo | null | undefined,
+): { closedTo?: BotClosedTo } => (closedTo == null ? {} : { closedTo });
+
+/** Whether a bot closed to `closedTo` takes no new task from the bot `botId`. */
+export const isClosedTo = (closedTo: BotClosedTo | null | undefined, botId: string): boolean =>
+  closedTo === "all" || (closedTo?.includes(botId) ?? false);
 
 export function checkSetting(value: unknown, what: string): string | null {
   if (value === null || isText(value, TEXT_MAX_CHARS)) return value;
@@ -169,7 +215,8 @@ export function folderFor(name: string): string {
 
 /**
  * The bot a `bot.json` describes, or undefined when it is not one or names another folder.
- * A missing picture, model, effort, fast or permissions takes its default; a wrong one is not a bot.
+ * A missing picture, model, effort, fast, permissions or closedTo takes its default; a wrong one is
+ * not a bot.
  */
 export function parseBot(text: string, folder: string): Bot | undefined {
   let value: unknown;
@@ -186,6 +233,7 @@ export function parseBot(text: string, folder: string): Bot | undefined {
   const effort = value.effort ?? null;
   const fast = value.fast ?? false;
   const permissions = value.permissions ?? "full";
+  const closedTo = closedToOf(value.closedTo, folder);
   if (
     !isText(name, NAME_MAX_CHARS) ||
     (label !== null && !isLabel(label)) ||
@@ -195,7 +243,8 @@ export function parseBot(text: string, folder: string): Bot | undefined {
     (model !== null && !isText(model, TEXT_MAX_CHARS)) ||
     (effort !== null && !isText(effort, TEXT_MAX_CHARS)) ||
     typeof fast !== "boolean" ||
-    !isOneOf(PERMISSIONS, permissions)
+    !isOneOf(PERMISSIONS, permissions) ||
+    closedTo === undefined
   ) {
     return undefined;
   }
@@ -209,13 +258,15 @@ export function parseBot(text: string, folder: string): Bot | undefined {
     effort,
     fast,
     permissions,
+    ...withClosedTo(closedTo),
     createdAt: createdAt as number,
   };
 }
 
 /** `bot.json` as the engine writes it. */
 export function botJson(bot: Bot): string {
-  const { id, name, label, picture, agent, model, effort, fast, permissions, createdAt } = bot;
+  const { id, name, label, picture, agent, model, effort, fast, permissions, closedTo, createdAt } =
+    bot;
   const ordered = {
     id,
     name,
@@ -226,6 +277,7 @@ export function botJson(bot: Bot): string {
     effort,
     fast,
     permissions,
+    ...withClosedTo(closedTo),
     createdAt,
   };
   return `${JSON.stringify(ordered, null, 2)}\n`;

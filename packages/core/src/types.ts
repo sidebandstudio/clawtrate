@@ -23,6 +23,7 @@ import type { TaskFast } from "./fast-mode.ts";
 import { initialUsage, type UsageState } from "./usage.ts";
 import type { GatewaySettingsState } from "./gateway-settings.ts";
 import type { T3CodeState } from "./t3-sign-in.ts";
+import type { OtherComputer } from "./other-computer.ts";
 
 export type ConnectionStatus =
   /** No gateway configured yet. */
@@ -178,6 +179,8 @@ export type ConnectionState = {
    * the engine's owner, the computer's name to a paired app, "this computer" when not told.
    */
   computer?: string;
+  /** The desktop app on its engine: the other computer it remembers, when there is one. */
+  otherComputer?: OtherComputer;
 };
 
 /**
@@ -247,6 +250,8 @@ export type Bot = {
    * bot remade under the same id has another.
    */
   createdAt?: number;
+  /** On the engine, the id of the bot's last rename while it can be undone (`bot.rename.undo`). */
+  renameId?: string;
   /** Paths of fields cut to their bound (an avatar too large to keep is dropped). */
   cut?: string[];
 };
@@ -608,14 +613,75 @@ export type TranscriptItem = {
   engineLine?: EngineLine;
 };
 
+/** An agent a bot can run on, as the engine names it. */
+export type EngineAgentKind = "claude" | "codex";
+
+/**
+ * An agent's program on the engine's computer, as the engine last looked at it: `looking` until a
+ * look ends, `unchecked` when none finished. What it can do there, and what it is doing.
+ */
+export type EngineAgent = {
+  agent: EngineAgentKind;
+  state: "looking" | "ready" | "not-signed-in" | "not-found" | "unchecked";
+  canInstall: boolean;
+  canSignIn: boolean;
+  /** The one line an install runs, as text to show. */
+  installCommand: string | null;
+  installing: boolean;
+  /** An install started earlier that never finished: the person runs `installCommand`. */
+  installUnfinished: boolean;
+  signingIn: boolean;
+  /** How the last sign-in the engine started ended. */
+  lastSignIn: "finished" | "not-finished" | "code-refused" | "expired" | "failed" | null;
+};
+
+/** How `installAgent` ended: the engine's own answer. */
+export type AgentInstallEnd =
+  | { result: "already" | "installed" }
+  | {
+      result: "failed";
+      reason:
+        | "timed-out"
+        | "installer-failed"
+        | "still-not-found"
+        | "busy"
+        | "unfinished"
+        | "not-supported"
+        | "download-failed"
+        | "cannot-start";
+    };
+
+/** How `signInAgent` started: the engine's own answer, which holds no address or code. */
+export type AgentSignInStart =
+  { result: "started" | "already" } | { result: "failed"; reason: string };
+
 /**
  * A line the engine wrote in a task: `skill-left`, something in a place of the bot's skills left as
  * it was (`in-the-way` at a skill's name, or the `place` itself), with the path in the bot's
- * folder; `skills-left`, how many more a turn left than it named.
+ * folder; `skills-left`, how many more a turn left than it named; `bot-made`, the task's bot made
+ * the bot `botId`, given the job `job` (cut, `jobCut`), which `makeId` undoes; `bot-renamed`, the
+ * task's bot renamed itself, which `renameId` undoes. `undone` once the record says so.
  */
 export type EngineLine =
   | { kind: "skill-left"; reason: "in-the-way" | "place"; name: string | null; path: string }
-  | { kind: "skills-left"; count: number };
+  | { kind: "skills-left"; count: number }
+  | {
+      kind: "bot-made";
+      botId: string;
+      name: string;
+      makeId: string;
+      job: string;
+      jobCut: boolean;
+      undone: boolean;
+    }
+  | {
+      kind: "bot-renamed";
+      botId: string;
+      renameId: string;
+      from: string;
+      to: string;
+      undone: boolean;
+    };
 
 /** A reply's reference to the message it answers, as the gateway stores it (F-067). */
 export type ReplyReference = {
@@ -780,6 +846,8 @@ export type ClawtrateState = {
    * aborts it (F-100). Clawtrate's own wall-clock limit, kept by the host; 50 by default.
    */
   turnLimitMinutes?: number;
+  /** On the engine, each agent's program on its computer, as the engine last looked at it. */
+  engineAgents?: EngineAgent[];
   /**
    * "Show external channel chats": whether `tasksByBot` lists chats that came in
    * through Discord, Telegram and other channels. Off by default, kept by the host.

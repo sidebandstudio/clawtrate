@@ -4,18 +4,25 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { ClawtrateState, KeyValueStore, WebSocketLike } from "@clawtrate/core";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  AttachmentStore,
+  toBase64,
+  type ClawtrateState,
+  type KeyValueStore,
+  type WebSocketLike,
+} from "@clawtrate/core";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { ScriptedAgent, type AgentLook } from "../../../packages/agents/src/index.ts";
-import { NOT_AVAILABLE } from "../../../packages/engine-client/src/index.ts";
+import { ENGINE_SEND_LIMITS, NOT_AVAILABLE } from "../../../packages/engine-client/src/index.ts";
 import { startEngine, type Engine } from "../../../packages/engine/src/index.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createGatewayStore } from "../src/host/gateways.ts";
+import { engineClient } from "../src/engine.ts";
 import type { IosHost } from "../src/host/index.ts";
 import type { Runtime } from "../src/runtime.ts";
 
-const hint = vi.hoisted(() => ({ url: "", credential: "" }));
+const hint = vi.hoisted(() => ({ url: "", credential: "", gateway: false }));
 /** What the app did through its host: each socket it opened, each key it kept, the install mark. */
 const host = vi.hoisted(() => ({ opened: [] as string[], kept: [] as string[], installed: 0 }));
 
@@ -44,7 +51,16 @@ vi.mock("../src/host/index.ts", () => {
     },
     gateways: createGatewayStore({ ...storage, set: async () => {} }),
     devGateway: null,
-    devEngine: hint,
+    // A runtime on a gateway when the test says so.
+    get devEngine() {
+      return hint.gateway ? null : hint;
+    },
+    engineSessions: { read: () => null } as unknown as IosHost["engineSessions"],
+    // A file the test chose is its own words, whatever its address.
+    pickers: {
+      read: async () => toBase64(new TextEncoder().encode(NOTES)),
+      remove: () => {},
+    } as unknown as IosHost["pickers"],
     secrets: { redact: (text) => text, excerpt: (text) => text } as IosHost["secrets"],
     installedBefore: false,
     markInstalled: () => {
@@ -55,6 +71,8 @@ vi.mock("../src/host/index.ts", () => {
 });
 
 const REPLY = "The beds are watered.";
+const NOTES = "# Beds\n\nWater the roses first.\n";
+const MB = 1024 * 1024;
 
 let engine: Engine;
 let home: string;
@@ -202,7 +220,6 @@ describe("the app on an engine", () => {
       runtime.client.eraseDevicePairing("ws://127.0.0.1:1/ws", []),
     ];
     for (const each of refused) await expect(each).rejects.toThrow(NOT_AVAILABLE);
-    expect(() => runtime.client.linkTasks([])).toThrow(NOT_AVAILABLE);
     expect(() => runtime.client.requireNoPendingGatewayMessages()).toThrow(NOT_AVAILABLE);
     // "@" lists the engine's bots.
     expect(await runtime.send({ type: "readComposerMenu", key: null, trigger: "@" })).toEqual([
@@ -309,6 +326,55 @@ describe("the app on an engine", () => {
     });
   });
 
+  it("holds a message's files to the engine's limits, in its words, and sends them", async () => {
+    // The composer checks a message against the same limits.
+    expect(runtime.client.state.connection.sendLimits).toBe(ENGINE_SEND_LIMITS);
+    const picture = { uri: "file:///garden.png", name: "garden.png", mimeType: "image/png" };
+    runtime.attached.add("large", [{ ...picture, bytes: 32 * MB + 1 }]);
+    await expect(runtime.attached.send("large", async () => null)).rejects.toThrow(
+      /^garden\.png is too large\. Files can be up to 32 MB\.$/,
+    );
+    // A picture of 32 MB is room taken, not a refusal: the gateway's limit is far smaller.
+    runtime.attached.add("ceiling", [{ ...picture, bytes: 32 * MB }]);
+    await expect(runtime.attached.send("ceiling", async () => null)).rejects.toThrow(
+      /^garden\.png: /,
+    );
+
+    const { key } = await runtime.send({ type: "createTask", botId, text: "Notes", label: null });
+    await runtime.send({ type: "openSession", key });
+    const notes = { uri: "file:///notes.md", name: "notes.md", mimeType: "text/markdown" };
+    runtime.attached.add("notes", [{ ...notes, bytes: new TextEncoder().encode(NOTES).length }]);
+    await runtime.attached.send("notes", (attachmentIds) =>
+      runtime.send({ type: "sendMessage", key, text: "Read these", mode: "auto", attachmentIds }),
+    );
+    const sent = await until((state) =>
+      state.transcripts[key]?.items.find((item) => item.attachments?.length),
+    );
+    // The engine gives a file its type from its bytes and name.
+    expect(sent.attachments).toEqual([
+      { fileName: "notes.md", mimeType: "text/plain", sizeBytes: NOTES.length },
+    ]);
+  });
+
+  it("links a task the engine lists, from its own list, and none it doesn't or while not connected", async () => {
+    const { key } = await runtime.send({ type: "createTask", botId, text: "Roses", label: null });
+    const engineId = runtime.client.state.connection.gatewayId!;
+    const title = (await until((state) => state.tasksByBot[botId]?.find((t) => t.key === key)))
+      .title;
+    expect(runtime.client.linkTasks([key, "not-a-task"])).toEqual([
+      { link: { gateway: engineId, key }, title },
+    ]);
+    // A client of the same engine that hasn't connected links nothing.
+    const idle = engineClient(
+      (url) => new WebSocket(url) as never,
+      hint.url,
+      { credential: hint.credential },
+      new AttachmentStore({ newId: randomUUID }),
+    );
+    expect(idle.client.linkTasks([key])).toEqual([]);
+    idle.client.stop();
+  });
+
   it("keeps drafts in memory and leaves the install unmarked", async () => {
     const at = runtime.drafts.place(runtime.client.state.connection, "agent:ada:roses").key;
     runtime.drafts.set(at, "Water the roses");
@@ -316,5 +382,26 @@ describe("the app on an engine", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(host.kept).toEqual([]);
     expect(host.installed).toBe(0);
+  });
+});
+
+describe("the app on a gateway", () => {
+  it("holds a message's files to the gateway's limits, not the engine's", async () => {
+    hint.gateway = true;
+    vi.stubGlobal("__DEV__", false);
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    vi.resetModules();
+    const gateway = (await import("../src/runtime.ts")).startRuntime();
+    expect(gateway.engine).toBeUndefined();
+    expect(gateway.client.state.connection.sendLimits).not.toBe(ENGINE_SEND_LIMITS);
+    gateway.attached.add("large", [
+      { uri: "file:///garden.png", name: "garden.png", mimeType: "image/png", bytes: 32 * MB },
+    ]);
+    await expect(gateway.attached.send("large", async () => null)).rejects.toThrow(
+      /^garden\.png is \d+ bytes; the gateway accepts at most \d+ bytes for this kind of file\.$/,
+    );
+    gateway.client.stop();
   });
 });

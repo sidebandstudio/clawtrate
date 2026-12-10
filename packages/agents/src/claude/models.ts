@@ -21,6 +21,7 @@ export function claudeModels(reported: readonly ModelInfo[]): AgentModel[] {
   return models.map((info, index) => ({
     id: info.value,
     name: info.displayName || info.value,
+    ...(info.description ? { description: info.description } : {}),
     isDefault: index === first,
     efforts: info.supportsEffort === true ? [...(info.supportedEffortLevels ?? [])] : [],
     fast: info.supportsFastMode === true,
@@ -38,7 +39,7 @@ async function* silent(signal: AbortSignal): AsyncGenerator<SDKUserMessage> {
 
 /**
  * Opens a query with `options`, asks it for its models, and closes it. Rejects when it gives none
- * or `signal` aborts first.
+ * or `signal` aborts first, an abort before the call included.
  */
 export async function readClaudeModels(
   run: RunQuery,
@@ -48,6 +49,7 @@ export async function readClaudeModels(
   const done = new AbortController();
   const stop = () => done.abort();
   signal.addEventListener("abort", stop, { once: true });
+  if (signal.aborted) stop();
   const query = run({ prompt: silent(done.signal), options });
   try {
     const stopped = new Promise<never>((_, reject) => {

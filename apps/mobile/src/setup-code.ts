@@ -8,6 +8,7 @@ import {
   type SetupCodeOutcome,
   type WebSocketFactory,
 } from "@clawtrate/core";
+import type { EngineLink } from "./engine-link.ts";
 import { uprightFold, type WindowShape } from "./presentation/panes.ts";
 
 // The phone's UI contract for shared setup-code validation and redemption.
@@ -23,8 +24,11 @@ export type SetupCodeProblem =
 
 export type SetupCodeReview = {
   url: string;
-  /** An engine's link (`engine-join.ts`), not a gateway's setup code. */
-  engine?: true;
+  /**
+   * An engine's link as it was read (`engine-join.ts`), not a gateway's setup code: what the review
+   * shows, checks and dials all come from it.
+   */
+  engine?: EngineLink;
   expiresAtMs: number;
   discard?: () => void;
   redeem(): Promise<SetupCodeProblem | "paired" | void>;

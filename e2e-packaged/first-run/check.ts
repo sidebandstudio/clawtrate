@@ -667,10 +667,10 @@ function engineProcessRuns(): boolean {
 }
 
 /**
- * On a clean Mac the packaged app opens on its own engine: the bots, or first run's welcome when
- * there are none, and never the screens of connecting a gateway. The engine runs in a process of
- * its own and said nothing went wrong: it started inside the app, with its record and the login
- * shell's PATH, or the window would not have opened.
+ * On a clean Mac the packaged app opens on its own engine: the bots, or first run's page of what
+ * the bots run on or its welcome when there are none, and never the screens of connecting a
+ * gateway. The engine runs in a process of its own and said nothing went wrong: it started inside
+ * the app, with its record and the login shell's PATH, or the window would not have opened.
  */
 async function opensOnEngine(): Promise<Outcome> {
   launch();
@@ -686,7 +686,9 @@ async function opensOnEngine(): Promise<Outcome> {
           waitingFor: "engine-workspace",
           lastHeading: heading(),
         });
-      return bots() || firstBotWelcome();
+      return (
+        bots() || firstBotWelcome() || hasText(/^(?:What your bots run on|Welcome to Clawtrate)$/)
+      );
     },
     60,
   );

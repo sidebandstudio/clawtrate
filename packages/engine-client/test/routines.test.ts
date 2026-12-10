@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fieldsOf, type NewRoutine, type RoutineSchedule } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { openRecord } from "../../engine/src/record.ts";
+import { runOutcome } from "../../ui/src/routines/schedule.ts";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 const HOURLY: RoutineSchedule = {
@@ -275,5 +276,117 @@ describe("routines on the engine", () => {
       "follow",
       "unfollow",
     ]);
+  });
+
+  it("reads each run's turn: running then done, failed with its sentence, stopped, and none once its task is gone", async () => {
+    // The first turn waits until it is let go; the next fails, and the one after is stopped.
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const { address, clock } = await engine(
+      [
+        [
+          { type: "pause", ms: 1 },
+          { type: "say", pieces: ["Watered."] },
+        ],
+        [{ type: "end", outcome: "failed", failure: { kind: "other", message: "It ran out." } }],
+        [{ type: "end", outcome: "stopped" }],
+      ],
+      { agent: { clock: { sleep: () => held } } },
+    );
+    const me = await peer(address);
+    const botId = await bot(me);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    // One task every time, so its runs are that task's first, second and third turns.
+    const made = await me.apply({
+      type: "createRoutine",
+      input: { ...routine(botId), target: "other" },
+      key: "draft-6",
+      stamp: stamp(me.client),
+    });
+    if (made.status !== "saved") throw new Error("not saved");
+    const { id } = made.routine;
+    // Each run a minute after the one before, as the engine's clock says.
+    const runNow = () => {
+      clock.advance(60_000);
+      return me.apply({
+        type: "runRoutineNow",
+        id,
+        listedOn: listedOn(me),
+        stamp: stamp(me.client),
+      });
+    };
+    const latest = async () =>
+      (await me.apply({ type: "readRoutineRuns", id, offset: 0 })).runs[0]!;
+    const shown = () => listed(me).find((each) => each.id === id);
+    /** The latest run as the Routines page says it on the engine. */
+    const said = async () => runOutcome(await latest(), true);
+
+    await runNow();
+    await until(me.client, () => shown()?.lastTurn === "running");
+    expect(await latest()).toMatchObject({ status: "ok", turn: "running" });
+    expect(await said()).toEqual({ text: "Running", mark: null });
+    release();
+    await until(me.client, () => shown()?.lastTurn === "done");
+    expect(await latest()).toMatchObject({ status: "ok", turn: "done" });
+    expect(await said()).toEqual({ text: "Done", mark: null });
+
+    await runNow();
+    await until(me.client, () => shown()?.lastStatus === "error");
+    expect(shown()).toMatchObject({ lastError: "It ran out." });
+    expect(shown()?.lastTurn).toBeUndefined();
+    expect(await latest()).toMatchObject({ status: "error", error: "It ran out." });
+    expect(await said()).toEqual({ text: "Failed: It ran out.", mark: "failed" });
+
+    await runNow();
+    await until(me.client, () => shown()?.lastTurn === "stopped");
+    expect(await latest()).toMatchObject({ status: "ok", turn: "stopped" });
+    expect(await said()).toEqual({ text: "Stopped", mark: null });
+
+    // Its task deleted, a run keeps no turn: it only started.
+    const { sessionKey } = await latest();
+    await me.apply({ type: "deleteTask", key: sessionKey!, stamp: stamp(me.client) });
+    const gone = await latest();
+    expect(gone.status).toBe("ok");
+    expect(gone.turn).toBeUndefined();
+    expect(runOutcome(gone, true)).toEqual({ text: "Started", mark: null });
+  });
+
+  it("says a routine its bot made was made by it, and a person's says nothing", async () => {
+    const first = await engine([[{ type: "say", pieces: ["Hi."] }]]);
+    const maker = await peer(first.address);
+    const botId = await bot(maker);
+    const { key } = await maker.apply({ type: "createTask", botId, text: "Hi", label: null });
+    await maker.apply({
+      type: "createRoutine",
+      input: routine(botId),
+      key: "draft-7",
+      stamp: stamp(maker.client),
+    });
+    maker.client.disconnect();
+    await first.close();
+    // As the bot's own tool commits one from its task, under the engine's own ids.
+    const record = openRecord(join(first.home, "record.sqlite"), { newId: randomUUID });
+    record.commit({
+      id: `effect:tool:${randomUUID()}`,
+      kind: "checkin.schedule",
+      payload: {
+        botId,
+        taskId: key,
+        name: "Bed check",
+        text: "Check the beds.",
+        schedule: { kind: "every", ms: 3_600_000 },
+        target: "new-task",
+      },
+      at: Date.now(),
+    });
+    record.close();
+    const { address } = await engine([], { home: first.home });
+    const me = await peer(address);
+    const routines = await until(
+      me.client,
+      (state) => state.routines.routines.length === 2 && state.routines.routines,
+    );
+    expect(routines.find((each) => each.name === "Bed check")).toMatchObject({ madeBy: "bot" });
+    expect(routines.find((each) => each.name === "Morning check")?.madeBy).toBeUndefined();
   });
 });

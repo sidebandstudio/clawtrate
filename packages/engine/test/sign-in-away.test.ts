@@ -1,0 +1,777 @@
+// An agent's sign-in for a person at another computer. No agent program is started: Claude Code's
+// sign-in is a shell script written here, in a temporary folder, that prints what a sign-in prints
+// and reads its standard input; Codex's app-server is a stand-in transport that answers its
+// requests. The address and the codes are made up.
+import { EventEmitter } from "node:events";
+import { chmodSync, existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { PassThrough } from "node:stream";
+import {
+  ClaudeAdapter,
+  claudeSignInAddress,
+  CodexAdapter,
+  type AgentAdapter,
+  type AgentTransport,
+  type ClaudeAdapterOptions,
+  type StartProgram,
+} from "@clawtrate/agents";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import {
+  awayStarter,
+  createAgentWork,
+  spawnAwayProgram,
+  type AwayChild,
+} from "../src/agents/setup.ts";
+import {
+  AWAY_SIGN_IN_LIMIT_MS,
+  ENGINE_PROTOCOL,
+  SIGN_IN_ADDRESS_WAIT_MS,
+  subscriptionDeciders,
+  type ShellAgent,
+} from "../src/index.ts";
+import type * as Scopes from "../src/wire/scopes.ts";
+import { callScope } from "../src/wire/scopes.ts";
+import { recordPath, testRecord } from "./helpers.ts";
+import { connect, manualClock, owner, serve, type Frame, type Peer } from "./socket.ts";
+
+// A second credential that may read and operate but not manage.
+const OPERATOR = "operator-secret-7a2d-41c9-9e0b-6f3a";
+vi.mock("../src/wire/scopes.ts", async (actual) => {
+  const real = await actual<typeof Scopes>();
+  return {
+    ...real,
+    credentialScopes: (credential: string, ownerSecret: string) =>
+      credential === OPERATOR
+        ? ["read", "operate"]
+        : real.credentialScopes(credential, ownerSecret),
+  };
+});
+
+const ADDRESS = "https://claude.ai/oauth/authorize?code=true&state=made-up-address-7f3c";
+const PASTED = "made-up-pasted-code-91d2#state-4b";
+const DEVICE_PAGE = "https://auth.example.test/codex/device-made-up-page-5e1";
+const SHORT_CODE = "MADE-UP-USER-CODE-0A9";
+
+const NO_CODE_WAITED = { refused: "No sign-in of yours is waiting for a code." };
+const NOT_A_CODE = { refused: "That is not a code the sign-in can take." };
+const NOT_YOURS = { refused: "No sign-in of yours is running." };
+
+const until = (check: () => void) => vi.waitFor(check, { timeout: 10_000, interval: 10 });
+const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+
+/** Claude Code's look, answered by a stand-in: `--version`, then `auth status --json`. */
+function claudeLooks() {
+  /** `hold`, when set, is waited for before `auth status` answers. */
+  const state = { signed: false, hold: undefined as Promise<void> | undefined };
+  const start: StartProgram = (call) => {
+    if (call.args[0] === "--version") {
+      return { ended: Promise.resolve({ code: 0, stdout: "2.1.326 (Claude Code)\n" }), stop() {} };
+    }
+    const ended = Promise.resolve(state.hold).then(() => {
+      const stdout = JSON.stringify({ loggedIn: state.signed, authMethod: "claude.ai" });
+      return { code: state.signed ? 0 : 1, stdout };
+    });
+    return { ended, stop() {} };
+  };
+  const run: NonNullable<ClaudeAdapterOptions["run"]> = () => ({
+    [Symbol.asyncIterator]: () => ({ next: () => new Promise(() => {}) }),
+    interrupt: async () => undefined,
+    setModel: async () => {},
+    applyFlagSettings: async () => {},
+    supportedModels: async () => {
+      throw new Error("none");
+    },
+    close() {},
+  });
+  return { state, adapter: new ClaudeAdapter({ startProgram: start, run }) };
+}
+
+/**
+ * Claude Code's sign-in, as a shell script named `claude` on the engine's PATH: it writes down
+ * its arguments and `BROWSER`, prints the lines of `print`, then (unless `quit`) reads one line,
+ * writes it down, and exits with `status`. Only the shell's own builtins: its PATH has nothing else.
+ */
+function claudeScript(
+  folder: string,
+  lines: readonly string[],
+  options: { status?: number; quit?: boolean } = {},
+) {
+  const at = (name: string) => join(folder, name);
+  writeFileSync(at("print"), lines.map((line) => `${line}\n`).join(""));
+  const script = [
+    "#!/bin/sh",
+    `printf '%s' "$*" > '${at("args")}'`,
+    `printf '%s' "$BROWSER" > '${at("browser")}'`,
+    `while IFS= read -r line <&3; do printf '%s\\n' "$line"; done 3< '${at("print")}'`,
+    options.quit === true ? "exit 1" : "",
+    `IFS= read -r code || exit 4`,
+    `printf '%s' "$code" > '${at("got")}'`,
+    `exit ${options.status ?? 0}`,
+    "",
+  ].join("\n");
+  writeFileSync(at("claude"), script);
+  chmodSync(at("claude"), 0o755);
+  const read = (name: string) =>
+    existsSync(at(name)) ? readFileSync(at(name), "utf8") : undefined;
+  return { read };
+}
+
+/** A file named `codex`, which nothing runs: the adapter's stand-in transport is started instead. */
+function placeCodex(folder: string) {
+  writeFileSync(join(folder, "codex"), "#!/bin/sh\nexit 3\n");
+  chmodSync(join(folder, "codex"), 0o755);
+}
+
+/**
+ * `codex app-server`, answered by a stand-in transport: the handshake, the account, and the
+ * device way's start and cancel. `complete` sends `account/login/completed` on each running one.
+ */
+function codexServer() {
+  const state = {
+    signed: false,
+    start: {
+      type: "chatgptDeviceCode",
+      loginId: "login-1",
+      userCode: SHORT_CODE,
+      verificationUrl: DEVICE_PAGE,
+    } as unknown,
+    startError: undefined as string | undefined,
+    /** The start is left unanswered, as by an app-server that is slow. */
+    holdStart: false,
+    cancels: [] as unknown[],
+    deviceStops: 0,
+  };
+  const devices: { emit(frame: unknown): void; exit(): void }[] = [];
+  const start = () => {
+    const frames = new EventEmitter();
+    const exits = new EventEmitter();
+    let device = false;
+    const reply = (frame: unknown) => queueMicrotask(() => frames.emit("frame", frame));
+    const transport: AgentTransport = {
+      send(frame) {
+        const { id, method, params } = frame as { id?: number; method?: string; params?: unknown };
+        if (id === undefined) return;
+        if (method === "initialize") return reply({ id, result: {} });
+        if (method === "account/read") {
+          const account = state.signed ? { type: "chatgpt", email: "x", planType: "plus" } : null;
+          return reply({ id, result: { account, requiresOpenaiAuth: true } });
+        }
+        if (method === "account/login/start") {
+          device = true;
+          devices.push({
+            emit: (each) => frames.emit("frame", each),
+            exit: () => exits.emit("exit"),
+          });
+          if (state.holdStart) return;
+          if (state.startError !== undefined)
+            return reply({ id, error: { code: -32600, message: state.startError } });
+          return reply({ id, result: state.start });
+        }
+        if (method === "account/login/cancel") {
+          state.cancels.push(params);
+          return reply({ id, result: {} });
+        }
+        reply({ id, error: { code: -32601, message: "unknown" } });
+      },
+      onFrame(listener) {
+        frames.on("frame", listener);
+        return () => frames.off("frame", listener);
+      },
+      onExit(listener) {
+        const once = () => listener({ status: "error", error: "ended" });
+        exits.on("exit", once);
+        return () => exits.off("exit", once);
+      },
+    };
+    return {
+      transport,
+      stop: () => {
+        if (device) state.deviceStops += 1;
+      },
+    };
+  };
+  const complete = (params: Record<string, unknown>) => {
+    for (const device of devices) device.emit({ method: "account/login/completed", params });
+  };
+  return { state, start, complete, devices };
+}
+
+let asks = 0;
+async function ask(peer: Peer, kind: string, payload: Frame = {}) {
+  const id = `ask-${++asks}`;
+  peer.send({ t: "call", id, kind, payload });
+  for (;;) {
+    const frame = await peer.next();
+    if (frame.t === "answer" && frame.id === id)
+      return frame.ok === true ? { value: frame.value } : { refused: frame.reason };
+  }
+}
+
+/** An engine's server with its agents' work, the owner following its shell, and devices to pair. */
+async function awayEngine(options: { codex?: boolean } = {}) {
+  const folder = realpathSync(tempDir("away-path-"));
+  const cwd = realpathSync(tempDir("away-home-"));
+  const path = recordPath();
+  const record = testRecord(path, { deciders: subscriptionDeciders({ engineHome: cwd }) });
+  const clock = manualClock();
+  const claude = claudeLooks();
+  const codex = codexServer();
+  const awayChildren: AwayChild[] = [];
+  const agents = new Map<string, AgentAdapter>([
+    ["claude", claude.adapter],
+    ...(options.codex === false
+      ? []
+      : [["codex", new CodexAdapter({ version: "0.0.0", start: codex.start })] as const]),
+  ]);
+  const work = createAgentWork({
+    record,
+    agents,
+    env: { PATH: folder },
+    cwd,
+    clock,
+    setUp: {
+      // Today's sign-in is never started here.
+      start: () => {
+        throw new Error("not this way");
+      },
+      startAway: (launch, pick) => {
+        const child = spawnAwayProgram(launch, pick);
+        awayChildren.push(child);
+        return child;
+      },
+      platform: "darwin",
+      home: realpathSync(tempDir("away-person-")),
+      canRun: () => true,
+    },
+  });
+  onTestFinished(() => work.close());
+  const server = await serve(record, { clock, callers: work.callers, programs: work });
+  const me = await owner(server.port);
+  me.send({ t: "follow", stream: "shell" });
+  const shellAgents: ShellAgent[][] = [];
+  const watch = (peer: Peer) => {
+    const from = peer.texts.length;
+    return () =>
+      peer.texts
+        .slice(from)
+        .map((text) => JSON.parse(text) as Frame)
+        .filter((frame) => frame.t === "shell")
+        .map((frame) => frame.agents as ShellAgent[]);
+  };
+  const entry = (agent: string) => work.list().find((each) => each.agent === agent)!;
+  /** A paired device: its id, its token, and a socket said hello with it. */
+  const device = async () => {
+    const code = await ask(me, "device.code.create");
+    const made = (code as { value: { code: string } }).value.code;
+    const pairing = await connect(server.port);
+    pairing.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code: made, name: "Phone" } });
+    const welcome = await pairing.next();
+    const { id, token } = (welcome as { device: { id: string; token: string } }).device;
+    pairing.socket.close();
+    const hello = async () => {
+      const peer = await connect(server.port);
+      peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
+      expect(await peer.next()).toMatchObject({ t: "welcome" });
+      return peer;
+    };
+    return { id, token, peer: await hello(), hello };
+  };
+  return {
+    ...{ folder, cwd, path, record, clock, claude, codex, work, server, me, entry, device },
+    ...{ awayChildren, shellAgents, watch },
+  };
+}
+
+describe("the away sign-in's calls", () => {
+  it("need manage, are calls of their own, and leave today's the owner's", () => {
+    expect(callScope("agent.sign-in.away")).toBe("manage");
+    expect(callScope("agent.sign-in.code")).toBe("manage");
+    expect(callScope("agent.sign-in.away.stop")).toBe("manage");
+    expect(callScope("agent.sign-in")).toBe("owner");
+    expect(callScope("agent.sign-in.stop")).toBe("owner");
+  });
+});
+
+describe("Claude Code's sign-in address", () => {
+  it("is a line that starts https:// on one of its three hosts or under one, with no whitespace", () => {
+    for (const taken of [
+      ADDRESS,
+      "https://claude.com/x",
+      "https://console.anthropic.com/oauth?x=1",
+      `  ${ADDRESS}\r`,
+    ])
+      expect(claudeSignInAddress(taken)).toBe(taken.trim());
+    for (const refused of [
+      "Open this page: https://claude.ai/x",
+      "http://claude.ai/x",
+      "https://evil.example/claude.ai",
+      "https://claude.ai.evil.example/x",
+      "https://notclaude.ai/x",
+      // A user and a password before the host.
+      ["https://user:pass", "claude.ai/x"].join("@"),
+      "https://claude.ai/a b",
+      `https://claude.ai/${"a".repeat(16_384)}`,
+    ])
+      expect(claudeSignInAddress(refused)).toBeUndefined();
+  });
+
+  it("is given as it was read, never as printed, and refuses a port or a control character", () => {
+    // Each of these is read as claude.ai, so that is what is handed on.
+    expect(claudeSignInAddress("https://claude.ai\\@evil.example/")).toBe(
+      "https://claude.ai/@evil.example/",
+    );
+    expect(claudeSignInAddress("https://claude%2Eai/x")).toBe("https://claude.ai/x");
+    expect(claudeSignInAddress("https://claude\uFF0Eai/x")).toBe("https://claude.ai/x");
+    expect(claudeSignInAddress("https://CLAUDE.ai/x")).toBe("https://claude.ai/x");
+    for (const refused of [
+      "https://claude.ai:8443/x",
+      "https://claude.ai/\u001B[2Jx",
+      "https://claude.ai/\u0000x",
+    ])
+      expect(claudeSignInAddress(refused)).toBeUndefined();
+  });
+});
+
+/** The away starter over a fake spawn: its output fed in chunks, its input kept. */
+function fakeAway(chunks: readonly string[]) {
+  const stdout = new PassThrough();
+  const stdin = new PassThrough();
+  const written: string[] = [];
+  stdin.on("data", (data: Buffer) => written.push(data.toString("utf8")));
+  const calls: unknown[][] = [];
+  const child = Object.assign(new EventEmitter(), { pid: 1, kill: () => true, stdout, stdin });
+  const spawn = ((...args: unknown[]) => {
+    calls.push(args);
+    return child;
+  }) as never;
+  const launch = {
+    command: "/x/claude",
+    args: ["auth", "login", "--claudeai"],
+    cwd: "/x",
+    env: { A: "1" },
+  };
+  const started = awayStarter(spawn)(launch, claudeSignInAddress);
+  for (const chunk of chunks) stdout.write(chunk);
+  return { started, calls, written, stdout, child };
+}
+
+describe("the away starter", () => {
+  it("starts a plain child with its output read and its input open, its errors ignored", () => {
+    const { calls } = fakeAway([]);
+    expect(calls).toEqual([
+      [
+        "/x/claude",
+        ["auth", "login", "--claudeai"],
+        {
+          cwd: "/x",
+          env: { A: "1" },
+          stdio: ["pipe", "pipe", "ignore"],
+          detached: false,
+          shell: false,
+        },
+      ],
+    ]);
+  });
+
+  it("takes the first address among other lines, across chunks, past an over-long line", async () => {
+    const long = `https://claude.ai/${"a".repeat(20_000)}`;
+    const { started } = fakeAway([
+      "Opening your browser…\nhttps://evil.example/x\n",
+      long.slice(0, 9_000),
+      `${long.slice(9_000)}\n${ADDRESS.slice(0, 20)}`,
+      `${ADDRESS.slice(20)}\nhttps://claude.ai/second\n`,
+    ]);
+    expect(await started.address).toBe(ADDRESS);
+  });
+
+  it("gives none when the output ends without one, or is too much before one", async () => {
+    const ended = fakeAway(["no address here\n", "https://evil.example/\n"]);
+    ended.stdout.end();
+    expect(await ended.started.address).toBeUndefined();
+    const noisy = fakeAway([`${"x".repeat(1_000)}\n`.repeat(70), `${ADDRESS}\n`]);
+    expect(await noisy.started.address).toBeUndefined();
+  });
+
+  it("writes once, exactly what it is given", async () => {
+    const { started, written } = fakeAway([`${ADDRESS}\n`]);
+    await started.address;
+    expect(started.write(`${PASTED}\n`)).toBe(true);
+    expect(started.write("again\n")).toBe(false);
+    await settle();
+    expect(written.join("")).toBe(`${PASTED}\n`);
+  });
+});
+
+describe("Claude Code's sign-in from another computer", () => {
+  it("hands its address to the device that asked, takes its code once, and ends signed in", async () => {
+    const engine = await awayEngine();
+    const script = claudeScript(engine.folder, [
+      "Opening the sign-in page…",
+      "https://evil.example/oauth",
+      ADDRESS,
+      "Paste code here if prompted >",
+    ]);
+    const phone = await engine.device();
+    const other = await engine.device();
+    const answer = await ask(phone.peer, "agent.sign-in.away", { agent: "claude" });
+    expect(answer).toEqual({
+      value: { result: "started", way: "paste", url: ADDRESS, expiresAt: AWAY_SIGN_IN_LIMIT_MS },
+    });
+    expect(script.read("args")).toBe("auth login --claudeai");
+    expect(script.read("browser")).toBe("/usr/bin/true");
+    expect(engine.entry("claude")).toMatchObject({ signingIn: true, lastSignIn: null });
+    // A second start, whoever asks, is refused while it runs.
+    expect(await ask(other.peer, "agent.sign-in.away", { agent: "claude" })).toEqual({
+      value: { result: "failed", reason: "signing-in" },
+    });
+    // A code with a space or a line break; another device's; the owner's, who did not start it.
+    for (const code of ["two words", "a\nb", "", "x".repeat(4_097), "tab\there"])
+      expect(await ask(phone.peer, "agent.sign-in.code", { agent: "claude", code })).toEqual(
+        NOT_A_CODE,
+      );
+    expect(await ask(other.peer, "agent.sign-in.code", { agent: "claude", code: PASTED })).toEqual(
+      NO_CODE_WAITED,
+    );
+    expect(await ask(engine.me, "agent.sign-in.code", { agent: "claude", code: PASTED })).toEqual(
+      NO_CODE_WAITED,
+    );
+    expect(await ask(other.peer, "agent.sign-in.away.stop", { agent: "claude" })).toEqual(
+      NOT_YOURS,
+    );
+    // The phone's connection drops on the sign-in page; it comes back and sends the code.
+    phone.peer.socket.close();
+    const back = await phone.hello();
+    engine.claude.state.signed = true;
+    expect(await ask(back, "agent.sign-in.code", { agent: "claude", code: ` ${PASTED} ` })).toEqual(
+      {
+        value: { result: "sent" },
+      },
+    );
+    expect(await ask(back, "agent.sign-in.code", { agent: "claude", code: PASTED })).toEqual(
+      NO_CODE_WAITED,
+    );
+    await until(() => expect(script.read("got")).toBe(PASTED));
+    await until(() =>
+      expect(engine.entry("claude")).toMatchObject({ signingIn: false, lastSignIn: "finished" }),
+    );
+    expect(engine.entry("claude").state).toBe("ready");
+  });
+
+  it("ends code-refused when its program ends after a code without signing in", async () => {
+    const engine = await awayEngine();
+    claudeScript(engine.folder, [ADDRESS], { status: 1 });
+    const phone = await engine.device();
+    await ask(phone.peer, "agent.sign-in.away", { agent: "claude" });
+    expect(await ask(phone.peer, "agent.sign-in.code", { agent: "claude", code: PASTED })).toEqual({
+      value: { result: "sent" },
+    });
+    await until(() => expect(engine.entry("claude").lastSignIn).toBe("code-refused"));
+  });
+
+  it("ends failed when its program ends before a code", async () => {
+    const engine = await awayEngine();
+    claudeScript(engine.folder, [ADDRESS], { quit: true });
+    const phone = await engine.device();
+    expect(await ask(phone.peer, "agent.sign-in.away", { agent: "claude" })).toMatchObject({
+      value: { result: "started" },
+    });
+    await until(() => expect(engine.entry("claude").lastSignIn).toBe("failed"));
+    expect(await ask(phone.peer, "agent.sign-in.code", { agent: "claude", code: PASTED })).toEqual(
+      NO_CODE_WAITED,
+    );
+  });
+
+  it("takes no code once its program has ended, and ends failed", async () => {
+    const engine = await awayEngine();
+    claudeScript(engine.folder, [ADDRESS], { quit: true });
+    const phone = await engine.device();
+    expect(await ask(phone.peer, "agent.sign-in.away", { agent: "claude" })).toMatchObject({
+      value: { result: "started" },
+    });
+    // The look after its end is held, so the sign-in is still listed when the code comes.
+    let release = (): void => {};
+    engine.claude.state.hold = new Promise<void>((resolve) => (release = resolve));
+    await engine.awayChildren[0]!.exited;
+    await settle();
+    expect(await ask(phone.peer, "agent.sign-in.code", { agent: "claude", code: PASTED })).toEqual(
+      NO_CODE_WAITED,
+    );
+    release();
+    await until(() => expect(engine.entry("claude").lastSignIn).toBe("failed"));
+  });
+
+  it("is ended when no address comes in time, or the address is on another host", async () => {
+    const engine = await awayEngine();
+    claudeScript(engine.folder, ["Opening…", "https://claude.ai.evil.example/oauth"]);
+    const phone = await engine.device();
+    const answer = ask(phone.peer, "agent.sign-in.away", { agent: "claude" });
+    await until(() => expect(engine.awayChildren).toHaveLength(1));
+    await settle();
+    engine.clock.advance(SIGN_IN_ADDRESS_WAIT_MS);
+    expect(await answer).toEqual({ value: { result: "failed", reason: "no-address" } });
+    expect(await engine.awayChildren[0]!.exited).toMatchObject({ signal: "SIGTERM" });
+    expect(engine.entry("claude")).toMatchObject({ signingIn: false, lastSignIn: "failed" });
+  });
+
+  it("is ended by its limit, expired, and by its starter's or the owner's stop", async () => {
+    const engine = await awayEngine();
+    claudeScript(engine.folder, [ADDRESS]);
+    const phone = await engine.device();
+    await ask(phone.peer, "agent.sign-in.away", { agent: "claude" });
+    engine.clock.advance(AWAY_SIGN_IN_LIMIT_MS);
+    expect(await engine.awayChildren[0]!.exited).toMatchObject({ signal: "SIGTERM" });
+    await until(() => expect(engine.entry("claude").lastSignIn).toBe("expired"));
+
+    await ask(phone.peer, "agent.sign-in.away", { agent: "claude" });
+    expect(await ask(phone.peer, "agent.sign-in.away.stop", { agent: "claude" })).toEqual({
+      value: { result: "stopped" },
+    });
+    expect(await engine.awayChildren[1]!.exited).toMatchObject({ signal: "SIGTERM" });
+    expect(engine.entry("claude").lastSignIn).toBe("not-finished");
+
+    await ask(phone.peer, "agent.sign-in.away", { agent: "claude" });
+    expect(await ask(engine.me, "agent.sign-in.away.stop", { agent: "claude" })).toEqual({
+      value: { result: "stopped" },
+    });
+    expect(await engine.awayChildren[2]!.exited).toMatchObject({ signal: "SIGTERM" });
+    expect(await ask(phone.peer, "agent.sign-in.away.stop", { agent: "claude" })).toEqual({
+      value: { result: "none" },
+    });
+  });
+});
+
+describe("Codex's sign-in from another computer", () => {
+  it("hands the device way's page and short code over, ignores another login, and ends signed in", async () => {
+    const engine = await awayEngine();
+    placeCodex(engine.folder);
+    const phone = await engine.device();
+    expect(await ask(phone.peer, "agent.sign-in.away", { agent: "codex" })).toEqual({
+      value: {
+        result: "started",
+        way: "device",
+        url: DEVICE_PAGE,
+        code: SHORT_CODE,
+        expiresAt: AWAY_SIGN_IN_LIMIT_MS,
+      },
+    });
+    expect(engine.entry("codex")).toMatchObject({ signingIn: true });
+    // Nothing is pasted back on this way.
+    expect(await ask(phone.peer, "agent.sign-in.code", { agent: "codex", code: PASTED })).toEqual(
+      NO_CODE_WAITED,
+    );
+    engine.codex.complete({ loginId: "login-other", success: false, error: "x" });
+    await settle();
+    expect(engine.entry("codex")).toMatchObject({ signingIn: true, lastSignIn: null });
+    engine.codex.state.signed = true;
+    engine.codex.complete({ loginId: "login-1", success: true, error: null });
+    await until(() =>
+      expect(engine.entry("codex")).toMatchObject({ signingIn: false, lastSignIn: "finished" }),
+    );
+    // It completed: nothing is cancelled, and its app-server is ended.
+    expect(engine.codex.state.cancels).toEqual([]);
+    expect(engine.codex.state.deviceStops).toBe(1);
+  });
+
+  it("sends the cancel for its login on the stop, at the limit and when the engine closes", async () => {
+    const engine = await awayEngine();
+    placeCodex(engine.folder);
+    const phone = await engine.device();
+    await ask(phone.peer, "agent.sign-in.away", { agent: "codex" });
+    await ask(phone.peer, "agent.sign-in.away.stop", { agent: "codex" });
+    await until(() => expect(engine.codex.state.cancels).toEqual([{ loginId: "login-1" }]));
+    await until(() => expect(engine.codex.state.deviceStops).toBe(1));
+    expect(engine.entry("codex").lastSignIn).toBe("not-finished");
+
+    await ask(phone.peer, "agent.sign-in.away", { agent: "codex" });
+    engine.clock.advance(AWAY_SIGN_IN_LIMIT_MS);
+    await until(() => expect(engine.codex.state.cancels).toHaveLength(2));
+    await until(() => expect(engine.entry("codex").lastSignIn).toBe("expired"));
+
+    await ask(phone.peer, "agent.sign-in.away", { agent: "codex" });
+    await engine.work.close();
+    expect(engine.codex.state.cancels).toHaveLength(3);
+    expect(engine.codex.state.deviceStops).toBe(3);
+  });
+
+  it("ends its app-server at once on a stop or a close while the start is still unanswered", async () => {
+    const engine = await awayEngine();
+    placeCodex(engine.folder);
+    const phone = await engine.device();
+    engine.codex.state.holdStart = true;
+    const first = ask(phone.peer, "agent.sign-in.away", { agent: "codex" });
+    await until(() => expect(engine.codex.devices).toHaveLength(1));
+    // Stopped by the owner: the phone's own connection is still waiting for its answer.
+    expect(await ask(engine.me, "agent.sign-in.away.stop", { agent: "codex" })).toEqual({
+      value: { result: "stopped" },
+    });
+    expect(await first).toEqual({ value: { result: "failed", reason: "could-not-start" } });
+    expect(engine.codex.state.deviceStops).toBe(1);
+    expect(engine.entry("codex")).toMatchObject({ signingIn: false, lastSignIn: null });
+
+    void ask(phone.peer, "agent.sign-in.away", { agent: "codex" });
+    await until(() => expect(engine.codex.devices).toHaveLength(2));
+    await engine.work.close();
+    expect(engine.codex.state.deviceStops).toBe(2);
+    // Nothing was started on its side, so there is nothing to cancel.
+    expect(engine.codex.state.cancels).toEqual([]);
+  });
+
+  it("answers device-off when the device way is not on, and ends expired or failed as Codex says", async () => {
+    const engine = await awayEngine();
+    placeCodex(engine.folder);
+    const phone = await engine.device();
+    engine.codex.state.startError = "device code login is not enabled for this workspace";
+    expect(await ask(phone.peer, "agent.sign-in.away", { agent: "codex" })).toEqual({
+      value: { result: "failed", reason: "device-off" },
+    });
+    expect(engine.codex.state.deviceStops).toBe(1);
+    engine.codex.state.startError = undefined;
+
+    await ask(phone.peer, "agent.sign-in.away", { agent: "codex" });
+    engine.codex.complete({ loginId: "login-1", success: false, error: "device code expired" });
+    await until(() => expect(engine.entry("codex").lastSignIn).toBe("expired"));
+
+    await ask(phone.peer, "agent.sign-in.away", { agent: "codex" });
+    engine.codex.devices.at(-1)!.exit();
+    await until(() => expect(engine.entry("codex").lastSignIn).toBe("failed"));
+  });
+});
+
+describe("who may sign an agent in from another computer", () => {
+  it("a device with manage; never today's sign-in, which stays the owner's", async () => {
+    const engine = await awayEngine();
+    claudeScript(engine.folder, [ADDRESS]);
+    const phone = await engine.device();
+    for (const kind of ["agent.sign-in", "agent.sign-in.stop"])
+      expect(await ask(phone.peer, kind, { agent: "claude" })).toEqual({ refused: "not allowed" });
+    // Today's call never starts an away one.
+    expect(await ask(engine.me, "agent.sign-in", { agent: "claude", away: true })).toEqual({
+      refused: "A sign-in from another computer is agent.sign-in.away.",
+    });
+    expect(engine.awayChildren).toHaveLength(0);
+    // The owner may start one too, and stop any with today's stop.
+    expect(await ask(engine.me, "agent.sign-in.away", { agent: "claude" })).toMatchObject({
+      value: { result: "started", way: "paste" },
+    });
+    expect(await ask(engine.me, "agent.sign-in.stop", { agent: "claude" })).toEqual({
+      value: { result: "stopped" },
+    });
+  });
+
+  it("refuses a caller without manage", async () => {
+    const answered: string[] = [];
+    const kinds = ["agent.sign-in.away", "agent.sign-in.code", "agent.sign-in.away.stop"];
+    const callers = Object.fromEntries(
+      kinds.map((kind) => [
+        kind,
+        async () => {
+          answered.push(kind);
+          return { value: null };
+        },
+      ]),
+    );
+    const server = await serve(testRecord(), { clock: manualClock(), callers });
+    const operator = await connect(server.port);
+    operator.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: OPERATOR });
+    expect(await operator.next()).toMatchObject({ t: "welcome", scopes: ["read", "operate"] });
+    for (const kind of kinds)
+      expect(await ask(operator, kind, { agent: "claude", code: PASTED })).toEqual({
+        refused: "not allowed",
+      });
+    expect(answered).toEqual([]);
+  });
+});
+
+describe("the address and the codes", () => {
+  /** Each away sign-in, from its start to its end, by a paired device. */
+  const runs: Record<
+    string,
+    (engine: Awaited<ReturnType<typeof awayEngine>>, phone: Peer) => Promise<void>
+  > = {
+    "Claude Code, signed in": async (engine, phone) => {
+      claudeScript(engine.folder, ["Opening…", ADDRESS, "Paste code here if prompted >"]);
+      await ask(phone, "agent.sign-in.away", { agent: "claude" });
+      engine.claude.state.signed = true;
+      await ask(phone, "agent.sign-in.code", { agent: "claude", code: PASTED });
+      await until(() => expect(engine.entry("claude").lastSignIn).toBe("finished"));
+    },
+    "Claude Code, its code refused": async (engine, phone) => {
+      claudeScript(engine.folder, [ADDRESS], { status: 1 });
+      await ask(phone, "agent.sign-in.away", { agent: "claude" });
+      await ask(phone, "agent.sign-in.code", { agent: "claude", code: PASTED });
+      await ask(phone, "agent.sign-in.code", { agent: "claude", code: PASTED });
+      await until(() => expect(engine.entry("claude").lastSignIn).toBe("code-refused"));
+    },
+    "Claude Code, failed": async (engine, phone) => {
+      claudeScript(engine.folder, [ADDRESS], { quit: true });
+      await ask(phone, "agent.sign-in.away", { agent: "claude" });
+      await until(() => expect(engine.entry("claude").lastSignIn).toBe("failed"));
+      await ask(phone, "agent.sign-in.code", { agent: "claude", code: PASTED });
+    },
+    "Codex, signed in": async (engine, phone) => {
+      placeCodex(engine.folder);
+      await ask(phone, "agent.sign-in.away", { agent: "codex" });
+      await ask(phone, "agent.sign-in.code", { agent: "codex", code: PASTED });
+      engine.codex.state.signed = true;
+      engine.codex.complete({ loginId: "login-1", success: true });
+      await until(() => expect(engine.entry("codex").lastSignIn).toBe("finished"));
+    },
+    "Codex, failed": async (engine, phone) => {
+      placeCodex(engine.folder);
+      await ask(phone, "agent.sign-in.away", { agent: "codex" });
+      engine.codex.complete({ loginId: "login-1", success: false, error: `no ${SHORT_CODE}` });
+      await until(() => expect(engine.entry("codex").lastSignIn).toBe("failed"));
+    },
+  };
+
+  it.each(Object.keys(runs))("are in the one answer and nowhere else: %s", async (name) => {
+    const printed: string[] = [];
+    onTestFinished(() => void vi.restoreAllMocks());
+    for (const method of ["log", "info", "warn", "error", "debug"] as const)
+      vi.spyOn(console, method).mockImplementation((...args) => void printed.push(args.join(" ")));
+    for (const stream of [process.stdout, process.stderr])
+      vi.spyOn(stream, "write").mockImplementation((chunk: unknown) => {
+        printed.push(String(chunk));
+        return true;
+      });
+    const engine = await awayEngine();
+    const phone = await engine.device();
+    await runs[name]!(engine, phone.peer);
+    await settle();
+    const secrets = [ADDRESS, DEVICE_PAGE, SHORT_CODE, PASTED];
+    const handed = name.startsWith("Codex") ? [DEVICE_PAGE, SHORT_CODE] : [ADDRESS];
+    // The device that asked got the address (and the short code) in one frame, the answer.
+    for (const secret of handed)
+      expect(phone.peer.texts.filter((text) => text.includes(secret))).toHaveLength(1);
+    const answer = JSON.parse(phone.peer.texts.find((text) => text.includes(handed[0]!))!) as Frame;
+    expect(answer).toMatchObject({ t: "answer", ok: true, value: { result: "started" } });
+    const elsewhere = [
+      ...phone.peer.texts.filter((text) => text !== JSON.stringify(answer)),
+      ...engine.me.texts,
+      JSON.stringify(engine.work.list()),
+      JSON.stringify(engine.record.shell()),
+      String(engine.server.lastError),
+      JSON.stringify(engine.server.lastError ?? null),
+      ...printed,
+    ].join("\n");
+    // The owner, a second client, followed the shell throughout and saw the sign-in run.
+    expect(engine.me.texts.some((text) => text.includes('"signingIn":true'))).toBe(true);
+    const db = new DatabaseSync(engine.path, { readOnly: true });
+    onTestFinished(() => db.close());
+    const tables = db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all()
+      .map((row) => String(row.name));
+    expect(tables).toEqual(expect.arrayContaining(["events", "receipts", "effects", "devices"]));
+    const rows = tables.map((table) =>
+      JSON.stringify(db.prepare(`SELECT * FROM "${table}"`).all()),
+    );
+    for (const secret of secrets) {
+      expect(elsewhere).not.toContain(secret);
+      for (const [index, table] of tables.entries())
+        expect(rows[index], table).not.toContain(secret);
+    }
+  });
+});

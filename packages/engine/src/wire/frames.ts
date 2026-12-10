@@ -275,12 +275,44 @@ export type TaskLine =
   | {
       kind: "skills-left";
       count: number;
+    }
+  /**
+   * `agent-warning`: the program of the agent `agent` (one of `AGENTS`) warned, in `text`: its
+   * words, one line, a path in them named only as one, cut to `LINE_WARNING_CHARS`; shown, never
+   * followed. At most `WARNING_LINES_A_TURN` a turn. The sentence names the program by
+   * `AGENT_NAMES`.
+   */
+  | {
+      kind: "agent-warning";
+      agent: BotAgent;
+      text: string;
+    }
+  /** `agent-warnings`: `count` more warnings of `agent`'s program in a turn than it names, said at its end. */
+  | {
+      kind: "agent-warnings";
+      agent: BotAgent;
+      count: number;
+    }
+  /**
+   * `tool-server-failed`: the bot's program said the tool server `name` did not start for the
+   * bot's session, the engine's own or one of the person's; once a session. `name` is one line, a
+   * path in it named only as one, cut to `LINE_TOOL_SERVER_CHARS`.
+   */
+  | {
+      kind: "tool-server-failed";
+      name: string;
     };
 
 /** The most characters of a skill's name a `skill-left` line shows; its path, twice that. */
 export const LINE_SKILL_CHARS = 100;
 /** At most this many `skill-left` lines a turn; one `skills-left` line counts the rest. */
 export const SKILL_LINES_A_TURN = 5;
+/** The most characters of a warning an `agent-warning` line shows. */
+export const LINE_WARNING_CHARS = 300;
+/** At most this many `agent-warning` lines a turn; one `agent-warnings` line counts the rest. */
+export const WARNING_LINES_A_TURN = 1;
+/** The most characters of a tool server's name a `tool-server-failed` line shows. */
+export const LINE_TOOL_SERVER_CHARS = 100;
 
 /**
  * A file a task's agent made, changed or removed, with what happened to it last: what `task.files`
@@ -361,6 +393,12 @@ export interface Turn {
   endedAt: number | null;
   failureKind: FailureKind | null;
   failureMessage: string | null;
+  /**
+   * For `model-refused`, the program's own words beside `failureMessage`, which is the line a person
+   * reads: one line, a path in them named only as one, cut to `FAILURE_TEXT_MAX_CHARS`. Not there
+   * when it gave none.
+   */
+  failureDetail?: string;
   /** When a usage limit resets, in milliseconds since the epoch. */
   resetsAt: number | null;
   /**
@@ -403,9 +441,21 @@ export interface AgentRequest {
 
 export const AGENTS = ["codex", "claude"] as const;
 export type BotAgent = (typeof AGENTS)[number];
+/** Each agent's program as a person knows it: what a line in a task names it. */
+export const AGENT_NAMES: Readonly<Record<BotAgent, string>> = {
+  codex: "Codex",
+  claude: "Claude Code",
+};
 /** `full`: the bot never asks. `ask`: it asks before acting. */
 export const PERMISSIONS = ["full", "ask"] as const;
 export type BotPermissions = (typeof PERMISSIONS)[number];
+/**
+ * The other bots a bot takes no new task from: `all`, or their ids. Absent, everyone may message
+ * it. A person sets it with `bot.update`; `closedTo: []` opens the bot to everyone again.
+ */
+export type BotClosedTo = "all" | readonly string[];
+/** A bot's `closedTo` names at most this many bots. */
+export const CLOSED_TO_MAX_BOTS = 64;
 
 export const PICTURE_FILES = ["picture.png", "picture.jpg", "picture.webp"] as const;
 export type PictureFile = (typeof PICTURE_FILES)[number];
@@ -430,6 +480,36 @@ export type BotFailure = BotErrorCode | "missing" | "interrupted";
 /** The line under a bot's name is at most this many characters, as a person sees them. */
 export const BOT_LABEL_MAX_CHARS = 40;
 
+/** The largest of the bot's own files that is read or written. */
+export const BOT_FILE_MAX_BYTES = 1024 * 1024;
+/** The longest `AGENTS.md` a new bot starts with, given or copied: as long as any file of its own. */
+export const INSTRUCTIONS_MAX_BYTES = BOT_FILE_MAX_BYTES;
+/** The longest `SOUL.md` a new bot starts with, given or copied: as long as its `AGENTS.md`. */
+export const SOUL_MAX_BYTES = INSTRUCTIONS_MAX_BYTES;
+/**
+ * The most one `bot.create` carries in its picture, job, instructions and soul together, counted
+ * as they go on the wire: the picture's base64, and the texts as JSON writes them. The largest
+ * picture fits with room for a job and some instructions, and a command this lets through fits a
+ * frame.
+ */
+export const BOT_CREATE_CONTENT_MAX_BYTES = 3 * 1024 * 1024;
+/** Why a `bot.create` is refused past `BOT_CREATE_CONTENT_MAX_BYTES`. */
+export const BOT_CONTENT_TOO_LARGE =
+  "The picture, job, instructions and soul are too large together.";
+
+// A control character other than a tab or a line break, which has no place in an instructions file
+// and would be six bytes on the wire: the largest text taken then fits a frame.
+// eslint-disable-next-line no-control-regex
+const NOT_IN_INSTRUCTIONS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
+/** Whether `text` holds a control character other than a tab or a line break. */
+export const hasForbiddenControlCharacter = (text: string): boolean =>
+  NOT_IN_INSTRUCTIONS.test(text);
+/** Why a bot's instructions or soul holding such a character is refused. */
+export const INSTRUCTIONS_CONTROL_REFUSED =
+  "A bot's instructions cannot hold a control character other than a tab or a line break.";
+export const SOUL_CONTROL_REFUSED =
+  "A bot's soul cannot hold a control character other than a tab or a line break.";
+
 /** What the shell carries of a bot. */
 export interface ShellBot {
   id: string;
@@ -444,6 +524,8 @@ export interface ShellBot {
   /** Its turns run in the agent's faster, costlier mode only when true. */
   fast: boolean;
   permissions: BotPermissions;
+  /** The other bots it takes no new task from; there only when set (see `BotClosedTo`). */
+  closedTo?: BotClosedTo;
   /** The subscription it runs on; its agent's default (whose id is the agent) unless one is named. */
   subscription: string;
   /** When it was made, from its `bot.json`: a bot made again under the same id has another. */
@@ -561,7 +643,7 @@ export interface ShellSubscription {
    */
   models: ShellModel[];
   modelsListed: boolean;
-  /** When that list was read; null while it has none. */
+  /** When that list was read; null while there is no list. */
   modelsAt: number | null;
 }
 
@@ -578,8 +660,13 @@ export interface ShellSubscription {
  */
 export type AgentState = "looking" | "ready" | "not-signed-in" | "not-found" | "unchecked";
 
-/** How the last sign-in the engine started ended: signed in, or not by its end. */
-export type SignInEnd = "finished" | "not-finished";
+/**
+ * How the last sign-in the engine started ended: signed in, or not by its end (stopped, or
+ * today's sign-in's time or program ended). An away sign-in also ends `code-refused` (a code was
+ * written and its program ended without signing in), `expired` (the engine's limit ended it, or
+ * the program said its code ran out) or `failed` (it ended any other way before signing in).
+ */
+export type SignInEnd = "finished" | "not-finished" | "code-refused" | "expired" | "failed";
 
 /**
  * A model an agent's program offers, as the program named it: text to show, never instructions.
@@ -590,6 +677,8 @@ export interface ShellModel {
   id: string;
   /** What the program calls it; the id when it gives none. */
   name: string;
+  /** What the program says of it, one line of at most `MODEL_DESCRIPTION_MAX_CHARS`, when it says anything. */
+  description?: string;
   isDefault: boolean;
   /** What the program takes for each effort, in its order; empty when the model takes none. */
   efforts: string[];
@@ -605,6 +694,8 @@ export const MODELS_MAX = 50;
 export const MODEL_EFFORTS_MAX = 10;
 /** The longest text of a model; a longer name is cut, a longer id or effort left out. */
 export const MODEL_TEXT_MAX_CHARS = 100;
+/** The longest description of a model; a longer one is cut. */
+export const MODEL_DESCRIPTION_MAX_CHARS = 200;
 
 /** What the shell carries of an agent's program, and what the engine can do to get it ready. */
 export interface ShellAgent {
@@ -613,12 +704,23 @@ export interface ShellAgent {
   /** The plan's short name, with `ready`, when the program reports one. */
   plan?: string;
   /**
+   * With `not-signed-in` only: `unreachable` when the program answered signed out and this
+   * session cannot reach where it keeps its sign-in on this Mac, so the person may be signed in
+   * at the screen.
+   */
+  signedOutBecause?: "unreachable";
+  /**
+   * The program's version as the last finished look learned it (Claude Code's `--version`), one
+   * line; not there when the look learns none, as Codex's does not.
+   */
+  version?: string;
+  /**
    * The models the program gave at the last look that listed them, kept in the record; empty
    * when it gave none, which `modelsListed` false says.
    */
   models: ShellModel[];
   modelsListed: boolean;
-  /** When that list was read; null before any look has read one. */
+  /** When that list was read; null while there is no list. */
   modelsAt: number | null;
   /** When the last look at it ended; null before the first. */
   lookedAt: number | null;

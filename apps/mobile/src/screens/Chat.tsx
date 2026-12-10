@@ -165,7 +165,7 @@ import { changesHere, modelChanges } from "../presentation/task-model.ts";
 import { TaskInfo } from "./TaskInfo.tsx";
 import { useRuntime } from "../runtime.ts";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
-import { canLoadFiles } from "../presentation/bot-files.ts";
+import { canLoadHere } from "../presentation/bot-files.ts";
 import { rowsOnScreen } from "../presentation/sent-files.ts";
 import {
   failureInChat,
@@ -893,7 +893,10 @@ export function Chat({
   const generation = generationOf(redact);
   // A bot's files are read only from the gateway whose history drew them (`historyStamps`).
   const files = transcript
-    ? { drawnOn: readOn(transcript.items), canLoad: canLoadFiles(state.connection.gatewayUrl) }
+    ? {
+        drawnOn: readOn(transcript.items),
+        canLoad: canLoadHere(runtime.engine === true, state.connection.gatewayUrl),
+      }
     : undefined;
   const online = state.connection.status === "connected";
   const link = { connected: online, closed: state.connection.status === "disconnected" };

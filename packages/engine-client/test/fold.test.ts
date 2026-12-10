@@ -139,6 +139,37 @@ describe("the task record", () => {
   });
 });
 
+describe("a turn's handed flag", () => {
+  const sent = (messageId: string, ordinal: number, startsTurn?: string) =>
+    event("message.sent", {
+      messageId,
+      role: "person",
+      text: "Hi",
+      ordinal,
+      ...(startsTurn === undefined ? {} : { startsTurn }),
+    });
+  const turn = (record: TaskRecord, id: string) => record.turns.find((each) => each.id === id)!;
+
+  it("is set by a turn.handed event on its own", () => {
+    const began = applyEvents(empty, [sent("m1", 1, "u1"), event("turn.began", { turnId: "u1" })]);
+    expect(turn(began, "u1").handed).toBe(false);
+    const handed = applyEvents(began, [event("turn.handed", { turnId: "u1" })]);
+    expect(turn(handed, "u1").handed).toBe(true);
+  });
+
+  it("stays for a steered message queued again, through its turn's start", () => {
+    const record = applyEvents(empty, [
+      sent("m1", 1, "u1"),
+      event("turn.began", { turnId: "u1", handed: true }),
+      sent("m2", 2),
+      event("turn.queued", { turnId: "u2", messageId: "m2", handed: true }),
+    ]);
+    expect(turn(record, "u2").handed).toBe(true);
+    const began = applyEvents(record, [event("turn.began", { turnId: "u2" })]);
+    expect(turn(began, "u2").handed).toBe(true);
+  });
+});
+
 describe("streamed text after a drop", () => {
   it("gives way to a snapshot that holds more of the message, and goes when its turn ends", () => {
     const queued = event("message.sent", {

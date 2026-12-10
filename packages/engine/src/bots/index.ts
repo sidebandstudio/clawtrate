@@ -17,11 +17,13 @@ import {
 } from "node:fs";
 import { opendir } from "node:fs/promises";
 import { join } from "node:path";
+import { pathFacts, type PathFacts } from "@clawtrate/agents";
 import {
   AGENTS,
   BOT_FOLDER,
   PICTURE_MAX_BYTES,
   botJson,
+  checkClosedTo,
   checkLabel,
   checkName,
   checkFast,
@@ -32,14 +34,17 @@ import {
   parseBot,
   PERMISSIONS,
   PICTURE_FILES,
+  withClosedTo,
   withLabel,
   type Bot,
   type BotAgent,
+  type BotClosedTo,
   type BotPermissions,
   type PictureFile,
   type PictureInput,
 } from "./bot.ts";
 import {
+  asMessage,
   BotError,
   codeOf,
   entryAt,
@@ -70,7 +75,15 @@ import {
   type LeftSkill,
   type SkillCalls,
 } from "./skills.ts";
-import type { FolderEntry } from "../wire/frames.ts";
+import {
+  BOT_FILE_MAX_BYTES,
+  hasForbiddenControlCharacter,
+  INSTRUCTIONS_CONTROL_REFUSED,
+  INSTRUCTIONS_MAX_BYTES,
+  SOUL_CONTROL_REFUSED,
+  SOUL_MAX_BYTES,
+  type FolderEntry,
+} from "../wire/frames.ts";
 
 export { BOT_CREATE_CONTENT_MAX_BYTES, BOT_LABEL_MAX_CHARS, PICTURE_MAX_BYTES } from "./bot.ts";
 export type {
@@ -93,12 +106,7 @@ export {
 
 /** The largest `bot.json` that is read. */
 export const BOT_JSON_MAX_BYTES = 64 * 1024;
-/** The largest of the bot's own files that is read or written. */
-export const BOT_FILE_MAX_BYTES = 1024 * 1024;
-/** The longest `AGENTS.md` a new bot starts with, given or copied: as long as any file of its own. */
-export const INSTRUCTIONS_MAX_BYTES = BOT_FILE_MAX_BYTES;
-/** The longest `SOUL.md` a new bot starts with, given or copied: as long as its `AGENTS.md`. */
-export const SOUL_MAX_BYTES = INSTRUCTIONS_MAX_BYTES;
+export { BOT_FILE_MAX_BYTES, INSTRUCTIONS_MAX_BYTES, SOUL_MAX_BYTES };
 /** Why a job given beside a soul is refused: a bot's job is its `SOUL.md`, one text. */
 export const SOUL_IS_JOB = "a bot's soul is its job: give one or the other";
 /** The largest skill folder, all its files together, that is brought over or copied. */
@@ -182,6 +190,11 @@ export interface BotChange {
   effort?: string | null;
   fast?: boolean;
   permissions?: BotPermissions;
+  /**
+   * What the record says it is closed to; absent or `[]`, it is open. The file's own is never kept:
+   * the record's is the one that holds.
+   */
+  closedTo?: BotClosedTo;
 }
 
 export interface BotFile {
@@ -398,7 +411,9 @@ export function moveBot(
     const calls = { ...SYSTEM_CALLS, ...given };
     const { folder, bot } = openBot(root, from);
     renameOntoClaim(folder, claimExact(root, to, calls), calls);
-    const moved = { ...bot, id: to };
+    // Adopted under a new id, open to everyone.
+    const { closedTo: _closedTo, ...open } = bot;
+    const moved = { ...open, id: to };
     writeFile(walk(join(root, to), [], false) as Folder[], "bot.json", botJson(moved));
     flushFolder(root);
     return repairBot(root, to);
@@ -417,22 +432,21 @@ function removeStaleCreates(root: string): void {
   }
 }
 
-// A control character other than a tab or a line break, which has no place in an instructions file
-// and would be six bytes on the wire: the largest text taken then fits a frame.
-// eslint-disable-next-line no-control-regex
-const NOT_IN_INSTRUCTIONS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
-
-/** Text a new bot's file starts with, checked as `checkInstructions` says, named `what`. */
-function fileText(text: unknown, what: string, verb: "is" | "are", max: number): string {
+/**
+ * Text a new bot's file starts with, checked as `checkInstructions` says, named `what`; refused
+ * with `control` when it holds a control character.
+ */
+function fileText(
+  text: unknown,
+  what: string,
+  verb: "is" | "are",
+  max: number,
+  control: string,
+): string {
   if (typeof text !== "string" || !text.isWellFormed()) {
     throw new BotError("invalid", `a bot's ${what} ${verb} text`);
   }
-  if (NOT_IN_INSTRUCTIONS.test(text)) {
-    throw new BotError(
-      "invalid",
-      `a bot's ${what} cannot hold a control character other than a tab or a line break`,
-    );
-  }
+  if (hasForbiddenControlCharacter(text)) throw new BotError("invalid", asMessage(control));
   if (Buffer.byteLength(text) > max)
     throw new BotError("too-large", `the ${what} ${verb} too long`);
   return text;
@@ -443,10 +457,11 @@ function fileText(text: unknown, what: string, verb: "is" | "are", max: number):
  * line break, at most `INSTRUCTIONS_MAX_BYTES`. It is a file's content, so it is never changed.
  */
 export const checkInstructions = (text: unknown): string =>
-  fileText(text, "instructions", "are", INSTRUCTIONS_MAX_BYTES);
+  fileText(text, "instructions", "are", INSTRUCTIONS_MAX_BYTES, INSTRUCTIONS_CONTROL_REFUSED);
 
 /** Text a new bot's `SOUL.md` can start with: checked as instructions are, at most `SOUL_MAX_BYTES`. */
-export const checkSoul = (text: unknown): string => fileText(text, "soul", "is", SOUL_MAX_BYTES);
+export const checkSoul = (text: unknown): string =>
+  fileText(text, "soul", "is", SOUL_MAX_BYTES, SOUL_CONTROL_REFUSED);
 
 /** The bot's `AGENTS.md` as it is now, its bytes; empty when it has none. Never through a link. */
 function instructionsOf(root: string, id: string): Uint8Array {
@@ -699,14 +714,15 @@ export function listBots(root: string): BotList {
 }
 
 /**
- * Renames the bot or changes its label, agent, model, effort, fast or permissions: one write of
- * `bot.json`.
+ * Renames the bot or changes its label, agent, model, effort, fast, permissions or closedTo: one
+ * write of `bot.json`.
  */
 export function updateBot(root: string, id: string, change: BotChange): Bot {
   return guard(label(id), () => {
     const { folders, bot } = openBot(root, id, true);
-    const { label: _label, ...rest } = bot;
+    const { label: _label, closedTo: _closedTo, ...rest } = bot;
     const label = change.label === undefined ? (bot.label ?? null) : checkLabel(change.label);
+    const closedTo = change.closedTo === undefined ? null : checkClosedTo(change.closedTo, id);
     const next: Bot = {
       ...rest,
       name: change.name === undefined ? bot.name : checkName(change.name),
@@ -719,18 +735,32 @@ export function updateBot(root: string, id: string, change: BotChange): Bot {
         change.permissions === undefined
           ? bot.permissions
           : checkOneOf(PERMISSIONS, change.permissions, "permissions"),
+      ...withClosedTo(closedTo),
     };
     writeFile(folders, "bot.json", botJson(next));
     return next;
   });
 }
 
-/** Gives the bot a picture file or a description, or none, and removes a picture file it replaced. */
-export function setPicture(root: string, id: string, input: PictureInput | null): Bot {
+/**
+ * Gives the bot a picture file or a description, or none, and removes a picture file it replaced.
+ * `bot.json` keeps `closedTo` as the record says it is, never as the file has it.
+ */
+export function setPicture(
+  root: string,
+  id: string,
+  input: PictureInput | null,
+  closedTo: BotClosedTo | null = null,
+): Bot {
   return guard(label(id), () => {
     const { folder, folders, bot } = openBot(root, id, true);
     const picture = input === null ? undefined : checkPicture(input);
-    const next: Bot = { ...bot, picture: picture?.picture ?? null };
+    const { closedTo: _closedTo, ...rest } = bot;
+    const next: Bot = {
+      ...rest,
+      picture: picture?.picture ?? null,
+      ...withClosedTo(checkClosedTo(closedTo, id)),
+    };
     if (picture?.bytes !== undefined) writeFile(folders, next.picture as string, picture.bytes);
     writeFile(folders, "bot.json", botJson(next));
     for (const file of PICTURE_FILES) {
@@ -1030,13 +1060,7 @@ export function readBotPiece(
   });
 }
 
-/** What is at a path in a bot's folder, looked at without following a link. */
-export interface PathFacts {
-  /** The plain file's size; null when no plain file is reached. */
-  size: number | null;
-  /** A link at some part of the way, the last included: the file is not inside the folder. */
-  linked: boolean;
-}
+export type { PathFacts };
 
 /**
  * What is at each path in the bot's folder, each part looked at in turn and no link followed;
@@ -1052,18 +1076,7 @@ export function botPathFacts(root: string, id: string, paths: readonly string[])
   }
   return paths.map((path): PathFacts => {
     try {
-      const parts = partsInside(path);
-      let at = folder;
-      for (const [index, part] of parts.entries()) {
-        at = join(at, part);
-        const entry = entryAt(at);
-        if (entry === undefined) return none;
-        if (entry.isSymbolicLink()) return { size: null, linked: true };
-        if (index === parts.length - 1)
-          return { size: entry.isFile() ? entry.size : null, linked: false };
-        if (!entry.isDirectory()) return none;
-      }
-      return none;
+      return pathFacts(folder, partsInside(path));
     } catch {
       return none;
     }

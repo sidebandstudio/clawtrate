@@ -17,6 +17,7 @@ import {
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   ipcMain,
   type IpcMainInvokeEvent,
@@ -32,7 +33,7 @@ import {
   utilityProcess,
   type WebContents,
 } from "electron";
-import { fileTooLarge, NotAvailable } from "@clawtrate/engine-client";
+import { fileTooLarge, NotAvailable, type EngineSocket } from "@clawtrate/engine-client";
 import { MAX_SENT_FILE_BYTES } from "@clawtrate/engine/wire";
 import { execFile } from "node:child_process";
 import {
@@ -57,7 +58,9 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
+import { hostname } from "node:os";
 import { join } from "node:path";
+import { WebSocket } from "ws";
 import { pathToFileURL } from "node:url";
 import { STATE_FILE } from "@clawtrate/core/node";
 import { applyUnreadBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
@@ -76,6 +79,11 @@ import {
 import { OpenedPictures } from "./open-picture.ts";
 import { answerPhoneCommand, isPhoneCommand } from "./phone-commands.ts";
 import { answerSetupCodeCommand, isSetupCodeCommand } from "./setup-code-commands.ts";
+import {
+  answerOtherComputerCommand,
+  isOtherComputerCommand,
+  pastedSetupLink,
+} from "./other-computer-commands.ts";
 import {
   answerClaudeCodeCommand,
   ClaudeCodeMoves,
@@ -130,9 +138,14 @@ import {
   readDevConnection,
   selectInstance,
   startHostRuntime,
-  type EngineHostRuntime,
   type HostRuntime,
 } from "../host/runtime.ts";
+import {
+  deviceNameOf,
+  sealedComputerStore,
+  withOtherComputer,
+  type OtherComputerRuntime,
+} from "../host/other-computer.ts";
 import { engineAgents, engineHome, engineReachesHome, ON_ENGINE } from "../engine/mode.ts";
 import {
   startDesktopEngine,
@@ -204,8 +217,8 @@ function openExternally(raw: string): void {
 let runtime: HostRuntime | null = null;
 /** The engine's process and its client, from the moment it starts: what a quit stops. */
 let engineProcess: DesktopEngine | null = null;
-/** The engine, in a process of its own, and its client, once it listens. */
-let engine: EngineHostRuntime | null = null;
+/** The engine, in a process of its own, or another computer's, and its client, once it listens. */
+let engine: OtherComputerRuntime | null = null;
 
 /** This Mac for the bot (`computer.ts`): the helper, the prompts and the pill; null off a Mac. */
 const thisMacHost = computerHost(
@@ -829,7 +842,19 @@ async function startOnEngine(): Promise<boolean> {
     if (!quitting) app.exit(1);
     return false;
   }
-  engine = started;
+  // Another computer's engine, paired by its setup link: its session sealed as this device's
+  // credentials are, else kept only while the app runs.
+  engine = await withOtherComputer({
+    local: started,
+    store: sealedComputerStore(
+      join(app.getPath("userData"), "other-computer"),
+      usesSecureStorage(SETUP, process.platform, KEYCHAIN_CHECK, hasSwitch(MOCK_KEYCHAIN_SWITCH))
+        ? safeStorageBox(safeStorage, process.platform)
+        : null,
+    ),
+    open: (url) => new WebSocket(url) as unknown as EngineSocket,
+    deviceName: deviceNameOf(hostname()),
+  });
   return true;
 }
 
@@ -1030,6 +1055,9 @@ async function main(): Promise<void> {
     // the device it let in, only while that page is still there, and every outcome is a value
     // with a kind, never a rejection (F-506).
     if (isPhoneCommand(command)) return answerPhoneCommand(command, gateway(), stillAppPage(event));
+    // Another computer's setup link is a credential: the same guard, and only values come back.
+    if (isOtherComputerCommand(command))
+      return answerOtherComputerCommand(command, engine, stillAppPage(event));
     // A pasted setup code is a credential too: the same guard, and only kinds come back (F-508).
     if (isSetupCodeCommand(command))
       return answerSetupCodeCommand(command, gateway().setup, stillAppPage(event));
@@ -1162,6 +1190,14 @@ async function main(): Promise<void> {
     (path) => shell.openPath(path),
   );
   app.on("will-quit", () => pictures.clear());
+  // Paste in Connect to another computer: only a setup link leaves the clipboard, only for the
+  // app's own page; the page itself can't read the clipboard.
+  ipcMain.handle("clawtrate:pasteSetupLink", async (event) => {
+    const still = stillAppPage(event);
+    if (!still()) return null;
+    const link = pastedSetupLink(await clipboard.readText());
+    return still() ? link : null;
+  });
   ipcMain.handle("clawtrate:openPicture", (event, raw: unknown) => {
     if (!fromAppPage(event)) throw new Error("not the app's page");
     return pictures.open(raw);

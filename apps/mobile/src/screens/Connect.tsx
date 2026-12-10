@@ -71,7 +71,7 @@ import {
 } from "../setup-code.ts";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { useRuntime } from "../runtime.ts";
-import { isLoopback } from "../engine-link.ts";
+import { gatewayLoopback, isEngineLink, type EngineLink } from "../engine-link.ts";
 import {
   ClockRow,
   ScreenContent,
@@ -721,8 +721,15 @@ function CameraScan({
 
 type CodePage =
   | { name: "scan" }
-  | { name: "paste"; note?: string; problem?: SetupCodeProblem; engineHost?: string }
-  | { name: "review"; url: string; expiresAtMs: number; engine?: true }
+  | {
+      name: "paste";
+      note?: string;
+      problem?: SetupCodeProblem;
+      engineHost?: string;
+      /** The refused code was an engine's link: only another code can follow, never Advanced. */
+      engineLink?: true;
+    }
+  | { name: "review"; url: string; expiresAtMs: number; engine?: EngineLink }
   | { name: "connecting" };
 
 export function SetupCodeEntry({
@@ -777,10 +784,17 @@ export function SetupCodeEntry({
     if ("problem" in found) {
       if (from === "scan") {
         setScanNotice(found.problem === "invalid" ? C.unreadable : C.problems[found.problem]);
-      } else showPage({ name: "paste", problem: found.problem });
+      } else
+        showPage({
+          name: "paste",
+          problem: found.problem,
+          // Told by the link's form, not the runtime's mode: before joining, it isn't on one.
+          ...(isEngineLink(candidate) && { engineLink: true }),
+        });
     } else if (selection.choose(found.review)) {
       const { url, expiresAtMs } = found.review;
-      showPage({ name: "review", url, expiresAtMs, ...(found.review.engine && { engine: true }) });
+      const { engine } = found.review;
+      showPage({ name: "review", url, expiresAtMs, ...(engine && { engine }) });
     }
   };
   const scan = ({ count, value }: { count: number; value?: string }) => {
@@ -806,7 +820,7 @@ export function SetupCodeEntry({
   };
   const connect = async () => {
     // An engine's code fails on this page, in its own words: there is no gateway setup to show.
-    const engineHost = page.name === "review" && page.engine ? new URL(page.url).host : undefined;
+    const engineHost = page.name === "review" ? page.engine?.host : undefined;
     const found = selection.take(Date.now());
     if (!found) return;
     if ("problem" in found) {
@@ -843,9 +857,18 @@ export function SetupCodeEntry({
     );
   }
 
-  const address = page.name === "review" ? new URL(page.url).host : null;
+  // An engine's host is drawn as its link was read; a gateway's as its address is parsed.
+  const address = page.name === "review" ? (page.engine?.host ?? new URL(page.url).host) : null;
+  const here =
+    page.name === "review" && address !== null
+      ? page.engine
+        ? page.engine.loopback
+        : gatewayLoopback(address)
+      : false;
   const back = page.name === "review" ? restart : () => leave(onBack);
   const paste = page.name === "paste";
+  const engineCode =
+    page.name === "paste" && (page.engineHost !== undefined || page.engineLink === true);
   const content = (
     <Column
       testID={`setup-code-${page.name}`}
@@ -925,7 +948,7 @@ export function SetupCodeEntry({
               onPress={restart}
             />
           )}
-          {!engine && (
+          {!engine && !engineCode && (
             <Button
               label={C.advanced}
               variant="quiet"
@@ -940,9 +963,9 @@ export function SetupCodeEntry({
         <>
           <Txt
             testID="setup-code-address"
-            accessibilityLabel={(isLoopback(address) ? C.addressHere : C.address)(address)}
+            accessibilityLabel={(here ? C.addressHere : C.address)(address)}
           >
-            {(isLoopback(address) ? C.addressHere : C.address)(breakableAddress(address))}
+            {(here ? C.addressHere : C.address)(breakableAddress(address))}
           </Txt>
           {/* An engine's link says only where it leads: when its code was made, the phone can't tell. */}
           {!page.engine && (

@@ -11,10 +11,20 @@ export {
   COMMAND_TEXT_MAX_CHARS,
   COMMANDS_MAX,
   isCommandName,
+  KEPT_OWN_COMMANDS,
+  type OfferedCommand,
 } from "./commands.ts";
 export { guardMarks, mark, MARKS, type MarkName } from "./marks.ts";
+export { isFileInside, pathFacts, type PathFacts } from "./paths.ts";
 export { ProgramNotFoundError, programOnPath } from "./find.ts";
-export { CLAUDE_HOME_VARIABLE, CLAUDE_SIGN_IN } from "./claude/launch.ts";
+export {
+  CLAUDE_HOME_VARIABLE,
+  CLAUDE_SIGN_IN,
+  CLAUDE_SIGN_IN_AWAY,
+  claudeSignInAddress,
+  SIGN_IN_ADDRESS_MAX_CHARS,
+  SIGN_IN_BROWSER,
+} from "./claude/launch.ts";
 export { CODEX_HOME_VARIABLE, CODEX_PLANS, CODEX_SIGN_IN } from "./codex/launch.ts";
 export {
   cleanName,
@@ -39,10 +49,18 @@ export {
   type ReplayPlayer,
 } from "./replay/player.ts";
 export { CodexAdapter, type CodexAdapterOptions } from "./codex/adapter.ts";
-export { readCodexAccount, type CodexAccount } from "./codex/account.ts";
+export {
+  DEVICE_CODE_MAX_CHARS,
+  readCodexAccount,
+  startCodexDeviceSignIn,
+  type CodexAccount,
+} from "./codex/account.ts";
 export { ClaudeAdapter, type ClaudeAdapterOptions } from "./claude/adapter.ts";
 export {
   CLAUDE_PLANS,
+  KEYCHAIN_LIST_MAX_CHARS,
+  KEYCHAIN_LIST_WAIT_MS,
+  loginKeychainUnreachable,
   readClaudeStatus,
   type ClaudeStatus,
   type RunClaudeCommand,

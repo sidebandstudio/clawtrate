@@ -2,9 +2,9 @@
 // instead of a development gateway. The real engine in a home of its own, its bots' agent
 // scripted, and an owner's secret made for this run alone.
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { WebSocket } from "ws";
 import {
   ScriptedAgent,
@@ -12,8 +12,9 @@ import {
   type AgentModel,
   type AgentSession,
   type OpenSessionInput,
+  type ToolServer,
 } from "../../../packages/agents/src/index.ts";
-import type { BridgeSession } from "@clawtrate/core";
+import type { BridgeSession, ClawtrateState } from "@clawtrate/core";
 import {
   createEngineClient,
   createEngineSession,
@@ -62,9 +63,48 @@ export const ENGINE_SKILLS = [
   { name: "review", kind: "command", description: "Reviews the changes." },
 ] as const;
 
+/** A task's second message that has its bot hand over `HANDED`, a picture and a file. */
+export const ENGINE_HAND_OVER = "Send me the chart and the notes";
+/** A 1×1 PNG and a short Markdown file, by their paths in the turn's folder. */
+export const HANDED = {
+  "out/chart.png": Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    "base64",
+  ),
+  "notes.md": Buffer.from("# Beds\n\nTomatoes first, then the beans.\n"),
+};
+
+/** Each pause's wake, in the order they began: a hand-over ends its own turn's pause. */
+const pauses: Array<() => void> = [];
+
+/** Writes each file in the turn's folder and calls the engine's `send_file` as that turn. */
+async function handOver(cwd: string, server: ToolServer) {
+  for (const [path, bytes] of Object.entries(HANDED)) {
+    mkdirSync(dirname(join(cwd, path)), { recursive: true });
+    writeFileSync(join(cwd, path), bytes);
+    const answer = await fetch(server.url, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${server.bearerToken}`,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "send_file", arguments: { path } },
+      }),
+    });
+    const { result } = (await answer.json()) as { result?: { isError?: boolean } };
+    if (!result || result.isError === true) throw new Error(`send_file refused ${path}`);
+  }
+}
+
 /**
  * A scripted agent whose program a look finds signed in, with its models. A session of a bot with
- * the talker's job runs the talker's script instead.
+ * the talker's job runs the talker's script instead. A turn asked for `ENGINE_HAND_OVER` hands its
+ * files over while its pause holds it, then goes on to its end.
  */
 class LookedAgent extends ScriptedAgent {
   readonly #talker = new ScriptedAgent({
@@ -80,18 +120,37 @@ class LookedAgent extends ScriptedAgent {
     return { found: true, signedIn: true, models: ENGINE_MODELS };
   }
 
-  override openSession(input?: OpenSessionInput): Promise<AgentSession> {
-    return input?.instructions.includes(ENGINE_TALKER)
-      ? this.#talker.openSession(input)
-      : super.openSession(input);
+  override async openSession(input?: OpenSessionInput): Promise<AgentSession> {
+    if (input?.instructions.includes(ENGINE_TALKER)) return this.#talker.openSession(input);
+    const session = await super.openSession(input);
+    const server = input?.toolServer;
+    if (input === undefined || server === undefined) return session;
+    const start = session.startTurn.bind(session);
+    session.startTurn = async (turn) => {
+      const before = pauses.length;
+      await start(turn);
+      // The turn's pause began as it started: only that one is ended.
+      const wake = pauses.length > before ? pauses[pauses.length - 1] : undefined;
+      if (!turn.text.includes(ENGINE_HAND_OVER) || wake === undefined) return;
+      void handOver(input.cwd, server)
+        .catch((error: unknown) => console.error(`The hand-over failed: ${String(error)}`))
+        .finally(wake);
+    };
+    return session;
   }
 }
 
 const WAIT_MS = 15 * 60_000;
 /** How long the owner's client may take to be let in. */
 const WELCOME_MS = 30_000;
+/** How long the owner waits for a task to come to what it waits for. */
+const SETTLE_MS = 120_000;
 const clock = {
-  sleep: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref()),
+  sleep: (ms: number) =>
+    new Promise<void>((resolve) => {
+      pauses.push(resolve);
+      setTimeout(resolve, ms).unref();
+    }),
 };
 
 export async function serveEngine() {
@@ -254,6 +313,78 @@ export function engineTask(url: string, credential: string, botId: string, text:
   return asOwner(url, credential, async (_client, session) => {
     const { key } = await session.apply({ type: "createTask", botId, text, label: null });
     return key;
+  });
+}
+
+/** Resolves once `pick` finds what it waits for in the owner's client, or rejects after a while. */
+function settled<T>(client: EngineClient, what: string, pick: (state: ClawtrateState) => T) {
+  return new Promise<Exclude<T, false | null | undefined>>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      stop();
+      reject(new Error(`The engine didn't show ${what} within ${SETTLE_MS / 1000} s.`));
+    }, SETTLE_MS);
+    const check = () => {
+      const found = pick(client.state);
+      if (found === undefined || found === null || found === false) return;
+      clearTimeout(timer);
+      stop();
+      resolve(found as Exclude<T, false | null | undefined>);
+    };
+    const stop = client.store.subscribe(check);
+    check();
+  });
+}
+
+/**
+ * A task of the bot's in which it handed over `HANDED`, as the owner asked in its second message:
+ * resolves with its key once its bot's picture and file are both in it.
+ */
+export function engineHandedFiles(url: string, credential: string, botId: string) {
+  return asOwner(url, credential, async (client, session) => {
+    const { key } = await session.apply({
+      type: "createTask",
+      botId,
+      text: "Plan the beds",
+      label: null,
+    });
+    await session.apply({ type: "openSession", key });
+    const runs = (state: ClawtrateState) => state.transcripts[key]?.runs ?? [];
+    await settled(client, "the first reply", (state) => runs(state)[0]?.state === "completed");
+    await session.apply({
+      type: "sendMessage",
+      key,
+      text: ENGINE_HAND_OVER,
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await settled(client, "the handed-over picture and file", (state) => {
+      const items = state.transcripts[key]?.items ?? [];
+      return (
+        items.some((item) => (item.pictures?.length ?? 0) > 0) &&
+        items.some((item) => (item.files?.length ?? 0) > 0) &&
+        runs(state)[1]?.state === "completed"
+      );
+    });
+    return key;
+  });
+}
+
+/** The person's messages of a task as the engine serves them: words, files and links. */
+export function engineSent(url: string, credential: string, key: string) {
+  return asOwner(url, credential, async (client, session) => {
+    await session.apply({ type: "openSession", key });
+    const items = await settled(
+      client,
+      "the task's history",
+      (state) => state.transcripts[key]?.status === "ready" && state.transcripts[key]!.items,
+    );
+    return items
+      .filter((item) => item.role === "user")
+      .map((item) => ({
+        text: item.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join(""),
+        files: (item.attachments ?? []).map((file) => file.fileName),
+        links: (item.links ?? []).map((link) => link.key),
+      }));
   });
 }
 

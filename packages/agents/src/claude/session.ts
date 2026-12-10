@@ -14,7 +14,6 @@ import type {
   SlashCommand,
 } from "@anthropic-ai/claude-agent-sdk";
 import type {
-  AgentCommand,
   AgentEvent,
   AgentSession,
   LimitWindow,
@@ -28,7 +27,7 @@ import type {
   TurnInput,
 } from "../adapter.ts";
 import { Secrets } from "../codex/scrub.ts";
-import { agentCommands } from "../commands.ts";
+import { agentCommands, KEPT_OWN_COMMANDS, type OfferedCommand } from "../commands.ts";
 import { turnText } from "../context.ts";
 import { isPicture } from "../files.ts";
 import { OpenWork } from "../settle.ts";
@@ -140,7 +139,11 @@ export class ClaudeSession implements AgentSession {
     this.#deps = deps;
     this.#secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);
     this.#translator = new Translator(this.#secrets);
-    this.#asks = new Asks((event) => this.#emit(event), input.permissionMode === "ask");
+    this.#asks = new Asks(
+      (event) => this.#emit(event),
+      input.permissionMode === "ask",
+      input.filesFolder,
+    );
     const resumed = input.resumeSessionId;
     this.#resuming = resumed !== undefined;
     this.#inForce = {
@@ -342,7 +345,18 @@ export class ClaudeSession implements AgentSession {
         this.#deps.log(`Claude Code could not reach tool server "${TOOL_SERVER_NAME}"`);
       }
       if (message.session_id !== this.#state.agentSessionId) {
-        this.#emit({ type: "session", status: "ready", agentSessionId: message.session_id });
+        // What it said it runs on: its model, and its fast mode's state as its tier; no effort.
+        const { model, fast_mode_state: tier } = message as {
+          model?: unknown;
+          fast_mode_state?: unknown;
+        };
+        this.#emit({
+          type: "session",
+          status: "ready",
+          agentSessionId: message.session_id,
+          ...(typeof model === "string" && model !== "" ? { model } : {}),
+          ...(typeof tier === "string" && tier !== "" ? { tier } : {}),
+        });
       }
       const listed = (value: unknown) => (Array.isArray(value) ? (value as string[]) : null);
       this.#offers.names = listed(message.slash_commands);
@@ -372,16 +386,23 @@ export class ClaudeSession implements AgentSession {
    * Reports what Claude Code offers, from its first frame on, when it differs from the last
    * report: its full rows (from the start request's answer, then from each change) or, until it
    * has given them, the names that frame lists. A name the frame lists among its skills is a
-   * skill; one it says only works in its own terminal is left out.
+   * skill; one it says only works in its own terminal is left out. A row marked `builtin` is
+   * Claude Code's own, a skill too; a row without it is the person's, the bot's, a plugin's or a
+   * tool server's, but only when some row in the list is marked: a list that marks none (names
+   * alone, or a Claude Code that does not mark) counts every command in it, though no skill and
+   * no plugin's `plugin:name`, as Claude Code's own. Of its own only the names `KEPT_OWN_COMMANDS` gives are kept.
    */
   #offered() {
     const { rows, names } = this.#offers;
     if (names === null) return;
     const skills = new Set(this.#offers.skills);
     const terminal = new Set(this.#offers.terminal);
-    const given: readonly Pick<SlashCommand, "name" | "description" | "argumentHint">[] =
-      rows ?? names.map((name) => ({ name, description: "", argumentHint: "" }));
-    const entries: AgentCommand[] = given.flatMap((row) =>
+    const given: readonly Pick<
+      SlashCommand,
+      "name" | "description" | "argumentHint" | "builtin"
+    >[] = rows ?? names.map((name) => ({ name, description: "", argumentHint: "" }));
+    const marked = given.some((row) => row?.builtin === true);
+    const entries: OfferedCommand[] = given.flatMap((row) =>
       typeof row !== "object" || row === null || terminal.has(row.name)
         ? []
         : [
@@ -390,10 +411,13 @@ export class ClaudeSession implements AgentSession {
               kind: skills.has(row.name) ? "skill" : "command",
               description: row.description,
               hint: row.argumentHint,
+              builtin: marked
+                ? row.builtin === true
+                : !skills.has(row.name) && !row.name.includes(":"),
             },
           ],
     );
-    const commands = agentCommands(entries);
+    const commands = agentCommands(entries, KEPT_OWN_COMMANDS.claude);
     const shown = JSON.stringify(commands);
     if (shown === this.#reported) return;
     this.#reported = shown;
@@ -498,7 +522,9 @@ export class ClaudeSession implements AgentSession {
   /**
    * The note first, then any file that is not sent as a picture named in a marked line, then the
    * tasks the person linked in another marked line, then the person's words (a command's words
-   * first, those lines after); each picture ahead of them all, as a picture.
+   * first, those lines after); each picture ahead of them all, as a picture. Words that start with
+   * "/" but are not one of the commands kept are sent with `client_composed`, which Claude Code
+   * delivers as written, with no command run (nor an `@path` expanded) for that message.
    */
   #message(input: SteerInput & Pick<TurnInput, "context" | "command">): SDKUserMessage {
     const pictures: PictureBlock[] = [];
@@ -514,11 +540,13 @@ export class ClaudeSession implements AgentSession {
         ? text
         : [...pictures, ...(text === "" ? [] : [{ type: "text" as const, text }])];
     const uuid = this.#deps.newUuid() as NonNullable<SDKUserMessage["uuid"]>;
+    const plain = input.command !== true && /^\s*\//u.test(text);
     return {
       type: "user",
       message: { role: "user", content },
       parent_tool_use_id: null,
       uuid,
+      ...(plain ? { client_composed: true as const } : {}),
     };
   }
 

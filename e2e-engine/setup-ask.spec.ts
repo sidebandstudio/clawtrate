@@ -1,9 +1,9 @@
 // New bot's "Create and set up" on the engine: the new bot's main conversation opens with the ask
-// to set itself up, and the scripted agent answers it.
+// to set itself up, one sentence that doesn't repeat the job (the bot has it as its instructions),
+// and the scripted agent answers it.
 
 import { expect, test } from "@playwright/test";
-import { setupMessage } from "../packages/core/src/index.ts";
-import { notAskedWords } from "../packages/ui/src/bots/setup-ask.ts";
+import { MADE_SETUP_ASK, notAskedWords } from "../packages/ui/src/bots/setup-ask.ts";
 import { stopChild } from "../e2e/global-setup.ts";
 import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
 import { seedBot } from "./seed.ts";
@@ -38,7 +38,8 @@ test("Create and set up asks the new bot, in its main conversation, and the bot 
     await expect(dialog).toHaveCount(0);
 
     const transcript = page.getByTestId("transcript");
-    await expect(transcript.getByText(setupMessage(JOB).split("\n")[0]!)).toHaveCount(1);
+    await expect(transcript.getByText(MADE_SETUP_ASK, { exact: true })).toHaveCount(1);
+    await expect(transcript.getByText(JOB)).toHaveCount(0);
     await expect(transcript.getByText("Hello from the scripted bot.", { exact: true })).toHaveCount(
       1,
     );

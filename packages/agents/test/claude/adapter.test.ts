@@ -5,6 +5,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import type { AgentEvent, Recording } from "../../src/index.ts";
 import { limitWindow } from "../../src/claude/events.ts";
 import { MAX_PICTURE_BYTES } from "../../src/claude/session.ts";
+import { FILES_ARE_YOURS } from "../../src/files.ts";
 import { HEADERS, pictureCases } from "../pictures.ts";
 import { loadRecording } from "../recordings.ts";
 import { claude, open, play, prompts } from "./harness.ts";
@@ -141,7 +142,14 @@ describe("the Claude Code adapter, against recordings", () => {
     expect(watched.events).toEqual([
       { type: "session", status: "ready" },
       { type: "turn_started", turnId: "t1" },
-      { type: "session", status: "ready", agentSessionId: id },
+      // With what Claude Code said it runs on: its model, and its fast mode's state as the tier.
+      {
+        type: "session",
+        status: "ready",
+        agentSessionId: id,
+        model: "claude-sonnet-4-6",
+        tier: "off",
+      },
       // Its first frame lists no commands and no skills.
       { type: "commands", commands: [] },
       {
@@ -221,7 +229,7 @@ describe("the Claude Code adapter, against recordings", () => {
     expect(asked).toMatchObject({
       kind: "approval",
       status: "open",
-      prompt: "Write: .claude-denied-write.txt",
+      prompt: "Write: /tmp/claude-replay-tool_call_denied_write/.claude-denied-write.txt",
       options: [
         { id: "allow_once", label: "Allow" },
         { id: "always_allow", label: "Always allow" },
@@ -346,7 +354,7 @@ describe("the Claude Code adapter, against recordings", () => {
       expect(of(watched.events, "session")).toEqual([
         { type: "session", status: "ready", agentSessionId: gone },
         { type: "session", status: "ready", conversationGone: true },
-        { type: "session", status: "ready", agentSessionId: fresh },
+        { type: "session", status: "ready", agentSessionId: fresh, model: "claude-sonnet-4-6" },
         { type: "session", status: "closed" },
       ]);
       expect(played.replay.opened.map((options) => options.resume)).toEqual([gone, undefined]);
@@ -565,6 +573,23 @@ describe("Claude turns are bound to the messages they sent, by uuid", () => {
     await steered({ ...recording, entries });
   });
 
+  it("sends a steer starting with a kept command's name as words, never as the command", async () => {
+    // A steer has no command: the player refuses its message unless it carries `client_composed`.
+    const recording = loadRecording("steer_folded/claude_transcript.ndjson");
+    const text = "/review main";
+    const entries = recording.entries.map((entry) => {
+      const frame =
+        entry.type === "expect_outbound" ? (entry.frame as Record<string, unknown>) : null;
+      const message =
+        frame?.type === "prompt.offer" ? (frame.message as Record<string, unknown>) : null;
+      if (message?.priority !== "next") return entry;
+      const words = { ...message, message: { role: "user", content: text }, client_composed: true };
+      return { ...entry, frame: { ...frame, message: words } };
+    });
+    const metadata = { ...recording.metadata, prompts: [prompts(recording)[0], text] };
+    await steered({ ...recording, metadata, entries } as Recording);
+  });
+
   it("compares each message's uuid with the recording's", async () => {
     const played = play("steer_folded/claude_transcript.ndjson", {
       newUuid: () => "not-the-recorded-uuid",
@@ -643,7 +668,7 @@ describe("a person's files, sent to Claude Code", () => {
     mimeType: "image/png",
   };
   const line = (...files: { path: string }[]) =>
-    "<attached-files>The person attached: " +
+    `<attached-files>${FILES_ARE_YOURS} The person attached: ` +
     files
       .map((file) => `"${file.path.split("/").at(-1)}" at ${JSON.stringify(file.path)}`)
       .join("; ") +
