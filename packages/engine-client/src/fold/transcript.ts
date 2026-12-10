@@ -88,6 +88,14 @@ function drawnLine(line: NonNullable<Message["line"]>): EngineLine | null {
       return { kind: line.kind, reason: line.reason, name: line.name, path: line.path };
     case "skills-left":
       return { kind: line.kind, count: line.count };
+    case "bot-made": {
+      const { botId, name, makeId, job, jobCut, undone } = line;
+      return { kind: line.kind, botId, name, makeId, job, jobCut, undone };
+    }
+    case "bot-renamed": {
+      const { botId, renameId, from, to, undone } = line;
+      return { kind: line.kind, botId, renameId, from, to, undone };
+    }
     default:
       return null;
   }

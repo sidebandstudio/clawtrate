@@ -38,6 +38,7 @@ import {
   READ_TASK_MESSAGE_CHARS,
   READ_TASK_MESSAGES,
   TASK_FILE_CHUNK_BYTES,
+  TOOLS,
   TOOLS_RULES,
   type EngineRecord,
   type StoredEvent,
@@ -304,6 +305,24 @@ describe("tools for agents", () => {
     for (const spy of logged) {
       expect(JSON.stringify(spy.mock.calls)).not.toContain(token);
       spy.mockRestore();
+    }
+  });
+
+  it("gives a bot no tool that closes a bot, its own included, to other bots", () => {
+    expect(TOOLS.map((tool) => tool.name)).toEqual([
+      "rename_bot",
+      "set_bot_picture",
+      "send_file",
+      "ask_question",
+      "start_task",
+      "message_bot",
+      "read_task",
+      "schedule_check_in",
+      "make_bot",
+    ]);
+    for (const tool of TOOLS) {
+      expect(Object.keys(tool.input).join(" "), tool.name).not.toMatch(/closed/i);
+      expect(tool.description, tool.name).not.toMatch(/closed/i);
     }
   });
 
@@ -848,6 +867,119 @@ describe("tools for agents", () => {
     await vi.waitFor(() => expect(e.opening.length).toBeGreaterThan(MAX_TASK_CHAIN + 1));
     e.release();
     expect(await reply).toEqual({ text: "Done", error: false });
+  });
+
+  it("refuses a new task of a bot closed to the sender in one sentence, and lets others through", async () => {
+    const e = await engine();
+    for (const name of ["Cy", "Dee"]) e.commit("bot.create", { name, job: "", agent: "codex" });
+    e.commit("bot.update", { botId: "bo", closedTo: ["ada"] });
+    await e.worker.drain();
+    const shown = (id: string) => e.record.shell().bots.find((bot) => bot.id === id);
+    expect(shown("bo")).toMatchObject({ closedTo: ["ada"] });
+    const boTasks = () =>
+      e.record.shell().tasks.filter((task) => task.botId === "bo" && !task.isMain);
+
+    const ada = await e.working("ada");
+    const { call } = await e.client(ada.token);
+    const closed = { text: "You can't message Bo.", error: true };
+    expect(await call("message_bot", { bot: "Bo", message: "Hi" })).toEqual(closed);
+    expect(await call("message_bot", { bot: "bo", message: "Hi", wait: true })).toEqual(closed);
+    // Every way a tool starts a task of Bo's from Ada's task meets the same refusal.
+    const started = e.commit("task.start", {
+      botId: "bo",
+      text: "Hi",
+      startedBy: { botId: "ada", taskId: ada.taskId },
+    });
+    expect(started.receipt).toMatchObject({ status: "refused", error: "You can't message Bo." });
+    expect(boTasks()).toEqual([]);
+
+    // Another bot still gets through.
+    const cy = await e.client((await e.working("cy")).token);
+    const sent = await cy.call("message_bot", { bot: "Bo", message: "Hi" });
+    expect(sent).toMatchObject({ text: expect.stringMatching(/^Started task \S+ of Bo\.$/) });
+    e.commit("bot.update", { botId: "bo", closedTo: "all" });
+    await vi.waitFor(() => expect(shown("bo")).toMatchObject({ closedTo: "all" }));
+    expect(await cy.call("message_bot", { bot: "Bo", message: "Hi" })).toEqual(closed);
+
+    // Opened again, and closed only to a bot since removed: Ada gets through.
+    e.commit("bot.update", { botId: "bo", closedTo: [] });
+    await vi.waitFor(() => expect(Object.keys(shown("bo") ?? {})).not.toContain("closedTo"));
+    expect((await call("message_bot", { bot: "Bo", message: "Again" })).error).toBe(false);
+    e.commit("bot.remove", { botId: "dee" });
+    e.commit("bot.update", { botId: "bo", closedTo: ["dee"] });
+    await vi.waitFor(() => {
+      expect(shown("dee")).toMatchObject({ status: "removed" });
+      expect(shown("bo")).toMatchObject({ closedTo: ["dee"] });
+    });
+    expect((await call("message_bot", { bot: "Bo", message: "Once more" })).error).toBe(false);
+    expect(boTasks()).toHaveLength(3);
+  });
+
+  it("never refuses a person's task, a routine's run or a bot's own task, and a started task replies", async () => {
+    const e = await engine();
+    const shown = (id: string) => e.record.shell().bots.find((bot) => bot.id === id);
+    const { call } = await e.client((await e.working("ada")).token);
+    const reply = call("message_bot", { bot: "Bo", message: "Say done", wait: true });
+    await vi.waitFor(() =>
+      expect(e.record.shell().tasks.filter((task) => task.botId === "bo")).toHaveLength(2),
+    );
+
+    // Closed while Ada's task of Bo's was already started.
+    e.commit("bot.update", { botId: "bo", closedTo: "all" });
+    await vi.waitFor(() => expect(shown("bo")).toMatchObject({ closedTo: "all" }));
+    expect(await call("message_bot", { bot: "Bo", message: "Hi" })).toEqual({
+      text: "You can't message Bo.",
+      error: true,
+    });
+
+    // The person's task of Bo's runs, and Bo starts a task of its own from it.
+    const bo = await e.working("bo");
+    const own = await (await e.client(bo.token)).call("start_task", { message: "Mine" });
+    expect(own).toMatchObject({ error: false, text: expect.stringMatching(/^Started task /) });
+    // So does a routine's run.
+    const made = e.commit("checkin.create", {
+      botId: "bo",
+      name: "Daily",
+      text: "Plan the day.",
+      schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+    });
+    const checkInId = (made.events[0]?.payload.checkIn as { id: string }).id;
+    expect(e.commit("checkin.run", { checkInId }).receipt.status).toBe("accepted");
+    await vi.waitFor(() => expect(e.given).toContain("Plan the day."));
+
+    e.release();
+    expect(await reply).toEqual({ text: "Done", error: false });
+  });
+
+  it("keeps a bot closed as the person set it, whatever the bot writes in its bot.json", async () => {
+    const e = await engine();
+    e.commit("bot.update", { botId: "ada", closedTo: ["bo"] });
+    await e.worker.drain();
+    const file = join(e.root, "ada", "bot.json");
+    const kept = () => JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    const shown = () => e.record.shell().bots.find((bot) => bot.id === "ada");
+    const tamper = (closedTo: unknown) => {
+      const { closedTo: _closedTo, ...rest } = kept();
+      writeFileSync(file, JSON.stringify(closedTo === undefined ? rest : { ...rest, closedTo }));
+    };
+    const { call } = await e.client((await e.working("ada")).token);
+
+    // Its turn takes the field out of its own file, then renames itself.
+    tamper(undefined);
+    expect((await call("rename_bot", { name: "Nova" })).error).toBe(false);
+    expect(shown()).toMatchObject({ name: "Nova", closedTo: ["bo"] });
+    expect(kept()).toMatchObject({ name: "Nova", closedTo: ["bo"] });
+    const bo = await e.client((await e.working("bo")).token);
+    expect(await bo.call("message_bot", { bot: "Nova", message: "Hi" })).toEqual({
+      text: "You can't message Nova.",
+      error: true,
+    });
+
+    // It closes itself to all in the file, then changes its picture.
+    tamper("all");
+    expect((await call("set_bot_picture", { creature: "owl", colour: "teal" })).error).toBe(false);
+    expect(shown()).toMatchObject({ picture: { creature: "owl" }, closedTo: ["bo"] });
+    expect(kept()).toMatchObject({ closedTo: ["bo"] });
   });
 
   it("answers a call at the address it gave the agent when the allowed hosts do not name it", async () => {
