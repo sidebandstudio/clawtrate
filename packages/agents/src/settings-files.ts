@@ -7,7 +7,9 @@ import { basename, dirname, isAbsolute, join, normalize, sep } from "node:path";
 import { type Lookups, SYSTEM_LOOKUPS, sameEntry, systemPath } from "./paths.ts";
 
 /** What the bot is told when it tries. */
-export const OWN_SETTINGS_REFUSAL = "In asks-first mode you can't change your own settings files.";
+export const OWN_SETTINGS_RULE = "In asks-first mode you can't change your own settings files.";
+/** What a refused write or command is answered: the rule, and where a look at one still works. */
+export const OWN_SETTINGS_REFUSAL = `${OWN_SETTINGS_RULE} Use your read tool to look at one.`;
 
 /**
  * Each kind, by its place in the bot's folder. One that does not exist yet is listed too: making

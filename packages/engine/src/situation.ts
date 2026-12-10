@@ -7,7 +7,7 @@ import type { EngineRecord } from "./record.ts";
 import { readTask } from "./tools/read-task.ts";
 import type { BotSetup, TurnClock } from "./turns/runner.ts";
 import type { Message, Task, UntoldUnlink } from "./types.ts";
-import { guardMarks, mark, OWN_SETTINGS_REFUSAL, type PermissionMode } from "@clawtrate/agents";
+import { guardMarks, mark, OWN_SETTINGS_RULE, type PermissionMode } from "@clawtrate/agents";
 
 /** The computer the engine runs on. */
 export interface Computer {
@@ -59,7 +59,7 @@ export interface SituationFacts extends Told {
  */
 export const ASKS_FIRST_TEXT =
   "In asks-first mode you don't need to ask before reading anything, outside your folder too. " +
-  `Before you change or run anything, the person is asked first. ${OWN_SETTINGS_REFUSAL}`;
+  `Before you change or run anything, the person is asked first. ${OWN_SETTINGS_RULE}`;
 
 /** The situation text and the engine's rules stay under this many bytes; a tools text has its own size. */
 export const SITUATION_MAX_BYTES = 4200;

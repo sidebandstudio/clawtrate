@@ -115,7 +115,7 @@ describe("a bot's own settings files", () => {
       ".claude",
     ]);
     expect(OWN_SETTINGS_REFUSAL).toBe(
-      "In asks-first mode you can't change your own settings files.",
+      "In asks-first mode you can't change your own settings files. Use your read tool to look at one.",
     );
     const { bot } = folders();
     const listed = ownSettings(bot);
