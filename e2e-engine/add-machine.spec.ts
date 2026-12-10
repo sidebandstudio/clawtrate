@@ -98,7 +98,7 @@ test("Another machine, Add: set up over its steps, and the first run goes on the
   const dir = mkdtempSync(join(tmpdir(), "cm-"));
   const stops: (() => Promise<unknown>)[] = [];
   try {
-    await openHost(page, dir, stops);
+    const box = await openHost(page, dir, stops);
 
     // First run: where the bots live. The machine in the SSH settings is listed, not reached.
     const where = page.getByTestId("where-bots-live");
@@ -109,8 +109,14 @@ test("Another machine, Add: set up over its steps, and the first run goes on the
     await sheet.getByRole("textbox").fill("box");
     await sheet.getByRole("button", { name: "Add" }).click();
 
-    // Setup, a step at a time, until the app works with the machine.
-    await expect(page.getByTestId("machine-run").getByText("box", { exact: true })).toBeVisible();
+    // Setup, a step at a time: held at the install while the page shows it, then let go.
+    const progress = page.getByTestId("machine-run");
+    await expect(progress.getByText("box", { exact: true })).toBeVisible();
+    await expect(progress.getByText("Step 2 of 4")).toBeVisible();
+    await expect(progress.getByText("Connected over SSH", { exact: true })).toBeVisible();
+    await expect(progress.getByText("As sam, with your own SSH setup.")).toBeVisible();
+    await expect(progress.getByText("Installing Clawtrate on box…", { exact: true })).toBeVisible();
+    box.install.open();
     const first = page.getByTestId("first-run");
     await expect(first.getByRole("heading", { name: "Where your bots live" })).toBeVisible({
       timeout: 30_000,
@@ -131,7 +137,9 @@ test("Remove from its page: removed, then a failed removal and Only remove it fr
   const dir = mkdtempSync(join(tmpdir(), "cm-"));
   const stops: (() => Promise<unknown>)[] = [];
   try {
-    const { box } = await openHost(page, dir, stops);
+    const made = await openHost(page, dir, stops);
+    // Each install goes straight through.
+    made.install.open();
     await addBox(page);
     const first = page.getByTestId("first-run");
     await expect(first.getByText("On box", { exact: true })).toBeVisible({ timeout: 30_000 });
@@ -163,7 +171,7 @@ test("Remove from its page: removed, then a failed removal and Only remove it fr
     await expect(row).toHaveCount(0);
 
     // Added again from Machines; this time its service won't go.
-    box.removes = false;
+    made.box.removes = false;
     await settings.getByRole("button", { name: /^Add a machine/ }).click();
     const add = page.getByTestId("add-machine");
     await add.getByRole("textbox").fill("box");

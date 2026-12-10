@@ -5,7 +5,12 @@ import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { MACHINE_WORDS as W, stoppedAt, stopWords } from "../src/setup/machine-words.ts";
+import {
+  MACHINE_WORDS as W,
+  stoppedAt,
+  stopWords,
+  unknownStop,
+} from "../src/setup/machine-words.ts";
 import { RunSteps, RunStopped } from "../src/setup/WhereBotsLive.tsx";
 
 const FREE = "Permission denied (publickey) from a box's own text";
@@ -34,8 +39,8 @@ const stopped = (results: MachineRun["results"]): MachineRun => ({
 
 const page = (run: MachineRun) => {
   const stop = stoppedAt(run);
-  const words = stop && stopWords(run, stop, "this Mac", false);
-  return text(createElement(RunStopped, { run, words, titleId: "t", onAgain: () => {} }));
+  const words = stop ? stopWords(run, stop, "this Mac", false) : unknownStop(run.name);
+  return text(createElement(RunStopped, { words, titleId: "t", onAgain: () => {} }));
 };
 
 describe("a run's results on the page", () => {
@@ -59,10 +64,10 @@ describe("a run's results on the page", () => {
     expect(shown).not.toContain(FREE);
   });
 
-  it("draws no line for a state the table has none for", () => {
+  it("says it couldn't set the machine up, for a state the table has no line for", () => {
     const shown = page(stopped({ connect: { state: "surprise", at: FREE } as never }));
+    expect(shown).toContain("Couldn't set up homelab. Press Try again.");
     expect(shown).not.toContain(FREE);
-    expect(shown).toContain("homelab");
   });
 
   it("names the user a running setup was reached as, and nothing else of its results", () => {
