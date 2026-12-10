@@ -32,7 +32,7 @@ import { runBounded, runService } from "./service.ts";
 import type { Computer } from "./situation.ts";
 import { tailscaleStarter } from "./tunnel/tunnel.ts";
 import { PortTakenError, startEngine, type Engine } from "./start.ts";
-import { ENGINE_VERSION } from "./version.ts";
+import { ENGINE_TEAM_ID, ENGINE_VERSION } from "./version.ts";
 import { ENGINE_PROTOCOL } from "./wire/frames.ts";
 
 /** The owner's secret is refused past this many bytes. */
@@ -243,10 +243,14 @@ async function serviceCommand(argv: readonly string[]): Promise<void> {
   process.exit(0);
 }
 
-/** What `--version` prints: one line a person reads, or with `json` one JSON object. */
+/**
+ * What `--version` prints: one line a person reads, or with `json` one JSON object. Its `team` is
+ * the signing team `update` checks on macOS, or null for a build given none, which skips that check.
+ */
 export function versionText(json: boolean): string {
   if (json) {
-    return `${JSON.stringify({ version: ENGINE_VERSION, protocol: ENGINE_PROTOCOL, schema: SCHEMA_VERSION })}\n`;
+    const team = ENGINE_TEAM_ID ?? null;
+    return `${JSON.stringify({ version: ENGINE_VERSION, protocol: ENGINE_PROTOCOL, schema: SCHEMA_VERSION, team })}\n`;
   }
   const which =
     ENGINE_VERSION === "source"

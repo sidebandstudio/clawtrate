@@ -111,6 +111,7 @@ describe("the built engine", () => {
       version: VERSION,
       protocol: ENGINE_PROTOCOL,
       schema: SCHEMA_VERSION,
+      team: null,
     });
   });
 
