@@ -142,9 +142,7 @@ export class ClaudeSession implements AgentSession {
   #unheard: AgentEvent[] = [];
   /** By agent session, the tool servers said not to have started: each is said once. */
   readonly #failedServers = new Map<string, Set<string>>();
-  /** The session resumed, whose first frame's failed servers were said when it began. */
-  #resumedQuiet: string | undefined;
-  /** The agent sessions whose model has been said, and the one resumed: none is said again. */
+  /** The agent sessions whose model has been said: none is said again. */
   readonly #modelSaid = new Set<string>();
 
   constructor(input: OpenSessionInput, deps: SessionDeps) {
@@ -161,8 +159,6 @@ export class ClaudeSession implements AgentSession {
     );
     const resumed = input.resumeSessionId;
     this.#resuming = resumed !== undefined;
-    this.#resumedQuiet = resumed;
-    if (resumed !== undefined) this.#modelSaid.add(resumed);
     this.#inForce = {
       ...(input.model === undefined ? {} : { model: input.model }),
       ...(input.effort === undefined ? {} : { effort: input.effort }),
@@ -359,7 +355,8 @@ export class ClaudeSession implements AgentSession {
     }
     if (message.type === "system" && message.subtype === "init") {
       this.#resuming = false;
-      const server = message.mcp_servers.find((entry) => entry.name === TOOL_SERVER_NAME);
+      const servers = toolServersOf(message.mcp_servers);
+      const server = servers.find((entry) => entry.name === TOOL_SERVER_NAME);
       if (server?.status === "failed") {
         this.#deps.log(`Claude Code could not reach tool server "${TOOL_SERVER_NAME}"`);
       }
@@ -374,7 +371,7 @@ export class ClaudeSession implements AgentSession {
           ...(typeof tier === "string" && tier !== "" ? { tier } : {}),
         });
       }
-      this.#toolServers(message.session_id, message.mcp_servers);
+      this.#toolServers(message.session_id, servers);
       const listed = (value: unknown) => (Array.isArray(value) ? (value as string[]) : null);
       this.#offers.names = listed(message.slash_commands);
       this.#offers.skills = listed(message.skills) ?? [];
@@ -445,26 +442,23 @@ export class ClaudeSession implements AgentSession {
 
   /**
    * Says each tool server the first frame gives as `failed`, once per name in an agent session; not
-   * one that needs a sign-in or is still starting. The first frame of the session resumed said its
-   * own when that session began: its names are only noted.
+   * one that needs a sign-in or is still starting. A resumed session says its own like any other:
+   * the engine's record keeps a name from being said twice for one session.
    */
-  #toolServers(sessionId: string, servers: readonly { name: string; status: string }[]) {
-    const quiet = this.#resumedQuiet === sessionId;
-    this.#resumedQuiet = undefined;
+  #toolServers(sessionId: string, servers: readonly ToolServer[]) {
     const said = this.#failedServers.get(sessionId) ?? new Set<string>();
     this.#failedServers.set(sessionId, said);
-    for (const { name, status } of Array.isArray(servers) ? servers : []) {
-      if (status !== "failed" || typeof name !== "string" || name === "" || said.has(name))
-        continue;
+    for (const { name, status } of servers) {
+      if (status !== "failed" || name === "" || said.has(name)) continue;
       said.add(name);
-      if (!quiet) this.#emit({ type: "notice", notice: { kind: "tool_server_failed", name } });
+      this.#emit({ type: "notice", notice: { kind: "tool_server_failed", name } });
     }
   }
 
   /**
    * Says the session's model once, from the first reply of the session's own model: the model
-   * that answered. Neither a subagent's reply nor a message Claude Code made itself names it, and
-   * a session resumed said its model when it began.
+   * that answered. Neither a subagent's reply nor a message Claude Code made itself names it. A
+   * resumed session says it again; the engine's record keeps one for a session.
    */
   #answeredBy(message: Extract<SDKMessage, { type: "assistant" }>) {
     const { agentSessionId: id, status, tier } = this.#state;
@@ -668,6 +662,20 @@ export class ClaudeSession implements AgentSession {
     }
     for (const listener of [...this.#listeners]) listener(event);
   }
+}
+
+interface ToolServer {
+  readonly name: string;
+  readonly status?: unknown;
+}
+
+/** The first frame's tool servers, each an object with a name; anything else is left out. */
+function toolServersOf(given: unknown): ToolServer[] {
+  if (!Array.isArray(given)) return [];
+  return (given as unknown[]).filter(
+    (entry): entry is ToolServer =>
+      typeof entry === "object" && entry !== null && typeof (entry as ToolServer).name === "string",
+  );
 }
 
 /** A model id as the engine takes one: text that cleaning leaves as it is. */

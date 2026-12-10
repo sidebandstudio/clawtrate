@@ -284,10 +284,8 @@ interface Held {
   revoke?: () => void;
   /** What its program was last told to run on. */
   choice: TurnChoice;
-  /** The tool servers it said did not start, each said once. */
-  readonly failedServers: Set<string>;
-  /** Its agent session's model was told to the record: by this session, or before a resume. */
-  modelSaid: boolean;
+  /** Stands for its agent session's id in a report's id while the program has named none. */
+  readonly unnamed: string;
 }
 
 /** A turn its handler is running. */
@@ -622,14 +620,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     const id = event.agentSessionId;
     if (id === undefined) return;
-    // The same session again tells only of the model that answered, once: Claude Code says it
-    // with its first reply.
+    // The same session again tells only of a model: Claude Code says the one that answered with
+    // its first reply. One report a session carries a model, whichever process says it first, so
+    // the record keeps one through resumes and restarts.
     const again = id === held.sessionId;
-    if (again && (event.model === undefined || held.modelSaid)) return;
+    if (again && event.model === undefined) return;
     held.sessionId = id;
-    held.modelSaid = event.model !== undefined;
     const { model, effort, tier } = event;
-    const key = `session:${taskId}:${held.subscription}:${id}${again ? ":model" : ""}`;
+    const key =
+      model === undefined
+        ? `session:${taskId}:${held.subscription}:${id}`
+        : `session-model:${taskId}:${id}`;
     commitAs(taskId, key, "turn.session", {
       taskId,
       agentSessionId: id,
@@ -650,16 +651,19 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   /**
    * What the program said of itself, as a line in the task: a warning, at most
    * `WARNING_LINES_A_TURN` a turn and the rest counted at its end, and only while a turn of the
-   * session runs; a tool server that did not start, once a session. Its words, a path in them named
-   * only as one, cut.
+   * session runs; a tool server that did not start, once an agent session by its report's id, so a
+   * resume or a restart does not say it again. Its words, a path in them named only as one, cut.
    */
   const onNotice = (taskId: string, held: Held, event: NoticeEvent): void => {
     const { notice } = event;
     if (notice.kind === "tool_server_failed") {
       const name = failureText(notice.name, LINE_TOOL_SERVER_CHARS);
-      if (name === null || held.failedServers.has(name)) return;
-      held.failedServers.add(name);
-      commitAs(taskId, `tool-server:${randomUUID()}`, "turn.notice", { taskId, toolServer: name });
+      if (name === null) return;
+      const session = held.sessionId ?? held.unnamed;
+      commitAs(taskId, `tool-server:${taskId}:${session}:${name}`, "turn.notice", {
+        taskId,
+        toolServer: name,
+      });
       return;
     }
     const turn = active.get(taskId);
@@ -820,9 +824,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           subscription,
           moved,
           sessionId,
-          modelSaid: sessionId !== null,
           choice,
-          failedServers: new Set(),
+          unnamed: randomUUID(),
         };
         if (granted !== undefined) kept.revoke = granted.revoke;
         // A resumed conversation keeps what it was told when it began: it is told everything again.

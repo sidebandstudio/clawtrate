@@ -66,7 +66,7 @@ function engine(agent: AgentAdapter, bot: BotSetup = BOT) {
       .eventsAfter(0, { taskId })
       .filter((event) => event.kind === "agent.session")
       .map((event) => event.payload);
-  return { turn, lines, sessions };
+  return { turn, lines, sessions, record, taskId };
 }
 
 const warning = (text: string): ScriptStep => ({
@@ -224,8 +224,19 @@ function recordedClaude(recording: Recording) {
   chmodSync(claudePath, 0o755);
   const replay = replayClaudeQuery(player.transport);
   const adapter = new ClaudeAdapter({ claudePath, run: replay.run, log: () => {} });
-  return { adapter, player };
+  return { adapter, player, opened: replay.opened };
 }
+
+/** The recording's first frames in turn naming these tool servers, as Claude Code gives them. */
+const serversByFrame = (...each: { name: string; status: string }[][]) => {
+  let n = 0;
+  return (frame: Record<string, unknown>) =>
+    frame.type === "system" && frame.subtype === "init"
+      ? { ...frame, mcp_servers: each[n++] ?? [] }
+      : frame;
+};
+
+const failedServer = (name: string) => ({ name, status: "failed" });
 
 const CLAUDE_BOT: BotSetup = { folder: "/bots/ada", agent: "claude", instructions: "Be brief." };
 
@@ -279,5 +290,92 @@ describe("Claude Code's first frame and first reply, in the task", () => {
     const said = e.sessions();
     expect(said).toHaveLength(1);
     expect(said.some((payload) => "model" in payload)).toBe(false);
+  });
+  it("say a server once an agent session through a resume, and a new failure after it", async () => {
+    // The process ends after each turn: the second turn resumes the same session in a new one.
+    const recording = claudeRecording(
+      "multi_turn_restart",
+      serversByFrame(
+        [failedServer("clawtrate"), failedServer("docs")],
+        [failedServer("clawtrate"), failedServer("docs"), failedServer("mail")],
+      ),
+    );
+    const { adapter, player, opened } = recordedClaude(recording);
+    const e = engine(adapter, CLAUDE_BOT);
+    await e.turn();
+    expect(e.lines().map((each) => each.line)).toEqual([
+      { kind: "tool-server-failed", name: "clawtrate" },
+      { kind: "tool-server-failed", name: "docs" },
+    ]);
+    await e.turn();
+    player.finish();
+    expect(e.lines().map((each) => each.line)).toEqual([
+      { kind: "tool-server-failed", name: "clawtrate" },
+      { kind: "tool-server-failed", name: "docs" },
+      { kind: "tool-server-failed", name: "mail" },
+    ]);
+    const id = recording.metadata?.nativeSessionId;
+    expect(opened.map((options) => options.resume)).toEqual([undefined, id]);
+  });
+
+  it("say a new session's failed servers, though its gone one said the same names", async () => {
+    const recording = claudeRecording(
+      "resume_missing_result",
+      serversByFrame([failedServer("clawtrate"), failedServer("docs")]),
+    );
+    const gone = recording.metadata?.resumeSessionId as string;
+    const { adapter, player } = recordedClaude(recording);
+    const e = engine(adapter, CLAUDE_BOT);
+    // The task's conversation, and the line its session said, from before this process.
+    const earlier = (id: string, kind: string, payload: Record<string, unknown>) =>
+      e.record.commit({
+        id: `${REPORT_ID_PREFIX}${id}`,
+        kind,
+        payload: { taskId: e.taskId, ...payload },
+        at: 5000,
+      });
+    earlier(`session:${e.taskId}:claude:${gone}`, "turn.session", {
+      agentSessionId: gone,
+      subscriptionId: "claude",
+    });
+    earlier(`tool-server:${e.taskId}:${gone}:clawtrate`, "turn.notice", {
+      toolServer: "clawtrate",
+    });
+    await e.turn();
+    player.finish();
+    expect(e.lines().map((each) => each.line)).toEqual([
+      { kind: "tool-server-failed", name: "clawtrate" },
+      { kind: "tool-server-failed", name: "clawtrate" },
+      { kind: "tool-server-failed", name: "docs" },
+    ]);
+  });
+
+  it("say the model once a session, from a reply after a resume when the first turn had none", async () => {
+    // The first process makes only its own error message; the resumed one gets a reply.
+    let replies = 0;
+    const recording = claudeRecording("multi_turn_restart", (frame) =>
+      frame.type === "assistant" && replies++ === 0
+        ? { ...frame, message: { ...(frame.message as object), model: "<synthetic>" } }
+        : frame,
+    );
+    const { adapter, player } = recordedClaude(recording);
+    const e = engine(adapter, CLAUDE_BOT);
+    await e.turn();
+    expect(e.sessions().some((payload) => "model" in payload)).toBe(false);
+    await e.turn();
+    player.finish();
+    const models = e.sessions().flatMap((payload) => ("model" in payload ? [payload.model] : []));
+    expect(models).toEqual(["claude-sonnet-4-6"]);
+  });
+
+  it("say the model once a session when a resumed process says it again", async () => {
+    const recording = claudeRecording("multi_turn_restart", (frame) => frame);
+    const { adapter, player } = recordedClaude(recording);
+    const e = engine(adapter, CLAUDE_BOT);
+    await e.turn();
+    await e.turn();
+    player.finish();
+    const models = e.sessions().flatMap((payload) => ("model" in payload ? [payload.model] : []));
+    expect(models).toEqual(["claude-sonnet-4-6"]);
   });
 });

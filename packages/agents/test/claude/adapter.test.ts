@@ -566,7 +566,7 @@ describe("the tool servers Claude Code's first frame says did not start", () => 
     expect(failedNotices(watched.events)).toHaveLength(2);
   });
 
-  it("are not said again on a resume of the same session, and are for a new one", async () => {
+  it("are said by a resumed session as by any other: the engine keeps one a session", async () => {
     const played = play(edited("multi_turn_restart", withServers(SERVERS)));
     const [first, second] = prompts(played.recording);
     const id = played.recording.metadata?.nativeSessionId as string;
@@ -579,7 +579,7 @@ describe("the tool servers Claude Code's first frame says did not start", () => 
     await after.closed();
     played.player.finish();
     expect(failedNotices(before.events)).toHaveLength(2);
-    expect(failedNotices(after.events)).toEqual([]);
+    expect(failedNotices(after.events)).toHaveLength(2);
 
     // A resume that finds its conversation gone starts a new session, which says them.
     const fresh = play(edited("resume_missing_result", withServers(SERVERS)));
@@ -593,6 +593,25 @@ describe("the tool servers Claude Code's first frame says did not start", () => 
     await watched.closed();
     fresh.player.finish();
     expect(failedNotices(watched.events)).toHaveLength(2);
+  });
+
+  it("leave out an entry that is not a server with a name, and the session goes on", async () => {
+    const servers = [null, 7, { status: "failed" }, { name: 3, status: "failed" }, ...SERVERS];
+    const played = play(edited("simple", withServers(servers as never)));
+    const watched = await open(played);
+    await watched.session.startTurn({
+      turnId: "t1",
+      text: prompts(played.recording)[0]!,
+      files: [],
+    });
+    expect(await watched.ended("t1")).toMatchObject({ outcome: "finished" });
+    await watched.closed();
+    played.player.finish();
+    expect(failedNotices(watched.events)).toEqual([
+      { kind: "tool_server_failed", name: "clawtrate" },
+      { kind: "tool_server_failed", name: "docs" },
+    ]);
+    expect(played.logged).toEqual(['Claude Code could not reach tool server "clawtrate"']);
   });
 
   it("take secrets out of a name", async () => {
@@ -673,6 +692,22 @@ describe("the model a Claude Code session is said to run", () => {
     await watched.ended("t2");
     played.player.finish();
     expect(models(watched.events)).toEqual(["claude-sonnet-4-6"]);
+  });
+
+  it("is said again by a resumed session's first reply: the engine keeps one a session", async () => {
+    const played = play("multi_turn_restart/claude_transcript.ndjson");
+    const [first, second] = prompts(played.recording);
+    const id = played.recording.metadata?.nativeSessionId as string;
+    const before = await open(played);
+    await before.session.startTurn({ turnId: "t1", text: first!, files: [] });
+    await before.closed();
+    const after = await open(played, { resumeSessionId: id });
+    await after.session.startTurn({ turnId: "t2", text: second!, files: [] });
+    await after.ended("t2");
+    await after.closed();
+    played.player.finish();
+    expect(models(before.events)).toEqual(["claude-sonnet-4-6"]);
+    expect(models(after.events)).toEqual(["claude-sonnet-4-6"]);
   });
 
   it("is not taken from a subagent's reply", async () => {
