@@ -209,7 +209,7 @@ export function f020Runs(key: string, title: string) {
         ],
         "open-run": [
           ...openBotTasks("marlow"),
-          waitFor({ id: task, text: `${lit(title)}, working` }, 30_000),
+          waitFor({ id: task, text: `${lit(title)}, working, .*` }, 30_000),
           see({ id: "state-working", childOf: { id: task } }),
           tap({ id: task }),
           // The task opens at its start, the streaming reply already longer than the
@@ -277,7 +277,7 @@ export function f020Runs(key: string, title: string) {
         reopened: [
           waitFor({ id: "bot-marlow", text: "Marlow, working, .*" }, 90_000),
           ...openBotTasks("marlow"),
-          waitFor({ id: task, text: `${lit(title)}, working` }, 30_000),
+          waitFor({ id: task, text: `${lit(title)}, working, .*` }, 30_000),
           tap({ id: task }),
           // The first run's reply and this one's text fill six screens above the working line, so
           // it waits for the history and gets the same scroll budget as reconnect-during-run (#1711).
@@ -290,7 +290,7 @@ export function f020Runs(key: string, title: string) {
           waitGone({ id: "running" }, 300_000),
           tap({ id: "back" }),
           waitFor({ id: task }),
-          notSee({ id: task, text: `${lit(title)}, working` }),
+          notSee({ id: task, text: `${lit(title)}, working, .*` }),
           ...backToBots(),
           waitFor({ id: "home" }),
         ],

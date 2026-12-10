@@ -421,6 +421,8 @@ const one = (drawn: Drawn, id: string) => {
 };
 const row = (drawn: Drawn, key: string) => one(drawn, `task-${key}`);
 const titleOf = (drawn: Drawn, key: string) => textOf(one(drawn, `task-title-${key}`));
+/** The time a row shows, which VoiceOver reads after its title and state (#1901). */
+const timeOf = (drawn: Drawn, key: string) => textOf(one(drawn, `task-time-${key}`));
 const settle = (check: () => boolean) => act(() => until(check));
 /** A press, with the event React Native hands it. */
 const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
@@ -533,7 +535,7 @@ describe("touching and holding a task on iPhone", () => {
       [64, true],
       [22, false],
     ]);
-    expect(row(drawn, MAIN).props.accessibilityLabel).toBe("Otto");
+    expect(row(drawn, MAIN).props.accessibilityLabel).toBe(`Otto, ${timeOf(drawn, MAIN)}`);
     expect((await hold(drawn, MAIN))?.options.options).toEqual(["Copy link", "Cancel"]);
     expect(row(drawn, MAIN).props.accessibilityActions).toEqual([
       { name: "copy", label: "Copy link" },
@@ -591,7 +593,7 @@ describe("Rename (F-056)", () => {
     // At once, before the gateway answers, and the sheet is gone.
     expect(all(drawn, "rename-sheet")).toHaveLength(0);
     expect(titleOf(drawn, DISK)).toBe("Disk check");
-    expect(row(drawn, DISK).props.accessibilityLabel).toBe("Disk check");
+    expect(row(drawn, DISK).props.accessibilityLabel).toBe(`Disk check, ${timeOf(drawn, DISK)}`);
     reply.resolve(null);
     await settle(
       () => client.state.tasksByBot.otto?.find((t) => t.key === DISK)?.title === "Disk check",
@@ -718,7 +720,9 @@ describe("Regenerate name", () => {
     expect(native.announced).toEqual(["Regenerating name"]);
     expect(titleOf(drawn, key)).toBe("Disk space");
     expect(row(drawn, key).props.accessibilityState.busy).toBe(true);
-    expect(row(drawn, key).props.accessibilityLabel).toBe("Disk space, working");
+    expect(row(drawn, key).props.accessibilityLabel).toBe(
+      `Disk space, working, ${timeOf(drawn, key)}`,
+    );
     expect(row(drawn, BACKUPS).props.accessibilityState.busy).toBe(false);
     expect(all(drawn, "state-working")).toHaveLength(1);
     expect(native.animationStarts).toBe(reduce ? 0 : 1);
@@ -880,7 +884,9 @@ describe("Mark as unread and as read (F-022)", () => {
     ]);
     expect(client.state.tasksByBot.otto?.[0]?.unread).toBe(true);
     // The row says so, and its sheet now offers Mark as read.
-    expect(row(drawn, DISK).props.accessibilityLabel).toBe("Disk space, unread");
+    expect(row(drawn, DISK).props.accessibilityLabel).toBe(
+      `Disk space, unread, ${timeOf(drawn, DISK)}`,
+    );
     const sheet = await hold(drawn, DISK);
     expect(sheet?.options.options).toContain("Mark as read");
     await choose(sheet!, "Mark as read");
