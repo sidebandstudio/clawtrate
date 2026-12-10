@@ -177,15 +177,8 @@ export function botView(db: DatabaseSync): BotView {
       return row === undefined ? undefined : toBot(row);
     },
     bots: () => listBotRows(db),
-    botWorkWaiting(id) {
-      const row = db
-        .prepare(
-          `SELECT 1 FROM effects WHERE status IN ('pending', 'running') AND kind LIKE 'bot.%'
-             AND json_extract(payload_json, '$.botId') = ?`,
-        )
-        .get(id);
-      return row !== undefined;
-    },
+    botWorkWaiting: (id) =>
+      db.prepare(`SELECT ${botWorkWaitingSql("?")} AS waiting`).get(id)?.waiting === 1,
     botTurnRunning(id) {
       const row = db
         .prepare(
@@ -302,6 +295,11 @@ const idTaken = (state: StateView, id: string): boolean =>
  * `message_bot` finds a bot by its name.
  */
 export const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+
+/** SQL for whether file work queued for the bot whose id is the SQL `id` has not settled yet. */
+export const botWorkWaitingSql = (id: string): string =>
+  `EXISTS (SELECT 1 FROM effects WHERE status IN ('pending', 'running') AND kind LIKE 'bot.%'
+     AND json_extract(payload_json, '$.botId') = ${id})`;
 
 /** A bot other than `self` that has `name`; a removed bot's name is free. */
 const namedOther = (state: StateView, name: string, self?: string): BotRow | undefined =>
