@@ -130,6 +130,9 @@ const forwardsOf = (fake: ReturnType<typeof boxTransport>) =>
   fake.calls.filter((call) => call === "forward").length;
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
+/** The package's answer for a removal that worked, as the fake machine gives it. */
+const REMOVED = { state: "removed", lingering: null, lingerOffCommand: null };
+
 describe("a machine reached over SSH", () => {
   it("is added step by step, pairs once, and then the app lists only that engine's bots", async () => {
     const { box, fake, runtime } = await added();
@@ -164,7 +167,7 @@ describe("a machine reached over SSH", () => {
     expect(run.results.install).toEqual({ state: "installed", version: "1.4.0" });
     expect(run.results.keepRunning).toEqual({
       state: "running",
-      lingering: null,
+      lingering: "on",
       lingerCommand: null,
       phone: null,
     });
@@ -326,7 +329,7 @@ describe("a machine reached over SSH", () => {
 
   it("removes: revokes this Mac there first, then removes Clawtrate, then forgets the machine", async () => {
     const { fake, path, runtime } = await inUse();
-    expect(await runtime.remove()).toEqual({ state: "removed" });
+    expect(await runtime.remove()).toEqual(REMOVED);
     expect(fake.devicesAtRemoval).toEqual([[]]);
     expect(fake.calls.slice(-5)).toEqual(["close", "tunnel-off", "uninstall", "status", "remove"]);
     expect(await sealedMachineStore(path, fakeBox()).load()).toBeNull();
@@ -350,9 +353,9 @@ describe("a machine reached over SSH", () => {
 
     delete say.remove;
     const before = fake.calls.length;
-    expect(await answerMachineCommand({ type: "machineRemove" }, runtime, () => true)).toEqual({
-      state: "removed",
-    });
+    expect(await answerMachineCommand({ type: "machineRemove" }, runtime, () => true)).toEqual(
+      REMOVED,
+    );
     expect(fake.calls.slice(before)).toEqual(["tunnel-off", "uninstall", "status", "remove"]);
     expect(fake.codes).toHaveLength(1);
     expect(keptOf(runtime)).toBeNull();
@@ -392,7 +395,7 @@ describe("a machine reached over SSH", () => {
     await answerMachineCommand({ type: "machineUse", computer: "machine" }, runtime, () => true);
     expect(keptOf(runtime)).toMatchObject({ name: "box", current: false });
     expect(runtime.client.state.connection.machine?.run).toBe(run);
-    expect(await removing).toEqual({ state: "removed" });
+    expect(await removing).toEqual(REMOVED);
     expect(keptOf(runtime)).toBeNull();
   });
 
