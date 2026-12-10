@@ -47,6 +47,7 @@ import { ClaudePlanOffer } from "./ClaudePlanOffer.tsx";
 import { Connect } from "./Connect.tsx";
 import { ModelAllowedLine } from "./ModelAllowedLine.tsx";
 import { BotFastMode } from "./FastModeSwitch.tsx";
+import { BotAskFirst } from "./AskFirstSwitch.tsx";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { UpdateOpenClawNote } from "./UpdateOpenClaw.tsx";
 import { copyOffer, copyUnavailable } from "./copy-words.ts";
@@ -816,6 +817,24 @@ export function BotSettings({
                 stamp: await screenStamp(bridge, shownOn),
               });
               announce(on ? "Fast mode on" : "Fast mode off");
+            }}
+          />
+        )}
+        {engine && (
+          <BotAskFirst
+            name={name}
+            permissions={bot.permissions}
+            admin={admin}
+            save={async (permissions) => {
+              await bridge.invoke({
+                type: "setBotPermissions",
+                botId: bot.id,
+                permissions,
+                stamp: await screenStamp(bridge, shownOn),
+              });
+              announce(
+                permissions === "ask" ? "Ask before changes on" : "Ask before changes off",
+              );
             }}
           />
         )}
