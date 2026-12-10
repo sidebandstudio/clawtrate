@@ -65,6 +65,8 @@ interface CheckIn {
   lastStatus: string | null;
   lastError: string | null;
   madeBy: "person" | "bot" | "import";
+  /** For one the import brought over: the product it came from. */
+  importedFrom?: "openclaw" | "hermes";
 }
 /** The turn a run started, as the record has it now: null when it started none or it is gone. */
 type Turn = { state: "running" | "done" | "failed" | "stopped"; failureMessage?: string } | null;
@@ -138,6 +140,7 @@ export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
     ...(state === undefined ? {} : { lastTurn: state }),
     ...(checkIn.madeBy === "bot" ? { madeBy: "bot" as const } : {}),
     ...(checkIn.pausedReason === "imported" ? { pausedReason: "imported" as const } : {}),
+    ...(checkIn.importedFrom === undefined ? {} : { importedFrom: checkIn.importedFrom }),
     runningAt: null,
     deleteAfterRun: false,
     gated: false,

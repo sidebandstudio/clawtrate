@@ -268,6 +268,7 @@ async function serviceCommand(argv: readonly string[]): Promise<void> {
     entry: import.meta.filename,
     version: ENGINE_VERSION,
     path: env.PATH ?? "",
+    env,
     unitFolder: unitFolderOf(platform, personHome),
     uid: process.getuid?.() ?? -1,
     euid: process.geteuid?.() ?? -1,

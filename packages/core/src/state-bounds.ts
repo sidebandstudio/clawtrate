@@ -1954,6 +1954,7 @@ const routine = object<Routine>()({
   lastTurn: ENUM,
   madeBy: ENUM,
   pausedReason: ENUM,
+  importedFrom: ENUM,
   runningAt: NUMBER,
   deleteAfterRun: FLAG,
   gated: FLAG,

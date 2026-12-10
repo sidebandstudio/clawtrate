@@ -115,6 +115,8 @@ export type Routine = {
   madeBy?: "bot";
   /** On the engine: paused because it came over with its bot, until the person turns it on. */
   pausedReason?: "imported";
+  /** On the engine: brought over from OpenClaw or Hermes, which the app may name. */
+  importedFrom?: "openclaw" | "hermes";
   /** Set from `started` until `finished` (`state.runningAtMs`). */
   runningAt: number | null;
   deleteAfterRun: boolean;

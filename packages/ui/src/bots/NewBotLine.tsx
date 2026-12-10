@@ -19,10 +19,10 @@ import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { OpenTaskContext, type OpenTask } from "../cards/context.tsx";
 import { engineLineWords } from "../engine-lines.ts";
 import { CloseIcon } from "../icons.tsx";
+import { canChangeBots, madeLineShows, OPEN, UNDO } from "./line-words.ts";
 import { MADE_SETUP_ASK, requestSetupAsk, type SetupAsk } from "./setup-ask.ts";
 
-export const OPEN = "Open";
-export const UNDO = "Undo";
+export { OPEN, UNDO };
 
 /** The lines of this Main Bot on this gateway, oldest first. */
 export const linesFor = (
@@ -145,17 +145,13 @@ export function MadeLine({
   const { connection } = state;
   // What this view's Undo of this line came to: running, or refused in the engine's words.
   const [pressed, setPressed] = useState<{ makeId: string; refused: string | null } | null>(null);
-  const mine = pressed?.makeId === line.makeId ? pressed : null;
-  const removing = !line.undone && mine !== null && mine.refused === null;
-  const refused = line.undone ? null : (mine?.refused ?? null);
-  const settled = line.undone || removing;
-  const listed = state.bots.some((bot) => bot.id === line.botId);
-  const canUndo =
-    !settled &&
-    refused === null &&
-    connection.status === "connected" &&
-    connection.canAdmin &&
-    !bridge.info.readOnly;
+  const shows = madeLineShows(
+    line,
+    pressed?.makeId === line.makeId ? pressed : null,
+    state.bots,
+    canChangeBots(connection, bridge.info.readOnly),
+  );
+  const { removing, refused } = shows;
   const undo = () => {
     setPressed({ makeId: line.makeId, refused: null });
     bridge.invoke({ type: "undoNewBot", run: line.makeId, stamp: gatewayStamp(connection) }).then(
@@ -187,21 +183,21 @@ export function MadeLine({
           {words}
           {refused !== null && <span> {refused}</span>}
         </p>
-        {!settled && (
+        {shows.job && (
           <p className="made-line-job">
             {line.job}
             {line.jobCut ? "…" : ""}
           </p>
         )}
       </div>
-      {!settled && (listed || canUndo) && (
+      {(shows.open || shows.undo) && (
         <div className="name-line-actions">
-          {listed && (
+          {shows.open && (
             <button type="button" className="button" data-size="sm" onClick={open}>
               {OPEN}
             </button>
           )}
-          {canUndo && (
+          {shows.undo && (
             <button type="button" className="button" data-size="sm" onClick={undo}>
               {UNDO}
             </button>
