@@ -92,6 +92,14 @@ describe("the feed's address", () => {
 });
 
 describe("the build", () => {
+  it("refuses a notifications' sender that is not an https address, before anything is built", async () => {
+    for (const push of ["http://push.example/notify", "https://push.example/notify#here", "nope"]) {
+      await expect(buildEngine("/nowhere", "1.0.0", undefined, undefined, push)).rejects.toThrow(
+        "CLAWTRATE_ENGINE_PUSH_URL ",
+      );
+    }
+  });
+
   it("refuses a team identifier that is not ten capital letters and digits", async () => {
     for (const team of ["abcde12345", "ABCDE1234", "ABCDE12345X", 'ABCDE"1234']) {
       await expect(buildEngine("/nowhere", "1.0.0", team)).rejects.toThrow(

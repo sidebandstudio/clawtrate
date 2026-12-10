@@ -3707,6 +3707,16 @@ button.settings-card-open:hover {
   outline-offset: 0;
 }
 
+/* A value that was refused: the error colour, ring and edge, until it is edited. Not a label
+   changed elsewhere, which keeps the focus colour. */
+.in-place-input[aria-invalid="true"][data-refused] {
+  border-color: var(--danger);
+}
+
+.in-place-input[aria-invalid="true"][data-refused]:focus-visible {
+  outline-color: var(--danger);
+}
+
 .in-place-input::placeholder {
   color: var(--text-faint);
 }

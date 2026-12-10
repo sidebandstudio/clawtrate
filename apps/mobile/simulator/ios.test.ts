@@ -279,6 +279,7 @@ import {
   engineSkills,
   engineSubscription,
   engineTask,
+  engineTasks,
   HANDED,
   OWN_SKILL,
   SKILLS_IN_THE_WAY,
@@ -1417,22 +1418,6 @@ describe("the iOS app", () => {
     });
   }
 
-  it("on iPhone, the app switcher shows the privacy cover after leaving Home", async ({
-    annotate,
-  }) => {
-    // The app switcher's picture of the app is the cover: the background and the mark.
-    const left = leaving();
-    await steps("to-home-screen", [{ pressKey: "home" }]);
-    expectSwitcherCover(await switcherSnapshot(left.since));
-    const noProcess = activate({ checked: true });
-    // When Home doesn't show, the device is asked why, and a running app is launched once more.
-    await backInFront((name) => steps(name, [waitFor({ id: "home" }, 30_000)]), {
-      ...left,
-      noProcess,
-      annotate,
-    });
-  });
-
   it("on iPhone, the app switcher covers Settings: gateway details stay private while JavaScript is blocked", async ({
     annotate,
   }) => {
@@ -1607,226 +1592,6 @@ describe("the iOS app", () => {
     await shoot("home-with-gateway-bot");
     await steps("gateway-bot-hide", [...set(false), waitGone(own)]);
     expect(proxy.connections).toBe(connections);
-  });
-
-  it("F-646: on iPhone, the chat has a large bot face, a profile pill and a menu for its other actions", async () => {
-    const main = { id: `bot-${MAIN_BOT}` };
-    const profile = { id: "title-pill", text: "Juniper" };
-    const color = rgb(AVATAR_COLORS[defaultAvatar(MAIN_BOT).color]);
-    const expectFace = (width: number, box: { x1: number; y1: number; x2: number; y2: number }) => {
-      const pixel = screen(width);
-      let left = box.x2;
-      let right = box.x1;
-      for (let y = box.y1; y < box.y2; y += 2)
-        for (let x = box.x1; x < box.x2; x += 2)
-          if (near(pixel(x, y), color)) {
-            left = Math.min(left, x);
-            right = Math.max(right, x);
-          }
-      expect(right - left).toBeGreaterThan(TOUCH.avatarRow * 1.25);
-      expect(Math.abs(left + right - box.x1 - box.x2)).toBeLessThanOrEqual(8);
-    };
-    await steps("main-bot-face", [waitFor(main), see({ ...main, text: "Juniper, .*" })]);
-    const home = await layout();
-    expectFace(home.get("home")![0]!.x2, home.get(main.id)![0]!);
-    await shoot("main-bot-face");
-    await steps("chat-face", [
-      tap(main),
-      waitFor(profile),
-      see({ id: "back" }),
-      see({ id: "chat-more" }),
-      notSee({ id: "conversation-tasks" }),
-    ]);
-    const chat = await layout();
-    const pill = chat.get("title-pill")![0]!;
-    expectFace(chat.get("chat-header")![0]!.x2, pill);
-    expect(chat.get("back")![0]!.x2).toBeLessThan(pill.x1);
-    expect(chat.get("chat-more")![0]!.x1).toBeGreaterThan(pill.x2);
-    await shoot("chat-face");
-    await steps("chat-more", [
-      tap({ id: "chat-more" }),
-      waitFor("Tasks \\(\\d+\\)"),
-      see("Task details"),
-      notSee("Cancel"),
-      tap("Task details"),
-      waitFor({ id: "task-info" }),
-      tap({ id: "back", text: "Back to chat" }),
-      waitFor(profile),
-    ]);
-    await steps("chat-profile", [
-      tap(profile),
-      waitFor({ id: "profile-name", text: "Juniper" }),
-      tap({ id: "back", text: "Back to chat" }),
-      waitFor(profile),
-      tap({ id: "back", text: "Back to bots" }),
-      waitFor(main),
-    ]);
-  });
-
-  it("F-646 MENU: More opens an anchored chat menu", async () => {
-    const more = { id: "chat-more" };
-    const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
-    const postures = canUnfold ? (["folded", "upright", "wide"] as const) : (["folded"] as const);
-    if (canUnfold && !duoTouchTool)
-      throw new Error("Set CLAWTRATE_IOS_SIM_USE to check the chat menu on the inner display.");
-    try {
-      await steps("chat-menu-start", [
-        waitFor({ id: "home" }),
-        tap({ id: "bot-otto" }),
-        waitFor(more),
-        notSee({ id: "conversation-tasks" }),
-      ]);
-      for (const posture of postures) {
-        if (canUnfold) await duoPosture(posture);
-        for (const size of ["default", "ax5"] as const) {
-          textSize(size === "default" ? "large" : "accessibility-extra-extra-extra-large");
-          for (const appearance of ["light", "dark"] as const) {
-            simctlOnce(["ui", env.device, "appearance", appearance]);
-            const name = `chat-menu-${duo ? posture : "iphone"}-${size}`;
-            if (posture === "folded") {
-              await steps(`${name}-${appearance}-open`, [
-                waitFor(more),
-                tap(more),
-                waitFor("Tasks \\(\\d+\\)"),
-                see("Task details"),
-                notSee("Cancel"),
-              ]);
-            } else {
-              tapDuo(more);
-              await waitForDuoLabels(/^Tasks \(\d+\)$/, /^Task details$/);
-            }
-            const tookPicture = await shoot(name, appearance);
-            if (posture === "folded") {
-              await steps(`${name}-${appearance}-close`, [
-                tap("Task details"),
-                waitFor({ id: "task-info" }),
-                tap({ id: "back", text: "Back to chat" }),
-                waitFor(more),
-              ]);
-            } else {
-              tapDuo({ label: "Task details" });
-              tapDuo({ label: "Back to chat" });
-            }
-            if (!tookPicture) break;
-          }
-        }
-      }
-    } finally {
-      textSize("large");
-      simctlOnce(["ui", env.device, "appearance", "light"]);
-      if (canUnfold) await duoPosture("folded");
-      if (canUnfold) stopDuoTouch();
-    }
-    await steps("chat-menu-tasks", [
-      ...chatTasks(),
-      waitFor({ id: "bot-tasks-otto" }),
-      ...backToBots(),
-      waitFor({ id: "home" }),
-    ]);
-  });
-
-  it("F-427: on iPhone, tapping a bot opens its main conversation and Tasks opens its list", async () => {
-    const mainKey = "agent:otto:main";
-    const tasks = await sessions();
-    const existing = tasks.find((row) => row.key === mainKey);
-    const count = tasks.filter((row) => row.agentId === "otto" && !isMainRow(row)).length;
-    await readSteps("bot-main", [
-      tap({ id: "bot-otto" }),
-      waitFor({ id: "chat-more" }),
-      see({ id: "title-pill", text: "Otto" }),
-      notSee({ id: "bot-tasks-otto" }),
-      ...(!existing ? [waitFor(lit("Ask Otto anything, or to put work in a task."))] : []),
-      ...chatAction(lit(`Tasks (${count})`)),
-      waitFor({ id: "bot-tasks-otto" }),
-      notSee({ id: `task-${lit(mainKey)}` }),
-      tap({ id: "back", text: "Back to Otto" }),
-      waitFor({ id: "chat-more" }),
-      tap({ id: "back", text: "Back to bots" }),
-      waitFor({ id: "home" }),
-    ]);
-    const after = (await sessions()).find((row) => row.key === mainKey);
-    if (existing) expect(after?.sessionId).toBe(existing.sessionId);
-    else expect(after).toBeUndefined();
-  });
-
-  it("on iPhone, a bot's Tasks list opens a task and Back returns to the list, with one task or many", async () => {
-    const otto = (await sessions()).filter((r) => r.agentId === "otto" && !isMainRow(r));
-    await steps("bot-tasks", [
-      ...openBotTasks("otto"),
-      waitFor({ id: "bot-tasks-otto" }, 20_000),
-      see({ id: "bot-name", text: "Otto" }),
-      ...otto.map((row) =>
-        see({ id: `task-${lit(row.key)}`, text: `${lit(row.label ?? row.derivedTitle ?? "")}.*` }),
-      ),
-      notSee("New task"),
-    ]);
-    await shoot("bot-tasks");
-    await steps("open-and-back", [
-      tap({ id: `task-${lit("agent:otto:disk-space")}` }),
-      waitFor({ id: "transcript" }, 20_000),
-      see({ id: "title-pill", text: "Otto" }),
-      see({ id: "task-line", text: "Disk almost full on the media box" }),
-      tap({ id: "back", text: "Back to Otto's tasks" }),
-      waitFor({ id: "bot-tasks-otto" }, 20_000),
-      ...backToBots(),
-      waitFor({ id: "home" }, 20_000),
-    ]);
-
-    // A bot left with one task: its other tasks archived on the gateway.
-    const { agents, defaultId } = await gatewayCall<{
-      agents: Array<{ id: string; name?: string; identity?: { name?: string } }>;
-      defaultId: string;
-    }>("agents.list", {});
-    const rows = (await sessions()).filter((row) => !isMainRow(row));
-    const count = (id: string) => rows.filter((r) => r.agentId === id).length;
-    const single = agents
-      // Not Juniper, whose reading task a later check opens, nor the gateway's own bot, off Home.
-      .filter((a) => !["otto", "marlow", MAIN_BOT, defaultId].includes(a.id) && count(a.id) > 0)
-      .sort((a, b) => count(a.id) - count(b.id))[0]!;
-    const tasks = rows
-      .filter((r) => r.agentId === single.id)
-      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
-    for (const row of tasks.slice(1))
-      await gatewayCall("sessions.patch", {
-        key: row.key,
-        archived: true,
-        expectedSessionId: row.sessionId,
-      });
-    const only = tasks[0]!;
-    const name = single.identity?.name ?? single.name ?? single.id;
-    await steps("single-task", [
-      waitFor({ id: `bot-${single.id}`, text: `${lit(name)}, (.+, )?1 task(, .+)?` }, 60_000),
-      ...openBotTasks(single.id),
-      waitFor({ id: `bot-tasks-${single.id}` }, 20_000),
-      see({ id: `task-${lit(only.key)}` }),
-      tap({ id: `task-${lit(only.key)}` }),
-      waitFor({ id: "transcript" }, 20_000),
-      see({ id: "title-pill", text: lit(name) }),
-      tap({ id: "back", text: lit(`Back to ${name}'s tasks`) }),
-      waitFor({ id: `bot-tasks-${single.id}` }, 20_000),
-      see({ id: `task-${lit(only.key)}` }),
-      ...backToBots(),
-      waitFor({ id: "home" }, 20_000),
-    ]);
-  });
-
-  it("F-618: on iPhone, a left-edge swipe returns from a task to its list, the bot conversation and Home, while a short drag stays in chat", async () => {
-    const swipeBack = { swipe: { start: "1%,50%", end: "80%,50%", duration: 400 } };
-    await steps("swipe-back", [
-      ...openBotTasks("otto"),
-      waitFor({ id: "bot-tasks-otto" }),
-      tap({ id: `task-${lit("agent:otto:disk-space")}` }),
-      waitFor({ id: "transcript" }),
-      { swipe: { start: "1%,50%", end: "22%,50%", duration: 650 } },
-      still,
-      see({ id: "transcript" }),
-      swipeBack,
-      waitFor({ id: "bot-tasks-otto" }),
-      swipeBack,
-      waitFor({ id: "chat-more" }),
-      swipeBack,
-      waitFor({ id: "home" }),
-    ]);
   });
 
   const searchOnDuo = process.env.CLAWTRATE_IOS_FORM === "duo";
@@ -2589,69 +2354,6 @@ describe("the iOS app", () => {
       waitGone({ id: "status-strip" }, 60_000),
       see({ id: "bot-otto" }),
     ]);
-  });
-
-  it("on iPhone at the largest text size, a bot's name and a task's title stay whole, and the time moves to a line of its own", async () => {
-    textSize("accessibility-extra-extra-extra-large");
-    try {
-      await steps("largest-home", [
-        waitFor({ id: "home" }),
-        // At this size Otto's row may be below the fold, and its time, the row's last line, under
-        // the preview's two: the name alone in view can leave it there (#1218).
-        scrollTo({ id: "bot-time-otto" }, "DOWN", LARGEST_TEXT_SCROLL_MS),
-      ]);
-      // Wait for the rows to take the new size: Otto's time under its name.
-      let reads = 0;
-      let seen = "";
-      const what = () => `the rows at the largest size: read ${reads} times, last ${seen}`;
-      await until(what, async () => {
-        const at = await layout();
-        reads += 1;
-        seen = whereAre(at, "bot-name-otto", "bot-time-otto");
-        const name = at.get("bot-name-otto")?.[0];
-        const time = at.get("bot-time-otto")?.[0];
-        return name && time && time.y1 >= name.y2 - 1 ? true : null;
-      });
-      const home = await layout();
-      const ids = [...home.keys()].filter((id) => id.startsWith("bot-name-"));
-      let checked = 0;
-      for (const id of ids) {
-        const bot = id.slice("bot-name-".length);
-        const name = home.get(id)![0]!;
-        const time = home.get(`bot-time-${bot}`)?.[0];
-        if (!time) continue;
-        expect(time.y1).toBeGreaterThanOrEqual(name.y2 - 1);
-        checked += 1;
-      }
-      expect(checked).toBeGreaterThanOrEqual(2);
-      await shoot("home-largest");
-      await steps("largest-tasks", [
-        ...openBotTasks("otto"),
-        waitFor({ id: "bot-tasks-otto" }, 20_000),
-        // At this size a task may be below the fold too.
-        scrollTo(
-          { id: `task-title-${lit("agent:otto:disk-space")}` },
-          "DOWN",
-          LARGEST_TEXT_SCROLL_MS,
-        ),
-      ]);
-      const tasks = await layout();
-      const titles = [...tasks.keys()].filter((id) => id.startsWith("task-title-"));
-      checked = 0;
-      for (const id of titles) {
-        const title = tasks.get(id)![0]!;
-        const time = tasks.get(`task-time-${id.slice("task-title-".length)}`)?.[0];
-        if (!time) continue;
-        expect(time.y1).toBeGreaterThanOrEqual(title.y2 - 1);
-        checked += 1;
-      }
-      expect(checked).toBeGreaterThanOrEqual(2);
-      await shoot("bot-tasks-largest");
-      await steps("normal-size", [...backToBots(), waitFor({ id: "home" }, 20_000)]);
-    } finally {
-      // Whatever happened, the checks after this one see the usual size.
-      textSize("large");
-    }
   });
 
   it("F-507: on iPhone, a device without a camera offers the paste field and clears it on Back", async () => {
@@ -11549,6 +11251,342 @@ describe("the iOS app", () => {
         notSee({ id: "stop" }),
       ]);
       await shoot("engine-stopped");
+    },
+  );
+
+  /** Otto with two tasks and Pip with one, made on the engine, each task answered once. */
+  const engineGarden = async () => {
+    const engine = env.engine;
+    if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+    const { url, credential } = engine;
+    const [otto, pip] = await engineBots(url, credential, ["Otto", "Pip"]);
+    const task = (bot: string, text: string, title: string) =>
+      engineTask(url, credential, bot, text, title);
+    return {
+      engine,
+      otto: otto!,
+      pip: pip!,
+      disk: await task(otto!, "What is eating the space?", "Disk almost full on the media box"),
+      backup: await task(otto!, "Did last night's backup run?", "Backup check"),
+      trip: await task(pip!, "Plan two days in the mountains", "Weekend trip"),
+    };
+  };
+
+  it(
+    "on the engine: on iPhone, the app switcher shows the privacy cover after leaving Home",
+    { tags: ["engine"] },
+    async ({ annotate }) => {
+      if (!env.engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      launch({ fresh: true, engine: true });
+      await steps("engine-switcher-home", [waitFor({ id: "home" }, 120_000)]);
+      // The app switcher's picture of the app is the cover: the background and the mark.
+      const left = leaving();
+      await steps("engine-to-home-screen", [{ pressKey: "home" }]);
+      expectSwitcherCover(await switcherSnapshot(left.since));
+      const noProcess = activate({ checked: true });
+      // When Home doesn't show, the device is asked why, and a running app is launched once more.
+      await backInFront((name) => steps(name, [waitFor({ id: "home" }, 30_000)]), {
+        ...left,
+        noProcess,
+        annotate,
+      });
+    },
+  );
+
+  it(
+    "on the engine: F-427: on iPhone, tapping a bot opens its main conversation and Tasks opens its list",
+    { tags: ["engine"] },
+    async () => {
+      const { engine, otto } = await engineGarden();
+      const before = await engineTasks(engine.url, engine.credential, otto, 3);
+      const main = before.find((task) => task.isMain)!;
+      launch({ fresh: true, engine: true });
+      await steps("engine-bot-main", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${otto}` }, 60_000),
+        tap({ id: `bot-${otto}` }),
+        waitFor({ id: "chat-more" }),
+        see({ id: "title-pill", text: "Otto" }),
+        notSee({ id: `bot-tasks-${otto}` }),
+        waitFor(lit("Ask Otto anything, or to put work in a task.")),
+        ...chatAction(lit("Tasks (2)")),
+        waitFor({ id: `bot-tasks-${otto}` }),
+        notSee({ id: `task-${main.key}` }),
+        tap({ id: "back", text: "Back to Otto" }),
+        waitFor({ id: "chat-more" }),
+        tap({ id: "back", text: "Back to bots" }),
+        waitFor({ id: "home" }),
+      ]);
+      // Opening the bot made no other main conversation.
+      const after = await engineTasks(engine.url, engine.credential, otto, 3);
+      expect(after.filter((task) => task.isMain).map((task) => task.key)).toEqual([main.key]);
+    },
+  );
+
+  it(
+    "on the engine: on iPhone, a bot's Tasks list opens a task and Back returns to the list, with one task or many",
+    { tags: ["engine"] },
+    async () => {
+      const { otto, pip, disk, backup, trip } = await engineGarden();
+      launch({ fresh: true, engine: true });
+      await steps("engine-bot-tasks", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${otto}` }, 60_000),
+        ...openBotTasks(otto),
+        waitFor({ id: `bot-tasks-${otto}` }, 20_000),
+        see({ id: "bot-name", text: "Otto" }),
+        see({ id: `task-${disk}`, text: `${lit("Disk almost full on the media box")}.*` }),
+        see({ id: `task-${backup}`, text: `${lit("Backup check")}.*` }),
+      ]);
+      await shoot("engine-bot-tasks");
+      await steps("engine-open-and-back", [
+        tap({ id: `task-${disk}` }),
+        waitFor({ id: "transcript" }, 20_000),
+        see({ id: "title-pill", text: "Otto" }),
+        see({ id: "task-line", text: "Disk almost full on the media box" }),
+        tap({ id: "back", text: "Back to Otto's tasks" }),
+        waitFor({ id: `bot-tasks-${otto}` }, 20_000),
+        ...backToBots(),
+        waitFor({ id: "home" }, 20_000),
+      ]);
+      // A bot with one task.
+      await steps("engine-single-task", [
+        waitFor({ id: `bot-${pip}`, text: "Pip, (.+, )?1 task(, .+)?" }, 60_000),
+        ...openBotTasks(pip),
+        waitFor({ id: `bot-tasks-${pip}` }, 20_000),
+        see({ id: `task-${trip}` }),
+        tap({ id: `task-${trip}` }),
+        waitFor({ id: "transcript" }, 20_000),
+        see({ id: "title-pill", text: "Pip" }),
+        tap({ id: "back", text: "Back to Pip's tasks" }),
+        waitFor({ id: `bot-tasks-${pip}` }, 20_000),
+        see({ id: `task-${trip}` }),
+        ...backToBots(),
+        waitFor({ id: "home" }, 20_000),
+      ]);
+    },
+  );
+
+  it(
+    "on the engine: F-618: on iPhone, a left-edge swipe returns from a task to its list, the bot conversation and Home, while a short drag stays in chat",
+    { tags: ["engine"] },
+    async () => {
+      const { otto, disk } = await engineGarden();
+      const swipeBack = { swipe: { start: "1%,50%", end: "80%,50%", duration: 400 } };
+      launch({ fresh: true, engine: true });
+      await steps("engine-swipe-back", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${otto}` }, 60_000),
+        ...openBotTasks(otto),
+        waitFor({ id: `bot-tasks-${otto}` }),
+        tap({ id: `task-${disk}` }),
+        waitFor({ id: "transcript" }),
+        { swipe: { start: "1%,50%", end: "22%,50%", duration: 650 } },
+        still,
+        see({ id: "transcript" }),
+        swipeBack,
+        waitFor({ id: `bot-tasks-${otto}` }),
+        swipeBack,
+        waitFor({ id: "chat-more" }),
+        swipeBack,
+        waitFor({ id: "home" }),
+      ]);
+    },
+  );
+
+  it(
+    "on the engine: F-646: on iPhone, the chat has a large bot face, a profile pill and a menu for its other actions",
+    { tags: ["engine"] },
+    async () => {
+      const { otto } = await engineGarden();
+      const profile = { id: "title-pill", text: "Otto" };
+      const color = rgb(AVATAR_COLORS[defaultAvatar(otto).color]);
+      const expectFace = (
+        width: number,
+        box: { x1: number; y1: number; x2: number; y2: number },
+      ) => {
+        const pixel = screen(width);
+        let left = box.x2;
+        let right = box.x1;
+        for (let y = box.y1; y < box.y2; y += 2)
+          for (let x = box.x1; x < box.x2; x += 2)
+            if (near(pixel(x, y), color)) {
+              left = Math.min(left, x);
+              right = Math.max(right, x);
+            }
+        expect(right - left).toBeGreaterThan(TOUCH.avatarRow * 1.25);
+        expect(Math.abs(left + right - box.x1 - box.x2)).toBeLessThanOrEqual(8);
+      };
+      launch({ fresh: true, engine: true });
+      await steps("engine-chat-face", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${otto}` }, 60_000),
+        tap({ id: `bot-${otto}` }),
+        waitFor(profile),
+        see({ id: "back" }),
+        see({ id: "chat-more" }),
+        notSee({ id: "conversation-tasks" }),
+      ]);
+      const chat = await layout();
+      const pill = chat.get("title-pill")![0]!;
+      expectFace(chat.get("chat-header")![0]!.x2, pill);
+      expect(chat.get("back")![0]!.x2).toBeLessThan(pill.x1);
+      expect(chat.get("chat-more")![0]!.x1).toBeGreaterThan(pill.x2);
+      await shoot("engine-chat-face");
+      await steps("engine-chat-more", [
+        tap({ id: "chat-more" }),
+        waitFor("Tasks \\(\\d+\\)"),
+        see("Task details"),
+        notSee("Cancel"),
+        tap("Task details"),
+        waitFor({ id: "task-info" }),
+        tap({ id: "back", text: "Back to chat" }),
+        waitFor(profile),
+      ]);
+      await steps("engine-chat-profile", [
+        tap(profile),
+        waitFor({ id: "profile-name", text: "Otto" }),
+        tap({ id: "back", text: "Back to chat" }),
+        waitFor(profile),
+        tap({ id: "back", text: "Back to bots" }),
+        waitFor({ id: `bot-${otto}` }),
+      ]);
+    },
+  );
+
+  it(
+    "on the engine: F-646 MENU: More opens an anchored chat menu",
+    { tags: ["engine"] },
+    async () => {
+      const { otto } = await engineGarden();
+      const more = { id: "chat-more" };
+      const postures = canUnfold ? (["folded", "upright", "wide"] as const) : (["folded"] as const);
+      if (canUnfold && !duoTouchTool)
+        throw new Error("Set CLAWTRATE_IOS_SIM_USE to check the chat menu on the inner display.");
+      launch({ fresh: true, engine: true });
+      try {
+        await steps("engine-chat-menu-start", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `bot-${otto}` }, 60_000),
+          tap({ id: `bot-${otto}` }),
+          waitFor(more),
+          notSee({ id: "conversation-tasks" }),
+        ]);
+        for (const posture of postures) {
+          if (canUnfold) await duoPosture(posture);
+          for (const size of ["default", "ax5"] as const) {
+            textSize(size === "default" ? "large" : "accessibility-extra-extra-extra-large");
+            for (const appearance of ["light", "dark"] as const) {
+              simctlOnce(["ui", env.device, "appearance", appearance]);
+              const name = `engine-chat-menu-${isDuo ? posture : "iphone"}-${size}`;
+              if (posture === "folded") {
+                await steps(`${name}-${appearance}-open`, [
+                  waitFor(more),
+                  tap(more),
+                  waitFor("Tasks \\(\\d+\\)"),
+                  see("Task details"),
+                  notSee("Cancel"),
+                ]);
+              } else {
+                tapDuo(more);
+                await waitForDuoLabels(/^Tasks \(\d+\)$/, /^Task details$/);
+              }
+              const tookPicture = await shoot(name, appearance);
+              if (posture === "folded") {
+                await steps(`${name}-${appearance}-close`, [
+                  tap("Task details"),
+                  waitFor({ id: "task-info" }),
+                  tap({ id: "back", text: "Back to chat" }),
+                  waitFor(more),
+                ]);
+              } else {
+                tapDuo({ label: "Task details" });
+                tapDuo({ label: "Back to chat" });
+              }
+              if (!tookPicture) break;
+            }
+          }
+        }
+      } finally {
+        textSize("large");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+        if (canUnfold) await duoPosture("folded");
+        if (canUnfold) stopDuoTouch();
+      }
+      await steps("engine-chat-menu-tasks", [
+        ...chatTasks(),
+        waitFor({ id: `bot-tasks-${otto}` }),
+        ...backToBots(),
+        waitFor({ id: "home" }),
+      ]);
+    },
+  );
+
+  it(
+    "on the engine: on iPhone at the largest text size, a bot's name and a task's title stay whole, and the time moves to a line of its own",
+    { tags: ["engine"] },
+    async () => {
+      const { otto, disk } = await engineGarden();
+      launch({ fresh: true, engine: true });
+      await steps("engine-largest-start", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-time-${otto}` }, 60_000),
+      ]);
+      textSize("accessibility-extra-extra-extra-large");
+      try {
+        await steps("engine-largest-home", [
+          // At this size Otto's row may be below the fold, and its time, the row's last line,
+          // under the preview's two: the name alone in view can leave it there.
+          scrollTo({ id: `bot-time-${otto}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+        ]);
+        // Wait for the rows to take the new size: Otto's time under its name.
+        let reads = 0;
+        let seen = "";
+        const what = () => `the rows at the largest size: read ${reads} times, last ${seen}`;
+        await until(what, async () => {
+          const at = await layout();
+          reads += 1;
+          seen = whereAre(at, `bot-name-${otto}`, `bot-time-${otto}`);
+          const name = at.get(`bot-name-${otto}`)?.[0];
+          const time = at.get(`bot-time-${otto}`)?.[0];
+          return name && time && time.y1 >= name.y2 - 1 ? true : null;
+        });
+        const home = await layout();
+        const ids = [...home.keys()].filter((id) => id.startsWith("bot-name-"));
+        let checked = 0;
+        for (const id of ids) {
+          const bot = id.slice("bot-name-".length);
+          const name = home.get(id)![0]!;
+          const time = home.get(`bot-time-${bot}`)?.[0];
+          if (!time) continue;
+          expect(time.y1).toBeGreaterThanOrEqual(name.y2 - 1);
+          checked += 1;
+        }
+        expect(checked).toBeGreaterThanOrEqual(2);
+        await shoot("engine-home-largest");
+        await steps("engine-largest-tasks", [
+          ...openBotTasks(otto),
+          waitFor({ id: `bot-tasks-${otto}` }, 20_000),
+          // At this size a task may be below the fold too.
+          scrollTo({ id: `task-title-${disk}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+        ]);
+        const tasks = await layout();
+        const titles = [...tasks.keys()].filter((id) => id.startsWith("task-title-"));
+        checked = 0;
+        for (const id of titles) {
+          const title = tasks.get(id)![0]!;
+          const time = tasks.get(`task-time-${id.slice("task-title-".length)}`)?.[0];
+          if (!time) continue;
+          expect(time.y1).toBeGreaterThanOrEqual(title.y2 - 1);
+          checked += 1;
+        }
+        expect(checked).toBeGreaterThanOrEqual(2);
+        await shoot("engine-bot-tasks-largest");
+        await steps("engine-normal-size", [...backToBots(), waitFor({ id: "home" }, 20_000)]);
+      } finally {
+        // Whatever happened, the checks after this one see the usual size.
+        textSize("large");
+      }
     },
   );
 
