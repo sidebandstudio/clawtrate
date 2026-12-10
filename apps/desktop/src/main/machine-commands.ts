@@ -5,24 +5,35 @@
 import type { BridgeCommand, BridgeResultFor } from "@clawtrate/core";
 import type { MachinesRuntime } from "../host/machines.ts";
 
-/** The commands answered here, by their exact types. */
-const MACHINE_COMMANDS = new Set([
-  "machinesFound",
-  "machineAdd",
-  "machineShown",
-  "machineConnectAgain",
-  "machineRemove",
-  "machineForget",
-  "machineUse",
-] as const);
-
 export type MachineCommand = Extract<
   BridgeCommand,
-  { type: typeof MACHINE_COMMANDS extends Set<infer T> ? T : never }
+  {
+    type:
+      | "machinesFound"
+      | "machineAdd"
+      | "machineShown"
+      | "machineConnectAgain"
+      | "machineRemove"
+      | "machineForget"
+      | "machineUse";
+  }
 >;
 
-export const isMachineCommand = (command: BridgeCommand): command is MachineCommand =>
-  (MACHINE_COMMANDS as ReadonlySet<string>).has(command.type);
+/** The commands answered here, by their exact types. */
+export function isMachineCommand(command: BridgeCommand): command is MachineCommand {
+  switch (command.type) {
+    case "machinesFound":
+    case "machineAdd":
+    case "machineShown":
+    case "machineConnectAgain":
+    case "machineRemove":
+    case "machineForget":
+    case "machineUse":
+      return true;
+    default:
+      return false;
+  }
+}
 
 /**
  * One of them, for the page `caller` says is still the app's own; refused on a host without the
