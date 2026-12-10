@@ -51,6 +51,8 @@ export interface TaskFiles {
    * and types, in order. Throws `FILES_NOT_READY` when one cannot be copied.
    */
   give(taskId: string, fileIds: readonly string[]): TurnFile[];
+  /** The task's own folder the copies go in, whether any is there yet or not. */
+  folder(taskId: string): string;
   /** Stops removing folders as tasks go. */
   close(): void;
 }
@@ -109,6 +111,7 @@ export function createTaskFiles(home: string, record: EngineRecord, store: FileS
       }
       return files;
     },
+    folder: taskFolder,
     close: unsubscribe,
   };
 }

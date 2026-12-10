@@ -665,6 +665,12 @@ export interface ShellAgent {
   /** The plan's short name, with `ready`, when the program reports one. */
   plan?: string;
   /**
+   * With `not-signed-in` only: `unreachable` when the program answered signed out and this
+   * session cannot reach where it keeps its sign-in on this Mac, so the person may be signed in
+   * at the screen.
+   */
+  signedOutBecause?: "unreachable";
+  /**
    * The program's version as the last finished look learned it (Claude Code's `--version`), one
    * line; not there when the look learns none, as Codex's does not.
    */

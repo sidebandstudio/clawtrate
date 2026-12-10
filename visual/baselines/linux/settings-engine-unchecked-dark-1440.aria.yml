@@ -16,7 +16,7 @@
     - list:
       - listitem:
         - button "Your ChatGPT plan, Through Codex on this Mac., Couldn't check Codex.. Open.": Your ChatGPT plan Through Codex on this Mac. Couldn't check Codex.
-        - button "Look again for Codex": Look again
+        - button "Check again for Codex": Check again
     - text: Adding another subscription isn't available yet.
   - status
 - navigation "Bots":

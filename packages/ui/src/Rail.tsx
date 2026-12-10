@@ -148,6 +148,12 @@ function presenceDot(
   updating: UpdatingHere | null,
 ): string {
   if (updating && ordinaryUpdate(updating)) return "busy";
+  // Another computer's engine being reached again needs nothing from the person: grey, as its card.
+  if (
+    connection.otherComputer?.current &&
+    (connection.status === "reconnecting" || connection.status === "connecting")
+  )
+    return "busy";
   return connection.status === "connected" && catchingUp ? "connecting" : connection.status;
 }
 
@@ -603,6 +609,7 @@ export function Rail({
   onBubbles,
   top,
   notice,
+  unseen = false,
   onOpenSettings,
   settingsKeys = "⌘,",
   onNewBot,
@@ -656,6 +663,8 @@ export function Rail({
   top?: ReactNode;
   /** A quiet line above the gateway row: the devices asking to use this gateway (setup-effortless.md §5). */
   notice?: ReactNode;
+  /** The bots are there but this app can't see them (another computer out of reach): no empty line. */
+  unseen?: boolean;
   onOpenSettings: (section?: SettingsSection) => void;
   /** Settings' keys as this platform names them, for the gear's tooltip. */
   settingsKeys?: string;
@@ -781,7 +790,13 @@ export function Rail({
   const engineAt = connection.engine
     ? {
         computer: (connection.computer ?? "this computer").replace(/^this /, "This "),
-        state: connection.status === "connected" ? "Running" : words,
+        state:
+          connection.status === "connected"
+            ? "Running"
+            : // Another computer that let this one go: not connected, rather than the gateway's words.
+              connection.otherComputer?.current && connection.error?.code === "DEVICE_SESSION_ENDED"
+              ? "Not connected"
+              : words,
       }
     : null;
   // The name given on this device, or else the address (titlebar.md, section 4).
@@ -2507,6 +2522,7 @@ export function Rail({
           aria-busy={discovery.status === "loading" && bots.length === 0 ? true : undefined}
         >
           {bots.length === 0 &&
+            !unseen &&
             (discovery.status === "loading" ? (
               <li className="rail-empty">
                 <strong>Loading bots</strong>

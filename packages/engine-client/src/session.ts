@@ -14,8 +14,10 @@ import {
 } from "@clawtrate/core";
 import type { EngineClient } from "./client.ts";
 import { ACCOUNT_COMMANDS } from "./commands/accounts.ts";
+import { AGENT_COMMANDS } from "./commands/agents.ts";
 import { BOT_ADMIN_COMMANDS } from "./commands/bot-admin.ts";
 import { BOT_COMMANDS } from "./commands/bots.ts";
+import { LINE_COMMANDS } from "./commands/lines.ts";
 import { FILE_COMMANDS } from "./commands/files.ts";
 import { EXTRA_COMMANDS } from "./commands/extras.ts";
 import { HANDED_COMMANDS } from "./commands/handed.ts";
@@ -78,7 +80,9 @@ export const ANSWERED: Handlers = {
   ...TASK_LIST_COMMANDS,
   ...BOT_COMMANDS,
   ...BOT_ADMIN_COMMANDS,
+  ...LINE_COMMANDS,
   ...ACCOUNT_COMMANDS,
+  ...AGENT_COMMANDS,
   ...MODEL_COMMANDS,
   ...MENU_COMMANDS,
   ...ROUTINE_COMMANDS,

@@ -13,7 +13,7 @@ import type {
   ClawtrateState,
   SendLimits,
 } from "@clawtrate/core";
-import { startEngine, type Computer } from "@clawtrate/engine";
+import { startEngine, type AgentSetUp, type Computer } from "@clawtrate/engine";
 import { onTestFinished } from "vitest";
 import { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -53,7 +53,8 @@ export function manualClock(): EngineClock & { advance(ms: number): void } {
  * An engine whose bots' `codex` plays `turns`, one script a turn of each task. `home` and `port`
  * start one again where another was: the same engine with the same home, another with a new one.
  * `agent` gives the scripted agent more of its options, `look` how its program is found, and
- * `computer` the computer the engine says it runs on.
+ * `computer` the computer the engine says it runs on. `agents`, `env` and `setUp` replace the one
+ * scripted `codex`, the agents' environment and the engine's installs and sign-ins.
  */
 export async function engine(
   turns: (readonly ScriptStep[])[],
@@ -63,6 +64,9 @@ export async function engine(
     agent?: Omit<ScriptedAgentOptions, "turns">;
     look?: AgentAdapter["look"];
     computer?: Computer;
+    agents?: ReadonlyMap<string, AgentAdapter>;
+    env?: Record<string, string>;
+    setUp?: AgentSetUp;
   } = {},
 ) {
   const home = options.home ?? join(tempDir("engine-client-"), "home");
@@ -72,8 +76,9 @@ export async function engine(
   const started = await startEngine({
     home,
     ownerSecret: SECRET,
-    agents: new Map([["codex", agent]]),
-    env: {},
+    agents: options.agents ?? new Map([["codex", agent]]),
+    env: options.env ?? {},
+    ...(options.setUp === undefined ? {} : { setUp: options.setUp }),
     clock,
     ...(options.port === undefined ? {} : { port: options.port }),
     ...(options.computer === undefined ? {} : { computer: options.computer }),

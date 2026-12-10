@@ -39,6 +39,11 @@ export interface OpenSessionInput {
   /** Only true runs the program in its faster, costlier mode; otherwise it is told standard. */
   readonly fast?: boolean;
   readonly permissionMode?: PermissionMode;
+  /**
+   * The folder of the files handed to this task's turns, which the agent reads without asking in
+   * every mode: a plain file below it, reached with no link on the way. Nothing wider.
+   */
+  readonly filesFolder?: string;
   /** Values no event may show, as the caller names them; a tool server's token is always one. */
   readonly secrets?: readonly string[];
 }
@@ -148,11 +153,13 @@ export type AgentLook =
   | { readonly found: true; readonly couldNotLook: true }
   /**
    * `plan` is the plan's short name, only when the program reports a known one. `models` is the
-   * program's own list, as it gave it, only when it gave one.
+   * program's own list, as it gave it, only when it gave one. `signedOutBecause`, only when signed
+   * out: `unreachable` when this session cannot reach where the program keeps its sign-in.
    */
   | {
       readonly found: true;
       readonly signedIn: boolean;
+      readonly signedOutBecause?: "unreachable";
       readonly plan?: string;
       readonly models?: readonly AgentModel[];
     };

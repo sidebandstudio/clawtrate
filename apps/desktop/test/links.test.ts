@@ -65,6 +65,22 @@ describe("links from the operating system", () => {
     expect(givesSwitch(["/app/Clawtrate", "--inspect-brk"], "inspect")).toBe(false);
   });
 
+  it("hands another computer's setup link over as the host writes it, and a malformed one as invalid", () => {
+    const inbox = new LinkInbox(() => {});
+    inbox.receive("CLAWTRATE://pair?code=abcdefghijklmnopqrst&host=Studio.example.net");
+    expect(inbox.take()).toEqual({
+      id: 1,
+      status: "pair",
+      // The host as written; the code in the engine's case.
+      link: "clawtrate://pair?host=Studio.example.net&code=ABCDEFGHIJKLMNOPQRST",
+    });
+    inbox.receive("clawtrate://pair?host=127.0.0.1&code=ABCDEFGHIJKLMNOPQRST");
+    expect(inbox.take()).toEqual({ id: 2, status: "invalid" });
+    // A spelling a URL parser would read as another address is no setup link.
+    inbox.receive("clawtrate://pair?host=0x7f.1:4410&code=ABCDEFGHIJKLMNOPQRST");
+    expect(inbox.take()).toEqual({ id: 3, status: "invalid" });
+  });
+
   it("F-248: holds the latest link, validated, until the window takes it once", () => {
     let told = 0;
     const inbox = new LinkInbox(() => (told += 1));
