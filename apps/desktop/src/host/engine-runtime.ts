@@ -32,12 +32,14 @@ const HOST_ONLY: ReadonlySet<BridgeCommand["type"]> = new Set(["connect", "disco
 /**
  * A window's session of `client`, which refuses what only the host chooses. `ownRetry`: the client
  * reconnects by itself, so a window's retry dials; otherwise the host brings it back, and a
- * window's retry dials nothing.
+ * window's retry asks the host to (`hostRetry`).
  */
 export function windowSession(
   client: EngineClient,
   policy: BridgePolicy,
   ownRetry: boolean,
+  /** Where the host brings the client back: a window's retry asks it. */
+  hostRetry?: () => void,
 ): BridgeSession {
   const session = createEngineSession(client, policy);
   return {
@@ -46,6 +48,7 @@ export function windowSession(
       if (HOST_ONLY.has(command.type)) return Promise.reject(new NotAvailable());
       if (command.type !== "retry") return session.apply(command);
       if (ownRetry) client.retry();
+      else hostRetry?.();
       return Promise.resolve(undefined as never);
     },
   };
@@ -142,6 +145,7 @@ export async function startEngineRuntime(
       version: APP_VERSION,
       deviceName: options.displayName,
       devGateway: null,
+      engine: true,
     },
     // The engine's file limits and words: the desktop window and the web host on the engine both
     // hold their files here.
@@ -149,8 +153,9 @@ export async function startEngineRuntime(
       devGateway: null,
       attachments: new AttachmentStore({ newId: randomUUID, ...ENGINE_ATTACHMENTS }),
     },
-    // The host brings the client back to an engine it started itself; a window's retry dials nothing.
-    session: (policy) => windowSession(client, policy, attached === null),
+    // The client reconnects to an engine of this process by itself; to one the host started, a
+    // window's retry asks the host.
+    session: (policy) => windowSession(client, policy, attached === null, attached?.retry),
     handedFile: (stamp, taskId, fileId) => handedForSave(client, stamp, taskId, fileId),
     reattach: attach,
     detach,

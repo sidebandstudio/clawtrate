@@ -170,8 +170,11 @@ export function App({
   const covered = settingsOpen || helpOpen;
   // The other computer's bots aren't there to show: it can't be reached yet, or it let this one go.
   const other = state.connection.otherComputer;
+  // Of another version: the connection screen says so instead.
   const otherScreen =
-    other?.current === true && (screen === "connect" || otherState(state.connection) === "ended");
+    other?.current === true &&
+    !mismatch &&
+    (screen === "connect" || otherState(state.connection) === "ended");
   return (
     <OtherComputerSheetProvider
       here={state.connection.otherComputer?.here ?? state.connection.computer ?? "this computer"}

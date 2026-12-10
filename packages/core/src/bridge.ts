@@ -1482,6 +1482,8 @@ export type HostInfo = {
    * stand-in, or none. The app never fetches it; the gateway does.
    */
   t3CodeAddress?: string;
+  /** The host runs on Clawtrate's engine, from its start: no gateway, address or token is asked. */
+  engine?: true;
 };
 
 /** Renderer-side view of the bridge, implemented over IPC or a WebSocket. */
