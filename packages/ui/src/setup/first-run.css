@@ -68,6 +68,18 @@
   background: var(--bg-raised);
 }
 
+/* In light the raised surface is the page's own white: the card takes the surface the app's other
+   cards use, so it shows against the page. */
+:root[data-theme="light"] .fr-card {
+  background: var(--bg-bubble);
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] .fr-card {
+    background: var(--bg-bubble);
+  }
+}
+
 .fr-agent + .fr-agent {
   border-top: 1px solid var(--border);
 }

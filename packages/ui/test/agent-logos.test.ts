@@ -11,7 +11,7 @@ import {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { AGENT_LOGOS, ENGINE_AGENT_LOGOS } from "../src/agent-logos.ts";
+import { AGENT_LOGOS, ENGINE_AGENT_LOGOS, shapeFill } from "../src/agent-logos.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { AccountRow } from "../src/bots/AccountChoices.tsx";
 import { ProviderLogo } from "../src/bots/logos/ProviderLogo.tsx";
@@ -120,6 +120,13 @@ describe("the logos' data", () => {
       /:\/\//,
     ])
       expect(data).not.toMatch(gone);
+  });
+
+  it("keeps a maker's colour that reads on both themes, and draws a black or white mark in the text colour", () => {
+    const fills = (name: keyof typeof AGENT_LOGOS) =>
+      AGENT_LOGOS[name].shapes.map((shape) => shapeFill(AGENT_LOGOS[name], shape));
+    expect(fills("claude-code")).toEqual(["#D97757"]);
+    expect(new Set(fills("codex"))).toEqual(new Set(["currentColor"]));
   });
 
   it("gives each of the engine's agents its program's logo", () => {

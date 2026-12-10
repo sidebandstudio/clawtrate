@@ -25,8 +25,9 @@ export type LogoShape =
 export type AgentLogo = {
   viewBox: string;
   /**
-   * The mark is one colour. It is drawn in the text colour (`currentColor`), so it reads in dark
-   * and in light; its shapes keep the maker's own colour.
+   * The maker draws the mark in plain black or white, so it is drawn in the text colour
+   * (`currentColor`) to read in dark and in light. A mark whose own colour reads on both themes,
+   * like Claude Code's orange, keeps it.
    */
   oneColour: boolean;
   shapes: readonly LogoShape[];
@@ -48,7 +49,8 @@ export const ENGINE_AGENT_LOGOS: Readonly<Record<"claude" | "codex", AgentLogoKe
 export const AGENT_LOGOS: Readonly<Record<AgentLogoKey, AgentLogo>> = {
   "claude-code": {
     viewBox: "0 0 24 24",
-    oneColour: true,
+    // Its orange is part of how people know it, and reads on both themes.
+    oneColour: false,
     shapes: [
       {
         type: "path",
