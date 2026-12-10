@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
-import { beforeAll, describe, expect, it, onTestFinished } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { buildEngine, ENGINE_FILE } from "../scripts/build.ts";
 import { SCHEMA_VERSION } from "../src/schema.ts";
@@ -58,6 +58,41 @@ const freePort = (): Promise<number> =>
     });
   });
 
+/** The exit code of a `serve` whose port another program took (`PORT_TAKEN_EXIT`). */
+const PORT_TAKEN = 3;
+
+/**
+ * `serve` in `home` on a port that was free a moment ago, once more on another if a program took
+ * it in between; the port is the one `serve` says it listens on.
+ */
+async function serveIn(home: string) {
+  for (let attempt = 0; ; attempt += 1) {
+    const serving = engine(["serve", "--home", home, "--port", String(await freePort())], home);
+    const listening = /It listens on 127\.0\.0\.1:(\d+)\./;
+    let ended: Ran | undefined;
+    try {
+      ended = await Promise.race([
+        serving.ended,
+        expect
+          .poll(() => listening.exec(serving.out.stdout), { timeout: 15_000 })
+          .toBeTruthy()
+          .then(() => undefined),
+      ]);
+    } catch (error) {
+      // It never said it listens: ended and waited for before the failure is reported.
+      serving.child.kill("SIGKILL");
+      await serving.ended;
+      throw error;
+    }
+    if (ended === undefined) {
+      return { ...serving, port: Number(listening.exec(serving.out.stdout)![1]) };
+    }
+    if (ended.code !== PORT_TAKEN || attempt > 0) {
+      throw new Error(`serve ended with ${ended.code}: ${ended.stderr}`);
+    }
+  }
+}
+
 describe("the built engine", () => {
   it("is one file of a fixed name", () => {
     expect(file).toBe(join(folder, ENGINE_FILE));
@@ -94,73 +129,82 @@ describe("the built engine", () => {
 
   it("serves in its own home, answers status, pair and sharing off over its socket, and ends on its signal", async () => {
     const home = join(tempDir("built-home-"), "h");
-    const port = await freePort();
-    const serving = engine(["serve", "--home", home, "--port", String(port)], home);
-    onTestFinished(() => void serving.child.kill("SIGKILL"));
-    await expect
-      .poll(() => serving.out.stdout, { timeout: 15_000 })
-      .toContain(`It listens on 127.0.0.1:${port}.`);
-
-    const status = await run(["status", "--home", home], home);
-    expect(status.code).toBe(0);
-    expect(status.stdout).toMatch(
-      new RegExp(`^The engine \\S+ listens on 127\\.0\\.0\\.1:${port}\\.\\nSharing is off\\.\\n$`),
-    );
-
-    const json = await run(["status", "--home", home, "--json"], home);
-    expect(json).toMatchObject({ code: 0, stderr: "" });
-    expect(JSON.parse(json.stdout)).toEqual({
-      running: true,
-      home,
-      port,
-      engineId: expect.any(String),
-      version: VERSION,
-      sharing: false,
-      devices: 0,
-      tunnel: { available: false, on: false, command: expect.any(String) },
-    });
-
-    const paired = await run(
-      ["pair", "--home", home, "--host", "box.tailnet.example", "--json"],
-      home,
-    );
-    expect(paired).toMatchObject({ code: 0, stderr: "" });
-    expect(JSON.parse(paired.stdout)).toEqual({
-      code: expect.any(String),
-      host: "box.tailnet.example",
-      expiresAt: expect.any(String),
-    });
-
-    const pair = await run(["pair", "--home", home, "--host", "box.tailnet.example"], home);
-    expect(pair.code).toBe(0);
-    expect(pair.stdout).toMatch(
-      /^Code: \S+\nGood once, until .+\.\nAddress: box\.tailnet\.example\n/,
-    );
-
-    expect(await run(["sharing", "off", "--home", home], home)).toEqual({
-      code: 0,
-      stdout: "Sharing is off. Every device has to pair again.\n",
-      stderr: "",
-    });
-
-    serving.child.kill("SIGTERM");
-    expect((await serving.ended).code).toBe(0);
-    expect(serving.out.stderr).toBe("");
-    // Gone with it: nothing answers in its home any more.
-    const after = await run(["status", "--home", home], home);
-    expect(after.code).toBe(1);
-    expect(after.stderr).toContain(`No engine is running in ${home}`);
-    expect(await run(["status", "--home", home, "--json"], home)).toEqual({
-      code: 1,
-      stdout: `${JSON.stringify({ running: false, home })}\n`,
-      stderr: "",
-    });
-    expect(
-      await run(["pair", "--home", home, "--host", "box.tailnet.example", "--json"], home),
-    ).toEqual({
-      code: 1,
-      stdout: '{"refused":"no-engine"}\n',
-      stderr: "",
-    });
+    const serving = await serveIn(home);
+    try {
+      await servesAndEnds(home, serving);
+    } finally {
+      // Ended, and waited for, before the test's folders are removed: a failure half-way is
+      // reported as itself, not as a home the engine still held.
+      if (serving.child.exitCode === null && serving.child.signalCode === null) {
+        serving.child.kill("SIGKILL");
+      }
+      await serving.ended;
+    }
   });
 });
+
+/** What the serving engine answers over its socket, then its end by its pid. */
+async function servesAndEnds(home: string, serving: Awaited<ReturnType<typeof serveIn>>) {
+  const { port } = serving;
+  const status = await run(["status", "--home", home], home);
+  expect(status.code).toBe(0);
+  expect(status.stdout).toMatch(
+    new RegExp(`^The engine \\S+ listens on 127\\.0\\.0\\.1:${port}\\.\\nSharing is off\\.\\n$`),
+  );
+
+  const json = await run(["status", "--home", home, "--json"], home);
+  expect(json).toMatchObject({ code: 0, stderr: "" });
+  expect(JSON.parse(json.stdout)).toEqual({
+    running: true,
+    home,
+    port,
+    engineId: expect.any(String),
+    version: VERSION,
+    sharing: false,
+    devices: 0,
+    tunnel: { available: false, on: false, command: expect.any(String) },
+  });
+
+  const paired = await run(
+    ["pair", "--home", home, "--host", "box.tailnet.example", "--json"],
+    home,
+  );
+  expect(paired).toMatchObject({ code: 0, stderr: "" });
+  expect(JSON.parse(paired.stdout)).toEqual({
+    code: expect.any(String),
+    host: "box.tailnet.example",
+    expiresAt: expect.any(String),
+  });
+
+  const pair = await run(["pair", "--home", home, "--host", "box.tailnet.example"], home);
+  expect(pair.code).toBe(0);
+  expect(pair.stdout).toMatch(
+    /^Code: \S+\nGood once, until .+\.\nAddress: box\.tailnet\.example\n/,
+  );
+
+  expect(await run(["sharing", "off", "--home", home], home)).toEqual({
+    code: 0,
+    stdout: "Sharing is off. Every device has to pair again.\n",
+    stderr: "",
+  });
+
+  serving.child.kill("SIGTERM");
+  expect((await serving.ended).code).toBe(0);
+  expect(serving.out.stderr).toBe("");
+  // Gone with it: nothing answers in its home any more.
+  const after = await run(["status", "--home", home], home);
+  expect(after.code).toBe(1);
+  expect(after.stderr).toContain(`No engine is running in ${home}`);
+  expect(await run(["status", "--home", home, "--json"], home)).toEqual({
+    code: 1,
+    stdout: `${JSON.stringify({ running: false, home })}\n`,
+    stderr: "",
+  });
+  expect(
+    await run(["pair", "--home", home, "--host", "box.tailnet.example", "--json"], home),
+  ).toEqual({
+    code: 1,
+    stdout: '{"refused":"no-engine"}\n',
+    stderr: "",
+  });
+}

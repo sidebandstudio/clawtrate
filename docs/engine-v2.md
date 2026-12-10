@@ -198,7 +198,7 @@ node engine.mjs serve [--home <folder>] [--port <n>]
 - The agents' programs are never in it: they are the person's own, found on the computer. The Claude adapter always gives the SDK the person's own `claude` (`pathToClaudeCodeExecutable`, `packages/agents/src/claude/launch.ts`); only without it would the SDK look for the program its platform package ships, and that package is never installed (`pnpm-workspace.yaml`).
 - `CLAWTRATE_ENGINE_VERSION` names the release, as `1.4.0` or `1.4.0-beta.2`; any other value fails the build. Built without it, the file's version is `unversioned`; run from source, it is `source`. The welcome frame's `version` is the same.
 - `clawtrate-engine --version` (or `version`) prints one line: `clawtrate-engine 1.4.0, protocol 1, record schema 27`, with ` run from source` or `, an unversioned build` in place of the version. With `--json` it prints `{"version":"1.4.0","protocol":1,"schema":27}`.
-- `packages/engine/test/built.test.ts` builds it once into a temporary folder and runs it there with a `PATH` that holds no program and a home of its own: `--version`, then `serve` on a free port, `status`, `pair --host` and `sharing off` over its socket, then `serve` ended by its pid. It adds about two seconds to the unit run.
+- `packages/engine/test/built.test.ts` builds it once into a temporary folder and runs it there with a `PATH` that holds no program and a home of its own: `--version`, then `serve` on the port it says it listens on (once more on another if a program took the first), `status`, `pair --host` and `sharing off`, plain and with `--json`, over its socket, then `serve` ended by its pid and waited for. It adds about 3 to 9 seconds to the unit run, as the machine is loaded.
 
 #### Answers a program reads: `--json`
 
