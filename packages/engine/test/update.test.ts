@@ -381,6 +381,8 @@ describe("update", () => {
     expect(await s.update()).toBeUndefined();
     expect(s.printed()).toBe(
       [
+        // The test's feed is not the release's, so the engine says where its updates come from.
+        "This engine takes its updates from feed.example.",
         "Found version 2.0.0; this engine runs 1.0.0.",
         "Downloaded 2.0.0.",
         "Checked 2.0.0: its package is the signed one, and it says it is 2.0.0.",
