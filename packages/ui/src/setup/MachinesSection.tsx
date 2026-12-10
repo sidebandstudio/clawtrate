@@ -10,13 +10,13 @@ import type {
   OtherComputer,
   OtherComputerPhoneCode,
 } from "@clawtrate/core";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { ConnectPhoneButton, phoneOffered } from "../ConnectPhone.tsx";
-import { CommandLine } from "../ConnectScreen.tsx";
-import { ThisMacPhoneCards, ThisMacSharing, wifiOffered } from "../ThisMacPhone.tsx";
+import { PhoneCodeSheet, PHONE_SHEET_WORDS } from "../PhoneCodeSheet.tsx";
+import { joinedWith, ThisMacPhoneCards, ThisMacSharing, wifiOffered } from "../ThisMacPhone.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { notAvailableWords } from "../NotAvailable.tsx";
@@ -279,35 +279,41 @@ const refusalOf = (state: Refused | "failed", name: string) => {
   }
 };
 
+/** A code the machine's engine made. */
+type MadeCode = Extract<OtherComputerPhoneCode, { kind: "made" }>;
+
 /**
- * A phone's code for a machine added over SSH, made by its engine there: the code row as the other
- * computer's, what stopped it with its one button, and Show what runs. The code is kept only here.
+ * A phone's code for a machine added over SSH, made by its engine there and shown in the shared
+ * code sheet, with the phone that joined with it as that engine says it; what stopped it in the
+ * row's grey line with its one button; and Show what runs. The code is kept only in the sheet.
  */
 function MachinePhone({ name }: { name: string }) {
   const bridge = useBridge();
   const { connection } = useClawtrateState();
-  const [link, setLink] = useState<string | null>(null);
+  const [code, setCode] = useState<MadeCode | null>(null);
   const [asking, setAsking] = useState(false);
   const [refused, setRefused] = useState<Refused | "failed" | null>(null);
+  // Only the newest ask's answer is taken; a closed sheet takes none.
+  const asked = useRef(0);
   const run = connection.machine?.run;
   // Install again is a setup run: the row waits on it.
   const busy = asking || (run?.name === name && run.status === "running");
   const stop = refused === null ? null : refusalOf(refused, name);
   const make = (retry: boolean) => {
+    const mine = ++asked.current;
     setAsking(true);
-    bridge.invoke({ type: "otherComputerPhoneCode", ...(retry ? { retry } : {}) }).then(
-      (answer) => {
-        setAsking(false);
-        if (answer.kind === "made") setLink(answer.link);
-        setRefused(
-          answer.kind === "made" ? null : answer.kind === "refused" ? answer.state : "failed",
-        );
-      },
-      () => {
-        setAsking(false);
-        setRefused("failed");
-      },
-    );
+    const answered = (answer: OtherComputerPhoneCode) => {
+      if (mine !== asked.current) return;
+      setAsking(false);
+      // A code opens the sheet; what stopped it closes the sheet and says so on the row.
+      setCode(answer.kind === "made" ? answer : null);
+      setRefused(
+        answer.kind === "made" ? null : answer.kind === "refused" ? answer.state : "failed",
+      );
+    };
+    bridge
+      .invoke({ type: "otherComputerPhoneCode", ...(retry ? { retry } : {}) })
+      .then(answered, () => answered({ kind: "failed" }));
   };
   const press = () => {
     if (busy) return;
@@ -315,42 +321,74 @@ function MachinePhone({ name }: { name: string }) {
     setRefused(null);
     void bridge.send({ type: "machineAdd", name });
   };
+  const close = () => {
+    asked.current++;
+    setAsking(false);
+    setCode(null);
+  };
   return (
     <div className="facts settings-card" data-testid="machine-phone">
       <div className="settings-card-row">
         <span className="settings-card-text">
           <span className="settings-card-title">{OTHER_WORDS.phone}</span>
-          <small>{OTHER_WORDS.phoneLine(name)}</small>
+          {stop === null ? (
+            <small>{OTHER_WORDS.phoneLine(name)}</small>
+          ) : (
+            <small role="alert" data-testid="machine-phone-stop">
+              {stop.line.join(" ")}
+            </small>
+          )}
         </span>
-        {link === null && (
-          <button
-            type="button"
-            className="button"
-            data-variant="primary"
-            aria-disabled={busy || undefined}
-            onClick={press}
-          >
-            {stop === null
+        <button
+          type="button"
+          className="button"
+          data-variant="primary"
+          aria-disabled={busy || undefined}
+          onClick={press}
+        >
+          {asking
+            ? PHONE_SHEET_WORDS.making
+            : stop === null
               ? OTHER_WORDS.makeCode
               : stop.button === "install"
                 ? MACHINE_WORDS.installAgain
                 : MACHINE_WORDS.tryAgain}
-          </button>
-        )}
+        </button>
       </div>
-      {link !== null && (
-        <div className="other-code">
-          <CommandLine command={link} label={OTHER_WORDS.copyCode} />
-        </div>
-      )}
-      {stop && (
-        <p className="form-error" role="alert">
-          {stop.line.join(" ")}
-        </p>
-      )}
       <div className="mh-phone-runs">
         <ShowRuns step="phone" />
       </div>
+      {code && (
+        <Dialog
+          kind="confirm"
+          labelledBy="phone-sheet-title"
+          onClose={close}
+          testId="machine-phone-sheet"
+        >
+          <PhoneCodeSheet
+            code={{
+              link: code.link,
+              qr: code.link,
+              leads: { kind: "tailscale", host: code.host ?? name },
+              expiresAtMs: code.expiresAtMs,
+            }}
+            joined={joinedWith(connection.joined, code.codeId)}
+            making={asking}
+            // The code stays on screen while the new one is made.
+            onNewCode={() => make(false)}
+            onRemove={(phone) =>
+              bridge.invoke({ type: "machinePhoneRemove", deviceId: phone.deviceId }).then(
+                (answer) => {
+                  if (answer.kind === "removed") close();
+                  return answer.kind;
+                },
+                () => "failed" as const,
+              )
+            }
+            onClose={close}
+          />
+        </Dialog>
+      )}
     </div>
   );
 }

@@ -154,7 +154,7 @@ export interface PhoneWifiHost {
 }
 
 /** Adds `value` last to `set`, keeping only the latest `KEPT_CODES`. */
-function keep(set: Set<string>, value: string): void {
+export function keep(set: Set<string>, value: string): void {
   set.delete(value);
   set.add(value);
   for (const old of set) if (set.size > KEPT_CODES) set.delete(old);

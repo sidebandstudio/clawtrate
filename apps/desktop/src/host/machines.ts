@@ -13,6 +13,8 @@ import {
   type MachineResult,
   type MachineRun,
   type OtherComputerPhoneCode,
+  type PhoneJoined,
+  type PhoneRemoval,
   type Store,
 } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
@@ -49,6 +51,7 @@ import {
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { windowSession } from "./engine-runtime.ts";
 import { throughSocket } from "./machine-socket.ts";
+import { keep as keepLatest } from "./phone-wifi.ts";
 import { JOIN_WAIT_MS, REVOKE_WAIT_MS, type OtherComputerRuntime } from "./other-computer.ts";
 
 /** What the machine's cards read once its engine let this device go, whichever client saw it. */
@@ -165,6 +168,8 @@ export type MachinesRuntime = OtherComputerRuntime & {
   /** Forgets the machine here only: Clawtrate and its bots stay there. */
   forgetHere(): Promise<void>;
   useMachine(computer: "this" | "machine"): Promise<void>;
+  /** Removes the phone that joined the machine in use with a code made there, and no other device. */
+  phoneRemove(deviceId: string): Promise<PhoneRemoval>;
   /** Set once `close` is called: after it every machine command is refused. */
   readonly closed: boolean;
   /** Ends what runs on a machine and closes its forward, for good: before the app quits. */
@@ -203,6 +208,11 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   /** Reconnecting by itself after a drop: the wait, and how many tries failed in a row. */
   let retry: ReturnType<typeof setTimeout> | undefined;
   let attempt = 0;
+  /** The ids of the codes made here for a phone, and of the phones that joined with them. */
+  const phoneCodes = new Set<string>();
+  const phonesJoined = new Set<string>();
+  /** The latest phone that joined with a code made here, as the machine's engine said it. */
+  let phoneJoined: PhoneJoined | null = null;
 
   const using = () => kept?.current === true && client !== null;
   const free = () => !busy && !closed && removing === null;
@@ -243,6 +253,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           here: here.otherComputer?.here ?? here.computer ?? "this computer",
         },
         ...(machine === null ? {} : { machine }),
+        ...(phoneJoined === null ? {} : { joined: phoneJoined }),
       },
     };
   };
@@ -253,11 +264,23 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   const follow = () => {
     unfollow();
     const followed = client;
-    unfollow =
+    const unsubscribe =
       followed?.store.subscribe(() => {
         if (followed.state.connection.error?.code === DEVICE_SESSION_ENDED) revoked = true;
         refresh();
       }) ?? (() => {});
+    // A phone that joined with a code made here, as that engine says it, by the code's id.
+    const unpaired =
+      followed?.onDevicePaired(({ codeId, deviceId, name }) => {
+        if (!phoneCodes.has(codeId)) return;
+        keepLatest(phonesJoined, deviceId);
+        phoneJoined = { codeId, deviceId, name };
+        refresh();
+      }) ?? (() => {});
+    unfollow = () => {
+      unsubscribe();
+      unpaired();
+    };
     refresh();
   };
 
@@ -565,12 +588,17 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     });
     if (asked === null) return { kind: "failed" };
     const made = await asked;
-    if (made.state === "made")
+    if (made.state === "made") {
+      const { codeId } = made;
+      if (codeId !== undefined) keepLatest(phoneCodes, codeId);
       return {
         kind: "made",
         link: phoneLink(made.phone, made.code),
         expiresAtMs: Date.parse(made.expiresAt),
+        host: made.phone.host,
+        ...(codeId === undefined ? {} : { codeId }),
       };
+    }
     return made.state === "phone-code-failed"
       ? { kind: "refused", state: made.state, at: made.at }
       : { kind: "refused", state: made.state };
@@ -719,6 +747,18 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     async phoneCode(retry = false) {
       refuseClosed();
       return using() ? machinePhoneCode(kept!.name, retry) : computers.phoneCode();
+    },
+    async phoneRemove(deviceId) {
+      refuseClosed();
+      if (!using() || !phonesJoined.has(deviceId)) return { kind: "failed" };
+      try {
+        await client!.call("device.revoke", { deviceId });
+      } catch {
+        // Nothing of the error: its words are the engine's.
+        return { kind: "failed" };
+      }
+      phonesJoined.delete(deviceId);
+      return { kind: "removed" };
     },
 
     found() {

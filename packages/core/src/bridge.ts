@@ -268,8 +268,8 @@ export type BridgeCommand =
    * Bots on a machine reached over SSH (`ssh-machines.ts`), answered by the desktop host on its
    * engine: list the person's machines, add one by its SSH name (its progress is in
    * `connection.machine`), show what a step runs there, connect it again, remove Clawtrate from it,
-   * only forget it here (Clawtrate and its bots stay there), and go to its bots or back to this
-   * computer's.
+   * only forget it here (Clawtrate and its bots stay there), go to its bots or back to this
+   * computer's, and remove the phone that joined it with a code made there.
    */
   | { type: "machinesFound" }
   | { type: "machineAdd"; name: string }
@@ -278,6 +278,7 @@ export type BridgeCommand =
   | { type: "machineRemove" }
   | { type: "machineForget" }
   | { type: "machineUse"; computer: "this" | "machine" }
+  | { type: "machinePhoneRemove"; deviceId: string }
   /** Set OpenClaw up on the host's computer, after the host's own dialog (`setup.ts`). */
   | { type: "setupInstall"; action?: InstallAction }
   /** The OpenClaw Clawtrate set up on the host's computer, by its records (F-514). */
@@ -1233,6 +1234,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   machineRemove: MachineResult;
   machineForget: void;
   machineUse: void;
+  machinePhoneRemove: PhoneRemoval;
   setupInstall: void;
   setupInstalled: InstalledOpenClaw | null;
   setupRemove: void;
@@ -2953,6 +2955,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "machineUse",
         computer: oneOf(command.computer, ["this", "machine"] as const, "computer"),
       };
+    case "machinePhoneRemove":
+      if (typeof command.deviceId !== "string" || command.deviceId.length > MAX_ID_CHARS)
+        throw new Error("Invalid device.");
+      return { type: "machinePhoneRemove", deviceId: command.deviceId };
     case "machinesFound":
     case "machineConnectAgain":
     case "machineRemove":
@@ -4202,6 +4208,7 @@ class ViewerSession implements BridgeSession {
       case "machineRemove":
       case "machineForget":
       case "machineUse":
+      case "machinePhoneRemove":
         throw new Error(NO_OTHER_COMPUTER);
       case "cancelClaudeCodeSignIn":
         return;
