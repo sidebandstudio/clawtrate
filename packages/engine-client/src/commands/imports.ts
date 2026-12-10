@@ -14,6 +14,7 @@ interface Home {
   product: ImportProduct;
   name: string;
   readable: boolean;
+  why?: "folder" | "settings";
 }
 interface PreviewBot extends Omit<ImportBotPreview, "new"> {
   files: number;
@@ -57,16 +58,28 @@ async function pausedByBot(client: EngineClient): Promise<Map<string, number>> {
 }
 
 export const IMPORT_COMMANDS = {
-  async importHomes(_command, { client }) {
-    const { homes } = (await client.read("import.homes", {})) as { homes: Home[] };
-    return homes.map(({ id, product, name, readable }) => ({ id, product, name, readable }));
+  async importHomes({ path }, { client }) {
+    const { homes } = (await client.read("import.homes", path === undefined ? {} : { path })) as {
+      homes: Home[];
+    };
+    return homes.map(({ id, product, name, readable, why }) => ({
+      id,
+      product,
+      name,
+      readable,
+      ...(readable || (why !== "folder" && why !== "settings") ? {} : { why }),
+    }));
   },
-  async importPreview({ home }, { client }) {
+  async importPreview({ home, path }, { client }) {
     const bots: ImportBotPreview[] = [];
     let product: ImportProduct = home.startsWith("hermes") ? "hermes" : "openclaw";
     let after: number | null = 0;
     while (after !== null && bots.length < MAX_IMPORT_BOTS) {
-      const page = (await client.read("import.preview", { home, after })) as PreviewPage;
+      const page = (await client.read("import.preview", {
+        home,
+        ...(path === undefined ? {} : { path }),
+        after,
+      })) as PreviewPage;
       product = page.product;
       for (const bot of page.bots) {
         const { source, name, skills, schedules, chats, left, before } = bot;
@@ -86,8 +99,13 @@ export const IMPORT_COMMANDS = {
     }
     return { product, bots: bots.slice(0, MAX_IMPORT_BOTS) };
   },
-  async importStart({ home, bots, agent }, { client }) {
-    const { made } = await client.command("import.start", { home, bots, agent });
+  async importStart({ home, path, bots, agent }, { client }) {
+    const { made } = await client.command("import.start", {
+      home,
+      ...(path === undefined ? {} : { path }),
+      bots,
+      agent,
+    });
     return { importId: made[0] ?? "" };
   },
   async importStop({ importId }, { client }) {

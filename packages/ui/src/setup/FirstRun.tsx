@@ -394,6 +394,7 @@ export function FirstRun({
   machine = null,
   found = null,
   onBringOver = () => {},
+  onChooseFolder,
   onStart,
   onClose,
 }: {
@@ -418,6 +419,8 @@ export function FirstRun({
   /** What the engine found to bring over, once it has looked. */
   found?: Found | null;
   onBringOver?: () => void;
+  /** Choose folder, on this Mac's engine only, when its OpenClaw has no bots. */
+  onChooseFolder?: (() => void) | undefined;
   onStart: () => void;
   onClose: () => void;
 }) {
@@ -502,19 +505,19 @@ export function FirstRun({
     ? null
     : (open ?? agents.find((each) => each.state !== "looking" && each.state !== "ready")?.agent);
 
-  // Bring your bots over: shown when bots are found; on a machine's ready page also when its
-  // OpenClaw has none. It opens once one agent is ready.
+  // Bring your bots over: shown when bots are found; also when OpenClaw there has none, on a
+  // machine's ready page or with Choose folder on this Mac. It opens once one agent is ready.
   // While it looks again, what it found before stays.
   const looked = found != null && found.status !== "idle" ? found : null;
   const byProduct = looked === null ? [] : foundByProduct(looked);
   const foundBots = byProduct.reduce((total, each) => total + each.bots, 0);
   const emptyOpenClaw =
-    machine !== null &&
+    (machine !== null || onChooseFolder !== undefined) &&
     foundBots === 0 &&
     looked !== null &&
     looked.homes.some((home) => home.product === "openclaw" && home.bots?.length === 0);
-  /** On a machine's ready page, Bring them over is the main button once one agent is ready. */
-  const bringLeads = machine !== null && ready && foundBots > 0;
+  /** Bots found make Bring them over the main button, once one agent is ready. */
+  const bringLeads = first && ready && foundBots > 0;
   const faces = (found?.homes ?? [])
     .flatMap((home) => home.bots?.filter((bot) => !bot.before) ?? [])
     .slice(0, 3);
@@ -548,6 +551,11 @@ export function FirstRun({
           {ready && foundBots > 0 && (
             <Button primary={bringLeads} onClick={onBringOver}>
               {B.bringThemOver}
+            </Button>
+          )}
+          {ready && foundBots === 0 && onChooseFolder && (
+            <Button primary={false} onClick={onChooseFolder}>
+              {B.chooseFolder}
             </Button>
           )}
         </div>

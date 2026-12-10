@@ -122,6 +122,7 @@ function Sources({
   removed,
   onChoose,
   onAgain,
+  onChooseFolder,
 }: {
   homes: readonly FoundHome[];
   where: string;
@@ -130,6 +131,8 @@ function Sources({
   removed: string | undefined;
   onChoose: (home: FoundHome) => void;
   onAgain: () => void;
+  /** Choose folder, on this Mac's engine only. */
+  onChooseFolder: (() => void) | undefined;
 }) {
   const shown = homes.filter((home) => home.bots === null || home.bots.length > 0);
   return (
@@ -145,7 +148,7 @@ function Sources({
               <div className="fr-grow">
                 <p className="fr-name">{homeName(home.product, home.name)}</p>
                 {home.bots === null ? (
-                  <p className="fr-line bring-warn">{W.cantRead(home.product, where)}</p>
+                  <p className="fr-line bring-warn">{W.cantRead(home.product, where, home.why)}</p>
                 ) : (
                   <p className="fr-line">{W.onThisComputer(home.bots.length, where)}</p>
                 )}
@@ -162,6 +165,25 @@ function Sources({
             </li>
           ))}
         </ul>
+      )}
+      {onChooseFolder && (
+        <div className="fr-card">
+          <div className="fr-row bring-row" data-testid="bring-folder">
+            <div className="fr-grow">
+              <p className="fr-name">{W.folderTitle}</p>
+              <p className="fr-line">{W.folderLine}</p>
+            </div>
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              disabled={looking}
+              onClick={onChooseFolder}
+            >
+              {W.chooseFolder}
+            </button>
+          </div>
+        </div>
       )}
       <p className="other-fine bring-fine">{W.keysNever}</p>
     </>
@@ -416,7 +438,7 @@ function Landed({
           })}
         </ul>
       )}
-      {paused && <p className="other-fine bring-fine">{W.pausedNote}</p>}
+      {paused && <p className="other-fine bring-fine">{W.pausedNote(run.product)}</p>}
       {total > 0 && (
         <button type="button" className="bring-unfold" onClick={onLeft}>
           {W.stayedBehind(total)}
@@ -438,8 +460,11 @@ function Landed({
   );
 }
 
-/** Panel 6: what stayed behind, in plain groups with their counts. */
-function Left({ run }: { run: BringRun }) {
+/**
+ * Panel 6: what stayed behind, in plain groups with their counts; a chat from a newer version has
+ * Check for updates in its count's place, where the app can check.
+ */
+function Left({ run, onUpdates }: { run: BringRun; onUpdates: (() => void) | undefined }) {
   const left: Record<string, number> = {};
   for (const bot of run.results.flatMap((each) => each.bots))
     for (const [code, n] of Object.entries(bot.left)) left[code] = (left[code] ?? 0) + n;
@@ -451,14 +476,21 @@ function Left({ run }: { run: BringRun }) {
             <p className="fr-name">{group.title}</p>
             {group.line && <p className="fr-line">{group.line}</p>}
           </div>
-          <span className="bring-num">{group.count}</span>
+          {"update" in group && onUpdates ? (
+            <button type="button" className="button" data-size="sm" onClick={onUpdates}>
+              {W.checkForUpdates}
+            </button>
+          ) : (
+            <span className="bring-num">{group.count}</span>
+          )}
         </li>
       ))}
     </ul>
   );
 }
 
-type View = { at: "sources"; removed?: string } | { at: "choose"; home: string } | { at: "left" };
+export type View =
+  { at: "sources"; removed?: string } | { at: "choose"; home: string } | { at: "left" };
 
 export function BringBotsOver({
   found,
@@ -469,6 +501,8 @@ export function BringBotsOver({
   where,
   initial = { at: "sources" },
   onAgain,
+  onChooseFolder,
+  onUpdates,
   onOpen,
   onClose,
 }: {
@@ -481,6 +515,13 @@ export function BringBotsOver({
   where: string;
   initial?: View;
   onAgain: () => void;
+  /**
+   * Choose folder, only on this Mac's engine: the home in the folder the person chose, by its id,
+   * or null when none was chosen or the engine refused it.
+   */
+  onChooseFolder?: (() => Promise<string | null>) | undefined;
+  /** Check for updates, where the app can. */
+  onUpdates?: (() => void) | undefined;
   onOpen: (botId: string) => void;
   onClose: () => void;
 }) {
@@ -502,7 +543,18 @@ export function BringBotsOver({
     body = <Bringing run={run} running={running} bots={bots} onStop={over.stop} />;
   } else if (run !== null && view.at === "left") {
     title = W.whatStayed;
-    body = <Left run={run} />;
+    body = (
+      <Left
+        run={run}
+        onUpdates={
+          onUpdates &&
+          (() => {
+            over.clear();
+            onUpdates();
+          })
+        }
+      />
+    );
     back = () => setView({ at: "sources" });
   } else if (run !== null) {
     title = W.areHere(landed);
@@ -539,7 +591,7 @@ export function BringBotsOver({
         home={{ ...choosing, bots: choosing.bots }}
         ready={ready}
         where={where}
-        onBring={(chosen) => over.start(choosing.id, choosing.product, chosen)}
+        onBring={(chosen) => over.start(choosing.id, choosing.product, chosen, choosing.path)}
       />
     );
     back = () => setView({ at: "sources" });
@@ -553,6 +605,13 @@ export function BringBotsOver({
         removed={removed}
         onChoose={(home) => setView({ at: "choose", home: home.id })}
         onAgain={onAgain}
+        onChooseFolder={
+          onChooseFolder &&
+          (() =>
+            void onChooseFolder().then((home) => {
+              if (home !== null) setView({ at: "choose", home });
+            }))
+        }
       />
     );
   }

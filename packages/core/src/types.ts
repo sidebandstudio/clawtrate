@@ -656,8 +656,17 @@ export type EngineImport = {
   messages: { done: number };
 };
 
-/** A home of another product the engine found on its computer (`import.homes`), `name` its folder's. */
-export type ImportHome = { id: string; product: ImportProduct; name: string; readable: boolean };
+/**
+ * A home of another product the engine found on its computer (`import.homes`), `name` its folder's;
+ * one it can't read says `why`: its folder can't be listed, or its settings can't be read.
+ */
+export type ImportHome = {
+  id: string;
+  product: ImportProduct;
+  name: string;
+  readable: boolean;
+  why?: "folder" | "settings";
+};
 
 /** How many of something, by the engine's code: what came over, or what stayed behind and why. */
 export type ImportCounts = Record<string, number>;

@@ -592,7 +592,7 @@ function Page({
           </>
         ) : !routine.enabled ? (
           routine.pausedReason === "imported" ? (
-            BRING_WORDS.routinePaused
+            BRING_WORDS.routinePaused(routine.importedFrom)
           ) : (
             "Paused. It won't run until resumed."
           )

@@ -1220,6 +1220,22 @@ async function main(): Promise<void> {
     const link = pastedSetupLink(await clipboard.readText());
     return still() ? link : null;
   });
+  // Choose folder in Bring your bots over: the system's folder picker, hidden folders shown, as
+  // homes are. Only the chosen path goes back; the engine checks it is a home of the person's.
+  ipcMain.handle("clawtrate:chooseFolder", async (event) => {
+    if (!fromAppPage(event)) return null;
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const options = {
+      defaultPath: app.getPath("home"),
+      properties: ["openDirectory", "showHiddenFiles"] as Array<
+        "openDirectory" | "showHiddenFiles"
+      >,
+    };
+    const chosen = owner
+      ? await dialog.showOpenDialog(owner, options)
+      : await dialog.showOpenDialog(options);
+    return chosen.canceled ? null : (chosen.filePaths[0] ?? null);
+  });
   ipcMain.handle("clawtrate:openPicture", (event, raw: unknown) => {
     if (!fromAppPage(event)) throw new Error("not the app's page");
     return pictures.open(raw);

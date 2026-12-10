@@ -88,7 +88,7 @@ import { setBotSettingsOpener } from "./bots/settings-request.ts";
 import { NewBot } from "./bots/NewBot.tsx";
 import { BotComputer } from "./setup/BotComputer.tsx";
 import { FirstRun } from "./setup/FirstRun.tsx";
-import { BringBotsOver, BringNotice } from "./import/BringBotsOver.tsx";
+import { BringBotsOver, BringNotice, type View as BringView } from "./import/BringBotsOver.tsx";
 import { setBringOverHandler } from "./import/door.ts";
 import { useBringOver, useFound } from "./import/run.ts";
 import { WhereBotsLive } from "./setup/WhereBotsLive.tsx";
@@ -500,8 +500,9 @@ export function Shell({
   useEffect(() => setAgentsPageHandler((open) => setAgentsPage({ open })), []);
   const agentsPageOpen =
     interactive && engineAgents.length > 0 && (agentsPage === null ? firstBotSetup : !!agentsPage);
-  // Bring your bots over, opened from the first run or the machine's ready page.
-  const [bringOpen, setBringOpen] = useState(false);
+  // Bring your bots over, opened from the first run or the machine's ready page, at its sources or
+  // at a chosen folder's bots.
+  const [bringOpen, setBringOpen] = useState<BringView | null>(null);
   // In the desktop app on this computer's own engine, the first run asks first where the bots
   // live (WhereBotsLive); on a machine set up over SSH it goes on there, by its name.
   const machine = state.connection.machine;
@@ -544,7 +545,7 @@ export function Shell({
     importing ||
     botComputer !== null ||
     agentsPageOpen ||
-    bringOpen ||
+    bringOpen !== null ||
     deviceSheetOpen;
   useEffect(() => {
     if (firstBotSetup && firstGateway !== null)
@@ -745,12 +746,25 @@ export function Shell({
   const bridge = useBridge();
   // What the engine found to bring over, read when the first run opens; the run itself is held
   // here, so it carries on after its sheet is closed.
-  const { found, again: lookAgain } = useFound(bridge, agentsPageOpen || bringOpen);
+  const {
+    found,
+    again: lookAgain,
+    choose: chooseHome,
+  } = useFound(bridge, agentsPageOpen || bringOpen !== null);
   // Each opening reads what is there again: a bot brought over since is no longer new.
   const openBring = useCallback(() => {
     lookAgain();
-    setBringOpen(true);
+    setBringOpen({ at: "sources" });
   }, [lookAgain]);
+  // Choose folder, only on this Mac's own engine: a folder picked here is a folder on this Mac.
+  const pickFolder = bridge.chooseFolder?.bind(bridge);
+  const chooseFolder =
+    pickFolder && !onMachine && state.connection.scopes.includes("owner")
+      ? async () => {
+          const path = await pickFolder().catch(() => null);
+          return path === null ? null : chooseHome(path);
+        }
+      : undefined;
   useEffect(() => setBringOverHandler(openBring), [openBring]);
   const bringOver = useBringOver(bridge, state.engineImport);
   useEffect(
@@ -1800,6 +1814,13 @@ export function Shell({
             }
             found={found}
             onBringOver={openBring}
+            onChooseFolder={
+              chooseFolder &&
+              (() =>
+                void chooseFolder().then((home) => {
+                  if (home !== null) setBringOpen({ at: "choose", home });
+                }))
+            }
             onStart={() => {
               setAgentsPage(false);
               openNewBot();
@@ -1807,28 +1828,34 @@ export function Shell({
             onClose={() => setAgentsPage(false)}
           />
         )}
-        {bringOpen && state.connection.engine && (
+        {bringOpen !== null && state.connection.engine && (
           <BringBotsOver
             found={found}
             over={bringOver}
             agents={engineAgents}
             running={state.engineImport}
             bots={state.bots}
-            where={onMachine ? (state.connection.computer ?? "this computer") : "this computer"}
+            where={state.connection.computer ?? "this computer"}
+            initial={bringOpen}
             onAgain={lookAgain}
+            onChooseFolder={chooseFolder}
+            onUpdates={() => {
+              setBringOpen(null);
+              onOpenSettings("updates");
+            }}
             onOpen={(botId) => {
-              setBringOpen(false);
+              setBringOpen(null);
               setAgentsPage(false);
               selection.selectBot(botId);
               lookAgain();
             }}
             onClose={() => {
-              setBringOpen(false);
+              setBringOpen(null);
               lookAgain();
             }}
           />
         )}
-        {!bringOpen && (
+        {bringOpen === null && (
           <BringNotice
             run={bringOver.run}
             onShow={openBring}

@@ -624,11 +624,12 @@ export type BridgeCommand =
   /**
    * On the engine, bringing bots over from another product's home on its computer: the homes it
    * found, one home's bots, start bringing the chosen ones over on `agent`, stop, how one ended,
-   * and undo: remove the bots of `sources` that import made.
+   * and undo: remove the bots of `sources` that import made. `path` is a folder the person chose:
+   * the engine keeps none, so it goes with each call about that home.
    */
-  | { type: "importHomes" }
-  | { type: "importPreview"; home: string }
-  | { type: "importStart"; home: string; bots: string[]; agent: EngineAgentKind }
+  | { type: "importHomes"; path?: string }
+  | { type: "importPreview"; home: string; path?: string }
+  | { type: "importStart"; home: string; path?: string; bots: string[]; agent: EngineAgentKind }
   | { type: "importStop"; importId: string }
   | { type: "importResult"; importId: string }
   | { type: "importUndo"; importId: string; sources: string[] }
@@ -1529,6 +1530,11 @@ export type ClawtrateBridge = {
    */
   pasteSetupLink?(): Promise<string | null>;
   /**
+   * Choose folder in Bring your bots over: the system's folder picker, and the folder chosen, or
+   * null when it was closed. Absent where the host has none, or isn't on the engine's computer.
+   */
+  chooseFolder?(): Promise<string | null>;
+  /**
    * Save a file a bot handed over on the engine to a file the person chooses: named by the task's
    * and the file's ids and the stamp of the engine its row was drawn from, never by its bytes,
    * which the host reads from the engine itself. Absent where the host has none.
@@ -1838,6 +1844,14 @@ function importHome(value: unknown): string {
   if (typeof value !== "string" || !/^(openclaw|hermes)-[0-9a-f]{16}$/.test(value))
     throw new Error("invalid home");
   return value;
+}
+
+/** A folder the person chose as a home, as an absolute path; the engine checks the rest. */
+function importPath(value: unknown): { path?: string } {
+  if (value === undefined) return {};
+  const path = shortText(value, 4096, "folder");
+  if (!path.startsWith("/")) throw new Error("invalid folder");
+  return { path };
 }
 
 /** The most bots one import may name, as the engine takes them. */
@@ -2492,14 +2506,15 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return { type: command.type, agent, away: true };
     }
     case "importHomes":
-      return { type: "importHomes" };
+      return { type: "importHomes", ...importPath(command.path) };
     case "importPreview":
-      return { type: "importPreview", home: importHome(command.home) };
+      return { type: "importPreview", home: importHome(command.home), ...importPath(command.path) };
     case "importStart":
       if (command.agent !== "claude" && command.agent !== "codex") throw new Error("invalid agent");
       return {
         type: "importStart",
         home: importHome(command.home),
+        ...importPath(command.path),
         bots: importSources(command.bots),
         agent: command.agent,
       };

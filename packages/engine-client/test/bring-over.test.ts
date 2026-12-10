@@ -1,7 +1,9 @@
 // Bringing bots over through the client, from a made-up OpenClaw home in a temporary folder: the
 // homes and bots it reads, the run's progress in the state, the routines that come over paused by
 // their reason, the line where a main chat ends, and Undo.
+import { realpathSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
 import { makeHome } from "../../import/test/make-home.ts";
 import { engine, peer, until } from "./engine.ts";
 
@@ -109,5 +111,30 @@ describe("bringing bots over through the client", () => {
       [true, 0],
       [true, 0],
     ]);
+  });
+
+  it("brings bots over from a folder the person chose, its path going with each call", async () => {
+    const path = realpathSync(makeHome().dir);
+    const { address } = await engine([], {
+      importFrom: { home: realpathSync(tempDir("nothing-here-")), env: {} },
+    });
+    const me = await peer(address);
+    expect(await me.apply({ type: "importHomes" })).toEqual([]);
+    const [chosen] = await me.apply({ type: "importHomes", path });
+    expect(chosen).toEqual({
+      id: expect.stringMatching(/^openclaw-/),
+      product: "openclaw",
+      name: "openclaw",
+      readable: true,
+    });
+    const home = chosen!.id;
+    const preview = await me.apply({ type: "importPreview", home, path });
+    const bots = preview.bots.map((bot) => bot.source);
+    expect(bots).toHaveLength(2);
+    const { importId } = await me.apply({ type: "importStart", home, path, bots, agent: "codex" });
+    await until(me.client, (state) => state.engineImport === undefined);
+    expect((await me.apply({ type: "importResult", importId })).status).toBe("done");
+    // Without the folder, the engine doesn't know the home.
+    await expect(me.apply({ type: "importPreview", home })).rejects.toThrow();
   });
 });

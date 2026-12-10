@@ -2,7 +2,9 @@
 // out; routines paused by their reason; a source that can't be read; where the bots are found; and
 // the line where a conversation brought over ends, which is no message. Then the desk's round 2: the
 // door on a machine's page, the notice, after Undo, the "i", homes' names, "Couldn't be read", and
-// the sentence for a source in the way.
+// the sentence for a source in the way. Then round 3: "this Mac", Bring them over leading wherever
+// bots are found, "Runs on" from plain model names, why a source is in the way, a chat from a newer
+// version, Choose folder, and where a paused routine came from.
 import type { EngineAgent, ImportBotPreview } from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -86,8 +88,11 @@ function sheet(options: {
   agents?: EngineAgent[];
   where?: string;
   choose?: boolean;
+  left?: boolean;
   run?: BringRun;
   removed?: string;
+  folder?: boolean;
+  updates?: boolean;
 }) {
   return renderToStaticMarkup(
     createElement(BringBotsOver, {
@@ -96,11 +101,15 @@ function sheet(options: {
       agents: options.agents ?? ONE,
       running: undefined,
       bots: [],
-      where: options.where ?? "this computer",
+      where: options.where ?? "this Mac",
       initial: options.choose
         ? { at: "choose", home: HOME }
-        : { at: "sources", ...(options.removed ? { removed: options.removed } : {}) },
+        : options.left
+          ? { at: "left" }
+          : { at: "sources", ...(options.removed ? { removed: options.removed } : {}) },
       onAgain: () => {},
+      ...(options.folder ? { onChooseFolder: async () => null } : {}),
+      ...(options.updates ? { onUpdates: () => {} } : {}),
       onOpen: () => {},
       onClose: () => {},
     }),
@@ -161,14 +170,14 @@ describe("the sources found", () => {
     const rows = html.split('data-testid="bring-source"').slice(1);
     expect(rows).toHaveLength(2);
     expect(text(rows[0]!)).toContain(
-      "\nOpenClaw\nCouldn't read OpenClaw on this computer. Press Try again.\nTry again\n",
+      "\nOpenClaw\nCouldn't read OpenClaw on this Mac. Press Try again.\nTry again\n",
     );
     expect(rows[0]!.match(/<button/g)).toHaveLength(1);
-    expect(text(rows[1]!)).toContain("\nHermes\n2 bots on this computer\nBring over\n");
+    expect(text(rows[1]!)).toContain("\nHermes\n2 bots on this Mac\nBring over\n");
   });
 
   it("names the machine its engine is on", () => {
-    expect(text(sheet({}))).toContain("\n4 bots on this computer\n");
+    expect(text(sheet({}))).toContain("\n4 bots on this Mac\n");
     expect(text(sheet({ where: "homelab" }))).toContain("\n4 bots on homelab\n");
   });
 });
@@ -378,9 +387,7 @@ describe("the desk's round 2", () => {
       "\nEach bot's main chat arrives in its conversation; its other chats as finished tasks. Routines arrive paused. Sign-ins and keys stay behind.\n",
     );
     expect(html).toContain('aria-label="About Bring your bots over"');
-    expect(text(html)).toContain(
-      "bots here use the Claude Code or Codex signed in on this computer.",
-    );
+    expect(text(html)).toContain("bots here use the Claude Code or Codex signed in on this Mac.");
   });
 
   it("names two homes of one product apart", () => {
@@ -416,6 +423,135 @@ describe("the desk's round 2", () => {
   it("a source in the way says it couldn't be read there, with Try again", () => {
     expect(BRING_WORDS.cantRead("hermes", "homelab")).toBe(
       "Couldn't read Hermes on homelab. Press Try again.",
+    );
+  });
+});
+
+describe("the desk's round 3", () => {
+  const firstRun = (options: { found: Found; machine?: boolean; folder?: boolean }) =>
+    renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(FirstRun, {
+          agents: ONE,
+          accounts: [],
+          computer: options.machine ? "homelab" : "this Mac",
+          machine: options.machine ? { lingerCommand: null } : null,
+          found: options.found,
+          ...(options.folder ? { onChooseFolder: () => {} } : {}),
+          onStart: () => {},
+          onClose: () => {},
+        }),
+      }),
+    );
+  /** The words of the page's one main button. */
+  const main = (html: string) =>
+    [...html.matchAll(/data-variant="primary"[^>]*>([^<]*)</g)].map((match) => match[1]);
+
+  it("found bots make Bring them over the one main button, on this Mac as on a machine", () => {
+    for (const machine of [false, true]) {
+      const html = firstRun({ found: found(FOUR, true), machine });
+      expect(main(html)).toEqual(["Bring them over"]);
+      expect(text(html)).toContain("\nMake a new bot\n");
+      expect(text(html)).not.toContain("\nStart\n");
+    }
+  });
+
+  it("with nothing found, Start stays the main button and there's no Make a new bot", () => {
+    for (const machine of [false, true]) {
+      const html = firstRun({ found: found([]), machine });
+      expect(main(html)).toEqual(["Start"]);
+      expect(text(html)).not.toContain("Make a new bot");
+    }
+  });
+
+  it('says "this Mac" where the bots are found', () => {
+    expect(text(sheet({}))).toContain("\nOpenClaw\n4 bots on this Mac\nBring over\n");
+    expect(text(sheet({ found: found(null) }))).toContain(
+      "\nCouldn't read OpenClaw on this Mac. Press Try again.\n",
+    );
+  });
+
+  it("runs each bot on its plain model name's agent; an unknown one on the agent signed in", () => {
+    const both = ["claude", "codex"] as const;
+    expect(runsOn("gpt-5.4", both)).toBe("codex");
+    expect(runsOn("o3", both)).toBe("codex");
+    expect(runsOn("claude-sonnet-4-6", ["codex", "claude"])).toBe("claude");
+    expect(runsOn("opus", ["codex", "claude"])).toBe("claude");
+    expect(runsOn("gemini-2.5-pro", ["codex", "claude"])).toBe("codex");
+    expect(runsOn("gemini-2.5-pro", both)).toBe("claude");
+  });
+
+  it("says why a source is in the way, when the engine says", () => {
+    const home = (why: "folder" | "settings"): Found => ({
+      status: "ready",
+      homes: [{ id: HOME, product: "openclaw", name: ".openclaw", bots: null, why }],
+    });
+    expect(text(sheet({ found: home("folder") }))).toContain(
+      "\nYour user can't open OpenClaw's folder on this Mac. Fix its owner or permissions, then press Try again.\nTry again\n",
+    );
+    expect(text(sheet({ found: home("settings"), where: "homelab" }))).toContain(
+      "\nOpenClaw's settings file on homelab couldn't be read. Check that OpenClaw starts there, then press Try again.\nTry again\n",
+    );
+  });
+
+  it("a chat from a newer OpenClaw is its own group, with Check for updates", () => {
+    const { groups, total } = leftGroups(
+      { messagePictures: 2, storesFromNewer: 1, unreadableStores: 3 },
+      "openclaw",
+    );
+    expect(groups.map((group) => [group.title, group.count])).toEqual([
+      ["Pictures and files inside messages", 2],
+      ["A chat from a newer OpenClaw", 1],
+      ["Couldn't be read", 3],
+    ]);
+    expect(total).toBe(6);
+    const run: BringRun = {
+      home: HOME,
+      product: "openclaw",
+      bots: [{ ...OTTO, agent: "codex" }],
+      queue: [],
+      imports: ["i1"],
+      current: null,
+      stopped: false,
+      results: [
+        {
+          id: "i1",
+          status: "done",
+          bots: [
+            {
+              source: OTTO.source,
+              botId: "otto",
+              came: {},
+              left: { storesFromNewer: 1 },
+              paused: 0,
+            },
+          ],
+        },
+      ],
+      undoing: false,
+    };
+    expect(text(sheet({ run, left: true, updates: true }))).toContain(
+      "\nA chat from a newer OpenClaw\nUpdate Clawtrate, then bring over what's new.\nCheck for updates\n",
+    );
+  });
+
+  it("Choose folder only where the app can choose one: under the sources, and on an empty OpenClaw", () => {
+    const row =
+      "\nA folder Clawtrate didn't find\nOpenClaw or Hermes kept somewhere unusual, or copied from another computer.\nChoose folder\n";
+    expect(text(sheet({ folder: true }))).toContain(row);
+    expect(text(sheet({}))).not.toContain("Choose folder");
+    const empty = text(firstRun({ found: found([]), folder: true }));
+    expect(empty).toContain("\nNo bots found in OpenClaw on this Mac.\nChoose folder\n");
+    expect(text(firstRun({ found: found([]) }))).not.toContain("No bots found");
+  });
+
+  it("a paused routine names where it came from", () => {
+    expect(BRING_WORDS.routinePaused("hermes")).toBe(
+      "Paused when it came over. Turn it on once it's off in Hermes.",
+    );
+    expect(BRING_WORDS.routinePaused("openclaw")).toBe(
+      "Paused when it came over. Turn it on once it's off in OpenClaw.",
     );
   });
 });

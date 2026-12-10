@@ -55,7 +55,8 @@ test("brings a home's two bots over, and the main chat ends in its line", async 
     await found.getByRole("button", { name: "Bring them over" }).click();
 
     const sheet = page.getByTestId("bring-bots-over");
-    await expect(sheet.getByTestId("bring-source")).toContainText("2 bots on this computer");
+    // "this Mac" on a Mac, "this computer" on Linux.
+    await expect(sheet.getByTestId("bring-source")).toContainText(/2 bots on this (Mac|computer)/);
     await sheet.getByRole("button", { name: "Bring over" }).click();
     await expect(sheet.getByRole("heading", { name: "From OpenClaw" })).toBeVisible();
     await expect(sheet.getByTestId("bring-bot")).toHaveText([/^Pebble/, /^Scout/]);

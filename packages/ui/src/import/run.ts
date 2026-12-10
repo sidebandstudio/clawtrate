@@ -7,6 +7,7 @@ import type {
   EngineAgentKind,
   EngineImport,
   ImportBotPreview,
+  ImportHome,
   ImportProduct,
   ImportResult,
 } from "@clawtrate/core";
@@ -20,6 +21,10 @@ export type FoundHome = {
   /** Its folder's name, which names a home that isn't its product's default. */
   name: string;
   bots: ImportBotPreview[] | null;
+  /** Why it can't be read, when the engine says. */
+  why?: "folder" | "settings";
+  /** A folder the person chose, which goes with each call about it. */
+  path?: string;
 };
 
 export type Found = { status: "idle" | "looking" | "ready"; homes: FoundHome[] };
@@ -42,7 +47,7 @@ export function runsOn(
   const named = model?.toLowerCase() ?? "";
   const maker: EngineAgentKind | null = /openai|gpt|codex|^o\d/.test(named)
     ? "codex"
-    : /anthropic|claude/.test(named)
+    : /anthropic|claude|opus|sonnet|haiku/.test(named)
       ? "claude"
       : null;
   if (maker !== null && ready.includes(maker)) return maker;
@@ -66,31 +71,71 @@ export function foundByProduct(found: Found): { product: ImportProduct; bots: nu
   return [...by].map(([product, bots]) => ({ product, bots }));
 }
 
-/** Reads what the engine found once `enabled`, and again on `again`. */
+/** A home listed, then its bots read: none when it can't be read, saying why when the engine does. */
+async function previewed(
+  bridge: ClawtrateBridge,
+  home: ImportHome,
+  path?: string,
+): Promise<FoundHome> {
+  const { id, product, name, readable, why } = home;
+  const at = { id, product, name, ...(path === undefined ? {} : { path }) };
+  if (!readable) return { ...at, bots: null, ...(why === undefined ? {} : { why }) };
+  try {
+    const preview = await bridge.invoke({
+      type: "importPreview",
+      home: id,
+      ...(path === undefined ? {} : { path }),
+    });
+    return { ...at, bots: preview.bots };
+  } catch {
+    return { ...at, bots: null };
+  }
+}
+
+/**
+ * Reads what the engine found once `enabled`, and again on `again`, with the folders the person
+ * chose (`choose`), each read again as found ones are; one the engine refuses is not kept.
+ */
 export function useFound(bridge: ClawtrateBridge, enabled: boolean) {
   const [found, setFound] = useState<Found>({ status: "idle", homes: [] });
   const reads = useRef(0);
+  const chosen = useRef<string[]>([]);
   const read = useCallback(async () => {
     const at = ++reads.current;
     let homes: FoundHome[] = [];
     try {
       const listed = await bridge.invoke({ type: "importHomes" });
-      homes = await Promise.all(
-        listed.map(async ({ id, product, name, readable }): Promise<FoundHome> => {
-          if (!readable) return { id, product, name, bots: null };
-          try {
-            const preview = await bridge.invoke({ type: "importPreview", home: id });
-            return { id, product, name, bots: preview.bots };
-          } catch {
-            return { id, product, name, bots: null };
-          }
-        }),
-      );
+      homes = await Promise.all(listed.map((home) => previewed(bridge, home)));
     } catch {
       // Nowhere to look, or no answer: nothing found.
     }
+    for (const path of chosen.current) {
+      try {
+        const [home] = await bridge.invoke({ type: "importHomes", path });
+        if (home !== undefined && !homes.some((each) => each.id === home.id))
+          homes.push(await previewed(bridge, home, path));
+      } catch {
+        // No longer a home of the person's: left out.
+      }
+    }
     if (at === reads.current) setFound({ status: "ready", homes });
   }, [bridge]);
+  /** The home in a folder the person chose, read with the rest; null when the engine refuses it. */
+  const choose = useCallback(
+    async (path: string): Promise<string | null> => {
+      let id: string | undefined;
+      try {
+        id = (await bridge.invoke({ type: "importHomes", path }))[0]?.id;
+      } catch {
+        return null;
+      }
+      if (id === undefined) return null;
+      if (!chosen.current.includes(path)) chosen.current = [...chosen.current, path];
+      await read();
+      return id;
+    },
+    [bridge, read],
+  );
   const again = useCallback(() => {
     setFound((was) => ({ ...was, status: "looking" }));
     void read();
@@ -101,12 +146,14 @@ export function useFound(bridge: ClawtrateBridge, enabled: boolean) {
     looked.current = true;
     void read();
   }, [enabled, read]);
-  return { found, again };
+  return { found, again, choose };
 }
 
 /** One bringing over, from its press to its end; `results` of each run that ended. */
 export type BringRun = {
   home: string;
+  /** The folder the person chose, for a home there. */
+  path?: string;
   product: ImportProduct;
   /** The bots chosen, in the home's order, each with what it runs on. */
   bots: (ImportBotPreview & { agent: EngineAgentKind })[];
@@ -193,6 +240,7 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
         const { importId } = await bridge.invoke({
           type: "importStart",
           home: was.home,
+          ...(was.path === undefined ? {} : { path: was.path }),
           bots,
           agent,
         });
@@ -225,10 +273,11 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
   }, [running, run, check]);
 
   const start = useCallback(
-    (home: string, product: ImportProduct, bots: BringRun["bots"]) => {
+    (home: string, product: ImportProduct, bots: BringRun["bots"], path?: string) => {
       const queue = ORDER.filter((agent) => bots.some((bot) => bot.agent === agent));
       const was: BringRun = {
         home,
+        ...(path === undefined ? {} : { path }),
         product,
         bots,
         queue,
@@ -276,6 +325,7 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
       was.home,
       was.product,
       was.bots.map((bot) => (here.has(bot.source) ? { ...bot, before: true } : bot)),
+      was.path,
     );
   }, [start]);
   return { run, start, stop, undo, clear, retry };

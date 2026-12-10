@@ -59,16 +59,23 @@ export const BRING_WORDS = {
   undo: "Undo",
   done: "Done",
   stayedBehind: (n: number) => `${many(n, "thing")} stayed behind`,
-  pausedNote:
-    "Routines are paused so nothing runs twice. Turn them on here once they're off in OpenClaw.",
+  pausedNote: (product: ImportProduct) =>
+    `Routines are paused so nothing runs twice. Turn them on here once they're off in ${PRODUCT_NAMES[product]}.`,
   whatStayed: "What stayed behind",
   alreadyHere: "Already here",
   nothingNew: "nothing new",
   newChats: (n: number) => many(n, "new chat"),
   isNew: "New",
   keptHere: "Changes you made to a bot here are kept.",
-  cantRead: (product: ImportProduct, where: string) =>
-    `Couldn't read ${PRODUCT_NAMES[product]} on ${where}. Press Try again.`,
+  /** A source in the way: why, when the engine says (`folder`, `settings`), else the plain one. */
+  cantRead: (product: ImportProduct, where: string, why?: "folder" | "settings") => {
+    const name = PRODUCT_NAMES[product];
+    if (why === "folder")
+      return `Your user can't open ${name}'s folder on ${where}. Fix its owner or permissions, then press Try again.`;
+    if (why === "settings")
+      return `${name}'s settings file on ${where} couldn't be read. Check that ${name} starts there, then press Try again.`;
+    return `Couldn't read ${name} on ${where}. Press Try again.`;
+  },
   /** After Undo, under the sources' title until the sheet closes. */
   removed: (n: number, product: ImportProduct) =>
     `Removed the ${many(n, "bot")} brought over. Nothing changed in ${PRODUCT_NAMES[product]}.`,
@@ -88,8 +95,14 @@ export const BRING_WORDS = {
   comeOverOn: (name: string) => `They come over on ${name}. Nothing changes where they are now.`,
   afterOneIsReady: "After one is ready.",
   noneFoundOn: (name: string) => `No bots found in OpenClaw on ${name}.`,
-  /** A routine paused because it came over, on its own settings. */
-  routinePaused: "Paused when it came over. Turn it on once it's off in OpenClaw.",
+  /** A routine paused because it came over, on its own settings, naming where it came from. */
+  routinePaused: (from: ImportProduct = "openclaw") =>
+    `Paused when it came over. Turn it on once it's off in ${PRODUCT_NAMES[from]}.`,
+  /** Choose folder, under the sources on this Mac's engine. */
+  folderTitle: "A folder Clawtrate didn't find",
+  folderLine: "OpenClaw or Hermes kept somewhere unusual, or copied from another computer.",
+  chooseFolder: "Choose folder",
+  checkForUpdates: "Check for updates",
 } as const;
 
 /**
@@ -149,6 +162,14 @@ export const LEFT_GROUPS: readonly { title: string; line: string | null; codes: 
   },
 ];
 
+/** A bot's database a newer version wrote: its own group, with Check for updates for its count. */
+const newerGroup = (product: ImportProduct) => ({
+  title: `A chat from a newer ${PRODUCT_NAMES[product]}`,
+  line: "Update Clawtrate, then bring over what's new.",
+  codes: ["storesFromNewer"],
+  update: true as const,
+});
+
 /** The group every other code goes under, `unreadableChats` among them. */
 const unreadGroup = (product: ImportProduct) => ({
   title: "Couldn't be read",
@@ -160,14 +181,18 @@ const KEPT = new Set(["filesKept", "schedulesRemoved"]);
 
 /** The groups with a count, in order, zeros left out; then the total. */
 export function leftGroups(left: Readonly<Record<string, number>>, product: ImportProduct) {
-  const named = new Set(LEFT_GROUPS.flatMap((group) => group.codes));
+  const newer = newerGroup(product);
+  // As drawn, the newer version's group goes after pictures and files inside messages.
+  const drawn = [...LEFT_GROUPS.slice(0, 2), newer, ...LEFT_GROUPS.slice(2)];
+  const named = new Set(drawn.flatMap((group) => group.codes));
   const sum = (codes: (code: string) => boolean) =>
     Object.entries(left).reduce((total, [code, n]) => (codes(code) ? total + n : total), 0);
   const groups = [
-    ...LEFT_GROUPS.map((group) => ({
+    ...drawn.map((group) => ({
       title: group.title,
       line: group.line,
       count: sum((code) => group.codes.includes(code)),
+      ...("update" in group ? { update: true as const } : {}),
     })),
     { ...unreadGroup(product), count: sum((code) => !named.has(code) && !KEPT.has(code)) },
   ].filter((group) => group.count > 0);
