@@ -15,6 +15,7 @@ import {
   OTTO_DISK,
   picture,
   SIZES,
+  THEMES,
   type Theme,
 } from "./fixture.ts";
 
@@ -113,6 +114,37 @@ async function onEngine(page: Page, bound = false, listed = false) {
       },
     }));
   }, shown);
+}
+
+/** Otto's record says `permissions`; a write the fixture takes is the record's from then on. */
+async function asksFirst(page: Page, permissions: "full" | "ask") {
+  await page.evaluate((permissions) => {
+    type Command = { type: string; botId?: string; permissions?: "full" | "ask" };
+    const fixture = (
+      window as unknown as {
+        clawtrateFixture: {
+          invoke(command: Command): Promise<unknown>;
+          setState(change: (state: ClawtrateState) => ClawtrateState): void;
+        };
+      }
+    ).clawtrateFixture;
+    const record = (permissions: "full" | "ask") =>
+      fixture.setState((state) => ({
+        ...state,
+        bots: state.bots.map((each) => (each.id === "otto" ? { ...each, permissions } : each)),
+      }));
+    record(permissions);
+    const shown = window as unknown as { asked: Command[]; refuse: string | null };
+    shown.asked = [];
+    shown.refuse = null;
+    const invoke = fixture.invoke.bind(fixture);
+    fixture.invoke = async (command) => {
+      if (command.type !== "setBotPermissions") return invoke(command);
+      shown.asked.push(command);
+      if (shown.refuse !== null) throw new Error(shown.refuse);
+      record(command.permissions!);
+    };
+  }, permissions);
 }
 
 const openSettings = (page: Page, ...path: string[]) => inSettings(page, "dark", ...path);
@@ -418,4 +450,73 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `settings-engine-accounts-light-${size.name}.png`);
     });
   });
+}
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  for (const theme of THEMES) {
+    test.describe(`Ask before changes on the engine at ${size.name}, ${theme}`, () => {
+      test.use(contextFor(size, theme));
+
+      test("off for a bot that never asks; a press turns it on from the record", async ({
+        page,
+      }) => {
+        await openFixture(page, PANE, theme);
+        await onEngine(page, true);
+        await asksFirst(page, "full");
+        const tab = page.getByTestId("bot-settings");
+        const row = tab.getByTestId("bot-ask-first");
+        const toggle = tab.getByRole("switch", { name: "Ask before changes" });
+        await expect(toggle).not.toBeChecked();
+        await expect(tab.getByTestId("bot-ask-first-line")).toHaveText(
+          "Otto asks you before it changes anything or runs a command that changes something.",
+        );
+        await row.scrollIntoViewIfNeeded();
+        await picture(page, `bot-settings-ask-off-engine-${theme}-${size.name}.png`);
+
+        await toggle.click();
+        await expect(toggle).toBeChecked();
+        await expect(toggle).toBeEnabled();
+        const asked = () => page.evaluate(() => (window as unknown as { asked: unknown[] }).asked);
+        expect(await asked()).toEqual([
+          expect.objectContaining({ type: "setBotPermissions", botId: "otto", permissions: "ask" }),
+        ]);
+        await picture(page, `bot-settings-ask-on-engine-${theme}-${size.name}.png`);
+
+        // A refused write: the engine's sentence in the row, and the switch back at the record's.
+        await page.evaluate(() => {
+          (window as unknown as { refuse: string }).refuse = "That bot does not exist.";
+        });
+        await toggle.click();
+        await expect(tab.getByTestId("bot-ask-first-line")).toHaveText("That bot does not exist.");
+        await expect(toggle).toBeChecked();
+        expect(await asked()).toHaveLength(2);
+      });
+
+      test("a viewer who can't manage the bot sees its state, and can't press", async ({
+        page,
+      }) => {
+        await openFixture(page, PANE, theme);
+        await onEngine(page, true);
+        await asksFirst(page, "ask");
+        await page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as {
+            clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+          };
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            connection: { ...state.connection, canAdmin: false },
+          }));
+        });
+        const toggle = page
+          .getByTestId("bot-settings")
+          .getByRole("switch", { name: "Ask before changes" });
+        await expect(toggle).toBeChecked();
+        await expect(toggle).toBeDisabled();
+        await toggle.click({ force: true });
+        expect(
+          await page.evaluate(() => (window as unknown as { asked: unknown[] }).asked),
+        ).toEqual([]);
+      });
+    });
+  }
 }

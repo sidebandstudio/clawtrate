@@ -48,10 +48,16 @@ import {
   type ServiceOptions,
   type ServiceRun,
 } from "./service.ts";
-import { compareVersions, TEAM_ID_PATTERN, VERSION_PATTERN } from "./version.ts";
+import {
+  compareVersions,
+  DEFAULT_FEED,
+  ENGINE_FEED,
+  TEAM_ID_PATTERN,
+  VERSION_PATTERN,
+} from "./version.ts";
 
-/** The release feed; its signature is beside it, at the same address with `.sig`. */
-export const UPDATE_FEED = "https://clawtrate.dev/updates/engine/feed.json";
+/** The feed `update` reads, as the build set it (`ENGINE_FEED`); its signature is at the same address with `.sig`. */
+export const UPDATE_FEED = ENGINE_FEED;
 /** The link beside `current` that names the one version kept from before. */
 export const PREVIOUS_LINK = "previous";
 
@@ -964,6 +970,15 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
 }
 
 type Say = (line: string) => void;
+
+/** The host of the build's feed address, which the build checked. */
+const hostOf = (feed: string): string => {
+  try {
+    return new URL(feed).host;
+  } catch {
+    return "another address";
+  }
+};
 type Answer = (value: object) => void;
 
 async function update(
@@ -974,6 +989,9 @@ async function update(
   answer: Answer,
 ): Promise<void> {
   const { fetch, version: from } = options;
+  // A build given another feed says so first, by its host.
+  if (options.feed !== DEFAULT_FEED)
+    say(`This engine takes its updates from ${hostOf(options.feed)}.`);
   // 1 and 2: the feed and its signature, checked over the exact bytes before they are read.
   const feed = await fetchSmall(fetch, options.feed, MAX_FEED_BYTES, waits.feed);
   const signature = await fetchSmall(fetch, `${options.feed}.sig`, MAX_SIGNATURE_BYTES, waits.feed);

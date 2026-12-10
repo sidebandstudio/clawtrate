@@ -89,6 +89,8 @@
     - 'button "Account: Your ChatGPT plan. Open."': Account Your ChatGPT plan
     - 'button "Model: Codex''s default"': Model Codex's default
     - 'button "Effort: Not offered" [disabled]': Effort Not offered
+    - text: Ask before changes Otto asks you before it changes anything or runs a command that changes something.
+    - switch "Ask before changes"
     - button "Memory"
     - heading "Manage" [level=3]
     - button "Duplicate…"

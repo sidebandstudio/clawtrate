@@ -44,7 +44,7 @@ const EVERY: Record<Kind, 0> = {
   setBotJob: 0, finishBot: 0, changeBotAccount: 0, setBotModel: 0, removeBotFallbacks: 0,
   setModelDefaults: 0, putBackModelDefaults: 0, changeGatewaySetting: 0, saveGatewaySettings: 0,
   searchGatewaySettings: 0, discardGatewaySettings: 0, settleGatewaySetting: 0, putBackModel: 0,
-  setBotEffort: 0, setBotFastMode: 0, allowBotModel: 0, undoModelAllowed: 0, clearBotOrder: 0,
+  setBotEffort: 0, setBotFastMode: 0, setBotPermissions: 0, allowBotModel: 0, undoModelAllowed: 0, clearBotOrder: 0,
   undoBotName: 0, dismissBotName: 0, renameBot: 0, setBotLabel: 0, readBotInstructions: 0,
   writeBotInstruction: 0, startOpenClawUpdate: 0, dismissOpenClawUpdate: 0, checkOpenClawUpdate: 0,
   releaseOpenClawUpdateHold: 0, setBotPicture: 0, readBotPicture: 0, refreshCheckIns: 0,

@@ -123,6 +123,10 @@ export function codexLaunch(
       `shell_environment_policy.set.${TOOL_SERVER_TOKEN_VARIABLE}=""`,
     );
     env[TOOL_SERVER_TOKEN_VARIABLE] = input.toolServer.bearerToken;
+    // When asking, Codex puts every approval of a tool call as the elicitation that names its
+    // server, tool and input (its default, which a person's settings can turn off), so the
+    // adapter can tell the engine's own tools and say what each call wants to do.
+    if (input.permissionMode === "ask") args.push("-c", "features.tool_call_mcp_elicitation=true");
   }
   const command = codexPath ?? "codex";
   if (host.platform !== "win32") return { command, args, cwd: input.cwd, env };

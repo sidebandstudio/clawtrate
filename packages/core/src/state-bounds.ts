@@ -1049,6 +1049,7 @@ const bot = flagged<Bot>()({
   ownerless: FLAG,
   createdAt: NUMBER,
   renameId: ID,
+  permissions: ENUM,
 });
 const nameLine = object<NameLine>()({
   botId: ID,

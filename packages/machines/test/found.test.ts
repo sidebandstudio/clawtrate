@@ -53,7 +53,7 @@ describe("foundMachines", () => {
       { name: "studio", from: ["ssh"], windows: false, online: null },
       { name: "lab", from: ["ssh"], windows: false, online: null },
       { name: "gpu-box", from: ["ssh"], windows: false, online: null },
-      { name: "pi-kitchen", from: ["ssh", "tailscale"], windows: false, online: false },
+      { name: "pi-kitchen", from: ["ssh", "tailscale"], windows: false, online: null },
       { name: "quoted-box", from: ["ssh"], windows: false, online: null },
       { name: "gaming-pc", from: ["tailscale"], windows: true, online: true },
       { name: "mini", from: ["tailscale"], windows: false, online: true },
@@ -62,6 +62,18 @@ describe("foundMachines", () => {
     expect(transport.calls.map((call) => call.method).sort()).toEqual([
       "peersText",
       "settingsText",
+    ]);
+  });
+
+  it("carries nothing Tailscale says onto an alias that shares a short name; keeps its word otherwise", async () => {
+    const both = peers({
+      "nodekey:w": { DNSName: "gaming-pc.tailnet.example.", OS: "windows", Online: false },
+      "nodekey:x": { DNSName: "only-tailnet.tailnet.example.", OS: "windows", Online: false },
+    });
+    const transport = fakeTransport({ settings: settingsFiles("Host gaming-pc\n"), peers: both });
+    expect(await foundMachines(transport)).toEqual([
+      { name: "gaming-pc", from: ["ssh", "tailscale"], windows: false, online: null },
+      { name: "only-tailnet", from: ["tailscale"], windows: true, online: false },
     ]);
   });
 

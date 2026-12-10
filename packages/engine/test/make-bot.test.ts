@@ -316,6 +316,10 @@ describe("make_bot", () => {
         refused("A bot's name is one line of text."),
       );
     }
+    // A name another bot has, in any case, is refused with the sentence a person's create gets.
+    expect(await e.call(main, "make_bot", { ...ask, name: "ADA" })).toEqual(
+      refused("Another bot is already called Ada."),
+    );
     expect(botIds(e.record)).toEqual(["bot-1", "ada"]);
     expect((await e.call(main, "make_bot", ask)).error).toBe(false);
     // The tool server keeps no id of a call: the same call again is a second make in the turn.
