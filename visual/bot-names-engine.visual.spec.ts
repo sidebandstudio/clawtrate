@@ -82,20 +82,36 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`A taken name on the engine at ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 
-    test("the rail's rename", async ({ page }) => {
-      await openFixture(page, "scene=main&access=admin", "dark");
-      await takenOnEngine(page, "renameBot");
-      const row = page.getByTestId("bot").filter({ has: page.getByText("Otto", { exact: true }) });
-      await row.click();
-      if (size.phone) await page.getByRole("button", { name: "Back to bots" }).click();
-      await expect(row).toHaveAttribute("aria-current", "true");
-      await row.locator(".bot-name").dblclick();
-      const field = page.getByRole("textbox", { name: "Rename Otto" });
-      await field.fill("pip");
-      await field.press("Enter");
-      await refusedUnder(page, field, "pip");
-      await picture(page, `bot-name-taken-rail-engine-dark-${size.name}.png`);
-    });
+    // At phone width a click on a row opens the bot's conversation, so the rail's double-click
+    // never makes a field there: a name is changed in the Work pane, the same field.
+    if (!size.phone)
+      test("the rail's rename", async ({ page }) => {
+        await openFixture(page, "scene=main&access=admin", "dark");
+        await takenOnEngine(page, "renameBot");
+        const row = page
+          .getByTestId("bot")
+          .filter({ has: page.getByText("Otto", { exact: true }) });
+        await row.click();
+        await expect(row).toHaveAttribute("aria-current", "true");
+        await row.locator(".bot-name").dblclick();
+        const field = page.getByRole("textbox", { name: "Rename Otto" });
+        await field.fill("pip");
+        await field.press("Enter");
+        await refusedUnder(page, field, "pip");
+        await picture(page, `bot-name-taken-rail-engine-dark-${size.name}.png`);
+      });
+    else
+      test("the Work pane's name", async ({ page }) => {
+        await openFixture(page, "scene=main&access=admin", "dark");
+        await takenOnEngine(page, "renameBot");
+        await page.getByRole("button", { name: "Show work panel" }).click();
+        await page.getByRole("button", { name: "Otto. Rename" }).click();
+        const field = page.getByRole("textbox", { name: "Rename Otto" });
+        await field.fill("pip");
+        await field.press("Enter");
+        await refusedUnder(page, field, "pip");
+        await picture(page, `bot-name-taken-work-name-engine-dark-${size.name}.png`);
+      });
 
     test("New bot's name", async ({ page }) => {
       await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`, "dark");
