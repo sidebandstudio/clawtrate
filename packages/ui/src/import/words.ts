@@ -1,21 +1,8 @@
 // The words of bringing bots over, for any screen: plain text, no React and no DOM.
 import type { ImportProduct } from "@clawtrate/core";
+import { PRODUCT_NAMES } from "../engine-lines.ts";
 
-/** A product's own name, as the screen shows its row. */
-export const PRODUCT_NAMES: Record<ImportProduct, string> = {
-  openclaw: "OpenClaw",
-  hermes: "Hermes",
-};
-
-/** "7 Dec" in the reader's own order. */
-export const dayOf = (at: number): string =>
-  new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-
-/** The line where a conversation brought over ends, and what follows it. */
-export const freshStartWords = (product: ImportProduct, at: number, bot: string) => ({
-  title: `Brought over from ${PRODUCT_NAMES[product]} on ${dayOf(at)}`,
-  line: `${bot} starts fresh from here, with its memory.`,
-});
+export { PRODUCT_NAMES };
 
 /** `n thing` or `n things`. */
 const many = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;

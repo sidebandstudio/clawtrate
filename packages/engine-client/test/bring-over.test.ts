@@ -1,0 +1,89 @@
+// Bringing bots over through the client, from a made-up OpenClaw home in a temporary folder: the
+// homes and bots it reads, the run's progress in the state, the routines that come over paused by
+// their reason, the line where a main chat ends, and Undo.
+import { describe, expect, it } from "vitest";
+import { makeHome } from "../../import/test/make-home.ts";
+import { engine, peer, until } from "./engine.ts";
+
+async function broughtOver() {
+  const made = makeHome();
+  const { address } = await engine([], {
+    importFrom: { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } },
+  });
+  const me = await peer(address);
+  const homes = await me.apply({ type: "importHomes" });
+  expect(homes).toEqual([
+    { id: expect.stringMatching(/^openclaw-/), product: "openclaw", readable: true },
+  ]);
+  const home = homes[0]!.id;
+  const preview = await me.apply({ type: "importPreview", home });
+  expect(preview.bots.map((bot) => [bot.name, bot.before])).toEqual([
+    ["Pebble", false],
+    ["Scout", false],
+  ]);
+  const bots = preview.bots.map((bot) => bot.source);
+  const { importId } = await me.apply({ type: "importStart", home, bots, agent: "codex" });
+  // The run's counts are in the state while it runs, and leave it when it ends.
+  await until(me.client, (state) => state.engineImport === undefined);
+  const result = await me.apply({ type: "importResult", importId });
+  expect(result.status).toBe("done");
+  return { me, home, importId, result, preview };
+}
+
+describe("bringing bots over through the client", () => {
+  it("says which routines came over paused by their reason, and draws the main chat's line", async () => {
+    const { me, result } = await broughtOver();
+    // Pebble's routines came over, each paused because it came over (`pausedReason`).
+    const pebble = result.bots[0]!;
+    expect(pebble.came.schedules).toBeGreaterThan(0);
+    expect(pebble.paused).toBe(pebble.came.schedules);
+    await me.apply({ type: "refreshRoutines" });
+    const routines = await until(
+      me.client,
+      (state) => state.routines.status === "loaded" && state.routines.routines,
+    );
+    expect(routines.length).toBeGreaterThan(0);
+    for (const routine of routines) {
+      expect(routine.enabled).toBe(false);
+      expect(routine.pausedReason).toBe("imported");
+    }
+
+    // The main chat ends with its line: drawn from its fields, not a message, never unread.
+    const main = me.client.state.tasksByBot[pebble.botId!]!.find((task) => task.isMain)!;
+    expect(main.unread).toBe(false);
+    await me.apply({ type: "openSession", key: main.key });
+    const items = await until(me.client, (state) => {
+      const shown = state.transcripts[main.key];
+      return shown?.status === "ready" && shown.items.length > 0 && shown.items;
+    });
+    const line = items.at(-1)!;
+    expect(line).toMatchObject({
+      role: "system",
+      blocks: [],
+      engineLine: { kind: "fresh-start", product: "openclaw", at: expect.any(Number) },
+    });
+    // Nor is it a search result.
+    const found = await me.apply({ type: "searchMessages", query: "brought over", botId: null });
+    expect(found.hits).toEqual([]);
+  });
+
+  it("undoes only the bots that run made", async () => {
+    const { me, importId, result } = await broughtOver();
+    const [pebble, scout] = result.bots.map((bot) => bot.botId!);
+    await me.apply({ type: "importUndo", importId, sources: [result.bots[0]!.source] });
+    const left = await until(
+      me.client,
+      (state) => !state.bots.some((bot) => bot.id === pebble) && state.bots,
+    );
+    expect(left.map((bot) => bot.id)).toEqual([scout]);
+  });
+
+  it("a later run shows a bot already here, with only what is new", async () => {
+    const { me, home } = await broughtOver();
+    const again = await me.apply({ type: "importPreview", home });
+    expect(again.bots.map((bot) => [bot.before, bot.new?.chats])).toEqual([
+      [true, 0],
+      [true, 0],
+    ]);
+  });
+});

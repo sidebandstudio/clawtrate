@@ -5,8 +5,7 @@
 import type { EngineLine as Line } from "@clawtrate/core";
 import { OwnRenameLine } from "./bots/NameLine.tsx";
 import { MadeLine } from "./bots/NewBotLine.tsx";
-import { engineLineWords } from "./engine-lines.ts";
-import { freshStartWords } from "./import/words.ts";
+import { engineLineWords, freshStartWords } from "./engine-lines.ts";
 
 export function EngineLine({ line, bot }: { line: Line; bot: string }) {
   if (line.kind === "bot-made") return <MadeLine line={line} maker={bot} />;
