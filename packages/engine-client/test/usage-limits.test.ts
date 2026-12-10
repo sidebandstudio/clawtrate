@@ -106,6 +106,13 @@ describe("usage limits on the engine", () => {
     expect(me.client.state.usage).toBe(usage);
   });
 
+  it("gives no time when none is reported and a subscription was never read (#2211)", async () => {
+    const { limits } = await reported([]);
+    // Codex was read and reported nothing; Claude Code was never read, so no time covers both.
+    expect(limits.providers).toMatchObject([{ seenAt: expect.any(Number) }, { seenAt: null }]);
+    expect(limits.updatedAt).toBeNull();
+  });
+
   it("names windows given by id alone, as Claude Code gives them", async () => {
     const { limits } = await reported([
       { id: "five_hour", usedPercent: 10 },
