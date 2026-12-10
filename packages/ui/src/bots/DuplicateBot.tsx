@@ -96,6 +96,12 @@ export function DuplicateBot({
   const bridge = useBridge();
   const [phase, setPhase] = useState<Phase>({ at: "reading" });
   const [name, setName] = useState(defaultCopyName(bot.name));
+  // On the engine, its refusal of the copy, said under the name until the name is edited.
+  const [refused, setRefused] = useState<string | null>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (refused !== null) nameRef.current?.focus();
+  }, [refused]);
   // What the copy is for: the source's, read with it, until the person changes it.
   const [job, setJob] = useState<string | null>(null);
   const [ticked, setTicked] = useState<Set<CopyItem>>(
@@ -164,7 +170,11 @@ export function DuplicateBot({
 
   const ended = (source: BotCopySource, outcome: BotCopyOutcome) => {
     if (!live.current) return;
-    if (outcome.kind === "not-sent") {
+    if (outcome.kind === "not-sent" && engine) {
+      setPhase({ at: "form", source, note: null });
+      setRefused(outcome.message);
+      setSaid(`Couldn't duplicate ${source.name}`);
+    } else if (outcome.kind === "not-sent") {
       setPhase({
         at: "form",
         source,
@@ -219,6 +229,7 @@ export function DuplicateBot({
       checklist(source, accounts, ticked).some((each) => each.item === item),
     );
     if (items.includes("model") && kept && !choice.chosen) return;
+    setRefused(null);
     setPhase({ at: "making", source });
     bridge
       .invoke({
@@ -449,6 +460,7 @@ export function DuplicateBot({
     const needsChoice =
       ticked.has("model") && kept !== null && items.some((each) => each.item === "model");
     const named = copyName(name);
+    const nameRefused = phase.at === "form" && refused !== null;
     const jobText = job ?? source.job ?? "";
     const canSend =
       !making &&
@@ -464,6 +476,7 @@ export function DuplicateBot({
         <label className="b-field">
           <span>{NAME_LABEL}</span>
           <input
+            ref={nameRef}
             className="input"
             type="text"
             value={name}
@@ -471,8 +484,18 @@ export function DuplicateBot({
             disabled={making}
             data-b-focus=""
             data-testid="copy-name"
-            aria-describedby={phase.at === "form" && phase.note ? "b-copy-note" : undefined}
-            onChange={(event) => setName(event.target.value)}
+            aria-invalid={nameRefused ? true : undefined}
+            aria-describedby={
+              nameRefused
+                ? "b-copy-name-error"
+                : phase.at === "form" && phase.note
+                  ? "b-copy-note"
+                  : undefined
+            }
+            onChange={(event) => {
+              setName(event.target.value);
+              setRefused(null);
+            }}
             onKeyDown={(event) => {
               if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229)
                 return;
@@ -481,6 +504,11 @@ export function DuplicateBot({
             }}
           />
         </label>
+        {nameRefused && (
+          <p className="b-field-error" id="b-copy-name-error" role="alert">
+            {refused}
+          </p>
+        )}
         {phase.at === "form" && phase.note && (
           <div id="b-copy-note">
             <Note tone="danger" testId="copy-note">

@@ -1,6 +1,7 @@
 // A bot's name or label edited where it is shown (bots.md section 25): the text becomes a field
 // in its place. Enter or a click away saves, Escape leaves the value as it was, an unchanged value
-// sends nothing. A save that doesn't land keeps the text in the field with the reason under it.
+// sends nothing. A save that doesn't land keeps the text in the field with the reason under it,
+// until the text is edited.
 // What a save is held to (the value the field started from) is the caller's.
 
 import { MAX_BOT_LABEL_CHARS, MAX_BOT_NAME_CHARS, type Bot } from "@clawtrate/core";
@@ -121,7 +122,11 @@ export function InPlaceField({
         readOnly={busy}
         spellCheck={false}
         autoComplete="off"
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => {
+          setText(event.target.value);
+          // The refusal was of the text as it stood: an edit clears it.
+          setError(null);
+        }}
         onKeyDown={(event) => {
           if (event.key === "Enter") {
             event.preventDefault();

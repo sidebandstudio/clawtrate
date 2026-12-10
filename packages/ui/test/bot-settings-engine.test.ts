@@ -258,6 +258,45 @@ describe("a bot's Settings on the engine", () => {
     expect(unlisted.bindings[0]).toMatchObject({ model: "gpt-old", fast: true });
     expect(draw(true, "ready", unlisted)).not.toContain('data-testid="bot-fast-mode-switch"');
   });
+
+  it("draws no Effort control for a model that reports no levels: Model takes the row", () => {
+    const models = (efforts: string[]) =>
+      ({
+        ...SHELL,
+        agents: [
+          {
+            agent: "codex",
+            state: "ready",
+            modelsListed: true,
+            models: [{ id: "gpt-a", name: "GPT A", isDefault: true, efforts, fast: false }],
+          },
+        ],
+      }) as unknown as Parameters<typeof foldAccounts>[1];
+    const folded = (efforts: string[]) =>
+      foldAccounts(
+        { ...initialState, connection: connectionOf(true) },
+        models(efforts),
+        { gatewayId: "gw", target: 1, connectedAt: 9 },
+        9,
+      ).accounts;
+    const drawn = (efforts: string[]) => draw(true, "ready", folded(efforts));
+    const none = drawn([]);
+    expect(none).toContain('data-testid="model-select"');
+    expect(none).not.toContain('data-testid="effort-select"');
+    expect(none).not.toContain("Not offered");
+    expect(none).toContain('<div class="b-pair" data-alone="true">');
+    const levels = drawn(["low", "high"]);
+    expect(levels).toContain('data-testid="effort-select"');
+    expect(levels).toContain('<div class="b-pair">');
+    // A gateway keeps both, Effort "Not offered".
+    const gateway = draw(false, "ready", {
+      bindings: [GATEWAY_BINDING],
+      accounts: [GATEWAY_CODEX],
+      models: folded([]).models.map(({ supportsFast: _, ...each }) => each),
+    });
+    expect(gateway).toMatch(/aria-label="Effort: Not offered"[^>]*data-testid="effort-select"/);
+    expect(gateway).not.toContain("data-alone");
+  });
 });
 
 describe("an account inside a sentence", () => {

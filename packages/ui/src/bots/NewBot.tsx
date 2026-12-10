@@ -187,6 +187,8 @@ export function NewBot({
       : "look",
   );
   const [jobMissing, setJobMissing] = useState(false);
+  // On the engine, its refusal of Create, said under the name until the name is edited.
+  const [nameRefused, setNameRefused] = useState<string | null>(null);
   const jobRef = useRef<HTMLTextAreaElement>(null);
   const [announcer, announce] = useAnnouncer();
   const [pictureFailed, setPictureFailed] = useState(false);
@@ -848,9 +850,14 @@ export function NewBot({
         onCreated(botId, undefined, engine && ask ? { ...ask, text: MADE_SETUP_ASK } : ask);
       }
       return made;
-    } catch {
+    } catch (error) {
       if (stands()) {
         if (first) setFirstRequestFailed(true);
+        else if (engine) {
+          // Back to the name, which takes focus with the engine's words under it.
+          setNameRefused(error instanceof Error ? error.message : String(error));
+          setStep("look");
+        }
         announce("Could not create the bot");
       }
       return null;
@@ -1664,7 +1671,12 @@ export function NewBot({
           maxLength={40}
           placeholder="Name"
           value={draft.name}
-          onChange={(event) => setDraft((was) => ({ ...was, name: event.target.value }))}
+          aria-invalid={nameRefused ? true : undefined}
+          aria-describedby={nameRefused ? "b-name-error" : undefined}
+          onChange={(event) => {
+            setDraft((was) => ({ ...was, name: event.target.value }));
+            setNameRefused(null);
+          }}
           onKeyDown={(event) => {
             if (event.key === "Enter") {
               event.preventDefault();
@@ -1674,6 +1686,11 @@ export function NewBot({
             }
           }}
         />
+        {nameRefused && (
+          <p className="b-field-error" id="b-name-error" role="alert">
+            {nameRefused}
+          </p>
+        )}
         <label className="b-label b-job-label" htmlFor="b-job">
           {JOB_PROMPT}
         </label>
