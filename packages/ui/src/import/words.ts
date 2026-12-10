@@ -67,16 +67,12 @@ export const BRING_WORDS = {
   notClosed: (product: ImportProduct) =>
     `It wasn't closed cleanly. Open ${PRODUCT_NAMES[product]}, close it once, then try again.`,
   tryAgain: "Try again",
-  checkForUpdates: "Check for updates",
   close: "Close",
   back: "Back",
   makeANewBot: "Make a new bot",
-  startFresh: "Start fresh. It takes a minute.",
-  newBot: "New bot",
   copiesHere: "Copies them here. Nothing changes where they are now.",
   comeOverOn: (name: string) => `They come over on ${name}. Nothing changes where they are now.`,
   afterOneIsReady: "After one is ready.",
-  foundOn: (n: number, name: string) => `Found ${n} in OpenClaw on ${name}`,
   noneFoundOn: (name: string) => `No bots found in OpenClaw on ${name}.`,
   /** A routine paused because it came over, on its own settings. */
   routinePaused: "Paused when it came over. Turn it on once it's off in OpenClaw.",
