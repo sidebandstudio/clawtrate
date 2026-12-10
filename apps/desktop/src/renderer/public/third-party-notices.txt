@@ -1862,7 +1862,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ================================================================================
-undici 8.13.1
+undici 8.14.0
 https://github.com/nodejs/undici
 
 MIT License
@@ -1941,7 +1941,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-ws 8.23.0
+ws 8.23.1
 https://github.com/websockets/ws
 
 Copyright (c) 2011 Einar Otto Stangvik
