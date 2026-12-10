@@ -1,8 +1,10 @@
 // The engine-package job in ci.yml runs on a pull request only when the pull request changes a
 // file `pnpm engine:package` uses: one of the changes job's ENGINE_PATHS. This checks that list
 // against the script: every file it reaches through imports, the engine and the workspace
-// packages the engine bundles, the notices it ships, the install script whose team it reads, and
-// the root files it installs from, .npmrc among them.
+// packages the engine bundles, the machines package whose macOS floor it reads, the notices it
+// ships, the install script whose team it reads, and the root files it installs from, .npmrc
+// among them. It also checks the job's steps: patchelf installed before the packaging, and the
+// packaged engine run in a plain Ubuntu 24.04 container after it.
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -16,7 +18,7 @@ const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") a
 type Job = {
   needs?: string | string[];
   if?: string;
-  steps: { run?: string; env?: Record<string, string> }[];
+  steps: { name?: string; run?: string; env?: Record<string, string> }[];
 };
 const workflow = yaml.load(readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8")) as {
   jobs: Record<string, Job>;
@@ -38,6 +40,20 @@ describe("the engine-package job's gate", () => {
       "pnpm engine:package --unsigned --targets linux-x64 --version 0.0.0-ci.1",
     );
     expect(SCRIPT).toBe(`node ${ENTRY}`);
+    const runs = job.steps.map((step) => step.run ?? "");
+    const at = (text: string) => runs.findIndex((run) => run.includes(text));
+    const packaging = at("pnpm engine:package");
+    expect(at("sudo apt-get install -y patchelf")).toBeGreaterThan(-1);
+    expect(at("sudo apt-get install -y patchelf")).toBeLessThan(packaging);
+    // After the run on the runner, the same link layout in a container with no libatomic.
+    const local = at('said=$("$home/bin/clawtrate-engine" --version --json)');
+    const container = at(
+      'docker run --rm -v "$home:/engine:ro" ubuntu:24.04 /engine/bin/clawtrate-engine --version --json',
+    );
+    expect(local).toBeGreaterThan(packaging);
+    expect(container).toBeGreaterThan(local);
+    expect(runs[container]).toContain("libatomic.so.1");
+    expect(runs[container]).toContain('v !== "0.0.0-ci.1"');
     const aggregate = workflow.jobs.engine!;
     expect(aggregate.needs).toEqual(["changes", "engine-package"]);
     expect(aggregate.if).toBe("always()");
@@ -59,6 +75,8 @@ describe("the engine-package job's gate", () => {
     for (const file of [
       "packages/engine/package.json",
       ...workspace,
+      // The packaging holds the macOS Node.js to its MACOS_OLDEST.
+      "packages/machines/src/look.ts",
       "apps/desktop/src/renderer/public/third-party-notices.txt",
       "site/install.sh",
       ".npmrc",

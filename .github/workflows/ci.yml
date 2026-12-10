@@ -50,9 +50,9 @@ jobs:
   #
   # The engine-package job runs on a pull request only when it changes one of ENGINE_PATHS: the
   # packaging script and the files it imports, the engine and the workspace packages it bundles,
-  # the notices it ships, the install script whose team it reads, and the root files it installs
-  # from. test/ci-engine-gate.test.ts checks
-  # the list against the script's imports. Every push to main runs the job.
+  # the machines package whose macOS floor it holds Node.js to, the notices it ships, the install
+  # script whose team it reads, and the root files it installs from. test/ci-engine-gate.test.ts
+  # checks the list against the script's imports. Every push to main runs the job.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -161,6 +161,7 @@ jobs:
             packages/engine/**
             packages/agents/**
             packages/import/**
+            packages/machines/**
         run: |
           code=true
           macos=true
@@ -493,7 +494,9 @@ jobs:
           [ "$RESULT" = "success" ] || [ "$RESULT" = "skipped" ]
 
   # `pnpm engine:package` for Linux, unsigned, then the packaged engine run through a link to its
-  # launcher, as an install lays it out. Signed packages are made on the maintainer's Mac.
+  # launcher, as an install lays it out: here, then in a plain Ubuntu 24.04 container, which has no
+  # libatomic of its own, so the run there proves Node.js finds the one the package carries.
+  # Signed packages are made on the maintainer's Mac.
   engine-package:
     needs: changes
     if: needs.changes.outputs.engine == 'true'
@@ -509,6 +512,8 @@ jobs:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The packaging sets the Linux Node.js's RUNPATH with it.
+      - run: sudo apt-get update && sudo apt-get install -y patchelf
       - run: pnpm engine:package --unsigned --targets linux-x64 --version 0.0.0-ci.1
       - env:
           TARBALL: .release/engine/0.0.0-ci.1/clawtrate-engine-0.0.0-ci.1-linux-x64.tar.gz
@@ -519,6 +524,16 @@ jobs:
           ln -s clawtrate-engine-0.0.0-ci.1-linux-x64 "$home/program/current"
           ln -s ../program/current/bin/clawtrate-engine "$home/bin/clawtrate-engine"
           said=$("$home/bin/clawtrate-engine" --version --json)
+          echo "$said"
+          node -e 'const v = JSON.parse(process.argv[1]).version; if (v !== "0.0.0-ci.1") { console.error(`The packaged engine says ${v}.`); process.exit(1); }' "$said"
+      - name: The packaged engine runs on a plain Ubuntu 24.04 server
+        run: |
+          home="$RUNNER_TEMP/engine"
+          if docker run --rm ubuntu:24.04 sh -c 'ls /lib/*/libatomic.so.1 /usr/lib/*/libatomic.so.1' 2>/dev/null; then
+            echo "ubuntu:24.04 has a libatomic of its own, so this run proves nothing." >&2
+            exit 1
+          fi
+          said=$(docker run --rm -v "$home:/engine:ro" ubuntu:24.04 /engine/bin/clawtrate-engine --version --json)
           echo "$said"
           node -e 'const v = JSON.parse(process.argv[1]).version; if (v !== "0.0.0-ci.1") { console.error(`The packaged engine says ${v}.`); process.exit(1); }' "$said"
 

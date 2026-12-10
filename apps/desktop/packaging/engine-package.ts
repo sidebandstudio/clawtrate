@@ -7,9 +7,12 @@
 // It builds the engine once (`pnpm engine:build`), takes `bin/node` and `LICENSE` from the
 // official Node.js tarball of each system, checked against engine-pins.ts, and lays out
 // `clawtrate-engine-<v>-<target>/`: a launcher in `bin/`, Node.js and the engine in `lib/`, a
-// manifest and the licences. Signed, it signs and notarizes the macOS Node.js (engine-sign.ts)
-// and signs engine-feed.json with the vault's Ed25519 key. Each folder becomes a tarball with the
-// same bytes on every run from the same commit, beside engine-feed.json and engine-SHA256SUMS.
+// manifest and the licences. A macOS Node.js must run on the oldest macOS the desktop supports.
+// A Linux one needs libatomic, which a plain server may lack: the package carries Ubuntu's in
+// `lib/`, with its licence, and `patchelf` points Node.js's RUNPATH at its own folder. Signed, it
+// signs and notarizes the macOS Node.js (engine-sign.ts) and signs engine-feed.json with the
+// vault's Ed25519 key. Each folder becomes a tarball with the same bytes on every run from the
+// same commit and the same patchelf, beside engine-feed.json and engine-SHA256SUMS.
 // The files go on the same GitHub release as that version's Mac beta, tag `v<version>`, whose
 // `feed.json` is the desktop's: hence the `engine-` names. Nothing here makes a tag or publishes.
 //
@@ -29,17 +32,27 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, posix, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { zstdDecompressSync } from "node:zlib";
 import type { KeyObject } from "node:crypto";
+import { MACOS_OLDEST } from "@clawtrate/machines";
 import { REPOSITORY, TEAM_ID } from "./beta-files.ts";
+import { EM_AARCH64, EM_X86_64, machOMinos, readElf, type ElfDynamic } from "./engine-binary.ts";
 import {
+  ENGINE_LIBATOMIC,
   ENGINE_NODE_SHA256,
   ENGINE_NODE_VERSION,
   ENGINE_TARGETS,
-  nodeTarball,
+  isLinuxTarget,
+  LIBATOMIC_COPYRIGHT_PATH,
+  LIBATOMIC_PATH,
   nodeUrl,
+  nodeTarball,
+  type DebPin,
   type EngineTarget,
+  type LibatomicPins,
+  type LinuxTarget,
 } from "./engine-pins.ts";
 import {
   FEED_KEY_NAME,
@@ -49,7 +62,7 @@ import {
   signMacNodes,
 } from "./engine-sign.ts";
 import { Stopping } from "./engine-stop.ts";
-import { gzipFixed, readTarGz, writeTar, type TarEntry } from "./engine-tar.ts";
+import { gzipFixed, readAr, readTar, readTarGz, writeTar, type TarEntry } from "./engine-tar.ts";
 import {
   privateFolder,
   readSecrets,
@@ -75,6 +88,8 @@ const VERSION = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/;
 export const ENGINE_BUILT = "packages/engine/dist/engine.mjs";
 /** The notices the repository generates (`pnpm credits:build`), shipped in LICENSES/. */
 export const NOTICES = "apps/desktop/src/renderer/public/third-party-notices.txt";
+/** The GNU GPL version 3, whose terms libatomic's copyright file names; shipped beside it. */
+export const GPL3 = "apps/desktop/packaging/licenses/GPL-3.0.txt";
 
 /** The files beside the tarballs, named apart from the desktop beta's on the same release. */
 export const FEED_FILE = "engine-feed.json";
@@ -103,8 +118,8 @@ export function pinnedTeam(root: string): string {
 }
 
 /**
- * This user's cache for the Node.js downloads: ~/Library/Caches on macOS, the XDG cache folder
- * elsewhere. Never a folder derived from --out.
+ * This user's cache for the Node.js and Ubuntu package downloads: ~/Library/Caches on macOS, the
+ * XDG cache folder elsewhere. Never a folder derived from --out.
  */
 export function cacheFolder(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, home: string) {
   const xdg = env.XDG_CACHE_HOME;
@@ -167,9 +182,13 @@ export interface Layout {
   manifest: Manifest;
   nodeLicense: Uint8Array;
   notices: Uint8Array;
+  /** On Linux: Ubuntu's libatomic, its copyright file and the GPL version 3 that file names. */
+  libatomic?: { library: Uint8Array; copyright: Uint8Array; gpl: Uint8Array };
 }
 
 const EXECUTABLES = new Set(["bin/clawtrate-engine", "lib/node"]);
+/** Where a Linux package carries libatomic: beside Node.js, which finds it through `$ORIGIN`. */
+export const LIBATOMIC_FILE = "lib/libatomic.so.1";
 
 export function layoutFiles(layout: Layout): Array<{ path: string; data: Uint8Array }> {
   return [
@@ -179,6 +198,13 @@ export function layoutFiles(layout: Layout): Array<{ path: string; data: Uint8Ar
     { path: "manifest.json", data: Buffer.from(manifestText(layout.manifest)) },
     { path: "LICENSES/node-LICENSE", data: layout.nodeLicense },
     { path: "LICENSES/THIRD-PARTY-NOTICES.txt", data: layout.notices },
+    ...(layout.libatomic
+      ? [
+          { path: LIBATOMIC_FILE, data: layout.libatomic.library },
+          { path: "LICENSES/libatomic-copyright", data: layout.libatomic.copyright },
+          { path: "LICENSES/GPL-3", data: layout.libatomic.gpl },
+        ]
+      : []),
   ];
 }
 
@@ -257,31 +283,31 @@ const realFetch: Fetch = async (url) => {
 };
 
 /**
- * The official Node.js tarball for `target`, from `cache` or the network, refused unless its
- * SHA-256 is the pinned one. A cached copy that differs is dropped and downloaded again; only a
- * matching download is kept in the cache.
+ * The file at `url`, from `cache` or the network, refused unless its SHA-256 is `pin`. A cached
+ * copy that differs is dropped and downloaded again; only a matching download is kept in the cache.
  */
-export async function nodeDownload(
-  target: EngineTarget,
+async function pinnedDownload(
+  url: string,
+  pin: string,
   cache: string,
   get: Fetch,
-  pins: Readonly<Record<EngineTarget, string>> = ENGINE_NODE_SHA256,
 ): Promise<Uint8Array> {
-  const name = nodeTarball(target);
+  const { host, pathname } = new URL(url);
+  const name = basename(pathname);
   const cached = join(cache, name);
   if (existsSync(cached)) {
     const bytes = readFileSync(cached);
-    if (sha256(bytes) === pins[target]) return bytes;
+    if (sha256(bytes) === pin) return bytes;
     rmSync(cached, { force: true });
   }
   let bytes: Uint8Array;
   try {
-    bytes = await get(nodeUrl(target));
+    bytes = await get(url);
   } catch (error) {
-    stop(`Could not download ${nodeUrl(target)} (${(error as Error).message}).`);
+    stop(`Could not download ${url} (${(error as Error).message}).`);
   }
-  if (sha256(bytes) !== pins[target])
-    stop(`${name} from nodejs.org does not have the SHA-256 that engine-pins.ts pins.`);
+  if (sha256(bytes) !== pin)
+    stop(`${name} from ${host} does not have the SHA-256 that engine-pins.ts pins.`);
   privateFolder(cache);
   // Created new, so a file or link already at the name makes the write fail, never followed.
   const partial = `${cached}.${process.pid}.partial`;
@@ -294,6 +320,18 @@ export async function nodeDownload(
   renameSync(partial, cached);
   return bytes;
 }
+
+/** The official Node.js tarball for `target`, as `pinnedDownload` gets it. */
+export const nodeDownload = (
+  target: EngineTarget,
+  cache: string,
+  get: Fetch,
+  pins: Readonly<Record<EngineTarget, string>> = ENGINE_NODE_SHA256,
+) => pinnedDownload(nodeUrl(target), pins[target], cache, get);
+
+/** An Ubuntu package, as `pinnedDownload` gets it. */
+export const debDownload = (pin: DebPin, cache: string, get: Fetch) =>
+  pinnedDownload(pin.url, pin.sha256, cache, get);
 
 /** `bin/node` and `LICENSE` from a Node.js tarball; refuses one that lacks either as a plain file. */
 export function nodeFiles(
@@ -317,6 +355,130 @@ export function nodeFiles(
   }
   if (!node || !license) stop(`${nodeTarball(target)} has no ${top}/bin/node or LICENSE.`);
   return { node, license };
+}
+
+/**
+ * Stops unless `target`'s Node.js runs on the oldest macOS the desktop supports, `floor`: its
+ * Mach-O `LC_BUILD_VERSION` minos must not be newer. Returns that minos, for the log.
+ */
+export function holdMacFloor(
+  target: EngineTarget,
+  node: Uint8Array,
+  floor: { major: number; minor: number } = MACOS_OLDEST,
+): string {
+  let minos: { major: number; minor: number; patch: number };
+  try {
+    minos = machOMinos(node);
+  } catch (error) {
+    stop(`${target}: Node.js ${(error as Error).message}.`);
+  }
+  const found = `${minos.major}.${minos.minor}${minos.patch ? `.${minos.patch}` : ""}`;
+  // The floor is a release's first build (13.5 is 13.5.0): a later patch is newer than it.
+  const above =
+    minos.major !== floor.major
+      ? minos.major > floor.major
+      : minos.minor !== floor.minor
+        ? minos.minor > floor.minor
+        : minos.patch > 0;
+  if (above)
+    stop(
+      `${target}: Node.js ${ENGINE_NODE_VERSION} needs macOS ${found} (its minos), newer than the floor of macOS ${floor.major}.${floor.minor} that MACOS_OLDEST sets.`,
+    );
+  return found;
+}
+
+/** The most a package's data.tar.zst may unpack to; libatomic1's is under 100 KB. */
+const DEB_DATA_LIMIT = 16 * 1024 * 1024;
+
+/**
+ * The regular file at `path` in a Debian package's data.tar.zst. A link is followed inside the
+ * archive, as `libatomic.so.1` links to its versioned name; one that leaves the archive, or any
+ * other kind of entry, is refused. `name` says which package, for the messages.
+ */
+export function debFile(deb: Uint8Array, path: string, name: string): Buffer {
+  let data: Buffer | undefined;
+  try {
+    data = readAr(deb).find((member) => member.name === "data.tar.zst")?.data;
+  } catch (error) {
+    stop(`${name} is not a Debian package: ${(error as Error).message}.`);
+  }
+  if (!data) stop(`${name} has no data.tar.zst.`);
+  let entries: ReturnType<typeof readTar>;
+  try {
+    entries = readTar(zstdDecompressSync(data, { maxOutputLength: DEB_DATA_LIMIT }));
+  } catch {
+    stop(`${name}'s data.tar.zst is not a zstd-compressed tarball.`);
+  }
+  // Debian's paths start with `./`, and its folders end with `/`.
+  const clean = (entry: string) => posix.normalize(entry).replace(/^\.\//, "").replace(/\/$/, "");
+  const byPath = new Map(entries.map((entry) => [clean(entry.path), entry]));
+  let at = path;
+  for (let hops = 0; hops < 8; hops++) {
+    const entry = byPath.get(at);
+    if (!entry) stop(`${name} has no ${at}.`);
+    if (entry.type === "0" || entry.type === "\0") return Buffer.from(entry.data);
+    if (entry.type !== "2") stop(`${name}'s ${at} is neither a file nor a link to one.`);
+    const next = posix.normalize(posix.join(posix.dirname(at), entry.linkname));
+    if (posix.isAbsolute(entry.linkname) || next === ".." || next.startsWith("../"))
+      stop(`${name}'s ${at} links outside the package.`);
+    at = next;
+  }
+  stop(`${name}'s ${path} goes through too many links.`);
+}
+
+/** The ELF machine of each Linux target. */
+const ELF_MACHINE: Readonly<Record<LinuxTarget, number>> = {
+  "linux-x64": EM_X86_64,
+  "linux-arm64": EM_AARCH64,
+};
+
+const readElfOf = (target: EngineTarget, what: string, bytes: Uint8Array): ElfDynamic => {
+  try {
+    return readElf(bytes);
+  } catch (error) {
+    stop(`${target}: ${what} ${(error as Error).message}.`);
+  }
+};
+
+/** `libatomic.so.1` and its copyright file from the pinned packages; refused unless for `target`. */
+export function libatomicFiles(
+  target: LinuxTarget,
+  libraryDeb: Uint8Array,
+  licenseDeb: Uint8Array,
+  pins: LibatomicPins = ENGINE_LIBATOMIC[target],
+): { library: Buffer; copyright: Buffer } {
+  const library = debFile(libraryDeb, LIBATOMIC_PATH[target], basename(pins.library.url));
+  const { machine } = readElfOf(target, "libatomic.so.1", library);
+  if (machine !== ELF_MACHINE[target])
+    stop(`${target}: libatomic.so.1 is for ELF machine ${machine}, not ${ELF_MACHINE[target]}.`);
+  const copyright = debFile(licenseDeb, LIBATOMIC_COPYRIGHT_PATH, basename(pins.license.url));
+  return { library, copyright };
+}
+
+export const PATCHELF_MISSING =
+  "Install patchelf to package the Linux engine (brew install patchelf, or sudo apt-get install -y patchelf).";
+
+/** Stops with one sentence unless `patchelf` runs. */
+function requirePatchelf(runner: Run): void {
+  if (runner("patchelf", ["--version"]).status !== 0) stop(PATCHELF_MISSING);
+}
+
+/**
+ * Sets the Linux Node.js at `file` to look for libraries in its own folder first (RUNPATH
+ * `$ORIGIN`), so it finds the libatomic beside it with no environment variable. Then reads the
+ * dynamic section back: RUNPATH must be `$ORIGIN`, and libatomic still needed.
+ */
+export function setNodeRunpath(runner: Run, target: LinuxTarget, file: string): void {
+  const set = runner("patchelf", ["--set-rpath", "$ORIGIN", file]);
+  if (set.status !== 0)
+    stop(
+      `patchelf could not set ${target}'s Node.js RUNPATH: ${set.stderr.trim() || "no reason given"}.`,
+    );
+  const { runpath, needed } = readElfOf(target, "Node.js", readFileSync(file));
+  if (runpath !== "$ORIGIN")
+    stop(`${target}: Node.js's RUNPATH is ${runpath ?? "unset"} after patchelf, not $ORIGIN.`);
+  if (!needed.includes("libatomic.so.1"))
+    stop(`${target}: Node.js does not need libatomic.so.1 after patchelf.`);
 }
 
 export interface Options {
@@ -381,6 +543,8 @@ export interface Deps {
   feedPublicKey: string;
   /** Each Node.js tarball's SHA-256. */
   pins: Readonly<Record<EngineTarget, string>>;
+  /** The Ubuntu packages each Linux target's libatomic comes from. */
+  libatomic: Readonly<Record<LinuxTarget, LibatomicPins>>;
   /** This user's download cache (`cacheFolder`). */
   cache: string;
   /** How a signal ends the run: with exit code 130. */
@@ -397,6 +561,7 @@ const DEPS = (): Deps => ({
   state: releaseStateFolder(),
   feedPublicKey: FEED_PUBLIC_KEY,
   pins: ENGINE_NODE_SHA256,
+  libatomic: ENGINE_LIBATOMIC,
   cache: cacheFolder(process.platform, process.env, homedir()),
   exit: (code) => process.exit(code),
 });
@@ -508,6 +673,7 @@ export async function packageEngine(options: Options, deps: Deps = DEPS()): Prom
     feedKey = readFeedKey(deps.runner);
     if (!feedKey) stop(`The vault has no value for ${FEED_KEY_NAME}. Nothing was written.`);
   }
+  if (targets.some(isLinuxTarget)) requirePatchelf(deps.runner);
 
   const commitRead = deps.runner("git", ["rev-parse", "HEAD"], { cwd: deps.root });
   const commit = commitRead.stdout.trim();
@@ -516,6 +682,8 @@ export async function packageEngine(options: Options, deps: Deps = DEPS()): Prom
   const mtime = sourceEpoch(deps);
   const notices = join(deps.root, NOTICES);
   if (!existsSync(notices)) stop(`${NOTICES} is missing; run pnpm credits:build.`);
+  const gpl = join(deps.root, GPL3);
+  if (targets.some(isLinuxTarget) && !existsSync(gpl)) stop(`${GPL3} is missing.`);
   const team = secrets ? pinnedTeam(deps.root) : null;
 
   const parent = dirname(out);
@@ -536,10 +704,23 @@ export async function packageEngine(options: Options, deps: Deps = DEPS()): Prom
       const tarball = await nodeDownload(target, deps.cache, deps.fetch, deps.pins);
       await stopping.checkpoint();
       const { node, license } = nodeFiles(tarball, target);
+      const macos = target.startsWith("darwin-") ? holdMacFloor(target, node) : null;
       mkdirSync(join(work, "node", target), { recursive: true });
       writeFileSync(nodeFile(target, "node"), node, { mode: 0o755 });
       writeFileSync(nodeFile(target, "LICENSE"), license);
       console.log(`${target}: Node.js ${ENGINE_NODE_VERSION} checked against its pin.`);
+      if (macos)
+        console.log(`${target}: Node.js runs on macOS ${macos}, within the desktop's floor.`);
+      if (!isLinuxTarget(target)) continue;
+      const pins = deps.libatomic[target];
+      const libraryDeb = await debDownload(pins.library, deps.cache, deps.fetch);
+      const licenseDeb = await debDownload(pins.license, deps.cache, deps.fetch);
+      await stopping.checkpoint();
+      const { library, copyright } = libatomicFiles(target, libraryDeb, licenseDeb, pins);
+      writeFileSync(nodeFile(target, "libatomic.so.1"), library);
+      writeFileSync(nodeFile(target, "libatomic-copyright"), copyright);
+      setNodeRunpath(deps.runner, target, nodeFile(target, "node"));
+      console.log(`${target}: libatomic checked against its pins; Node.js's RUNPATH is $ORIGIN.`);
     }
 
     // Signed in place.
@@ -564,6 +745,15 @@ export async function packageEngine(options: Options, deps: Deps = DEPS()): Prom
         manifest: { version, commit, node: ENGINE_NODE_VERSION, target },
         nodeLicense: readFileSync(nodeFile(target, "LICENSE")),
         notices: readFileSync(notices),
+        ...(isLinuxTarget(target)
+          ? {
+              libatomic: {
+                library: readFileSync(nodeFile(target, "libatomic.so.1")),
+                copyright: readFileSync(nodeFile(target, "libatomic-copyright")),
+                gpl: readFileSync(gpl),
+              },
+            }
+          : {}),
       };
       const bytes = packTarball(packageName(version, target), layoutFiles(layout), mtime);
       writeFileSync(join(staged, tarballName(version, target)), bytes);
