@@ -1,7 +1,7 @@
 // Settings › Machines on this Mac's engine (panel 9), a machine's page connected, unreachable and
-// no longer connected (panels 7 and 8 on it), the Remove sheet with Show what runs, a failed
-// removal, the removed line with its "i", and a computer added with a setup code: its page and its
-// Remove sheet. The host is the desktop app; the machine commands are the test's, answered as the
+// no longer connected (panels 7 and 8 on it), its phone's code (making one, made, and what stopped
+// it), the Remove sheet with Show what runs, a failed removal, the removed line with its "i", and a
+// computer added with a setup code: its page and its Remove sheet. The host is the desktop app; the machine commands are the test's, answered as the
 // host would. Every name and command is made up.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
@@ -43,18 +43,28 @@ const onCode: Change = {
   otherComputer: { name: "studio", host: "studio.example.net", current: true, here: "this Mac" },
 };
 
+/** A phone's code from homelab's engine, for pictures only. */
+const PHONE_LINK = "clawtrate://pair?host=homelab.tailnet.ts.net&code=PICTURESONLYABCDEFGH";
+
 /**
  * This Mac's engine with `change` on its connection, and the machine commands answered here:
- * Remove with `removal`. Settings opens on Machines.
+ * Remove with `removal`, a phone's code with `phone` ("wait" never answers). Settings opens on
+ * Machines.
  */
-async function open(page: Page, theme: Theme, change: Change = {}, removal: unknown = null) {
+async function open(
+  page: Page,
+  theme: Theme,
+  change: Change = {},
+  removal: unknown = null,
+  phone: unknown = null,
+) {
   await openFixture(
     page,
     `scene=main&${OTTO_DISK}&access=admin&panel=closed&other=connected`,
     theme,
   );
   await page.evaluate(
-    ({ change, shown, removal }) => {
+    ({ change, shown, removal, phone }) => {
       const host = window as unknown as {
         clawtrateFixture: {
           invoke(command: { type: string }): Promise<unknown>;
@@ -70,6 +80,7 @@ async function open(page: Page, theme: Theme, change: Change = {}, removal: unkn
         machineForget: undefined,
         machineUse: undefined,
         machineConnectAgain: undefined,
+        otherComputerPhoneCode: phone,
       };
       const invoke = fixture.invoke.bind(fixture);
       const send = fixture.send.bind(fixture);
@@ -81,6 +92,8 @@ async function open(page: Page, theme: Theme, change: Change = {}, removal: unkn
         });
       fixture.invoke = (command) => {
         if (!(command.type in answers)) return invoke(command);
+        if (command.type === "otherComputerPhoneCode" && phone === "wait")
+          return new Promise(() => {});
         if (
           command.type === "machineRemove" &&
           (removal as { state?: string })?.state === "removed"
@@ -98,7 +111,7 @@ async function open(page: Page, theme: Theme, change: Change = {}, removal: unkn
         connection: { ...state.connection, engine: true, computer: "this Mac", ...change },
       }));
     },
-    { change, shown: SHOWN, removal },
+    { change, shown: SHOWN, removal, phone },
   );
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
@@ -162,6 +175,67 @@ for (const theme of ["dark", "light"] as const) {
         ).toBeVisible();
         await picture(page, name("ssh-page"));
       });
+
+      /** The SSH machine's page with its phone's code asked for, answered with `phone`. */
+      const phonePage = async (page: Page, phone: unknown) => {
+        const settings = await open(page, theme, onBox(), null, phone);
+        await machinePage(page, settings, "ssh");
+        const card = settings.getByTestId("machine-phone");
+        await card.getByRole("button", { name: "Make a code" }).click();
+        return card;
+      };
+
+      test("the SSH machine's phone: making a code", async ({ page }) => {
+        const card = await phonePage(page, "wait");
+        await expect(card.getByRole("button", { name: "Make a code" })).toHaveAttribute(
+          "aria-disabled",
+          "true",
+        );
+        await expect(card.getByRole("button", { name: "Show what runs" })).toHaveAttribute(
+          "aria-expanded",
+          "false",
+        );
+        await picture(page, name("ssh-phone-waiting"));
+      });
+
+      test("the SSH machine's phone: the code", async ({ page }) => {
+        const card = await phonePage(page, { kind: "made", link: PHONE_LINK, expiresAtMs: 0 });
+        await expect(card.getByText(PHONE_LINK)).toBeVisible();
+        await expect(card.getByRole("button", { name: "Copy code" })).toBeVisible();
+        await picture(page, name("ssh-phone-code"));
+      });
+
+      test("the SSH machine's phone: no-phone", async ({ page }) => {
+        const card = await phonePage(page, { kind: "refused", state: "no-phone" });
+        await expect(
+          card.getByText(
+            "Your phone can't reach homelab yet. Check that Tailscale is on and signed in on homelab, then press Try again.",
+          ),
+        ).toBeVisible();
+        await expect(card.getByRole("button", { name: "Try again" })).toBeVisible();
+        await picture(page, name("ssh-phone-no-phone"));
+      });
+
+      if (theme === "dark" && size.name === "1440")
+        for (const [state, line, button] of [
+          ["not-installed", "Clawtrate isn't installed on homelab any more.", "Install again"],
+          [
+            "not-running",
+            "Clawtrate isn't running on homelab. Press Try again to start it there.",
+            "Try again",
+          ],
+          [
+            "phone-code-failed",
+            "Couldn't make a code for your phone. Press Try again.",
+            "Try again",
+          ],
+        ] as const)
+          test(`the SSH machine's phone: ${state}`, async ({ page }) => {
+            const card = await phonePage(page, { kind: "refused", state, at: "pair" });
+            await expect(card.getByText(line, { exact: true })).toBeVisible();
+            await expect(card.getByRole("button", { name: button })).toBeVisible();
+            await picture(page, name(`ssh-phone-${state}`));
+          });
 
       test("the SSH machine's page, unreachable", async ({ page }) => {
         const settings = await open(page, theme, onBox({ status: "reconnecting" }));
