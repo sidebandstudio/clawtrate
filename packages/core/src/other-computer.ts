@@ -32,9 +32,15 @@ export type OtherComputerAnswer =
   /** It didn't connect for another reason: the link's computer, and the reason when there is one. */
   | { kind: "failed"; name: string; reason?: string };
 
-/** "Connect a phone" there: a link to that computer, made by its engine. */
+/**
+ * "Connect a phone" there: a link to that computer, made by its engine. On a machine reached over
+ * SSH, a code its engine didn't make is `refused`, with the machines package's `state` (and `at`).
+ */
 export type OtherComputerPhoneCode =
-  { kind: "made"; link: string; expiresAtMs: number } | { kind: "failed" };
+  | { kind: "made"; link: string; expiresAtMs: number }
+  | { kind: "failed" }
+  | { kind: "refused"; state: "no-phone" | "not-installed" | "not-running" | "bad-name" }
+  | { kind: "refused"; state: "phone-code-failed"; at: "status" | "pair" };
 
 /** The longest pasted text a read or Connect takes. */
 export const MAX_OTHER_COMPUTER_LINK_CHARS = 2048;

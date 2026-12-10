@@ -3,12 +3,19 @@
 // state, what its bots run on, a phone, Details, and Remove at the end. A machine is this computer,
 // the one added over SSH (`connection.machine.kept`), or the one added with a setup code
 // (`connection.otherComputer`); the host holds each, and these screens draw what they are given.
-import type { ConnectionState, FoundMachine, MachineResult, OtherComputer } from "@clawtrate/core";
+import type {
+  ConnectionState,
+  FoundMachine,
+  MachineResult,
+  OtherComputer,
+  OtherComputerPhoneCode,
+} from "@clawtrate/core";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { ConnectPhoneButton, phoneOffered } from "../ConnectPhone.tsx";
+import { CommandLine } from "../ConnectScreen.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { notAvailableWords } from "../NotAvailable.tsx";
@@ -23,7 +30,7 @@ import { requestAgentsPage } from "./agents-page.ts";
 import { Code } from "./FirstRun.tsx";
 import { FIRST_RUN_WORDS } from "./first-run-words.ts";
 import { AddIcon, LaptopIcon, ServerIcon } from "./machine-icons.tsx";
-import { MACHINES_WORDS as W, removeFailed } from "./machine-words.ts";
+import { MACHINE_WORDS, MACHINES_WORDS as W, removeFailed } from "./machine-words.ts";
 import { ShowRuns, tailscaleName, WhereBotsLive } from "./WhereBotsLive.tsx";
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -251,6 +258,102 @@ function NotYetRow() {
   );
 }
 
+/** A code the machine's engine didn't make: the package's `state`. */
+type Refused = Extract<OtherComputerPhoneCode, { kind: "refused" }>["state"];
+
+/** What a refusal says, and its one button: Try again (`retry` keeps it running first), or Install again. */
+const refusalOf = (state: Refused | "failed", name: string) => {
+  switch (state) {
+    case "no-phone":
+      return { line: [W.noPhone(name)], button: "retry" } as const;
+    case "not-installed":
+      return { line: [MACHINE_WORDS.notInstalled(name)], button: "install" } as const;
+    case "not-running":
+      return {
+        line: [MACHINE_WORDS.notRunningTitle(name), MACHINE_WORDS.notRunningLine],
+        button: "retry",
+      } as const;
+    default:
+      return { line: [W.phoneFailed], button: "again" } as const;
+  }
+};
+
+/**
+ * A phone's code for a machine added over SSH, made by its engine there: the code row as the other
+ * computer's, what stopped it with its one button, and Show what runs. The code is kept only here.
+ */
+function MachinePhone({ name }: { name: string }) {
+  const bridge = useBridge();
+  const { connection } = useClawtrateState();
+  const [link, setLink] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [refused, setRefused] = useState<Refused | "failed" | null>(null);
+  const run = connection.machine?.run;
+  // Install again is a setup run: the row waits on it.
+  const busy = asking || (run?.name === name && run.status === "running");
+  const stop = refused === null ? null : refusalOf(refused, name);
+  const make = (retry: boolean) => {
+    setAsking(true);
+    bridge.invoke({ type: "otherComputerPhoneCode", ...(retry ? { retry } : {}) }).then(
+      (answer) => {
+        setAsking(false);
+        if (answer.kind === "made") setLink(answer.link);
+        setRefused(
+          answer.kind === "made" ? null : answer.kind === "refused" ? answer.state : "failed",
+        );
+      },
+      () => {
+        setAsking(false);
+        setRefused("failed");
+      },
+    );
+  };
+  const press = () => {
+    if (busy) return;
+    if (stop?.button !== "install") return make(stop?.button === "retry");
+    setRefused(null);
+    void bridge.send({ type: "machineAdd", name });
+  };
+  return (
+    <div className="facts settings-card" data-testid="machine-phone">
+      <div className="settings-card-row">
+        <span className="settings-card-text">
+          <span className="settings-card-title">{OTHER_WORDS.phone}</span>
+          <small>{OTHER_WORDS.phoneLine(name)}</small>
+        </span>
+        {link === null && (
+          <button
+            type="button"
+            className="button"
+            data-variant="primary"
+            aria-disabled={busy || undefined}
+            onClick={press}
+          >
+            {stop === null
+              ? OTHER_WORDS.makeCode
+              : stop.button === "install"
+                ? MACHINE_WORDS.installAgain
+                : MACHINE_WORDS.tryAgain}
+          </button>
+        )}
+      </div>
+      {link !== null && (
+        <div className="other-code">
+          <CommandLine command={link} label={OTHER_WORDS.copyCode} />
+        </div>
+      )}
+      {stop && (
+        <p className="form-error" role="alert">
+          {stop.line.join(" ")}
+        </p>
+      )}
+      <div className="mh-phone-runs">
+        <ShowRuns step="phone" />
+      </div>
+    </div>
+  );
+}
+
 /** A machine's page: its state, what its bots run on, a phone, Details, and Remove. */
 export function MachinePage({
   machine,
@@ -317,6 +420,8 @@ export function MachinePage({
           <h4 className="b-group">{OTHER_WORDS.phones}</h4>
           {machine.kind === "code" && other ? (
             <OtherPhone other={other} />
+          ) : machine.kind === "ssh" ? (
+            <MachinePhone name={machine.name} />
           ) : (
             <div className="facts settings-card">
               {machine.kind === "here" && phoneOffered(bridge.info ?? {}, connection) ? (

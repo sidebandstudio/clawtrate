@@ -12,10 +12,14 @@ import { sealedMachineStore, withMachines, type MachineStore } from "../../src/h
 import { withOtherComputer, sealedComputerStore } from "../../src/host/other-computer.ts";
 import { startHostRuntime } from "../../src/host/runtime.ts";
 import { answerMachineCommand } from "../../src/main/machine-commands.ts";
+import { answerOtherComputerCommand } from "../../src/main/other-computer-commands.ts";
+import { engineLink } from "@clawtrate/engine-client";
 import {
   agents,
   boxTransport,
   engineBox,
+  PHONE_CODE,
+  PHONE_HOST,
   PKG,
   seedBox,
   stampOf,
@@ -424,6 +428,102 @@ describe("a machine reached over SSH", () => {
     await ask({ type: "machineConnectAgain" });
     await ask({ type: "machineUse", computer: "machine" });
     expect(fake.calls.length).toBe(calls);
+  });
+
+  describe("a phone's code", () => {
+    const ask = (runtime: Awaited<ReturnType<typeof app>>, retry?: boolean) =>
+      answerOtherComputerCommand(
+        { type: "otherComputerPhoneCode", ...(retry === undefined ? {} : { retry }) },
+        runtime,
+        () => true,
+      );
+
+    it("comes from the machine's engine while it is in use, as a link to its Tailscale address", async () => {
+      const { fake, runtime } = await inUse();
+      expect(await ask(runtime)).toEqual({
+        kind: "made",
+        link: engineLink(PHONE_HOST, PHONE_CODE),
+        expiresAtMs: Date.parse("2026-12-10T12:05:00.000Z"),
+      });
+      expect(fake.calls.at(-1)).toBe("phone");
+      // Another port is written as the engine's tunnel writes it.
+      fake.say.phone = {
+        stdout: `${JSON.stringify({ code: PHONE_CODE, host: `${PHONE_HOST}:8443`, expiresAt: "2026-12-10T12:05:00.000Z" })}\n`,
+      };
+      expect(await ask(runtime)).toMatchObject({
+        link: engineLink(`${PHONE_HOST}:8443`, PHONE_CODE),
+      });
+    });
+
+    it.each<[string, object, object]>([
+      ["no-phone", { code: 1, stdout: '{"refused":"tunnel"}\n' }, { state: "no-phone" }],
+      [
+        "not-installed",
+        { code: 127, stderr: "sh: 1: exec: not found\n" },
+        { state: "not-installed" },
+      ],
+      ["not-running", { code: 1, stdout: '{"refused":"no-engine"}\n' }, { state: "not-running" }],
+      [
+        "phone-code-failed at pair",
+        { code: 1, stdout: '{"refused":"busy"}\n' },
+        { state: "phone-code-failed", at: "pair" },
+      ],
+      ["phone-code-failed at status", { code: 255 }, { state: "phone-code-failed", at: "status" }],
+    ])("comes back refused as %s", async (_case, phone, refused) => {
+      const { fake, runtime } = await inUse();
+      fake.say.phone = phone;
+      expect(await ask(runtime)).toEqual({ kind: "refused", ...refused });
+    });
+
+    it("keeps the engine running first on Try again, which makes its Tailscale entry, then asks again", async () => {
+      const { fake, runtime } = await inUse();
+      fake.say.phone = { code: 1, stdout: '{"refused":"tunnel"}\n' };
+      expect(await ask(runtime)).toEqual({ kind: "refused", state: "no-phone" });
+      delete fake.say.phone;
+      const before = fake.calls.length;
+      expect(await ask(runtime, true)).toMatchObject({ kind: "made" });
+      expect(fake.calls.slice(before)).toEqual(["look", "service", "tunnel-on", "phone"]);
+    });
+
+    /** Until the box is asked for the code. */
+    const asking = async (fake: { calls: string[] }) => {
+      while (fake.calls.at(-1) !== "phone") await pause(5);
+    };
+
+    it("ends with a switch away and with a quit, and a quit refuses the next", async () => {
+      const { fake, runtime } = await inUse();
+      fake.say.phone = "wait";
+      const asked = ask(runtime);
+      await asking(fake);
+      await runtime.useMachine("this");
+      expect(await asked).toEqual({ kind: "failed" });
+
+      await runtime.useMachine("machine");
+      await onMachine(runtime);
+      const again = ask(runtime);
+      await asking(fake);
+      await runtime.close();
+      expect(await again).toEqual({ kind: "failed" });
+      const calls = fake.calls.length;
+      expect(await ask(runtime)).toEqual({ kind: "failed" });
+      expect(fake.calls.length).toBe(calls);
+    });
+
+    it("is in no state, store or log line", async () => {
+      const said: string[] = [];
+      for (const method of ["log", "info", "warn", "error", "debug"] as const)
+        vi.spyOn(console, method).mockImplementation((...args) => void said.push(args.join(" ")));
+      const { path, runtime } = await inUse();
+      const states: string[] = [];
+      runtime.client.store.subscribe(() => states.push(JSON.stringify(runtime.client.state)));
+      expect(await ask(runtime)).toMatchObject({ kind: "made" });
+      expect(await ask(runtime, true)).toMatchObject({ kind: "made" });
+      const sealed = readFileSync(path);
+      const opened = await fakeBox().decrypt(sealed);
+      for (const text of [...states, JSON.stringify(runtime.client.state), opened, ...said])
+        expect(text).not.toContain(PHONE_CODE);
+      expect(sealed.toString("latin1")).not.toContain(PHONE_CODE);
+    });
   });
 
   it("keeps the session through a restart, sealed, and connects again by itself", async () => {

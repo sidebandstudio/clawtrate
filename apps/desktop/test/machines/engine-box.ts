@@ -15,6 +15,7 @@ import {
   INSTALL_SCRIPT,
   LOOK_COMMAND,
   PAIR_SCRIPT,
+  PHONE_PAIR_SCRIPT,
   REMOVE_SCRIPT,
   scriptCommand,
   SERVICE_INSTALL_SCRIPT,
@@ -164,7 +165,13 @@ export type Say = {
   remove?: Record<string, string>;
   /** The box is off the network: every `ssh` fails as one that can't connect. */
   down?: boolean;
+  /** `pair --tailscale --json`'s answer; by default a code for `PHONE_HOST`. `wait` holds it until an abort. */
+  phone?: Partial<Answer> | "wait";
 };
+
+/** The box's Tailscale address for a phone, and the code its engine makes for one. */
+export const PHONE_HOST = "box.tail1234.ts.net";
+export const PHONE_CODE = "PHONECODEABCDEFGH234";
 
 const answer = (partial: Partial<Answer> = {}): Answer => ({
   code: 0,
@@ -180,7 +187,7 @@ const json = (value: unknown) => answer({ stdout: `${JSON.stringify(value)}\n` }
 /**
  * A transport whose box is `box`, answering as `say` says at each call (a test may change it). It
  * records what ran, by a short name (`true`, `look`, `install`, `service`, `tunnel-on`, `status`,
- * `forward`, `pair`, `close`, `tunnel-off`, `uninstall`, `remove`), each code `pair` made, and what
+ * `forward`, `pair`, `phone`, `close`, `tunnel-off`, `uninstall`, `remove`), each code `pair` made, and what
  * the box's engine let in when removal started.
  */
 export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Say = {}) {
@@ -197,13 +204,14 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
     [scriptCommand(TUNNEL_ON_SCRIPT, [])]: "tunnel-on",
     [scriptCommand(STATUS_SCRIPT, [])]: "status",
     [scriptCommand(PAIR_SCRIPT, [])]: "pair",
+    [scriptCommand(PHONE_PAIR_SCRIPT, [])]: "phone",
     [scriptCommand(TUNNEL_OFF_SCRIPT, [])]: "tunnel-off",
     [scriptCommand(SERVICE_UNINSTALL_SCRIPT, [])]: "uninstall",
     [scriptCommand(REMOVE_SCRIPT, [])]: "remove",
   };
   const installing = scriptCommand(INSTALL_SCRIPT, []);
   const transport: Transport = {
-    async run(_name, command) {
+    async run(_name, command, options) {
       const step = command.startsWith(installing) ? "install" : named[command];
       if (step === undefined) throw new Error(`the box has no answer for ${command}`);
       calls.push(step);
@@ -255,6 +263,19 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
             engineId: box.engine.engineId,
           });
         }
+        case "phone":
+          if (say.phone === "wait")
+            return new Promise<Answer>((_, reject) => {
+              const signal = options.signal!;
+              signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+            });
+          return say.phone
+            ? answer(say.phone)
+            : json({
+                code: PHONE_CODE,
+                host: PHONE_HOST,
+                expiresAt: "2026-12-10T12:05:00.000Z",
+              });
         case "tunnel-off":
           devicesAtRemoval.push(await box.devices());
           return answer();

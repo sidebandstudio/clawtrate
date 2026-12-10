@@ -12,6 +12,7 @@ import {
   type MachineCall,
   type MachineResult,
   type MachineRun,
+  type OtherComputerPhoneCode,
   type Store,
 } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
@@ -19,6 +20,7 @@ import {
   createEngineClient,
   DEVICE_SESSION_ENDED,
   ENGINE_SEND_LIMITS,
+  engineLink,
   engineUrl,
   RETRY_FIRST_MS,
   RETRY_MAX_MS,
@@ -34,11 +36,13 @@ import {
   isName,
   keepRunning,
   look,
+  phoneCode,
   reach,
   remove,
   shownCommands,
   type ConnectResult,
   type Looked,
+  type PhoneAddress,
   type StepId,
   type Transport,
 } from "@clawtrate/machines";
@@ -60,6 +64,10 @@ const SESSION_ENDED: ConnectionError = {
  */
 const UNREACHED: MachineResult & { at: string } = { state: "remove-failed", at: "reach" };
 const NO_ANSWER: MachineResult & { at: string } = { state: "remove-failed", at: "no-answer" };
+
+/** A phone's link to the engine at `phone`, its host written as the engine's tunnel writes it. */
+const phoneLink = ({ host, port }: PhoneAddress, code: string) =>
+  engineLink(port === 443 ? host : `${host}:${port}`, code);
 
 /** What is kept of the machine: its name and this device's session on its engine. Nothing else. */
 export type KeptMachine = { name: string; device: PairedDevice; current: boolean };
@@ -470,7 +478,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       const name = kept?.current ? kept.name : null;
       if (name === null || revoked) return;
       const tried = fenced((signal) => link(name, signal, "auto"));
-      void tried?.then(
+      // Something holds the fence (a phone's code may, for minutes): its next try comes later.
+      if (tried === null) return reconnect();
+      void tried.then(
         (failed) => {
           attempt = failed === null ? 0 : attempt + 1;
           if (failed !== null) reconnect();
@@ -533,6 +543,37 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       attempt = 0;
       return failed === null;
     });
+  };
+
+  /**
+   * A phone's code from the machine's engine, over SSH, in the fence; `retry` keeps it running
+   * first, which makes its Tailscale entry. The code goes only to the page that asked.
+   */
+  const machinePhoneCode = async (
+    name: string,
+    retry: boolean,
+  ): Promise<OtherComputerPhoneCode> => {
+    // After what holds the fence now, such as a reconnect.
+    if (busy) await running;
+    const asked = fenced(async (signal) => {
+      if (retry) {
+        const seen = await look(transport, name, { signal });
+        if (seen.state === "ready-to-install" || seen.state === "installed")
+          await keepRunning(transport, name, seen, { signal });
+      }
+      return phoneCode(transport, name, { signal });
+    });
+    if (asked === null) return { kind: "failed" };
+    const made = await asked;
+    if (made.state === "made")
+      return {
+        kind: "made",
+        link: phoneLink(made.phone, made.code),
+        expiresAtMs: Date.parse(made.expiresAt),
+      };
+    return made.state === "phone-code-failed"
+      ? { kind: "refused", state: made.state, at: made.at }
+      : { kind: "refused", state: made.state };
   };
 
   /** Back to the other runtime's bots: the machine kept, its client and forward let go. */
@@ -660,7 +701,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     },
 
     // The other computer's commands. While the machine is in use they are about it: its cards'
-    // way back, Forget and Try now work for it, and a phone's code waits for its own way in.
+    // way back, Forget and Try now work for it, and a phone's code comes from its engine.
     read: (text) => computers.read(text),
     async connect(text) {
       const answer = await computers.connect(text);
@@ -675,7 +716,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       if (!using()) return computers.forget();
       await forgetMachine(true);
     },
-    phoneCode: async () => (using() ? { kind: "failed" as const } : computers.phoneCode()),
+    async phoneCode(retry = false) {
+      refuseClosed();
+      return using() ? machinePhoneCode(kept!.name, retry) : computers.phoneCode();
+    },
 
     found() {
       refuseClosed();

@@ -235,13 +235,14 @@ export type BridgeCommand =
   /**
    * Bots on another computer (`other-computer.ts`), answered by the desktop host on its engine:
    * read a pasted setup link, connect with it, go back to this computer's bots or to the other's,
-   * forget the other, and make a phone's code there.
+   * forget the other, and make a phone's code there (`retry`: on a machine reached over SSH, keep
+   * its engine running first, which makes its Tailscale entry).
    */
   | { type: "otherComputerRead"; text: string }
   | { type: "otherComputerConnect"; text: string }
   | { type: "otherComputerUse"; computer: "this" | "other" }
   | { type: "otherComputerForget" }
-  | { type: "otherComputerPhoneCode" }
+  | { type: "otherComputerPhoneCode"; retry?: boolean }
   /**
    * Bots on a machine reached over SSH (`ssh-machines.ts`), answered by the desktop host on its
    * engine: list the person's machines, add one by its SSH name (its progress is in
@@ -2896,8 +2897,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         computer: oneOf(command.computer, ["this", "other"] as const, "computer"),
       };
     case "otherComputerForget":
-    case "otherComputerPhoneCode":
       return { type: command.type };
+    case "otherComputerPhoneCode":
+      if (command.retry === undefined) return { type: command.type };
+      if (typeof command.retry !== "boolean") throw new Error("Invalid retry.");
+      return { type: command.type, retry: command.retry };
     case "machineAdd":
       if (typeof command.name !== "string" || command.name.length > MAX_SSH_NAME_CHARS)
         throw new Error("That isn't a machine's name.");
