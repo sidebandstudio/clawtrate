@@ -3,6 +3,7 @@
 // everything in memory, and never opens a socket or makes a request.
 
 import { otherComputerAnswer } from "./other-computer.ts";
+import { onThisMac, phoneWifiAnswer } from "./phone-wifi.ts";
 import { taskModelAnswer, withTaskModels } from "./task-model.ts";
 import { holdableTimers } from "./timers.ts";
 import { claudeCodeFixture } from "./claude-code.ts";
@@ -979,6 +980,8 @@ export function createFixtureBridge(
     other?: string | null;
     /** The host runs on the engine from its start (`?engine=on`): its connection screen is the engine's. */
     engine?: boolean;
+    /** A phone on the same Wi-Fi (`?wifi=`, `phone-wifi.ts`): this Mac's engine answers it. */
+    wifi?: string | null;
     /**
      * A pasted setup code (`?code=`, F-508): what the host finds in whatever is pasted (`ready`
      * unless `cleartext`, `unsafe-address`, `expired`, `invalid` or `full-access`; `port`, one at port 8443), and with `refused`, a ready
@@ -1313,6 +1316,8 @@ export function createFixtureBridge(
     }
     return transcripts ? { ...source, transcripts } : source;
   };
+  // Last, over what the scene and its access set: this Mac's engine, as its owner.
+  if (options.wifi) state = onThisMac(state, options.wifi);
   let snapshot = pageState(state);
   let holdSnapshots = false;
   let snapshotPending = false;
@@ -2421,6 +2426,19 @@ export function createFixtureBridge(
       sent.push({ ...command });
       return taskModel;
     }
+    const wifi = options.wifi
+      ? phoneWifiAnswer(
+          command,
+          options.wifi,
+          () => state,
+          set,
+          (ms, run) => deferred(run, ms),
+        )
+      : undefined;
+    if (wifi) {
+      sent.push({ ...command });
+      return (await wifi.value) as BridgeResultFor<C>;
+    }
     const other = options.other
       ? otherComputerAnswer(command, options.other, () => state, set)
       : undefined;
@@ -2593,7 +2611,7 @@ export function createFixtureBridge(
     desktopUpdates: options.desktopUpdates ?? noDesktopUpdates,
     info: options.engine
       ? { ...FIXTURE_INFO, kind: "desktop", engine: true }
-      : options.other
+      : options.other || options.wifi
         ? { ...FIXTURE_INFO, kind: "desktop" }
         : options.phone
           ? {

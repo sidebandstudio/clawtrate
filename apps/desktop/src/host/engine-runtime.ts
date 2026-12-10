@@ -104,6 +104,14 @@ export async function startEngineRuntime(
     // The composer checks a message against the limits its store below holds files to.
     fileLimits: ENGINE_SEND_LIMITS,
   });
+  // The latest phone or app that joined with a code, for Connect a phone's sheet: the engine says
+  // it by the code's id, never the code. Followed while the client is.
+  const unfollowJoined = client.onDevicePaired(({ codeId, deviceId, name }) =>
+    client.store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, joined: { codeId, deviceId, name } },
+    })),
+  );
   /** Connects to `next` with its secret, and keeps the client there only if that engine answers. */
   const attach = async (next: typeof listening) => {
     await client.connect({ url: engineUrl(next.port), token: next.ownerSecret });
@@ -125,6 +133,7 @@ export async function startEngineRuntime(
   try {
     await attach(listening);
   } catch (error) {
+    unfollowJoined();
     client.stop();
     await engine?.close();
     throw error;
@@ -160,6 +169,7 @@ export async function startEngineRuntime(
     reattach: attach,
     detach,
     async stop() {
+      unfollowJoined();
       client.stop();
       await engine?.close();
     },

@@ -9,6 +9,7 @@ import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { T3CodeView } from "./t3-code.ts";
 import type { T3CodeState } from "./t3-sign-in.ts";
 import type { OtherComputer } from "./other-computer.ts";
+import type { LanState, PhoneJoined } from "./phone-wifi.ts";
 import {
   MAX_MACHINE_RESULTS_CHARS,
   type KeptMachineState,
@@ -1049,6 +1050,8 @@ const connection = object<ConnectionState>()({
     payloadBytes: NUMBER,
     files: NUMBER,
   }),
+  lan: object<LanState>()({ on: FLAG, listening: FLAG, reason: ENUM, port: NUMBER }),
+  joined: object<PhoneJoined>()({ codeId: ID, deviceId: ID, name: NAME }),
 });
 const discovery = object<DiscoveryState>()({
   status: ENUM,
