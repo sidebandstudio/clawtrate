@@ -1499,13 +1499,19 @@ describe("--json", () => {
     expect(await peer.next()).toMatchObject({ t: "welcome" });
   });
 
-  it("pair --here gives the code and when it ends, and nothing else", async () => {
+  it("pair --here gives the code, when it ends and its engine's port and id, and nothing else", async () => {
     const { personHome, home } = homes();
     const serving = await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
     const text = await pairIn(personHome, ["--home", home, "--here", "--json"]);
     expect(text.endsWith("}\n") && text.split("\n").length).toBe(2);
     const said = JSON.parse(text) as { code: string; expiresAt: string };
-    expect(said).toEqual({ code: expect.any(String), expiresAt: expect.any(String) });
+    // The port and id are the serving engine's own.
+    expect(said).toEqual({
+      code: expect.any(String),
+      expiresAt: expect.any(String),
+      port: serving.engine.port,
+      engineId: serving.engine.engineId,
+    });
     expect(new Date(said.expiresAt).toISOString()).toBe(said.expiresAt);
     const peer = await connect(serving.engine.port);
     peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code: said.code, name: "Mac" } });

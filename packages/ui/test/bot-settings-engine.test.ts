@@ -196,8 +196,9 @@ describe("a bot's Settings on the engine", () => {
     expect(html).toContain("Codex's default");
     expect(html).not.toContain("as the gateway lists them");
     // The plan's whole name, with no line under the row's name (the Account page keeps it); no
-    // fast mode, which an agent that lists no models can't run.
-    expect(html).toContain(
+    // fast mode, which an agent that lists no models can't run. Its agent's logo is
+    // logos-in-rows.test.ts's.
+    expect(html.replace(/<span class="agent-tile[^"]*"[^>]*>.*?<\/span>/, "")).toContain(
       '<span class="b-open-body"><span>Account</span><span class="b-open-value"><span>Your ChatGPT plan</span></span></span>',
     );
     expect(html).not.toContain("Through Codex on this Mac.");

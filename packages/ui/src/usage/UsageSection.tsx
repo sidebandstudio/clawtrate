@@ -17,6 +17,8 @@ import {
   type UsageReport,
 } from "@clawtrate/core";
 import { useEffect, useState, type ReactNode } from "react";
+import { AgentLogo } from "../AgentLogo.tsx";
+import { engineAgentLogo, type AgentLogoKey } from "../agent-logos.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { ChevronIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
@@ -59,15 +61,19 @@ function Limit({
   provider,
   window,
   updatedAt,
+  agent,
 }: {
   provider: string;
   window: LimitWindow;
   updatedAt: number | null;
+  agent: AgentLogoKey | null;
 }) {
   const words = limitWords(provider, window, updatedAt);
   return (
     <div className="c-limit" data-tone={words.tone} data-testid="limit">
-      <span className="c-limit-which settings-card-title">{words.heading}</span>
+      <span className="c-limit-which settings-card-title">
+        <Named agent={agent}>{words.heading}</Named>
+      </span>
       <span className="c-limit-share">
         <span className="c-limit-big">{words.percent}</span> used
       </span>
@@ -83,6 +89,18 @@ function Limit({
         <span style={{ width: `${words.width}%` }} />
       </div>
     </div>
+  );
+}
+
+/** A subscription's name, on the engine beside its agent's logo. */
+function Named({ agent, children }: { agent: AgentLogoKey | null; children: string }) {
+  return agent ? (
+    <span className="c-limit-named">
+      <AgentLogo logo={agent} className="b-value-logo" />
+      {children}
+    </span>
+  ) : (
+    children
   );
 }
 
@@ -122,6 +140,9 @@ function Limits() {
         text: "The gateway doesn't say which of your accounts a limit is about, and a limit says nothing about what a run will do.",
       };
   const name = state.connection.engine ? "Limits" : "Provider limits";
+  // On the engine each subscription's row carries its agent's logo; a gateway's rows draw none.
+  const agentOf = (provider: string) =>
+    state.connection.engine ? engineAgentLogo(provider) : null;
   if (!limits || limits.status === "unknown" || limits.status === "error")
     return (
       <>
@@ -176,12 +197,15 @@ function Limits() {
                   provider={provider.displayName}
                   window={window}
                   updatedAt={limits.updatedAt}
+                  agent={agentOf(provider.provider)}
                 />
               )),
             )}
             {silent.map((each) => (
               <div className="c-limit" key={each.provider} data-testid="limit-silent">
-                <span className="c-limit-which settings-card-title">{each.displayName}</span>
+                <span className="c-limit-which settings-card-title">
+                  <Named agent={agentOf(each.provider)}>{each.displayName}</Named>
+                </span>
                 <span className="c-limit-figures" title={each.error ?? undefined}>
                   {each.error ? `No limits reported: ${each.error}` : "No limits reported"}
                 </span>

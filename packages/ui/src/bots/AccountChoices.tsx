@@ -8,7 +8,7 @@
 import { labelKey, type AccountsState, type Bot, type GatewayAccount } from "@clawtrate/core";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { AgentLogo } from "../AgentLogo.tsx";
-import { ENGINE_AGENT_LOGOS } from "../agent-logos.ts";
+import { engineAgentLogo } from "../agent-logos.ts";
 import { useBridge } from "../bridge.tsx";
 import { CheckIcon, ChevronIcon } from "../icons.tsx";
 import { ProviderLogo } from "./logos/ProviderLogo.tsx";
@@ -144,7 +144,13 @@ export function AccountChoices({
     if (!disabled) onChoose(value);
   };
 
-  const radio = (value: string, content: React.ReactNode, name: string, state: string | null) => (
+  const radio = (
+    value: string,
+    content: React.ReactNode,
+    name: string,
+    state: string | null,
+    logo: React.ReactNode = null,
+  ) => (
     <button
       type="button"
       className="b-choice"
@@ -157,6 +163,7 @@ export function AccountChoices({
       data-state={state === null ? undefined : "unready"}
       onClick={() => !disabled && state === null && onChoose(value)}
     >
+      {logo}
       {state === null ? (
         content
       ) : (
@@ -194,6 +201,8 @@ export function AccountChoices({
               )
                 .filter(Boolean)
                 .join(", ");
+              // On the engine, its agent's logo beside it; a gateway's rows draw none.
+              const agent = engine ? engineAgentLogo(account.provider) : null;
               return (
                 <li key={account.id}>
                   {radio(
@@ -201,6 +210,7 @@ export function AccountChoices({
                     <AccountText account={account} accounts={accounts} bots={bots} now={now} />,
                     name,
                     state,
+                    agent && <AgentLogo logo={agent} className="b-agent-logo" />,
                   )}
                   {engine && account.status === "unchecked" && (
                     <LookAgain
@@ -339,9 +349,7 @@ export function AccountRow({
     .join(", ");
   const logo = KNOWN_PROVIDERS.find((each) => each.providers.includes(account.provider))?.logo;
   // An account through Claude Code or Codex shows that program's logo.
-  const agent = Object.hasOwn(ENGINE_AGENT_LOGOS, account.provider)
-    ? ENGINE_AGENT_LOGOS[account.provider as keyof typeof ENGINE_AGENT_LOGOS]
-    : null;
+  const agent = engineAgentLogo(account.provider);
   return (
     <li>
       <button

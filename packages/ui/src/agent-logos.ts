@@ -43,6 +43,12 @@ export const ENGINE_AGENT_LOGOS: Readonly<Record<"claude" | "codex", AgentLogoKe
   codex: "codex",
 };
 
+/** The logo of the engine's agent a record names (a bot's agent, an account's provider); else null. */
+export const engineAgentLogo = (agent: string): AgentLogoKey | null =>
+  Object.hasOwn(ENGINE_AGENT_LOGOS, agent)
+    ? ENGINE_AGENT_LOGOS[agent as keyof typeof ENGINE_AGENT_LOGOS]
+    : null;
+
 // Tailscale's mark is its own dark tile with white dots, the outer ones faint, as its file draws
 // it; OpenClaw's body is drawn in its gradient's first colour; Hermes's light part is drawn in the
 // text colour, so it shows on a light background too.
