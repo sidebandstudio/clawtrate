@@ -34,7 +34,7 @@ git ls-files -z --cached --others --exclude-standard -- ':!:visual/baselines' |
   done |
   tar --null -T - -cf - |
   docker run --rm -i --init --ipc=host ${platform:+--platform "$platform"} \
-    -e CI -e CLAWTRATE_VISUAL_PICTURES -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+    -e CI -e CLAWTRATE_VISUAL_PICTURES -e CLAWTRATE_VISUAL_LIGHT -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
     -v "$root/visual/baselines/linux:/baselines" \
     -v "$root/test-results/visual:/results" \
     -v "${CLAWTRATE_VISUAL_STORE:-clawtrate-visual-pnpm-store}:/pnpm-store" \

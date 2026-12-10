@@ -88,8 +88,9 @@ export const KNOWN = [
 // job's steps use, or a Linux baseline that has a macOS twin (#392). A change that redraws a
 // picture in the macOS set redraws its Linux twin too, and the Linux job fails until that is
 // recorded, so the twin brings in the macos job. test/ci-macos-gate.test.ts checks the list
-// against the job's steps. Workspace packages under packages/ are left out: they hold no macOS
-// code, and the Linux and Windows jobs test them on every change.
+// against the job's steps. Workspace packages under packages/ are left out, as they hold no macOS
+// code and the Linux and Windows jobs test them on every change, except the engine and the
+// packages it runs: `pnpm package:mac` bundles them into the app.
 export const MACOS_PATHS = [
   ".github/workflows/ci.yml",
   "package.json",
@@ -138,6 +139,10 @@ export const MACOS_PATHS = [
   "visual/baselines/darwin/**",
   "packages/ui/package.json",
   "packages/ui/src/styles/tokens.css",
+  "packages/engine/**",
+  "packages/agents/**",
+  "packages/import/**",
+  "packages/machines/**",
 ];
 
 // The scenario check runs on a pull request only when it changes one of SCENARIOS_PATHS: the

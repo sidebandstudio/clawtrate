@@ -115,7 +115,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
@@ -134,7 +134,7 @@ jobs:
       - run: echo "CLAWTRATE_PINNED_OPENCLAW=$(npm root --global)/openclaw" >> "$GITHUB_ENV"
       # The development gateway's browser tests start the Chromium that Playwright installs.
       - run: bash .github/scripts/install-browser.sh
-      - run: pnpm test --shard=${{ matrix.shard }}/4
+      - run: pnpm test --shard=${{ matrix.shard }}/8
 
   # The specs on the engine, which the web host runs itself: no gateway. The gateway's own suite
   # is e2e-gateway.yml.
@@ -162,8 +162,8 @@ jobs:
           retention-days: 3
 
   # What needs a Mac: the native helpers' tests, local connect's proof, the desktop update tests,
-  # Mac packaging and the macOS screenshot set. On a pull request it runs only when its own
-  # sources change (the changes job); every push to main runs it.
+  # Mac packaging and, except on a pull request, the macOS screenshot set. On a pull request it
+  # runs only when its own sources change (the changes job); every push to main runs it.
   macos:
     needs: changes
     if: needs.changes.outputs.macos == 'true'
@@ -244,13 +244,17 @@ jobs:
           grep -q ready "$fixture/log"
           echo "CLAWTRATE_OTHER_ACCOUNT_LISTENER=19417:$fixture/log" >> "$GITHUB_ENV"
       - run: OPENCLAW_BIN="$(npm prefix --global)/bin/openclaw" CLAWTRATE_LOCAL_GATEWAY=1 pnpm exec vitest run apps/desktop/test/local-prove.test.ts apps/desktop/test/local-connect.test.ts apps/desktop/test/setup-connect-boundaries.test.ts apps/desktop/test/local-setup.test.ts
-      - run: pnpm exec playwright install chromium
-      # On a Mac this runs only the macOS set (playwright.visual.config.ts).
-      - run: pnpm visual
-      # What a failed or flaky check saw: the first attempt's actual and difference pictures,
-      # traces and attachments, even when the retry passed. Passing attempts leave their
-      # folders empty, so this stays small.
-      - if: always()
+      # On a Mac this runs only the macOS set (playwright.visual.config.ts). With pictures off it
+      # checks the same words as the visual-linux job, so a pull request leaves it to main's push
+      # run and to a run by hand.
+      - if: github.event_name != 'pull_request'
+        run: pnpm exec playwright install chromium
+      - if: github.event_name != 'pull_request'
+        run: pnpm visual
+      # What a failed or flaky check saw: the first attempt's actual text records, traces and
+      # attachments, even when the retry passed. Passing attempts leave their folders empty, so
+      # this stays small.
+      - if: always() && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7
         with:
           name: visual-results
@@ -262,19 +266,19 @@ jobs:
 
   # Every screenshot test, in the pinned Linux image (visual/linux/), against the text records in
   # visual/baselines/linux/ and the rule checks, with no picture taken (CLAWTRATE_VISUAL_PICTURES
-  # unset), split by test across eight runners. This is the screenshot gate; the macos job runs
+  # unset), split by test across sixteen runners. This is the screenshot gate; the macos job runs
   # the small macOS set.
   visual-linux:
     needs: changes
     if: needs.changes.outputs.visual == 'true'
     runs-on: ubuntu-latest
-    # Eight shards and 25 minutes: the time is the tests themselves (about 20 minutes a shard with
-    # four, pictures or not), so only more runners shorten it; a shard takes about 10 to 12.
-    timeout-minutes: 25
+    # Sixteen shards and 20 minutes: the time is the tests themselves (about 20 minutes a shard
+    # with four, pictures or not), so only more runners shorten it; a shard takes about 8.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     steps:
       - uses: actions/checkout@v7
       - run: docker build -t clawtrate-visual visual/linux
@@ -284,11 +288,14 @@ jobs:
           key: visual-linux-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: visual-linux-pnpm-
       # The github reporter puts each runner's summary on the run's page, naming each test that
-      # passed only on its retry, so a flaky check is seen without opening eight logs.
-      - run: bash visual/linux/run.sh --shard=${{ matrix.shard }}/8 --reporter=list,github
+      # passed only on its retry, so a flaky check is seen without opening every log.
+      # A pull request's run leaves out the light tests that have a dark twin (their words are the
+      # same); main's push run and a run by hand run every one.
+      - run: bash visual/linux/run.sh --shard=${{ matrix.shard }}/16 --reporter=list,github
         env:
           CLAWTRATE_VISUAL_IMAGE: clawtrate-visual
           CLAWTRATE_VISUAL_STORE: ${{ runner.temp }}/pnpm-store
+          CLAWTRATE_VISUAL_LIGHT: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'twinless' || '' }}
       # What a failed or flaky check saw, as on the macos job: the actual text records, traces
       # and attachments.
       - if: always()

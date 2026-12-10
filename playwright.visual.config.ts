@@ -5,6 +5,9 @@
 // visual/fixture.ts. The records hold on every system; no Docker is needed.
 // Pictures are taken only on request (CLAWTRATE_VISUAL_PICTURES, below).
 import { defineConfig, devices } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 
 // 5341 unless CLAWTRATE_FIXTURE_PORT names another; the fixture's own config reads the same variable.
 const PORT = Number(process.env.CLAWTRATE_FIXTURE_PORT ?? 5341);
@@ -47,6 +50,48 @@ const macosSetOnly =
   process.platform === "darwin" &&
   !process.env.CLAWTRATE_VISUAL_ALL_SPECS &&
   (PICTURES === "compare" || !!process.env.CI);
+
+/**
+ * Light scenes. Unset: every test runs. `twinless`, as CI's pull request runs set it: a test whose
+ * title says light, and whose title with dark in its place is also a test, is left out. With
+ * pictures off it checks the same words as its dark twin. A light test with no dark twin still
+ * runs, and a push to main runs every one.
+ */
+const LIGHT = process.env.CLAWTRATE_VISUAL_LIGHT || undefined;
+if (LIGHT !== undefined && LIGHT !== "twinless")
+  throw new Error(`CLAWTRATE_VISUAL_LIGHT is "${LIGHT}": leave it unset, or twinless`);
+
+type Listed = { title: string; specs: { title: string }[]; suites?: Listed[] };
+
+/** The titles, as Playwright's grep reads them, of the light tests with a dark twin. */
+function lightTwins(): RegExp {
+  const listing = execFileSync(
+    process.execPath,
+    [createRequire(import.meta.url).resolve("@playwright/test/cli"), "test", "--list"].concat([
+      "-c",
+      fileURLToPath(import.meta.url),
+      "--reporter=json",
+    ]),
+    {
+      encoding: "utf8",
+      env: { ...process.env, CLAWTRATE_VISUAL_LIGHT: "" },
+      maxBuffer: 256 * 1024 * 1024,
+    },
+  );
+  const titles = new Set<string>();
+  const add = (suite: Listed, path: string[]) => {
+    for (const spec of suite.specs) titles.add([...path, spec.title].join(" "));
+    for (const child of suite.suites ?? []) add(child, [...path, child.title]);
+  };
+  for (const file of (JSON.parse(listing) as { suites: Listed[] }).suites)
+    add(file, ["chromium", file.title]);
+  const twins = new Set(
+    [...titles].filter(
+      (title) => /\blight\b/.test(title) && titles.has(title.replace(/\blight\b/g, "dark")),
+    ),
+  );
+  return Object.assign(/(?:)/, { test: (title: string) => twins.has(title) });
+}
 
 export default defineConfig({
   testDir: "visual",
@@ -92,5 +137,12 @@ export default defineConfig({
     reuseExistingServer: false,
     timeout: 120_000,
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  projects: [
+    {
+      name: "chromium",
+      use: { ...devices["Desktop Chrome"] },
+      // Read only where Playwright loads this config to choose the tests, never in a worker.
+      ...(LIGHT && !process.env.TEST_WORKER_INDEX ? { grepInvert: lightTwins() } : {}),
+    },
+  ],
 });
