@@ -16,7 +16,7 @@ import {
   type TaskChangedFile,
 } from "../wire/frames.ts";
 import type { EffectHandler, EffectReport } from "../worker.ts";
-import type { Bot, BotChange } from "./index.ts";
+import type { Bot } from "./index.ts";
 import {
   clearUnfinishedCreate,
   createBot,
@@ -41,18 +41,28 @@ import {
   setPicture,
   shownName,
   turnText,
-  updateBot,
   WORKSPACE_SEARCH_HITS,
   WORKSPACE_SEARCH_QUERY_MAX_CHARS,
+  writeBot,
   writeBotFile,
 } from "./index.ts";
-import { withClosedTo, type BotClosedTo } from "./bot.ts";
 import { BotError } from "./files.ts";
-import { pictureInput, sentence, type BotWork } from "./record.ts";
+import { heldBot, pictureInput, sentence, type BotWork } from "./record.ts";
 
 const text = (payload: Payload, key: string): string => String(payload[key]);
 const entryOf = (payload: Payload): string | null =>
   typeof payload.entry === "string" ? payload.entry : null;
+
+/**
+ * The settings a change queued by the version before this one names: the row takes them when it
+ * settles, written or not, once. A change queued now names none: they were set by its command.
+ */
+function settingsBefore(payload: Payload): Payload | undefined {
+  if (payload.change === undefined) return undefined;
+  const { name: _name, ...set } = payload.change as Payload;
+  if (typeof payload.subscription === "string") set.subscription = payload.subscription;
+  return Object.keys(set).length === 0 ? undefined : set;
+}
 
 /** The report of a bot's file work: what it left, or the code of why it failed. Never retried. */
 function report(
@@ -62,10 +72,12 @@ function report(
   return async (effect): Promise<EffectReport> => {
     const botId = text(effect.payload, "botId");
     const { requestId, makeId } = effect.payload;
+    const before = settingsBefore(effect.payload);
     const asked = {
       ...(typeof requestId === "string" ? { requestId } : {}),
       // An undo's removal: its report marks the make's line undone.
       ...(typeof makeId === "string" ? { makeId } : {}),
+      ...(before === undefined ? {} : { set: before }),
     };
     try {
       const done = await run(effect.payload);
@@ -92,9 +104,16 @@ function madeBefore(root: string, payload: Payload): Bot | undefined {
  * for `closeBot` to close the bot's open sessions before it moves the folder.
  */
 export function botEffectHandlers(
+  record: EngineRecord,
   botsRoot: string,
   closeBot: (botId: string) => Promise<void> = async () => {},
 ): Record<string, EffectHandler> {
+  /** The bot as the record holds it when its file is written: what `bot.json` gets. */
+  const heldNow = (botId: string): Bot => {
+    const row = record.view((state) => state.bot(botId));
+    if (row === undefined) throw new BotError("not-found", "no such bot");
+    return heldBot(row);
+  };
   return {
     "bot.create": report("create", (payload) => {
       const bot =
@@ -124,23 +143,24 @@ export function botEffectHandlers(
     "bot.move": report("create", (payload) => ({
       bot: moveBot(botsRoot, text(payload, "from"), text(payload, "botId")),
     })),
-    "bot.change": report("change", (payload) => ({
-      bot: updateBot(botsRoot, text(payload, "botId"), {
-        ...(payload.change as BotChange),
-        ...withClosedTo(payload.closedTo as BotClosedTo | null | undefined),
-      }),
-      ...(typeof payload.subscription === "string" ? { subscription: payload.subscription } : {}),
-      ...(payload.rename === undefined ? {} : { rename: payload.rename }),
-    })),
-    "bot.picture": report("change", (payload) => ({
-      bot: setPicture(
-        botsRoot,
-        text(payload, "botId"),
-        pictureInput(payload.picture),
-        (payload.closedTo ?? null) as BotClosedTo | null,
-      ),
-      pictureSet: true,
-    })),
+    "bot.change": report("change", (payload) => {
+      const botId = text(payload, "botId");
+      // A rename's new name, which the row takes once it is written; one queued before names it in
+      // its change, with the settings it carried.
+      const { name = payload.name, ...set } = (payload.change ?? {}) as Payload;
+      const next: Payload = { ...heldNow(botId), ...set };
+      if (typeof name === "string") next.name = name;
+      if (next.label === null) delete next.label;
+      return {
+        bot: writeBot(botsRoot, botId, next as unknown as Bot),
+        ...(payload.rename === undefined ? {} : { rename: payload.rename }),
+      };
+    }),
+    "bot.picture": report("change", (payload) => {
+      const botId = text(payload, "botId");
+      const bot = setPicture(botsRoot, botId, pictureInput(payload.picture), heldNow(botId));
+      return { bot, pictureSet: true };
+    }),
     "bot.remove": report("remove", async (payload) => {
       const botId = text(payload, "botId");
       await closeBot(botId);
@@ -194,18 +214,17 @@ export function createBotResolver(options: {
   const { record, botsRoot, rules } = options;
   return async (botId) => {
     const shell = record.shell();
-    const row = shell.bots.find((each) => each.id === botId && each.status === "ready");
-    if (row === undefined) return undefined;
-    let bot: Bot;
+    // Its settings are the record's; its folder gives only its own text.
+    const bot = shell.bots.find((each) => each.id === botId && each.status === "ready");
+    if (bot === undefined) return undefined;
     let instructions: string;
     try {
-      bot = readBot(botsRoot, botId);
       instructions = turnText(botsRoot, botId);
     } catch {
       return undefined;
     }
     const subscription = shell.subscriptions.find(
-      (each) => each.id === row.subscription && each.agent === bot.agent,
+      (each) => each.id === bot.subscription && each.agent === bot.agent,
     );
     return {
       folder: join(botsRoot, botId),

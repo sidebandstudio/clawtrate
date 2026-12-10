@@ -94,7 +94,7 @@ async function engine(bots: Frame[] = [{ name: "Ada" }], again?: { path: string;
   onTestFinished(() => runner.close());
   // A bot's change waits while `control.changing` holds; a removal fails while `failRemove`.
   const control: { changing?: Promise<void>; failRemove: boolean } = { failRemove: false };
-  const work = botEffectHandlers(root, (botId) => runner.closeBot(botId));
+  const work = botEffectHandlers(record, root, (botId) => runner.closeBot(botId));
   const { "bot.change": change, "bot.remove": remove } = work;
   if (change === undefined || remove === undefined) throw new Error("no bot handlers");
   work["bot.change"] = async (effect) => (await control.changing, change(effect));
