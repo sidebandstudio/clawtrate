@@ -93,3 +93,11 @@ export const LIBATOMIC_PATH: Readonly<Record<LinuxTarget, string>> = {
   "linux-arm64": "usr/lib/aarch64-linux-gnu/libatomic.so.1",
 };
 export const LIBATOMIC_COPYRIGHT_PATH = "usr/share/doc/gcc-12-base/copyright";
+
+/**
+ * The patchelf that sets each Linux Node.js's RUNPATH. Two versions can rewrite the file
+ * differently, so the packager requires exactly this one, as `patchelf --version` names it, and
+ * each Linux package's manifest records it. The maintainer's Mac gets it from Homebrew; CI installs
+ * the same release's static build, checked by SHA-256 (.github/workflows/ci.yml).
+ */
+export const ENGINE_PATCHELF_VERSION = "0.19.3";
