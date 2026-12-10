@@ -17,8 +17,10 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
+  statSync,
   unlinkSync,
   writeSync,
   type Stats,
@@ -134,9 +136,14 @@ export interface ServiceOptions {
   platform: NodeJS.Platform;
   /** The person's home folder: the service's working folder and its `HOME`. */
   personHome: string;
-  /** The program the service runs: the Node program and the engine's entry file. */
+  /**
+   * The program the service runs: the Node program and the engine's entry file. From a packaged
+   * folder the unit names them through its `current` link (`stableProgram`).
+   */
   node: string;
   entry: string;
+  /** This program's version: a running engine of another is started again by `install`. */
+  version: string;
   /** The `PATH` the command was run with: the service finds the agents' programs through it. */
   path: string;
   /** Where the unit is kept: `~/Library/LaunchAgents` on macOS, `~/.config/systemd/user` on Linux. */
@@ -480,6 +487,32 @@ export function rotateServiceLog(
   }
 }
 
+/** The link beside a packaged engine's version folders that names the version in use. */
+export const CURRENT_LINK = "current";
+
+/**
+ * The Node program and entry file a unit names. Run from a packaged folder, where `entry` is
+ * `<root>/<version>/lib/engine.mjs`, its Node is `lib/node` beside it, and `<root>/current` is a
+ * link that resolves to `<root>/<version>`, they are named through that link, so an update that
+ * points it at another version keeps the unit as it is. Anything else, a checkout among them, is
+ * named as it is.
+ */
+export function stableProgram(node: string, entry: string): { node: string; entry: string } {
+  const lib = dirname(entry);
+  const version = dirname(lib);
+  const root = dirname(version);
+  if (basename(entry) !== "engine.mjs" || basename(lib) !== "lib") return { node, entry };
+  const current = join(root, CURRENT_LINK);
+  try {
+    if (!lstatSync(current).isSymbolicLink()) return { node, entry };
+    if (realpathSync(current) !== realpathSync(version)) return { node, entry };
+    if (!statSync(join(lib, "node")).isFile()) return { node, entry };
+  } catch {
+    return { node, entry };
+  }
+  return { node: join(current, "lib", "node"), entry: join(current, "lib", "engine.mjs") };
+}
+
 const shown = (program: readonly string[]): string =>
   program.map((word) => (/[\s"'\\$]/.test(word) ? JSON.stringify(word) : word)).join(" ");
 
@@ -612,7 +645,8 @@ async function install(
 ): Promise<void> {
   const { personHome, path, starter } = options;
   const log = join(home, SERVICE_LOG);
-  const program = [options.node, options.entry, "serve", "--home", home];
+  const { node, entry } = stableProgram(options.node, options.entry);
+  const program = [node, entry, "serve", "--home", home];
   for (const value of [...program, personHome, path]) {
     if (hasControlCharacter(value)) {
       throw new Refusal(
@@ -629,7 +663,7 @@ async function install(
       "unit-value",
     );
   }
-  const refused = options.platform === "linux" ? systemdProgramRefused(options.node) : undefined;
+  const refused = options.platform === "linux" ? systemdProgramRefused(node) : undefined;
   if (refused !== undefined) throw new Refusal(refused, "unit-value");
   const text = system.render({ program, personHome, path, log });
   if (found.kind === "other") throw leftAlone(system, found.what);
@@ -640,6 +674,19 @@ async function install(
   if (found.kind === "ours" && found.text === text) {
     // The same unit: started when the system has not loaded it or it is not running.
     const state = await stateNow();
+    // The same unit after an update: the engine it runs is of another version, so it is started
+    // again, once, on this one.
+    const older = state === "running" ? await ask() : undefined;
+    if (
+      older?.ok === true &&
+      typeof older.version === "string" &&
+      older.version !== options.version
+    ) {
+      await runAll(starter, system.restart, system.file);
+      return finish(
+        `The service in ${system.file} ran version ${older.version}; it is started again on ${options.version}.`,
+      );
+    }
     if (state === "running") {
       options.stdout.write(
         json

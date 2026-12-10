@@ -219,6 +219,7 @@ async function serviceCommand(argv: readonly string[]): Promise<void> {
     personHome,
     node: process.execPath,
     entry: import.meta.filename,
+    version: ENGINE_VERSION,
     path: env.PATH ?? "",
     unitFolder:
       platform === "darwin"

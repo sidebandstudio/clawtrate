@@ -8,6 +8,8 @@ import {
   closeSync,
   readdirSync,
   readFileSync,
+  realpathSync,
+  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -26,6 +28,7 @@ import {
   runService,
   SERVICE_LABEL,
   SERVICE_LOG,
+  stableProgram,
   SYSTEMD_UNIT,
   type ServiceOptions,
   type ServiceRun,
@@ -78,6 +81,7 @@ function stand(platform: "darwin" | "linux", home?: string): Stand {
       personHome: PERSON,
       node: NODE,
       entry: ENTRY,
+      version: "2.0.0",
       path: PATH,
       unitFolder,
       uid: 501,
@@ -537,6 +541,111 @@ describe("service install", () => {
       "clawtrate-engine service is not available on Windows yet.",
     );
     expect(s.commands).toEqual([]);
+  });
+});
+
+describe("a packaged engine's service", () => {
+  /** `<root>/<version>/lib/{node,engine.mjs}` for each version, and `current` at the first. */
+  function packaged(versions: string[], parent = tempDir("packaged-")) {
+    const root = join(realpathSync(parent), "program");
+    for (const version of versions) {
+      mkdirSync(join(root, version, "lib"), { recursive: true });
+      writeFileSync(join(root, version, "lib", "node"), "");
+      writeFileSync(join(root, version, "lib", "engine.mjs"), "");
+    }
+    symlinkSync(versions[0]!, join(root, "current"));
+    const lib = (version: string) => join(root, version, "lib");
+    const point = (version: string) => {
+      rmSync(join(root, "current"));
+      symlinkSync(version, join(root, "current"));
+    };
+    return { root, lib, point };
+  }
+
+  it("names the current link, never the version's own folder", () => {
+    const p = packaged(["1.0.0", "2.0.0"]);
+    const current = join(p.root, "current", "lib");
+    const named = { node: join(current, "node"), entry: join(current, "engine.mjs") };
+    const from = (version: string) =>
+      stableProgram(join(p.lib(version), "node"), join(p.lib(version), "engine.mjs"));
+    expect(from("1.0.0")).toEqual(named);
+    // Started through the link itself, as a launcher that keeps its path may.
+    expect(stableProgram(join(current, "node"), join(current, "engine.mjs"))).toEqual(named);
+    // A version the link does not point at, a checkout and a build elsewhere are named as they are.
+    const as = (node: string, entry: string) =>
+      expect(stableProgram(node, entry)).toEqual({ node, entry });
+    as(join(p.lib("2.0.0"), "node"), join(p.lib("2.0.0"), "engine.mjs"));
+    as(NODE, ENTRY);
+    as(NODE, "/made/up/person/engine/dist/engine.mjs");
+    // `current` a folder, not a link; no Node beside the file.
+    const folder = packaged(["1.0.0"]);
+    rmSync(join(folder.root, "current"));
+    mkdirSync(join(folder.root, "current"));
+    as(NODE, join(folder.lib("1.0.0"), "engine.mjs"));
+    const bare = packaged(["1.0.0"]);
+    rmSync(join(bare.lib("1.0.0"), "node"));
+    as(NODE, join(bare.lib("1.0.0"), "engine.mjs"));
+  });
+
+  it("keeps its unit through an update and starts the engine again once on the new version", async () => {
+    for (const platform of ["darwin", "linux"] as const) {
+      const s = stand(platform);
+      s.lingering = true;
+      const p = packaged(["1.0.0", "2.0.0"]);
+      const run = (version: string, argv: string[]) =>
+        runService(
+          s.options(argv, {
+            node: join(p.lib(version), "node"),
+            entry: join(p.lib(version), "engine.mjs"),
+            version,
+          }),
+        );
+      await run("1.0.0", ["install", "--home", s.home]);
+      const current = join(p.root, "current", "lib");
+      const text = readFileSync(s.file, "utf8");
+      expect(text).toContain(join(current, "node"));
+      expect(text).toContain(join(current, "engine.mjs"));
+      expect(text).not.toContain(join(p.root, "1.0.0"));
+      const before = lstatSync(s.file);
+
+      // The update: the new version beside the old, `current` moved to it, the old engine running.
+      p.point("2.0.0");
+      s.state = "running";
+      s.answer = {
+        ok: true,
+        port: 4790,
+        engineId: "e-1",
+        version: "1.0.0",
+        sharing: false,
+        devices: 0,
+      };
+      s.commands.length = 0;
+      const printed = s.printed().length;
+      await run("2.0.0", ["install"]);
+      expect(lstatSync(s.file).ino).toBe(before.ino);
+      expect(readFileSync(s.file, "utf8")).toBe(text);
+      const state = platform === "darwin" ? MAC_STATE : LINUX_STATE;
+      const restart =
+        platform === "darwin"
+          ? [
+              ["launchctl", "bootout", `gui/501/${SERVICE_LABEL}`],
+              ["launchctl", "bootstrap", "gui/501", s.file],
+            ]
+          : LINUX_START;
+      expect(s.commands).toEqual([state, ...restart, ...(platform === "linux" ? [LINGER] : [])]);
+      expect(s.printed().slice(printed).split("\n")[0]).toBe(
+        `The service in ${s.file} ran version 1.0.0; it is started again on 2.0.0.`,
+      );
+
+      // Once: the engine now running is this version, so nothing more happens.
+      s.answer = { ...s.answer, version: "2.0.0" };
+      s.commands.length = 0;
+      await run("2.0.0", ["install"]);
+      expect(s.commands).toEqual([state]);
+      expect(s.printed().split("\n").at(-2)).toBe(
+        `The engine is already installed as a service, in ${s.file}, and the system says it is running.`,
+      );
+    }
   });
 });
 
