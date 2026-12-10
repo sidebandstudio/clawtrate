@@ -8,11 +8,13 @@
 // official Node.js tarball of each system, checked against engine-pins.ts, and lays out
 // `clawtrate-engine-<v>-<target>/`: a launcher in `bin/`, Node.js and the engine in `lib/`, a
 // manifest and the licences. Signed, it signs and notarizes the macOS Node.js (engine-sign.ts)
-// and signs feed.json with the vault's Ed25519 key. Each folder becomes a tarball with the same
-// bytes on every run from the same commit, beside feed.json and SHA256SUMS.
+// and signs engine-feed.json with the vault's Ed25519 key. Each folder becomes a tarball with the
+// same bytes on every run from the same commit, beside engine-feed.json and engine-SHA256SUMS.
+// The files go on the same GitHub release as that version's Mac beta, tag `v<version>`, whose
+// `feed.json` is the desktop's: hence the `engine-` names. Nothing here makes a tag or publishes.
 //
 // Everything is made in a work folder beside the output and moved into place at the end, so a
-// run that stops leaves no partial tarball or feed. Nothing is published.
+// run that stops, a signal included, leaves no partial tarball or feed.
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -26,10 +28,11 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { KeyObject } from "node:crypto";
-import { REPOSITORY } from "./beta-files.ts";
+import { REPOSITORY, TEAM_ID } from "./beta-files.ts";
 import {
   ENGINE_NODE_SHA256,
   ENGINE_NODE_VERSION,
@@ -45,8 +48,10 @@ import {
   signFeed,
   signMacNodes,
 } from "./engine-sign.ts";
+import { Stopping } from "./engine-stop.ts";
 import { gzipFixed, readTarGz, writeTar, type TarEntry } from "./engine-tar.ts";
 import {
+  privateFolder,
   readSecrets,
   releaseStateFolder,
   run,
@@ -54,6 +59,7 @@ import {
   type Run,
   type Secrets,
 } from "./release-beta.ts";
+import { INSTALL_SCRIPT, TEAM_PLACEHOLDER } from "./site-feed.ts";
 
 const ROOT = join(import.meta.dirname, "../../..");
 
@@ -69,6 +75,47 @@ const VERSION = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/;
 export const ENGINE_BUILT = "packages/engine/dist/engine.mjs";
 /** The notices the repository generates (`pnpm credits:build`), shipped in LICENSES/. */
 export const NOTICES = "apps/desktop/src/renderer/public/third-party-notices.txt";
+
+/** The files beside the tarballs, named apart from the desktop beta's on the same release. */
+export const FEED_FILE = "engine-feed.json";
+export const SIGNATURE_FILE = "engine-feed.json.sig";
+export const SUMS_FILE = "engine-SHA256SUMS";
+
+/** The install script that pins the Mac releases' team (site-feed.ts checks it on deploy). */
+export const TEAM_SCRIPT = join("site", INSTALL_SCRIPT);
+
+/**
+ * The team the Mac releases are signed by, as the install script pins it: exactly one
+ * `CLAWTRATE_TEAM_ID="…"` of ten capital letters or digits, and not the placeholder.
+ */
+export function pinnedTeam(root: string): string {
+  let text: string;
+  try {
+    text = readFileSync(join(root, TEAM_SCRIPT), "utf8");
+  } catch {
+    stop(`${TEAM_SCRIPT} is missing, so the team the engine checks is unknown.`);
+  }
+  const pins = [...text.matchAll(/^CLAWTRATE_TEAM_ID="([^"]*)"$/gm)];
+  const team = pins.length === 1 ? pins[0]![1]! : "";
+  if (team === TEAM_PLACEHOLDER || !TEAM_ID.test(team))
+    stop(`${TEAM_SCRIPT} must pin CLAWTRATE_TEAM_ID once, as ten capital letters or digits.`);
+  return team;
+}
+
+/**
+ * This user's cache for the Node.js downloads: ~/Library/Caches on macOS, the XDG cache folder
+ * elsewhere. Never a folder derived from --out.
+ */
+export function cacheFolder(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, home: string) {
+  const xdg = env.XDG_CACHE_HOME;
+  const base =
+    platform === "darwin"
+      ? join(home, "Library", "Caches")
+      : xdg && isAbsolute(xdg)
+        ? xdg
+        : join(home, ".cache");
+  return join(base, "clawtrate-engine-package", "node");
+}
 
 export const packageName = (version: string, target: EngineTarget) =>
   `clawtrate-engine-${version}-${target}`;
@@ -235,9 +282,15 @@ export async function nodeDownload(
   }
   if (sha256(bytes) !== pins[target])
     stop(`${name} from nodejs.org does not have the SHA-256 that engine-pins.ts pins.`);
-  mkdirSync(cache, { recursive: true });
+  privateFolder(cache);
+  // Created new, so a file or link already at the name makes the write fail, never followed.
   const partial = `${cached}.${process.pid}.partial`;
-  writeFileSync(partial, bytes);
+  try {
+    writeFileSync(partial, bytes, { flag: "wx", mode: 0o600 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    stop(`${partial} is already there. Remove it and run again.`);
+  }
   renameSync(partial, cached);
   return bytes;
 }
@@ -328,6 +381,10 @@ export interface Deps {
   feedPublicKey: string;
   /** Each Node.js tarball's SHA-256. */
   pins: Readonly<Record<EngineTarget, string>>;
+  /** This user's download cache (`cacheFolder`). */
+  cache: string;
+  /** How a signal ends the run: with exit code 130. */
+  exit: (code: number) => void;
 }
 
 const DEPS = (): Deps => ({
@@ -340,6 +397,8 @@ const DEPS = (): Deps => ({
   state: releaseStateFolder(),
   feedPublicKey: FEED_PUBLIC_KEY,
   pins: ENGINE_NODE_SHA256,
+  cache: cacheFolder(process.platform, process.env, homedir()),
+  exit: (code) => process.exit(code),
 });
 
 /** The tarballs' time: SOURCE_DATE_EPOCH when set, else the commit's. */
@@ -356,26 +415,63 @@ function sourceEpoch(deps: Deps): number {
   return Number(epoch);
 }
 
-/** Builds the engine once and checks it says the version it was built as. */
-function buildEngine(deps: Deps, version: string): Buffer {
+/**
+ * Builds the engine once, given the version and, signed, the team whose signature `update`
+ * requires of the Node.js it unpacks; unsigned, no team. Then checks that the built file says
+ * both. An engine from before `update` says no team at all, which only an unsigned build takes.
+ */
+function buildEngine(deps: Deps, version: string, team: string | null): Buffer {
+  const env: NodeJS.ProcessEnv = { ...deps.env, CLAWTRATE_ENGINE_VERSION: version };
+  delete env.CLAWTRATE_ENGINE_TEAM_ID;
+  if (team) env.CLAWTRATE_ENGINE_TEAM_ID = team;
   // Its own output reaches the terminal, so a failure says why above this one's sentence.
-  const built = deps.runner("pnpm", ["engine:build"], {
-    cwd: deps.root,
-    env: { ...deps.env, CLAWTRATE_ENGINE_VERSION: version },
-    inherit: true,
-  });
+  const built = deps.runner("pnpm", ["engine:build"], { cwd: deps.root, env, inherit: true });
   const file = join(deps.root, ENGINE_BUILT);
   if (built.status !== 0 || !existsSync(file)) stop("pnpm engine:build failed.");
   const said = deps.runner(process.execPath, [file, "--version", "--json"], { cwd: deps.root });
-  let reported: unknown;
+  let reported: { version?: unknown; team?: unknown } = {};
   try {
-    reported = (JSON.parse(said.stdout) as { version?: unknown }).version;
+    reported = JSON.parse(said.stdout) as typeof reported;
   } catch {
-    reported = undefined;
+    // Checked below.
   }
-  if (said.status !== 0 || reported !== version)
+  if (said.status !== 0 || reported.version !== version)
     stop(`The built engine does not say it is ${version}.`);
+  const teamOk = team ? reported.team === team : reported.team === null || !("team" in reported);
+  if (!teamOk) stop(`The built engine does not say its team is ${team ?? "null"}.`);
   return readFileSync(file);
+}
+
+/** A work folder's name; each records the pid of the run that made it. */
+const WORK_FOLDER = /^\.engine-package-[A-Za-z0-9]{6}$/;
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+
+/**
+ * Removes the work folders in `parent` that runs which have ended left. One whose pid is alive is
+ * another run's; one with no readable pid may be a run just starting, so both are left alone.
+ */
+export function clearWorkLeftovers(parent: string): void {
+  if (!existsSync(parent)) return;
+  for (const name of readdirSync(parent).filter((entry) => WORK_FOLDER.test(entry))) {
+    const folder = join(parent, name);
+    let pid = Number.NaN;
+    try {
+      pid = Number(readFileSync(join(folder, "pid"), "utf8"));
+    } catch {
+      // No pid file.
+    }
+    if (!Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid || alive(pid)) continue;
+    rmSync(folder, { recursive: true, force: true });
+    console.log(`Removed ${folder}, which an interrupted run (pid ${pid}) left.`);
+  }
 }
 
 /** Moves the finished `staged` folder to `out`, which must not hold anything yet. */
@@ -391,6 +487,7 @@ function moveIntoPlace(staged: string, out: string): void {
 export async function packageEngine(options: Options, deps: Deps = DEPS()): Promise<string[]> {
   const { version, targets, out, unsigned } = options;
   const macTargets = targets.filter((target) => target.startsWith("darwin-"));
+  const stopping = new Stopping(deps.exit);
   if (existsSync(out) && (!statSync(out).isDirectory() || readdirSync(out).length))
     stop(`${out} already holds files. Remove it, or pass another --out.`);
 
@@ -400,14 +497,14 @@ export async function packageEngine(options: Options, deps: Deps = DEPS()): Prom
   if (!unsigned) {
     if (deps.platform !== "darwin")
       stop("A signed engine release is made on macOS. Pass --unsigned to package it here.");
+    if (ENGINE_TARGETS.some((target) => !targets.includes(target)))
+      stop("A signed feed lists all four targets: leave out --targets, or pass --unsigned.");
     if (deps.runner("git", ["status", "--porcelain"], { cwd: deps.root }).stdout.trim())
       stop("Commit or remove local changes first: a signed release is made from a clean checkout.");
-    if (macTargets.length) {
-      const read = readSecrets(deps.runner);
-      if (!read.ok)
-        stop(`The vault has no value for ${read.missing.join(", ")}. Nothing was written.`);
-      secrets = read.secrets;
-    }
+    const read = readSecrets(deps.runner);
+    if (!read.ok)
+      stop(`The vault has no value for ${read.missing.join(", ")}. Nothing was written.`);
+    secrets = read.secrets;
     feedKey = readFeedKey(deps.runner);
     if (!feedKey) stop(`The vault has no value for ${FEED_KEY_NAME}. Nothing was written.`);
   }
@@ -419,21 +516,25 @@ export async function packageEngine(options: Options, deps: Deps = DEPS()): Prom
   const mtime = sourceEpoch(deps);
   const notices = join(deps.root, NOTICES);
   if (!existsSync(notices)) stop(`${NOTICES} is missing; run pnpm credits:build.`);
+  const team = secrets ? pinnedTeam(deps.root) : null;
 
   const parent = dirname(out);
   mkdirSync(parent, { recursive: true });
+  clearWorkLeftovers(parent);
   const work = mkdtempSync(join(parent, ".engine-package-"));
+  // From here a signal, or an exit, removes the work folder and what signing holds.
+  const removeWork = () => rmSync(work, { recursive: true, force: true });
+  const forgetWork = stopping.onStop(removeWork);
+  const uninstall = stopping.install();
   try {
-    const engine = buildEngine(deps, version);
+    writeFileSync(join(work, "pid"), String(process.pid), { mode: 0o600, flag: "wx" });
+    const engine = buildEngine(deps, version, team);
+    await stopping.checkpoint();
     // One target at a time, through the work folder, so no more than one Node.js is in memory.
     const nodeFile = (target: EngineTarget, name: string) => join(work, "node", target, name);
     for (const target of targets) {
-      const tarball = await nodeDownload(
-        target,
-        join(parent, "node-downloads"),
-        deps.fetch,
-        deps.pins,
-      );
+      const tarball = await nodeDownload(target, deps.cache, deps.fetch, deps.pins);
+      await stopping.checkpoint();
       const { node, license } = nodeFiles(tarball, target);
       mkdirSync(join(work, "node", target), { recursive: true });
       writeFileSync(nodeFile(target, "node"), node, { mode: 0o755 });
@@ -443,11 +544,13 @@ export async function packageEngine(options: Options, deps: Deps = DEPS()): Prom
 
     // Signed in place.
     if (secrets)
-      signMacNodes(
+      await signMacNodes(
         deps.runner,
         secrets,
         deps.state,
         macTargets.map((target) => ({ target, file: nodeFile(target, "node") })),
+        team!,
+        stopping,
       );
 
     const staged = join(work, "out");
@@ -467,18 +570,22 @@ export async function packageEngine(options: Options, deps: Deps = DEPS()): Prom
       tarballs.push({ target, size: bytes.length, sha256: sha256(bytes) });
     }
     const written = tarballs.map(({ target }) => tarballName(version, target));
-    writeFileSync(join(staged, "SHA256SUMS"), sumsText(version, tarballs));
+    writeFileSync(join(staged, SUMS_FILE), sumsText(version, tarballs));
     const feed = Buffer.from(feedText(makeFeed(version, deps.now(), tarballs)));
-    writeFileSync(join(staged, "feed.json"), feed);
-    written.push("SHA256SUMS", "feed.json");
+    writeFileSync(join(staged, FEED_FILE), feed);
+    written.push(SUMS_FILE, FEED_FILE);
     if (feedKey) {
-      writeFileSync(join(staged, "feed.json.sig"), signFeed(feed, feedKey, deps.feedPublicKey));
-      written.push("feed.json.sig");
+      writeFileSync(join(staged, SIGNATURE_FILE), signFeed(feed, feedKey, deps.feedPublicKey));
+      written.push(SIGNATURE_FILE);
     }
+    // The last chance for a queued signal before the output appears.
+    await stopping.checkpoint();
     moveIntoPlace(staged, out);
     return written.sort();
   } finally {
-    rmSync(work, { recursive: true, force: true });
+    uninstall();
+    forgetWork();
+    removeWork();
   }
 }
 

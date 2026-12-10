@@ -2,31 +2,44 @@
 // codesign, ditto, notarytool) and the fetcher are stand-ins, so these checks show what the
 // script does with their answers and what reaches the output folder.
 import { spawnSync } from "node:child_process";
-import { createHash, generateKeyPairSync, verify } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, randomUUID, verify } from "node:crypto";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { isMainThread } from "node:worker_threads";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
+  cacheFolder,
   ENGINE_BUILT,
+  FEED_FILE,
   LAUNCHER,
   NOTICES,
   nodeDownload,
   packageEngine,
   parseOptions,
+  SIGNATURE_FILE,
+  SUMS_FILE,
+  TEAM_SCRIPT,
   type Deps,
   type Fetch,
 } from "../packaging/engine-package.ts";
 import { ENGINE_NODE_VERSION, nodeTarball, type EngineTarget } from "../packaging/engine-pins.ts";
-import { FEED_KEY_NAME, NODE_IDENTIFIER, signFeed } from "../packaging/engine-sign.ts";
-import { gzipFixed, readTarGz, writeTar } from "../packaging/engine-tar.ts";
+import {
+  FEED_KEY_NAME,
+  FEED_PUBLIC_KEY,
+  NODE_IDENTIFIER,
+  signFeed,
+} from "../packaging/engine-sign.ts";
+import { gzipFixed, readTarGz, writeTar, type ReadEntry } from "../packaging/engine-tar.ts";
 import {
   SECRET_NAMES,
   SECURITY,
@@ -36,6 +49,7 @@ import {
   type RunResult,
 } from "../packaging/release-beta.ts";
 
+const ROOT = join(import.meta.dirname, "../../..");
 const VERSION = "0.1.1-beta.20261209.1";
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const TEAM = "ABCDE12345";
@@ -68,26 +82,47 @@ const PINS = Object.fromEntries(
 const ok = (stdout = "", stderr = ""): RunResult => ({ status: 0, stdout, stderr });
 const failed = (stderr = ""): RunResult => ({ status: 1, stdout: "", stderr });
 
+/** Ten capital letters or digits, different every time. */
+const keyId = () =>
+  [...randomBytes(10)].map((byte) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"[byte % 36]).join("");
+
+interface WorldOptions {
+  secrets?: boolean;
+  notary?: string;
+  platform?: NodeJS.Platform;
+  /** The team the keychain's Developer ID belongs to. */
+  identityTeam?: string;
+  /** What the built engine says of its team: what it was built with, by default. */
+  reportTeam?: (built: string | undefined) => { team?: string | null };
+  /** Runs while notarytool "waits". */
+  duringNotary?: () => void;
+}
+
 /** The tools and the vault a run reaches, as stand-ins that record each call. */
-function world(options: { secrets?: boolean; notary?: string; platform?: NodeJS.Platform } = {}) {
+function world(options: WorldOptions = {}) {
   const root = tempDir("engine-root-");
   const state = tempDir("engine-state-");
+  const cache = join(tempDir("engine-cache-"), "node");
   mkdirSync(join(root, dirname(NOTICES)), { recursive: true });
   writeFileSync(join(root, NOTICES), "Third-party notices\n");
+  mkdirSync(join(root, dirname(TEAM_SCRIPT)), { recursive: true });
+  writeFileSync(join(root, TEAM_SCRIPT), `#!/bin/sh\nCLAWTRATE_TEAM_ID="${TEAM}"\n`);
   const feedKeys = generateKeyPairSync("ed25519");
   const p8 = generateKeyPairSync("ed25519").privateKey.export({ format: "pem", type: "pkcs8" });
+  // Every value its own, so a search for one finds only where that one went.
   const vault: Record<string, string> = {
-    APPLE_CLAWTRATE_DEVELOPER_ID_P12_BASE64: Buffer.from("certificate").toString("base64"),
-    APPLE_CLAWTRATE_DEVELOPER_ID_P12_PASSWORD: "password",
+    APPLE_CLAWTRATE_DEVELOPER_ID_P12_BASE64: randomBytes(48).toString("base64"),
+    APPLE_CLAWTRATE_DEVELOPER_ID_P12_PASSWORD: `pw-${randomBytes(18).toString("base64url")}`,
     APPLE_CLAWTRATE_NOTARY_API_KEY_P8: String(p8),
-    APPLE_CLAWTRATE_NOTARY_API_KEY_ID: "KEYID12345",
-    APPLE_CLAWTRATE_NOTARY_ISSUER_ID: "issuer-id",
+    APPLE_CLAWTRATE_NOTARY_API_KEY_ID: keyId(),
+    APPLE_CLAWTRATE_NOTARY_ISSUER_ID: randomUUID(),
     [FEED_KEY_NAME]: String(feedKeys.privateKey.export({ format: "pem", type: "pkcs8" })),
   };
   const calls: Array<{ command: string; args: string[]; env?: NodeJS.ProcessEnv | undefined }> = [];
   let searchList = ["/keychains/login.keychain-db"];
   const original = [...searchList];
   const fetched: string[] = [];
+  const exits: number[] = [];
   const runner: Run = (command, args, opts = {}) => {
     calls.push({ command, args, env: opts.env });
     if (command === "git") {
@@ -98,12 +133,20 @@ function world(options: { secrets?: boolean; notary?: string; platform?: NodeJS.
     if (command === "pnpm" && args[0] === "engine:build") {
       const file = join(root, ENGINE_BUILT);
       mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, `// engine ${opts.env?.CLAWTRATE_ENGINE_VERSION}\n`);
+      const built = {
+        version: opts.env?.CLAWTRATE_ENGINE_VERSION,
+        team: opts.env?.CLAWTRATE_ENGINE_TEAM_ID,
+      };
+      writeFileSync(file, `// engine ${JSON.stringify(built)}\n`);
       return ok();
     }
     if (command === process.execPath && args[1] === "--version") {
-      const built = readFileSync(args[0]!, "utf8").match(/engine (\S+)/)![1];
-      return ok(JSON.stringify({ version: built, protocol: 1, schema: 28 }));
+      const built = JSON.parse(readFileSync(args[0]!, "utf8").slice("// engine ".length)) as {
+        version: string;
+        team?: string;
+      };
+      const team = options.reportTeam?.(built.team) ?? { team: built.team ?? null };
+      return ok(JSON.stringify({ version: built.version, protocol: 1, schema: 28, ...team }));
     }
     if (command === "fleet") {
       const value = options.secrets === false ? undefined : vault[args[2]!];
@@ -114,7 +157,7 @@ function world(options: { secrets?: boolean; notary?: string; platform?: NodeJS.
       if (args[0] === "show-keychain-info") return ok("", "lock-on-sleep timeout=3600s");
       if (args[0] === "find-identity")
         return ok(
-          `  1) ${"A".repeat(40)} "Developer ID Application: Sideband Test (${TEAM})"\n     1 valid identities found\n`,
+          `  1) ${"A".repeat(40)} "Developer ID Application: Sideband Test (${options.identityTeam ?? TEAM})"\n     1 valid identities found\n`,
         );
       if (args[0] === "list-keychains" && args.includes("-s")) {
         searchList = args.slice(args.indexOf("-s") + 1);
@@ -124,8 +167,10 @@ function world(options: { secrets?: boolean; notary?: string; platform?: NodeJS.
         return ok(searchList.map((path) => `    "${path}"`).join("\n"));
     }
     if (command === XCRUN && args[1] === "store-credentials") return ok();
-    if (command === XCRUN && args[1] === "submit")
+    if (command === XCRUN && args[1] === "submit") {
+      options.duringNotary?.();
       return ok(JSON.stringify({ status: options.notary ?? "Accepted", id: "1" }));
+    }
     if (command === "/usr/bin/ditto") return ok();
     if (command === "/usr/bin/codesign") {
       const file = args.at(-1)!;
@@ -168,13 +213,18 @@ function world(options: { secrets?: boolean; notary?: string; platform?: NodeJS.
     state,
     feedPublicKey: String(feedKeys.publicKey.export({ format: "pem", type: "spki" })),
     pins: PINS,
+    cache,
+    exit: (code) => void exits.push(code),
   };
   return {
     root,
     state,
+    cache,
     deps,
     calls,
+    vault,
     fetched,
+    exits,
     feedPublicKey: feedKeys.publicKey,
     searchList: () => searchList,
     original,
@@ -187,6 +237,26 @@ const outOf = (root: string) => join(root, ".release/engine", VERSION);
 function tree(dir: string): string[] {
   if (!existsSync(dir)) return [];
   return readdirSync(dir, { recursive: true, encoding: "utf8" }).sort();
+}
+
+/** What `update` refuses in a tarball's listing, one line each; none for a good one. */
+function listingProblems(entries: readonly ReadEntry[], top: string): string[] {
+  const problems: string[] = [];
+  if (entries.length >= 10_000) problems.push(`${entries.length} entries`);
+  const tops = new Set(entries.map((entry) => entry.path.split("/")[0]));
+  if (tops.size !== 1 || !tops.has(top)) problems.push(`top folders ${[...tops].join(", ")}`);
+  const seen = new Map<string, string>();
+  for (const { path, type } of entries) {
+    // Only files and folders: no symbolic (2) or hard (1) link, device, FIFO or other kind.
+    if (type !== "0" && type !== "5") problems.push(`${path} is of type ${type}`);
+    if (path.startsWith("/")) problems.push(`${path} is absolute`);
+    if (path.split("/").includes("..")) problems.push(`${path} holds ..`);
+    const folded = path.replace(/\/$/, "").toLowerCase();
+    const other = seen.get(folded);
+    if (other !== undefined) problems.push(`${path} and ${other} differ only in case`);
+    seen.set(folded, path);
+  }
+  return problems;
 }
 
 describe("the launcher", () => {
@@ -228,7 +298,7 @@ describe("the launcher", () => {
 
 describe("the Node.js download", () => {
   it("refuses a tarball whose SHA-256 is not the pinned one, and caches nothing", async () => {
-    const cache = join(tempDir("engine-cache-"), "node-downloads");
+    const cache = join(tempDir("engine-cache-"), "node");
     const other = { ...PINS, "linux-x64": "0".repeat(64) };
     const got = nodeDownload("linux-x64", cache, async () => NODES.get("linux-x64")!, other);
     await expect(got).rejects.toThrow(Stop);
@@ -238,17 +308,50 @@ describe("the Node.js download", () => {
     expect(tree(cache)).toEqual([]);
   });
 
-  it("keeps a matching download and drops a cached copy that no longer matches", async () => {
-    const cache = join(tempDir("engine-cache-"), "node-downloads");
+  it("keeps a matching download in a private folder and drops a cached copy that no longer matches", async () => {
+    const cache = join(tempDir("engine-cache-"), "node");
     let downloads = 0;
     const get: Fetch = async () => (downloads++, NODES.get("linux-arm64")!);
     await nodeDownload("linux-arm64", cache, get, PINS);
     await nodeDownload("linux-arm64", cache, get, PINS);
     expect(downloads).toBe(1);
+    expect(statSync(cache).mode & 0o777).toBe(0o700);
+    expect(statSync(join(cache, nodeTarball("linux-arm64"))).mode & 0o777).toBe(0o600);
     writeFileSync(join(cache, nodeTarball("linux-arm64")), "damaged");
     expect(sha256(await nodeDownload("linux-arm64", cache, get, PINS))).toBe(PINS["linux-arm64"]);
     expect(downloads).toBe(2);
     expect(tree(cache)).toEqual([nodeTarball("linux-arm64")]);
+  });
+
+  it("does not follow a link planted at the partial file's name", async () => {
+    const cache = join(tempDir("engine-cache-"), "node");
+    mkdirSync(cache, { mode: 0o700 });
+    const elsewhere = join(tempDir("engine-elsewhere-"), "kept.txt");
+    writeFileSync(elsewhere, "kept\n");
+    const partial = `${join(cache, nodeTarball("linux-x64"))}.${process.pid}.partial`;
+    symlinkSync(elsewhere, partial);
+    await expect(
+      nodeDownload("linux-x64", cache, async () => NODES.get("linux-x64")!, PINS),
+    ).rejects.toThrow(`${partial} is already there. Remove it and run again.`);
+    expect(readFileSync(elsewhere, "utf8")).toBe("kept\n");
+    expect(lstatSync(partial).isSymbolicLink()).toBe(true);
+    expect(existsSync(join(cache, nodeTarball("linux-x64")))).toBe(false);
+  });
+
+  it("caches in this user's cache folder, never one beside the output", () => {
+    expect(cacheFolder("darwin", { XDG_CACHE_HOME: "/xdg" }, "/people/me")).toBe(
+      "/people/me/Library/Caches/clawtrate-engine-package/node",
+    );
+    expect(cacheFolder("linux", {}, "/people/me")).toBe(
+      "/people/me/.cache/clawtrate-engine-package/node",
+    );
+    expect(cacheFolder("linux", { XDG_CACHE_HOME: "/xdg" }, "/people/me")).toBe(
+      "/xdg/clawtrate-engine-package/node",
+    );
+    // The XDG folder must be absolute; a relative one is ignored.
+    expect(cacheFolder("linux", { XDG_CACHE_HOME: "rel" }, "/people/me")).toBe(
+      "/people/me/.cache/clawtrate-engine-package/node",
+    );
   });
 });
 
@@ -263,9 +366,9 @@ describe("an unsigned package", () => {
     await packageEngine(options(second.root), second.deps);
     expect(written).toEqual(
       [
-        ...TARGETS.map((target) => `clawtrate-engine-${VERSION}-${target}.tar.gz`).sort(),
-        "SHA256SUMS",
-        "feed.json",
+        ...TARGETS.map((target) => `clawtrate-engine-${VERSION}-${target}.tar.gz`),
+        SUMS_FILE,
+        FEED_FILE,
       ].sort(),
     );
     expect(tree(outOf(first.root))).toEqual(written);
@@ -297,7 +400,6 @@ describe("an unsigned package", () => {
       const file = (path: string) => entries.find((entry) => entry.path === `${top}/${path}`)!.data;
       expect(file("bin/clawtrate-engine").toString()).toBe(LAUNCHER);
       expect(file("lib/node").toString()).toBe(`node for ${target}\n`);
-      expect(file("lib/engine.mjs").toString()).toBe(`// engine ${VERSION}\n`);
       expect(file("LICENSES/node-LICENSE").toString()).toBe("Node.js licence\n");
       expect(file("LICENSES/THIRD-PARTY-NOTICES.txt").toString()).toBe("Third-party notices\n");
       expect(JSON.parse(file("manifest.json").toString())).toEqual({
@@ -307,19 +409,70 @@ describe("an unsigned package", () => {
         target,
       });
     }
-    // Built once, with the version; no secret read, nothing signed.
+    // Built once, with the version and no team; no secret read, nothing signed.
     const tools = first.calls.map((call) => call.command);
-    expect(first.calls.filter((call) => call.command === "pnpm")).toHaveLength(1);
-    expect(first.calls.find((call) => call.command === "pnpm")!.env!.CLAWTRATE_ENGINE_VERSION).toBe(
-      VERSION,
-    );
+    const builds = first.calls.filter((call) => call.command === "pnpm");
+    expect(builds).toHaveLength(1);
+    expect(builds[0]!.env!.CLAWTRATE_ENGINE_VERSION).toBe(VERSION);
+    expect(builds[0]!.env).not.toHaveProperty("CLAWTRATE_ENGINE_TEAM_ID");
     expect(tools).not.toContain("fleet");
     expect(tools).not.toContain("/usr/bin/codesign");
-    // The downloads are cached beside the output, and the work folder is gone.
-    expect(readdirSync(dirname(outOf(first.root))).sort()).toEqual([VERSION, "node-downloads"]);
+    // The downloads are in the user's cache, and the work folder is gone.
+    expect(readdirSync(dirname(outOf(first.root)))).toEqual([VERSION]);
+    expect(tree(first.cache)).toEqual(TARGETS.map((target) => nodeTarball(target)).sort());
   });
 
-  it("writes the feed and the sums for the tarballs it wrote", async () => {
+  it("writes tarballs that update's listing rules accept", async () => {
+    const { root, deps } = world({ platform: "linux" });
+    await packageEngine(parseOptions(["--version", VERSION, "--unsigned"], root), deps);
+    for (const target of TARGETS) {
+      const top = `clawtrate-engine-${VERSION}-${target}`;
+      const entries = readTarGz(readFileSync(join(outOf(root), `${top}.tar.gz`)));
+      expect(listingProblems(entries, top), target).toEqual([]);
+    }
+    // The check itself finds each kind of problem.
+    const entry = (path: string, type = "0") => ({ path, type }) as ReadEntry;
+    expect(
+      listingProblems(
+        [
+          entry("t/"),
+          entry("t/a", "2"),
+          entry("t/b", "1"),
+          entry("/t/c"),
+          entry("t/../d"),
+          entry("t/E"),
+          entry("t/e"),
+          entry("u/f"),
+        ],
+        "t",
+      ),
+    ).toEqual([
+      "top folders t, , u",
+      "t/a is of type 2",
+      "t/b is of type 1",
+      "/t/c is absolute",
+      "t/../d holds ..",
+      "t/e and t/E differ only in case",
+    ]);
+  });
+
+  it("leaves the team unset even when the environment names one, and takes an engine that says none", async () => {
+    const w = world({ platform: "linux", reportTeam: () => ({}) });
+    w.deps.env = { ...w.deps.env, CLAWTRATE_ENGINE_TEAM_ID: TEAM };
+    await packageEngine(parseOptions(["--version", VERSION, "--unsigned"], w.root), w.deps);
+    const build = w.calls.find((call) => call.command === "pnpm")!;
+    expect(build.env).not.toHaveProperty("CLAWTRATE_ENGINE_TEAM_ID");
+  });
+
+  it("refuses an unsigned engine that says it has a team", async () => {
+    const w = world({ platform: "linux", reportTeam: () => ({ team: TEAM }) });
+    await expect(
+      packageEngine(parseOptions(["--version", VERSION, "--unsigned"], w.root), w.deps),
+    ).rejects.toThrow("The built engine does not say its team is null.");
+    expect(existsSync(outOf(w.root))).toBe(false);
+  });
+
+  it("writes the feed and the sums under the engine's own names", async () => {
     const { root, deps } = world({ platform: "linux" });
     await packageEngine(
       parseOptions(
@@ -329,7 +482,7 @@ describe("an unsigned package", () => {
       deps,
     );
     const out = outOf(root);
-    const feed = JSON.parse(readFileSync(join(out, "feed.json"), "utf8"));
+    const feed = JSON.parse(readFileSync(join(out, FEED_FILE), "utf8"));
     const tarball = (target: EngineTarget) =>
       readFileSync(join(out, `clawtrate-engine-${VERSION}-${target}.tar.gz`));
     expect(feed).toEqual({
@@ -347,14 +500,16 @@ describe("an unsigned package", () => {
         ]),
       ),
     });
-    expect(readFileSync(join(out, "SHA256SUMS"), "utf8")).toBe(
+    expect(readFileSync(join(out, SUMS_FILE), "utf8")).toBe(
       (["darwin-arm64", "linux-x64"] as const)
         .map(
           (target) => `${sha256(tarball(target))}  clawtrate-engine-${VERSION}-${target}.tar.gz\n`,
         )
         .join(""),
     );
-    expect(existsSync(join(out, "feed.json.sig"))).toBe(false);
+    // The desktop beta's own names on the same release stay its own.
+    for (const name of ["feed.json", "SHA256SUMS", SIGNATURE_FILE])
+      expect(existsSync(join(out, name)), name).toBe(false);
   });
 });
 
@@ -379,18 +534,29 @@ describe("the feed's signature", () => {
       "The feed's signature does not verify against the engine's public key.",
     );
   });
+
+  it("is checked against a key the engine's update-keys.ts lists, once that file exists", () => {
+    const file = join(ROOT, "packages/engine/src/update-keys.ts");
+    if (!existsSync(file)) return;
+    const body = FEED_PUBLIC_KEY.split("\n").filter((line) => line && !line.startsWith("-----"));
+    expect(body).toHaveLength(1);
+    expect(readFileSync(file, "utf8"), "update-keys.ts lists FEED_PUBLIC_KEY").toContain(body[0]);
+  });
 });
 
 describe("a signed package", () => {
-  it("signs and notarizes the macOS Node.js and signs the feed", async () => {
+  it("signs and notarizes the macOS Node.js, builds for the pinned team, and signs the feed", async () => {
     const w = world();
     const written = await packageEngine(parseOptions(["--version", VERSION], w.root), w.deps);
-    expect(written).toContain("feed.json.sig");
+    expect(written).toContain(SIGNATURE_FILE);
     const out = outOf(w.root);
-    const feed = readFileSync(join(out, "feed.json"));
-    const sig = Buffer.from(readFileSync(join(out, "feed.json.sig"), "utf8").trim(), "base64");
+    const feed = readFileSync(join(out, FEED_FILE));
+    const sig = Buffer.from(readFileSync(join(out, SIGNATURE_FILE), "utf8").trim(), "base64");
     expect(verify(null, feed, w.feedPublicKey, sig)).toBe(true);
+    expect(Object.keys(JSON.parse(String(feed)).files)).toEqual([...TARGETS].sort());
 
+    const build = w.calls.find((call) => call.command === "pnpm")!;
+    expect(build.env!.CLAWTRATE_ENGINE_TEAM_ID).toBe(TEAM);
     const signs = w.calls.filter(
       (call) => call.command === "/usr/bin/codesign" && call.args.includes("--sign"),
     );
@@ -415,13 +581,100 @@ describe("a signed package", () => {
         `node for ${target}\n${target.startsWith("darwin") ? "signed\n" : ""}`,
       );
     }
-    // Every secret was read from the vault and none reached a tool's arguments or environment.
-    const read = w.calls.filter((call) => call.command === "fleet").map((call) => call.args[2]);
-    expect(read).toEqual([...SECRET_NAMES, FEED_KEY_NAME]);
+    // Nothing here makes a tag or reaches GitHub.
+    expect(w.calls.filter((call) => call.command === "gh")).toEqual([]);
+    expect(
+      w.calls.filter((call) => call.command === "git").map((call) => call.args[0]),
+    ).not.toContain("tag");
     // The search list is back, the signing folder and the lock are gone.
     expect(w.searchList()).toEqual(w.original);
     expect(tree(w.state).filter((name) => name.startsWith("clawtrate-signing-"))).toEqual([]);
     expect(tree(join(w.state, "locks"))).toEqual([]);
+  });
+
+  it("gives no vault value to any tool's arguments or environment", async () => {
+    const w = world();
+    await packageEngine(parseOptions(["--version", VERSION], w.root), w.deps);
+    const read = w.calls.filter((call) => call.command === "fleet").map((call) => call.args[2]);
+    expect(read).toEqual([...SECRET_NAMES, FEED_KEY_NAME]);
+    const seen = w.calls.map((call) => ({
+      call: `${call.command} ${call.args.slice(0, 2).join(" ")}`,
+      text: [
+        call.command,
+        ...call.args,
+        ...Object.entries(call.env ?? {}).flatMap(([name, value]) => [name, value ?? ""]),
+      ].join("\0"),
+    }));
+    const leaks: string[] = [];
+    for (const [name, value] of Object.entries(w.vault)) {
+      const lines = value.split(/\r?\n/).filter((line) => line.trim().length > 0);
+      const needles = [
+        value,
+        Buffer.from(value).toString("base64"),
+        ...(lines.length > 1 ? lines : []),
+      ];
+      for (const { call, text } of seen)
+        for (const needle of needles)
+          if (text.includes(needle)) leaks.push(`${name} reached ${call}`);
+    }
+    expect(leaks).toEqual([]);
+  });
+
+  it("builds nothing when the Developer ID is not the pinned team", async () => {
+    const w = world({ identityTeam: "ZZZZZ99999" });
+    await expect(
+      packageEngine(parseOptions(["--version", VERSION], w.root), w.deps),
+    ).rejects.toThrow(`The Developer ID is team ZZZZZ99999, not the pinned team ${TEAM}.`);
+    expect(existsSync(outOf(w.root))).toBe(false);
+    expect(w.searchList()).toEqual(w.original);
+  });
+
+  it("refuses an engine that does not say the team it was built with", async () => {
+    const w = world({ reportTeam: () => ({ team: null }) });
+    await expect(
+      packageEngine(parseOptions(["--version", VERSION], w.root), w.deps),
+    ).rejects.toThrow(`The built engine does not say its team is ${TEAM}.`);
+    // An engine from before `update`, which says no team at all, is no signed release either.
+    const old = world({ reportTeam: () => ({}) });
+    await expect(
+      packageEngine(parseOptions(["--version", VERSION], old.root), old.deps),
+    ).rejects.toThrow(`The built engine does not say its team is ${TEAM}.`);
+  });
+
+  it("refuses a signed feed that would not list all four targets", async () => {
+    const w = world();
+    await expect(
+      packageEngine(
+        parseOptions(["--version", VERSION, "--targets", "darwin-arm64,darwin-x64"], w.root),
+        w.deps,
+      ),
+    ).rejects.toThrow(
+      "A signed feed lists all four targets: leave out --targets, or pass --unsigned.",
+    );
+    expect(w.calls).toEqual([]);
+  });
+
+  it("writes nothing once a SIGTERM comes while notarytool waits", async () => {
+    const listeners = process.listenerCount("SIGTERM");
+    const w = world({
+      // Delivered while the tool blocks, as a real signal is: its handler can only run later.
+      duringNotary: () =>
+        isMainThread ? process.kill(process.pid, "SIGTERM") : process.emit("SIGTERM", "SIGTERM"),
+    });
+    await expect(
+      packageEngine(parseOptions(["--version", VERSION], w.root), w.deps),
+    ).rejects.toThrow("Stopped by SIGTERM. Nothing was written.");
+    expect(w.exits).toEqual([130]);
+    expect(readdirSync(dirname(outOf(w.root)))).toEqual([]);
+    // Nothing was verified or signed after the stop.
+    const afterNotary = w.calls.slice(
+      w.calls.findIndex((call) => call.command === XCRUN && call.args[1] === "submit") + 1,
+    );
+    expect(afterNotary.filter((call) => call.command === "/usr/bin/codesign")).toEqual([]);
+    expect(w.searchList()).toEqual(w.original);
+    expect(tree(w.state).filter((name) => name.startsWith("clawtrate-signing-"))).toEqual([]);
+    expect(tree(join(w.state, "locks"))).toEqual([]);
+    expect(process.listenerCount("SIGTERM")).toBe(listeners);
   });
 
   it("leaves nothing written when a secret is missing", async () => {
@@ -437,12 +690,12 @@ describe("a signed package", () => {
   });
 
   it("leaves nothing written when only the feed key is missing", async () => {
-    const w = world({ platform: "darwin" });
+    const w = world();
     const runner = w.deps.runner;
     w.deps.runner = (command, args, opts) =>
       command === "fleet" && args[2] === FEED_KEY_NAME ? failed() : runner(command, args, opts);
     await expect(
-      packageEngine(parseOptions(["--version", VERSION, "--targets", "linux-x64"], w.root), w.deps),
+      packageEngine(parseOptions(["--version", VERSION], w.root), w.deps),
     ).rejects.toThrow(`The vault has no value for ${FEED_KEY_NAME}. Nothing was written.`);
     expect(existsSync(join(w.root, ".release"))).toBe(false);
   });
@@ -452,12 +705,7 @@ describe("a signed package", () => {
     await expect(
       packageEngine(parseOptions(["--version", VERSION], w.root), w.deps),
     ).rejects.toThrow("Apple's notary service did not accept the engine's Node.js (Invalid).");
-    expect(tree(dirname(outOf(w.root)))).toEqual(
-      [
-        "node-downloads",
-        ...TARGETS.map((target) => `node-downloads/${nodeTarball(target)}`),
-      ].sort(),
-    );
+    expect(readdirSync(dirname(outOf(w.root)))).toEqual([]);
     expect(w.searchList()).toEqual(w.original);
     expect(tree(join(w.state, "locks"))).toEqual([]);
   });
@@ -471,6 +719,26 @@ describe("a signed package", () => {
     );
     expect(w.calls).toEqual([]);
     expect(existsSync(join(w.root, ".release"))).toBe(false);
+  });
+});
+
+describe("the work folder", () => {
+  it("is cleared at the start when a run that ended left it, and kept while its run lives", async () => {
+    const w = world({ platform: "linux" });
+    const parent = dirname(outOf(w.root));
+    const leftover = (name: string, pid?: number) => {
+      mkdirSync(join(parent, name), { recursive: true });
+      writeFileSync(join(parent, name, "marker"), "");
+      if (pid !== undefined) writeFileSync(join(parent, name, "pid"), String(pid));
+    };
+    const ended = spawnSync(process.execPath, ["-e", ""]).pid;
+    leftover(".engine-package-ended1", ended);
+    leftover(".engine-package-living", process.ppid);
+    leftover(".engine-package-nopid0");
+    await packageEngine(parseOptions(["--version", VERSION, "--unsigned"], w.root), w.deps);
+    expect(readdirSync(parent).sort()).toEqual(
+      [".engine-package-living", ".engine-package-nopid0", VERSION].sort(),
+    );
   });
 });
 

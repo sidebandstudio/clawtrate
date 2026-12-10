@@ -7,6 +7,7 @@ import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync 
 import { join } from "node:path";
 import { TEAM_ID } from "./beta-files.ts";
 import type { EngineTarget } from "./engine-pins.ts";
+import type { Stopping } from "./engine-stop.ts";
 import {
   clearLeftovers,
   NOTARY_PROFILE,
@@ -106,18 +107,23 @@ export function verifyNode(runner: Run, file: string, teamId: string): void {
 
 /**
  * Signs every macOS `lib/node` in `nodes` with the Developer ID from `secrets`, notarizes them
- * together in one zip and verifies each. Under this user's release lock; the release keychain
- * is on the search list only while codesign runs, and every way out puts the list back first.
- * A bare binary has nowhere to staple a ticket: Gatekeeper finds it online.
+ * together in one zip and verifies each is signed by `team`, the team the engine was built to
+ * expect. Under this user's release lock; the release keychain is on the search list only while
+ * codesign runs, and every way out, a signal included, puts the list back first. After each
+ * outside step a queued signal gets to run (`stopping.checkpoint`). A bare binary has nowhere to
+ * staple a ticket: Gatekeeper finds it online.
  */
-export function signMacNodes(
+export async function signMacNodes(
   runner: Run,
   secrets: Secrets,
   state: string,
   nodes: ReadonlyArray<{ target: EngineTarget; file: string }>,
-): void {
+  team: string,
+  stopping: Stopping,
+): Promise<void> {
   const release = takeReleaseLock(state);
   let keep = false;
+  let forget = () => {};
   try {
     // A run killed outright left its folder; its search list goes back first.
     clearLeftovers(runner, state);
@@ -142,17 +148,17 @@ export function signMacNodes(
         console.error(`Kept ${temp}: the next release restores the search list from it.`);
       }
     };
-    const interrupted = () => {
+    forget = stopping.onStop(() => {
       finish();
       if (!keep) release();
-      process.exit(130);
-    };
-    process.on("exit", finish);
-    process.on("SIGINT", interrupted);
-    process.on("SIGTERM", interrupted);
+    });
     try {
       const signing = signingKeychain(runner, secrets, temp);
+      await stopping.checkpoint();
+      if (signing.teamId !== team)
+        stop(`The Developer ID is team ${signing.teamId}, not the pinned team ${team}.`);
       searchListForBuild(runner, signing.keychain, temp, (put) => (restore = put));
+      await stopping.checkpoint();
       for (const { target, file } of nodes) {
         const signed = runner(CODESIGN, [
           "--force",
@@ -169,9 +175,11 @@ export function signMacNodes(
           NODE_ENTITLEMENTS,
           file,
         ]);
+        await stopping.checkpoint();
         if (signed.status !== 0) stop(`codesign could not sign the ${target} Node.js.`);
       }
       restore!();
+      await stopping.checkpoint();
       // One zip, one folder a target, so Apple sees both binaries in one submission.
       const folder = join(temp, "notarize");
       for (const { target, file } of nodes) {
@@ -180,8 +188,9 @@ export function signMacNodes(
         chmodSync(join(folder, target, "node"), 0o755);
       }
       const zip = join(temp, "engine-node.zip");
-      if (runner(DITTO, ["-c", "-k", "--keepParent", folder, zip]).status !== 0)
-        stop("Could not zip the signed Node.js for notarization.");
+      const zipped = runner(DITTO, ["-c", "-k", "--keepParent", folder, zip]);
+      await stopping.checkpoint();
+      if (zipped.status !== 0) stop("Could not zip the signed Node.js for notarization.");
       const submitted = runner(
         XCRUN,
         [
@@ -198,6 +207,7 @@ export function signMacNodes(
         ],
         { timeout: NOTARY_TIMEOUT },
       );
+      await stopping.checkpoint();
       let status: unknown;
       try {
         status = (JSON.parse(submitted.stdout) as { status?: unknown }).status;
@@ -208,16 +218,17 @@ export function signMacNodes(
         stop(
           `Apple's notary service did not accept the engine's Node.js (${typeof status === "string" ? status : "no answer"}).`,
         );
-      for (const { file } of nodes) verifyNode(runner, file, signing.teamId);
+      for (const { file } of nodes) {
+        verifyNode(runner, file, team);
+        await stopping.checkpoint();
+      }
       for (const { target } of nodes)
-        console.log(`${target}: Node.js signed by team ${signing.teamId} and notarized.`);
+        console.log(`${target}: Node.js signed by team ${team} and notarized.`);
     } finally {
       finish();
-      process.off("exit", finish);
-      process.off("SIGINT", interrupted);
-      process.off("SIGTERM", interrupted);
     }
   } finally {
+    forget();
     if (!keep) release();
   }
 }
