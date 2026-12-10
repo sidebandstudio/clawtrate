@@ -8,6 +8,7 @@ import {
   isEngineLink,
   isLoopback,
   parseEngineLink,
+  PIN_PATTERN,
   savedEngineUrl,
 } from "../src/index.ts";
 
@@ -56,6 +57,35 @@ describe("an engine's link", () => {
       expect(parseEngineLink(bad), bad).toBeNull();
     expect(isEngineLink("  CLAWTRATE://pair?host=x")).toBe(true);
     expect(isEngineLink("eyJ1cmwiOiJ3c3M6Ly9nYXRld2F5In0")).toBe(false);
+  });
+
+  it("carries the engine's pin for the local network, exactly as the engine writes one", () => {
+    // 32 bytes as base64url without padding: what the engine's pin is.
+    const pin = Buffer.alloc(32, 0xa7).toString("base64url");
+    const lan = `${dotted(192, 168, 1, 20)}:51234`;
+    expect(pin).toMatch(PIN_PATTERN);
+    expect(parseEngineLink(pairLink(lan, CODE, pin))).toEqual({
+      host: lan,
+      code: CODE,
+      url: `wss://${lan}/ws`,
+      loopback: false,
+      pin,
+    });
+    expect(engineLink(lan, CODE, pin)).toBe(pairLink(lan, CODE, pin));
+    // A link without one has none.
+    expect(parseEngineLink(pairLink(lan, CODE))).not.toHaveProperty("pin");
+    for (const bad of [
+      pin.slice(1), // 42 characters
+      `${pin}A`, // 44
+      `${pin}=`, // padded
+      `${pin.slice(0, 42)}B`, // a last character no 32 bytes end with
+      pin.replace(/^./, "+"), // base64, not base64url
+      "",
+    ]) {
+      expect(parseEngineLink(pairLink(lan, CODE, bad)), bad).toBeNull();
+    }
+    // Given twice, it is refused, even the same twice.
+    expect(parseEngineLink(`${pairLink(lan, CODE, pin)}&pin=${pin}`)).toBeNull();
   });
 
   it("takes only 127.0.0.1, localhost and [::1] as this device, and dials any other spelling encrypted, as written", () => {

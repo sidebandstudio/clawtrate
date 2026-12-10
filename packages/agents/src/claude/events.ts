@@ -207,10 +207,10 @@ export function failureOf(
   const message = text.trim() === "" ? {} : { message: text };
   const status = result.subtype === "success" ? result.api_error_status : undefined;
   if (status === 429 || lastError === "rate_limit" || limit?.status === "rejected") {
-    const resetsAt = limit?.resetsAt;
+    const resetsAt = isoFromSeconds(limit?.resetsAt);
     return {
       kind: "usage_limit",
-      ...(resetsAt === undefined ? {} : { resetsAt: new Date(resetsAt * 1000).toISOString() }),
+      ...(resetsAt === undefined ? {} : { resetsAt }),
       ...message,
     };
   }

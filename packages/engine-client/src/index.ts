@@ -26,6 +26,7 @@ export {
   isEngineLink,
   isLoopback,
   parseEngineLink,
+  PIN_PATTERN,
   savedEngineUrl,
   type EngineLink,
 } from "./link.ts";

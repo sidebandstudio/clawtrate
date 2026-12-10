@@ -102,8 +102,16 @@ async function tunnelOn(box: Box, signal: StopSignal | undefined): Promise<Phone
   );
   if (!isWhole(answer) || answer.code !== 0) return null;
   const said = lastJsonObject(answer.stdout);
-  if (said?.on !== true || typeof said.host !== "string" || typeof said.port !== "number")
-    return null;
-  if (!PHONE_HOST_PATTERN.test(said.host) || !PHONE_PORTS.includes(said.port)) return null;
-  return { host: said.host, port: said.port };
+  if (said?.on !== true) return null;
+  return phoneAddressOf(said.host, said.port);
+}
+
+/**
+ * The phone's address from what an engine said, or null: a host that passes `PHONE_HOST_PATTERN`
+ * and a port in `PHONE_PORTS`. What `keepRunning`'s `phone` and `phoneCode` both check.
+ */
+export function phoneAddressOf(host: unknown, port: unknown): PhoneAddress | null {
+  if (typeof host !== "string" || typeof port !== "number") return null;
+  if (!PHONE_HOST_PATTERN.test(host) || !PHONE_PORTS.includes(port)) return null;
+  return { host, port };
 }

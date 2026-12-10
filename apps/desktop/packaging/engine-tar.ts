@@ -1,6 +1,7 @@
-// The tarballs `pnpm engine:package` writes and the Node.js tarballs it reads. Written here, not
-// by the system's `tar`, whose flags and output differ between macOS and Linux: the same entries
-// give the same bytes on every computer with the same Node.js.
+// The tarballs `pnpm engine:package` writes, and the archives it reads: Node.js tarballs and the
+// `ar` archives Debian packages are. Written here, not by the system's `tar` or `ar`, whose flags
+// and output differ between macOS and Linux: the same entries give the same bytes on every
+// computer with the same Node.js.
 import { gzipSync, gunzipSync } from "node:zlib";
 
 /** One entry to write: a file with its bytes, or a folder (a path ending in `/`, no data). */
@@ -85,10 +86,12 @@ export function gzipFixed(bytes: Uint8Array): Buffer {
   return out;
 }
 
-/** One entry read back: its path, type (`0` a file, `5` a folder, …), mode and bytes. */
+/** One entry read back: its path, type (`0` file, `2` link, `5` folder, …), mode and bytes. */
 export interface ReadEntry {
   path: string;
   type: string;
+  /** What a link (`1` or `2`) points to; empty for other entries. */
+  linkname: string;
   mode: number;
   uid: number;
   gid: number;
@@ -116,11 +119,11 @@ function number(block: Buffer, offset: number, length: number): number {
 }
 
 /**
- * Every entry of a gzipped tarball, with pax (`x`) and GNU (`L`) long names applied. The
- * archive's own headers that carry them, and global (`g`) ones, are not listed.
+ * Every entry of a tarball, with pax (`x`) and GNU (`L`) long names applied. The archive's own
+ * headers that carry them, and global (`g`) ones, are not listed.
  */
-export function readTarGz(gz: Uint8Array): ReadEntry[] {
-  const tar = gunzipSync(gz);
+export function readTar(bytes: Uint8Array): ReadEntry[] {
+  const tar = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const entries: ReadEntry[] = [];
   let longName: string | null = null;
   for (let at = 0; at + BLOCK <= tar.length;) {
@@ -147,6 +150,7 @@ export function readTarGz(gz: Uint8Array): ReadEntry[] {
     entries.push({
       path: longName ?? (prefix ? `${prefix}/${name}` : name),
       type,
+      linkname: text(block, 157, 100),
       mode: number(block, 100, 8),
       uid: number(block, 108, 8),
       gid: number(block, 116, 8),
@@ -158,4 +162,44 @@ export function readTarGz(gz: Uint8Array): ReadEntry[] {
     longName = null;
   }
   return entries;
+}
+
+/** Every entry of a gzipped tarball, as `readTar` reads them. */
+export const readTarGz = (gz: Uint8Array): ReadEntry[] => readTar(gunzipSync(gz));
+
+/** One member of an `ar` archive: its name and bytes. */
+export interface ArMember {
+  name: string;
+  data: Buffer;
+}
+
+const AR_MAGIC = "!<arch>\n";
+const AR_HEADER = 60;
+
+/**
+ * The members of a common `ar` archive, as a Debian package is one: the magic line, then each
+ * member's 60-byte header (name, times, owner, mode, decimal size, "`\n") and its bytes, padded
+ * to an even length. A GNU name's closing `/` is dropped. Throws on anything that doesn't fit.
+ */
+export function readAr(bytes: Uint8Array): ArMember[] {
+  const ar = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (ar.subarray(0, AR_MAGIC.length).toString("latin1") !== AR_MAGIC)
+    throw new Error("it does not start as an ar archive");
+  const members: ArMember[] = [];
+  for (let at = AR_MAGIC.length; at < ar.length;) {
+    if (at + AR_HEADER > ar.length) throw new Error("it ends inside a member's header");
+    const header = ar.subarray(at, at + AR_HEADER).toString("latin1");
+    const size = header.slice(48, 58).trim();
+    if (header.slice(58, 60) !== "`\n" || !/^\d{1,10}$/.test(size))
+      throw new Error("a member's header is not an ar header");
+    const start = at + AR_HEADER;
+    const end = start + Number(size);
+    if (end > ar.length) throw new Error("it ends inside a member");
+    members.push({
+      name: header.slice(0, 16).trim().replace(/\/$/, ""),
+      data: ar.subarray(start, end),
+    });
+    at = end + (end % 2);
+  }
+  return members;
 }
