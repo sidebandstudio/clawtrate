@@ -1,8 +1,20 @@
 // A home in a folder the person chooses, rather than one found where OpenClaw or Hermes keep it.
 // Only what the folder is, and the names of two entries in it, are looked at: nothing is read.
-import { lstatSync, type Stats } from "node:fs";
-import { join, parse, sep } from "node:path";
+import { lstatSync, realpathSync, type Stats } from "node:fs";
+import { join, parse, resolve, sep } from "node:path";
 import { WHY, findInside, isFile } from "./files.ts";
+
+const isInside = (path: string, folder: string): boolean =>
+  path === folder || path.startsWith(folder.endsWith(sep) ? folder : `${folder}${sep}`);
+
+/** `path` as the system names it; resolved as given when it can't be. */
+function realOrResolved(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return resolve(path);
+  }
+}
 
 /**
  * The product whose home `dir` is, or undefined when it is not one the reader takes. `dir` must
@@ -10,9 +22,15 @@ import { WHY, findInside, isFile } from "./files.ts";
  * following a link, and none may be one, the way the reader walks below each root; the last must
  * be a folder of the user this process runs as (where the system has users by number). An
  * OpenClaw home has `openclaw.json`, a file or a link to one as OpenClaw reads it; a Hermes home
- * has a plain `config.yaml` or `state.db` at its top. A folder with both is OpenClaw's.
+ * has a plain `config.yaml` or `state.db` at its top. A folder with both is OpenClaw's. A folder
+ * that is one of `keepOut`, or inside one, as the system resolves them, is refused: the caller's
+ * own folders, where what it writes could pass for a home.
  */
-export function chosenHomeKind(dir: string): "openclaw" | "hermes" | undefined {
+export function chosenHomeKind(
+  dir: string,
+  keepOut: readonly string[],
+): "openclaw" | "hermes" | undefined {
+  if (keepOut.some((folder) => isInside(dir, realOrResolved(folder)))) return undefined;
   const { root } = parse(dir);
   let path = root;
   let stat: Stats | undefined;

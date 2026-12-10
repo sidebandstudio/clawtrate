@@ -130,10 +130,10 @@ describe("a folder the person chooses", () => {
     write(join(root, "hermes-db/state.db"), "");
     write(join(root, "both/openclaw.json"), "{}");
     write(join(root, "both/config.yaml"), "");
-    expect(chosenHomeKind(join(root, "claw"))).toBe("openclaw");
-    expect(chosenHomeKind(join(root, "hermes"))).toBe("hermes");
-    expect(chosenHomeKind(join(root, "hermes-db"))).toBe("hermes");
-    expect(chosenHomeKind(join(root, "both"))).toBe("openclaw");
+    expect(chosenHomeKind(join(root, "claw"), [])).toBe("openclaw");
+    expect(chosenHomeKind(join(root, "hermes"), [])).toBe("hermes");
+    expect(chosenHomeKind(join(root, "hermes-db"), [])).toBe("hermes");
+    expect(chosenHomeKind(join(root, "both"), [])).toBe("openclaw");
   });
 
   it("is refused through a link on the way, as not a home, as a file, or gone", () => {
@@ -143,13 +143,29 @@ describe("a folder the person chooses", () => {
     symlinkSync(join(root, "real/claw"), join(root, "last"));
     write(join(root, "plain/notes.md"), "");
     write(join(root, "settings-folder/openclaw.json/inside"), "");
-    expect(chosenHomeKind(join(root, "real/claw"))).toBe("openclaw");
-    expect(chosenHomeKind(join(root, "via/claw"))).toBeUndefined();
-    expect(chosenHomeKind(join(root, "last"))).toBeUndefined();
-    expect(chosenHomeKind(join(root, "plain"))).toBeUndefined();
-    expect(chosenHomeKind(join(root, "settings-folder"))).toBeUndefined();
-    expect(chosenHomeKind(join(root, "plain/notes.md"))).toBeUndefined();
-    expect(chosenHomeKind(join(root, "gone"))).toBeUndefined();
+    expect(chosenHomeKind(join(root, "real/claw"), [])).toBe("openclaw");
+    expect(chosenHomeKind(join(root, "via/claw"), [])).toBeUndefined();
+    expect(chosenHomeKind(join(root, "last"), [])).toBeUndefined();
+    expect(chosenHomeKind(join(root, "plain"), [])).toBeUndefined();
+    expect(chosenHomeKind(join(root, "settings-folder"), [])).toBeUndefined();
+    expect(chosenHomeKind(join(root, "plain/notes.md"), [])).toBeUndefined();
+    expect(chosenHomeKind(join(root, "gone"), [])).toBeUndefined();
+  });
+});
+
+describe("a chosen folder the caller keeps out", () => {
+  it("is refused when it is one of them or inside one, as the system resolves them", () => {
+    const root = realTemp("chosen-");
+    write(join(root, "engine/config.yaml"), "");
+    write(join(root, "engine/bots/a/openclaw.json"), "{}");
+    write(join(root, "engine-other/config.yaml"), "");
+    symlinkSync(join(root, "engine"), join(root, "engine-link"));
+    const keepOut = [join(root, "engine-link")];
+    expect(chosenHomeKind(join(root, "engine"), keepOut)).toBeUndefined();
+    expect(chosenHomeKind(join(root, "engine/bots/a"), keepOut)).toBeUndefined();
+    // A folder whose name only starts the same is not inside it.
+    expect(chosenHomeKind(join(root, "engine-other"), keepOut)).toBe("hermes");
+    expect(chosenHomeKind(join(root, "engine/bots/a"), [])).toBe("openclaw");
   });
 });
 

@@ -89,6 +89,8 @@ interface FoundHome {
   dir: string;
   /** The Hermes profile `HERMES_HOME` names. */
   profile?: string;
+  /** In a folder the person chose, not where the engine looks. */
+  chosen?: true;
 }
 
 const hash = (text: string): string => createHash("sha256").update(text).digest("hex");
@@ -115,12 +117,16 @@ function findHomes(from: ImportFrom): FoundHome[] {
 
 /**
  * The home in the folder the person chose, or undefined when its path or the folder fails a check
- * (`isChosenPath`, `chosenHomeKind`). Nothing in it is read, and it is not kept.
+ * (`isChosenPath`, `chosenHomeKind`), or it is the engine's own folder or inside it (`keepOut`: the
+ * engine's home and its bots' folders, where a bot could write a home's settings). Nothing in it
+ * is read, and it is not kept.
  */
-function chosenHome(path: unknown): FoundHome | undefined {
+function chosenHome(path: unknown, keepOut: readonly string[]): FoundHome | undefined {
   if (!isChosenPath(path)) return undefined;
-  const product = chosenHomeKind(path);
-  return product === undefined ? undefined : { id: idOf(product, path), product, dir: path };
+  const product = chosenHomeKind(path, keepOut);
+  return product === undefined
+    ? undefined
+    : { id: idOf(product, path), product, dir: path, chosen: true };
 }
 
 /**
@@ -129,7 +135,9 @@ function chosenHome(path: unknown): FoundHome | undefined {
  */
 function readHome(found: FoundHome, from: ImportFrom): OpenClawHome {
   if (found.product === "openclaw") {
-    const workspaceDir = from.env.OPENCLAW_WORKSPACE_DIR;
+    // The environment's workspace is the running OpenClaw's: a chosen home, such as a backup,
+    // keeps its own `workspace`.
+    const workspaceDir = found.chosen ? undefined : from.env.OPENCLAW_WORKSPACE_DIR;
     return readOpenClawHome(found.dir, {
       home: from.home,
       checkArchives: false,
@@ -276,9 +284,13 @@ const NOT_AVAILABLE = "Importing is not available.";
  * The home `payload` names by its `home` id: a found one, or with `path` the one in that chosen
  * folder; "refused" when the chosen folder fails a check.
  */
-function lookup(from: ImportFrom, payload: Payload): FoundHome | "refused" | undefined {
+function lookup(
+  from: ImportFrom,
+  payload: Payload,
+  keepOut: readonly string[],
+): FoundHome | "refused" | undefined {
   if (payload.path === undefined) return findHomes(from).find((found) => found.id === payload.home);
-  const chosen = chosenHome(payload.path);
+  const chosen = chosenHome(payload.path, keepOut);
   if (chosen === undefined) return "refused";
   return chosen.id === payload.home ? chosen : undefined;
 }
@@ -303,13 +315,18 @@ export const IMPORT_UNAVAILABLE: {
 export function importReaders(options: {
   record: EngineRecord;
   importFrom: ImportFrom;
+  /** The engine's own home, never taken as a chosen home, nor anything inside it. */
+  engineHome: string;
+  /** The bots' folders, never taken as a chosen home either. */
+  botsRoot: string;
 }): Record<string, DirectRequest> {
-  const { record, importFrom } = options;
+  const { record, importFrom, engineHome, botsRoot } = options;
+  const keepOut = [engineHome, botsRoot];
   return {
     /** The homes found; with `path`, only the home in that folder, or the chosen folder's refusal. */
     "import.homes"(payload) {
       if (payload.path !== undefined) {
-        const chosen = chosenHome(payload.path);
+        const chosen = chosenHome(payload.path, keepOut);
         return chosen === undefined
           ? { refused: CHOSEN_REFUSED }
           : { value: { homes: [listed(chosen)] } };
@@ -318,7 +335,7 @@ export function importReaders(options: {
     },
 
     "import.preview"(payload) {
-      const found = lookup(importFrom, payload);
+      const found = lookup(importFrom, payload, keepOut);
       if (found === "refused") return { refused: CHOSEN_REFUSED };
       if (found === undefined) return { refused: "No such home." };
       const after = payload.after ?? 0;
@@ -505,9 +522,12 @@ export function importEffectHandlers(options: {
   record: EngineRecord;
   botsRoot: string;
   importFrom: ImportFrom;
+  /** The engine's own home, as `importReaders` takes it. */
+  engineHome: string;
   now?: () => number;
 }): Record<string, EffectHandler> {
-  const { record, botsRoot, importFrom, now = Date.now } = options;
+  const { record, botsRoot, importFrom, engineHome, now = Date.now } = options;
+  const keepOut = [engineHome, botsRoot];
 
   return {
     async "import.run"(effect): Promise<EffectReport | undefined> {
@@ -833,7 +853,7 @@ export function importEffectHandlers(options: {
       const row = record.view((state) => state.runningImport());
       if (row?.id !== importId) return undefined;
       if (row.stopRequested) return end("stopped");
-      const found = lookup(importFrom, effect.payload);
+      const found = lookup(importFrom, effect.payload, keepOut);
       if (found === undefined || found === "refused") return end("failed", "homeNotFound");
       let home: OpenClawHome;
       try {

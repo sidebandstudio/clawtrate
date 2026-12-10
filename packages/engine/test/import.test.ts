@@ -168,10 +168,12 @@ async function engine(
   const handlers = {
     ...runner.handlers,
     ...botEffectHandlers(record, botsRoot),
-    ...importEffectHandlers({ record, botsRoot, importFrom: from }),
+    ...importEffectHandlers({ record, botsRoot, importFrom: from, engineHome: home }),
   };
   const worker = record.startWorker({ handlers });
-  const server = await serve(record, { readers: importReaders({ record, importFrom: from }) });
+  const server = await serve(record, {
+    readers: importReaders({ record, importFrom: from, engineHome: home, botsRoot }),
+  });
   return { home, record, botsRoot, worker, opened, agent, peer: await owner(server.port) };
 }
 
@@ -570,7 +572,12 @@ describe("bringing bots over", () => {
     scopes.withoutManage = true;
     onTestFinished(() => void (scopes.withoutManage = false));
     const { port } = await serve(e.record, {
-      readers: importReaders({ record: e.record, importFrom: { home: made.root, env: {} } }),
+      readers: importReaders({
+        record: e.record,
+        importFrom: { home: made.root, env: {} },
+        engineHome: e.home,
+        botsRoot: e.botsRoot,
+      }),
     });
     const peer = await connect(port);
     peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
@@ -840,7 +847,12 @@ describe("bringing bots over", () => {
     const worker = record.startWorker({
       handlers: {
         ...botEffectHandlers(record, botsRoot),
-        ...importEffectHandlers({ record, botsRoot, importFrom: from }),
+        ...importEffectHandlers({
+          record,
+          botsRoot,
+          importFrom: from,
+          engineHome: join(botsRoot, ".."),
+        }),
       },
     });
     await worker.drain();
@@ -1794,22 +1806,96 @@ describe("what the bring-over panel reads", () => {
         refused: CHOSEN_REFUSED,
       });
     }
-    // The command refuses what the text shows; a folder that fails on the disk fails its run.
+    // The command refuses what the text shows.
     const start = { home, bots: ["x"], agent: "codex" };
     expect(await ask(e.peer, "command", "import.start", { ...start, path: "openclaw" })).toEqual({
       refused: CHOSEN_REFUSED,
     });
-    const linked = join(real, "via/openclaw");
+  });
+
+  it("checks a chosen folder on the disk again when the import runs: a link put on the way ends it", async () => {
+    const made = makeHome();
+    const real = realpathSync(made.root);
+    const path = join(real, "openclaw");
+    const e = await findsNone();
+    // The id and the bots the engine gave for the folder as it was.
+    const { homes } = (await ask(e.peer, "read", "import.homes", { path })) as Homes;
+    const home = homes[0]?.id as string;
+    const preview = (await ask(e.peer, "read", "import.preview", { home, path })) as Preview;
+    const bots = preview.bots.map((bot) => bot.source);
+    expect(bots).toHaveLength(2);
+    // The folder moves, and a link to it takes its place: the same path, now through a link.
+    renameSync(path, join(real, "moved"));
+    symlinkSync(join(real, "moved"), path);
     const started = (await ask(e.peer, "command", "import.start", {
-      ...start,
-      path: linked,
+      home,
+      path,
+      bots,
+      agent: "codex",
     })) as string[];
+    // Taken: the command checks only the path's text.
+    expect(Array.isArray(started)).toBe(true);
     await e.worker.drain();
     expect(e.record.view((state) => state.importRow(started[0] as string))).toMatchObject({
       status: "failed",
       failure: "homeNotFound",
     });
     expect(e.record.shell().bots).toEqual([]);
+  });
+
+  it("brings a chosen home's default bot over from its own workspace, not the running OpenClaw's", async () => {
+    const made = makeHome();
+    const live = realpathSync(tempDir("live-workspace-"));
+    write(join(live, "AGENTS.md"), "# The running OpenClaw's\n");
+    write(join(live, "SOUL.md"), "# Live soul\n");
+    const e = await engine({ home: tempDir("person-"), env: { OPENCLAW_WORKSPACE_DIR: live } });
+    const path = realpathSync(made.dir);
+    const { homes } = (await ask(e.peer, "read", "import.homes", { path })) as Homes;
+    const home = homes[0]?.id as string;
+    const preview = (await ask(e.peer, "read", "import.preview", { home, path })) as {
+      bots: { source: string; files: number }[];
+    };
+    // Its own workspace's seven files, not the two in the running one's.
+    expect(preview.bots[0]?.files).toBe(7);
+    const made2 = (await ask(e.peer, "command", "import.start", {
+      home,
+      path,
+      bots: preview.bots.map((bot) => bot.source),
+      agent: "codex",
+    })) as string[];
+    await e.worker.drain();
+    expect(e.record.view((state) => state.importRow(made2[0] as string))?.status).toBe("done");
+    const botId = e.record.shell().bots[0]?.id as string;
+    expect(readFileSync(join(e.botsRoot, botId, "AGENTS.md"))).toEqual(
+      readFileSync(join(made.mainWorkspace, "AGENTS.md")),
+    );
+    expect(readFileSync(join(e.botsRoot, botId, "SOUL.md"), "utf8")).not.toContain("Live");
+  });
+
+  it("refuses the engine's own home and its bots' folders as a chosen home", async () => {
+    const e = await findsNone();
+    const engineHome = realpathSync(e.home);
+    const botsRoot = realpathSync(e.botsRoot);
+    // What a bot could write in its own folder, or one written in the engine's home.
+    write(join(engineHome, "config.yaml"), "model: openai/gpt-5.5\n");
+    write(join(botsRoot, "a-bot/config.yaml"), "model: openai/gpt-5.5\n");
+    write(join(botsRoot, "a-bot/nested/openclaw.json"), "{}");
+    for (const path of [
+      engineHome,
+      botsRoot,
+      join(botsRoot, "a-bot"),
+      join(botsRoot, "a-bot/nested"),
+    ]) {
+      expect(await ask(e.peer, "read", "import.homes", { path }), path).toEqual({
+        refused: CHOSEN_REFUSED,
+      });
+    }
+    // The same kind of folder elsewhere is a home.
+    const elsewhere = realpathSync(tempDir("hermes-like-"));
+    write(join(elsewhere, "config.yaml"), "model: openai/gpt-5.5\n");
+    expect(await ask(e.peer, "read", "import.homes", { path: elsewhere })).toEqual({
+      homes: [expect.objectContaining({ product: "hermes", readable: true })],
+    });
   });
 
   it("says why a home it lists can't be read: its folder, or its settings", async () => {
