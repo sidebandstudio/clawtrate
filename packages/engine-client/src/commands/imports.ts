@@ -31,7 +31,8 @@ interface Result {
   id: string;
   status: "running" | "done" | "failed" | "stopped";
   startedAt: number;
-  bots: { source: string; botId: string | null; came: Counts; left: Counts }[];
+  /** `made` when that run made the bot, absent when it only filled one already here. */
+  bots: { source: string; botId: string | null; made?: true; came: Counts; left: Counts }[];
 }
 interface Listed {
   botId: string;
@@ -117,25 +118,28 @@ export const IMPORT_COMMANDS = {
     return {
       id: result.id,
       status: result.status,
-      bots: result.bots.map(({ source, botId, came, left }) => ({
-        source,
-        botId,
-        came,
-        left,
-        paused: botId === null ? 0 : (paused.get(botId) ?? 0),
-      })),
+      // A bot the run made but that isn't ready (`left` has its `bot<Status>`) isn't here to open,
+      // though the engine gives its id for Undo.
+      bots: result.bots.map(({ source, botId: given, came, left }) => {
+        const botId = Object.keys(left).some((code) => /^bot[A-Z]/.test(code)) ? null : given;
+        return {
+          source,
+          botId,
+          came,
+          left,
+          paused: botId === null ? 0 : (paused.get(botId) ?? 0),
+        };
+      }),
     };
   },
   // The bots of `sources` the run made, each removed with its chats and routines. Made by the run
-  // is the engine's record, never a screen's: a bot made since the run started. One an earlier run
-  // made, which this run only added to, stays; one already gone is left as it is.
+  // is the engine's record (`made`), never a screen's. One an earlier run made, which this run only
+  // added to, stays; one already gone is left as it is.
   async importUndo({ importId, sources }, { client }) {
     const result = (await client.read("import.result", { importId })) as Result;
     const chosen = new Set(sources);
     for (const bot of result.bots) {
-      if (bot.botId === null || !chosen.has(bot.source)) continue;
-      const made = client.bot(bot.botId)?.createdAt;
-      if (made === undefined || made < result.startedAt) continue;
+      if (bot.made !== true || bot.botId === null || !chosen.has(bot.source)) continue;
       try {
         await client.command("bot.remove", { botId: bot.botId });
       } catch (error) {

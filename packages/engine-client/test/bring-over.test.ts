@@ -2,14 +2,16 @@
 // homes and bots it reads, the run's progress in the state, the routines that come over paused by
 // their reason, the line where a main chat ends, and Undo.
 import { realpathSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { makeHome } from "../../import/test/make-home.ts";
+import { makeHome, message, writeChat } from "../../import/test/make-home.ts";
 import { engine, peer, until } from "./engine.ts";
 
 async function broughtOver() {
   const made = makeHome();
-  const { address, clock } = await engine([], {
+  const { address } = await engine([], {
     importFrom: { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } },
   });
   const me = await peer(address);
@@ -34,7 +36,7 @@ async function broughtOver() {
   await until(me.client, (state) => state.engineImport === undefined);
   const result = await me.apply({ type: "importResult", importId });
   expect(result.status).toBe("done");
-  return { me, home, importId, result, preview, clock };
+  return { me, home, importId, result, preview, made };
 }
 
 describe("bringing bots over through the client", () => {
@@ -85,11 +87,21 @@ describe("bringing bots over through the client", () => {
     expect(left.map((bot) => bot.id)).toEqual([scout]);
   });
 
-  it("Undo of a later run leaves a bot an earlier run made", async () => {
-    const { me, home, result, clock } = await broughtOver();
+  it("Undo of a later run that only added chats leaves a bot an earlier run made", async () => {
+    const { me, home, result, made } = await broughtOver();
     const pebble = result.bots[0]!;
-    clock.advance(60_000);
-    // The screen still thinks Pebble is new, and brings it again: the engine finds it here.
+    // A new chat in Pebble's home since: the second run adds it to the Pebble already here.
+    const db = new DatabaseSync(join(made.dir, "agents/main/agent/openclaw-agent.sqlite"), {
+      enableForeignKeyConstraints: false,
+    });
+    const rows = [
+      { seq: 1, event: message("c1", "user", "Ping") },
+      { seq: 2, event: message("c2", "assistant", "Pong") },
+    ];
+    writeChat(db, "agent:main:discord:channel:7", { sessionId: "s-c", updatedAt: 12 }, [
+      { id: "s-c", rows },
+    ]);
+    db.close();
     const again = await me.apply({
       type: "importStart",
       home,
@@ -99,6 +111,7 @@ describe("bringing bots over through the client", () => {
     await until(me.client, (state) => state.engineImport === undefined);
     const second = await me.apply({ type: "importResult", importId: again.importId });
     expect(second.bots[0]!.botId).toBe(pebble.botId);
+    expect(second.bots[0]!.came.chats).toBe(1);
     await me.apply({ type: "importUndo", importId: again.importId, sources: [pebble.source] });
     await me.apply({ type: "refreshAccounts" });
     expect(me.client.state.bots.map((bot) => bot.id)).toContain(pebble.botId);
