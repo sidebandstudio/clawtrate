@@ -6,13 +6,19 @@
 /** A signal that ends a call early. A DOM or Node `AbortSignal` is one. */
 export interface StopSignal {
   readonly aborted: boolean;
+  /** Why it aborted: what an aborted call rejects with. */
+  readonly reason?: unknown;
   addEventListener(type: "abort", listener: () => void, options?: { once?: boolean }): void;
   removeEventListener(type: "abort", listener: () => void): void;
 }
 
 /** How long a call may take, and what ends it early. */
 export interface CallOptions {
-  /** When it aborts, the call's process is ended and its promise rejects with the signal's reason. */
+  /**
+   * When it aborts, the call's process is ended and its promise rejects with the signal's reason.
+   * A signal that is already aborted when a call starts ends that call at once, the same as an
+   * abort during it.
+   */
   readonly signal?: StopSignal;
   /** The call's time limit in milliseconds. Past it, the process is ended and `timedOut` is true. */
   readonly timeoutMs: number;
@@ -136,19 +142,43 @@ export const FORWARD_HOST = "127.0.0.1";
  * A forward that is held: a Unix socket of the app's own on this computer leads to the engine's
  * port on the box's loopback. Never a local TCP port, which another local process, another user's
  * included, could take between its choice and its bind, or connect to afterwards.
+ *
+ * The socket's path is in `ssh`'s arguments, so every local user can read it in the process list.
+ * The path is no secret: the socket's folder is what keeps the forward the app's own. The
+ * transport makes and keeps that folder so:
+ * - Its parent is private to the app's user: a per-user folder no other user can write into, never
+ *   a shared temporary folder such as `/tmp`.
+ * - It is made fresh for each forward, closed (mode 0700) from its creation, with nothing else in
+ *   it; `ssh` creates the socket inside it.
+ * - It stays, the app's own and closed, until `close()` is called, also when `ssh` ends on its own.
+ *   Once `forward()` has answered `forwarded`, only `close()` removes it, and the socket. So a path
+ *   the package handed on can never be taken by someone else while a caller may still dial it.
+ * - When `forward()` settles with anything but `forwarded` (a `forward-failed` answer, or a
+ *   rejection on an abort), the transport has removed the folder itself before it settles.
+ *
+ * Another program of the app's own user can reach the forward, as it can the folder; it cannot
+ * reach the pairing code, which only `connect`'s caller is given.
  */
 export interface Forward {
   readonly state: "forwarded";
   /**
-   * The socket's path. The transport makes a folder for it fresh, mode 0700, so only the app's own
-   * user can enter it, has `ssh` create the socket inside it, and removes the folder when the
-   * forward closes. "forwarded" means `ssh`'s own socket is there. An absolute path of printable
-   * ASCII characters, at most `SOCKET_PATH_LIMIT` bytes; the package refuses any other.
+   * The socket's path. "forwarded" means `ssh`'s own socket is there. The folder's privacy, its
+   * owner and what already is at the path are the transport's alone to guarantee: the package
+   * cannot see them. The package checks the path's text only, and refuses (closing the forward)
+   * one that is not absolute, holds a character that is not printable ASCII, is longer than
+   * `SOCKET_PATH_LIMIT` bytes, has a `.`, `..` or empty part (`//`), ends with `/`, or holds a `:`
+   * (which separates the parts of `ssh`'s `-L` argument).
    */
   readonly socketPath: string;
-  /** Resolves once with the `ssh` process's end, whether `close` ended it or it dropped. */
+  /**
+   * Resolves once with the `ssh` process's end, whether `close` ended it or it dropped. The
+   * package takes a rejection for an end as well.
+   */
   readonly ended: Promise<Answer>;
-  /** Ends the `ssh` process; resolves when it has exited. Closing twice is harmless. */
+  /**
+   * Ends the `ssh` process if it still runs, then removes the socket and its folder; resolves when
+   * both are done. Closing twice is harmless.
+   */
   close(): Promise<void>;
 }
 
@@ -207,8 +237,11 @@ export interface Transport {
   /**
    * `ssh <SSH_SAFE_OPTIONS> <SSH_QUIET_OPTIONS> -N -o ExitOnForwardFailure=yes
    * -L <socketPath>:<FORWARD_HOST>:<remotePort> -- <name>`: `ssh` creates the Unix socket at
-   * `socketPath`, in a folder the transport made fresh with mode 0700 (see `Forward`). Resolves once
-   * the socket is there, or with why it is not.
+   * `socketPath`, in a folder the transport made fresh and closed, inside a parent private to the
+   * app's user, and keeps until `close()`, also after `ssh` ends (see `Forward`). Resolves once the
+   * socket is there, or with why it is not. When it settles with anything but `forwarded` (a
+   * failed answer, a time-out, or a rejection on an abort), the transport has removed the folder
+   * itself before it settles; once `forwarded` is answered, only `close()` removes it.
    */
   forward(name: string, remotePort: number, options: CallOptions): Promise<Forward | ForwardFailed>;
   /**
