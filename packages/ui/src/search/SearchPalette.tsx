@@ -32,6 +32,7 @@ import { gatewayLabel, rowTime } from "../format.ts";
 import { ClockIcon, FileIcon, LinkIcon, SearchIcon, SettingsIcon } from "../icons.tsx";
 import { withoutSaidErrors } from "../live.ts";
 import { SETTINGS_SECTIONS, sectionNameOn, type SettingsSection } from "../Settings.tsx";
+import { MACHINES_WORDS } from "../setup/machine-words.ts";
 import { findIn, indexLinks } from "./match.ts";
 import {
   announcement,
@@ -167,25 +168,27 @@ function middleCut(name: string, max = 48): string {
 const ENGINE_HIDDEN: ReadonlySet<SettingsSection> = new Set(["computer"]);
 /**
  * Found by name alone on the engine, with no line: each line names something hidden there (other
- * chats, bot voice, the skill library, usage counts and budgets, T3 Code, OpenClaw's settings and
- * update).
+ * chats, bot voice, the skill library, usage counts and budgets, OpenClaw's update).
  */
-const ENGINE_NAME_ONLY: ReadonlySet<SettingsSection> = new Set([
-  "general",
-  "usage",
-  "gateway",
-  "updates",
-]);
+const ENGINE_NAME_ONLY: ReadonlySet<SettingsSection> = new Set(["general", "usage", "updates"]);
 
-/** The Settings sections search offers, each with the line it shows and matches, if any. */
-export function settingEntries(engine: boolean): Array<[SettingsSection, string, string | null]> {
+/**
+ * The Settings sections search offers, each with the line it shows and matches, if any, and the
+ * other words it is found by. On the engine, Machines stands in the Gateway's place.
+ */
+export function settingEntries(
+  engine: boolean,
+): Array<[SettingsSection, string, string | null, (readonly string[])?]> {
   if (!engine) return SETTINGS_SECTIONS;
   return SETTINGS_SECTIONS.filter(([section]) => !ENGINE_HIDDEN.has(section)).map(
-    ([section, name, line]) => [
-      section,
-      sectionNameOn(true, section, name),
-      ENGINE_NAME_ONLY.has(section) ? null : line,
-    ],
+    ([section, name, line]) =>
+      section === "gateway"
+        ? [section, MACHINES_WORDS.name, MACHINES_WORDS.line, MACHINES_WORDS.foundBy]
+        : [
+            section,
+            sectionNameOn(true, section, name),
+            ENGINE_NAME_ONLY.has(section) ? null : line,
+          ],
   );
 }
 
@@ -784,7 +787,12 @@ export function SearchPalette({
     out.push(routinesGroup());
 
     const settingRows: Row[] = settingEntries(state.connection.engine === true)
-      .filter(([, name, line]) => findIn(name, query) || (line !== null && findIn(line, query)))
+      .filter(
+        ([, name, line, also = []]) =>
+          findIn(name, query) ||
+          (line !== null && findIn(line, query)) ||
+          also.some((word) => findIn(word, query)),
+      )
       .map(([section, name, line]) => ({
         key: `setting:${section}`,
         kind: "setting",

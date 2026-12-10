@@ -226,3 +226,124 @@
     animation: none;
   }
 }
+
+/* Settings › Machines: cards a step apart. A machine's row opens its page from anywhere on it;
+   Switch sits above. */
+.mh-cards > .settings-card + .settings-card,
+.mh-cards > .settings-card + .settings-note + .settings-card {
+  margin-top: 12px;
+}
+
+.mh-row {
+  position: relative;
+}
+
+.mh-open {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mh-open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.mh-open:focus-visible {
+  outline: none;
+}
+
+.mh-open:focus-visible::after {
+  border-radius: var(--radius-sm);
+  outline: 2px solid var(--accent-line);
+}
+
+.mh-open > small {
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.mh-row > .button {
+  position: relative;
+  z-index: 1;
+}
+
+.mh-row > .mh-chev {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--text-faint);
+}
+
+.mh-tag {
+  margin-left: 6px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--bg-raised);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-strong);
+  vertical-align: 1px;
+}
+
+/* A machine's page: its mark and name, tagged where the bots live. */
+.mh-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.mh-head > .other-mark {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+}
+
+.mh-head-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mh-head > .mh-tag {
+  margin-left: 0;
+}
+
+/* Remove, at the end and set apart, as Delete bot… is. */
+.mh-remove {
+  margin: 16px 2px 0;
+}
+
+.mh-removed {
+  margin: 0 0 12px;
+  color: var(--text-muted);
+}
+
+.mh-removed .fr-code {
+  margin-top: 8px;
+}
+
+.mh-runs {
+  margin: -4px 0 12px;
+}
+
+.mh-remove-actions {
+  flex-wrap: wrap;
+}
+
+.mh-only {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}

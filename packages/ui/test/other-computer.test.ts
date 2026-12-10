@@ -1,6 +1,6 @@
 // Bots on another computer, as drawn: the sheet says where a link leads before Connect; Settings ›
-// Computer says which computer, can't reach it, or was let go, in the design's words; a gateway
-// and a host other than the desktop app are drawn as before.
+// Machines lists it, and the window says it can't reach it, or was let go, in the design's words;
+// a gateway is drawn as before.
 import {
   initialAccountsState,
   initialState,
@@ -174,13 +174,8 @@ describe("Connect to another computer", () => {
   });
 });
 
-describe("Settings › Computer", () => {
-  it("offers the way in on this Mac's engine, in the desktop app only", () => {
-    const html = computerSection(thisMac);
-    expect(html).toContain("Bots on another computer?");
-    expect(html).toContain("Use this Mac to work with them.");
-    expect(computerSection(thisMac, "web")).not.toContain("Bots on another computer?");
-    // Remembered, the way back to it.
+describe("Settings › Machines", () => {
+  it("lists a computer added with a setup code with Switch, and where the bots live with its state", () => {
     const remembered = computerSection({
       ...thisMac,
       otherComputer: {
@@ -190,44 +185,13 @@ describe("Settings › Computer", () => {
         here: "this Mac",
       },
     });
-    expect(remembered).toContain("Bots on studio");
-  });
-
-  it("says which computer the bots run on, with the way back, Forget and a phone's code there", () => {
-    const html = computerSection(studio({}));
-    expect(html).toContain("Your bots run on studio");
-    expect(html).toContain("studio.example.net");
-    expect(html).toContain(">Connected<");
-    expect(html).toContain("Use this Mac instead");
-    expect(html).toContain("Forget studio…");
-    expect(html).toContain("Phones and other apps");
-    expect(html).toContain("Makes a setup code for studio.");
-    expect(html).toContain("Make a code");
-    expect(html).toContain("Turning sharing off is done on studio itself.");
-    expect(html).not.toContain("Bots on another computer?");
-  });
-
-  it("says it can't reach that computer, and that it was let go there", () => {
-    const trying = computerSection(studio({ status: "reconnecting" }));
-    expect(trying).toContain("Can't reach studio<");
-    expect(trying).toContain("Clawtrate keeps trying. Your bots keep running there.");
-    expect(trying).toContain("Check that studio is on and online.");
-    expect(trying).toContain(">Reconnecting…<");
-    expect(trying).toContain(">Try now<");
-    // Settings › Computer keeps the way back to this Mac.
-    expect(trying).toContain("Use this Mac instead");
-    const ended = computerSection(
-      studio({
-        status: "error",
-        error: { code: "DEVICE_SESSION_ENDED", message: "", hint: null },
-      }),
-    );
-    expect(ended).toContain("This Mac is no longer connected to studio");
-    expect(ended).toContain(
-      "It was removed there, or went unused for 30 days. To use it again, paste a new setup code.",
-    );
-    expect(ended).toContain("Paste a setup code");
-    expect(ended).toContain("Use this Mac instead");
+    expect(remembered).toContain("With a setup code");
+    expect(remembered).toContain(">Switch<");
+    const there = computerSection(studio({}));
+    expect(there).toContain('studio<span class="mh-tag">Your bots</span>');
+    expect(there).toContain(">Connected<");
+    expect(there).toContain("Bots here work while this Mac is on.");
+    expect(computerSection(studio({ status: "reconnecting" }))).toContain(">Reconnecting…<");
   });
 
   it("covers the window with one thing to do, and no way back to an empty Mac", () => {
@@ -292,7 +256,7 @@ describe("Settings › Computer", () => {
 
   it("leaves a gateway's Computer as it was", () => {
     const html = computerSection(base);
-    for (const words of ["Bots on another computer?", "Your bots run on", "Can't reach"])
+    for (const words of ["Bots on another computer?", "Your bots", "Can't reach"])
       expect(html).not.toContain(words);
   });
 });
