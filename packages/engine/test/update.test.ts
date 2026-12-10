@@ -222,7 +222,7 @@ interface Stand {
   /** The version the service's engine answers on; undefined when none answers. */
   engine: string | undefined;
   /** Whether an engine started on a new version comes up. */
-  comesUp: boolean;
+  up: (version: string) => boolean;
   printed: () => string;
   /** The service's programs: recorded, and a restart starts the engine on `current`. */
   starter: (command: readonly string[]) => Promise<ServiceRun>;
@@ -249,7 +249,7 @@ function stand(
     ran: [],
     service: [],
     engine: versions[0],
-    comesUp: true,
+    up: () => true,
     printed: () => chunks.join(""),
     options: (argv = [], change = {}) => {
       const running = change.version ?? versions[0]!;
@@ -308,7 +308,7 @@ function stand(
       // A restart starts the engine on the version `current` names, if it comes up.
       if (command.includes("restart") || command[1] === "bootstrap") {
         const named = readlinkSync(join(root, "current"));
-        s.engine = s.comesUp || named === versions[0] ? named : undefined;
+        s.engine = s.up(named) ? named : undefined;
       }
       return Promise.resolve({ code: 0, stdout: "", stderr: "" });
     },
@@ -965,7 +965,7 @@ describe("update", () => {
     it("happens by itself when the new version's engine does not come up", async () => {
       const s = stand();
       await installService(s);
-      s.comesUp = false;
+      s.up = (version) => version === "1.0.0";
       serve(s, systemPackage("2.0.0"));
       expect(await s.update(["--json"])).toBe("rolled-back");
       expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
@@ -979,7 +979,7 @@ describe("update", () => {
     it("says so to a person, naming only the version that ran", async () => {
       const s = stand();
       await installService(s);
-      s.comesUp = false;
+      s.up = (version) => version === "1.0.0";
       serve(s, systemPackage("2.0.0"));
       await expect(runUpdate(s.options())).rejects.toThrow(
         new Refusal(
@@ -987,6 +987,42 @@ describe("update", () => {
           "rolled-back",
         ),
       );
+    });
+
+    it("is not-running when the version that ran does not come up again either", async () => {
+      const s = stand();
+      await installService(s);
+      s.up = () => false;
+      serve(s, systemPackage("2.0.0"));
+      await expect(runUpdate(s.options())).rejects.toThrow(
+        new Refusal(
+          "The new version did not come up, and neither did 1.0.0 when the engine went back to it: the engine is not running. To start it: clawtrate-engine service install",
+          "not-running",
+        ),
+      );
+      expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+      expect(restarts(s)).toBe(2);
+      expect(s.engine).toBeUndefined();
+    });
+
+    it("by --back says its own sentences when the version kept does not come up", async () => {
+      for (const ranAgain of [true, false]) {
+        const s = stand();
+        await installService(s);
+        serve(s, systemPackage("2.0.0"));
+        expect(await s.update(["--json"])).toBeUndefined();
+        s.up = (version) => ranAgain && version === "2.0.0";
+        const reason = ranAgain ? "rolled-back" : "not-running";
+        const line = ranAgain
+          ? "1.0.0, the version kept from before, did not come up, so the engine is back on 2.0.0, the version it ran."
+          : "1.0.0, the version kept from before, did not come up, and neither did 2.0.0 when the engine went back to it: the engine is not running. To start it: clawtrate-engine service install";
+        await expect(runUpdate(s.options(["--back"], { version: "2.0.0" }))).rejects.toThrow(
+          new Refusal(line, reason),
+        );
+        expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+        expect(readlinkSync(join(s.root, "previous"))).toBe("1.0.0");
+        expect(s.engine).toBe(ranAgain ? "2.0.0" : undefined);
+      }
     });
 
     it("by --back, to the version kept, fetching nothing", async () => {

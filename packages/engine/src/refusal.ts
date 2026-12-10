@@ -46,6 +46,8 @@ export type RefusalReason =
   | "bad-package"
   /** `update`: the new version's engine did not come up, so the one that ran before is back. */
   | "rolled-back"
+  /** `update`: neither the new version's engine nor the one that ran before came up. */
+  | "not-running"
   /** `update --back`: no earlier version is kept. */
   | "no-previous"
   /** Anything else. */

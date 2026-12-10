@@ -860,11 +860,16 @@ async function cameUp(
   }
 }
 
+/** The line that says how to start the service again, when neither version came up. */
+const START_AGAIN = "To start it: clawtrate-engine service install";
+
 /**
  * Keeps `from` as `previous` and points `current` at `to`, then, with a service of this layout,
- * restarts it and waits for its engine on `to`; one that does not come up is sent back to `from`,
- * with `previous` as it was. Gives whether a service runs `to` now, or false when there is none.
- * Once it has given, the switch has happened: nothing after it changes the answer.
+ * restarts it and waits for its engine on `to`. One that does not come up is sent back to `from`,
+ * with `previous` as it was, and waited for again: back on `from` is `rolled-back`, and not even
+ * that `not-running`. Gives whether a service runs `to` now, or false when there is none. Once it
+ * has given, the switch has happened: nothing after it changes the answer. `back` is for
+ * `update --back`, whose `to` is the version kept from before.
  */
 async function switchTo(
   options: UpdateOptions,
@@ -872,6 +877,7 @@ async function switchTo(
   from: string,
   to: string,
   wait: number,
+  back = false,
 ): Promise<boolean> {
   const service = packagedService({ platform: options.platform, ...options.service }, root);
   const kept = previousOf(root);
@@ -883,11 +889,20 @@ async function switchTo(
   swapLink(root, CURRENT_LINK, from);
   if (kept === undefined) rmSync(join(root, PREVIOUS_LINK), { force: true });
   else swapLink(root, PREVIOUS_LINK, kept);
-  await service.restart().catch(() => undefined);
+  const upAgain = await cameUp(service, from, options.ask, wait);
   tidy(root);
+  const first = back
+    ? `${to}, the version kept from before, did not come up`
+    : "The new version did not come up";
+  if (upAgain) {
+    throw new Refusal(
+      `${first}, so the engine is back on ${from}, the version it ran.`,
+      "rolled-back",
+    );
+  }
   throw new Refusal(
-    `The new version did not come up, so the engine is back on ${from}, the version it ran.`,
-    "rolled-back",
+    `${first}, and neither did ${from} when the engine went back to it: the engine is not running. ${START_AGAIN}`,
+    "not-running",
   );
 }
 
@@ -1012,7 +1027,7 @@ async function goBack(
   ) {
     throw refuse("no-previous");
   }
-  const running = await switchTo(options, root, from, to, wait);
+  const running = await switchTo(options, root, from, to, wait, true);
   say(
     running
       ? `Now running ${to}, the version kept from before.`
