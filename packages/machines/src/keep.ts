@@ -1,7 +1,7 @@
 // Keep running: the engine as the person's own service on the box, started through their login
 // shell, then its own entry on Tailscale for the phone.
 import { boxNamed, type Box } from "./box.ts";
-import { callOptions, isWhole } from "./checks.ts";
+import { callOptions, isWhole, noProgram } from "./checks.ts";
 import { lookUsable } from "./install.ts";
 import {
   lastJsonObject,
@@ -11,6 +11,7 @@ import {
 } from "./scripts.ts";
 import type {
   KeepRunningResult,
+  Lingering,
   Looked,
   PhoneAddress,
   StopSignal,
@@ -43,12 +44,14 @@ export async function serviceInstall(
   looked: Looked,
   signal: StopSignal | undefined,
 ): Promise<
-  Exclude<KeepRunningResult, { state: "running" }> | { state: "running"; lingering: "off" | null }
+  | Exclude<KeepRunningResult, { state: "running" }>
+  | { state: "running"; lingering: Lingering | null }
 > {
   const answer = await box.run(
     scriptCommand(SERVICE_INSTALL_SCRIPT, []),
     callOptions(SERVICE_TIMEOUT_MS, signal),
   );
+  if (noProgram(answer)) return { state: "not-installed" };
   if (!isWhole(answer) || answer.code === 255)
     return { state: "keep-running-failed", at: "no-answer" };
   const said = lastJsonObject(answer.stdout);
@@ -58,7 +61,13 @@ export async function serviceInstall(
     return { state: "keep-running-failed", at: "service" };
   }
   if (said.running !== true) return { state: "keep-running-failed", at: "not-running" };
-  const lingering = looked.system === "linux" && said.lingering === "off" ? "off" : null;
+  // A Mac has no lingering; on Linux, only the engine's own "on" or "off" is taken as said.
+  const lingering =
+    looked.system !== "linux"
+      ? null
+      : said.lingering === "on" || said.lingering === "off"
+        ? said.lingering
+        : "unknown";
   return { state: "running", lingering };
 }
 
@@ -77,7 +86,10 @@ export async function keepRunning(
   return {
     state: "running",
     lingering: service.lingering,
-    lingerCommand: service.lingering === "off" ? lingerCommandFor(looked.user) : null,
+    lingerCommand:
+      service.lingering === "off" || service.lingering === "unknown"
+        ? lingerCommandFor(looked.user)
+        : null,
     phone,
   };
 }

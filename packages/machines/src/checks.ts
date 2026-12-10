@@ -72,3 +72,14 @@ export function callOptions(timeoutMs: number, signal: StopSignal | undefined): 
 export function isWhole(answer: Answer): answer is Answer & { code: number } {
   return answer.code !== null && !answer.timedOut && !answer.cut;
 }
+
+/** `sh`'s exit code when the program it is told to run is not there. */
+export const NO_PROGRAM = 127;
+
+/**
+ * The answer of a script that runs the engine's program on a box that has none: `sh` (or the
+ * person's login shell) found no program to run, and said so by its code alone.
+ */
+export function noProgram(answer: Answer): boolean {
+  return isWhole(answer) && answer.code === NO_PROGRAM;
+}
