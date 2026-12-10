@@ -14,14 +14,22 @@ export interface Table {
   known?: Partial<Answer>;
   /** Answers to `run`, by command. */
   run?: Readonly<Record<string, Partial<Answer>>>;
+  /** What `forward` gives: held on a made-up local port, or failed. */
+  forward?: "held" | "failed";
 }
 
 export function answer(partial: Partial<Answer> = {}): Answer {
   return { code: 0, stdout: "", stderr: "", timedOut: false, cut: false, ...partial };
 }
 
-export function fakeTransport(table: Table): Transport & { calls: Call[] } {
+/** The local port a held forward is on. */
+export const LOCAL_PORT = 50123;
+
+export function fakeTransport(
+  table: Table,
+): Transport & { calls: Call[]; closed: { count: number } } {
   const calls: Call[] = [];
+  const closed = { count: 0 };
   const record = (method: keyof Transport, args: readonly unknown[]) => {
     calls.push({ method, args });
   };
@@ -30,6 +38,7 @@ export function fakeTransport(table: Table): Transport & { calls: Call[] } {
   };
   return {
     calls,
+    closed,
     async run(name, command, options) {
       record("run", [name, command, options]);
       const found = table.run?.[command];
@@ -45,7 +54,17 @@ export function fakeTransport(table: Table): Transport & { calls: Call[] } {
     },
     async forward(name, remotePort, options): Promise<Forward | ForwardFailed> {
       record("forward", [name, remotePort, options]);
-      return missing("forward");
+      if (table.forward === undefined) return missing("forward");
+      if (table.forward === "failed")
+        return { state: "forward-failed", answer: answer({ code: 255 }) };
+      return {
+        state: "forwarded",
+        localPort: LOCAL_PORT,
+        ended: new Promise<Answer>(() => {}),
+        close: async () => {
+          closed.count += 1;
+        },
+      };
     },
     async settingsText(options) {
       record("settingsText", [options]);

@@ -1,27 +1,56 @@
 // "Show what runs": the exact texts the app shows a person as what runs on their machine for a
 // step. They are built from the same constants the package runs, never a copy.
 import { isName } from "./checks.ts";
+import { installArgs } from "./install.ts";
 import { LOOK_COMMAND, WINDOWS_PROBE } from "./look.ts";
 import { TRUE_COMMAND } from "./reach.ts";
-import { SSH_SAFE_OPTIONS, type StepId } from "./transport.ts";
+import {
+  INSTALL_SCRIPT,
+  PAIR_SCRIPT,
+  scriptCommand,
+  SERVICE_INSTALL_SCRIPT,
+  STATUS_SCRIPT,
+  TUNNEL_ON_SCRIPT,
+} from "./scripts.ts";
+import { SSH_SAFE_OPTIONS, type Looked, type StepId } from "./transport.ts";
 
 /**
  * Each command `ssh` runs for `step` on the box named `name`, as a person would type it: `ssh`, the
  * options that refuse an unknown or changed host key (`SSH_SAFE_OPTIONS`), the name and the
- * command. The options that only keep it silent (`SSH_QUIET_OPTIONS`) and the `--` before the name
- * are left out. For `connected`: the do-nothing command that proves the sign-in, the look's script,
- * and the second probe a box with no `sh` gets. The steps not built yet show nothing; nor does a
- * name that is not one.
+ * command. The options that only keep it silent (`SSH_QUIET_OPTIONS`, `SSH_RUN_OPTIONS`) and the
+ * `--` before the name are left out.
+ * - `connected`: the do-nothing command that proves the sign-in, the look's script, and the second
+ *   probe a box with no `sh` gets.
+ * - `installing`: the install script with its arguments (the version, the address, the size, the
+ *   SHA-256, the target and the home: none is secret), given the look and the package; nothing
+ *   without them.
+ * - `keep-running`: `service install` through the person's shell, then `tunnel on`.
+ * - `connect`: `status`, then the pairing command. Never a code: the command is shown, not what it
+ *   answers. The forward between them is `ssh`'s own and runs no command.
+ * A name that is not one shows nothing.
  */
-export function shownCommands(step: StepId, name: string): string[] {
+export function shownCommands(
+  step: StepId,
+  name: string,
+  given: { looked?: Looked; pkg?: unknown } = {},
+): string[] {
   if (!isName(name)) return [];
   const ssh = ["ssh", ...SSH_SAFE_OPTIONS, name].join(" ");
+  const shown = (commands: readonly string[]) => commands.map((command) => `${ssh} ${command}`);
   switch (step) {
     case "connected":
-      return [TRUE_COMMAND, LOOK_COMMAND, WINDOWS_PROBE].map((command) => `${ssh} ${command}`);
-    case "installing":
+      return shown([TRUE_COMMAND, LOOK_COMMAND, WINDOWS_PROBE]);
+    case "installing": {
+      if (given.looked === undefined) return [];
+      const args = installArgs(given.looked, given.pkg);
+      return Array.isArray(args) ? shown([scriptCommand(INSTALL_SCRIPT, args)]) : [];
+    }
     case "keep-running":
+      return shown([
+        scriptCommand(SERVICE_INSTALL_SCRIPT, []),
+        scriptCommand(TUNNEL_ON_SCRIPT, []),
+      ]);
     case "connect":
-      return [];
+      return shown([scriptCommand(STATUS_SCRIPT, []), scriptCommand(PAIR_SCRIPT, [])]);
   }
 }

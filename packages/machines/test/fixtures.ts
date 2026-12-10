@@ -1,0 +1,70 @@
+// What the step tests share: a package, a look, the commands each step runs, and an engine's answers.
+import {
+  INSTALL_SCRIPT,
+  PAIR_SCRIPT,
+  REMOVE_SCRIPT,
+  scriptCommand,
+  SERVICE_INSTALL_SCRIPT,
+  SERVICE_UNINSTALL_SCRIPT,
+  STATUS_SCRIPT,
+  TUNNEL_OFF_SCRIPT,
+  TUNNEL_ON_SCRIPT,
+} from "../src/scripts.ts";
+import type { Looked, ReleasePackage } from "../src/transport.ts";
+
+export const SHA = "a".repeat(64);
+export const PKG: ReleasePackage = {
+  version: "1.4.0",
+  files: {
+    "linux-x64": {
+      url: "https://downloads.example/v1.4.0/engine-linux-x64.tar.gz",
+      size: 1000,
+      sha256: SHA,
+    },
+    "darwin-arm64": {
+      url: "https://downloads.example/v1.4.0/engine-darwin-arm64.tar.gz",
+      size: 2000,
+      sha256: SHA,
+    },
+  },
+};
+export const LINUX: Looked = {
+  state: "ready-to-install",
+  system: "linux",
+  arch: "x64",
+  user: "sam",
+  home: "/srv/sam",
+  engine: null,
+};
+export const MAC: Looked = { ...LINUX, system: "darwin", arch: "arm64", home: "/var/people/sam" };
+
+export const INSTALL_LINUX = scriptCommand(INSTALL_SCRIPT, [
+  "1.4.0",
+  "https://downloads.example/v1.4.0/engine-linux-x64.tar.gz",
+  "1000",
+  SHA,
+  "linux-x64",
+  "/srv/sam",
+]);
+export const SERVICE = scriptCommand(SERVICE_INSTALL_SCRIPT, []);
+export const TUNNEL_ON = scriptCommand(TUNNEL_ON_SCRIPT, []);
+export const STATUS = scriptCommand(STATUS_SCRIPT, []);
+export const PAIR = scriptCommand(PAIR_SCRIPT, []);
+export const TUNNEL_OFF = scriptCommand(TUNNEL_OFF_SCRIPT, []);
+export const UNINSTALL = scriptCommand(SERVICE_UNINSTALL_SCRIPT, []);
+export const REMOVE = scriptCommand(REMOVE_SCRIPT, []);
+
+export const ENGINE_ID = "0b7c4f2e-9a1d-4c3b-8e5f-6a7b8c9d0e1f";
+export const CODE = "ABCDEFGHJKMNPQRSTUV2";
+export const EXPIRES = "2026-12-09T18:30:00.000Z";
+export const RUNNING = JSON.stringify({
+  running: true,
+  home: "/srv/sam/.clawtrate-engine",
+  port: 4790,
+  engineId: ENGINE_ID,
+  version: "1.4.0",
+  sharing: true,
+  devices: 1,
+  tunnel: null,
+});
+export const PAIRED = JSON.stringify({ code: CODE, expiresAt: EXPIRES });

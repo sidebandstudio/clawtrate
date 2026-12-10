@@ -1,0 +1,291 @@
+// The package's scripts themselves, run with `sh -c` on this computer in a scratch home. The `PATH`
+// holds only links to the standard tools the scripts name and stand-ins made here: no real `curl`
+// or `wget` is on it, so nothing can reach the network.
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { readLines } from "../src/look.ts";
+import { INSTALL_SCRIPT, REMOVE_SCRIPT, SCRIPTS, scriptCommand } from "../src/scripts.ts";
+
+const TOOLS = [
+  "sh",
+  "id",
+  "uname",
+  "mkdir",
+  "mktemp",
+  "head",
+  "wc",
+  "cat",
+  "shasum",
+  "sha256sum",
+  "tar",
+  "gzip",
+  "ls",
+  "readlink",
+  "rm",
+  "mv",
+  "ln",
+];
+const TARGET = "darwin-arm64";
+
+/** Where each tool is on this computer, found once; one a system lacks is left out. */
+const toolPaths = new Map(
+  TOOLS.flatMap((tool) => {
+    try {
+      return [
+        [tool, execFileSync("/bin/sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).trim()],
+      ] as const;
+    } catch {
+      return [];
+    }
+  }),
+);
+
+interface Scratch {
+  root: string;
+  home: string;
+  bin: string;
+}
+
+/** A scratch home and a `PATH` folder of links to the standard tools, but `without`. */
+function scratch(without: readonly string[] = []): Scratch {
+  const root = tempDir("machines-");
+  const home = join(root, "home");
+  const bin = join(root, "bin");
+  mkdirSync(home);
+  mkdirSync(bin);
+  for (const [tool, path] of toolPaths)
+    if (!without.includes(tool)) symlinkSync(path, join(bin, tool));
+  return { root, home, bin };
+}
+
+function standIn(bin: string, name: string, body: string): void {
+  writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
+  chmodSync(join(bin, name), 0o755);
+}
+
+/** A tarball as a release makes one, with a stand-in program that answers `answers` as its version. */
+function makePackage(
+  at: string,
+  version: string,
+  options: { top?: string; answers?: string } = {},
+) {
+  const top = options.top ?? `clawtrate-engine-${version}-${TARGET}`;
+  const source = join(at, `source-${version}-${Math.random().toString(36).slice(2)}`);
+  mkdirSync(join(source, top, "bin"), { recursive: true });
+  mkdirSync(join(source, top, "lib"));
+  const said = JSON.stringify({
+    version: options.answers ?? version,
+    protocol: 3,
+    schema: 30,
+    team: null,
+  });
+  writeFileSync(
+    join(source, top, "bin", "clawtrate-engine"),
+    `#!/bin/sh\nif [ "$1" = --version ]; then echo '${said}'; else echo ran; fi\n`,
+  );
+  chmodSync(join(source, top, "bin", "clawtrate-engine"), 0o755);
+  writeFileSync(join(source, top, "lib", "node"), "a stand-in for Node.js\n");
+  writeFileSync(join(source, top, "lib", "engine.mjs"), "// a stand-in for the engine\n");
+  const file = join(at, `${top}-${version}.tar.gz`);
+  execFileSync("tar", ["-czf", file, "-C", source, top]);
+  const bytes = readFileSync(file);
+  return { file, size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") };
+}
+
+/** A stand-in `curl` (or `wget`) that writes `file` to standard output and exits with `code`. */
+const downloader = (s: Scratch, file: string, code = 0, name = "curl") =>
+  standIn(s.bin, name, `cat '${file}'\nexit ${code}`);
+
+function run(s: Scratch, script: string, args: readonly string[]) {
+  const stdout = execFileSync("/bin/sh", ["-c", scriptCommand(script, args)], {
+    env: { HOME: s.home, PATH: s.bin },
+    encoding: "utf8",
+  });
+  return readLines(stdout);
+}
+
+function installFrom(
+  s: Scratch,
+  version: string,
+  pkg: { size: number; sha256: string },
+  home = s.home,
+) {
+  return run(s, INSTALL_SCRIPT, [
+    version,
+    "https://downloads.example/engine.tar.gz",
+    String(pkg.size),
+    pkg.sha256,
+    TARGET,
+    home,
+  ]);
+}
+
+const program = (s: Scratch) => join(s.home, ".clawtrate-engine", "program");
+/** What the program folder holds besides its versions and `current`: never a temporary folder. */
+const leftovers = (s: Scratch) =>
+  existsSync(program(s)) ? readdirSync(program(s)).filter((name) => name.startsWith(".")) : [];
+
+describe("the install script", () => {
+  it("installs a good package: current names it, ~/.local/bin leads to it, nothing is left", () => {
+    const s = scratch();
+    const pkg = makePackage(s.root, "1.2.3");
+    downloader(s, pkg.file);
+    const said = installFrom(s, "1.2.3", pkg);
+    expect(said?.get("result")).toBe("installed");
+    expect(readlinkSync(join(program(s), "current"))).toBe("1.2.3");
+    const link = join(s.home, ".local", "bin", "clawtrate-engine");
+    expect(readlinkSync(link)).toBe(join(program(s), "current", "bin", "clawtrate-engine"));
+    expect(execFileSync(link, ["--version", "--json"], { encoding: "utf8" })).toContain('"1.2.3"');
+    expect(leftovers(s)).toEqual([]);
+    // Nothing outside the scratch home: the root holds what the test made, and the home only this.
+    expect(readdirSync(s.home).sort()).toEqual([".clawtrate-engine", ".local"]);
+    expect(readdirSync(join(s.home, ".clawtrate-engine"))).toEqual(["program"]);
+  });
+
+  it("uses wget when there is no curl", () => {
+    const s = scratch();
+    const pkg = makePackage(s.root, "1.2.3");
+    downloader(s, pkg.file, 0, "wget");
+    expect(installFrom(s, "1.2.3", pkg)?.get("result")).toBe("installed");
+  });
+
+  it("says checksum-mismatch for a wrong size either way, or a wrong hash, and installs nothing", () => {
+    const s = scratch();
+    const pkg = makePackage(s.root, "1.2.3");
+    downloader(s, pkg.file);
+    for (const wrong of [
+      { ...pkg, size: pkg.size - 1 },
+      { ...pkg, size: pkg.size + 1 },
+      { ...pkg, sha256: "0".repeat(64) },
+    ]) {
+      expect(installFrom(s, "1.2.3", wrong)?.get("result")).toBe("checksum-mismatch");
+      expect(leftovers(s)).toEqual([]);
+      expect(existsSync(join(program(s), "current"))).toBe(false);
+    }
+  });
+
+  it("says no-download for a download that fails, and with no download tool", () => {
+    const failing = scratch();
+    const pkg = makePackage(failing.root, "1.2.3");
+    downloader(failing, pkg.file, 7);
+    expect(installFrom(failing, "1.2.3", pkg)?.get("result")).toBe("no-download");
+    expect(leftovers(failing)).toEqual([]);
+    const none = scratch();
+    expect(installFrom(none, "1.2.3", pkg)?.get("result")).toBe("no-download");
+    expect(leftovers(none)).toEqual([]);
+  });
+
+  it("installs nothing with no hash tool", () => {
+    const s = scratch(["shasum", "sha256sum"]);
+    const pkg = makePackage(s.root, "1.2.3");
+    downloader(s, pkg.file);
+    const said = installFrom(s, "1.2.3", pkg);
+    expect([said?.get("result"), said?.get("at")]).toEqual(["install-failed", "no-hash-tool"]);
+    expect(leftovers(s)).toEqual([]);
+  });
+
+  it("refuses the wrong top folder, and a program that answers another version", () => {
+    for (const [options, at] of [
+      [{ top: "something-else" }, "contents"],
+      [{ answers: "9.9.9" }, "version"],
+    ] as const) {
+      const s = scratch();
+      const pkg = makePackage(s.root, "1.2.3", options);
+      downloader(s, pkg.file);
+      const said = installFrom(s, "1.2.3", pkg);
+      expect([said?.get("result"), said?.get("at")]).toEqual(["install-failed", at]);
+      expect(leftovers(s)).toEqual([]);
+      expect(readdirSync(program(s))).toEqual([]);
+    }
+  });
+
+  it("runs only in the look's home", () => {
+    const s = scratch();
+    const pkg = makePackage(s.root, "1.2.3");
+    downloader(s, pkg.file);
+    const said = installFrom(s, "1.2.3", pkg, join(s.root, "elsewhere"));
+    expect([said?.get("result"), said?.get("at")]).toEqual(["install-failed", "home"]);
+    expect(existsSync(program(s))).toBe(false);
+  });
+
+  it("installs the same version again, and over an older one: the old folder stays, current moves", () => {
+    const s = scratch();
+    const older = makePackage(s.root, "1.2.3");
+    downloader(s, older.file);
+    expect(installFrom(s, "1.2.3", older)?.get("result")).toBe("installed");
+    expect(installFrom(s, "1.2.3", older)?.get("result")).toBe("installed");
+    expect(readlinkSync(join(program(s), "current"))).toBe("1.2.3");
+    const newer = makePackage(s.root, "1.3.0");
+    downloader(s, newer.file);
+    expect(installFrom(s, "1.3.0", newer)?.get("result")).toBe("installed");
+    // `current` is a link to a folder: the new link replaced it, and was not moved into it.
+    expect(readlinkSync(join(program(s), "current"))).toBe("1.3.0");
+    expect(readdirSync(program(s)).sort()).toEqual(["1.2.3", "1.3.0", "current"]);
+    expect(readdirSync(join(program(s), "1.2.3"))).toEqual(["bin", "lib"]);
+    expect(leftovers(s)).toEqual([]);
+  });
+
+  it("leaves a ~/.local/bin file that is not a link, and says so", () => {
+    const s = scratch();
+    const pkg = makePackage(s.root, "1.2.3");
+    downloader(s, pkg.file);
+    mkdirSync(join(s.home, ".local", "bin"), { recursive: true });
+    writeFileSync(join(s.home, ".local", "bin", "clawtrate-engine"), "someone else's\n");
+    const said = installFrom(s, "1.2.3", pkg);
+    expect([said?.get("result"), said?.get("at")]).toEqual(["install-failed", "bin-link"]);
+    expect(readFileSync(join(s.home, ".local", "bin", "clawtrate-engine"), "utf8")).toBe(
+      "someone else's\n",
+    );
+  });
+});
+
+describe("the remove script", () => {
+  it("removes the program and its link, and leaves the bots' data", () => {
+    const s = scratch();
+    const pkg = makePackage(s.root, "1.2.3");
+    downloader(s, pkg.file);
+    installFrom(s, "1.2.3", pkg);
+    mkdirSync(join(s.home, ".clawtrate-engine", "bots", "helper"), { recursive: true });
+    writeFileSync(join(s.home, ".clawtrate-engine", "record.sqlite"), "kept");
+    expect(run(s, REMOVE_SCRIPT, [])?.get("result")).toBe("removed");
+    expect(readdirSync(join(s.home, ".clawtrate-engine")).sort()).toEqual([
+      "bots",
+      "record.sqlite",
+    ]);
+    expect(existsSync(join(s.home, ".local", "bin", "clawtrate-engine"))).toBe(false);
+    // Removing again finds nothing to remove.
+    expect(run(s, REMOVE_SCRIPT, [])?.get("result")).toBe("removed");
+  });
+
+  it("leaves a ~/.local/bin link that points elsewhere", () => {
+    const s = scratch();
+    mkdirSync(join(s.home, ".local", "bin"), { recursive: true });
+    symlinkSync("/elsewhere/clawtrate-engine", join(s.home, ".local", "bin", "clawtrate-engine"));
+    expect(run(s, REMOVE_SCRIPT, [])?.get("result")).toBe("removed");
+    expect(readlinkSync(join(s.home, ".local", "bin", "clawtrate-engine"))).toBe(
+      "/elsewhere/clawtrate-engine",
+    );
+  });
+});
+
+describe("the scripts", () => {
+  it("are each one line with no single quote, so any shell hands them to sh whole", () => {
+    for (const script of SCRIPTS) {
+      expect(script).not.toMatch(/['\n\r!]/);
+      expect(script).not.toContain("\\\\");
+    }
+  });
+});
