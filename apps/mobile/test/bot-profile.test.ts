@@ -1179,7 +1179,7 @@ it("on the engine the profile has no Usage row, since one bot's usage is counts 
   }
 });
 
-it("F-043 #2074: a fast-mode press that raced a change to a model without it names that model through the profile's reload", async () => {
+it("F-043 #2074 #2243: a fast-mode press that raced a change to a model without it names that model through the profile's reload, never by its id, until a reconnect", async () => {
   const { client, open } = fixture(true);
   let view: ReactTestRenderer | undefined;
   try {
@@ -1192,15 +1192,21 @@ it("F-043 #2074: a fast-mode press that raced a change to a model without it nam
       gatewayFast: null,
       effort: { text: "", cut: false },
     });
-    vi.spyOn(client, "readProfileModel").mockImplementation(async (_bot, _stamp, ref) => ({
-      provider: "demo",
-      id: ref.model,
-      name: ref.model === "one" ? "Garden Large" : "Garden Small",
-      available: true,
-      levels: [],
-      defaultLevel: null,
-      supportsFast: ref.model === "one",
-    }));
+    // The new model's details come only once released: until then the profile knows its id alone.
+    const named = deferred<void>();
+    const readModel = vi.spyOn(client, "readProfileModel");
+    readModel.mockImplementation(async (_bot, _stamp, ref) => {
+      if (ref.model === "two") await named.promise;
+      return {
+        provider: "demo",
+        id: ref.model,
+        name: ref.model === "one" ? "Garden Large" : "Garden Small",
+        available: true,
+        levels: [],
+        defaultLevel: null,
+        supportsFast: ref.model === "one",
+      };
+    });
     vi.spyOn(client, "readProfileInstruction").mockResolvedValue(null);
     vi.spyOn(client, "readProfileSkills").mockResolvedValue({ rows: [], truncated: false });
     const session = createBridgeSession(client);
@@ -1241,9 +1247,26 @@ it("F-043 #2074: a fast-mode press that raced a change to a model without it nam
     await act(async () => byId("bot-fast-mode")[0]!.props.onValueChange(true));
     await act(() => until(() => byId("bot-fast-mode-refused").length > 0));
     expect(byId("bot-fast-mode")).toHaveLength(0);
-    expect(byId("bot-fast-mode-refused")[0]!.props.children).toBe(
-      "Garden Small doesn't offer fast mode.",
+    const refusal = () => byId("bot-fast-mode-refused")[0]?.props.children as string | undefined;
+    expect(refusal()).toBe(
+      "This model doesn't offer fast mode. To use fast mode, choose a model that offers it.",
     );
+    await act(async () => named.resolve());
+    await act(() => until(() => refusal()?.startsWith("Garden Small") === true));
+    expect(refusal()).toBe(
+      "Garden Small doesn't offer fast mode. To use fast mode, choose a model that offers it.",
+    );
+    // A reconnect reads the profile again, and what it read before the refusal no longer holds.
+    await act(async () =>
+      client.store.update((state) => ({
+        ...state,
+        connection: { ...state.connection, connectedAt: state.connection.connectedAt! + 1 },
+      })),
+    );
+    const readsOfTwo = () => readModel.mock.calls.filter(([, , ref]) => ref.model === "two").length;
+    await act(() => until(() => readsOfTwo() > 1));
+    await act(() => until(() => view!.root.findAllByProps({ value: "Garden Small" }).length > 0));
+    expect(byId("bot-fast-mode-refused")).toHaveLength(0);
   } finally {
     await act(async () => view?.unmount());
     client.stop();
