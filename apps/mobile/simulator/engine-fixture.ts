@@ -357,10 +357,19 @@ export function engineSkill(
   );
 }
 
-/** Starts a task for the bot with its first message, as the owner, and resolves with its key. */
-export function engineTask(url: string, credential: string, botId: string, text: string) {
+/**
+ * Starts a task for the bot with its first message, as the owner, and resolves with its key. A
+ * `label` is its title; without one the engine names it.
+ */
+export function engineTask(
+  url: string,
+  credential: string,
+  botId: string,
+  text: string,
+  label: string | null = null,
+) {
   return asOwner(url, credential, async (_client, session) => {
-    const { key } = await session.apply({ type: "createTask", botId, text, label: null });
+    const { key } = await session.apply({ type: "createTask", botId, text, label });
     return key;
   });
 }

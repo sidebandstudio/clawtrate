@@ -1183,239 +1183,6 @@ describe("the iOS app", () => {
     });
     return tap({ point });
   };
-  const openDuoChat = async () => {
-    quit();
-    launch({ devGateway: gateway });
-    await steps("open-a-chat-from-folded-home", [
-      waitFor({ id: "home" }),
-      tap({ id: "bot-otto" }),
-      waitFor({ id: "title-pill", text: "Otto" }),
-      notSee({ id: "conversation-list-toggle" }),
-    ]);
-  };
-
-  it("F-666: the conversation list hides and returns in both open postures", async ({ skip }) => {
-    if (!canUnfold) return skip("The Simulator must be an iPhone Duo with a posture tool.");
-    const toggle = { id: "conversation-list-toggle" };
-    const list = { id: "conversation-list" };
-    await openDuoChat();
-    try {
-      for (const posture of ["upright", "wide"] as const) {
-        await duoPosture(posture);
-        await steps(`${posture}-with-list`, [waitFor(list), see(toggle)]);
-        const before = (await layout()).get("transcript")?.[0];
-        await steps(`${posture}-hide-list`, [
-          tap(toggle),
-          waitGone(list),
-          see({ id: "title-pill", text: "Otto" }),
-        ]);
-        const expanded = (await layout()).get("transcript")?.[0];
-        expect(before).toBeDefined();
-        expect(expanded).toBeDefined();
-        expect(expanded!.x2 - expanded!.x1).toBeGreaterThan(before!.x2 - before!.x1);
-        await shoot(`chat-${posture}-list-hidden`);
-        await steps(`${posture}-restore-list`, [tap(toggle), waitFor(list)]);
-        await shoot(`chat-${posture}-list-shown`);
-      }
-    } finally {
-      await duoPosture("folded");
-    }
-  });
-
-  it("F-667: a task under another bot opens directly from the conversation list", async ({
-    skip,
-  }) => {
-    if (!canUnfold) return skip("The Simulator must be an iPhone Duo with a posture tool.");
-    await openDuoChat();
-    try {
-      await duoPosture("upright");
-      const otherTask = { id: `pane-task-${lit("agent:pip:weekend-trip")}` };
-      await steps("switch-to-another-bots-task", [
-        waitFor({ id: "conversation-list" }),
-        {
-          repeat: {
-            times: 5,
-            while: { notVisible: otherTask },
-            commands: [{ swipe: { start: "20%,80%", end: "20%,38%", duration: 450 } }, still],
-          },
-        },
-        tap(otherTask),
-        waitFor({ id: "title-pill", text: "Pip" }),
-        see({ id: "task-line", text: "Two days in the mountains" }),
-      ]);
-      await shoot("chat-from-another-bot");
-      await steps("search-beside-the-same-chat", [
-        tap({ id: "pane-search" }),
-        waitFor({ id: "search-field" }),
-        see({ id: "title-pill", text: "Pip" }),
-        tap({ id: "search-cancel" }),
-        waitFor({ id: "conversation-list" }),
-        see({ id: "title-pill", text: "Pip" }),
-      ]);
-    } finally {
-      await duoPosture("folded");
-    }
-  });
-
-  // Registered only when `pnpm mobile:check` runs on an iPhone Duo (CLAWTRATE_IOS_DEVICE_TYPE),
-  // never on the run's usual iPhone; see docs/development/ios.md.
-  if (process.env.CLAWTRATE_IOS_FORM === "duo") {
-    it("F-622 F-668: one Back and one More stay in order around the centered chat header", async () => {
-      quit();
-      launch({ devGateway: gateway });
-      await steps("duo-chat-controls", [
-        waitFor({ id: "home" }),
-        tap({ id: "bot-otto" }),
-        waitFor({ id: "title-pill", text: "Otto" }),
-        see({ id: "back" }),
-        see({ id: "chat-more" }),
-      ]);
-      const check = async (posture: "folded" | "upright" | "wide") => {
-        const boxes = await layout();
-        for (const id of ["back", "chat-more", "title-pill", "chat-header", "transcript"]) {
-          expect(boxes.get(id), id).toHaveLength(1);
-        }
-        const [back] = boxes.get("back")!;
-        const [more] = boxes.get("chat-more")!;
-        const [pill] = boxes.get("title-pill")!;
-        const [header] = boxes.get("chat-header")!;
-        const [transcript] = boxes.get("transcript")!;
-        const center = (box: typeof header) => (box!.x1 + box!.x2) / 2;
-        expect(Math.abs(center(pill) - center(header))).toBeLessThanOrEqual(1);
-        expect(Math.abs(transcript!.y1 - header!.y1)).toBeLessThanOrEqual(1);
-        expect(boxes.has("conversation-tasks")).toBe(false);
-        if (posture === "upright") {
-          expect(center(back)).toBeLessThan(center(more));
-          expect(Math.abs(back!.y1 - more!.y1)).toBeLessThanOrEqual(1);
-        } else {
-          expect(Math.abs(center(back) - center(more))).toBeLessThanOrEqual(2);
-          expect(back!.y1).toBeLessThan(more!.y1);
-        }
-        await shoot(`duo-chat-controls-${posture}`);
-      };
-      await check("folded");
-      if (canUnfold) {
-        try {
-          for (const posture of ["upright", "wide"] as const) {
-            await duoPosture(posture);
-            await steps(`duo-controls-${posture}`, [
-              waitFor({ id: "conversation-list" }),
-              waitFor({ id: "back" }),
-              waitFor({ id: "chat-more" }),
-            ]);
-            await check(posture);
-          }
-        } finally {
-          await duoPosture("folded");
-        }
-      }
-      await steps("duo-chat-controls-open-menu", [
-        ...chatAction("Task details"),
-        waitFor({ id: "task-info" }),
-        tap({ id: "back", text: "Back to chat" }),
-        waitFor({ id: "chat-more" }),
-        tap({ id: "back" }),
-        waitFor({ id: "home" }),
-      ]);
-    });
-
-    it("F-622: on iPhone Duo folded, Settings, Back and More work from the vertical bar", async () => {
-      quit();
-      launch({ devGateway: gateway });
-      await steps("duo-bar-home", [waitFor({ id: "home" }, 30_000)]);
-      const seen = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1);
-      expect(seen?.bar === "left" || seen?.bar === "right").toBe(true);
-      const inBar = async (...ids: string[]) => {
-        const boxes = await layout();
-        for (const id of ids) {
-          expect(boxes.get(id), id).toHaveLength(1);
-          const box = boxes.get(id)![0]!;
-          const center = (box.x1 + box.x2) / 2;
-          if (seen!.bar === "left") expect(center, id).toBeLessThan(seen!.safe.left);
-          else expect(center, id).toBeGreaterThan(seen!.width - seen!.safe.right);
-        }
-      };
-      await inBar("settings-button", "search-button");
-      await shoot("duo-bar-home");
-      await steps("duo-bar-settings", [
-        tap({ id: "settings-button" }),
-        waitFor({ id: "settings" }, 20_000),
-      ]);
-      await inBar("settings-close");
-      await steps("duo-bar-conversation", [
-        tap({ id: "settings-close" }),
-        waitFor({ id: "home" }, 20_000),
-        tap({ id: "bot-otto" }),
-        waitFor({ id: "chat-more" }, 20_000),
-        see({ id: "title-pill", text: "Otto" }),
-      ]);
-      await inBar("back", "chat-more");
-      await shoot("duo-bar-conversation");
-      await steps("duo-bar-task-details", [
-        ...chatAction("Task details"),
-        waitFor({ id: "task-info" }),
-        tap({ id: "back", text: "Back to chat" }),
-        waitFor({ id: "chat-more" }),
-      ]);
-      await inBar("back", "chat-more");
-      await steps("duo-bar-back-and-tasks", [
-        ...chatTasks(),
-        waitFor({ id: "bot-tasks-otto" }, 20_000),
-        tap({ id: "back" }),
-        waitFor({ id: "chat-more" }, 20_000),
-        tap({ id: "back" }),
-        waitFor({ id: "home" }, 20_000),
-      ]);
-    });
-
-    it("on iPhone Duo folded, the outer display keeps the phone's layout: Home, a bot's tasks and a task's chat each fill the screen inside its safe area, one at a time, clear of the clock and camera at its side, and Back goes from the task through the list and bot conversation to Home", async () => {
-      // Folded: the outer display is the one in use, and the inner one is off.
-      const [outer, inner] = displays().sort((a, b) => a.width * a.height - b.width * b.height);
-      expect(outer?.active).toBe(true);
-      expect(inner?.active).toBe(false);
-      expect(inner?.on).toBe(false);
-      // The app found the hinge, and only ever measured the outer display's compact window.
-      const seen = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30);
-      expect(seen.length).toBeGreaterThan(0);
-      expect(seen.at(-1)).toMatchObject({ hinge: true, sizeClass: "compact" });
-      expect(seen.every((w) => w.sizeClass === "compact")).toBe(true);
-      const { width, safe } = seen.at(-1)!;
-      expect(Math.abs(width - outer!.width)).toBeLessThanOrEqual(1);
-      // The outer display keeps its clock and camera at a side, not along the top.
-      expect(safe.left + safe.right).toBeGreaterThan(0);
-      /** The element spans the window between its side safe areas, as a screen spans an iPhone. */
-      const fills = async (id: string) => {
-        const box = (await layout()).get(id)?.[0];
-        expect(box, id).toBeDefined();
-        expect(Math.abs(box!.x1 - safe.left), id).toBeLessThanOrEqual(1);
-        expect(Math.abs(box!.x2 - (width - safe.right)), id).toBeLessThanOrEqual(1);
-      };
-      await steps("duo-folded-home", [waitFor({ id: "home" }, 30_000), notSee({ id: "no-chat" })]);
-      await fills("home");
-      await shoot("duo-folded-home");
-      await steps("duo-folded-bot", [
-        ...openBotTasks("otto"),
-        waitFor({ id: "bot-tasks-otto" }, 20_000),
-        notSee({ id: "no-chat" }),
-      ]);
-      await fills("bot-tasks-otto");
-      await shoot("duo-folded-bot-tasks");
-      await steps("duo-folded-chat", [
-        tap({ id: `task-${lit("agent:otto:disk-space")}` }),
-        waitFor({ id: "turn-bot" }, 60_000),
-        notSee({ id: "bot-tasks-otto" }),
-        see({ id: "back", text: "Back to Otto's tasks" }),
-      ]);
-      await fills("transcript");
-      await shoot("duo-folded-chat");
-      await steps("duo-folded-back", [
-        tap({ id: "back", text: "Back to Otto's tasks" }),
-        waitFor({ id: "bot-tasks-otto" }, 20_000),
-        ...backToBots(),
-        waitFor({ id: "home" }, 20_000),
-      ]);
-    });
-  }
 
   it("on iPhone, the app switcher shows the privacy cover after leaving Home", async ({
     annotate,
@@ -11551,6 +11318,296 @@ describe("the iOS app", () => {
       await shoot("engine-stopped");
     },
   );
+
+  /** Otto with a task and Pip with one, made on the engine, each task answered once. */
+  const duoGarden = async () => {
+    const engine = env.engine;
+    if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+    const { url, credential } = engine;
+    const [otto, pip] = await engineBots(url, credential, ["Otto", "Pip"]);
+    return {
+      otto: otto!,
+      disk: await engineTask(
+        url,
+        credential,
+        otto!,
+        "What is eating the space?",
+        "Disk almost full on the media box",
+      ),
+      trip: await engineTask(
+        url,
+        credential,
+        pip!,
+        "Plan two days in the mountains",
+        "Weekend trip",
+      ),
+    };
+  };
+
+  /** Opens Otto's main conversation on the engine with the phone folded. */
+  const openEngineDuoChat = async (otto: string) => {
+    launch({ fresh: true, engine: true });
+    await steps("engine-open-a-chat-from-folded-home", [
+      waitFor({ id: "home" }, 120_000),
+      waitFor({ id: `bot-${otto}` }, 60_000),
+      tap({ id: `bot-${otto}` }),
+      waitFor({ id: "title-pill", text: "Otto" }),
+      notSee({ id: "conversation-list-toggle" }),
+    ]);
+  };
+
+  it(
+    "on the engine: F-666: the conversation list hides and returns in both open postures",
+    { tags: ["engine"] },
+    async ({ skip }) => {
+      if (!canUnfold) return skip("The Simulator must be an iPhone Duo with a posture tool.");
+      const { otto } = await duoGarden();
+      const toggle = { id: "conversation-list-toggle" };
+      const list = { id: "conversation-list" };
+      await openEngineDuoChat(otto);
+      try {
+        for (const posture of ["upright", "wide"] as const) {
+          await duoPosture(posture);
+          await steps(`engine-${posture}-with-list`, [waitFor(list), see(toggle)]);
+          const before = (await layout()).get("transcript")?.[0];
+          await steps(`engine-${posture}-hide-list`, [
+            tap(toggle),
+            waitGone(list),
+            see({ id: "title-pill", text: "Otto" }),
+          ]);
+          const expanded = (await layout()).get("transcript")?.[0];
+          expect(before).toBeDefined();
+          expect(expanded).toBeDefined();
+          expect(expanded!.x2 - expanded!.x1).toBeGreaterThan(before!.x2 - before!.x1);
+          await shoot(`engine-chat-${posture}-list-hidden`);
+          await steps(`engine-${posture}-restore-list`, [tap(toggle), waitFor(list)]);
+          await shoot(`engine-chat-${posture}-list-shown`);
+        }
+      } finally {
+        await duoPosture("folded");
+      }
+    },
+  );
+
+  it(
+    "on the engine: F-667: a task under another bot opens directly from the conversation list",
+    { tags: ["engine"] },
+    async ({ skip }) => {
+      if (!canUnfold) return skip("The Simulator must be an iPhone Duo with a posture tool.");
+      const { otto, trip } = await duoGarden();
+      await openEngineDuoChat(otto);
+      try {
+        await duoPosture("upright");
+        const otherTask = { id: `pane-task-${trip}` };
+        await steps("engine-switch-to-another-bots-task", [
+          waitFor({ id: "conversation-list" }),
+          {
+            repeat: {
+              times: 5,
+              while: { notVisible: otherTask },
+              commands: [{ swipe: { start: "20%,80%", end: "20%,38%", duration: 450 } }, still],
+            },
+          },
+          tap(otherTask),
+          waitFor({ id: "title-pill", text: "Pip" }),
+          see({ id: "task-line", text: "Weekend trip" }),
+        ]);
+        await shoot("engine-chat-from-another-bot");
+        await steps("engine-search-beside-the-same-chat", [
+          tap({ id: "pane-search" }),
+          waitFor({ id: "search-field" }),
+          see({ id: "title-pill", text: "Pip" }),
+          tap({ id: "search-cancel" }),
+          waitFor({ id: "conversation-list" }),
+          see({ id: "title-pill", text: "Pip" }),
+        ]);
+      } finally {
+        await duoPosture("folded");
+      }
+    },
+  );
+
+  // Registered only when `pnpm mobile:check` runs on an iPhone Duo (CLAWTRATE_IOS_DEVICE_TYPE),
+  // never on the run's usual iPhone; see docs/development/ios.md.
+  if (process.env.CLAWTRATE_IOS_FORM === "duo") {
+    it(
+      "on the engine: F-622 F-668: one Back and one More stay in order around the centered chat header",
+      { tags: ["engine"] },
+      async () => {
+        const { otto } = await duoGarden();
+        launch({ fresh: true, engine: true });
+        await steps("engine-duo-chat-controls", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `bot-${otto}` }, 60_000),
+          tap({ id: `bot-${otto}` }),
+          waitFor({ id: "title-pill", text: "Otto" }),
+          see({ id: "back" }),
+          see({ id: "chat-more" }),
+        ]);
+        const check = async (posture: "folded" | "upright" | "wide") => {
+          const boxes = await layout();
+          for (const id of ["back", "chat-more", "title-pill", "chat-header", "transcript"]) {
+            expect(boxes.get(id), id).toHaveLength(1);
+          }
+          const [back] = boxes.get("back")!;
+          const [more] = boxes.get("chat-more")!;
+          const [pill] = boxes.get("title-pill")!;
+          const [header] = boxes.get("chat-header")!;
+          const [transcript] = boxes.get("transcript")!;
+          const center = (box: typeof header) => (box!.x1 + box!.x2) / 2;
+          expect(Math.abs(center(pill) - center(header))).toBeLessThanOrEqual(1);
+          expect(Math.abs(transcript!.y1 - header!.y1)).toBeLessThanOrEqual(1);
+          expect(boxes.has("conversation-tasks")).toBe(false);
+          if (posture === "upright") {
+            expect(center(back)).toBeLessThan(center(more));
+            expect(Math.abs(back!.y1 - more!.y1)).toBeLessThanOrEqual(1);
+          } else {
+            expect(Math.abs(center(back) - center(more))).toBeLessThanOrEqual(2);
+            expect(back!.y1).toBeLessThan(more!.y1);
+          }
+          await shoot(`engine-duo-chat-controls-${posture}`);
+        };
+        await check("folded");
+        if (canUnfold) {
+          try {
+            for (const posture of ["upright", "wide"] as const) {
+              await duoPosture(posture);
+              await steps(`engine-duo-controls-${posture}`, [
+                waitFor({ id: "conversation-list" }),
+                waitFor({ id: "back" }),
+                waitFor({ id: "chat-more" }),
+              ]);
+              await check(posture);
+            }
+          } finally {
+            await duoPosture("folded");
+          }
+        }
+        await steps("engine-duo-chat-controls-open-menu", [
+          ...chatAction("Task details"),
+          waitFor({ id: "task-info" }),
+          tap({ id: "back", text: "Back to chat" }),
+          waitFor({ id: "chat-more" }),
+          tap({ id: "back" }),
+          waitFor({ id: "home" }),
+        ]);
+      },
+    );
+
+    it(
+      "on the engine: F-622: on iPhone Duo folded, Settings, Back and More work from the vertical bar",
+      { tags: ["engine"] },
+      async () => {
+        const { otto } = await duoGarden();
+        launch({ fresh: true, engine: true });
+        await steps("engine-duo-bar-home", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `bot-${otto}` }, 60_000),
+        ]);
+        const seen = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1);
+        expect(seen?.bar === "left" || seen?.bar === "right").toBe(true);
+        const inBar = async (...ids: string[]) => {
+          const boxes = await layout();
+          for (const id of ids) {
+            expect(boxes.get(id), id).toHaveLength(1);
+            const box = boxes.get(id)![0]!;
+            const center = (box.x1 + box.x2) / 2;
+            if (seen!.bar === "left") expect(center, id).toBeLessThan(seen!.safe.left);
+            else expect(center, id).toBeGreaterThan(seen!.width - seen!.safe.right);
+          }
+        };
+        await inBar("settings-button", "search-button");
+        await shoot("engine-duo-bar-home");
+        await steps("engine-duo-bar-settings", [
+          tap({ id: "settings-button" }),
+          waitFor({ id: "settings" }, 20_000),
+        ]);
+        await inBar("settings-close");
+        await steps("engine-duo-bar-conversation", [
+          tap({ id: "settings-close" }),
+          waitFor({ id: "home" }, 20_000),
+          tap({ id: `bot-${otto}` }),
+          waitFor({ id: "chat-more" }, 20_000),
+          see({ id: "title-pill", text: "Otto" }),
+        ]);
+        await inBar("back", "chat-more");
+        await shoot("engine-duo-bar-conversation");
+        await steps("engine-duo-bar-task-details", [
+          ...chatAction("Task details"),
+          waitFor({ id: "task-info" }),
+          tap({ id: "back", text: "Back to chat" }),
+          waitFor({ id: "chat-more" }),
+        ]);
+        await inBar("back", "chat-more");
+        await steps("engine-duo-bar-back-and-tasks", [
+          ...chatTasks(),
+          waitFor({ id: `bot-tasks-${otto}` }, 20_000),
+          tap({ id: "back" }),
+          waitFor({ id: "chat-more" }, 20_000),
+          tap({ id: "back" }),
+          waitFor({ id: "home" }, 20_000),
+        ]);
+      },
+    );
+
+    it(
+      "on the engine: on iPhone Duo folded, the outer display keeps the phone's layout: Home, a bot's tasks and a task's chat each fill the screen inside its safe area, one at a time, clear of the clock and camera at its side, and Back goes from the task through the list and bot conversation to Home",
+      { tags: ["engine"] },
+      async () => {
+        const { otto, disk } = await duoGarden();
+        launch({ fresh: true, engine: true });
+        await steps("engine-duo-folded-start", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `bot-${otto}` }, 60_000),
+        ]);
+        // Folded: the outer display is the one in use, and the inner one is off.
+        const [outer, inner] = displays().sort((a, b) => a.width * a.height - b.width * b.height);
+        expect(outer?.active).toBe(true);
+        expect(inner?.active).toBe(false);
+        expect(inner?.on).toBe(false);
+        // The app found the hinge, and only ever measured the outer display's compact window.
+        const seen = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30);
+        expect(seen.length).toBeGreaterThan(0);
+        expect(seen.at(-1)).toMatchObject({ hinge: true, sizeClass: "compact" });
+        expect(seen.every((w) => w.sizeClass === "compact")).toBe(true);
+        const { width, safe } = seen.at(-1)!;
+        expect(Math.abs(width - outer!.width)).toBeLessThanOrEqual(1);
+        // The outer display keeps its clock and camera at a side, not along the top.
+        expect(safe.left + safe.right).toBeGreaterThan(0);
+        /** The element spans the window between its side safe areas, as a screen spans an iPhone. */
+        const fills = async (id: string) => {
+          const box = (await layout()).get(id)?.[0];
+          expect(box, id).toBeDefined();
+          expect(Math.abs(box!.x1 - safe.left), id).toBeLessThanOrEqual(1);
+          expect(Math.abs(box!.x2 - (width - safe.right)), id).toBeLessThanOrEqual(1);
+        };
+        await steps("engine-duo-folded-home", [notSee({ id: "no-chat" })]);
+        await fills("home");
+        await shoot("engine-duo-folded-home");
+        await steps("engine-duo-folded-bot", [
+          ...openBotTasks(otto),
+          waitFor({ id: `bot-tasks-${otto}` }, 20_000),
+          notSee({ id: "no-chat" }),
+        ]);
+        await fills(`bot-tasks-${otto}`);
+        await shoot("engine-duo-folded-bot-tasks");
+        await steps("engine-duo-folded-chat", [
+          tap({ id: `task-${disk}` }),
+          waitFor({ id: "turn-bot" }, 60_000),
+          notSee({ id: `bot-tasks-${otto}` }),
+          see({ id: "back", text: "Back to Otto's tasks" }),
+        ]);
+        await fills("transcript");
+        await shoot("engine-duo-folded-chat");
+        await steps("engine-duo-folded-back", [
+          tap({ id: "back", text: "Back to Otto's tasks" }),
+          waitFor({ id: `bot-tasks-${otto}` }, 20_000),
+          ...backToBots(),
+          waitFor({ id: "home" }, 20_000),
+        ]);
+      },
+    );
+  }
 
   it(
     "on the engine: hidden controls: a task has no Computer row, Settings no T3 Code row or Home and chats, Usage only the limits, and the composer no skill to attach",
