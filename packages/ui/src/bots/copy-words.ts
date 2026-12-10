@@ -321,3 +321,14 @@ export function unconfirmedLine(name: string, listed: boolean | null): string {
     ? `Couldn't confirm creation. The gateway lists a bot called ${name}. Open it to review it.`
     : `Couldn't confirm creation. The gateway doesn't list a bot called ${name}.`;
 }
+
+/** Why Duplicate's dialog no longer applies: another computer or gateway, or a new connection. */
+export function elsewhereLine(where: "gateway" | "connection", engine: boolean): string {
+  if (engine)
+    return where === "gateway"
+      ? "Clawtrate is now connected to another computer, so this no longer applies. Nothing more was sent."
+      : "The connection changed since this opened, so it no longer applies. Nothing more was sent.";
+  return where === "gateway"
+    ? "Clawtrate is now connected to another gateway, so this dialog no longer applies. Nothing more was sent."
+    : "The connection to the gateway changed since this dialog opened, so it no longer applies. Nothing more was sent.";
+}
