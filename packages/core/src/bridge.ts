@@ -134,7 +134,7 @@ import {
 } from "./check-ins.ts";
 import {
   MAX_DRAFT_KEY_CHARS,
-  MAX_ROUTINE_TEXT_CHARS,
+  MAX_ENGINE_ROUTINE_TEXT_BYTES,
   type BotRoutines,
   type CalendarRuns,
   type RoutineRuns,
@@ -2204,7 +2204,7 @@ function readValueOf(value: unknown): ReadValue {
 function routineFields(value: Record<string, unknown>): RoutineFields {
   return {
     name: shortText(value.name, 256, "name"),
-    text: shortText(value.text, MAX_ROUTINE_TEXT_CHARS, "instruction"),
+    text: shortText(value.text, MAX_ENGINE_ROUTINE_TEXT_BYTES, "instruction"),
     schedule: routineSchedule(value.schedule),
     target: oneOf(value.target, ["isolated", "main", "other"] as const, "target"),
     delivery: oneOf(value.delivery, ["none", "announce", "webhook", "other"] as const, "delivery"),

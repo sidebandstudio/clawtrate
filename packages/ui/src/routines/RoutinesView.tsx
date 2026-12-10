@@ -47,7 +47,7 @@ import {
 } from "./Actions.tsx";
 import { ADMIN_NEED, Editor, type EditorTarget } from "./Editor.tsx";
 import { Avatar } from "../Avatar.tsx";
-import { useBridge } from "../bridge.tsx";
+import { useBridge, useEngineMachine } from "../bridge.tsx";
 import { useCheckInsSection } from "../check-ins/CheckIns.tsx";
 import { summary } from "../check-ins/words.ts";
 import { BackIcon, ChevronIcon, ClockIcon, MoreIcon, PlusIcon } from "../icons.tsx";
@@ -77,6 +77,7 @@ import {
   scheduleLine,
   zoneOf,
 } from "./words.ts";
+import { atStart, engineMachine } from "../format.ts";
 import "./routines.css";
 
 export type RoutinesMode = "list" | "day" | "3day" | "week";
@@ -545,6 +546,8 @@ function Page({
   /** On the engine, where a routine that runs in one task runs (`OneTask`). */
   oneTask: ReactNode;
 }) {
+  // On the engine, the machine the routine runs on, named where the gateway was.
+  const on = useEngineMachine();
   const listRef = useRef<HTMLUListElement>(null);
   const olderRef = useRef<HTMLButtonElement>(null);
   // Whether "Load older runs" had focus as it went away, read before it goes: after, focus is on
@@ -578,9 +581,9 @@ function Page({
     else if (olderRef.current === null) rows?.[count - 1]?.focus();
   }, [older.reading, older.error, count]);
   const tz = routineZone(routine.schedule);
-  const schedule = scheduleLine(routine);
+  const schedule = scheduleLine(routine, on);
   const viewer = viewerZone();
-  const nextZone = nextRunZoneWords(routine, now);
+  const nextZone = nextRunZoneWords(routine, now, on);
   return (
     <>
       <p className="r-state" role="status" data-testid="routine-state">
@@ -663,7 +666,7 @@ function Page({
               <div>
                 <dt>Triggers</dt>
                 <dd>
-                  {triggerWords(routine)}
+                  {triggerWords(routine, on)}
                   <small>This gateway&apos;s webhooks start a bot directly, not a routine.</small>
                   {hooks}
                 </dd>
@@ -809,6 +812,7 @@ function RunView({
   engine: boolean;
 }) {
   const bridge = useBridge();
+  const on = useEngineMachine();
   // The run's own session says it was an agent turn, whatever the routine was edited to since.
   const isolated = engine || run.sessionKey?.includes(`:cron:${run.jobId}:run:`) === true;
   const unsent = engine && run.status !== "ok";
@@ -851,7 +855,7 @@ function RunView({
   const summaryLine = (label: string) => (
     <p data-testid="run-summary">
       {run.summary === null
-        ? "The gateway recorded nothing this run returned."
+        ? `${on === undefined ? "The gateway" : atStart(on)} recorded nothing this run returned.`
         : `${label} ${run.summary}`}
     </p>
   );
@@ -948,6 +952,8 @@ function RunView({
                 <strong>This run&apos;s conversation is longer than Clawtrate reads.</strong> Its
                 start, the scheduled message, is further back than the pages read here.
               </>
+            ) : engine ? (
+              <strong>This run has no conversation to show.</strong>
             ) : (
               <>
                 <strong>Clawtrate can&apos;t show this run&apos;s conversation.</strong> The gateway
@@ -1394,7 +1400,7 @@ export function RoutinesView({
             {store.omitted > 0 && (
               <Note testId="routines-omitted">
                 <p>
-                  <strong>{omittedWords(store.omitted)}</strong>{" "}
+                  <strong>{omittedWords(store.omitted, engineMachine(state.connection))}</strong>{" "}
                   {nav.bot === null
                     ? "Choose a bot to see all of its routines."
                     : botRead.status === "ready" && botRead.value.omitted === 0

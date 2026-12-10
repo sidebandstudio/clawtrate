@@ -44,6 +44,7 @@ import {
 } from "./draft.ts";
 import { useKeyedRead } from "./read.ts";
 import { scheduleWords, viewerZone, zoneCity } from "./schedule.ts";
+import { atStart, engineMachine } from "../format.ts";
 
 export type EditorTarget =
   { mode: "new"; botId: string | null } | { mode: "edit"; routine: Routine };
@@ -101,7 +102,7 @@ function whenWords(fields: RoutineFields): string {
 }
 
 /** The schedule's preview: what the gateway will do and the next three times (section 9). */
-function Preview({ draft, now }: { draft: Draft; now: number }) {
+function Preview({ draft, now, on }: { draft: Draft; now: number; on?: string | undefined }) {
   const tz = zoneOf(draft);
   const viewer = viewerZone();
   const schedule = scheduleOf(draft);
@@ -121,7 +122,7 @@ function Preview({ draft, now }: { draft: Draft; now: number }) {
     );
   const words = scheduleWords(schedule);
   const lead = words.written
-    ? `Runs as the gateway reads "${schedule.expr}"`
+    ? `Runs as ${on ?? "the gateway"} reads "${schedule.expr}"`
     : `Runs ${/^(Every|Weekdays|Weekends|Once)\b/u.test(words.text) ? words.text[0]!.toLowerCase() + words.text.slice(1) : `on ${words.text}`}${schedule.kind === "every" ? "" : `, ${zoneCity(tz)} time`}`;
   if (next.length === 0)
     return (
@@ -209,6 +210,9 @@ export function Editor({
   const admin = connection.status === "connected" && connection.canAdmin && !info.readOnly;
   // On the engine a schedule is always in this device's zone.
   const engine = connection.engine === true;
+  // On the engine, the machine the routine runs on, named where the gateway was.
+  const on = engineMachine(connection);
+  const who = on === undefined ? "The gateway" : atStart(on);
   const [now] = useState(() => Date.now());
   const [mode, setMode] = useState(target);
   const id = mode.mode === "edit" ? mode.routine.id : null;
@@ -263,7 +267,8 @@ export function Editor({
   const attempt = useRef(0);
   const bodyRef = useRef<HTMLDivElement>(null);
   const payload = accepted?.payload ?? "agentTurn";
-  const textLocked = payload !== "agentTurn" || accepted?.textCut === true;
+  // On the engine the editor takes the engine's own limit, so a text is never cut short of it.
+  const textLocked = payload !== "agentTurn" || (!engine && accepted?.textCut === true);
 
   // A save still out when the editor closes is no longer this editor's to report.
   useEffect(
@@ -286,7 +291,7 @@ export function Editor({
       onClose();
   }, [gateway, connection.gatewayId, onClose]);
 
-  const errors: Problems = checkedAt === null ? {} : problems(draft, checkedAt, textLocked);
+  const errors: Problems = checkedAt === null ? {} : problems(draft, checkedAt, textLocked, on);
   const bot = bots.find((each) => each.id === draft.botId);
   const botName = bot?.name ?? draft.botId;
   const deleted = id !== null && (gone || removed || (read.status === "ready" && !read.value));
@@ -341,7 +346,7 @@ export function Editor({
     if (asNew && mode.mode === "edit" && !accepted?.canRecreate) return;
     const submittedAt = Date.now();
     setCheckedAt(submittedAt);
-    const found = problems(draft, submittedAt, textLocked);
+    const found = problems(draft, submittedAt, textLocked, on);
     if (Object.keys(found).length > 0) {
       focusError(found);
       return;
@@ -475,7 +480,7 @@ export function Editor({
     notes.push(
       <Note tone="danger" key="refused" testId="editor-refused">
         <p role="alert">
-          <strong>The gateway didn&apos;t save this.</strong> {save.error}
+          <strong>{who} didn&apos;t save this.</strong> {save.error}
         </p>
       </Note>,
     );
@@ -488,13 +493,18 @@ export function Editor({
         <p role="alert">
           {save.reason === "offline" ? (
             <>
-              <strong>Not saved.</strong> Clawtrate isn&apos;t connected to the gateway, so nothing
-              was sent.
+              <strong>Not saved.</strong> Clawtrate isn&apos;t connected to {on ?? "the gateway"}, so
+              nothing was sent.
             </>
           ) : save.reason === "changed" ? (
             <>
               <strong>Not saved.</strong> The connection changed since this was opened, so nothing
               was sent.
+            </>
+          ) : on !== undefined ? (
+            <>
+              <strong>Not saved.</strong> This changed while you were editing, so nothing was sent.
+              Try again.
             </>
           ) : (
             <>
@@ -517,12 +527,12 @@ export function Editor({
             </>
           ) : c.status === "unchanged" ? (
             <>
-              <strong>The gateway still has this routine as it was.</strong> The save may not have
+              <strong>{who} still has this routine as it was.</strong> The save may not have
               arrived yet. Check again in a moment.
             </>
           ) : c.status === "missing" ? (
             <>
-              <strong>The gateway has no routine from this form yet.</strong> The save may still
+              <strong>{who} has no routine from this form yet.</strong> The save may still
               arrive. Saving again makes a new routine, so if the first save arrives too, there will
               be two.
             </>
@@ -531,7 +541,7 @@ export function Editor({
               <strong>Not confirmed.</strong> {save.error} This may or may not have saved.{" "}
               {c.status === "failed"
                 ? `Couldn't check: ${c.error}`
-                : "Check what the gateway has before saving again."}
+                : `Check what ${on ?? "the gateway"} has before saving again.`}
             </>
           )}
         </p>
@@ -545,7 +555,7 @@ export function Editor({
               onClick={() => void check()}
             >
               {c.status === "checking"
-                ? "Checking what the gateway has…"
+                ? `Checking what ${on ?? "the gateway"} has…`
                 : c.status === "idle"
                   ? "Check now"
                   : "Check again"}
@@ -835,7 +845,7 @@ export function Editor({
           )}
         </div>
         {tzField}
-        {!errors.when && !errors.cron && <Preview draft={draft} now={checkedAt ?? now} />}
+        {!errors.when && !errors.cron && <Preview draft={draft} now={checkedAt ?? now} on={on} />}
       </>
     );
   }
