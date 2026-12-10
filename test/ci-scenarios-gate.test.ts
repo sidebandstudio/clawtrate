@@ -1,12 +1,13 @@
 // The scenario-check job in ci.yml runs on a pull request only when the pull request changes a
-// file the check uses: one of the changes job's SCENARIOS_PATHS (#693). This checks that list
+// file the check uses: one of the plan's SCENARIOS_PATHS (.github/scripts/ci-plan.ts, #693). This checks that list
 // against `pnpm scenarios`: every file it reaches through imports, every plugin it loads, the
 // OpenClaw pins of the code it runs, and the root files it installs from. The import walk stops
-// at packages/: the e2e job tests the app's own code on every change.
+// at packages/; test/ci-plan.test.ts walks on into them and finds none of the app's own code.
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { SCENARIOS_PATHS } from "../.github/scripts/ci-plan.ts";
 import { reached, ROOT, tracked } from "./ci-gate.ts";
 
 const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") as {
@@ -16,13 +17,11 @@ const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") a
 type Job = {
   needs?: string | string[];
   if?: string;
-  steps: { run?: string; env?: Record<string, string> }[];
+  steps: { run?: string }[];
 };
 const workflow = yaml.load(readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8")) as {
   jobs: Record<string, Job>;
 };
-const gate = workflow.jobs.changes!.steps.find((step) => step.env?.SCENARIOS_PATHS)!;
-const SCENARIOS_PATHS = gate.env!.SCENARIOS_PATHS!.split("\n").filter(Boolean);
 const covered = new Set(tracked(...SCENARIOS_PATHS.map((path) => `:(glob)${path}`)));
 
 const ENTRY = "e2e/scenario-check.ts";
@@ -34,9 +33,7 @@ describe("the scenario check's gate", () => {
     expect(job.if).toBe("needs.changes.outputs.scenarios == 'true'");
     expect(job.steps.map((step) => step.run).filter(Boolean)).toContain("pnpm scenarios");
     expect(SCRIPT).toBe(`node ${ENTRY}`);
-    const aggregate = workflow.jobs.scenarios!;
-    expect(aggregate.needs).toEqual(["changes", "scenario-check"]);
-    expect(aggregate.if).toBe("always()");
+    expect(workflow.jobs.check!.needs).toContain("scenario-check");
   });
 
   it("lists every file the check reaches outside packages/", () => {
