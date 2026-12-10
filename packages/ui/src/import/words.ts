@@ -85,7 +85,7 @@ export const BRING_WORDS = {
 /**
  * What stayed behind, in plain groups, each by the engine's codes. A code no group names is
  * counted under "Could not be read"; what a person changed here, kept, is not something left
- * behind. The three last groups' codes are this client's own until the engine names them.
+ * behind.
  */
 export const LEFT_GROUPS: readonly { title: string; line: string | null; codes: string[] }[] = [
   {
@@ -106,17 +106,22 @@ export const LEFT_GROUPS: readonly { title: string; line: string | null; codes: 
   {
     title: "Messages not read this time",
     line: "OpenClaw was writing while they were read. Bring over again to fetch them.",
-    codes: ["messagesNotRead", "chatsCutShort"],
+    codes: ["messagesNotReadYet", "chatsCutShort"],
+  },
+  {
+    title: "Skills not finished copying",
+    line: "Bring over again to finish them.",
+    codes: ["skillsIncomplete"],
   },
   {
     title: "The oldest messages of very long chats",
     line: "Past what one bring-over carries. The newest came over.",
-    codes: ["oldestMessages"],
+    codes: ["eventsOverLimit"],
   },
   {
     title: "Files not found",
     line: "Not where OpenClaw said they were. The bot and its chats came over.",
-    codes: ["filesNotFound"],
+    codes: ["workspacesNotFound"],
   },
 ];
 

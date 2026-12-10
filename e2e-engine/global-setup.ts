@@ -54,17 +54,13 @@ export function cleanUpEngine(record: RunRecord): void {
  * A web host on the engine of `e2e-<run>-engine`, written to the record before it runs. Started
  * again on the same record, it is the same engine: its home is where the last one left it.
  */
-export async function startEngineHost(
-  record: RunRecord,
-  staticDir: string,
-  env: Record<string, string> = {},
-) {
+export async function startEngineHost(record: RunRecord, staticDir: string) {
   const instance = `e2e-${record.run}-engine`;
   if (!record.instances.some((entry) => entry.name === instance))
     record.instances.push({ name: instance, runId: newRunId() });
   record.hostPending = true;
   saveRecord(RECORDS, record);
-  const started = startHost(instance, staticDir, null, { env: { ...env, CLAWTRATE_ENGINE: "1" } });
+  const started = startHost(instance, staticDir, null, { env: { CLAWTRATE_ENGINE: "1" } });
   const found = processIdentity(started.host.pid!);
   if (found.state !== "alive") {
     started.url.catch(() => {});

@@ -135,15 +135,6 @@ async function main(): Promise<void> {
           home: join(devRunDir(REPO_ROOT, instance), "engine"),
           agents: scriptedAgents(),
           env: {},
-          // Only a made-up home a test names, never the account's own.
-          ...(process.env.CLAWTRATE_IMPORT_HOME
-            ? {
-                importFrom: {
-                  home: process.env.CLAWTRATE_IMPORT_HOME,
-                  env: { OPENCLAW_STATE_DIR: process.env.CLAWTRATE_IMPORT_STATE_DIR },
-                },
-              }
-            : {}),
         },
       })
     : await startHostRuntime({

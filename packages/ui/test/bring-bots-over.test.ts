@@ -206,8 +206,17 @@ describe("what came over", () => {
       expect.objectContaining({ title: "Pictures and files inside messages", count: 38 }),
       expect.objectContaining({ title: "Could not be read", count: 1 }),
     ]);
-    expect(leftGroups({ messagesNotRead: 4, oldestMessages: 7, filesNotFound: 2 }).groups).toEqual([
+    // The engine's names for these (#2248): a made-up `left` until it is merged.
+    const engineLeft = {
+      messagesNotReadYet: 3,
+      chatsCutShort: 1,
+      skillsIncomplete: 1,
+      eventsOverLimit: 7,
+      workspacesNotFound: 2,
+    };
+    expect(leftGroups(engineLeft).groups).toEqual([
       expect.objectContaining({ title: "Messages not read this time", count: 4 }),
+      expect.objectContaining({ title: "Skills not finished copying", count: 1 }),
       expect.objectContaining({ title: "The oldest messages of very long chats", count: 7 }),
       expect.objectContaining({ title: "Files not found", count: 2 }),
     ]);

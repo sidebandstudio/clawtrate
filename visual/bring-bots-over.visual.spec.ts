@@ -69,28 +69,28 @@ const DONE: ImportResult = {
       source: FOUR[0]!.source,
       botId: "otto",
       came: { chats: 112, schedules: 3, skills: 5 },
-      left: { skillSecretFiles: 4, messagePictures: 30, messagesNotRead: 4 },
+      left: { skillSecretFiles: 4, messagePictures: 30, messagesNotReadYet: 4 },
       paused: 3,
     },
     {
       source: FOUR[1]!.source,
       botId: "juniper",
       came: { chats: 48, schedules: 1, skills: 2 },
-      left: { skillSecretFiles: 2, messagePictures: 8, oldestMessages: 120 },
+      left: { skillSecretFiles: 2, messagePictures: 8, eventsOverLimit: 120 },
       paused: 1,
     },
     {
       source: FOUR[2]!.source,
       botId: "marlow",
       came: { chats: 9 },
-      left: { linkedFiles: 3 },
+      left: { linkedFiles: 3, skillsIncomplete: 1 },
       paused: 0,
     },
     {
       source: FOUR[3]!.source,
       botId: "pip",
       came: { schedules: 2, skills: 1 },
-      left: { filesNotFound: 2 },
+      left: { workspacesNotFound: 2 },
       paused: 2,
     },
   ],
@@ -351,9 +351,9 @@ for (const theme of ["dark", "light"] as const) {
 
       test("6: what stayed behind, in plain groups", async ({ page }) => {
         const opened = await landed(page, theme);
-        await opened.getByRole("button", { name: "173 things stayed behind" }).click();
+        await opened.getByRole("button", { name: "174 things stayed behind" }).click();
         await expect(opened.getByRole("heading", { name: "What stayed behind" })).toBeVisible();
-        await expect(opened.getByTestId("bring-left")).toHaveCount(6);
+        await expect(opened.getByTestId("bring-left")).toHaveCount(7);
         await picture(page, name("left"));
       });
 
