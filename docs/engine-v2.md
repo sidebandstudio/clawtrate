@@ -22,6 +22,7 @@ What it never does:
 | `packages/agents`        | The adapter interface, the Codex and Claude adapters, the scripted agent and the recording player.                                                                                                                              |
 | `packages/import`        | Reads another product's home on this computer and changes nothing it keeps. The code names the two it reads `openclaw` and `hermes` (`readOpenClawHome`, `readHermesHome`). Only the engine's `import` folder uses it.          |
 | `packages/engine-client` | The app's client of the engine. It says hello, follows the shell and the open tasks, folds frames into the `@clawtrate/core` state, and reconnects from the sequences it holds. A command it cannot answer gets `NotAvailable`. |
+| `packages/machines`      | Finds, reaches and looks at another machine over SSH, for the app to put the engine there. It has no SSH of its own: the app hands it a transport. See [Machines over SSH](#machines-over-ssh).                                 |
 
 Inside `packages/engine/src`:
 
@@ -280,6 +281,33 @@ clawtrate-engine update --back [--json]
 - Its limits: the feed carries no expiry, so someone who controls the network between the engine and the feed can keep the engine on the version it has by serving an older signed feed or none (it is never moved to an older one). And a redirect is followed before the signature is checked, so such a person can send the engine's request for the feed to any https address; nothing from there is taken unless it is signed.
 - On macOS's file system, a look through `current` at the very moment of its swap can fail with `EINVAL` rather than find either version; it is never missing. A service started then is started again by its system.
 - `packages/engine/test/update.test.ts` runs it all with a key pair, a feed and packages made in the test, a stand-in `node` and stand-ins for the service's programs and `codesign`, handed in through a fetch of its own: nothing is fetched from anywhere. Only a real release can confirm the publisher's own archive and a real `codesign` on its Node program.
+
+## Machines over SSH
+
+`packages/machines` (`@clawtrate/machines`) decides how the app finds, reaches and looks at another machine the person already reaches over SSH. The app's main process owns the SSH: it runs the system's own `ssh`, `ssh-keygen` and `tailscale` behind the `Transport` interface in `src/transport.ts`, and the package decides everything else: which machines are offered, what runs on the box and in which order, how each answer is read, and which state the app shows.
+
+Its rules:
+
+- It reads no file, starts no program, opens no socket and reads no environment variable. It has no Node or DOM types, and its lint rules refuse any import but its own files and the globals that reach out (`process`, `fetch`, `WebSocket` and others).
+- Every command it asks the transport to run is a fixed text built from constants: `true`, the look's script under `sh -c`, and `cmd /c ver`. The machine's name is never inside a command; the transport passes it to `ssh` as its own argument, after `--`. A value a box prints reaches a later command only after it passes its pattern, quoted by `shellQuote`.
+- Nothing a box prints is shown or kept beyond the home folder, the user's name and the engine's version, each checked against its pattern. A state is a fixed word; the app writes the sentences.
+- It never asks the transport to accept a host key, answer a prompt or use a password. The options `ssh` gets are the package's own three lists in `src/transport.ts`: `StrictHostKeyChecking=yes`, `UpdateHostKeys=no` and `VerifyHostKeyDNS=no` (shown to the person); `BatchMode=yes`, no password or keyboard sign-in, no agent or display forwarding, no local or settings' remote command, no shared connection (not shown); and `ClearAllForwardings=yes` on `run`. A person's aliases, jump host or proxy command, keys and agent stay theirs; a jump hop gets none of these options.
+- Every exported function that takes a name checks it first and calls nothing for one that fails (`bad-name`): the name reaches the transport only through `src/box.ts`, which a lint rule holds.
+
+What it does:
+
+- `foundMachines`: the plain `Host` names of the person's SSH settings and Tailscale's peers, with whether each is online and runs Windows. It reaches none of them.
+- `reach`: `reached`, or `bad-name`, `root`, `host-unknown` (with the `ssh <name>` line to run once), `sign-in-failed`, `unreachable` or `ssh-failed`. It resolves the name, refuses a root user before anything is dialled, then runs `true`. Only when `ssh` itself fails does it look the host up in the known-hosts files the settings name: strict host-key checking is what refuses a key, so the lookup never gates the dial.
+- `look`: `ready-to-install` or `installed`, with the system (`darwin` or `linux`), the machine type (`arm64` or `x64`), the user, the home folder and the engine found, or `windows`, `root`, `unsupported-system` (another system or machine type, or a Linux without GNU's C library 2.28 or newer) or `look-failed`.
+- `shownCommands`: the exact `ssh` lines the app shows under "Show what runs", built from the same constants.
+
+Known limits:
+
+- A box's own banner, or a command's own exit, can pick between `sign-in-failed`, `unreachable` and `ssh-failed`: the phrases are matched anywhere in `stderr`. It never puts any of that text in a state.
+- A Tailscale device with the same short name as one of the person's SSH aliases is merged with it, and can mark that alias Windows or offline.
+- A user name holding `@` is not accepted in a name.
+
+Installing, keeping the engine running, connecting, updating and removing come in the next piece; their result types are in `src/transport.ts`, marked not built yet. The tests (`packages/machines/test`) hand the package a made-up transport and never reach a machine.
 
 ## The record
 
