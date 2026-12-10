@@ -497,15 +497,15 @@ describe("the Claude Code adapter, against recordings", () => {
 
   it("gives a usage limit's ordinary reset time as a date", async () => {
     const played = play(rejectedBeforeFirstResult(1790310000));
+    const [first, second] = prompts(played.recording);
     const watched = await open(played);
-    await watched.session.startTurn({
-      turnId: "t1",
-      text: prompts(played.recording)[0]!,
-      files: [],
-    });
+    await watched.session.startTurn({ turnId: "t1", text: first!, files: [] });
     expect(await watched.ended("t1")).toMatchObject({
       failure: { kind: "usage_limit", resetsAt: new Date(1790310000 * 1000).toISOString() },
     });
+    await watched.session.startTurn({ turnId: "t2", text: second!, files: [] });
+    expect(await watched.ended("t2")).toMatchObject({ outcome: "finished" });
+    played.player.finish();
   });
 });
 
