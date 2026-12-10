@@ -1,6 +1,7 @@
 // `pnpm engine:package` with no network and no vault: the runner (git, pnpm, fleet, security,
-// codesign, ditto, notarytool) and the fetcher are stand-ins, so these checks show what the
-// script does with their answers and what reaches the output folder.
+// codesign, ditto, notarytool, patchelf) and the fetcher are stand-ins, so these checks show what
+// the script does with their answers and what reaches the output folder. The Node.js binaries,
+// libatomic and the Ubuntu packages are small hand-built stand-ins with the real layouts.
 import { spawnSync } from "node:child_process";
 import { createHash, generateKeyPairSync, randomBytes, randomUUID, verify } from "node:crypto";
 import {
@@ -13,33 +14,57 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { isMainThread } from "node:worker_threads";
+import { zstdCompressSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
+  EM_AARCH64,
+  EM_X86_64,
+  LC_BUILD_VERSION,
+  machOMinos,
+  readElf,
+} from "../packaging/engine-binary.ts";
+import {
   cacheFolder,
+  debDownload,
+  debFile,
   ENGINE_BUILT,
   FEED_FILE,
+  holdMacFloor,
   LAUNCHER,
+  LIBATOMIC_FILE,
+  libatomicFiles,
   NOTICES,
   nodeDownload,
   packageEngine,
   parseOptions,
+  PATCHELF_MISSING,
   SIGNATURE_FILE,
   SUMS_FILE,
   TEAM_SCRIPT,
   type Deps,
   type Fetch,
 } from "../packaging/engine-package.ts";
-import { ENGINE_NODE_VERSION, nodeTarball, type EngineTarget } from "../packaging/engine-pins.ts";
+import {
+  ENGINE_LIBATOMIC,
+  ENGINE_NODE_VERSION,
+  isLinuxTarget,
+  LIBATOMIC_COPYRIGHT_PATH,
+  LIBATOMIC_PATH,
+  nodeTarball,
+  type EngineTarget,
+  type LibatomicPins,
+  type LinuxTarget,
+} from "../packaging/engine-pins.ts";
 import {
   FEED_KEY_NAME,
   FEED_PUBLIC_KEY,
   NODE_IDENTIFIER,
   signFeed,
 } from "../packaging/engine-sign.ts";
-import { gzipFixed, readTarGz, writeTar, type ReadEntry } from "../packaging/engine-tar.ts";
+import { gzipFixed, readAr, readTarGz, writeTar, type ReadEntry } from "../packaging/engine-tar.ts";
 import {
   SECRET_NAMES,
   SECURITY,
@@ -55,15 +80,99 @@ const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const TEAM = "ABCDE12345";
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
+/**
+ * A 64-bit little-endian ELF file with one segment and a dynamic section, as a linker lays one
+ * out: the given NEEDED libraries and RUNPATH, then `tail`, which makes each file its own.
+ */
+function elf(options: {
+  machine: number;
+  needed?: string[];
+  runpath?: string | null;
+  tail?: string;
+}): Buffer {
+  const needed = options.needed ?? [];
+  const names = [...needed, ...(options.runpath ? [options.runpath] : [])];
+  const offsets: bigint[] = [];
+  let next = 1;
+  for (const name of names) {
+    offsets.push(BigInt(next));
+    next += Buffer.byteLength(name) + 1;
+  }
+  const strings = Buffer.from(`\0${names.map((name) => `${name}\0`).join("")}`);
+  const tags: Array<[bigint, bigint]> = needed.map((_, i) => [1n, offsets[i]!]);
+  if (options.runpath) tags.push([29n, offsets.at(-1)!]);
+  const base = 0x400000n;
+  const dynamic = 64 + 2 * 56;
+  const strtab = dynamic + (tags.length + 3) * 16;
+  tags.push([5n, base + BigInt(strtab)], [10n, BigInt(strings.length)], [0n, 0n]);
+  const tail = Buffer.from(options.tail ?? "");
+  const total = BigInt(strtab + strings.length + tail.length);
+  const out = Buffer.alloc(strtab);
+  out.write("\x7fELF", 0, "latin1");
+  out.set([2, 1, 1], 4);
+  out.writeUInt16LE(3, 16);
+  out.writeUInt16LE(options.machine, 18);
+  out.writeUInt32LE(1, 20);
+  out.writeBigUInt64LE(64n, 32);
+  out.writeUInt16LE(64, 52);
+  out.writeUInt16LE(56, 54);
+  out.writeUInt16LE(2, 56);
+  // PT_LOAD over the whole file, then PT_DYNAMIC.
+  out.writeUInt32LE(1, 64);
+  out.writeBigUInt64LE(base, 80);
+  out.writeBigUInt64LE(total, 96);
+  out.writeBigUInt64LE(total, 104);
+  out.writeUInt32LE(2, 120);
+  out.writeBigUInt64LE(BigInt(dynamic), 128);
+  out.writeBigUInt64LE(base + BigInt(dynamic), 136);
+  out.writeBigUInt64LE(BigInt(tags.length * 16), 152);
+  tags.forEach(([tag, value], i) => {
+    out.writeBigInt64LE(tag, dynamic + i * 16);
+    out.writeBigUInt64LE(value, dynamic + i * 16 + 8);
+  });
+  return Buffer.concat([out, strings, tail]);
+}
+
+/** A thin 64-bit Mach-O header with one LC_BUILD_VERSION for macOS `major.minor`, then `tail`. */
+function machO(major: number, minor: number, tail = ""): Buffer {
+  const out = Buffer.alloc(32 + 24);
+  out.writeUInt32LE(0xfeedfacf, 0);
+  out.writeUInt32LE(0x0100000c, 4);
+  out.writeUInt32LE(2, 12);
+  out.writeUInt32LE(1, 16);
+  out.writeUInt32LE(24, 20);
+  out.writeUInt32LE(LC_BUILD_VERSION, 32);
+  out.writeUInt32LE(24, 36);
+  out.writeUInt32LE(1, 40);
+  out.writeUInt32LE((major << 16) | (minor << 8), 44);
+  out.writeUInt32LE(26 << 16, 48);
+  return Buffer.concat([out, Buffer.from(tail)]);
+}
+
+const MACHINE: Record<LinuxTarget, number> = { "linux-x64": EM_X86_64, "linux-arm64": EM_AARCH64 };
+
+/** The Linux Node.js: needs libatomic, with the RUNPATH patchelf gave it, if any. */
+const linuxNode = (target: LinuxTarget, runpath: string | null = null) =>
+  elf({
+    machine: MACHINE[target],
+    needed: ["libatomic.so.1", "libstdc++.so.6", "libc.so.6"],
+    runpath,
+    tail: `node for ${target}\n`,
+  });
+
+/** Each target's Node.js as nodejs.org ships it: Mach-O at macOS 13.5, or ELF. */
+const nodeBinary = (target: EngineTarget) =>
+  isLinuxTarget(target) ? linuxNode(target) : machO(13, 5, `node for ${target}\n`);
+
 /** A Node.js tarball as nodejs.org lays one out, with a stand-in binary. */
-function fakeNode(target: EngineTarget): Buffer {
+function fakeNode(target: EngineTarget, binary = nodeBinary(target)): Buffer {
   const top = `node-v${ENGINE_NODE_VERSION}-${target}`;
   return gzipFixed(
     writeTar(
       [
         { path: `${top}/`, mode: 0o755 },
         { path: `${top}/bin/`, mode: 0o755 },
-        { path: `${top}/bin/node`, mode: 0o755, data: Buffer.from(`node for ${target}\n`) },
+        { path: `${top}/bin/node`, mode: 0o755, data: binary },
         { path: `${top}/bin/npm`, mode: 0o755, data: Buffer.from("npm\n") },
         { path: `${top}/LICENSE`, mode: 0o644, data: Buffer.from("Node.js licence\n") },
         { path: `${top}/README.md`, mode: 0o644, data: Buffer.from("readme\n") },
@@ -78,6 +187,98 @@ const NODES = new Map(TARGETS.map((target) => [target, fakeNode(target)]));
 const PINS = Object.fromEntries(
   TARGETS.map((target) => [target, sha256(NODES.get(target)!)]),
 ) as Record<EngineTarget, string>;
+
+/** An `ar` archive of `members`, as a Debian package is one. */
+function ar(members: Array<[string, Uint8Array]>): Buffer {
+  const parts: Uint8Array[] = [Buffer.from("!<arch>\n")];
+  for (const [name, data] of members) {
+    const fields = [name.padEnd(16), "0".padEnd(12), "0".padEnd(6), "0".padEnd(6)];
+    parts.push(
+      Buffer.from(`${fields.join("")}${"100644".padEnd(8)}${String(data.length).padEnd(10)}\`\n`),
+    );
+    parts.push(data);
+    if (data.length % 2) parts.push(Buffer.from("\n"));
+  }
+  return Buffer.concat(parts);
+}
+
+/** A tarball as dpkg-deb lays one out, with `./` paths: files, then symbolic links. */
+function debTar(files: Record<string, Uint8Array | string>, links: Record<string, string>): Buffer {
+  const time = 1_647_686_192;
+  const plain = writeTar(
+    Object.entries(files).map(([path, data]) => ({
+      path: `./${path}`,
+      mode: 0o644,
+      data: Buffer.from(data),
+    })),
+    time,
+  );
+  const linked = Object.entries(links).map(([path, to]) => {
+    const block = Buffer.from(
+      writeTar([{ path: `./${path}`, mode: 0o777, data: Buffer.alloc(0) }], time).subarray(0, 512),
+    );
+    block.write("2", 156);
+    block.write(to, 157);
+    block.fill(0x20, 148, 156);
+    let sum = 0;
+    for (const byte of block) sum += byte;
+    block.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148, "latin1");
+    return block;
+  });
+  return Buffer.concat([plain.subarray(0, plain.length - 1024), ...linked, Buffer.alloc(1024)]);
+}
+
+/** A Debian package whose `member` holds `files` and `links`. */
+const deb = (
+  files: Record<string, Uint8Array | string>,
+  links: Record<string, string> = {},
+  member = "data.tar.zst",
+) =>
+  ar([
+    ["debian-binary", Buffer.from("2.0\n")],
+    ["control.tar.zst", zstdCompressSync(writeTar([], 0))],
+    [member, zstdCompressSync(debTar(files, links))],
+  ]);
+
+const LINUX: LinuxTarget[] = ["linux-x64", "linux-arm64"];
+const libatomic = (target: LinuxTarget, machine = MACHINE[target]) =>
+  elf({ machine, needed: ["libc.so.6"], tail: `libatomic for ${target}\n` });
+const COPYRIGHT = "libatomic: GPL-3.0 with the GCC Runtime Library Exception 3.1\n";
+
+/** libatomic1 as Ubuntu lays it out: the versioned file, and the soname linked to it. */
+const libraryDeb = (target: LinuxTarget, library = libatomic(target)) =>
+  deb(
+    { [`${dirname(LIBATOMIC_PATH[target])}/libatomic.so.1.2.0`]: library },
+    {
+      [LIBATOMIC_PATH[target]]: "libatomic.so.1.2.0",
+      "usr/share/doc/libatomic1": "gcc-12-base",
+    },
+  );
+const licenseDeb = () =>
+  deb({
+    "usr/share/doc/gcc-12-base/TODO.Debian": "todo\n",
+    [LIBATOMIC_COPYRIGHT_PATH]: COPYRIGHT,
+  });
+
+const DEBS = new Map(
+  LINUX.flatMap((target) => [
+    [ENGINE_LIBATOMIC[target].library.url, libraryDeb(target)],
+    [ENGINE_LIBATOMIC[target].license.url, licenseDeb()],
+  ]),
+);
+const LIBATOMIC_PINS = Object.fromEntries(
+  LINUX.map((target) => {
+    const { library, license } = ENGINE_LIBATOMIC[target];
+    return [
+      target,
+      {
+        library: { url: library.url, sha256: sha256(DEBS.get(library.url)!) },
+        license: { url: license.url, sha256: sha256(DEBS.get(license.url)!) },
+      },
+    ];
+  }),
+) as Record<LinuxTarget, LibatomicPins>;
+const DEB_NAMES = [...DEBS.keys()].map((url) => basename(url));
 
 const ok = (stdout = "", stderr = ""): RunResult => ({ status: 0, stdout, stderr });
 const failed = (stderr = ""): RunResult => ({ status: 1, stdout: "", stderr });
@@ -96,6 +297,8 @@ interface WorldOptions {
   reportTeam?: (built: string | undefined) => { team?: string | null };
   /** Runs while notarytool "waits". */
   duringNotary?: () => void;
+  /** Missing, or there but changing nothing. */
+  patchelf?: "missing" | "inert";
 }
 
 /** The tools and the vault a run reaches, as stand-ins that record each call. */
@@ -172,6 +375,18 @@ function world(options: WorldOptions = {}) {
       return ok(JSON.stringify({ status: options.notary ?? "Accepted", id: "1" }));
     }
     if (command === "/usr/bin/ditto") return ok();
+    if (command === "patchelf") {
+      if (options.patchelf === "missing")
+        return { status: null, stdout: "", stderr: "", error: "ENOENT" };
+      if (args[0] === "--version") return ok("patchelf 0.18.0\n");
+      if (args[0] === "--set-rpath") {
+        // As the real one: the file's dynamic section gains the RUNPATH.
+        const file = args[2]!;
+        const target = basename(dirname(file)) as LinuxTarget;
+        if (options.patchelf !== "inert") writeFileSync(file, linuxNode(target, args[1]!));
+        return ok();
+      }
+    }
     if (command === "/usr/bin/codesign") {
       const file = args.at(-1)!;
       if (args.includes("--sign")) {
@@ -200,6 +415,7 @@ function world(options: WorldOptions = {}) {
   };
   const fetch: Fetch = async (url) => {
     fetched.push(url);
+    if (DEBS.has(url)) return DEBS.get(url)!;
     const target = TARGETS.find((name) => url.endsWith(nodeTarball(name)))!;
     return NODES.get(target)!;
   };
@@ -213,6 +429,7 @@ function world(options: WorldOptions = {}) {
     state,
     feedPublicKey: String(feedKeys.publicKey.export({ format: "pem", type: "spki" })),
     pins: PINS,
+    libatomic: LIBATOMIC_PINS,
     cache,
     exit: (code) => void exits.push(code),
   };
@@ -381,17 +598,21 @@ describe("an unsigned package", () => {
       expect(bytes[9]).toBe(3);
       const top = `clawtrate-engine-${VERSION}-${target}`;
       const entries = readTarGz(bytes);
-      expect(entries.map((entry) => [entry.path, entry.mode.toString(8)])).toEqual([
-        [`${top}/`, "755"],
-        [`${top}/LICENSES/`, "755"],
-        [`${top}/LICENSES/THIRD-PARTY-NOTICES.txt`, "644"],
-        [`${top}/LICENSES/node-LICENSE`, "644"],
-        [`${top}/bin/`, "755"],
-        [`${top}/bin/clawtrate-engine`, "755"],
-        [`${top}/lib/`, "755"],
-        [`${top}/lib/engine.mjs`, "644"],
-        [`${top}/lib/node`, "755"],
-        [`${top}/manifest.json`, "644"],
+      const linux = isLinuxTarget(target);
+      // Linux carries libatomic and its copyright file, as plain files; macOS neither.
+      expect(entries.map((entry) => [entry.path, entry.type, entry.mode.toString(8)])).toEqual([
+        [`${top}/`, "5", "755"],
+        [`${top}/LICENSES/`, "5", "755"],
+        [`${top}/LICENSES/THIRD-PARTY-NOTICES.txt`, "0", "644"],
+        ...(linux ? [[`${top}/LICENSES/libatomic-copyright`, "0", "644"]] : []),
+        [`${top}/LICENSES/node-LICENSE`, "0", "644"],
+        [`${top}/bin/`, "5", "755"],
+        [`${top}/bin/clawtrate-engine`, "0", "755"],
+        [`${top}/lib/`, "5", "755"],
+        [`${top}/lib/engine.mjs`, "0", "644"],
+        ...(linux ? [[`${top}/${LIBATOMIC_FILE}`, "0", "644"]] : []),
+        [`${top}/lib/node`, "0", "755"],
+        [`${top}/manifest.json`, "0", "644"],
       ]);
       for (const entry of entries) {
         expect([entry.uid, entry.gid, entry.uname, entry.gname]).toEqual([0, 0, "", ""]);
@@ -399,7 +620,14 @@ describe("an unsigned package", () => {
       }
       const file = (path: string) => entries.find((entry) => entry.path === `${top}/${path}`)!.data;
       expect(file("bin/clawtrate-engine").toString()).toBe(LAUNCHER);
-      expect(file("lib/node").toString()).toBe(`node for ${target}\n`);
+      // The Linux Node.js with RUNPATH $ORIGIN; the macOS one as nodejs.org ships it.
+      expect(file("lib/node")).toEqual(
+        isLinuxTarget(target) ? linuxNode(target, "$ORIGIN") : nodeBinary(target),
+      );
+      if (isLinuxTarget(target)) {
+        expect(file(LIBATOMIC_FILE)).toEqual(libatomic(target));
+        expect(file("LICENSES/libatomic-copyright").toString()).toBe(COPYRIGHT);
+      }
       expect(file("LICENSES/node-LICENSE").toString()).toBe("Node.js licence\n");
       expect(file("LICENSES/THIRD-PARTY-NOTICES.txt").toString()).toBe("Third-party notices\n");
       expect(JSON.parse(file("manifest.json").toString())).toEqual({
@@ -417,9 +645,18 @@ describe("an unsigned package", () => {
     expect(builds[0]!.env).not.toHaveProperty("CLAWTRATE_ENGINE_TEAM_ID");
     expect(tools).not.toContain("fleet");
     expect(tools).not.toContain("/usr/bin/codesign");
+    // patchelf set RUNPATH $ORIGIN on each Linux Node.js, and touched no macOS one.
+    const patched = first.calls.filter(
+      (call) => call.command === "patchelf" && call.args[0] === "--set-rpath",
+    );
+    expect(patched.map((call) => [call.args[1], basename(dirname(call.args[2]!))])).toEqual(
+      LINUX.map((target) => ["$ORIGIN", target]),
+    );
     // The downloads are in the user's cache, and the work folder is gone.
     expect(readdirSync(dirname(outOf(first.root)))).toEqual([VERSION]);
-    expect(tree(first.cache)).toEqual(TARGETS.map((target) => nodeTarball(target)).sort());
+    expect(tree(first.cache)).toEqual(
+      [...TARGETS.map((target) => nodeTarball(target)), ...DEB_NAMES].sort(),
+    );
   });
 
   it("writes tarballs that update's listing rules accept", async () => {
@@ -577,8 +814,10 @@ describe("a signed package", () => {
       const node = readTarGz(readFileSync(join(out, `${top}.tar.gz`))).find(
         (entry) => entry.path === `${top}/lib/node`,
       )!;
-      expect(node.data.toString()).toBe(
-        `node for ${target}\n${target.startsWith("darwin") ? "signed\n" : ""}`,
+      expect(node.data).toEqual(
+        isLinuxTarget(target)
+          ? linuxNode(target, "$ORIGIN")
+          : Buffer.concat([nodeBinary(target), Buffer.from("signed\n")]),
       );
     }
     // Nothing here makes a tag or reaches GitHub.
@@ -719,6 +958,193 @@ describe("a signed package", () => {
     );
     expect(w.calls).toEqual([]);
     expect(existsSync(join(w.root, ".release"))).toBe(false);
+  });
+});
+
+describe("libatomic for Linux", () => {
+  const x64 = ENGINE_LIBATOMIC["linux-x64"];
+
+  it("refuses a package whose SHA-256 is not the pinned one, and caches nothing", async () => {
+    const cache = join(tempDir("engine-cache-"), "node");
+    const got = debDownload({ url: x64.library.url, sha256: "0".repeat(64) }, cache, async () =>
+      DEBS.get(x64.library.url)!,
+    );
+    await expect(got).rejects.toThrow(Stop);
+    await expect(got).rejects.toThrow(
+      `libatomic1_12-20220319-1ubuntu1_amd64.deb from archive.ubuntu.com does not have the SHA-256 that engine-pins.ts pins.`,
+    );
+    expect(tree(cache)).toEqual([]);
+    // A match is kept as Node.js's tarballs are: a private folder, a file only its owner reads.
+    const pin = LIBATOMIC_PINS["linux-x64"].library;
+    await debDownload(pin, cache, async () => DEBS.get(pin.url)!);
+    expect(statSync(cache).mode & 0o777).toBe(0o700);
+    expect(statSync(join(cache, basename(pin.url))).mode & 0o777).toBe(0o600);
+  });
+
+  it("pins Ubuntu 22.04's packages for each architecture, over https", () => {
+    for (const target of LINUX) {
+      const arch = target === "linux-x64" ? "amd64" : "arm64";
+      const host =
+        target === "linux-x64" ? "archive.ubuntu.com/ubuntu" : "ports.ubuntu.com/ubuntu-ports";
+      const { library, license } = ENGINE_LIBATOMIC[target];
+      expect(library.url).toBe(
+        `https://${host}/pool/main/g/gcc-12/libatomic1_12-20220319-1ubuntu1_${arch}.deb`,
+      );
+      expect(license.url).toBe(
+        `https://${host}/pool/main/g/gcc-12/gcc-12-base_12-20220319-1ubuntu1_${arch}.deb`,
+      );
+      for (const { sha256: pin } of [library, license]) expect(pin).toMatch(/^[0-9a-f]{64}$/);
+    }
+  });
+
+  it("takes exactly libatomic.so.1 through ar, zstd and tar, following its link inside the package", () => {
+    const library = DEBS.get(x64.library.url)!;
+    expect(readAr(library).map((member) => member.name)).toEqual([
+      "debian-binary",
+      "control.tar.zst",
+      "data.tar.zst",
+    ]);
+    const files = libatomicFiles(
+      "linux-x64",
+      library,
+      DEBS.get(x64.license.url)!,
+      LIBATOMIC_PINS["linux-x64"],
+    );
+    expect(files.library).toEqual(libatomic("linux-x64"));
+    expect(files.copyright.toString()).toBe(COPYRIGHT);
+    // The arm64 package's own folder, and its own library.
+    const arm = ENGINE_LIBATOMIC["linux-arm64"];
+    expect(
+      libatomicFiles("linux-arm64", DEBS.get(arm.library.url)!, DEBS.get(arm.license.url)!).library,
+    ).toEqual(libatomic("linux-arm64"));
+  });
+
+  it("refuses a link that leaves the package, other kinds of entry, and what is no package", () => {
+    const path = LIBATOMIC_PATH["linux-x64"];
+    const name = "test.deb";
+    for (const to of ["../../../../etc/shadow", "/usr/lib/x86_64-linux-gnu/libatomic.so.1.2.0"])
+      expect(() => debFile(deb({ "etc/shadow": "secret" }, { [path]: to }), path, name)).toThrow(
+        `${name}'s ${path} links outside the package.`,
+      );
+    expect(() => debFile(deb({}, { [path]: "libatomic.so.1.2.0" }), path, name)).toThrow(
+      `${name} has no ${dirname(path)}/libatomic.so.1.2.0.`,
+    );
+    expect(() => debFile(deb({}, { [path]: "libatomic.so.1" }), path, name)).toThrow(
+      `${name}'s ${path} goes through too many links.`,
+    );
+    expect(() => debFile(deb({ [path]: "x" }, {}, "data.tar.xz"), path, name)).toThrow(
+      `${name} has no data.tar.zst.`,
+    );
+    expect(() => debFile(Buffer.from("not an archive"), path, name)).toThrow(
+      `${name} is not a Debian package: it does not start as an ar archive.`,
+    );
+    expect(() => debFile(ar([["data.tar.zst", Buffer.from("plain")]]), path, name)).toThrow(
+      `${name}'s data.tar.zst is not a zstd-compressed tarball.`,
+    );
+  });
+
+  it("refuses a libatomic for another machine or word size", () => {
+    const license = DEBS.get(x64.license.url)!;
+    const arm = libraryDeb("linux-x64", libatomic("linux-x64", EM_AARCH64));
+    expect(() => libatomicFiles("linux-x64", arm, license)).toThrow(
+      `linux-x64: libatomic.so.1 is for ELF machine ${EM_AARCH64}, not ${EM_X86_64}.`,
+    );
+    const bits32 = libatomic("linux-x64");
+    bits32[4] = 1;
+    expect(() => libatomicFiles("linux-x64", libraryDeb("linux-x64", bits32), license)).toThrow(
+      "linux-x64: libatomic.so.1 is not a 64-bit little-endian ELF file.",
+    );
+    expect(() =>
+      libatomicFiles("linux-x64", libraryDeb("linux-x64", Buffer.from("text")), license),
+    ).toThrow("linux-x64: libatomic.so.1 is not an ELF file.");
+  });
+
+  it("reads NEEDED and RUNPATH from the dynamic section, and none from a file without one", () => {
+    expect(readElf(linuxNode("linux-arm64", "$ORIGIN"))).toEqual({
+      machine: EM_AARCH64,
+      needed: ["libatomic.so.1", "libstdc++.so.6", "libc.so.6"],
+      runpath: "$ORIGIN",
+    });
+    expect(readElf(linuxNode("linux-x64")).runpath).toBeNull();
+    // A string offset past its table is refused, not read.
+    const broken = linuxNode("linux-x64");
+    broken.writeBigUInt64LE(1n << 20n, 64 + 2 * 56 + 8);
+    expect(() => readElf(broken)).toThrow("has a dynamic string outside its string table");
+  });
+
+  it("stops in one sentence, before building, when patchelf is missing", async () => {
+    const w = world({ platform: "linux", patchelf: "missing" });
+    await expect(
+      packageEngine(parseOptions(["--version", VERSION, "--unsigned"], w.root), w.deps),
+    ).rejects.toThrow(PATCHELF_MISSING);
+    expect(PATCHELF_MISSING).toMatch(/^Install patchelf [^.]*\.$/);
+    expect(w.calls.map((call) => call.command)).not.toContain("pnpm");
+    expect(existsSync(outOf(w.root))).toBe(false);
+    // macOS alone needs no patchelf.
+    const mac = world({ platform: "linux", patchelf: "missing" });
+    await packageEngine(
+      parseOptions(
+        ["--version", VERSION, "--unsigned", "--targets", "darwin-arm64,darwin-x64"],
+        mac.root,
+      ),
+      mac.deps,
+    );
+    expect(mac.calls.map((call) => call.command)).not.toContain("patchelf");
+    expect(mac.fetched.filter((url) => url.endsWith(".deb"))).toEqual([]);
+  });
+
+  it("stops when Node.js's RUNPATH is unset after patchelf", async () => {
+    const w = world({ platform: "linux", patchelf: "inert" });
+    await expect(
+      packageEngine(
+        parseOptions(["--version", VERSION, "--unsigned", "--targets", "linux-x64"], w.root),
+        w.deps,
+      ),
+    ).rejects.toThrow("linux-x64: Node.js's RUNPATH is unset after patchelf, not $ORIGIN.");
+    expect(existsSync(outOf(w.root))).toBe(false);
+  });
+});
+
+describe("the macOS floor", () => {
+  it("takes a Node.js at macOS 13.5 and stops one at 14.0, naming the target, its minos and the floor", () => {
+    expect(machOMinos(machO(13, 5))).toEqual({ major: 13, minor: 5, patch: 0 });
+    expect(holdMacFloor("darwin-arm64", machO(13, 5))).toBe("13.5");
+    expect(holdMacFloor("darwin-x64", machO(12, 0))).toBe("12.0");
+    expect(() => holdMacFloor("darwin-arm64", machO(14, 0))).toThrow(
+      `darwin-arm64: Node.js ${ENGINE_NODE_VERSION} needs macOS 14.0 (its minos), newer than the floor of macOS 13.5 that MACOS_OLDEST sets.`,
+    );
+    expect(() => holdMacFloor("darwin-x64", machO(13, 6))).toThrow("needs macOS 13.6");
+  });
+
+  it("refuses a fat file, a file that is not Mach-O, and one with no LC_BUILD_VERSION", () => {
+    const fat = Buffer.alloc(64);
+    fat.writeUInt32BE(0xcafebabe, 0);
+    expect(() => holdMacFloor("darwin-arm64", fat)).toThrow(
+      "darwin-arm64: Node.js is a fat Mach-O file, not a thin one.",
+    );
+    expect(() => holdMacFloor("darwin-x64", linuxNode("linux-x64"))).toThrow(
+      "darwin-x64: Node.js is not a thin 64-bit little-endian Mach-O file.",
+    );
+    const none = machO(13, 5);
+    none.writeUInt32LE(0x19, 32);
+    expect(() => holdMacFloor("darwin-arm64", none)).toThrow(
+      "darwin-arm64: Node.js has no LC_BUILD_VERSION load command.",
+    );
+    const past = machO(13, 5);
+    past.writeUInt32LE(4096, 20);
+    expect(() => machOMinos(past)).toThrow("has load commands outside the file");
+  });
+
+  it("stops the package build when a macOS Node.js is above the floor", async () => {
+    const w = world({ platform: "linux" });
+    const newer = fakeNode("darwin-arm64", machO(14, 0, "node\n"));
+    w.deps.pins = { ...w.deps.pins, "darwin-arm64": sha256(newer) };
+    const fetch = w.deps.fetch;
+    w.deps.fetch = async (url) => (url.endsWith(nodeTarball("darwin-arm64")) ? newer : fetch(url));
+    await expect(
+      packageEngine(parseOptions(["--version", VERSION, "--unsigned"], w.root), w.deps),
+    ).rejects.toThrow("darwin-arm64: Node.js 26.15.0 needs macOS 14.0");
+    expect(existsSync(outOf(w.root))).toBe(false);
   });
 });
 
