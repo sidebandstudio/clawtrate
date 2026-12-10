@@ -15,8 +15,9 @@ const FOUND = [
   { name: "gamebox", from: ["tailscale"], windows: true, online: true },
 ];
 
+/** What "Show what runs" lists for the install step, for the machine named in place of NAME. */
 const SHOWN = [
-  "ssh -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o VerifyHostKeyDNS=no studio 'sh -s -- 0.9.0 https://example.com/engine.tgz' < install.sh",
+  "ssh -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o VerifyHostKeyDNS=no NAME 'sh -s -- 0.9.0 https://example.com/engine.tgz' < install.sh",
 ];
 
 const AGENTS: EngineAgent[] = [
@@ -96,9 +97,20 @@ async function open(page: Page, found: unknown[] = FOUND, theme?: Theme) {
         machineAdd: undefined,
         machineUse: undefined,
       };
+      // "Show what runs" names the machine the run's page shows, as the host's does.
+      const runName = () =>
+        (
+          host as unknown as {
+            clawtrateFixture: {
+              getState(): { connection: { machine?: { run: { name: string } | null } | null } };
+            };
+          }
+        ).clawtrateFixture.getState().connection.machine?.run?.name ?? "studio";
       host.clawtrateFixture.invoke = (command) => {
         if (!(command.type in answers)) return invoke(command);
         host.machineCalls.push(command);
+        if (command.type === "machineShown")
+          return Promise.resolve(shown.map((line) => line.replace("NAME", runName())));
         return Promise.resolve(answers[command.type]);
       };
       host.clawtrateFixture.send = (command) => {
