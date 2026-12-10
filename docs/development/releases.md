@@ -183,6 +183,10 @@ It makes the release a draft again and reads it back to report that GitHub lists
 
 Withdrawing the only published beta leaves the site as it was: with no beta to fill the download page from, the Site workflow deploys nothing, so the last deployment keeps serving the withdrawn feed and the script says so. Cut a fixed beta, or unpublish the Pages site in the repository's settings until there is one. GitHub's download addresses can keep answering from caches for a while; the signed trial is where to see how long. The app may still show the offer, and a cached download can still answer. Copies already downloaded stay on those Macs, and the engine never downgrades, so whoever installed the withdrawn beta needs a newer one: fix the problem and cut the next beta. Keep the draft as the record, and never reuse its version; the script counts drafts.
 
+### The engine's update feed
+
+The site also serves the engine's update feed at `https://clawtrate.dev/updates/engine/feed.json`, with its signature beside it at `feed.json.sig`. The Site workflow takes them from the newest published beta that carries `engine-feed.json`, `engine-feed.json.sig` and the four engine tarballs. It refuses to deploy unless the signature over the feed's exact bytes verifies against a key in `packages/engine/src/update-keys.ts`, the feed is that release's version, and each tarball's address, size and SHA-256 are that release's, as GitHub lists them. It writes both files byte for byte. With no beta that carries the engine, the site has no engine feed and deploys as before. The deploy job checks that beta is still published, as it does the Beta feeds' betas.
+
 ### What's new on the download page
 
 The same lists reach the app: the site also writes them to `whats-new.json` beside each Beta feed, which Settings → Updates reads when someone checks for an update, to show what the offered build and any skipped ones add.

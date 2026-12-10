@@ -17,7 +17,7 @@ import {
   type UsageReport,
 } from "@clawtrate/core";
 import { NotAvailable } from "@clawtrate/engine-client";
-import { LIMITS_ERROR } from "../../../packages/ui/src/usage/words.ts";
+import { asOf, LIMITS_ERROR } from "../../../packages/ui/src/usage/words.ts";
 import { createElement, type ReactNode } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { describe, expect, it, vi } from "vitest";
@@ -1745,12 +1745,12 @@ describe("iPhone Settings on the engine", () => {
             })
           : readUsage(command);
     for (const [names, windows, line] of [
-      [["Claude Code"], false, "No limits reported for Claude Code."],
+      [["Claude Code"], false, `No limits reported for Claude Code, ${asOf(1000)}.`],
       [["Claude Code", "Work"], true, "No limits reported for Claude Code and Work."],
       [
         ["Claude Code", "Work", "Spare"],
         false,
-        "No limits reported for Claude Code, Work and Spare.",
+        `No limits reported for Claude Code, Work and Spare, ${asOf(1000)}.`,
       ],
     ] as const) {
       const engine = await usageSettings(silent([...names], windows), undefined, undefined, true);

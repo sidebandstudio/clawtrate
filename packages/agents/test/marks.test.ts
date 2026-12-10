@@ -26,6 +26,8 @@ const NOT_MARKS = new Set([
   "name",
   "folder",
   "n",
+  // The model Claude Code names on a message it made itself.
+  "synthetic",
 ]);
 
 const PACKAGES = fileURLToPath(new URL("../../", import.meta.url));

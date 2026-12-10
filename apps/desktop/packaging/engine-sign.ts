@@ -5,6 +5,7 @@
 import { createPrivateKey, createPublicKey, sign, verify, type KeyObject } from "node:crypto";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { UPDATE_KEYS } from "../../../packages/engine/src/update-keys.ts";
 import { TEAM_ID } from "./beta-files.ts";
 import type { EngineTarget } from "./engine-pins.ts";
 import type { Stopping } from "./engine-stop.ts";
@@ -30,11 +31,11 @@ function stop(message: string): never {
 /** The vault's name for the feed's signing key, a PKCS#8 PEM. */
 export const FEED_KEY_NAME = "CLAWTRATE_ENGINE_FEED_ED25519_PRIVATE_KEY";
 
-/** The key the engine checks feed.json.sig with. The engine ships the same one. */
-export const FEED_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
-MCowBQYDK2VwAyEAI0uuwTIWBmSsmnOkEr2n29q10RrY+6lIOAnZJ27TqSM=
------END PUBLIC KEY-----
-`;
+/**
+ * The keys the engine checks feed.json.sig with (update-keys.ts). The vault's key must be one of
+ * them, any one: a new key is listed before the feed is signed with it.
+ */
+export const FEED_PUBLIC_KEYS: readonly string[] = UPDATE_KEYS;
 
 /** The feed's signing key from the vault, read as readSecrets reads the others; null when it has none. */
 export function readFeedKey(runner: Run): KeyObject | null {
@@ -58,10 +59,10 @@ export function readFeedKey(runner: Run): KeyObject | null {
 export function signFeed(
   feed: Uint8Array,
   privateKey: KeyObject,
-  publicKey: string = FEED_PUBLIC_KEY,
+  publicKeys: readonly string[] = FEED_PUBLIC_KEYS,
 ): string {
   const signature = sign(null, feed, privateKey);
-  if (!verify(null, feed, createPublicKey(publicKey), signature))
+  if (!publicKeys.some((key) => verify(null, feed, createPublicKey(key), signature)))
     stop("The feed's signature does not verify against the engine's public key.");
   return `${signature.toString("base64")}\n`;
 }

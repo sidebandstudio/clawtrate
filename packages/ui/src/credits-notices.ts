@@ -284,6 +284,13 @@ export const DESKTOP_NOTICES: readonly ShippedNotice[] = [
     text: "The desktop app runs on Electron (MIT, Copyright (c) Electron contributors) and Chromium, with Squirrel.Mac for macOS updates. Packaged builds include LICENSE.electron.txt and LICENSES.chromium.html beside the app binary.",
   },
   {
+    name: "libatomic, the GCC runtime library",
+    category: "runtime",
+    license: "GPL-3.0-or-later WITH GCC-exception-3.1",
+    sourceUrl: "https://gcc.gnu.org/",
+    text: "The engine's Linux packages (linux-x64 and linux-arm64) carry lib/libatomic.so.1, which their Node.js needs, from Ubuntu 22.04's libatomic1 package (gcc-12 12-20220319-1ubuntu1). libatomic is part of GCC, Copyright (C) Free Software Foundation, Inc., licensed under the GNU General Public License version 3 or later with version 3.1 of the GCC Runtime Library Exception. The package's copyright file ships beside it as LICENSES/libatomic-copyright, and the GNU General Public License version 3 it names as LICENSES/GPL-3.",
+  },
+  {
     name: "pdf.js (pdfjs-dist 6.5.438)",
     category: "libraries",
     license: "Apache-2.0",

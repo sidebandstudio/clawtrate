@@ -250,6 +250,23 @@ describe("the kinds of Claude Code's list that are kept", () => {
     ]);
   });
 
+  it("keep the skills Claude Code marks as its own that do their work in a turn, as skills", async () => {
+    const kept = ["code-review", "simplify", "debug", "verify", "deep-research"];
+    // Claude Code's own skills that change a schedule, its tools or its settings stay out.
+    const out = ["schedule", "loop", "update-config", "keybindings-help"];
+    const marked = [...kept, ...out].map((name) => row(name, true));
+    const recording = offering({
+      start: [row("baseline-ui"), ...marked],
+      names: ["baseline-ui", ...kept, ...out],
+      skills: ["baseline-ui", ...kept, ...out],
+    });
+    const [list] = commandsOf(await played(recording));
+    expect(list!.map((entry) => [entry.name, entry.kind])).toEqual([
+      ["baseline-ui", "skill"],
+      ...kept.map((name) => [name, "skill"]),
+    ]);
+  });
+
   it("count every command as Claude Code's own when nothing in the list is marked", async () => {
     const bare = offering({ names, skills });
     const [list] = commandsOf(await played(bare));
