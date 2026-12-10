@@ -108,10 +108,14 @@ async function answers(page: Page, given: Record<string, unknown>) {
       host.importAnswers = {};
       host.clawtrateFixture.invoke = (command) => {
         const table = host.importAnswers!;
-        if (!(command.type in table)) return invoke(command);
-        const answer = table[command.type];
+        // A chosen folder's own answer: "refused" as the engine refuses it.
+        const chosen = (command as { path?: string }).path !== undefined;
+        const type = chosen ? `${command.type}:chosen` : command.type;
+        if (!(type in table)) return invoke(command);
+        const answer = table[type];
+        if (answer === "refused") return Promise.reject(new Error("refused"));
         if (answer === "hold") return new Promise(() => {});
-        if (command.type === "importPreview") {
+        if (type === "importPreview") {
           const by = answer as Record<string, unknown>;
           return Promise.resolve(by[(command as unknown as { home: string }).home]);
         }
@@ -447,6 +451,51 @@ for (const theme of ["dark", "light"] as const) {
         await expect(shown.locator('[data-variant="primary"]')).toHaveText("Start");
         await picture(page, name("ready-page-folder"));
       });
+
+      // The desk's two folder lines, each pictured dark at 1440 only.
+      if (theme === "dark" && size.name === "1440") {
+        const chooseFolder = async (page: Page, answer: Record<string, unknown>) => {
+          const opened = await sheet(page, theme, { folder: true });
+          await answers(page, answer);
+          await page.evaluate(() => {
+            const { clawtrateFixture } = window as unknown as {
+              clawtrateFixture: { chooseFolder?: () => Promise<string | null> };
+            };
+            clawtrateFixture.chooseFolder = async () => "/Users/someone/Backups/openclaw";
+          });
+          await opened.getByTestId("bring-folder").getByRole("button").click();
+          return opened;
+        };
+
+        test("a chosen folder that can't be used", async ({ page }) => {
+          const opened = await chooseFolder(page, { "importHomes:chosen": "refused" });
+          await expect(opened.getByTestId("bring-folder-note")).toHaveText(
+            "That folder can't be used. Choose an OpenClaw or Hermes folder your user owns.",
+          );
+          await picture(page, name("folder-refused"));
+        });
+
+        test("a chosen folder with no bots", async ({ page }) => {
+          const opened = await chooseFolder(page, {
+            "importHomes:chosen": [
+              {
+                id: "openclaw-2123456789abcdef",
+                product: "openclaw",
+                name: "openclaw",
+                readable: true,
+              },
+            ],
+            "importPreview:chosen": { product: "openclaw", bots: [] },
+          });
+          await expect(opened.getByTestId("bring-folder-note")).toHaveText(
+            "No OpenClaw or Hermes bots in that folder.",
+          );
+          await expect(
+            opened.getByTestId("bring-folder").getByRole("button", { name: "Choose folder" }),
+          ).toBeEnabled();
+          await picture(page, name("folder-empty"));
+        });
+      }
 
       test("8: a source whose folder can't be opened", async ({ page }) => {
         const opened = await sheet(page, theme, { readable: false, why: "folder" });

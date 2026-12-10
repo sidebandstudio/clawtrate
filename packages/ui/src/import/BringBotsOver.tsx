@@ -31,6 +31,7 @@ import {
   type Found,
   type FoundHome,
   useFound,
+  type ChosenNote,
 } from "./run.ts";
 import { BRING_WORDS as W, countsWords, foundWords, homeName, leftGroups } from "./words.ts";
 import "../setup/first-run.css";
@@ -123,6 +124,7 @@ function Sources({
   onChoose,
   onAgain,
   onChooseFolder,
+  folderNote,
 }: {
   homes: readonly FoundHome[];
   where: string;
@@ -133,6 +135,8 @@ function Sources({
   onAgain: () => void;
   /** Choose folder, on this Mac's engine only. */
   onChooseFolder: (() => void) | undefined;
+  /** What the last folder chosen brought instead of bots. */
+  folderNote: ChosenNote | null;
 }) {
   const shown = homes.filter((home) => home.bots === null || home.bots.length > 0);
   return (
@@ -172,6 +176,7 @@ function Sources({
             <div className="fr-grow">
               <p className="fr-name">{W.folderTitle}</p>
               <p className="fr-line">{W.folderLine}</p>
+              <FolderNote note={folderNote} />
             </div>
             <button
               type="button"
@@ -187,6 +192,19 @@ function Sources({
       )}
       <p className="other-fine bring-fine">{W.keysNever}</p>
     </>
+  );
+}
+
+/** Under Choose folder: a refused folder in amber, one without bots in grey. */
+export function FolderNote({ note }: { note: ChosenNote | null }) {
+  if (note === null) return null;
+  return (
+    <p
+      className={note === "refused" ? "fr-line bring-warn" : "fr-line"}
+      data-testid="bring-folder-note"
+    >
+      {note === "refused" ? W.folderRefused : W.folderEmpty}
+    </p>
   );
 }
 
@@ -502,6 +520,7 @@ export function BringBotsOver({
   initial = { at: "sources" },
   onAgain,
   onChooseFolder,
+  folderNote = null,
   onUpdates,
   onOpen,
   onClose,
@@ -520,6 +539,8 @@ export function BringBotsOver({
    * or null when none was chosen or the engine refused it.
    */
   onChooseFolder?: (() => Promise<string | null>) | undefined;
+  /** What the last folder chosen brought instead of bots. */
+  folderNote?: ChosenNote | null;
   /** Check for updates, where the app can. */
   onUpdates?: (() => void) | undefined;
   onOpen: (botId: string) => void;
@@ -605,6 +626,7 @@ export function BringBotsOver({
         removed={removed}
         onChoose={(home) => setView({ at: "choose", home: home.id })}
         onAgain={onAgain}
+        folderNote={folderNote}
         onChooseFolder={
           onChooseFolder &&
           (() =>

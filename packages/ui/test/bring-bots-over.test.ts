@@ -92,6 +92,7 @@ function sheet(options: {
   run?: BringRun;
   removed?: string;
   folder?: boolean;
+  folderNote?: "refused" | "empty";
   updates?: boolean;
 }) {
   return renderToStaticMarkup(
@@ -109,6 +110,7 @@ function sheet(options: {
           : { at: "sources", ...(options.removed ? { removed: options.removed } : {}) },
       onAgain: () => {},
       ...(options.folder ? { onChooseFolder: async () => null } : {}),
+      ...(options.folderNote ? { folderNote: options.folderNote } : {}),
       ...(options.updates ? { onUpdates: () => {} } : {}),
       onOpen: () => {},
       onClose: () => {},
@@ -544,6 +546,26 @@ describe("the desk's round 3", () => {
     const empty = text(firstRun({ found: found([]), folder: true }));
     expect(empty).toContain("\nNo bots found in OpenClaw on this Mac.\nChoose folder\n");
     expect(text(firstRun({ found: found([]) }))).not.toContain("No bots found");
+  });
+
+  it("a refused folder says so in amber under Choose folder, the same for every refusal", () => {
+    const html = sheet({ folder: true, folderNote: "refused" });
+    const note = /<p class="([^"]*)" data-testid="bring-folder-note">([^<]*)</.exec(html);
+    expect(note?.[1]).toContain("bring-warn");
+    expect(note?.[2]?.replaceAll("&#x27;", "'")).toBe(
+      "That folder can't be used. Choose an OpenClaw or Hermes folder your user owns.",
+    );
+    expect(text(html)).toContain("\nChoose folder\n");
+  });
+
+  it("a folder with no bots says so in grey, and Choose folder stays", () => {
+    const html = sheet({ folder: true, folderNote: "empty" });
+    const note = /<p class="([^"]*)" data-testid="bring-folder-note">([^<]*)</.exec(html);
+    expect(note?.[1]).not.toContain("bring-warn");
+    expect(note?.[2]).toBe("No OpenClaw or Hermes bots in that folder.");
+    expect(html).toMatch(/<button[^>]*>Choose folder<\/button>/);
+    expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*>Choose folder/);
+    expect(sheet({ folder: true })).not.toContain("bring-folder-note");
   });
 
   it("a paused routine names where it came from", () => {

@@ -102,6 +102,8 @@ export const BRING_WORDS = {
   folderTitle: "A folder Clawtrate didn't find",
   folderLine: "OpenClaw or Hermes kept somewhere unusual, or copied from another computer.",
   chooseFolder: "Choose folder",
+  folderRefused: "That folder can't be used. Choose an OpenClaw or Hermes folder your user owns.",
+  folderEmpty: "No OpenClaw or Hermes bots in that folder.",
   checkForUpdates: "Check for updates",
 } as const;
 

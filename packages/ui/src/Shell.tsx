@@ -90,7 +90,7 @@ import { BotComputer } from "./setup/BotComputer.tsx";
 import { FirstRun } from "./setup/FirstRun.tsx";
 import { BringBotsOver, BringNotice, type View as BringView } from "./import/BringBotsOver.tsx";
 import { setBringOverHandler } from "./import/door.ts";
-import { useBringOver, useFound } from "./import/run.ts";
+import { useBringOver, useFound, type ChosenNote } from "./import/run.ts";
 import { WhereBotsLive } from "./setup/WhereBotsLive.tsx";
 import { setAgentsPageHandler } from "./setup/agents-page.ts";
 import { sendSetup, setSetupAskHandler, type SetupAsk } from "./bots/setup-ask.ts";
@@ -757,12 +757,17 @@ export function Shell({
     setBringOpen({ at: "sources" });
   }, [lookAgain]);
   // Choose folder, only on this Mac's own engine: a folder picked here is a folder on this Mac.
+  // A folder refused or without bots says so under Choose folder until another one is chosen.
+  const [folderNote, setFolderNote] = useState<ChosenNote | null>(null);
   const pickFolder = bridge.chooseFolder?.bind(bridge);
   const chooseFolder =
     pickFolder && !onMachine && state.connection.scopes.includes("owner")
       ? async () => {
           const path = await pickFolder().catch(() => null);
-          return path === null ? null : chooseHome(path);
+          if (path === null) return null;
+          const chosen = await chooseHome(path);
+          setFolderNote(typeof chosen === "string" ? chosen : null);
+          return typeof chosen === "string" ? null : chosen.home;
         }
       : undefined;
   useEffect(() => setBringOverHandler(openBring), [openBring]);
@@ -1814,6 +1819,7 @@ export function Shell({
             }
             found={found}
             onBringOver={openBring}
+            folderNote={folderNote}
             onChooseFolder={
               chooseFolder &&
               (() =>
@@ -1839,6 +1845,7 @@ export function Shell({
             initial={bringOpen}
             onAgain={lookAgain}
             onChooseFolder={chooseFolder}
+            folderNote={folderNote}
             onUpdates={() => {
               setBringOpen(null);
               onOpenSettings("updates");

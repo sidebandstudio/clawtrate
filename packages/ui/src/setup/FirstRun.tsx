@@ -15,7 +15,8 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { AgentLogo } from "../AgentLogo.tsx";
 import { ENGINE_AGENT_LOGOS } from "../agent-logos.ts";
 import { Creature } from "../Avatar.tsx";
-import { foundByProduct, type Found } from "../import/run.ts";
+import { FolderNote } from "../import/BringBotsOver.tsx";
+import { foundByProduct, type ChosenNote, type Found } from "../import/run.ts";
 import { BRING_WORDS as B, foundWords } from "../import/words.ts";
 import { useBridge } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
@@ -395,6 +396,7 @@ export function FirstRun({
   found = null,
   onBringOver = () => {},
   onChooseFolder,
+  folderNote = null,
   onStart,
   onClose,
 }: {
@@ -421,6 +423,8 @@ export function FirstRun({
   onBringOver?: () => void;
   /** Choose folder, on this Mac's engine only, when its OpenClaw has no bots. */
   onChooseFolder?: (() => void) | undefined;
+  /** What the last folder chosen brought instead of bots. */
+  folderNote?: ChosenNote | null;
   onStart: () => void;
   onClose: () => void;
 }) {
@@ -547,6 +551,7 @@ export function FirstRun({
             {foundBots > 0 && (machine !== null || ready) && (
               <p className="fr-line">{machine !== null ? B.comeOverOn(computer) : B.copiesHere}</p>
             )}
+            {foundBots === 0 && onChooseFolder && <FolderNote note={folderNote} />}
           </div>
           {ready && foundBots > 0 && (
             <Button primary={bringLeads} onClick={onBringOver}>

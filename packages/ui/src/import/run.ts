@@ -92,6 +92,9 @@ async function previewed(
   }
 }
 
+/** What a chosen folder that brought nothing says under Choose folder. */
+export type ChosenNote = "refused" | "empty";
+
 /**
  * Reads what the engine found once `enabled`, and again on `again`, with the folders the person
  * chose (`choose`), each read again as found ones are; one the engine refuses is not kept.
@@ -120,19 +123,23 @@ export function useFound(bridge: ClawtrateBridge, enabled: boolean) {
     }
     if (at === reads.current) setFound({ status: "ready", homes });
   }, [bridge]);
-  /** The home in a folder the person chose, read with the rest; null when the engine refuses it. */
+  /**
+   * The home in a folder the person chose, read with the rest, by its id; "refused" when the
+   * engine refuses the folder, "empty" when it has no bots, neither of which is kept.
+   */
   const choose = useCallback(
-    async (path: string): Promise<string | null> => {
-      let id: string | undefined;
+    async (path: string): Promise<{ home: string } | ChosenNote> => {
+      let home: ImportHome | undefined;
       try {
-        id = (await bridge.invoke({ type: "importHomes", path }))[0]?.id;
+        home = (await bridge.invoke({ type: "importHomes", path }))[0];
       } catch {
-        return null;
+        return "refused";
       }
-      if (id === undefined) return null;
+      if (home === undefined) return "refused";
+      if ((await previewed(bridge, home, path)).bots?.length === 0) return "empty";
       if (!chosen.current.includes(path)) chosen.current = [...chosen.current, path];
       await read();
-      return id;
+      return { home: home.id };
     },
     [bridge, read],
   );
