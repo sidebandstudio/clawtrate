@@ -64,6 +64,35 @@ export default tseslint.config(
     },
   },
   {
+    // The machines package reads no file, starts no program, opens no socket and reads no
+    // environment variable: everything comes through the transport it is handed.
+    files: ["packages/machines/src/**/*.ts"],
+    languageOptions: { globals: {} },
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            // Its own files only: no Node module and no package.
+            { regex: "^(?!\\./)", message: "machines reaches nothing but its transport" },
+          ],
+        },
+      ],
+      "no-restricted-globals": [
+        "error",
+        "window",
+        "document",
+        "process",
+        "Buffer",
+        "require",
+        "fetch",
+        "WebSocket",
+        "XMLHttpRequest",
+        "EventSource",
+      ],
+    },
+  },
+  {
     // Metro reads its config as CommonJS.
     files: ["apps/mobile/metro.config.js"],
     rules: { "@typescript-eslint/no-require-imports": "off" },
