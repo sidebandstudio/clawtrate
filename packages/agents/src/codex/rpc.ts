@@ -1,0 +1,189 @@
+// Codex's JSON-RPC over a transport: our requests and their answers, its notifications, and its
+// requests to us. Codex leaves out the "jsonrpc" field, and so do we.
+
+import type { Clock } from "../clock.ts";
+import type { AgentTransport, ProgramExit } from "../transport.ts";
+import type { InitializeParams } from "./protocol/InitializeParams.ts";
+import type { InitializeResponse } from "./protocol/InitializeResponse.ts";
+
+export type RpcId = string | number;
+
+export class RpcError extends Error {
+  readonly code: number;
+  readonly data: unknown;
+  constructor(code: number, message: string, data?: unknown) {
+    super(message);
+    this.name = "RpcError";
+    this.code = code;
+    this.data = data;
+  }
+}
+
+/** How long Codex has to answer each request; a turn itself has no deadline. */
+export const ANSWER_DEADLINES_MS: Readonly<Record<string, number>> = {
+  // A first launch can be slow.
+  initialize: 30_000,
+  "thread/start": 60_000,
+  "thread/resume": 60_000,
+  "turn/start": 60_000,
+  "turn/steer": 30_000,
+  "turn/interrupt": 30_000,
+  "account/read": 30_000,
+  "account/rateLimits/read": 30_000,
+  "account/login/start": 30_000,
+  "account/login/cancel": 5_000,
+};
+
+/** Codex did not answer `step` within its deadline. */
+export class NoAnswerError extends Error {
+  readonly kind = "no_answer";
+  readonly step: string;
+  constructor(step: string) {
+    super(`Codex did not answer ${step} in time`);
+    this.name = "NoAnswerError";
+    this.step = step;
+  }
+}
+
+/** Waits that never end on their own; timers that do not keep the program running. */
+export const SYSTEM_CLOCK: Clock = {
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms).unref()),
+};
+
+interface Handlers {
+  notification(method: string, params: unknown): void;
+  request(id: RpcId, method: string, params: unknown): void;
+  exit(exit: ProgramExit): void;
+}
+
+export class Rpc {
+  readonly #transport: AgentTransport;
+  readonly #pending = new Map<
+    RpcId,
+    { resolve(value: unknown): void; reject(error: Error): void }
+  >();
+  readonly #unsubscribe: (() => void)[];
+  readonly #clock: Clock;
+  #nextId = 1;
+  #ended: Error | null = null;
+  /** Notifications that could not be handled, and were dropped. */
+  dropped = 0;
+
+  constructor(transport: AgentTransport, handlers: Handlers, clock: Clock = SYSTEM_CLOCK) {
+    this.#transport = transport;
+    this.#clock = clock;
+    this.#unsubscribe = [
+      transport.onFrame((frame) => this.#receive(frame, handlers)),
+      transport.onExit((exit) => {
+        this.#end(new Error("the Codex process ended"));
+        try {
+          handlers.exit(exit);
+        } catch {
+          // Nothing is left to tell.
+        }
+      }),
+    ];
+  }
+
+  /** Fails with a NoAnswerError when Codex does not answer within the method's deadline. */
+  request<Result>(method: string, params: unknown): Promise<Result> {
+    if (this.#ended) return Promise.reject(this.#ended);
+    const id = this.#nextId++;
+    const answer = new Promise<Result>((resolve, reject) => {
+      this.#pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
+    });
+    try {
+      this.#transport.send({ id, method, params });
+    } catch (error) {
+      this.#pending.delete(id);
+      return Promise.reject(error);
+    }
+    const deadline = ANSWER_DEADLINES_MS[method];
+    if (deadline !== undefined) {
+      void this.#clock.sleep(deadline).then(() => {
+        const waiting = this.#pending.get(id);
+        this.#pending.delete(id);
+        waiting?.reject(new NoAnswerError(method));
+      });
+    }
+    return answer;
+  }
+
+  notify(method: string, params?: unknown): void {
+    this.#transport.send(params === undefined ? { method } : { method, params });
+  }
+
+  respond(id: RpcId, result: unknown): void {
+    this.#transport.send({ id, result });
+  }
+
+  respondError(id: RpcId, code: number, message: string): void {
+    this.#transport.send({ id, error: { code, message } });
+  }
+
+  #tryRespondError(id: RpcId, code: number, message: string) {
+    try {
+      this.respondError(id, code, message);
+    } catch {
+      // The transport is gone.
+    }
+  }
+
+  /** Stops listening; requests still waiting fail. */
+  detach(): void {
+    for (const unsubscribe of this.#unsubscribe) unsubscribe();
+    this.#end(new Error("the session is closed"));
+  }
+
+  #end(error: Error) {
+    this.#ended ??= error;
+    for (const { reject } of this.#pending.values()) reject(this.#ended);
+    this.#pending.clear();
+  }
+
+  #receive(frame: unknown, handlers: Handlers) {
+    if (typeof frame !== "object" || frame === null) return;
+    const { id, method, params, result, error } = frame as Record<string, unknown>;
+    const hasId = typeof id === "string" || typeof id === "number";
+    if (typeof method === "string") {
+      // What a peer sends must never throw out of here: a request that cannot be handled is
+      // answered with an error so Codex does not wait for ever, a notification is dropped.
+      try {
+        if (hasId) handlers.request(id, method, params);
+        else handlers.notification(method, params);
+      } catch {
+        if (!hasId) this.dropped += 1;
+        else this.#tryRespondError(id, -32603, `could not handle ${method}`);
+      }
+      return;
+    }
+    if (!hasId) return;
+    const waiting = this.#pending.get(id);
+    if (!waiting) return;
+    this.#pending.delete(id);
+    if (error === undefined) return waiting.resolve(result);
+    const { code, message, data } = (error ?? {}) as Record<string, unknown>;
+    waiting.reject(
+      new RpcError(
+        typeof code === "number" ? code : 0,
+        typeof message === "string" ? message : "Codex refused the request",
+        data,
+      ),
+    );
+  }
+}
+
+/** `initialize` and then `initialized`, as every connection to Codex begins. */
+export async function handshake(rpc: Rpc, version: string): Promise<InitializeResponse> {
+  const params: InitializeParams = {
+    clientInfo: { name: "Clawtrate", title: "Clawtrate", version },
+    capabilities: {
+      experimentalApi: true,
+      requestAttestation: false,
+      optOutNotificationMethods: ["turn/diff/updated"],
+    },
+  };
+  const response = await rpc.request<InitializeResponse>("initialize", params);
+  rpc.notify("initialized");
+  return response;
+}

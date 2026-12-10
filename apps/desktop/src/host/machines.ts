@@ -1,0 +1,739 @@
+// Bots on a machine reached over SSH: the app lists the person's machines, sets Clawtrate up on one
+// through `@clawtrate/machines` a step at a time, and works with its bots through a forward of its
+// own, one machine at a time, as it does with another computer. Over the other computer's runtime:
+// while the machine is in use the windows see its engine, otherwise what that runtime shows.
+
+import {
+  createStore,
+  type ConnectionError,
+  type BridgePolicy,
+  type BridgeSession,
+  type ClawtrateState,
+  type MachineCall,
+  type MachineResult,
+  type MachineRun,
+  type Store,
+} from "@clawtrate/core";
+import type { SecretBox } from "@clawtrate/core/node";
+import {
+  createEngineClient,
+  DEVICE_SESSION_ENDED,
+  ENGINE_SEND_LIMITS,
+  engineUrl,
+  RETRY_FIRST_MS,
+  RETRY_MAX_MS,
+  handedForSave,
+  type EngineClient,
+  type EngineSocket,
+  type PairedDevice,
+} from "@clawtrate/engine-client";
+import {
+  connect,
+  foundMachines,
+  install,
+  isName,
+  keepRunning,
+  look,
+  reach,
+  remove,
+  shownCommands,
+  type ConnectResult,
+  type Looked,
+  type StepId,
+  type Transport,
+} from "@clawtrate/machines";
+import { readFile, rename, rm, writeFile } from "node:fs/promises";
+import { windowSession } from "./engine-runtime.ts";
+import { throughSocket } from "./machine-socket.ts";
+import { JOIN_WAIT_MS, REVOKE_WAIT_MS, type OtherComputerRuntime } from "./other-computer.ts";
+
+/** What the machine's cards read once its engine let this device go, whichever client saw it. */
+const SESSION_ENDED: ConnectionError = {
+  code: DEVICE_SESSION_ENDED,
+  message: "This device is no longer let in to the engine. Pair it again.",
+  hint: null,
+};
+
+/**
+ * A removal that failed after `ssh` couldn't reach the machine to revoke this device either: said
+ * as not reached. `no-answer` stays the package's: the machine answered, the uninstall didn't.
+ */
+const UNREACHED: MachineResult & { at: string } = { state: "remove-failed", at: "reach" };
+const NO_ANSWER: MachineResult & { at: string } = { state: "remove-failed", at: "no-answer" };
+
+/** What is kept of the machine: its name and this device's session on its engine. Nothing else. */
+export type KeptMachine = { name: string; device: PairedDevice; current: boolean };
+
+/** Where the kept machine lives between starts. */
+export interface MachineStore {
+  load(): Promise<KeptMachine | null>;
+  save(kept: KeptMachine | null): Promise<void>;
+}
+
+const isKept = (value: unknown): value is KeptMachine => {
+  const kept = value as Partial<KeptMachine> | null;
+  return (
+    typeof kept?.name === "string" &&
+    isName(kept.name) &&
+    typeof kept.device?.id === "string" &&
+    typeof kept.device.token === "string" &&
+    typeof kept.current === "boolean"
+  );
+};
+
+/**
+ * The kept machine sealed by the system's secure storage in one file of the app's data folder,
+ * never in plain text, as the other computer's is. Without secure storage it is kept only while
+ * the app runs.
+ */
+export function sealedMachineStore(path: string, box: SecretBox | null): MachineStore {
+  let held: KeptMachine | null = null;
+  let writes: Promise<void> = Promise.resolve();
+  const sealed = async () => box !== null && (await box.available().catch(() => false));
+  return {
+    async load() {
+      if (!(await sealed())) return held;
+      try {
+        const kept: unknown = JSON.parse(await box!.decrypt(await readFile(path)));
+        return isKept(kept) ? kept : null;
+      } catch {
+        return null;
+      }
+    },
+    // One write at a time, in the order asked; only the three fields, whatever else came along.
+    save(kept) {
+      held = kept;
+      const write = async () => {
+        if (!(await sealed())) return;
+        if (kept === null) return rm(path, { force: true });
+        const { name, device, current } = kept;
+        const text = JSON.stringify({
+          name,
+          device: { id: device.id, token: device.token },
+          current,
+        });
+        const next = `${path}.next`;
+        await writeFile(next, await box!.encrypt(text), { mode: 0o600 });
+        await rename(next, path);
+      };
+      const written = writes.then(write);
+      writes = written.catch(() => {});
+      return written;
+    },
+  };
+}
+
+export type MachinesOptions = {
+  /** The other computer's runtime, over this computer's engine. */
+  computers: OtherComputerRuntime;
+  transport: Transport;
+  store: MachineStore;
+  /** The release's engine package that `install` takes, or null when this build has none. */
+  pkg: unknown;
+  /** The name this device gives the machine's engine. */
+  deviceName: string;
+  /** Dials an engine through a forward's socket (`throughSocket`). */
+  open?: (socketPath: string, url: string) => EngineSocket;
+  joinWaitMs?: number;
+  revokeWaitMs?: number;
+  /** The first wait before reconnecting by itself; each failed try doubles it, up to `RETRY_MAX_MS`. */
+  retryFirstMs?: number;
+};
+
+/** The runtime the windows use, and what only the host's own page may ask of it. */
+export type MachinesRuntime = OtherComputerRuntime & {
+  found(): ReturnType<typeof foundMachines>;
+  /** Adds the machine named `name`; its progress is on `connection.machine.run`. */
+  add(name: string): void;
+  /** What a step runs on the run's machine, else the kept one's ("Show what runs"). */
+  shown(step: string): string[];
+  /** Connects the machine in use again over SSH, pairing again when that engine ended this device. */
+  connectAgain(): void;
+  /**
+   * This device let go there, then Clawtrate removed from the machine, then the machine forgotten
+   * here. One that fails keeps the machine here, with its result.
+   */
+  remove(): Promise<MachineResult>;
+  /** Forgets the machine here only: Clawtrate and its bots stay there. */
+  forgetHere(): Promise<void>;
+  useMachine(computer: "this" | "machine"): Promise<void>;
+  /** Set once `close` is called: after it every machine command is refused. */
+  readonly closed: boolean;
+  /** Ends what runs on a machine and closes its forward, for good: before the app quits. */
+  close(): Promise<void>;
+};
+
+/** The forward a client dials through. */
+type Held = { close(): Promise<void> };
+
+export async function withMachines(options: MachinesOptions): Promise<MachinesRuntime> {
+  const { computers, transport, store: kept$, pkg, deviceName } = options;
+  const open = options.open ?? throughSocket;
+  const joinWaitMs = options.joinWaitMs ?? JOIN_WAIT_MS;
+  const revokeWaitMs = options.revokeWaitMs ?? REVOKE_WAIT_MS;
+  const retryFirstMs = options.retryFirstMs ?? RETRY_FIRST_MS;
+  let kept = await kept$.load();
+  let run: MachineRun | null = null;
+  /** The run's look, for what its install runs. */
+  let looked: Looked | null = null;
+  /** The machine's client and the forward it dials through, while the app uses or removes it. */
+  let client: EngineClient | null = null;
+  let forward: Held | null = null;
+  /** This device's session there has ended: that engine let it go, or this app revoked it. */
+  let revoked = false;
+  /** The latest removal's result, while the machine stays kept. */
+  let removal: MachineResult | null = null;
+  let closed = false;
+  /**
+   * The fence: one thing at a time holds the machine's forward and writes `kept` (a run, a
+   * reconnect, a switch, a removal). A removal holds it from its start, and a quit ends it for good.
+   */
+  let busy = false;
+  let removing: Promise<MachineResult> | null = null;
+  let running: Promise<void> = Promise.resolve();
+  let stopRun = new AbortController();
+  /** Reconnecting by itself after a drop: the wait, and how many tries failed in a row. */
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let attempt = 0;
+
+  const using = () => kept?.current === true && client !== null;
+  const free = () => !busy && !closed && removing === null;
+
+  /** What the windows see: the machine's engine while it is in use, else the other runtime's. */
+  const shown = (): ClawtrateState => {
+    const machine =
+      kept === null && run === null
+        ? null
+        : {
+            kept: kept && { name: kept.name, current: kept.current, revoked, removal },
+            run,
+          };
+    if (!using()) {
+      const state = computers.client.state;
+      return machine === null ? state : { ...state, connection: { ...state.connection, machine } };
+    }
+    const state = client!.state;
+    const here = computers.client.state.connection;
+    const name = kept!.name;
+    // A session that engine ended reads as such on the machine's cards, whichever client says it.
+    const ended =
+      revoked && state.connection.status !== "connected"
+        ? { status: "error" as const, error: SESSION_ENDED, retryAt: null }
+        : {};
+    return {
+      ...state,
+      connection: {
+        ...state.connection,
+        ...ended,
+        // Its engine, said by its name, and shown as the other computer is, before its welcome too.
+        engine: true,
+        computer: name,
+        otherComputer: {
+          name,
+          host: name,
+          current: true,
+          here: here.otherComputer?.here ?? here.computer ?? "this computer",
+        },
+        ...(machine === null ? {} : { machine }),
+      },
+    };
+  };
+  const store: Store<ClawtrateState> = createStore(shown());
+  const refresh = () => store.set(shown());
+  computers.client.store.subscribe(refresh);
+  let unfollow = (): void => {};
+  const follow = () => {
+    unfollow();
+    const followed = client;
+    unfollow =
+      followed?.store.subscribe(() => {
+        if (followed.state.connection.error?.code === DEVICE_SESSION_ENDED) revoked = true;
+        refresh();
+      }) ?? (() => {});
+    refresh();
+  };
+
+  /** Each window's session, moved on a switch. On the machine, Try now reconnects at once. */
+  const sessions = new Set<{ inner: BridgeSession; policy: BridgePolicy }>();
+  const sessionOf = (policy: BridgePolicy): BridgeSession => {
+    if (!using()) return computers.session(policy);
+    const session = windowSession(client!, policy, false);
+    return {
+      ...session,
+      apply: (command) => {
+        if (command.type !== "retry") return session.apply(command);
+        reconnect(true);
+        return Promise.resolve(undefined as never);
+      },
+    };
+  };
+  const switched = () => {
+    for (const held of sessions) {
+      held.inner.dispose();
+      held.inner = sessionOf(held.policy);
+    }
+    follow();
+  };
+
+  const keep = async (next: KeptMachine | null) => {
+    kept = next;
+    await kept$.save(next);
+  };
+  const note = (call: MachineCall, result: MachineResult) => {
+    if (run !== null) run = { ...run, results: { ...run.results, [call]: { ...result } } };
+    refresh();
+  };
+  const moveTo = (step: StepId) => {
+    if (run !== null) run = { ...run, step };
+    refresh();
+  };
+
+  /** Runs `body` inside the fence: null, and nothing run, when something holds it. */
+  const fenced = <T>(body: (signal: AbortSignal) => Promise<T>): Promise<T> | null => {
+    if (busy || closed) return null;
+    busy = true;
+    // The fence is free again before anyone hears how it went.
+    const done = body(stopRun.signal).then(
+      (value) => {
+        busy = false;
+        return value;
+      },
+      (error: unknown) => {
+        busy = false;
+        throw error;
+      },
+    );
+    running = done.then(
+      () => {},
+      () => {},
+    );
+    return done;
+  };
+  const stopRetry = () => {
+    clearTimeout(retry);
+    retry = undefined;
+  };
+  /** Ends what holds the fence, and waits for it; the wait before a reconnect goes too. */
+  const endRun = async () => {
+    stopRetry();
+    stopRun.abort();
+    await running;
+    stopRun = new AbortController();
+  };
+
+  const deviceClient = (device: PairedDevice, socketPath: string) =>
+    createEngineClient({
+      device,
+      open: (url) => open(socketPath, url),
+      reconnect: false,
+      fileLimits: ENGINE_SEND_LIMITS,
+    });
+
+  /** Dials `url`: let in by `engineId`, refused as a session that engine ended, or anything else. */
+  const joined = (next: EngineClient, url: string, engineId: string, signal: AbortSignal) =>
+    new Promise<"in" | "ended" | "failed">((resolve) => {
+      const end = (outcome: "in" | "ended" | "failed") => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", aborted);
+        stop();
+        resolve(outcome);
+      };
+      const aborted = () => end("failed");
+      const stop = next.store.subscribe(() => {
+        const { status, error, gatewayId } = next.state.connection;
+        if (status === "connected") end(gatewayId === engineId ? "in" : "failed");
+        else if (status === "error") end(error?.code === DEVICE_SESSION_ENDED ? "ended" : "failed");
+        else if (status === "reconnecting") end("failed");
+      });
+      const timer = setTimeout(aborted, joinWaitMs);
+      signal.addEventListener("abort", aborted, { once: true });
+      if (signal.aborted) return aborted();
+      void next.connect({ url }).catch(aborted);
+    });
+
+  /**
+   * Lets go of a session there, the revoke within the wait, then of its client and forward. Says
+   * whether that engine took the revoke.
+   */
+  const letGo = async (was: EngineClient, deviceId: string, held: Held | null) => {
+    let taken = false;
+    if (was.state.connection.status === "connected") {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        was
+          .call("device.revoke", { deviceId })
+          .then(() => (taken = true))
+          .catch(() => {}),
+        new Promise((done) => (timer = setTimeout(done, revokeWaitMs))),
+      ]);
+      clearTimeout(timer);
+    }
+    was.stop();
+    await held?.close();
+    return taken;
+  };
+
+  /**
+   * Connects to the machine's engine over SSH, holds the forward, and lets a client in through it:
+   * with this device's session there, else (or when that engine ended it, when adding or connecting
+   * again by a press) with the code made for this connection, redeemed at once and then dropped.
+   * Reconnecting by itself and removing never pair. The machine's client and forward are swapped
+   * only once it is in. Null when it is; else why not, in the package's words.
+   */
+  const link = async (
+    name: string,
+    signal: AbortSignal,
+    why: "add" | "again" | "auto" | "remove",
+  ): Promise<MachineResult | null> => {
+    if (closed) throw new Error("Closed.");
+    const made = await connect(transport, name, { signal });
+    if (made.state !== "connected") return made;
+    // Nothing kept refers to `made`, which holds the code: only these.
+    const { socketPath, engineId, ended } = made;
+    const held: Held = { close: made.close };
+    const url = engineUrl(`127.0.0.1:${made.enginePort}`);
+    const pairsOnPress = why === "add" || why === "again";
+    let device = kept?.name === name ? kept.device : null;
+    let next: EngineClient | null = null;
+    let pairs = device === null && pairsOnPress;
+    if (device !== null) {
+      next = deviceClient(device, socketPath);
+      const outcome = await joined(next, url, engineId, signal);
+      if (outcome !== "in") {
+        next.stop();
+        next = null;
+        if (outcome === "ended") revoked = true;
+        pairs = outcome === "ended" && pairsOnPress;
+      }
+    }
+    if (pairs) {
+      let paired: PairedDevice | null = null;
+      const pairing = createEngineClient({
+        pair: { code: made.code, name: deviceName },
+        onPaired: (given) => (paired = given),
+        open: (address) => open(socketPath, address),
+        reconnect: false,
+        fileLimits: ENGINE_SEND_LIMITS,
+      });
+      if ((await joined(pairing, url, engineId, signal)) === "in" && paired !== null) {
+        next = pairing;
+        device = paired;
+      } else pairing.stop();
+    }
+    if (next === null || device === null || signal.aborted || closed) {
+      next?.stop();
+      await held.close();
+      // A session that engine ended is said at once.
+      refresh();
+      // The package's own words for a connection that didn't let this device in.
+      const failed: ConnectResult = { state: "connect-failed", at: "pair" };
+      return failed;
+    }
+    // A forward that drops by itself is closed, and the machine in use reconnects by itself. The
+    // app's own close takes it out of `forward` first.
+    const dropped = () => {
+      if (forward !== held) return;
+      forward = null;
+      void held.close();
+      reconnect();
+    };
+    void ended.then(dropped, dropped);
+    const before = { client, forward, kept };
+    client = next;
+    forward = held;
+    revoked = false;
+    removal = null;
+    // One machine: a new one takes the last one's place, which is let go there.
+    if (before.client !== null && before.kept !== null && before.kept.name !== name)
+      void letGo(before.client, before.kept.device.id, before.forward);
+    else {
+      before.client?.stop();
+      void before.forward?.close();
+    }
+    const current = pairsOnPress || (kept?.current ?? false);
+    if (current && kept?.current !== true) await computers.use("this");
+    await keep({ name, device, current });
+    switched();
+    return null;
+  };
+
+  /**
+   * Reconnects the machine in use by itself, with this device's session only, waiting longer
+   * after each failed try (`now`: at once). Never once that engine ended the session, after a
+   * switch away, or after a quit.
+   */
+  function reconnect(now = false) {
+    stopRetry();
+    if (kept === null || !kept.current || revoked || closed || removing !== null) return;
+    const go = () => {
+      retry = undefined;
+      const name = kept?.current ? kept.name : null;
+      if (name === null || revoked) return;
+      const tried = fenced((signal) => link(name, signal, "auto"));
+      void tried?.then(
+        (failed) => {
+          attempt = failed === null ? 0 : attempt + 1;
+          if (failed !== null) reconnect();
+        },
+        () => {},
+      );
+    };
+    if (now) go();
+    else retry = setTimeout(go, Math.min(retryFirstMs * 2 ** attempt, RETRY_MAX_MS));
+  }
+
+  const finish = (status: "done" | "stopped") => {
+    if (run !== null) run = { ...run, status };
+    refresh();
+  };
+  /** Starts a run in the fence, unless something holds it. */
+  const start = (name: string, step: StepId, body: (signal: AbortSignal) => Promise<boolean>) => {
+    if (!free()) return;
+    stopRetry();
+    looked = null;
+    run = { name, step, status: "running", results: {} };
+    refresh();
+    void fenced(body)!.then(
+      (done) => finish(done ? "done" : "stopped"),
+      () => finish("stopped"),
+    );
+  };
+
+  const add = (name: string) =>
+    start(name, "connected", async (signal) => {
+      const reached = await reach(transport, name, { signal });
+      note("reach", reached);
+      if (reached.state !== "reached") return false;
+      const seen = await look(transport, name, { signal });
+      note("look", seen);
+      if (seen.state !== "ready-to-install" && seen.state !== "installed") return false;
+      looked = seen;
+      moveTo("installing");
+      const installed = await install(transport, name, seen, pkg, { signal });
+      note("install", installed);
+      if (installed.state !== "installed") return false;
+      moveTo("keep-running");
+      const onBox = await keepRunning(transport, name, seen, { signal });
+      note("keepRunning", onBox);
+      // A Mac with nobody signed in starts it at the next sign-in: connecting says whether it runs.
+      if (onBox.state !== "running" && onBox.state !== "no-session") return false;
+      moveTo("connect");
+      const failed = await link(name, signal, "add");
+      if (failed !== null) note("connect", failed);
+      return failed === null;
+    });
+
+  /** Connect again, over SSH, for the machine in use: with no code typed. */
+  const connectAgain = () => {
+    if (kept === null || !kept.current) return;
+    const { name } = kept;
+    start(name, "connect", async (signal) => {
+      const failed = await link(name, signal, "again");
+      if (failed !== null) note("connect", failed);
+      attempt = 0;
+      return failed === null;
+    });
+  };
+
+  /** Back to the other runtime's bots: the machine kept, its client and forward let go. */
+  const leave = async () => {
+    if (removing !== null || closed) return;
+    await endRun();
+    await fenced(async () => {
+      const [was, held] = [client, forward];
+      client = null;
+      forward = null;
+      if (kept?.current) await keep({ ...kept, current: false });
+      was?.stop();
+      switched();
+      await held?.close();
+    });
+  };
+
+  /** Forgets the machine here, revoking this device there first when `revoke` and it can. */
+  const forgetMachine = async (revoke: boolean) => {
+    if (removing !== null || closed) return;
+    await endRun();
+    await fenced(async () => {
+      const [was, held, device] = [client, forward, kept?.device];
+      client = null;
+      forward = null;
+      revoked = false;
+      removal = null;
+      run = null;
+      await keep(null);
+      switched();
+      if (revoke && was !== null && device !== undefined) await letGo(was, device.id, held);
+      else {
+        was?.stop();
+        await held?.close();
+      }
+    });
+  };
+
+  /** The removal, in the fence from its start. */
+  const removeMachine = async (): Promise<MachineResult> => {
+    await endRun();
+    const removed = fenced(async (signal) => {
+      const { name } = kept!;
+      // Revoking needs this device let in there, with no pairing: skipped once it was let go.
+      let unreached: MachineResult | null = null;
+      if (!revoked && client?.state.connection.status !== "connected")
+        unreached = await link(name, signal, "remove");
+      // This device first, so a reinstall there doesn't bring its pairing back.
+      const [was, held, device] = [client, forward, kept!.device];
+      client = null;
+      forward = null;
+      switched();
+      if (was !== null && (await letGo(was, device.id, held))) revoked = true;
+      else await held?.close();
+      const result = await remove(transport, name, { signal });
+      if (result.state === "removed") {
+        revoked = false;
+        removal = null;
+        run = null;
+        await keep(null);
+        refresh();
+        return { ...result };
+      }
+      // It stays here. A box `ssh` couldn't reach to revoke and then to remove is said as that.
+      const at = (unreached as { at?: unknown } | null)?.at;
+      const unreachable =
+        unreached?.state === "connect-failed" && (at === "status" || at === "forward");
+      removal = unreachable ? UNREACHED : { ...result };
+      await keep({ ...kept!, current: false });
+      refresh();
+      return removal;
+    });
+    // A quit took the fence first: nothing was removed.
+    return (await removed) ?? NO_ANSWER;
+  };
+
+  if (kept?.current) {
+    // Shown at once as the machine, not reached yet, while it reconnects.
+    client = deviceClient(kept.device, "");
+    reconnect(true);
+  }
+  follow();
+
+  const refuseClosed = () => {
+    if (closed) throw new Error("Closed.");
+  };
+
+  const runtime: MachinesRuntime = {
+    client: {
+      store,
+      get state() {
+        return store.get();
+      },
+      handlingEvent: () => (using() ? client!.handlingEvent() : computers.client.handlingEvent()),
+      start: async () => {},
+      stop: () => {},
+      connect: async () => {},
+      savedSettings: async () => null,
+    },
+    info: computers.info,
+    policy: computers.policy,
+    session(policy) {
+      const held = { inner: sessionOf(policy), policy };
+      sessions.add(held);
+      return {
+        apply: (command) => held.inner.apply(command),
+        openTasks: () => held.inner.openTasks(),
+        computerViewer: () => null,
+        dispose() {
+          sessions.delete(held);
+          held.inner.dispose();
+        },
+      };
+    },
+    handedFile: (stamp, taskId, fileId) =>
+      using()
+        ? handedForSave(client!, stamp, taskId, fileId)
+        : computers.handedFile(stamp, taskId, fileId),
+    reattach: (engine) => computers.reattach(engine),
+    detach: () => computers.detach(),
+    async stop() {
+      await runtime.close();
+      unfollow();
+      await computers.stop();
+    },
+
+    // The other computer's commands. While the machine is in use they are about it: its cards'
+    // way back, Forget and Try now work for it, and a phone's code waits for its own way in.
+    read: (text) => computers.read(text),
+    async connect(text) {
+      const answer = await computers.connect(text);
+      if (answer.kind === "connected" && kept?.current) await leave();
+      return answer;
+    },
+    async use(computer) {
+      if (kept?.current) await leave();
+      await computers.use(computer);
+    },
+    async forget() {
+      if (!using()) return computers.forget();
+      await forgetMachine(true);
+    },
+    phoneCode: async () => (using() ? { kind: "failed" as const } : computers.phoneCode()),
+
+    found() {
+      refuseClosed();
+      return foundMachines(transport);
+    },
+    add(name) {
+      refuseClosed();
+      add(name);
+    },
+    shown(step) {
+      refuseClosed();
+      const name = run?.name ?? kept?.name;
+      if (name === undefined) return [];
+      const given = looked === null ? { pkg } : { looked, pkg };
+      return shownCommands(step as StepId, name, given) ?? [];
+    },
+    connectAgain() {
+      refuseClosed();
+      connectAgain();
+    },
+    remove() {
+      refuseClosed();
+      if (kept === null) return Promise.resolve({ state: "removed" });
+      removing ??= removeMachine().finally(() => (removing = null));
+      return removing;
+    },
+    forgetHere() {
+      refuseClosed();
+      return forgetMachine(false);
+    },
+    async useMachine(computer) {
+      refuseClosed();
+      if (computer === "this") return leave();
+      if (!free()) return;
+      const on = await fenced(async () => {
+        if (kept === null || kept.current) return false;
+        await computers.use("this");
+        await keep({ ...kept, current: true });
+        client = deviceClient(kept.device, "");
+        switched();
+        return true;
+      });
+      if (on !== true) return;
+      attempt = 0;
+      reconnect(true);
+    },
+    get closed() {
+      return closed;
+    },
+    async close() {
+      closed = true;
+      await endRun();
+      client?.stop();
+      client = null;
+      const held = forward;
+      forward = null;
+      await held?.close();
+    },
+  };
+  return runtime;
+}

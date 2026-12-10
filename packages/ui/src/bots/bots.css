@@ -236,6 +236,12 @@
   text-align: center;
 }
 
+/* Its refusal, under it, centred as the name is. */
+.b-name + .b-field-error {
+  margin-top: 4px;
+  text-align: center;
+}
+
 /* new: a bot's job in its Settings: one row whose text wraps, changed in place. */
 .b-job-fact > div {
   flex-wrap: wrap;
@@ -527,6 +533,18 @@ button.b-job-text {
   height: 20px;
 }
 
+/* An agent's own logo on the one tile (agent-logo.css), at the row's size. */
+.b-agent-logo {
+  width: 32px;
+  height: 32px;
+}
+
+/* An agent's logo beside a name on a one-line row (agent-logo.css), smaller than a row of its own. */
+.b-value-logo {
+  width: 28px;
+  height: 28px;
+}
+
 .b-logo[data-logo="none"] {
   color: var(--text-muted);
 }
@@ -703,10 +721,39 @@ button.b-choice:hover {
 }
 
 /* new: model and effort, side by side. Two pill buttons that open menus. */
+/* The engine's one model for an account, as words: nothing opens. */
+.b-model-plain {
+  margin: 0 2px;
+  font-size: var(--text-base);
+  line-height: 20px;
+  color: var(--text);
+}
+
+/* An account on the engine that can't answer: no hover, as nothing is chosen by pressing it. */
+button.b-choice[data-state="unready"]:hover {
+  background: transparent;
+}
+
+/* Its state gives way before the row does: a long computer name ends in an ellipsis. */
+.b-choice[data-state="unready"] .settings-card-state {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.b-choice[data-state="unready"] .settings-card-state > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .b-pair {
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
   gap: 8px;
+}
+
+.b-pair[data-alone] {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .b-select {
@@ -2158,11 +2205,6 @@ button.b-open > .icon {
 
 .b-tab .command-line {
   margin: 0 0 8px;
-}
-
-/* A command breaks between words, never inside a flag. */
-.b-tok {
-  white-space: nowrap;
 }
 
 .b-tab .command-line code,

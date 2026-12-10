@@ -1,0 +1,1250 @@
+import { createHash } from "node:crypto";
+import {
+  appendFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  closeSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+  writeSync,
+} from "node:fs";
+import { join } from "node:path";
+import { Writable } from "node:stream";
+import { describe, expect, it, vi } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import type { ControlAnswer } from "../src/control.ts";
+import { NoAnswerError, NoEngineError } from "../src/control.ts";
+import { Refusal, refusalOf } from "../src/refusal.ts";
+import {
+  rotateServiceLog,
+  runBounded,
+  runService,
+  LINGER_COMMAND_MS,
+  NO_SESSION_LINE,
+  SERVICE_LABEL,
+  SERVICE_LOG,
+  stableProgram,
+  SYSTEMD_UNIT,
+  type ServiceOptions,
+  type ServiceRun,
+} from "../src/service.ts";
+
+const MARKER =
+  "Written by clawtrate-engine service install; clawtrate-engine service uninstall removes it.";
+const NODE = "/made/up/person/node/bin/node";
+const ENTRY = "/made/up/person/engine/src/bin.ts";
+const PERSON = "/made/up/person";
+const PATH = "/made/up/person/bin:/usr/bin:/bin";
+
+interface Stand {
+  root: string;
+  home: string;
+  unitFolder: string;
+  file: string;
+  commands: string[][];
+  printed: () => string;
+  options: (argv: readonly string[], change?: Partial<ServiceOptions>) => ServiceOptions;
+  /** What the system says: whether the service is loaded and runs, and whether lingering is on. */
+  state: "running" | "stopped" | "unloaded" | "unknown";
+  /** Undefined: `loginctl` fails, as when the system has no record of the user. */
+  lingering: boolean | undefined;
+  /** What `loginctl enable-linger` does: turns it on, is refused, is not there, or runs too long. */
+  enable: "on" | "refused" | "missing" | "slow";
+  /** The deadline each `enable-linger` was given. */
+  enableDeadlines: (number | undefined)[];
+  /** What `launchctl bootstrap` gives, in place of success. */
+  bootstrap?: ServiceRun;
+  /** What the engine on the home answers; undefined when none does. */
+  answer: ControlAnswer | undefined;
+  /** Why asking the engine fails, in place of `answer`. */
+  askError?: Error;
+  stopFails: boolean;
+  /** What `systemctl show` prints, in place of what `state` gives. */
+  show?: string;
+}
+
+function stand(platform: "darwin" | "linux", home?: string): Stand {
+  const root = tempDir("service-");
+  const unitFolder = join(root, "units", platform === "darwin" ? "LaunchAgents" : "systemd-user");
+  const chunks: string[] = [];
+  const s: Stand = {
+    root,
+    home: home ?? join(root, "engine home"),
+    unitFolder,
+    file: join(unitFolder, platform === "darwin" ? `${SERVICE_LABEL}.plist` : SYSTEMD_UNIT),
+    commands: [],
+    printed: () => chunks.join(""),
+    state: "unloaded",
+    lingering: false,
+    enable: "refused",
+    enableDeadlines: [],
+    answer: undefined,
+    stopFails: false,
+    options: (argv, change = {}) => ({
+      argv,
+      platform,
+      personHome: PERSON,
+      node: NODE,
+      entry: ENTRY,
+      version: "2.0.0",
+      path: PATH,
+      unitFolder,
+      uid: 501,
+      euid: 501,
+      user: "person",
+      starter: (command, deadline) => {
+        s.commands.push([...command]);
+        const run = (code: number, stdout = ""): Promise<ServiceRun> =>
+          Promise.resolve({ code, stdout, stderr: code === 0 ? "" : "it failed\n" });
+        if (command[1] === "print") {
+          if (s.state === "unloaded") return run(113, "");
+          if (s.state === "unknown") return run(1);
+          return run(0, `\tstate = ${s.state === "running" ? "running" : "not running"}\n`);
+        }
+        if (command[2] === "show") {
+          if (s.show !== undefined) return run(0, s.show);
+          if (s.state === "unknown") return run(1);
+          return run(
+            0,
+            {
+              running: "LoadState=loaded\nActiveState=active\nUnitFileState=enabled\n",
+              stopped: "LoadState=loaded\nActiveState=failed\nUnitFileState=enabled\n",
+              unloaded: "LoadState=loaded\nActiveState=inactive\nUnitFileState=disabled\n",
+            }[s.state],
+          );
+        }
+        if (command.includes("enable-linger")) s.enableDeadlines.push(deadline);
+        if (command[0] === "loginctl" && s.enable === "missing") {
+          return Promise.resolve({
+            code: null,
+            stdout: "",
+            stderr: "loginctl could not be started",
+          });
+        }
+        if (command[0] === "loginctl" && command.includes("enable-linger")) {
+          if (s.enable === "slow") {
+            return Promise.resolve({
+              code: null,
+              stdout: "",
+              stderr: "loginctl did not finish within 10 seconds",
+            });
+          }
+          if (s.enable === "on") s.lingering = true;
+          return s.enable === "on" ? run(0) : run(1);
+        }
+        if (command[0] === "loginctl") {
+          return s.lingering === undefined ? run(1) : run(0, s.lingering ? "yes\n" : "no\n");
+        }
+        if (command[1] === "bootstrap" && s.bootstrap !== undefined) {
+          return Promise.resolve(s.bootstrap);
+        }
+        if (s.stopFails && (command[1] === "bootout" || command[3] === "--now")) return run(1);
+        return run(0);
+      },
+      ask: () =>
+        s.askError !== undefined
+          ? Promise.reject(s.askError)
+          : s.answer === undefined
+            ? Promise.reject(new NoEngineError("no socket"))
+            : Promise.resolve(s.answer),
+      stdout: new Writable({
+        write(chunk: Buffer, _encoding, done) {
+          chunks.push(chunk.toString("utf8"));
+          done();
+        },
+      }),
+      ...change,
+    }),
+  };
+  return s;
+}
+
+const plist = (home: string, node = NODE) => `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- ${MARKER} -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>dev.clawtrate.engine</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>${node}</string>
+    <string>${ENTRY}</string>
+    <string>serve</string>
+    <string>--home</string>
+    <string>${home}</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key>
+    <string>/made/up/person</string>
+    <key>PATH</key>
+    <string>/made/up/person/bin:/usr/bin:/bin</string>
+    <key>CLAWTRATE_ENGINE_SERVICE</key>
+    <string>1</string>
+  </dict>
+  <key>WorkingDirectory</key>
+  <string>/made/up/person</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>5</integer>
+  <key>StandardOutPath</key>
+  <string>${home}/service.log</string>
+  <key>StandardErrorPath</key>
+  <string>${home}/service.log</string>
+</dict>
+</plist>
+`;
+
+const unit = (home: string, node = NODE) => `# ${MARKER}
+[Unit]
+Description=Clawtrate engine
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=%h
+Environment="HOME=/made/up/person"
+Environment="PATH=/made/up/person/bin:/usr/bin:/bin"
+Environment="CLAWTRATE_ENGINE_SERVICE=1"
+ExecStart="${node}" "${ENTRY}" "serve" "--home" "${home}"
+Restart=always
+RestartSec=5
+StandardOutput=append:${home}/service.log
+StandardError=append:${home}/service.log
+
+[Install]
+WantedBy=default.target
+`;
+
+const LINUX_START = [
+  ["systemctl", "--user", "daemon-reload"],
+  ["systemctl", "--user", "enable", "clawtrate-engine.service"],
+  ["systemctl", "--user", "reset-failed", "clawtrate-engine.service"],
+  ["systemctl", "--user", "restart", "clawtrate-engine.service"],
+];
+const LINUX_STATE = [
+  "systemctl",
+  "--user",
+  "show",
+  SYSTEMD_UNIT,
+  "--property=LoadState",
+  "--property=ActiveState",
+  "--property=UnitFileState",
+];
+const LINGER_OFF =
+  "Lingering is off for person, so the service stops when they log out; an administrator turns it on with: sudo loginctl enable-linger person";
+const LINGER_ON = "Lingering is on for person, so the service keeps running after they log out.";
+const MAC_STATE = ["launchctl", "print", `gui/501/${SERVICE_LABEL}`];
+const LINGER = ["loginctl", "show-user", "person", "--property=Linger", "--value"];
+const ENABLE = ["loginctl", "--no-ask-password", "enable-linger", "person"];
+/** What `install` runs about lingering while it is off: a look, a try, and a look again. */
+const LINGER_TRIED = [LINGER, ENABLE, LINGER];
+
+/** A program as `status` prints it. */
+const shown = (program: string[]) =>
+  program.map((word) => (/[\s"'\\$]/.test(word) ? JSON.stringify(word) : word)).join(" ");
+
+/** Every path under `root`, with each file's bytes and each entry's mode. */
+function treeHash(root: string): string {
+  const hash = createHash("sha256");
+  const walk = (path: string): void => {
+    const found = lstatSync(path);
+    hash.update(`${path}\0${found.mode}\0`);
+    if (found.isDirectory()) for (const name of readdirSync(path).sort()) walk(join(path, name));
+    else if (found.isFile()) hash.update(readFileSync(path));
+  };
+  walk(root);
+  return hash.digest("hex");
+}
+
+describe("service install", () => {
+  it("writes a launch agent on macOS and loads it into the person's own session", async () => {
+    vi.stubEnv("CLAWTRATE_SERVICE_MARKER", "copied");
+    const s = stand("darwin");
+    await runService(s.options(["install", "--home", s.home]));
+    expect(readFileSync(s.file, "utf8")).toBe(plist(s.home));
+    expect(readFileSync(s.file, "utf8")).not.toContain("CLAWTRATE_SERVICE_MARKER");
+    expect(statSync(s.file).mode & 0o777).toBe(0o644);
+    expect(readdirSync(s.unitFolder)).toEqual([`${SERVICE_LABEL}.plist`]);
+    expect(statSync(s.home).mode & 0o777).toBe(0o700);
+    expect(s.commands).toEqual([["launchctl", "bootstrap", "gui/501", s.file]]);
+    expect(s.printed()).toBe(
+      [
+        `The service is in ${s.file}.`,
+        `The engine is starting in ${s.home}; its log is ${s.home}/service.log.`,
+        `To let a device in, run: clawtrate-engine pair --home '${s.home}'`,
+        "It runs while you are logged in on this Mac.",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("writes a systemd user unit on Linux, starts it, and says when lingering is off", async () => {
+    vi.stubEnv("CLAWTRATE_SERVICE_MARKER", "copied");
+    const s = stand("linux");
+    await runService(s.options(["install", "--home", s.home]));
+    expect(readFileSync(s.file, "utf8")).toBe(unit(s.home));
+    expect(readFileSync(s.file, "utf8")).not.toContain("CLAWTRATE_SERVICE_MARKER");
+    expect(statSync(s.file).mode & 0o777).toBe(0o644);
+    expect(s.commands).toEqual([...LINUX_START, ...LINGER_TRIED]);
+    expect(s.printed().split("\n").at(-2)).toBe(
+      "Lingering is off for person, so the service stops when they log out; an administrator turns it on with: sudo loginctl enable-linger person",
+    );
+  });
+
+  it("says when lingering is on, and when the system did not say", async () => {
+    for (const [lingering, line] of [
+      [true, LINGER_ON],
+      [
+        undefined,
+        "The system did not say whether lingering is on for person; to check: loginctl show-user person --property=Linger",
+      ],
+    ] as const) {
+      const s = stand("linux");
+      s.lingering = lingering;
+      await runService(s.options(["install", "--home", s.home]));
+      expect(s.printed().split("\n").at(-2)).toBe(line);
+      await runService(s.options(["status"]));
+      expect(s.printed().split("\n").at(-3)).toContain(` ${line}`);
+    }
+  });
+
+  it("writes paths with spaces, quotes and markup safely for each format", async () => {
+    const odd = "a \"b\" 'c' $HOME %h \\x </string><key>K</key> & ;";
+    const node = `/made/up/${odd}/node`;
+    const mac = stand("darwin", join(tempDir("service-"), odd));
+    await runService(mac.options(["install", "--home", mac.home], { node }));
+    const escaped = (value: string) =>
+      value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+    expect(readFileSync(mac.file, "utf8")).toBe(plist(escaped(mac.home), escaped(node)));
+    // The program reads back as it was given: nothing in it is taken as another key or word.
+    await runService(mac.options(["status"]));
+    expect(mac.printed()).toContain(
+      `The service is installed to run ${shown([node, ENTRY, "serve", "--home", mac.home])}, but`,
+    );
+
+    // On Linux the program's path is systemd's first word: no variables there, so `$` is kept as is.
+    const linuxNode = "/made/up/it is $dollar %h ; & </x>/node";
+    const linux = stand("linux", join(tempDir("service-"), odd));
+    await runService(linux.options(["install", "--home", linux.home], { node: linuxNode }));
+    const word = (value: string) =>
+      value
+        .replaceAll("\\", "\\\\")
+        .replaceAll('"', '\\"')
+        .replaceAll("$", "$$$$")
+        .replaceAll("%", "%%");
+    const expected = unit(word(linux.home), linuxNode.replaceAll("%", "%%"))
+      .replace(`append:${word(linux.home)}`, `append:${linux.home.replaceAll("%", "%%")}`)
+      .replace(`append:${word(linux.home)}`, `append:${linux.home.replaceAll("%", "%%")}`);
+    expect(readFileSync(linux.file, "utf8")).toBe(expected);
+    expect(readFileSync(linux.file, "utf8")).toContain(
+      `ExecStart="/made/up/it is $dollar %%h ; & </x>/node" "${ENTRY}" "serve" "--home" "`,
+    );
+    await runService(linux.options(["status"]));
+    expect(linux.printed()).toContain(
+      `The service is installed to run ${shown([linuxNode, ENTRY, "serve", "--home", linux.home])}, but`,
+    );
+  });
+
+  it("refuses on Linux a program path systemd can't take as its first word", async () => {
+    for (const node of [
+      "/made/up/it's $dollar/node",
+      '/made/up/a "b"/node',
+      "/made/up/a\\b/node",
+      "/made/up/*/node",
+      "/made/up/a?/node",
+      "/made/up/[a]/node",
+    ]) {
+      const s = stand("linux");
+      await expect(runService(s.options(["install", "--home", s.home], { node }))).rejects.toThrow(
+        `${node} can't be the program of a systemd unit: its path holds a backslash, a quote, *, ? or [. Install with a Node program at another path.`,
+      );
+      expect(existsSync(s.unitFolder)).toBe(false);
+      expect(existsSync(s.home)).toBe(false);
+      expect(s.commands).toEqual([]);
+    }
+    // A launch agent runs its program with no shell, no variables and no globbing: any path is taken.
+    const mac = stand("darwin");
+    await runService(
+      mac.options(["install", "--home", mac.home], { node: "/made/up/it's $dollar/*/node" }),
+    );
+    expect(readFileSync(mac.file, "utf8")).toContain(
+      "<string>/made/up/it's $dollar/*/node</string>",
+    );
+  });
+
+  it("refuses a path with a line break: nothing is written and nothing runs", async () => {
+    for (const platform of ["darwin", "linux"] as const) {
+      const s = stand(platform);
+      await expect(
+        runService(
+          s.options(["install", "--home", s.home], { node: "/made/up/node\nExecStartPre=/x" }),
+        ),
+      ).rejects.toThrow("holds a line break or another control character");
+      expect(existsSync(s.unitFolder)).toBe(false);
+      expect(existsSync(s.home)).toBe(false);
+      expect(s.commands).toEqual([]);
+    }
+  });
+
+  it("refuses a PATH with an empty or relative entry: nothing is written and nothing runs", async () => {
+    for (const [path, held] of [
+      ["", "an empty entry"],
+      ["/usr/bin::/bin", "an empty entry"],
+      [":/usr/bin", "an empty entry"],
+      ["/usr/bin:", "an empty entry"],
+      ["bin:/usr/bin", 'a relative entry, "bin"'],
+      ["/usr/bin:./tools", 'a relative entry, "./tools"'],
+    ] as const) {
+      const s = stand("darwin");
+      await expect(runService(s.options(["install", "--home", s.home], { path }))).rejects.toThrow(
+        `This terminal's PATH holds ${held}, which the service would look for programs in; take it out of PATH and install again.`,
+      );
+      expect(existsSync(s.unitFolder)).toBe(false);
+      expect(existsSync(s.home)).toBe(false);
+      expect(s.commands).toEqual([]);
+    }
+  });
+
+  it("writes nothing while an engine already runs on the home", async () => {
+    const s = stand("darwin");
+    s.answer = { ok: true, port: 4790, engineId: "e-1", sharing: false, devices: 0 };
+    await expect(runService(s.options(["install", "--home", s.home]))).rejects.toThrow(
+      `An engine is already running in ${s.home}; stop it first, as a running engine and the service can't both hold its home.`,
+    );
+    expect(existsSync(s.unitFolder)).toBe(false);
+    expect(existsSync(s.home)).toBe(false);
+    expect(s.commands).toEqual([]);
+  });
+
+  it("changes nothing when the same unit is installed and running", async () => {
+    for (const platform of ["darwin", "linux"] as const) {
+      const s = stand(platform);
+      await runService(s.options(["install", "--home", s.home]));
+      const before = lstatSync(s.file);
+      s.commands.length = 0;
+      s.state = "running";
+      s.answer = { ok: true, port: 4790, engineId: "e-1", sharing: false, devices: 0 };
+      await runService(s.options(["install", "--home", s.home]));
+      // Nothing is written or started; on Linux lingering is tried, as by every install.
+      expect(s.commands).toEqual(
+        platform === "darwin" ? [MAC_STATE] : [LINUX_STATE, ...LINGER_TRIED],
+      );
+      expect(lstatSync(s.file).ino).toBe(before.ino);
+      expect(lstatSync(s.file).mtimeMs).toBe(before.mtimeMs);
+      // On Linux lingering is still off after its try, so the first install's line is said too.
+      expect(
+        s
+          .printed()
+          .split("\n")
+          .slice(platform === "darwin" ? -2 : -3),
+      ).toEqual([
+        `The engine is already installed as a service, in ${s.file}, and the system says it is running.`,
+        ...(platform === "linux" ? [LINGER_OFF] : []),
+        "",
+      ]);
+    }
+  });
+
+  it("starts the same unit again when the system has not loaded it or it is not running", async () => {
+    const cases = [
+      [
+        "darwin",
+        "unloaded",
+        [["launchctl", "bootstrap", "gui/501"]],
+        "was not loaded; it is loaded now.",
+      ],
+      [
+        "darwin",
+        "stopped",
+        [
+          ["launchctl", "bootout", `gui/501/${SERVICE_LABEL}`],
+          ["launchctl", "bootstrap", "gui/501"],
+        ],
+        "was loaded but not running; it is started again.",
+      ],
+      ["linux", "unloaded", LINUX_START, "was not loaded; it is loaded now."],
+      ["linux", "stopped", LINUX_START, "was loaded but not running; it is started again."],
+    ] as const;
+    for (const [platform, state, steps, said] of cases) {
+      const s = stand(platform);
+      // Written, but its load failed: the next install finds the same text.
+      mkdirSync(s.unitFolder, { recursive: true });
+      mkdirSync(s.home);
+      writeFileSync(s.file, platform === "darwin" ? plist(s.home) : unit(s.home));
+      const before = lstatSync(s.file);
+      s.state = state;
+      await runService(s.options(["install", "--home", s.home]));
+      const first = platform === "darwin" ? MAC_STATE : LINUX_STATE;
+      const bootstrap = (step: readonly string[]) =>
+        step[1] === "bootstrap" ? [...step, s.file] : [...step];
+      expect(s.commands).toEqual([
+        first,
+        ...steps.map(bootstrap),
+        ...(platform === "linux" ? LINGER_TRIED : []),
+      ]);
+      expect(lstatSync(s.file).ino).toBe(before.ino);
+      expect(s.printed().split("\n")[0]).toBe(`The service in ${s.file} ${said}`);
+    }
+  });
+
+  it("does not start the same unit while an engine it does not run holds the home", async () => {
+    const s = stand("linux");
+    mkdirSync(s.unitFolder, { recursive: true });
+    writeFileSync(s.file, unit(s.home));
+    s.state = "stopped";
+    s.answer = { ok: true, port: 4790, engineId: "e-1", sharing: false, devices: 0 };
+    await expect(runService(s.options(["install", "--home", s.home]))).rejects.toThrow(
+      "An engine is already running",
+    );
+    expect(s.commands).toEqual([LINUX_STATE]);
+  });
+
+  it("rewrites a different unit of ours and restarts the service", async () => {
+    const mac = stand("darwin");
+    await runService(mac.options(["install", "--home", mac.home]));
+    mac.commands.length = 0;
+    // The service's own engine answers on its home: a moved program is rewritten all the same.
+    mac.state = "running";
+    mac.answer = { ok: true, port: 4790, engineId: "e-1", sharing: false, devices: 0 };
+    await runService(mac.options(["install", "--home", mac.home], { node: "/made/up/moved/node" }));
+    expect(readFileSync(mac.file, "utf8")).toBe(plist(mac.home, "/made/up/moved/node"));
+    expect(mac.commands).toEqual([
+      ["launchctl", "print", `gui/501/${SERVICE_LABEL}`],
+      ["launchctl", "bootout", `gui/501/${SERVICE_LABEL}`],
+      ["launchctl", "bootstrap", "gui/501", mac.file],
+    ]);
+    expect(mac.printed()).toContain(`The service in ${mac.file} is rewritten.`);
+
+    const linux = stand("linux");
+    await runService(linux.options(["install", "--home", linux.home]));
+    linux.commands.length = 0;
+    const other = join(linux.root, "other home");
+    await runService(linux.options(["install", "--home", other]));
+    expect(readFileSync(linux.file, "utf8")).toBe(unit(other));
+    expect(linux.commands).toEqual([...LINUX_START, ...LINGER_TRIED]);
+  });
+
+  it("keeps the home the unit names when no --home is given, and says when another moves it", async () => {
+    const s = stand("linux");
+    await runService(s.options(["install", "--home", s.home]));
+    s.commands.length = 0;
+    await runService(s.options(["install"], { node: "/made/up/moved/node" }));
+    expect(readFileSync(s.file, "utf8")).toBe(unit(s.home, "/made/up/moved/node"));
+    const other = join(s.root, "other home");
+    const before = s.printed().length;
+    await runService(s.options(["install", "--home", other], { node: "/made/up/moved/node" }));
+    expect(s.printed().slice(before).split("\n").slice(0, 2)).toEqual([
+      `The service runs on ${s.home}; it moves to ${other}.`,
+      `The service in ${s.file} is rewritten.`,
+    ]);
+    expect(readFileSync(s.file, "utf8")).toBe(unit(other, "/made/up/moved/node"));
+  });
+
+  it("refuses a different unit of ours while an engine the service does not run holds the home", async () => {
+    const s = stand("darwin");
+    await runService(s.options(["install", "--home", s.home]));
+    const before = readFileSync(s.file, "utf8");
+    s.commands.length = 0;
+    s.answer = { ok: true, port: 4790, engineId: "e-1", sharing: false, devices: 0 };
+    await expect(
+      runService(s.options(["install", "--home", s.home], { node: "/made/up/moved/node" })),
+    ).rejects.toThrow("An engine is already running");
+    expect(readFileSync(s.file, "utf8")).toBe(before);
+    expect(s.commands).toEqual([["launchctl", "print", `gui/501/${SERVICE_LABEL}`]]);
+  });
+
+  it("leaves a link, a folder or a file it did not write at the unit's path", async () => {
+    const cases: [string, (file: string, root: string) => void][] = [
+      ["is a link", (file, root) => symlinkSync(join(root, "elsewhere"), file)],
+      ["is a folder", (file) => mkdirSync(file)],
+      ["was not written by clawtrate-engine", (file) => writeFileSync(file, "[Unit]\n")],
+    ];
+    for (const [what, make] of cases) {
+      const s = stand("linux");
+      mkdirSync(s.unitFolder, { recursive: true });
+      make(s.file, s.root);
+      const before = treeHash(s.root);
+      await expect(runService(s.options(["install", "--home", s.home]))).rejects.toThrow(
+        `${s.file} ${what}; it is left as it is.`,
+      );
+      expect(treeHash(s.root)).toBe(before);
+      expect(existsSync(join(s.root, "elsewhere"))).toBe(false);
+      expect(s.commands).toEqual([]);
+    }
+  });
+
+  it("is not available on Windows", async () => {
+    const s = stand("linux");
+    await expect(runService(s.options(["install"], { platform: "win32" }))).rejects.toThrow(
+      "clawtrate-engine service is not available on Windows yet.",
+    );
+    expect(s.commands).toEqual([]);
+  });
+});
+
+describe("a packaged engine's service", () => {
+  /** `<root>/<version>/lib/{node,engine.mjs}` for each version, and `current` at the first. */
+  function packaged(versions: string[], parent = tempDir("packaged-")) {
+    const root = join(realpathSync(parent), "program");
+    for (const version of versions) {
+      mkdirSync(join(root, version, "lib"), { recursive: true });
+      writeFileSync(join(root, version, "lib", "node"), "");
+      writeFileSync(join(root, version, "lib", "engine.mjs"), "");
+    }
+    symlinkSync(versions[0]!, join(root, "current"));
+    const lib = (version: string) => join(root, version, "lib");
+    const point = (version: string) => {
+      rmSync(join(root, "current"));
+      symlinkSync(version, join(root, "current"));
+    };
+    return { root, lib, point };
+  }
+
+  it("names the current link, never the version's own folder", () => {
+    const p = packaged(["1.0.0", "2.0.0"]);
+    const current = join(p.root, "current", "lib");
+    const named = {
+      node: join(current, "node"),
+      entry: join(current, "engine.mjs"),
+      current: true,
+    };
+    const from = (version: string) =>
+      stableProgram(join(p.lib(version), "node"), join(p.lib(version), "engine.mjs"));
+    expect(from("1.0.0")).toEqual(named);
+    // Started through the link itself, as a launcher that keeps its path may.
+    expect(stableProgram(join(current, "node"), join(current, "engine.mjs"))).toEqual(named);
+    // A version the link does not point at, a checkout and a build elsewhere are named as they are.
+    const as = (node: string, entry: string) =>
+      expect(stableProgram(node, entry)).toEqual({ node, entry, current: false });
+    as(join(p.lib("2.0.0"), "node"), join(p.lib("2.0.0"), "engine.mjs"));
+    as(NODE, ENTRY);
+    as(NODE, "/made/up/person/engine/dist/engine.mjs");
+    // `current` a folder, not a link; no Node beside the file.
+    const folder = packaged(["1.0.0"]);
+    rmSync(join(folder.root, "current"));
+    mkdirSync(join(folder.root, "current"));
+    as(NODE, join(folder.lib("1.0.0"), "engine.mjs"));
+    const bare = packaged(["1.0.0"]);
+    rmSync(join(bare.lib("1.0.0"), "node"));
+    as(NODE, join(bare.lib("1.0.0"), "engine.mjs"));
+  });
+
+  it("knows the current link's folder by its identity, not by its path's spelling", () => {
+    // A file system that does not tell case apart: `current` holds `1.0.0-RC`, the folder is
+    // `1.0.0-rc`, and both are one folder. The lookups stand in for that system's.
+    const root = "/made/up/person/.clawtrate-engine/program";
+    const lib = `${root}/1.0.0-rc/lib`;
+    const folder = (dev: number, ino: number) => ({ dev, ino, isFile: () => false });
+    const lookOf = (current: { dev: number; ino: number }) => ({
+      lstat: (path: string) => ({ isSymbolicLink: () => path === `${root}/current` }),
+      stat: (path: string) => {
+        if (path === `${root}/current`) return { ...current, isFile: () => false };
+        if (path === `${root}/1.0.0-rc`) return folder(7, 42);
+        if (path === `${lib}/node`) return { dev: 7, ino: 43, isFile: () => true };
+        throw Object.assign(new Error("not there"), { code: "ENOENT" });
+      },
+    });
+    const named = stableProgram(`${lib}/node`, `${lib}/engine.mjs`, lookOf({ dev: 7, ino: 42 }));
+    expect(named).toEqual({
+      node: `${root}/current/lib/node`,
+      entry: `${root}/current/lib/engine.mjs`,
+      current: true,
+    });
+    // Another folder, by its file number or its device: named as it is.
+    for (const other of [
+      { dev: 7, ino: 99 },
+      { dev: 8, ino: 42 },
+    ]) {
+      expect(stableProgram(`${lib}/node`, `${lib}/engine.mjs`, lookOf(other))).toEqual({
+        node: `${lib}/node`,
+        entry: `${lib}/engine.mjs`,
+        current: false,
+      });
+    }
+  });
+
+  it("takes two links to one folder for the same folder", () => {
+    const p = packaged(["1.0.0"]);
+    // `current` names the version through another link, so the two paths are spelled apart.
+    symlinkSync("1.0.0", join(p.root, "in-use"));
+    rmSync(join(p.root, "current"));
+    symlinkSync("in-use", join(p.root, "current"));
+    expect(stableProgram(join(p.lib("1.0.0"), "node"), join(p.lib("1.0.0"), "engine.mjs"))).toEqual(
+      {
+        node: join(p.root, "current", "lib", "node"),
+        entry: join(p.root, "current", "lib", "engine.mjs"),
+        current: true,
+      },
+    );
+  });
+
+  it("says an update was not applied when the engine does not say its version", async () => {
+    const line =
+      "The service still runs the version it had, as its engine did not say which version it runs; run clawtrate-engine service install again to apply 2.0.0.";
+    const cases = [
+      ["busy", { ok: false, reason: "busy" } as const, undefined],
+      ["slow", undefined, new NoAnswerError()],
+    ] as const;
+    for (const platform of ["darwin", "linux"] as const) {
+      for (const [reason, answer, askError] of cases) {
+        for (const json of [false, true]) {
+          const s = stand(platform);
+          const p = packaged(["1.0.0", "2.0.0"]);
+          const run = (version: string, argv: string[]) =>
+            runService(
+              s.options([...argv, ...(json ? ["--json"] : [])], {
+                node: join(p.lib(version), "node"),
+                entry: join(p.lib(version), "engine.mjs"),
+                version,
+              }),
+            );
+          await run("1.0.0", ["install", "--home", s.home]);
+          p.point("2.0.0");
+          s.state = "running";
+          s.answer = answer;
+          if (askError !== undefined) s.askError = askError;
+          s.commands.length = 0;
+          const printed = s.printed().length;
+          await expect(run("2.0.0", ["install"])).rejects.toThrow(new Refusal(line, reason));
+          // Nothing restarted or said: the old version runs on, and the next run applies it.
+          expect(s.commands).toEqual([platform === "darwin" ? MAC_STATE : LINUX_STATE]);
+          expect(s.printed().slice(printed)).toBe("");
+        }
+      }
+    }
+  });
+
+  it("says what it said before for a re-run outside a packaged folder, whatever the engine answers", async () => {
+    const s = stand("darwin");
+    await runService(s.options(["install", "--home", s.home]));
+    s.state = "running";
+    s.answer = { ok: false, reason: "busy" };
+    await runService(s.options(["install"]));
+    expect(s.printed().split("\n").at(-2)).toBe(
+      `The engine is already installed as a service, in ${s.file}, and the system says it is running.`,
+    );
+  });
+
+  it("keeps its unit through an update and starts the engine again once on the new version", async () => {
+    for (const platform of ["darwin", "linux"] as const) {
+      const s = stand(platform);
+      s.lingering = true;
+      const p = packaged(["1.0.0", "2.0.0"]);
+      const run = (version: string, argv: string[]) =>
+        runService(
+          s.options(argv, {
+            node: join(p.lib(version), "node"),
+            entry: join(p.lib(version), "engine.mjs"),
+            version,
+          }),
+        );
+      await run("1.0.0", ["install", "--home", s.home]);
+      const current = join(p.root, "current", "lib");
+      const text = readFileSync(s.file, "utf8");
+      expect(text).toContain(join(current, "node"));
+      expect(text).toContain(join(current, "engine.mjs"));
+      expect(text).not.toContain(join(p.root, "1.0.0"));
+      const before = lstatSync(s.file);
+
+      // The update: the new version beside the old, `current` moved to it, the old engine running.
+      p.point("2.0.0");
+      s.state = "running";
+      s.answer = {
+        ok: true,
+        port: 4790,
+        engineId: "e-1",
+        version: "1.0.0",
+        sharing: false,
+        devices: 0,
+      };
+      s.commands.length = 0;
+      const printed = s.printed().length;
+      await run("2.0.0", ["install"]);
+      expect(lstatSync(s.file).ino).toBe(before.ino);
+      expect(readFileSync(s.file, "utf8")).toBe(text);
+      const state = platform === "darwin" ? MAC_STATE : LINUX_STATE;
+      const restart =
+        platform === "darwin"
+          ? [
+              ["launchctl", "bootout", `gui/501/${SERVICE_LABEL}`],
+              ["launchctl", "bootstrap", "gui/501", s.file],
+            ]
+          : LINUX_START;
+      expect(s.commands).toEqual([state, ...restart, ...(platform === "linux" ? [LINGER] : [])]);
+      expect(s.printed().slice(printed).split("\n")[0]).toBe(
+        `The service in ${s.file} ran version 1.0.0; it is started again on 2.0.0.`,
+      );
+
+      // Once: the engine now running is this version, so nothing more happens.
+      s.answer = { ...s.answer, version: "2.0.0" };
+      s.commands.length = 0;
+      await run("2.0.0", ["install"]);
+      expect(s.commands).toEqual([state, ...(platform === "linux" ? [LINGER] : [])]);
+      expect(s.printed().split("\n").at(-2)).toBe(
+        `The engine is already installed as a service, in ${s.file}, and the system says it is running.`,
+      );
+    }
+  });
+});
+
+describe("lingering at install", () => {
+  it("is tried for the person's own user, asking nothing, then looked at again", async () => {
+    const cases = [
+      ["on", LINGER_ON, LINGER_TRIED, { lingering: "on" }],
+      [
+        "refused",
+        LINGER_OFF,
+        LINGER_TRIED,
+        { lingering: "off", lingerCommand: "sudo loginctl enable-linger person" },
+      ],
+      [
+        "slow",
+        LINGER_OFF,
+        LINGER_TRIED,
+        { lingering: "off", lingerCommand: "sudo loginctl enable-linger person" },
+      ],
+      [
+        "missing",
+        "The system did not say whether lingering is on for person; to check: loginctl show-user person --property=Linger",
+        LINGER_TRIED,
+        { lingering: "unknown" },
+      ],
+    ] as const;
+    for (const [enable, line, commands, json] of cases) {
+      for (const asJson of [false, true]) {
+        const s = stand("linux");
+        s.enable = enable;
+        await runService(s.options(["install", "--home", s.home, ...(asJson ? ["--json"] : [])]));
+        expect(s.commands).toEqual([...LINUX_START, ...commands, ...(asJson ? [LINUX_STATE] : [])]);
+        expect(s.enableDeadlines).toEqual([LINGER_COMMAND_MS]);
+        if (asJson) expect(JSON.parse(s.printed())).toMatchObject(json);
+        else expect(s.printed().split("\n").at(-2)).toBe(line);
+      }
+    }
+  });
+
+  it("is not tried when it is already on, and never by status", async () => {
+    const s = stand("linux");
+    s.lingering = true;
+    await runService(s.options(["install", "--home", s.home]));
+    expect(s.commands).toEqual([...LINUX_START, LINGER]);
+    s.lingering = false;
+    s.commands.length = 0;
+    await runService(s.options(["status"]));
+    expect(s.commands.filter((command) => command.includes("enable-linger"))).toEqual([]);
+    expect(s.enableDeadlines).toEqual([]);
+  });
+});
+
+describe("lingering on a re-run", () => {
+  it("is said when still off after its try, and not when it was turned on", async () => {
+    for (const enable of ["refused", "on"] as const) {
+      const s = stand("linux");
+      await runService(s.options(["install", "--home", s.home]));
+      s.state = "running";
+      s.enable = enable;
+      const from = s.printed().length;
+      await runService(s.options(["install"]));
+      const running = `The engine is already installed as a service, in ${s.file}, and the system says it is running.`;
+      expect(s.printed().slice(from)).toBe(
+        enable === "on" ? `${running}\n` : `${running}\n${LINGER_OFF}\n`,
+      );
+    }
+  });
+});
+
+describe("root", () => {
+  it("is refused by install before anything is written or run", async () => {
+    for (const platform of ["darwin", "linux"] as const) {
+      const s = stand(platform);
+      const before = treeHash(s.root);
+      for (const argv of [["install"], ["install", "--json"]]) {
+        const refused = runService(s.options([...argv, "--home", s.home], { euid: 0 }));
+        await expect(refused).rejects.toThrow(
+          new Refusal("Clawtrate doesn't run bots as root.", "root"),
+        );
+      }
+      expect(treeHash(s.root)).toBe(before);
+      expect(s.commands).toEqual([]);
+      expect(s.printed()).toBe("");
+    }
+  });
+});
+
+describe("a Mac with nobody at the screen", () => {
+  it("is its own refusal, with one sentence, and the unit stays for the next login", async () => {
+    for (const [code, said] of [
+      [125, "Bootstrap failed: 125: Domain does not support specified action\n"],
+      [112, "Bootstrap failed: 112: Could not find specified domain\n"],
+    ] as const) {
+      const s = stand("darwin");
+      s.bootstrap = { code, stdout: "", stderr: said };
+      await expect(runService(s.options(["install", "--home", s.home]))).rejects.toThrow(
+        new Refusal(NO_SESSION_LINE, "no-session"),
+      );
+      expect(readFileSync(s.file, "utf8")).toBe(plist(s.home));
+    }
+    expect(NO_SESSION_LINE).toBe(
+      "Nobody is logged in at this Mac's screen, so the service has no session to start in; it starts when you next log in there.",
+    );
+    // Any other failure is said as before.
+    const s = stand("darwin");
+    s.bootstrap = { code: 5, stdout: "", stderr: "Bootstrap failed: 5: Input/output error\n" };
+    await expect(runService(s.options(["install", "--home", s.home]))).rejects.toThrow(
+      `The service is in ${s.file}, but launchctl bootstrap gui/501 ${s.file} failed: Bootstrap failed: 5: Input/output error.`,
+    );
+  });
+});
+
+describe("service uninstall", () => {
+  it("stops the service and removes only its unit, leaving the home as it is", async () => {
+    for (const platform of ["darwin", "linux"] as const) {
+      const s = stand(platform);
+      await runService(s.options(["install", "--home", s.home]));
+      writeFileSync(join(s.unitFolder, "someone-else.service"), "kept\n");
+      writeFileSync(join(s.home, "record.sqlite"), "the record");
+      const home = treeHash(s.home);
+      s.commands.length = 0;
+      await runService(s.options(["uninstall"]));
+      expect(existsSync(s.file)).toBe(false);
+      expect(readdirSync(s.unitFolder)).toEqual(["someone-else.service"]);
+      expect(treeHash(s.home)).toBe(home);
+      expect(s.commands).toEqual(
+        platform === "darwin"
+          ? [["launchctl", "bootout", `gui/501/${SERVICE_LABEL}`]]
+          : [
+              ["systemctl", "--user", "disable", "--now", SYSTEMD_UNIT],
+              ["systemctl", "--user", "daemon-reload"],
+            ],
+      );
+      expect(s.printed().split("\n").slice(-3)).toEqual([
+        `The service is stopped and ${s.file} is removed.`,
+        `The engine's home ${s.home} is left as it is, with its record and its bots.`,
+        "",
+      ]);
+    }
+  });
+
+  it("says so when nothing is installed", async () => {
+    const s = stand("darwin");
+    await runService(s.options(["uninstall"]));
+    expect(s.printed()).toBe("The engine is not installed as a service.\n");
+    expect(s.commands).toEqual([]);
+  });
+
+  it("leaves a unit it did not write", async () => {
+    const s = stand("darwin");
+    mkdirSync(s.unitFolder, { recursive: true });
+    writeFileSync(s.file, "<plist/>\n");
+    await expect(runService(s.options(["uninstall"]))).rejects.toThrow(
+      `${s.file} was not written by clawtrate-engine; it is left as it is.`,
+    );
+    expect(readFileSync(s.file, "utf8")).toBe("<plist/>\n");
+    expect(s.commands).toEqual([]);
+  });
+
+  it("removes the unit after a failed stop only when the system says the service is not loaded or inactive", async () => {
+    const cases = [
+      ["darwin", "unloaded", true],
+      ["darwin", "stopped", false],
+      ["darwin", "unknown", false],
+      ["linux", "unloaded", true],
+      ["linux", "stopped", false],
+      ["linux", "unknown", false],
+    ] as const;
+    for (const [platform, state, removed] of cases) {
+      const s = stand(platform);
+      await runService(s.options(["install", "--home", s.home]));
+      s.state = state;
+      s.stopFails = true;
+      const uninstalling = runService(s.options(["uninstall"]));
+      if (removed) await uninstalling;
+      else {
+        await expect(uninstalling).rejects.toThrow(
+          `The service could not be stopped, so ${s.file} is left as it is: ${platform === "darwin" ? `launchctl bootout gui/501/${SERVICE_LABEL}` : `systemctl --user disable --now ${SYSTEMD_UNIT}`} failed: it failed.`,
+        );
+      }
+      expect(existsSync(s.file)).toBe(!removed);
+    }
+    // A unit the user manager no longer knows is gone too.
+    const s = stand("linux");
+    await runService(s.options(["install", "--home", s.home]));
+    s.stopFails = true;
+    s.show = "LoadState=not-found\nActiveState=inactive\nUnitFileState=\n";
+    await runService(s.options(["uninstall"]));
+    expect(existsSync(s.file)).toBe(false);
+  });
+});
+
+describe("service status", () => {
+  const status = { ok: true as const, port: 4790, engineId: "e-1", sharing: true, devices: 2 };
+
+  const states = ["running", "stopped", "unloaded", "unknown"] as const;
+  for (const platform of ["darwin", "linux"] as const) {
+    for (const installed of [false, true]) {
+      for (const state of installed ? states : (["unloaded"] as const)) {
+        for (const answering of [false, true]) {
+          it(`${platform}: installed ${installed}, ${state}, answering ${answering}`, async () => {
+            const s = stand(platform);
+            const node = join(s.root, "node");
+            const entry = join(s.root, "entry.ts");
+            writeFileSync(node, "");
+            writeFileSync(entry, "");
+            if (installed) {
+              await runService(s.options(["install", "--home", s.home], { node, entry }));
+            }
+            s.commands.length = 0;
+            s.state = state;
+            s.answer = answering ? status : undefined;
+            await runService(s.options(["status"], { node, entry }));
+            // With no --home, the unit's own home, else the default one.
+            const home = installed ? s.home : join(PERSON, ".clawtrate-engine");
+            const program = shown([node, entry, "serve", "--home", home]);
+            const repair = `clawtrate-engine service install --home '${home}'`;
+            const unitLine = !installed
+              ? "The engine is not installed as a service."
+              : {
+                  running: `The service runs ${program}; the system says it is running.`,
+                  stopped: `The service runs ${program}; the system has it loaded but says it is not running. To start it again: ${repair}`,
+                  unloaded: `The service is installed to run ${program}, but the system has not loaded it. To load it: ${repair}`,
+                  unknown: `The service is installed to run ${program}; the system did not say whether it is loaded or running.`,
+                }[state] + (platform === "linux" ? ` ${LINGER_OFF}` : "");
+            const engineLine = answering
+              ? "The engine e-1 listens on 127.0.0.1:4790. Sharing is on, with 2 devices."
+              : `No engine answers in ${home}.`;
+            expect(s.printed().split("\n").slice(-3)).toEqual([unitLine, engineLine, ""]);
+            // Only looked at: nothing is started, stopped or changed.
+            const looked = platform === "darwin" ? [MAC_STATE] : [LINUX_STATE, LINGER];
+            expect(s.commands).toEqual(installed ? looked : []);
+          });
+        }
+      }
+    }
+  }
+
+  it("says when the program the unit names is no longer there", async () => {
+    const s = stand("linux");
+    s.lingering = true;
+    const entry = join(s.root, "entry.ts");
+    writeFileSync(entry, "");
+    await runService(s.options(["install", "--home", s.home], { entry }));
+    await runService(s.options(["status", "--home", s.home], { entry }));
+    expect(s.printed().split("\n").at(-3)).toBe(
+      `The service is installed to run ${shown([NODE, entry, "serve", "--home", s.home])}, but ${NODE} is no longer there; install again to repair it: clawtrate-engine service install --home '${s.home}' ${LINGER_ON}`,
+    );
+  });
+});
+
+describe("--json", () => {
+  /** The one JSON object printed since `from`, checked to be the only thing printed. */
+  const saidSince = (s: Stand, from: number): unknown => {
+    const text = s.printed().slice(from);
+    expect(text.split("\n")).toHaveLength(2);
+    return JSON.parse(text);
+  };
+
+  it("install, status and uninstall each give one object", async () => {
+    for (const platform of ["darwin", "linux"] as const) {
+      const s = stand(platform);
+      const node = join(s.root, "node");
+      const entry = join(s.root, "entry.ts");
+      writeFileSync(node, "");
+      writeFileSync(entry, "");
+      const linger =
+        platform === "linux"
+          ? { lingering: "off", lingerCommand: "sudo loginctl enable-linger person" }
+          : {};
+      const json = async (argv: string[]) => {
+        const from = s.printed().length;
+        await runService(s.options([...argv, "--json"], { node, entry }));
+        return saidSince(s, from);
+      };
+      expect(await json(["status"])).toEqual({
+        installed: false,
+        running: false,
+        unit: s.file,
+        ...linger,
+      });
+      s.state = "running";
+      expect(await json(["install", "--home", s.home])).toEqual({
+        installed: true,
+        running: true,
+        unit: s.file,
+        ...linger,
+      });
+      expect(readFileSync(s.file, "utf8")).toContain(`${entry}`);
+      // Again, with the same unit running: nothing is changed, and it says the same.
+      s.lingering = true;
+      const on = platform === "linux" ? { lingering: "on" } : {};
+      expect(await json(["install"])).toEqual({
+        installed: true,
+        running: true,
+        unit: s.file,
+        ...on,
+      });
+      s.state = "stopped";
+      expect(await json(["status"])).toEqual({
+        installed: true,
+        running: false,
+        unit: s.file,
+        ...on,
+      });
+      expect(await json(["uninstall"])).toEqual({ installed: false, unit: s.file, removed: true });
+      expect(await json(["uninstall"])).toEqual({ installed: false, unit: s.file, removed: false });
+    }
+  });
+
+  it("refuses with a fixed word", async () => {
+    const reasonOf = (s: Stand, argv: string[], change?: Partial<ServiceOptions>) =>
+      runService(s.options([...argv, "--json"], change)).then(
+        () => "none",
+        (error: unknown) => refusalOf(error),
+      );
+    const s = stand("linux");
+    expect(await reasonOf(s, ["start"])).toBe("usage");
+    expect(await reasonOf(s, ["status", "--what"])).toBe("usage");
+    expect(await reasonOf(s, ["install"], { platform: "win32" })).toBe("platform");
+    expect(await reasonOf(s, ["install"], { path: "bin:/usr/bin" })).toBe("unit-value");
+    expect(await reasonOf(s, ["install"], { node: "/made/up/no*de" })).toBe("unit-value");
+    s.answer = { ok: true, port: 4790, engineId: "e-1", sharing: false, devices: 0 };
+    expect(await reasonOf(s, ["install", "--home", s.home])).toBe("engine-running");
+    mkdirSync(s.file, { recursive: true });
+    expect(await reasonOf(s, ["install", "--home", s.home])).toBe("unit-not-ours");
+    expect(await reasonOf(s, ["uninstall"])).toBe("unit-not-ours");
+    expect(s.printed()).toBe("");
+  });
+});
+
+describe("a service program's run", () => {
+  const node = (script: string) => [process.execPath, "-e", script];
+
+  it("gives the code and both outputs of a program that finishes", async () => {
+    expect(
+      await runBounded(
+        node("process.stdout.write('out'); process.stderr.write('err'); process.exit(4)"),
+      ),
+    ).toEqual({ code: 4, stdout: "out", stderr: "err" });
+  });
+
+  it("ends a program that runs past its deadline", async () => {
+    const started = Date.now();
+    const run = await runBounded(node("setTimeout(() => {}, 60000)"), { deadline: 300 });
+    expect(run).toEqual({
+      code: null,
+      stdout: "",
+      stderr: `${process.execPath} did not finish within 1 seconds`,
+    });
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+
+  it("ends a program that prints past its limit", async () => {
+    const run = await runBounded(
+      node("process.stdout.write('x'.repeat(1000000)); setTimeout(() => {}, 60000)"),
+      { limit: 1000 },
+    );
+    expect(run).toEqual({
+      code: null,
+      stdout: "",
+      stderr: `${process.execPath} printed more than 1000 bytes`,
+    });
+  });
+
+  it("says a program that is not there could not be started", async () => {
+    const missing = join(tempDir("service-"), "nothing");
+    expect(await runBounded([missing])).toEqual({
+      code: null,
+      stdout: "",
+      stderr: `${missing} could not be started`,
+    });
+  });
+
+  it("prints one cleaned line of what a failed program said", async () => {
+    const s = stand("darwin");
+    const said = "\u001b[31mBootstrap failed:\t5: Input/output error\u001b[0m\r\nTry again later\n";
+    const failing = runService(
+      s.options(["install", "--home", s.home], {
+        starter: (command) =>
+          Promise.resolve(
+            command[1] === "bootstrap"
+              ? { code: 5, stdout: "", stderr: said }
+              : { code: 0, stdout: "", stderr: "" },
+          ),
+      }),
+    );
+    await expect(failing).rejects.toThrow(
+      `The service is in ${s.file}, but launchctl bootstrap gui/501 ${s.file} failed: [31mBootstrap failed: 5: Input/output error [0m.`,
+    );
+  });
+});
+
+describe("the service's log", () => {
+  it("is moved aside past its size when serve starts under the service, once, one copy kept", () => {
+    const home = tempDir("service-log-");
+    const log = join(home, SERVICE_LOG);
+    writeFileSync(log, "x".repeat(101));
+    const fd = openSync(log, "a");
+    try {
+      rotateServiceLog(home, true, fd, 100);
+      expect(readFileSync(`${log}.1`, "utf8")).toBe("x".repeat(101));
+      expect(statSync(log).size).toBe(0);
+      // Written on, the log stays where the service writes; under the size it is left.
+      appendFileSync(fd, "y".repeat(50));
+      rotateServiceLog(home, true, fd, 100);
+      expect(readFileSync(log, "utf8")).toBe("y".repeat(50));
+      expect(readFileSync(`${log}.1`, "utf8")).toBe("x".repeat(101));
+      appendFileSync(fd, "z".repeat(51));
+      rotateServiceLog(home, true, fd, 100);
+      expect(readFileSync(`${log}.1`, "utf8")).toBe(`${"y".repeat(50)}${"z".repeat(51)}`);
+      appendFileSync(fd, "after");
+      expect(readFileSync(log, "utf8")).toBe("after");
+      expect(readdirSync(home).sort()).toEqual([SERVICE_LOG, `${SERVICE_LOG}.1`]);
+    } finally {
+      closeSync(fd);
+    }
+  });
+
+  it("is never touched when serve was not started by the service, whatever its output", () => {
+    const home = tempDir("service-log-");
+    const log = join(home, SERVICE_LOG);
+    writeFileSync(log, "");
+    // As `serve > service.log` by hand would give, the output written on past the size.
+    const fd = openSync(log, "r+");
+    try {
+      writeSync(fd, "x".repeat(101));
+      rotateServiceLog(home, false, fd, 100);
+      writeSync(fd, "next");
+    } finally {
+      closeSync(fd);
+    }
+    expect(existsSync(`${log}.1`)).toBe(false);
+    // Nothing was written into it to find anything out.
+    expect(readFileSync(log, "utf8")).toBe(`${"x".repeat(101)}next`);
+  });
+
+  it("is left alone when serve's output is not the log", () => {
+    const home = tempDir("service-log-");
+    const log = join(home, SERVICE_LOG);
+    writeFileSync(log, "x".repeat(101));
+    const other = openSync(join(home, "other"), "a");
+    try {
+      rotateServiceLog(home, true, other, 100);
+    } finally {
+      closeSync(other);
+    }
+    expect(statSync(log).size).toBe(101);
+    expect(existsSync(`${log}.1`)).toBe(false);
+  });
+});

@@ -55,7 +55,10 @@ vi.mock("../src/reads-store.ts", () => ({ READS_STORE: {} }));
 vi.mock("../src/reads.ts", () => ({ usePhoneReads: () => ({ seen: {}, onRead: native.read }) }));
 vi.mock("../src/runtime.ts", async () => ({
   RuntimeContext: (await import("react")).createContext(null),
-  startRuntime: () => ({}),
+  shownRuntime: (() => {
+    const shown = {};
+    return { get: () => shown, subscribe: () => () => {} };
+  })(),
   useRuntime: (() => {
     const setupCodes = { cancel: native.cancelSetup };
     return () => ({

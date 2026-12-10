@@ -57,6 +57,7 @@ import { ENDING_WORDS, endPlaces, endingRows, type EndingRow } from "./presentat
 import { CONVERSATION_WORDS, stampBefore } from "./presentation/conversation-words.ts";
 import { createKept } from "./presentation/kept.ts";
 import { isMessagedStep } from "./presentation/messaged.ts";
+import { shownEngineLine } from "./presentation/engine-lines.ts";
 import { stampTime } from "../../../packages/ui/src/format.ts";
 import { messageBubbleKey } from "../../../packages/ui/src/message-words.ts";
 import { replyCutOff, statusLineFor, type AvatarState } from "../../../packages/ui/src/live.ts";
@@ -128,6 +129,8 @@ export type ChatRow =
     }
   /** A message the engine cut or the gateway truncated, or earlier messages not loaded. */
   | { kind: "note"; id: string; text: string }
+  /** A line the engine wrote in the task, its path apart for the code face (`shownEngineLine`). */
+  | { kind: "engine-line"; id: string; before: string; path: string | null; after: string }
   /** A run going on now: the status line (`RunningLine`). */
   | ({ kind: "running"; id: string } & RunningLine)
   /** How a run ended: the stop's note or the failed turn's card, then its run line. */
@@ -458,8 +461,14 @@ function rowsOf(
   steered: boolean,
   showThinking: boolean,
   run: Run | undefined,
+  botName: string,
 ): ChatRow[] {
   const rows: ChatRow[] = [];
+  if (item.engineLine) {
+    const words = shownEngineLine(item.engineLine, botName);
+    if (words) rows.push({ kind: "engine-line", id: item.id, ...words });
+    return rows;
+  }
   // Another bot's message is drawn as it came, never as yours or the bot's own words.
   if (incoming) {
     rows.push({ kind: "received", id: item.id, itemId: item.id, runId: incoming.runId });
@@ -586,7 +595,7 @@ export function chatRows(
       rows.push({
         kind: "note",
         id: `model-change:${change.id}`,
-        text: change.text ?? modelChangeWords(change.patch, scrub),
+        text: change.text ?? modelChangeWords(change.patch, botName, scrub),
       });
     }
   };
@@ -664,11 +673,12 @@ export function chatRows(
       transcript.mcpTools,
       transcript.builtinTools,
       transcript.workspaceRoot,
+      botName,
       ...steps,
     ];
     rows.push(
       ...itemRows(item, null, read, () =>
-        rowsOf(item, index, ctx, link, given, from, steered, showThinking, thoughtRun),
+        rowsOf(item, index, ctx, link, given, from, steered, showThinking, thoughtRun, botName),
       ),
     );
     if (places.incomplete.has(item.id))

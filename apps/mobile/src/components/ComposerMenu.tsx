@@ -20,7 +20,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { MENU_WORDS, shown, TAG } from "../../../../packages/ui/src/menu-rows.ts";
+import { chipTag, MENU_WORDS, shown } from "../../../../packages/ui/src/menu-rows.ts";
 import type { SkillSelection } from "./useComposerSkill.ts";
 import { scrubText } from "../presentation/action-details.ts";
 import { refusalWords } from "../presentation/composer.ts";
@@ -30,6 +30,7 @@ import {
   MENU_PHONE_WORDS as W,
   menuMaxHeight,
   rowLabel,
+  rowTag,
   shownRows,
 } from "../presentation/composer-menus.ts";
 import { useRuntime } from "../runtime.ts";
@@ -135,8 +136,40 @@ export function useMenuRead(
   };
 }
 
+/**
+ * A row's grey detail (`rowTag`): its tag, or "<Bot>'s own" on one line, cut in the middle so
+ * "'s own" stays attached to the name's end (the desk, 12-09).
+ */
+function RowTag({ row, bot }: { row: MenuRow; bot: string }) {
+  const tag = rowTag(row, bot);
+  if (tag === null) return null;
+  if (tag.bot === null)
+    return (
+      <Txt size={S["text-sm"]} color="text-faint" style={{ alignSelf: "center" }}>
+        {tag.words}
+      </Txt>
+    );
+  return (
+    <View
+      testID="composer-menu-own"
+      style={{ flexDirection: "row", flexShrink: 1, maxWidth: "100%", alignSelf: "center" }}
+    >
+      <Txt
+        size={S["text-sm"]}
+        color="text-faint"
+        numberOfLines={1}
+        ellipsizeMode="middle"
+        style={{ flexShrink: 1 }}
+      >
+        {tag.bot + tag.words}
+      </Txt>
+    </View>
+  );
+}
+
 /** The open menu: loading, why it couldn't load with Try again, no matches, or the rows. */
 export function ComposerMenu({
+  bot,
   trigger,
   query,
   rows,
@@ -145,6 +178,8 @@ export function ComposerMenu({
   onRetry,
   taken,
 }: {
+  /** The task's bot's name, for the mark on its own skills. */
+  bot: string;
   trigger: "/" | "@";
   query: string;
   rows: MenuRow[] | null;
@@ -159,6 +194,7 @@ export function ComposerMenu({
   const { height, fontScale } = useWindowDimensions();
   const keyboard = useKeyboardHeight();
   const listed = rows === null ? null : shownRows(rows, query, redact);
+  const botName = scrubText(bot, redact);
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
   const [labelHeight, setLabelHeight] = useState(0);
   // At accessibility sizes the wrapping heading can fill the list. Bring matches into view
@@ -238,7 +274,7 @@ export function ComposerMenu({
               key={`${row.kind}:${row.insert}`}
               testID="composer-menu-row"
               accessibilityRole="button"
-              accessibilityLabel={rowLabel(row)}
+              accessibilityLabel={rowLabel(row, botName)}
               onPress={() => onChoose(row)}
               style={({ pressed }) => ({
                 minHeight: TOUCH.taskRow,
@@ -252,9 +288,7 @@ export function ComposerMenu({
                 <Txt weight="medium" style={{ flexShrink: 1 }}>
                   {shown(row)}
                 </Txt>
-                <Txt size={S["text-sm"]} color="text-faint" style={{ alignSelf: "center" }}>
-                  {TAG[row.kind]}
-                </Txt>
+                <RowTag row={row} bot={botName} />
               </View>
               {row.description && (
                 <Txt size={S["text-sm"]} color="text-muted">
@@ -330,11 +364,12 @@ export function SkillLine({
  */
 export function TokenChip({ chip, onRemove }: { chip: MenuRow; onRemove: () => void }) {
   const { c } = useTheme();
+  const engine = useRuntime().engine === true;
   return (
     <View
       testID="token-chip"
       accessible
-      accessibilityLabel={chipLabel(chip)}
+      accessibilityLabel={chipLabel(chip, engine)}
       accessibilityActions={[{ name: "remove", label: MENU_WORDS.remove(chip) }]}
       onAccessibilityAction={({ nativeEvent }) => {
         if (nativeEvent.actionName === "remove") onRemove();
@@ -361,7 +396,7 @@ export function TokenChip({ chip, onRemove }: { chip: MenuRow; onRemove: () => v
         }}
       >
         <Txt size={S["text-sm"]} color="text-muted">
-          {TAG[chip.kind]}
+          {chipTag(chip.kind, engine)}
         </Txt>
         <Txt size={S["text-sm"]} weight="medium" style={{ flexShrink: 1 }}>
           {shown(chip)}

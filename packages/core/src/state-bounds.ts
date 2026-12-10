@@ -8,6 +8,13 @@
 import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { T3CodeView } from "./t3-code.ts";
 import type { T3CodeState } from "./t3-sign-in.ts";
+import type { OtherComputer } from "./other-computer.ts";
+import {
+  MAX_MACHINE_RESULTS_CHARS,
+  type KeptMachineState,
+  type MachineRun,
+  type MachineState,
+} from "./ssh-machines.ts";
 import {
   MAX_UPDATE_NOTE_CHARS,
   MAX_UPDATE_REASON_CHARS,
@@ -244,6 +251,8 @@ import type {
   QuietTail,
   ReadStamp,
   DiscoveryState,
+  EngineAgent,
+  EngineLine,
   MessageReaction,
   PairingRequest,
   ReplyReference,
@@ -262,6 +271,7 @@ import type {
   NameLine,
   NameRecordChange,
   SentAttachment,
+  SentThreadLink,
 } from "./types.ts";
 
 // Field caps, in JSON characters --------------------------------------------------
@@ -381,6 +391,8 @@ export const MAX_HISTORY_FILES = 40;
 /** Files a person's message names (`SentAttachment`), and across a task's history page. */
 export const MAX_ATTACHMENTS_PER_ITEM = 20;
 export const MAX_HISTORY_ATTACHMENTS = 40;
+/** Threads a person's message links (`SentThreadLink`): the most the engine lets one link. */
+export const MAX_SENT_LINKS_PER_ITEM = 8;
 
 /**
  * History's list of the files a person's message carried may have been cut to its bound (the
@@ -812,6 +824,7 @@ const sentAttachment = object<SentAttachment>()({
   mimeType: NAME,
   sizeBytes: NUMBER,
 });
+const sentLink = object<SentThreadLink>()({ key: ID, title: NAME, state: ENUM });
 // Each id with its two quotes, as bounds count JSON characters.
 const skillNoteSkill = object<SkillNoteSkill>()({
   name: id(MAX_SKILL_NAME_CHARS + 2),
@@ -823,6 +836,37 @@ const skillNote = object<SkillNote>()({
   agentId: id(MAX_SKILL_NOTE_AGENT_CHARS + 2),
   after: NUMBER,
 });
+// The engine cuts a line's name to 100 characters and its path to 200.
+const engineLine = union<EngineLine, "kind">("kind")({
+  "skill-left": object<Extract<EngineLine, { kind: "skill-left" }>>()({
+    kind: ENUM,
+    reason: ENUM,
+    name: NAME,
+    path: NAME,
+  }),
+  "skills-left": object<Extract<EngineLine, { kind: "skills-left" }>>()({
+    kind: ENUM,
+    count: NUMBER,
+  }),
+  // A made bot's job is cut to 300 characters.
+  "bot-made": object<Extract<EngineLine, { kind: "bot-made" }>>()({
+    kind: ENUM,
+    botId: ID,
+    name: NAME,
+    makeId: ID,
+    job: text(MAX_REPLY_PREVIEW_CHARS),
+    jobCut: FLAG,
+    undone: FLAG,
+  }),
+  "bot-renamed": object<Extract<EngineLine, { kind: "bot-renamed" }>>()({
+    kind: ENUM,
+    botId: ID,
+    renameId: ID,
+    from: NAME,
+    to: NAME,
+    undone: FLAG,
+  }),
+});
 const item = flagged<TranscriptItem>()({
   id: ID,
   role: ENUM,
@@ -832,6 +876,7 @@ const item = flagged<TranscriptItem>()({
   pictures: list(MAX_PICTURES_PER_ITEM, picture, { pool: "pictures" }),
   files: list(MAX_FILES_PER_ITEM, chatFile, { pool: "files" }),
   attachments: list(MAX_ATTACHMENTS_PER_ITEM, sentAttachment, { pool: "attachments" }),
+  links: list(MAX_SENT_LINKS_PER_ITEM, sentLink),
   truncated: FLAG,
   messageId: ID,
   replyTo: object<ReplyReference>()({
@@ -853,6 +898,7 @@ const item = flagged<TranscriptItem>()({
   gatewayEvent: FLAG,
   sessionNotice: FLAG,
   sessionNoticeAfter: NUMBER,
+  engineLine,
 });
 const reaction = object<MessageReaction>()({
   emoji: id(MAX_EMOJI_CHARS),
@@ -975,6 +1021,28 @@ const connection = object<ConnectionState>()({
   restart: ENUM,
   target: NUMBER,
   paired: FLAG,
+  engine: FLAG,
+  computer: NAME,
+  otherComputer: object<OtherComputer>()({
+    name: NAME,
+    host: text(MAX_GATEWAY_URL_CHARS),
+    current: FLAG,
+    here: NAME,
+  }),
+  machine: object<MachineState>()({
+    kept: object<KeptMachineState>()({
+      name: NAME,
+      current: FLAG,
+      revoked: FLAG,
+      removal: json(MAX_MACHINE_RESULTS_CHARS),
+    }),
+    run: object<MachineRun>()({
+      name: NAME,
+      step: ENUM,
+      status: ENUM,
+      results: json(MAX_MACHINE_RESULTS_CHARS),
+    }),
+  }),
   sendLimits: object<SendLimits>()({
     imageBytes: NUMBER,
     fileBytes: NUMBER,
@@ -1000,6 +1068,8 @@ const bot = flagged<Bot>()({
   isDefault: FLAG,
   ownerless: FLAG,
   createdAt: NUMBER,
+  renameId: ID,
+  permissions: ENUM,
 });
 const nameLine = object<NameLine>()({
   botId: ID,
@@ -1134,6 +1204,7 @@ const task = flagged<Task>()({
   channel: NAME,
   startedBy: object<TaskStarter>()({ botId: ID, fromKey: ID }),
   stillSettingUp: ID,
+  filesRev: NUMBER,
 });
 /** The rail's arrangement as the gateway keeps it (`sidebar.ts`). */
 const sidebarId = id(MAX_SIDEBAR_ID_CHARS);
@@ -1504,6 +1575,8 @@ const account = object<GatewayAccount>()({
   keptBy: ID,
   keptStatuses: map(MAX_BOTS, MAX_ID_CHARS, ENUM),
   logoutSupported: FLAG,
+  title: NAME,
+  detail: NAME,
 });
 const signInMethod = object<SignInMethod>()({
   id: ID,
@@ -1525,6 +1598,7 @@ const catalogModel = object<CatalogModel>()({
   levels: list(MAX_EFFORT_LEVELS, ENUM),
   defaultLevel: ENUM,
   supportsFast: FLAG,
+  today: NAME,
 });
 const pickerCut = object<PickerCut>()({ provider: ID, total: NUMBER });
 const modelAllowlist = object<ModelAllowlist>()({
@@ -1871,6 +1945,8 @@ const routine = object<Routine>()({
   lastEndedAt: NUMBER,
   lastStatus: ENUM,
   lastError: text(MAX_ROUTINE_RUN_TEXT_CHARS),
+  lastTurn: ENUM,
+  madeBy: ENUM,
   runningAt: NUMBER,
   deleteAfterRun: FLAG,
   gated: FLAG,
@@ -1978,6 +2054,22 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     expiresAt: NUMBER,
   }),
   turnLimitMinutes: NUMBER,
+  engineAgents: list(
+    2,
+    object<EngineAgent>()({
+      agent: ENUM,
+      state: ENUM,
+      canInstall: FLAG,
+      canSignIn: FLAG,
+      installCommand: text(512),
+      installing: FLAG,
+      installUnfinished: FLAG,
+      signedOutBecause: ENUM,
+      version: text(100),
+      signingIn: FLAG,
+      lastSignIn: ENUM,
+    }),
+  ),
   showChannelChats: FLAG,
   voiceChanges: NUMBER,
   showOtherToolSessions: FLAG,

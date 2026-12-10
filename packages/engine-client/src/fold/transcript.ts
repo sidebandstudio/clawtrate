@@ -1,0 +1,278 @@
+// A followed task's record as the transcript an open task draws.
+import {
+  cleanFileName,
+  emptyActivity,
+  type EngineLine,
+  isShownPictureType,
+  type MessageReaction,
+  MAX_HISTORY_ITEMS,
+  MAX_PICTURE_BYTES,
+  parseThreadLinkMarkdown,
+  type OutgoingMessage,
+  type SentThreadLink,
+  type Transcript,
+  type TranscriptItem,
+} from "@clawtrate/core";
+import type { Message, TaskFile, Turn } from "@clawtrate/engine/wire";
+import { approvalCard, drawnAs, questionCard } from "./cards.ts";
+import type { TaskRecord } from "./record.ts";
+import { runOf } from "./runs.ts";
+
+/** The words a transcript has for a task the engine does not have. */
+export const NO_SUCH_TASK = "This task no longer exists.";
+
+const ROLES: Record<string, TranscriptItem["role"]> = {
+  person: "user",
+  bot: "assistant",
+  system: "system",
+};
+
+/** The files a person sent with a message, as a screen draws them. */
+const attachmentsOf = (message: Message) =>
+  message.files.map((file) => ({ fileName: file.name, mimeType: file.type, sizeBytes: file.size }));
+
+/**
+ * The threads a person linked in a message, each as the engine served it: a message folded from
+ * a live event keeps the state it was sent with until the task is opened again.
+ */
+const linksOf = (message: Message): SentThreadLink[] =>
+  message.links.map(({ taskId, name, state }) => ({
+    key: taskId,
+    title: name,
+    state: state === "archived" || state === "gone" || state === "unlinked" ? state : "open",
+  }));
+
+/**
+ * Whether a file a bot handed over is drawn as a picture: a type a conversation draws (the engine
+ * gives an SVG as text, never as one), at a size it shows. Anything else is a file.
+ */
+export const isHandedPicture = (file: TaskFile) =>
+  isShownPictureType(file.type) && file.size <= MAX_PICTURE_BYTES;
+
+/**
+ * The file a bot's message hands over, as a gateway's bot gives one: a picture, or a file to open
+ * or save. Its id is the one `readChatPicture` and `readChatFile` read it by.
+ */
+function handedOf(message: Message): Pick<TranscriptItem, "pictures" | "files"> {
+  const file = message.role === "bot" ? message.file : null;
+  if (file === null) return {};
+  const sent = { sentAt: message.createdAt, messageId: message.id };
+  const name = cleanFileName(file.name);
+  return isHandedPicture(file)
+    ? {
+        pictures: [
+          {
+            artifactId: file.id,
+            alt: name,
+            prompt: null,
+            mimeType: file.type,
+            width: null,
+            height: null,
+            sizeBytes: file.size,
+            ...sent,
+          },
+        ],
+      }
+    : {
+        files: [{ artifactId: file.id, name, mimeType: file.type, sizeBytes: file.size, ...sent }],
+      };
+}
+
+/**
+ * The line a system message carries, as this build draws it; null for a kind it does not draw,
+ * which is left out, never shown as its fallback text. A kind it draws is one case more here.
+ */
+function drawnLine(line: NonNullable<Message["line"]>): EngineLine | null {
+  switch (line.kind) {
+    case "skill-left":
+      return { kind: line.kind, reason: line.reason, name: line.name, path: line.path };
+    case "skills-left":
+      return { kind: line.kind, count: line.count };
+    case "bot-made": {
+      const { botId, name, makeId, job, jobCut, undone } = line;
+      return { kind: line.kind, botId, name, makeId, job, jobCut, undone };
+    }
+    case "bot-renamed": {
+      const { botId, renameId, from, to, undone } = line;
+      return { kind: line.kind, botId, renameId, from, to, undone };
+    }
+    default:
+      return null;
+  }
+}
+
+/** One item a stored message: the same message object always gives the same item. */
+const items = new WeakMap<Message, TranscriptItem>();
+
+function itemOf(message: Message): TranscriptItem {
+  const known = items.get(message);
+  if (known !== undefined) return known;
+  const role = ROLES[message.role] ?? "system";
+  const bot = role === "assistant";
+  const line = message.line === null ? null : drawnLine(message.line);
+  const item: TranscriptItem = {
+    id: message.id,
+    role,
+    timestamp: message.createdAt,
+    blocks: [
+      bot
+        ? { kind: "text", text: message.text, messageId: message.id }
+        : { kind: "text", text: message.text },
+    ],
+    model: null,
+    messageId: message.id,
+    ...(bot && message.turnId !== null ? { runId: message.turnId } : {}),
+    ...(message.status === "steered" ? { steered: true } : {}),
+    ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
+    ...(message.links.length > 0 ? { links: linksOf(message) } : {}),
+    ...handedOf(message),
+    // A line is drawn from its fields alone, never its fallback text.
+    ...(line === null ? {} : { blocks: [], engineLine: line }),
+  };
+  items.set(message, item);
+  return item;
+}
+
+/** A link written as `threadLinkMarkdown` writes it, and a run of them, as `withThreadLinks` does. */
+const LINK = String.raw`\[[^[\]\\\r\n]*\]\([^()\s]+\)`;
+const LINKS_AFTER = new RegExp(String.raw`(?:^|\n\n)(${LINK}(?: ${LINK})*)$`);
+
+/**
+ * A message's words without the links its chips added after them: only a last run of links, each
+ * to a task the message links, so a link the person pasted into the words stays in them.
+ */
+export function wordsOf(message: Message): string {
+  const tail = LINKS_AFTER.exec(message.text);
+  if (tail === null) return message.text;
+  const keys = new Set(message.links.map((link) => link.taskId));
+  const links = tail[1]!.match(new RegExp(LINK, "g")) ?? [];
+  const chips = links.every((each) => keys.has(parseThreadLinkMarkdown(each)?.link.key ?? ""));
+  return chips ? message.text.slice(0, tail.index) : message.text;
+}
+
+/** A person's message waiting for the turn before it to end: it can still be taken back. */
+function outgoing(message: Message, turn: Turn): OutgoingMessage {
+  return {
+    id: message.id,
+    text: wordsOf(message),
+    mode: "queue",
+    status: "queued",
+    runId: turn.id,
+    messageSeq: null,
+    leftAt: message.createdAt,
+    createdAt: message.createdAt,
+    error: null,
+    attachments: attachmentsOf(message),
+  };
+}
+
+/** What the turn is writing now: its latest streamed text, else its stored part of a reply. */
+function writing(record: TaskRecord, turn: Turn): { messageId: string; text: string } | null {
+  const live = Object.values(record.live).filter((piece) => piece.turnId === turn.id);
+  const piece = live.at(-1);
+  if (piece !== undefined) return { messageId: piece.messageId, text: piece.text };
+  const stored = record.messages.findLast(
+    (message) =>
+      message.turnId === turn.id && message.role === "bot" && message.status === "streaming",
+  );
+  return stored === undefined ? null : { messageId: stored.id, text: stored.text };
+}
+
+/**
+ * The emoji a person put on each message, by the message's id, as a gateway counts them: every one
+ * on the engine is the person's own.
+ */
+function reactionsOf(record: TaskRecord): Record<string, MessageReaction[]> {
+  const reactions: Record<string, MessageReaction[]> = {};
+  for (const message of record.messages) {
+    if (message.reactions.length === 0) continue;
+    reactions[message.id] = message.reactions.map((emoji) => ({ emoji, count: 1, mine: true }));
+  }
+  return reactions;
+}
+
+/**
+ * `turnLimitMinutes` is the engine's turn limit now: a turn the engine stopped at its limit
+ * (`stopReason` `limit`, nothing else) is drawn as one the limit stopped.
+ */
+export function transcriptOf(
+  key: string,
+  record: TaskRecord,
+  loadedAt: number | null,
+  turnLimitMinutes?: number,
+): Transcript {
+  const running = record.turns.some((turn) => turn.status === "running");
+  const waiting = new Map<string, Turn>();
+  for (const turn of record.turns) {
+    if (turn.status === "queued") waiting.set(turn.messageId, turn);
+  }
+  const outbox: OutgoingMessage[] = [];
+  const shown: TranscriptItem[] = [];
+  for (const message of record.messages) {
+    const turn = waiting.get(message.id);
+    // The person's own queued message waits in the outbox, also while nothing runs in its task
+    // (the engine's lanes are all busy), so Send now and Cancel stay within reach. Any other
+    // (a check-in's) waits there only while a turn runs.
+    const own = message.role === "person" && message.checkInId === null;
+    if (turn !== undefined && (running || own)) outbox.push(outgoing(message, turn));
+    // A system line is drawn from its fields, in place: one of a kind this build does not draw
+    // is left out (`drawnLine`).
+    else if (message.line && drawnLine(message.line) === null) continue;
+    else if (message.role !== "bot" || message.status !== "streaming") shown.push(itemOf(message));
+  }
+  const runs = record.turns.map((turn) => {
+    const run = runOf(
+      turn,
+      record.items.filter((item) => item.turnId === turn.id).sort((a, b) => a.ordinal - b.ordinal),
+      record.requests.filter((request) => request.turnId === turn.id),
+      writing(record, turn),
+    );
+    return turn.stopReason === "limit" && turnLimitMinutes !== undefined
+      ? { ...run, turnLimit: turnLimitMinutes }
+      : run;
+  });
+  const active = runs.find((run) => run.text !== "" && !run.textComplete);
+  const botId = record.task?.botId ?? null;
+  const requests = (kind: string) => record.requests.filter((request) => drawnAs(request) === kind);
+  return {
+    ...emptyActivity,
+    runs,
+    outbox,
+    questions: requests("question").map(questionCard),
+    approvals: requests("approval").map((request) => approvalCard(request, botId)),
+    approvalAccess: "ready",
+    approvalSources: { exec: "ready", plugin: "ready", "system-agent": "ready" },
+    sessionKey: key,
+    status: record.task === null ? "error" : "ready",
+    items: shown,
+    error: record.task === null ? NO_SUCH_TASK : null,
+    hasMore: record.earlier,
+    // Older messages there are, but no room to keep them: the screen stops asking and says so.
+    ...(record.earlier && record.messages.length >= MAX_HISTORY_ITEMS
+      ? { earlierLimit: true as const }
+      : {}),
+    live: active === undefined ? null : { runId: active.id, text: active.text },
+    linkedRuns: {},
+    interSession: [],
+    mcpTools: {},
+    reactions: reactionsOf(record),
+    loadedAt,
+  };
+}
+
+/** What an open task shows before its record arrives. */
+export function loadingTranscript(key: string): Transcript {
+  return {
+    ...emptyActivity,
+    sessionKey: key,
+    status: "loading",
+    items: [],
+    error: null,
+    hasMore: false,
+    live: null,
+    linkedRuns: {},
+    interSession: [],
+    mcpTools: {},
+    loadedAt: null,
+  };
+}

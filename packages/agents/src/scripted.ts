@@ -1,0 +1,293 @@
+// An agent with no program behind it: it plays a script, for tests and for running the app with no
+// agent installed.
+
+import type {
+  AgentAdapter,
+  AgentCapabilities,
+  AgentCommand,
+  AgentEvent,
+  AgentLimits,
+  AgentSession,
+  ChangedFile,
+  NameTaskInput,
+  NoticeEvent,
+  OpenSessionInput,
+  RequestEvent,
+  RequestOption,
+  SessionEvent,
+  TurnFailure,
+  TurnInput,
+  WorkItemKind,
+  WorkItemStatus,
+} from "./adapter.ts";
+import type { Clock } from "./clock.ts";
+import { OpenWork } from "./settle.ts";
+
+export type ScriptStep =
+  /** One message, streamed piece by piece; the last piece ends its streaming. */
+  | { readonly type: "say"; readonly pieces: readonly string[]; readonly id?: string }
+  /** Shows a work item, or updates one shown earlier with the same id. */
+  | {
+      readonly type: "work";
+      readonly id: string;
+      readonly kind: WorkItemKind;
+      readonly title: string;
+      readonly detail?: string;
+      readonly status?: WorkItemStatus;
+      readonly changes?: readonly ChangedFile[];
+    }
+  /** Asks, and waits for the answer before the next step. */
+  | {
+      readonly type: "ask";
+      readonly id: string;
+      readonly kind: "question" | "approval";
+      readonly prompt: string;
+      readonly options?: readonly RequestOption[];
+    }
+  /** Waits on the injected clock. */
+  | { readonly type: "pause"; readonly ms: number }
+  /** Reports limits, as a program does when it learns them. */
+  | { readonly type: "limits"; readonly limits: AgentLimits }
+  /** Reports what it offers by name, as a program does when it learns it or it changes. */
+  | { readonly type: "commands"; readonly commands: readonly AgentCommand[] }
+  /** Says something of itself: a warning, or a tool server that did not start. */
+  | { readonly type: "notice"; readonly notice: NoticeEvent["notice"] }
+  | { readonly type: "end"; readonly outcome: "finished" | "stopped" }
+  | { readonly type: "end"; readonly outcome: "failed"; readonly failure: TurnFailure };
+
+export interface ScriptedAgentOptions {
+  /** One script a turn, in the order a session's turns start. A script with no end finishes. */
+  readonly turns: readonly (readonly ScriptStep[])[];
+  /** Needed only by a script that pauses. */
+  readonly clock?: Clock;
+  /** What it says it can do. Steering a turn only keeps the text, in `steered`. */
+  readonly capabilities?: Partial<AgentCapabilities>;
+  /** The agent's session id it reports, unless it is asked to resume another. */
+  readonly sessionId?: string;
+  /** What it says, with that id, it started the session on. */
+  readonly ran?: Pick<SessionEvent, "model" | "effort" | "tier">;
+  /** How it names a task; without one it has no `nameTask`. */
+  readonly nameTask?: (input: NameTaskInput) => Promise<string>;
+}
+
+const CAPABILITIES: AgentCapabilities = {
+  canSteer: false,
+  canResumeAfterRestart: false,
+  permissionModes: [],
+  hasSpeedOption: false,
+};
+
+export class ScriptedAgent implements AgentAdapter {
+  readonly kind = "scripted";
+  /** What each session was opened with, in order. */
+  readonly opened: OpenSessionInput[] = [];
+  /** The text given to running turns, in order. */
+  readonly steered: string[] = [];
+  /** Each turn started, as it was given, in order. */
+  readonly started: TurnInput[] = [];
+  readonly nameTask?: (input: NameTaskInput) => Promise<string>;
+  readonly #options: ScriptedAgentOptions;
+
+  constructor(options: ScriptedAgentOptions) {
+    this.#options = options;
+    if (options.nameTask !== undefined) this.nameTask = options.nameTask;
+  }
+
+  capabilities(): AgentCapabilities {
+    return { ...CAPABILITIES, ...this.#options.capabilities };
+  }
+
+  async openSession(input?: OpenSessionInput): Promise<AgentSession> {
+    if (input) this.opened.push(input);
+    const sessionId = input?.resumeSessionId ?? this.#options.sessionId;
+    const { canSteer } = this.capabilities();
+    const steered = canSteer ? this.steered : undefined;
+    return new ScriptedSession(this.#options, sessionId, steered, this.started);
+  }
+}
+
+interface Turn {
+  readonly id: string;
+  messages: number;
+  asking: RequestEvent | null;
+  wake: (() => void) | null;
+}
+
+type Ending = Extract<ScriptStep, { type: "end" }>;
+
+class ScriptedSession implements AgentSession {
+  readonly #options: ScriptedAgentOptions;
+  /** Where steered text goes; none when it cannot steer. */
+  readonly #steered: string[] | undefined;
+  readonly #started: TurnInput[];
+  readonly #listeners = new Set<(event: AgentEvent) => void>();
+  readonly #open = new OpenWork();
+  #state: SessionEvent;
+  #turn: Turn | null = null;
+  #turnsStarted = 0;
+  #closing = false;
+
+  constructor(
+    options: ScriptedAgentOptions,
+    sessionId: string | undefined,
+    steered: string[] | undefined,
+    started: TurnInput[],
+  ) {
+    this.#options = options;
+    this.#steered = steered;
+    this.#started = started;
+    const id = sessionId ? { agentSessionId: sessionId, ...options.ran } : {};
+    this.#state = { type: "session", status: "ready", ...id };
+  }
+
+  subscribe(listener: (event: AgentEvent) => void): () => void {
+    this.#listeners.add(listener);
+    listener(this.#state);
+    return () => this.#listeners.delete(listener);
+  }
+
+  async startTurn(input: TurnInput): Promise<void> {
+    if (this.#closing) throw new Error("the session is closed");
+    if (this.#turn) throw new Error(`turn ${this.#turn.id} is still running`);
+    const script = this.#options.turns[this.#turnsStarted];
+    if (!script) throw new Error(`no script for turn ${this.#turnsStarted + 1}`);
+    if (!this.#options.clock && script.some((step) => step.type === "pause")) {
+      throw new Error("a script that pauses needs a clock");
+    }
+    this.#turnsStarted += 1;
+    this.#started.push(input);
+    const turn: Turn = { id: input.turnId, messages: 0, asking: null, wake: null };
+    this.#turn = turn;
+    this.#emit({ type: "turn_started", turnId: turn.id });
+    void this.#run(turn, script);
+  }
+
+  async steerTurn(input: { readonly text: string }): Promise<void> {
+    if (!this.#steered) throw new Error("the scripted agent cannot steer");
+    if (!this.#turn) throw new Error("no turn is running");
+    this.#steered.push(input.text);
+  }
+
+  async interruptTurn(): Promise<void> {
+    this.#stop();
+  }
+
+  async respond(input: { readonly requestId: string }): Promise<void> {
+    const turn = this.#turn;
+    const asking = turn?.asking;
+    if (!turn || asking?.id !== input.requestId) {
+      throw new Error(`no open request ${input.requestId}`);
+    }
+    turn.asking = null;
+    this.#emitFor(turn, { ...asking, status: "answered" });
+    turn.wake?.();
+  }
+
+  async close(): Promise<void> {
+    if (this.#closing) return;
+    this.#closing = true;
+    this.#stop();
+    this.#emit({ type: "session", status: "closed" });
+  }
+
+  #stop() {
+    const turn = this.#turn;
+    if (!turn) return;
+    this.#end(turn, { type: "end", outcome: "stopped" });
+    turn.wake?.();
+  }
+
+  async #run(turn: Turn, script: readonly ScriptStep[]): Promise<void> {
+    try {
+      await this.#play(turn, script);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.#end(turn, { type: "end", outcome: "failed", failure: { kind: "other", message } });
+    }
+  }
+
+  async #play(turn: Turn, script: readonly ScriptStep[]): Promise<void> {
+    for (const step of script) {
+      if (this.#turn !== turn) return;
+      if (step.type === "end") return this.#end(turn, step);
+      if (step.type === "say") this.#say(turn, step);
+      else if (step.type === "work") {
+        const { id, kind, title, detail, changes } = step;
+        const status = step.status ?? "running";
+        const shown = {
+          type: "work_item",
+          turnId: turn.id,
+          id,
+          kind,
+          status,
+          title,
+          ...(detail === undefined ? {} : { detail }),
+          ...(changes === undefined ? {} : { changes }),
+        } as const;
+        this.#emitFor(turn, shown);
+      } else if (step.type === "ask") {
+        const { id, kind, prompt, options = [] } = step;
+        turn.asking = {
+          type: "request",
+          turnId: turn.id,
+          id,
+          kind,
+          prompt,
+          options,
+          status: "open",
+        };
+        // The resume handle is set first: a listener may answer while the request is emitted.
+        const answered = new Promise<void>((resolve) => (turn.wake = resolve));
+        this.#emitFor(turn, turn.asking);
+        await answered;
+        turn.wake = null;
+      } else if (step.type === "limits") {
+        this.#emit({ type: "limits", limits: step.limits });
+      } else if (step.type === "commands") {
+        this.#emit({ type: "commands", commands: step.commands });
+      } else if (step.type === "notice") {
+        this.#emit({ type: "notice", notice: step.notice });
+      } else {
+        await this.#options.clock!.sleep(step.ms);
+      }
+    }
+    this.#end(turn, { type: "end", outcome: "finished" });
+  }
+
+  #say(turn: Turn, step: Extract<ScriptStep, { type: "say" }>) {
+    turn.messages += 1;
+    const id = step.id ?? `${turn.id}:message:${turn.messages}`;
+    const pieces = step.pieces.length > 0 ? step.pieces : [""];
+    let text = "";
+    for (const [index, piece] of pieces.entries()) {
+      if (this.#turn !== turn) return;
+      text += piece;
+      const streaming = index < pieces.length - 1;
+      this.#emitFor(turn, { type: "message", turnId: turn.id, id, text, streaming });
+    }
+  }
+
+  #end(turn: Turn, ending: Ending) {
+    if (this.#turn !== turn) return;
+    this.#turn = null;
+    for (const event of this.#open.settle(turn.id)) this.#emit(event);
+    this.#emit(
+      ending.outcome === "failed"
+        ? { type: "turn_ended", turnId: turn.id, outcome: "failed", failure: ending.failure }
+        : { type: "turn_ended", turnId: turn.id, outcome: ending.outcome },
+    );
+  }
+
+  /** A turn's event, dropped once that turn has ended. */
+  #emitFor(turn: Turn, event: AgentEvent) {
+    if (this.#turn === turn) this.#emit(event);
+  }
+
+  /** Nothing follows the session's closed event. */
+  #emit(event: AgentEvent) {
+    if (this.#state.status === "closed") return;
+    this.#open.track(event);
+    if (event.type === "session") this.#state = event;
+    for (const listener of [...this.#listeners]) listener(event);
+  }
+}

@@ -1,0 +1,284 @@
+import type { DatabaseSync } from "node:sqlite";
+import {
+  claim,
+  hasUnsettled,
+  laneHeads,
+  laneOf,
+  putBack,
+  recoverRunning,
+  retryOrFail,
+  settle,
+} from "./effects.ts";
+import { transaction } from "./schema.ts";
+import type { Command, CommitResult, Effect, Payload } from "./types.ts";
+
+/** What a handler reports; it is committed as a command. */
+export interface EffectReport {
+  kind: string;
+  payload: Payload;
+}
+
+export type EffectHandler = (effect: Effect) => Promise<EffectReport | undefined>;
+
+export interface WorkerOptions {
+  /** One an effect kind. An effect with none is marked failed. */
+  handlers: Record<string, EffectHandler>;
+  now?: () => number;
+  /** How the worker waits for a retry; tests pass one that moves their clock. */
+  wait?: (ms: number) => Promise<void>;
+  /**
+   * Effect kinds with a pool of their own: at most this many of a kind run at once, the rest wait
+   * in the order they were queued, and none takes a lane from anything else.
+   */
+  pools?: Readonly<Record<string, number>>;
+}
+
+export interface Worker {
+  /** Resolves when no effect is pending or running; rejects with a database error that stopped a round. */
+  drain(): Promise<void>;
+  /** Lets the effects in hand finish, then runs no more. */
+  stop(): Promise<void>;
+  /** The last database error the worker met; the next wake tries again. */
+  readonly lastError: unknown;
+}
+
+export interface WorkerHost {
+  db: DatabaseSync;
+  commitInside(command: Command, alsoInside: (result: CommitResult) => void): void;
+  onQueued(wake: () => void): () => void;
+}
+
+/**
+ * What a handler throws when its work could not be finished because the engine is closing. The
+ * effect is put back as it was, its attempt not counted, and runs at the next start.
+ */
+export class EngineClosingError extends Error {
+  constructor() {
+    super("The engine is closing.");
+    this.name = "EngineClosingError";
+  }
+}
+
+/** Every report's command id starts with this; a client may not use it. */
+export const REPORT_ID_PREFIX = "effect:";
+/** The id an effect's report is committed under, so the same effect can never report twice. */
+export const reportCommandId = (effectId: string): string => `${REPORT_ID_PREFIX}${effectId}`;
+/** After a database error, the worker tries again this much later. */
+export const ERROR_RETRY_MS = 5000;
+/**
+ * At most this many tasks' lanes run an effect at once. A task's lane runs its effects in order,
+ * one at a time; a turn holds its lane until it ends, however long that is.
+ */
+export const MAX_LANES = 8;
+/**
+ * An effect with no task is in a lane of its own, and at most this many run at once, apart from
+ * the tasks' lanes. What only reaches a running turn (an answer, a stop, steering) has no task, so
+ * it never waits behind turns: those it serves may hold every task lane. Nor can these lanes fill
+ * up for good: an effect with no task never waits on an effect still queued (steering waits at
+ * most for a turn already running to start), so each one ends and frees its lane.
+ */
+export const MAX_TASKLESS_LANES = 8;
+
+const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
+  const { db } = host;
+  const now = options.now ?? Date.now;
+  const wait = options.wait ?? ((ms) => new Promise<void>((done) => setTimeout(done, ms)));
+  let running = false;
+  let stopped = false;
+  let lastError: unknown;
+  /** Resolves with the database error that ended the round, if one did. */
+  let pump: Promise<unknown> = Promise.resolve(undefined);
+  /** How effects whose work is done must end, kept until the database takes it. */
+  const marks = new Map<string, { status: "succeeded" | "failed"; error: string | null }>();
+  /** The effect each busy lane is running. */
+  const busy = new Map<string, Promise<void>>();
+  const pools = options.pools ?? {};
+  /** An effect's own pool, if its kind has one. */
+  const poolOf = (effect: Effect): string | undefined =>
+    Object.hasOwn(pools, effect.kind) ? effect.kind : undefined;
+  /** How many busy lanes are of each pool, and of all pools together. */
+  const pooled = new Map<string, number>();
+  let inPools = 0;
+  /** How many busy lanes are of effects with no task, outside the pools. */
+  let taskless = 0;
+  /** A database error met in a lane, raised by the round. */
+  let laneError: unknown;
+  /** Set when something may have changed since the round last looked. */
+  let poked = false;
+  let resumeRound: (() => void) | undefined;
+  let retryTimer = false;
+
+  const poke = (): void => {
+    poked = true;
+    const resume = resumeRound;
+    resumeRound = undefined;
+    resume?.();
+    wake();
+  };
+
+  const raiseLaneError = (): void => {
+    if (laneError === undefined) return;
+    const error = laneError;
+    laneError = undefined;
+    throw error;
+  };
+
+  const writeMarks = (): void => {
+    for (const [effectId, { status, error }] of marks) {
+      transaction(db, () => settle(db, effectId, status, now(), error));
+      marks.delete(effectId);
+    }
+  };
+
+  const run = async (effect: Effect): Promise<void> => {
+    const handler = options.handlers[effect.kind];
+    if (handler === undefined) {
+      transaction(db, () =>
+        settle(db, effect.effectId, "failed", now(), `No handler for ${effect.kind}`),
+      );
+      return;
+    }
+    let report: EffectReport | undefined;
+    try {
+      report = await handler(effect);
+    } catch (error) {
+      if (error instanceof EngineClosingError) {
+        transaction(db, () => putBack(db, effect.effectId, now()));
+      } else transaction(db, () => retryOrFail(db, effect, now(), reason(error)));
+      return;
+    }
+    // The work is done: from here a failure marks the effect failed and never runs it again.
+    try {
+      if (report === undefined)
+        transaction(db, () => settle(db, effect.effectId, "succeeded", now()));
+      else {
+        const id = reportCommandId(effect.effectId);
+        host.commitInside(
+          { id, kind: report.kind, payload: report.payload, at: now() },
+          (result) => {
+            const { status, error } = result.receipt;
+            if (status === "accepted") settle(db, effect.effectId, "succeeded", now());
+            else settle(db, effect.effectId, "failed", now(), `The report was refused: ${error}`);
+          },
+        );
+      }
+    } catch (error) {
+      // Kept until written, so the handler's finished work is never run again in this process.
+      marks.set(
+        effect.effectId,
+        report === undefined
+          ? { status: "succeeded", error: null }
+          : { status: "failed", error: `The report failed: ${reason(error)}` },
+      );
+      writeMarks();
+    }
+  };
+
+  const hasRoom = (effect: Effect): boolean => {
+    const pool = poolOf(effect);
+    if (pool !== undefined) return (pooled.get(pool) ?? 0) < (pools[pool] ?? 0);
+    if (effect.taskId === null) return taskless < MAX_TASKLESS_LANES;
+    return busy.size - taskless - inPools < MAX_LANES;
+  };
+
+  /** Counts the lane `effect` takes, or gives it back. */
+  const count = (effect: Effect, by: 1 | -1): void => {
+    const pool = poolOf(effect);
+    if (pool !== undefined) {
+      pooled.set(pool, (pooled.get(pool) ?? 0) + by);
+      inPools += by;
+    } else if (effect.taskId === null) taskless += by;
+  };
+
+  const start = (effect: Effect): void => {
+    const lane = laneOf(effect);
+    count(effect, 1);
+    const done = run(effect)
+      .catch((error: unknown) => void (laneError ??= error))
+      .finally(() => {
+        busy.delete(lane);
+        count(effect, -1);
+        poke();
+      });
+    busy.set(lane, done);
+  };
+
+  const wake = (): void => {
+    if (running || stopped) return;
+    running = true;
+    pump = (async () => {
+      try {
+        // Never inside the committing caller's own call.
+        await Promise.resolve();
+        while (!stopped) {
+          poked = false;
+          raiseLaneError();
+          writeMarks();
+          let delay = Infinity;
+          for (const next of laneHeads(db)) {
+            if (busy.has(laneOf(next))) continue;
+            const due = next.availableAt - now();
+            if (due > 0) delay = Math.min(delay, due);
+            else if (hasRoom(next)) {
+              const effect = transaction(db, () => claim(db, next.effectId, now()));
+              if (effect !== undefined) start(effect);
+            }
+          }
+          if (delay !== Infinity && !retryTimer) {
+            retryTimer = true;
+            void wait(delay).then(() => {
+              retryTimer = false;
+              poke();
+            });
+          }
+          if (busy.size === 0 && !retryTimer) {
+            // Something was queued while this round looked: look again.
+            if (poked) continue;
+            // Nothing is awaited from here until `running` is false, so no wake falls between.
+            break;
+          }
+          if (!poked) await new Promise<void>((resolve) => (resumeRound = resolve));
+        }
+        if (stopped) await Promise.all(busy.values());
+        raiseLaneError();
+        return undefined;
+      } catch (error) {
+        // A database error (busy, or the record closed under a handler): kept, never thrown,
+        // and tried again later even when nothing new is queued.
+        lastError = error;
+        void wait(ERROR_RETRY_MS).then(wake);
+        return error;
+      } finally {
+        // Set in the same step that found nothing left, so a wake just after is never lost.
+        running = false;
+      }
+    })();
+  };
+
+  transaction(db, () => recoverRunning(db, now()));
+  const unsubscribe = host.onQueued(poke);
+  wake();
+
+  return {
+    async drain() {
+      for (;;) {
+        wake();
+        const error = await pump;
+        if (stopped) return;
+        if (error !== undefined) throw error;
+        if (!hasUnsettled(db)) return;
+      }
+    },
+    async stop() {
+      stopped = true;
+      unsubscribe();
+      poke();
+      await pump;
+    },
+    get lastError() {
+      return lastError;
+    },
+  };
+}

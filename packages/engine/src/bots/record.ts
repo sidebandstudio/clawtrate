@@ -1,0 +1,1012 @@
+// The list of bots in the record. A command changes a row in its transaction and queues the file
+// work; the work's report (`bot.settle`) settles the row. The row holds the bot's settings: a
+// command that names one sets it in its own commit, and the write of `bot.json` that follows only
+// catches the file up, writing the bot as the row has it when it runs; a failed write never changes
+// the row. A new bot is `creating` until its folder is made, a new name or picture shows once it is
+// written, and a change to `bot.json` is counted in `pending` until it is written.
+import type { DatabaseSync } from "node:sqlite";
+import { botChanged } from "../checkins/state.ts";
+import { forgetCommandsOf } from "./agent-commands.ts";
+import { cancelTaskEffects } from "../effects.ts";
+import { mainTaskCreated } from "../tasks/main.ts";
+import type {
+  Command,
+  Decider,
+  Decision,
+  NewEffect,
+  NewEvent,
+  Payload,
+  Projector,
+  StateView,
+  StoredEvent,
+} from "../types.ts";
+import {
+  AGENTS,
+  botJson,
+  checkClosedTo,
+  checkFast,
+  checkLabel,
+  checkName,
+  NOT_ONE_LINE,
+  checkOneOf,
+  checkPicture,
+  checkSetting,
+  folderFor,
+  parseBot,
+  BOT_CREATE_CONTENT_MAX_BYTES,
+  PERMISSIONS,
+  PICTURE_MAX_BASE64,
+  type Bot,
+  type BotAgent,
+  type BotClosedTo,
+  type BotPermissions,
+  type BotPicture,
+  type PictureInput,
+  withClosedTo,
+  withLabel,
+} from "./bot.ts";
+import {
+  BOT_CONTENT_TOO_LARGE,
+  type BotFailure,
+  type BotStatus,
+  type ShellBot,
+} from "../wire/frames.ts";
+import { asMessage, BotError, isDeviceName } from "./files.ts";
+import { checkInstructions, checkSoul, SOUL_IS_JOB } from "./index.ts";
+import { REPORT_ID_PREFIX } from "../worker.ts";
+import { nameInLine } from "./make.ts";
+
+export type { BotFailure, BotStatus, ShellBot };
+
+export interface BotRow {
+  id: string;
+  name: string;
+  /** The line under its name; null when it has none. */
+  label: string | null;
+  picture: BotPicture | null;
+  agent: BotAgent;
+  model: string | null;
+  effort: string | null;
+  fast: boolean;
+  permissions: BotPermissions;
+  /** The other bots it takes no new task from; null when everyone may message it. */
+  closedTo: BotClosedTo | null;
+  /** The subscription it runs on; its agent's default unless one is named. */
+  subscription: string;
+  createdAt: number;
+  status: BotStatus;
+  /** Null once a piece of work succeeds. */
+  failure: BotFailure | null;
+  /** The bot's entry in `.removed` while it is removed; null when it had no folder to move. */
+  removedEntry: string | null;
+  /** Changes to `bot.json` asked for whose file work has not settled yet. */
+  pending: number;
+  /** Who gave the bot its name by its last rename: a person, or the bot itself; null before one. */
+  nameBy: "person" | "bot" | null;
+  /** The name before the last rename, while `bot.rename.undo` can put it back. */
+  previousName: string | null;
+  /** The command id of the last rename: what `bot.rename.undo` names. */
+  renameId: string | null;
+  /** Goes up each time the list of what its agent offers by name changes. */
+  commandsRev: number;
+  /** Goes up each time its picture changes. */
+  pictureRev: number;
+}
+
+export interface BotView {
+  bot(id: string): BotRow | undefined;
+  bots(): BotRow[];
+  /** Whether file work queued for the bot has not settled yet. */
+  botWorkWaiting(id: string): boolean;
+  /** Whether a turn of one of the bot's tasks is queued or running. */
+  botTurnRunning(id: string): boolean;
+  /** The bot's agent's list as kept, as JSON, and what it was reported under; nulls before one. */
+  keptCommands(id: string): { commands: string | null; under: string | null } | undefined;
+  /** The message whose line is the bot's own rename `renameId`, and its task. */
+  renameLine(renameId: string): { messageId: string; taskId: string } | undefined;
+}
+
+type Row = Record<string, unknown>;
+
+const toBot = (row: Row): BotRow => ({
+  id: String(row.id),
+  name: String(row.name),
+  label: row.label == null ? null : String(row.label),
+  picture: JSON.parse(String(row.picture_json)) as BotPicture | null,
+  agent: String(row.agent) as BotAgent,
+  model: row.model === null ? null : String(row.model),
+  effort: row.effort === null ? null : String(row.effort),
+  fast: row.fast === 1,
+  permissions: String(row.permissions) as BotPermissions,
+  closedTo:
+    row.closed_to_json == null ? null : (JSON.parse(String(row.closed_to_json)) as BotClosedTo),
+  subscription: row.subscription == null ? String(row.agent) : String(row.subscription),
+  createdAt: Number(row.created_at),
+  status: String(row.status) as BotStatus,
+  failure: row.failure === null ? null : (String(row.failure) as BotFailure),
+  removedEntry: row.removed_entry === null ? null : String(row.removed_entry),
+  pending: Number(row.pending),
+  nameBy: row.name_by === "person" || row.name_by === "bot" ? row.name_by : null,
+  previousName: row.previous_name == null ? null : String(row.previous_name),
+  renameId: row.rename_id == null ? null : String(row.rename_id),
+  commandsRev: Number(row.commands_rev ?? 0),
+  pictureRev: Number(row.picture_rev ?? 0),
+});
+
+/** The columns a bot's row is read from: not its agent's list, which only `bot.commands` reads. */
+const BOT_COLUMNS = `id, name, label, picture_json, agent, model, effort, fast, permissions,
+  closed_to_json, subscription, created_at, status, failure, removed_entry, pending, name_by,
+  previous_name, rename_id, commands_rev, picture_rev`;
+
+/** Every bot, oldest first. */
+export function listBotRows(db: DatabaseSync): BotRow[] {
+  return db.prepare(`SELECT ${BOT_COLUMNS} FROM bots ORDER BY created_at, id`).all().map(toBot);
+}
+
+export const toShellBot = (row: BotRow): ShellBot => {
+  const { id, name, label, picture, agent, model, effort, fast, permissions, subscription } = row;
+  const { createdAt, status, failure, nameBy, previousName, renameId, commandsRev, pictureRev } =
+    row;
+  return {
+    id,
+    name,
+    label,
+    picture,
+    agent,
+    model,
+    effort,
+    fast,
+    permissions,
+    ...withClosedTo(row.closedTo),
+    subscription,
+    createdAt,
+    status,
+    failure,
+    nameBy,
+    previousName,
+    renameId,
+    commandsRev,
+    pictureRev,
+  };
+};
+
+export function botView(db: DatabaseSync): BotView {
+  return {
+    bot(id) {
+      const row = db.prepare(`SELECT ${BOT_COLUMNS} FROM bots WHERE id = ?`).get(id);
+      return row === undefined ? undefined : toBot(row);
+    },
+    bots: () => listBotRows(db),
+    botWorkWaiting(id) {
+      const row = db
+        .prepare(
+          `SELECT 1 FROM effects WHERE status IN ('pending', 'running') AND kind LIKE 'bot.%'
+             AND json_extract(payload_json, '$.botId') = ?`,
+        )
+        .get(id);
+      return row !== undefined;
+    },
+    botTurnRunning(id) {
+      const row = db
+        .prepare(
+          `SELECT 1 FROM turns JOIN tasks ON tasks.id = turns.task_id
+           WHERE turns.status IN ('queued', 'running') AND tasks.bot_id = ?`,
+        )
+        .get(id);
+      return row !== undefined;
+    },
+    renameLine(renameId) {
+      const row = db
+        .prepare(
+          `SELECT id, task_id FROM messages WHERE line_json IS NOT NULL
+             AND json_extract(line_json, '$.kind') = 'bot-renamed'
+             AND json_extract(line_json, '$.renameId') = ?`,
+        )
+        .get(renameId);
+      return row === undefined
+        ? undefined
+        : { messageId: String(row.id), taskId: String(row.task_id) };
+    },
+    keptCommands(id) {
+      const row = db.prepare("SELECT commands_json, commands_under FROM bots WHERE id = ?").get(id);
+      if (row === undefined) return undefined;
+      const text = (value: unknown) => (value == null ? null : String(value));
+      return { commands: text(row.commands_json), under: text(row.commands_under) };
+    },
+  };
+}
+
+/** The bot as its row holds it: what a write of its `bot.json` writes. */
+export const heldBot = (row: BotRow): Bot => ({
+  id: row.id,
+  name: row.name,
+  ...withLabel(row.label),
+  picture: row.picture,
+  agent: row.agent,
+  model: row.model,
+  effort: row.effort,
+  fast: row.fast,
+  permissions: row.permissions,
+  ...withClosedTo(row.closedTo),
+  createdAt: row.createdAt,
+});
+
+/** The work a bot's effect does; its report names it. */
+export type BotWork = "create" | "change" | "remove" | "restore" | "purge";
+
+/** The longest job a new bot is given, in bytes: the first `SOUL.md`. */
+export const JOB_MAX_BYTES = 64 * 1024;
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+
+const isObject = (value: unknown): value is Payload =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** A picture as a command or an effect carries it: `{ bytes }` in base64, a description, or null. */
+export function pictureInput(value: unknown): PictureInput | null {
+  if (value === null || value === undefined) return null;
+  if (isObject(value) && "bytes" in value) {
+    const { bytes } = value;
+    if (typeof bytes !== "string" || !BASE64.test(bytes) || Object.keys(value).length !== 1) {
+      throw new BotError("invalid", "a picture's bytes are base64");
+    }
+    // Checked before the bytes are decoded or stored.
+    if (bytes.length > PICTURE_MAX_BASE64) {
+      throw new BotError("too-large", "the picture is too large");
+    }
+    return { bytes: new Uint8Array(Buffer.from(bytes, "base64")) };
+  }
+  if (isObject(value)) return { creature: value.creature, colour: value.colour } as PictureInput;
+  throw new BotError("invalid", "a picture is bytes or a description");
+}
+
+/** A picture checked whole (size, and type from the bytes), as an effect stores it: nothing extra. */
+function storedPicture(value: unknown): { picture: BotPicture | null; stored: Payload | null } {
+  const input = pictureInput(value);
+  if (input === null) return { picture: null, stored: null };
+  const { picture } = checkPicture(input);
+  if ("bytes" in input) return { picture, stored: { bytes: (value as Payload).bytes } };
+  return { picture, stored: { creature: input.creature, colour: input.colour } };
+}
+
+/** A BotError's message as a sentence for a person. */
+export const sentence = (message: string): string =>
+  `${message.charAt(0).toUpperCase()}${message.slice(1)}.`;
+
+const NOTHING: Decision = { events: [], effects: [] };
+
+function decide(run: () => Decision): Decision {
+  try {
+    return run();
+  } catch (error) {
+    if (error instanceof BotError) return { refused: sentence(error.message) };
+    throw error;
+  }
+}
+
+const botIdOf = (command: Command): string => {
+  const { botId } = command.payload;
+  if (typeof botId !== "string") throw new BotError("invalid", "a bot is named by its id");
+  return botId;
+};
+
+/**
+ * Whether a new bot may not take `id`: a bot has it, or a bot's `closedTo` names it (its bot was
+ * deleted), so a bot made later is on no one's list.
+ */
+const idTaken = (state: StateView, id: string): boolean =>
+  state.bot(id) !== undefined ||
+  state.bots().some(({ closedTo }) => Array.isArray(closedTo) && closedTo.includes(id));
+
+/**
+ * Whether two bots' names are one name: another case of the same letters is the same, as
+ * `message_bot` finds a bot by its name.
+ */
+export const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+
+/** A bot other than `self` that has `name`; a removed bot's name is free. */
+const namedOther = (state: StateView, name: string, self?: string): BotRow | undefined =>
+  state
+    .bots()
+    .find((row) => row.id !== self && row.status !== "removed" && sameName(row.name, name));
+
+/** Why a bot may not take a name another bot has, naming it as that bot has it. */
+const nameTaken = (other: BotRow): string => `Another bot is already called ${other.name}.`;
+
+/** The first id from `base` that `taken` does not hold. */
+function freeId(taken: (id: string) => boolean, base: string): string {
+  for (let n = 1; ; n++) {
+    const id = n === 1 ? base : `${base}-${n}`;
+    if (!isDeviceName(id) && !taken(id)) return id;
+  }
+}
+
+/** A change to a bot in the state given: its effect, and for `bot.json` a `bot.requested`. */
+function request(
+  row: BotRow | undefined,
+  statuses: readonly BotStatus[],
+  effect: (row: BotRow) => NewEffect,
+): Decision {
+  if (row === undefined) return { refused: "That bot does not exist." };
+  if (!statuses.includes(row.status)) return { refused: `That bot is ${row.status}.` };
+  return {
+    events: [{ kind: "bot.requested", payload: { botId: row.id } }],
+    effects: [effect(row)],
+  };
+}
+
+/** A ready or failed bot's removal at `at`: its folder moves into the removed bots' place. */
+export function removal(row: BotRow | undefined, at: number, extra: Payload = {}): Decision {
+  return request(row, ["ready", "failed"], (bot) => ({
+    kind: "bot.remove",
+    payload: { botId: bot.id, at, failed: bot.status === "failed", ...extra },
+  }));
+}
+
+/**
+ * The count a bot's row takes when file work that settles now leaves it with `bot`'s picture: up
+ * by one when it has one, nothing to change when it has none.
+ */
+const pictured = (row: BotRow, bot: Bot | undefined): Payload =>
+  bot?.picture == null ? {} : { pictureRev: row.pictureRev + 1 };
+
+function settled(payload: Payload): Decision {
+  return { events: [{ kind: "bot.settled", payload }], effects: [] };
+}
+
+const WORKING = "That bot is working on a task. Stop it first.";
+const BUSY_SOURCE = "That bot is working on a task. Try again when it is done.";
+/** What a copy takes from the bot it copies, so its command never gives them. */
+const COPIED = ["soul", "instructions", "instructionsFrom"];
+const COPIED_REFUSED = "A copy takes its instructions and soul from the bot it copies.";
+const NOTHING_TO_UNDO = "The name has changed since, so there is nothing to undo.";
+
+/**
+ * What a rename's file work carries to its report: the rename's id, who asked for it and, for a
+ * bot's own rename, the task its line goes to. Only the engine's own commands (their ids carry the
+ * report prefix, which no client may send) can say the bot asked.
+ */
+function renameOf(command: Command): Payload {
+  const { by, taskId } = command.payload;
+  const fromBot = command.id.startsWith(REPORT_ID_PREFIX) && by === "bot";
+  if (!fromBot) return { id: command.id, by: "person" };
+  return { id: command.id, by: "bot", ...(typeof taskId === "string" ? { taskId } : {}) };
+}
+
+/** A line in a task, after its last message, with the `line` an app shows it by, if any. */
+function line(
+  state: StateView,
+  taskId: string,
+  text: string,
+  newId: () => string,
+  shown?: Payload,
+): NewEvent {
+  const ordinal = (state.messages(taskId).at(-1)?.ordinal ?? 0) + 1;
+  const payload = { messageId: newId(), role: "system", text, status: "whole", ordinal };
+  return { kind: "message.sent", taskId, payload: shown ? { ...payload, line: shown } : payload };
+}
+
+/** The subscription a command names for a bot of `agent`: its default when it names none. */
+function subscriptionFor(state: StateView, value: unknown, agent: BotAgent): string {
+  if (value === undefined || value === null) return agent;
+  const found = typeof value === "string" ? state.subscription(value) : undefined;
+  if (found === undefined) throw new BotError("invalid", "that subscription does not exist");
+  if (found.agent !== agent) throw new BotError("invalid", "that subscription is another agent's");
+  return found.id;
+}
+
+/** The bytes text takes in a frame, as JSON writes it, without its quotes. */
+const onWire = (text: string): number => Buffer.byteLength(JSON.stringify(text)) - 2;
+
+/**
+ * What a new bot's `AGENTS.md` starts with, as its file work carries it: the text given, the id of
+ * a ready bot whose file it copies, or nothing.
+ */
+function instructionsOf(state: StateView, payload: Payload): Payload {
+  const { instructions, instructionsFrom } = payload;
+  if (instructions != null && instructionsFrom != null) {
+    throw new BotError("invalid", "a bot's instructions are given or copied, not both");
+  }
+  if (instructions != null) return { instructions: checkInstructions(instructions) };
+  if (instructionsFrom == null) return {};
+  const source = typeof instructionsFrom === "string" ? state.bot(instructionsFrom) : undefined;
+  if (source === undefined) throw new BotError("not-found", "the bot to copy from does not exist");
+  if (source.status === "creating")
+    throw new BotError("invalid", "the bot to copy from is still being made");
+  if (source.status !== "ready")
+    throw new BotError("invalid", `the bot to copy from is ${source.status}`);
+  return { instructionsFrom: source.id };
+}
+
+/** What a bot's file work settles in its row. */
+function settle(state: StateView, command: Command, newId: () => string): Decision {
+  const { botId, work, ok, bot, set, entry, failure, rename, requestId, makeId, pictureSet } =
+    command.payload as {
+      botId: string;
+      work: BotWork;
+      ok: boolean;
+      bot?: Bot;
+      /** The settings a change queued by the version before this one named. */
+      set?: Payload;
+      entry?: string | null;
+      failure?: BotFailure;
+      rename?: { id: string; by: "person" | "bot" | "undo"; taskId?: string; undoes?: string };
+      requestId?: string;
+      makeId?: string;
+      /** The work set, replaced or cleared the bot's picture. */
+      pictureSet?: true;
+    };
+  const row = state.bot(botId);
+  if (row === undefined) return NOTHING;
+  const failed = ok ? null : (failure ?? "unavailable");
+  if (work === "create") {
+    if (row.status !== "creating") return NOTHING;
+    return settled(
+      ok
+        ? { botId, status: "ready", bot, ...pictured(row, bot) }
+        : { botId, status: "failed", failure: failed },
+    );
+  }
+  if (work === "purge" && ok) {
+    return { events: [{ kind: "bot.purged", payload: { botId } }], effects: [] };
+  }
+  const patch: Payload = { botId, done: 1, failure: failed };
+  // The command the work was for, so what waits on it knows its own report.
+  if (typeof requestId === "string") patch.requestId = requestId;
+  if (ok && bot !== undefined) patch.bot = bot;
+  // What the row takes from the work: a change queued before settings were set by their command
+  // (written or not, so nothing is lost), and once written a new name or picture. Never what the
+  // file held.
+  if (set !== undefined) patch.set = set;
+  if (ok && rename !== undefined && bot !== undefined) patch.name = bot.name;
+  if (ok && pictureSet === true && bot !== undefined) {
+    Object.assign(patch, { picture: bot.picture, pictureRev: row.pictureRev + 1 });
+  }
+  if (ok && work === "remove") Object.assign(patch, { status: "removed", entry: entry ?? null });
+  if (ok && work === "restore") Object.assign(patch, { status: "ready", entry: null });
+  // An undo's removal marks the line of the make undone in the write that removes the bot.
+  const make = ok && work === "remove" && makeId !== undefined ? state.botMake(makeId) : undefined;
+  if (make !== undefined && state.message(make.messageId) !== undefined) {
+    const undone = { kind: "bot.make.undone", taskId: make.taskId, payload: { makeId } };
+    return { events: [{ kind: "bot.settled", payload: patch }, undone], effects: [] };
+  }
+  if (!ok || rename === undefined || bot === undefined) return settled(patch);
+  // An undo cannot itself be undone; any other rename keeps the name it replaced.
+  const undone = rename.by === "undo";
+  patch.rename = {
+    id: rename.id,
+    by: undone ? "person" : rename.by,
+    previous: undone ? null : row.name,
+  };
+  // An undo marks the line of the bot's own rename it undid, in the write that puts the name back.
+  const undid = undone && rename.undoes !== undefined ? state.renameLine(rename.undoes) : undefined;
+  if (undid !== undefined) {
+    const payload = { renameId: rename.undoes, messageId: undid.messageId };
+    const marked = { kind: "bot.rename.undone", taskId: undid.taskId, payload };
+    return { events: [{ kind: "bot.settled", payload: patch }, marked], effects: [] };
+  }
+  const { taskId } = rename;
+  const said = rename.by === "bot" && taskId !== undefined && state.task(taskId) !== undefined;
+  if (!said) return settled(patch);
+  const text = `${row.name} renamed itself ${bot.name}.`;
+  const renamed = {
+    kind: "bot-renamed",
+    botId,
+    renameId: rename.id,
+    from: nameInLine(row.name),
+    to: nameInLine(bot.name),
+    undone: false,
+  };
+  return {
+    events: [{ kind: "bot.settled", payload: patch }, line(state, taskId, text, newId, renamed)],
+    effects: [],
+  };
+}
+
+/**
+ * A write of a bot's `bot.json` that left the file other than its row (a name settled while it
+ * ran) is followed by one more write of the row as it is then. Only after a write that succeeded,
+ * so a folder that cannot be written is never tried again and again.
+ */
+function catchUp(state: StateView, command: Command, decided: Decision): Decision {
+  const { botId, work, ok, bot, rename, pictureSet, set } = command.payload as {
+    botId: string;
+    work: BotWork;
+    ok: boolean;
+    bot?: Bot;
+    rename?: unknown;
+    pictureSet?: true;
+    set?: Payload;
+  };
+  if ("refused" in decided || work !== "change" || !ok || bot === undefined) return decided;
+  const row = state.bot(botId);
+  if (row?.status !== "ready") return decided;
+  const now: Payload = { ...heldBot(row), ...set };
+  if (now.label === null) delete now.label;
+  if (rename !== undefined) now.name = bot.name;
+  if (pictureSet === true) now.picture = bot.picture;
+  const held = parseBot(botJson(now as unknown as Bot), botId);
+  if (held !== undefined && botJson(held) === botJson(bot)) return decided;
+  return {
+    ...decided,
+    events: [...decided.events, { kind: "bot.requested", payload: { botId } }],
+    effects: [...decided.effects, { kind: "bot.change", payload: { botId } }],
+  };
+}
+
+/**
+ * A new bot from the command's payload. Its name is one no other bot has, but for `anyName`: an
+ * import brings a bot in with the name it had.
+ */
+export function createBot(
+  state: StateView,
+  command: Command,
+  newId: () => string,
+  anyName = false,
+): Decision {
+  return decide(() => {
+    const { payload } = command;
+    const name = checkName(payload.name);
+    const other = anyName ? undefined : namedOther(state, name);
+    if (other !== undefined) return { refused: nameTaken(other) };
+    // A bot's job is its `SOUL.md`: a soul given is the job, and no other is taken beside it.
+    const soul = payload.soul == null ? undefined : checkSoul(payload.soul);
+    const { job } = payload;
+    if (soul === undefined && typeof job !== "string") {
+      throw new BotError("invalid", "a bot's job is text");
+    }
+    if (soul !== undefined && job != null && (typeof job !== "string" || job.trim() !== "")) {
+      throw new BotError("invalid", SOUL_IS_JOB);
+    }
+    if (typeof job === "string" && Buffer.byteLength(job) > JOB_MAX_BYTES) {
+      throw new BotError("too-large", "the job is too long");
+    }
+    const instructions = instructionsOf(state, payload);
+    const { picture, stored } = storedPicture(payload.picture);
+    const carried =
+      (typeof stored?.bytes === "string" ? stored.bytes.length : 0) +
+      (typeof job === "string" ? onWire(job) : 0) +
+      (typeof instructions.instructions === "string" ? onWire(instructions.instructions) : 0) +
+      (soul === undefined ? 0 : onWire(soul));
+    if (carried > BOT_CREATE_CONTENT_MAX_BYTES) {
+      throw new BotError("too-large", asMessage(BOT_CONTENT_TOO_LARGE));
+    }
+    const agent = checkOneOf(AGENTS, payload.agent, "agent");
+    const subscription = subscriptionFor(state, payload.subscription, agent);
+    const bot: Bot = {
+      id: freeId((id) => idTaken(state, id), folderFor(name)),
+      name,
+      ...withLabel(checkLabel(payload.label ?? null)),
+      picture,
+      agent,
+      model: checkSetting(payload.model ?? null, "model"),
+      effort: checkSetting(payload.effort ?? null, "effort"),
+      fast: checkFast(payload.fast ?? false),
+      permissions: checkOneOf(PERMISSIONS, payload.permissions ?? "full", "permissions"),
+      createdAt: command.at,
+    };
+    // The job, the instructions and the soul stay in the work's payload until it settles, never
+    // in an event.
+    const work = {
+      ...bot,
+      botId: bot.id,
+      picture: stored,
+      ...instructions,
+      ...(soul === undefined ? { job } : { soul }),
+    };
+    return {
+      events: [
+        { kind: "bot.reserved", payload: { bot, subscription } },
+        mainTaskCreated(bot.id, newId()),
+      ],
+      effects: [{ kind: "bot.create", payload: work }],
+      made: [bot.id],
+    };
+  });
+}
+
+export const BOT_DECIDERS: Record<string, Decider> = {
+  "bot.create": (state, command, newId) => createBot(state, command, newId),
+
+  /**
+   * A new bot from a ready one, named `name`: its label, settings and subscription as they are now, and
+   * its own files (see `createBot`'s `copyOf`) as they are when the folder is made. The work keeps
+   * only the source's id.
+   */
+  "bot.duplicate": (state, command, newId) =>
+    decide(() => {
+      if (COPIED.some((key) => key in command.payload)) return { refused: COPIED_REFUSED };
+      const source = state.bot(botIdOf(command));
+      if (source === undefined) return { refused: "That bot does not exist." };
+      if (source.status === "creating") return { refused: "That bot is still being made." };
+      if (source.status !== "ready") return { refused: `That bot is ${source.status}.` };
+      // Its files are read as they are: never while its agent may be writing them.
+      if (state.botTurnRunning(source.id)) return { refused: BUSY_SOURCE };
+      const name = checkName(command.payload.name);
+      const other = namedOther(state, name);
+      if (other !== undefined) return { refused: nameTaken(other) };
+      const { label, picture, agent, model, effort, fast, permissions } = source;
+      const bot: Bot = {
+        id: freeId((id) => idTaken(state, id), folderFor(name)),
+        name,
+        ...withLabel(label),
+        picture,
+        agent,
+        model,
+        effort,
+        fast,
+        permissions,
+        createdAt: command.at,
+      };
+      return {
+        events: [
+          { kind: "bot.reserved", payload: { bot, subscription: source.subscription } },
+          mainTaskCreated(bot.id, newId()),
+        ],
+        effects: [{ kind: "bot.create", payload: { ...bot, botId: bot.id, copyOf: source.id } }],
+        made: [bot.id],
+      };
+    }),
+
+  "bot.rename": (state, command) =>
+    decide(() => {
+      const name = checkName(command.payload.name);
+      const rename = renameOf(command);
+      // A bot's own name goes into a line in its task.
+      if (rename.by === "bot" && NOT_ONE_LINE.test(name)) {
+        throw new BotError("invalid", "a bot's name is one line of text");
+      }
+      // Its own name in another case is its own.
+      const other = namedOther(state, name, botIdOf(command));
+      if (other !== undefined) return { refused: nameTaken(other) };
+      return request(state.bot(botIdOf(command)), ["ready"], (row) => ({
+        kind: "bot.change",
+        payload: { botId: row.id, name, rename, requestId: command.id },
+      }));
+    }),
+
+  /** Puts back the name the rename `renameId` replaced, while no other change came after it. */
+  "bot.rename.undo": (state, command) =>
+    decide(() => {
+      const row = state.bot(botIdOf(command));
+      const { renameId } = command.payload;
+      if (row === undefined) return { refused: "That bot does not exist." };
+      if (row.renameId !== renameId || row.previousName === null || row.pending > 0) {
+        return { refused: NOTHING_TO_UNDO };
+      }
+      const name = row.previousName;
+      const other = namedOther(state, name, row.id);
+      if (other !== undefined) return { refused: nameTaken(other) };
+      return request(row, ["ready"], ({ id }) => ({
+        kind: "bot.change",
+        payload: { botId: id, name, rename: { id: command.id, by: "undo", undoes: renameId } },
+      }));
+    }),
+
+  "bot.update": (state, command) =>
+    decide(() => {
+      const { payload } = command;
+      const change: Payload = {};
+      if ("label" in payload) change.label = checkLabel(payload.label);
+      if ("agent" in payload) change.agent = checkOneOf(AGENTS, payload.agent, "agent");
+      if ("model" in payload) change.model = checkSetting(payload.model, "model");
+      if ("effort" in payload) change.effort = checkSetting(payload.effort, "effort");
+      if ("fast" in payload) change.fast = checkFast(payload.fast);
+      if ("permissions" in payload) {
+        change.permissions = checkOneOf(PERMISSIONS, payload.permissions, "permissions");
+      }
+      // `[]` (or null) opens it to every bot again.
+      const closing = "closedTo" in payload;
+      const closedTo = closing ? checkClosedTo(payload.closedTo, botIdOf(command)) : null;
+      const row = state.bot(botIdOf(command));
+      if (row === undefined) return { refused: "That bot does not exist." };
+      const agent = (change.agent ?? row.agent) as BotAgent;
+      // A new agent without a subscription named runs on that agent's default.
+      const subscription =
+        "subscription" in payload
+          ? subscriptionFor(state, payload.subscription, agent)
+          : agent === row.agent
+            ? undefined
+            : agent;
+      if (Object.keys(change).length === 0 && !closing) {
+        if (subscription === undefined) return { refused: "Nothing to change." };
+        if (row.status !== "ready") return { refused: `That bot is ${row.status}.` };
+        const subscribed = { kind: "bot.subscribed", payload: { botId: row.id, subscription } };
+        return { events: [subscribed], effects: [] };
+      }
+      // The settings are the record's from this commit, whatever the file says or whether it can
+      // be written; the write that follows catches the file up. With a new agent, the
+      // subscription changes with them.
+      const decided = request(row, ["ready"], ({ id }) => ({
+        kind: "bot.change",
+        payload: { botId: id },
+      }));
+      if ("refused" in decided) return decided;
+      const events = [...decided.events];
+      if (Object.keys(change).length > 0 || subscription !== undefined) {
+        const set = { ...change, ...(subscription === undefined ? {} : { subscription }) };
+        events.push({ kind: "bot.set", payload: { botId: row.id, set } });
+      }
+      if (closing) events.push({ kind: "bot.closed", payload: { botId: row.id, closedTo } });
+      return { ...decided, events };
+    }),
+
+  "bot.picture": (state, command) =>
+    decide(() => {
+      const { stored } = storedPicture(command.payload.picture);
+      return request(state.bot(botIdOf(command)), ["ready"], (row) => ({
+        kind: "bot.picture",
+        payload: { botId: row.id, picture: stored, requestId: command.id },
+      }));
+    }),
+
+  "bot.remove": (state, command) =>
+    decide(() => {
+      const botId = botIdOf(command);
+      if (state.botTurnRunning(botId)) return { refused: WORKING };
+      return removal(state.bot(botId), command.at);
+    }),
+
+  "bot.restore": (state, command) =>
+    decide(() => {
+      const row = state.bot(botIdOf(command));
+      if (row?.status === "removed" && row.removedEntry === null) {
+        return { refused: "That bot had no folder to put back." };
+      }
+      return request(row, ["removed"], ({ id, removedEntry }) => ({
+        kind: "bot.restore",
+        payload: { botId: id, entry: removedEntry },
+      }));
+    }),
+
+  "bot.purge": (state, command) =>
+    decide(() => {
+      const botId = botIdOf(command);
+      if (state.botTurnRunning(botId)) return { refused: WORKING };
+      return request(state.bot(botId), ["removed"], ({ id, removedEntry }) => ({
+        kind: "bot.purge",
+        payload: { botId: id, entry: removedEntry },
+      }));
+    }),
+
+  /** The report of a bot's file work. Never refused, so the work is never run again. */
+  "bot.settle": (state, command, newId) => catchUp(state, command, settle(state, command, newId)),
+
+  /**
+   * At start, the bots root as found (`found`, the valid bots; `present`, every folder) against
+   * the rows. A row whose work is still queued is left to it. A folder with the id of a removed
+   * bot is moved to a new id and adopted, so both can be had. Nothing is deleted.
+   */
+  "bot.check"(state, command, newId) {
+    const found = command.payload.found as Bot[];
+    const present = new Set(command.payload.present as string[]);
+    const unknown = new Map(found.map((bot) => [bot.id, bot]));
+    const reserved = new Set<string>();
+    const events: NewEvent[] = [];
+    const effects: NewEffect[] = [];
+    for (const row of state.bots()) {
+      const bot = unknown.get(row.id);
+      unknown.delete(row.id);
+      if (state.botWorkWaiting(row.id)) continue;
+      if (row.status === "removed") {
+        if (bot === undefined) continue;
+        const taken = (id: string) => idTaken(state, id) || present.has(id) || reserved.has(id);
+        const id = freeId(taken, row.id);
+        reserved.add(id);
+        events.push({ kind: "bot.reserved", payload: { bot: { ...bot, id } } });
+        events.push(mainTaskCreated(id, newId()));
+        effects.push({ kind: "bot.move", payload: { botId: id, from: row.id } });
+        continue;
+      }
+      let patch: Payload = {};
+      if ((row.status === "creating" || row.status === "failed") && bot !== undefined) {
+        patch = { status: "ready", bot, failure: null, ...pictured(row, bot) };
+      } else if (row.status === "creating") {
+        patch = { status: "failed", failure: "interrupted" };
+      } else if (row.status === "ready" && !present.has(row.id)) {
+        patch = { status: "failed", failure: "missing" };
+      }
+      if (Object.keys(patch).length > 0 || row.pending > 0) {
+        events.push({
+          kind: "bot.settled",
+          payload: { botId: row.id, done: row.pending, ...patch },
+        });
+      }
+    }
+    for (const bot of unknown.values()) {
+      events.push({ kind: "bot.adopted", payload: { bot } }, mainTaskCreated(bot.id, newId()));
+    }
+    // An adopted folder's id is a new bot's: no list that still named it keeps it.
+    const adopted = new Set(unknown.keys());
+    for (const { id, closedTo } of state.bots()) {
+      if (!Array.isArray(closedTo) || !closedTo.some((each) => adopted.has(each))) continue;
+      const kept = closedTo.filter((each) => !adopted.has(each));
+      const payload = { botId: id, closedTo: kept.length === 0 ? null : kept };
+      events.push({ kind: "bot.closed", payload });
+    }
+    return { events, effects };
+  },
+};
+
+/** A new row, open to everyone whatever its `bot.json` says: only `bot.closed` closes one. */
+const insertBot = (
+  db: DatabaseSync,
+  bot: Bot,
+  status: BotStatus,
+  subscription: string = bot.agent,
+): void => {
+  db.prepare(
+    `INSERT INTO bots (id, name, label, picture_json, agent, model, effort, fast, permissions,
+       created_at, status, subscription, picture_rev)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+       COALESCE((SELECT rev + 1 FROM purged_picture_revs WHERE bot_id = ?), 0) + ?)`,
+  ).run(
+    bot.id,
+    bot.name,
+    bot.label ?? null,
+    JSON.stringify(bot.picture),
+    bot.agent,
+    bot.model,
+    bot.effort,
+    bot.fast === true ? 1 : 0,
+    bot.permissions,
+    bot.createdAt,
+    status,
+    subscription,
+    bot.id,
+    // A bot found ready has its picture already; one being made has it when its work settles.
+    status === "ready" && bot.picture !== null ? 1 : 0,
+  );
+};
+
+/** A bot whose subscription is not of its agent, or no longer exists, runs on its agent's default. */
+function keepSubscription(db: DatabaseSync, id: string): void {
+  db.prepare(
+    `UPDATE bots SET subscription = agent WHERE id = ? AND subscription IS NOT agent
+       AND NOT EXISTS (SELECT 1 FROM subscriptions
+         WHERE subscriptions.id = bots.subscription AND subscriptions.agent = bots.agent)`,
+  ).run(id);
+}
+
+const botOf = (event: StoredEvent): Bot => event.payload.bot as Bot;
+
+/** Each setting's column, and its value as the column keeps it. */
+const SETTING_COLUMNS: Record<string, (value: unknown) => string | number | null> = {
+  label: (value) => (value == null ? null : String(value)),
+  agent: String,
+  model: (value) => (value == null ? null : String(value)),
+  effort: (value) => (value == null ? null : String(value)),
+  fast: (value) => (value === true ? 1 : 0),
+  permissions: String,
+  subscription: String,
+};
+
+/** Writes the settings `set` names into the bot's row. */
+function setColumns(db: DatabaseSync, id: string, set: Payload): void {
+  for (const [key, column] of Object.entries(SETTING_COLUMNS)) {
+    if (!(key in set)) continue;
+    db.prepare(`UPDATE bots SET ${key} = ? WHERE id = ?`).run(column(set[key]), id);
+  }
+}
+
+/** The bot's tasks, for the statements that clear them. */
+const TASKS = "SELECT id FROM tasks WHERE bot_id = ?";
+
+export const BOT_PROJECTORS: Record<string, Projector> = {
+  "bot.reserved": (db, event) => {
+    const { subscription } = event.payload;
+    insertBot(
+      db,
+      botOf(event),
+      "creating",
+      typeof subscription === "string" ? subscription : undefined,
+    );
+  },
+  "bot.rename.undone"(db, event) {
+    db.prepare(
+      "UPDATE messages SET line_json = json_set(line_json, '$.undone', json('true')) WHERE id = ?",
+    ).run(String(event.payload.messageId));
+    db.prepare("UPDATE tasks SET updated_at = ?, last_sequence = ? WHERE id = ?").run(
+      event.occurredAt,
+      event.sequence,
+      event.taskId,
+    );
+  },
+  "bot.subscribed"(db, event) {
+    db.prepare("UPDATE bots SET subscription = ? WHERE id = ?").run(
+      String(event.payload.subscription),
+      String(event.payload.botId),
+    );
+    forgetCommandsOf(db, String(event.payload.botId));
+  },
+  "bot.adopted": (db, event) => insertBot(db, botOf(event), "ready"),
+  /** A person's `bot.update`: the settings it names, in its own commit. */
+  "bot.set"(db, event) {
+    const id = String(event.payload.botId);
+    setColumns(db, id, event.payload.set as Payload);
+    keepSubscription(db, id);
+    forgetCommandsOf(db, id);
+  },
+  /** A person's `bot.update` naming `closedTo`, or an id taken off a list: the only writes of it. */
+  "bot.closed"(db, event) {
+    const { botId, closedTo } = event.payload;
+    db.prepare("UPDATE bots SET closed_to_json = ? WHERE id = ?").run(
+      closedTo == null ? null : JSON.stringify(closedTo),
+      String(botId),
+    );
+  },
+  "bot.requested"(db, event) {
+    db.prepare("UPDATE bots SET pending = pending + 1 WHERE id = ?").run(
+      String(event.payload.botId),
+    );
+  },
+  "bot.settled"(db, event) {
+    const { payload } = event;
+    const id = String(payload.botId);
+    const was = db.prepare("SELECT status FROM bots WHERE id = ?").get(id)?.status;
+    // Only a change queued before settings were set by their command: never one read from a file.
+    if (payload.set !== undefined) setColumns(db, id, payload.set as Payload);
+    if (typeof payload.name === "string") {
+      db.prepare("UPDATE bots SET name = ? WHERE id = ?").run(payload.name, id);
+    }
+    if ("picture" in payload) {
+      db.prepare("UPDATE bots SET picture_json = ? WHERE id = ?").run(
+        JSON.stringify(payload.picture),
+        id,
+      );
+    }
+    if (typeof payload.pictureRev === "number") {
+      db.prepare("UPDATE bots SET picture_rev = MAX(picture_rev, ?) WHERE id = ?").run(
+        payload.pictureRev,
+        id,
+      );
+    }
+    keepSubscription(db, id);
+    forgetCommandsOf(db, id);
+    db.prepare(
+      `UPDATE bots SET status = COALESCE(?, status), pending = MAX(0, pending - ?),
+         failure = CASE WHEN ? THEN ? ELSE failure END,
+         removed_entry = CASE WHEN ? THEN ? ELSE removed_entry END
+       WHERE id = ?`,
+    ).run(
+      typeof payload.status === "string" ? payload.status : null,
+      Number(payload.done ?? 0),
+      "failure" in payload ? 1 : 0,
+      typeof payload.failure === "string" ? payload.failure : null,
+      "entry" in payload ? 1 : 0,
+      typeof payload.entry === "string" ? payload.entry : null,
+      id,
+    );
+    const rename = payload.rename as
+      { id: string; by: string; previous: string | null } | undefined;
+    if (rename !== undefined) {
+      db.prepare("UPDATE bots SET name_by = ?, previous_name = ?, rename_id = ? WHERE id = ?").run(
+        rename.by,
+        rename.previous,
+        rename.id,
+        id,
+      );
+    }
+    // Its check-ins stop while it is removed and start again, from now, when it is back.
+    const is = payload.status;
+    if (is === "removed" && was !== "removed") botChanged(db, id, "removed", event.occurredAt);
+    if (is === "ready" && was === "removed") botChanged(db, id, "restored", event.occurredAt);
+  },
+  /** The bot and everything of its tasks go in one commit; their queued work is cancelled. */
+  "bot.purged"(db, event) {
+    const id = String(event.payload.botId);
+    botChanged(db, id, "purged", event.occurredAt);
+    cancelTaskEffects(db, TASKS, id, event.occurredAt, "The bot was deleted.");
+    for (const table of ["files", "task_changes", "requests", "items", "turns", "messages"]) {
+      db.prepare(`DELETE FROM ${table} WHERE task_id IN (${TASKS})`).run(id);
+    }
+    db.prepare("DELETE FROM tasks WHERE bot_id = ?").run(id);
+    // Kept, so a bot made later under its id counts on from it.
+    db.prepare(
+      `INSERT INTO purged_picture_revs (bot_id, rev) SELECT id, picture_rev FROM bots WHERE id = ?
+       ON CONFLICT (bot_id) DO UPDATE SET rev = excluded.rev`,
+    ).run(id);
+    db.prepare("DELETE FROM bots WHERE id = ?").run(id);
+    // Its makes go with it, made or making: their lines went with its tasks.
+    db.prepare("DELETE FROM bot_makes WHERE bot_id = ? OR maker_id = ?").run(id, id);
+  },
+};

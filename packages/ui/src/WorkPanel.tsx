@@ -1,4 +1,5 @@
 import {
+  LabelChangedError,
   browserUse,
   computerWorking,
   gatewayStamp,
@@ -234,6 +235,10 @@ export function WorkPanel({
             : current,
         );
       if (open.field === "name") announce("Couldn't rename");
+      // A label the list, read again, shows changed since the field opened was changed elsewhere:
+      // the field says so in its own colour, not as a refusal. Known by the record, not the words.
+      if (open.field === "label" && now && (now.theme ?? null) !== (open.seen ?? null))
+        throw new LabelChangedError(now.theme ?? null);
       throw failure;
     }
   };
@@ -261,6 +266,8 @@ export function WorkPanel({
   }, []);
   // The Computer tab's mark: a browser call is running in the task (F-139).
   const active = browserUse(transcript).active;
+  // The engine has no Computer tab: it shows the gateway's computer.
+  const engine = connection.engine === true;
 
   return (
     <aside
@@ -336,7 +343,7 @@ export function WorkPanel({
           </div>
         )}
         <TabBar
-          tabs={WORK_TABS.map((each) =>
+          tabs={WORK_TABS.filter((each) => !(engine && each.id === "computer")).map((each) =>
             each.id === "computer" && active ? { ...each, mark: "Computer, in use" } : each,
           )}
           selected={tab}
@@ -423,36 +430,38 @@ export function WorkPanel({
             <p className="work-note">Pick one of {name}'s tasks to see its files.</p>
           )}
         </div>
-        <div
-          role="tabpanel"
-          id="work-tabpanel-computer"
-          aria-labelledby="work-tab-computer"
-          tabIndex={0}
-          hidden={tab !== "computer"}
-        >
-          {task && bot ? (
-            <ComputerTab
-              key={task.key}
-              bridge={bridge}
-              bot={bot}
-              bots={bots}
-              taskKey={task.key}
-              transcript={transcript}
-              computer={computer}
-              connection={connection}
-              working={computerWorking(transcripts)}
-              interactive={interactive}
-              visible={tab === "computer"}
-              announce={announce}
-              onShowInChat={onShowStep}
-              onShowQuestion={onShowQuestion}
-              onRequestAccess={onRequestAccess}
-              onOpenMachines={onOpenMachines}
-            />
-          ) : (
-            <p className="work-note">Pick one of {name}'s tasks to see its computer.</p>
-          )}
-        </div>
+        {!engine && (
+          <div
+            role="tabpanel"
+            id="work-tabpanel-computer"
+            aria-labelledby="work-tab-computer"
+            tabIndex={0}
+            hidden={tab !== "computer"}
+          >
+            {task && bot ? (
+              <ComputerTab
+                key={task.key}
+                bridge={bridge}
+                bot={bot}
+                bots={bots}
+                taskKey={task.key}
+                transcript={transcript}
+                computer={computer}
+                connection={connection}
+                working={computerWorking(transcripts)}
+                interactive={interactive}
+                visible={tab === "computer"}
+                announce={announce}
+                onShowInChat={onShowStep}
+                onShowQuestion={onShowQuestion}
+                onRequestAccess={onRequestAccess}
+                onOpenMachines={onOpenMachines}
+              />
+            ) : (
+              <p className="work-note">Pick one of {name}'s tasks to see its computer.</p>
+            )}
+          </div>
+        )}
         <div
           role="tabpanel"
           id="work-tabpanel-settings"

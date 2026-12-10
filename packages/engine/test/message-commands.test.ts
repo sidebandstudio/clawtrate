@@ -1,0 +1,709 @@
+import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import {
+  ProgramNotFoundError,
+  ScriptedAgent,
+  type AgentAdapter,
+  type ScriptStep,
+} from "@clawtrate/agents";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import {
+  botEffectHandlers,
+  createBotResolver,
+  createTurnRunner,
+  Live,
+  MAX_UNSENT_FILE_BYTES,
+  type EngineRecord,
+  type StoredEvent,
+} from "../src/index.ts";
+import { createSituation } from "../src/situation.ts";
+import { ALREADY_READ } from "../src/turns/commands.ts";
+import { MAX_SENT_FILE_BYTES } from "../src/wire/frames.ts";
+import { BEFORE_HANDED, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import { manualClock, owner, serve, type Frame } from "./socket.ts";
+
+const NOT_WAITING = "That message is not waiting.";
+const NOT_YOURS = "That message is not yours to change.";
+/** A turn that waits until the test lets it go, then answers. */
+const HOLD: ScriptStep[] = [
+  { type: "pause", ms: 1 },
+  { type: "say", pieces: ["Done"] },
+];
+/** A turn its program was given and failed. */
+const FAIL: ScriptStep[] = [{ type: "end", outcome: "failed", failure: { kind: "other" } }];
+const HASH = "a".repeat(64);
+
+/**
+ * A record with a ready bot, Ada, its turn runner whose scripted agent holds each turn until the
+ * test lets it go, and the note ahead of each turn. `launch` false makes the next session fail to
+ * open, as a program that does not start; `notFound` as a program that is not there.
+ */
+async function engine(
+  turns: ScriptStep[][] = Array.from({ length: 10 }, () => HOLD),
+  options: { canSteer?: boolean; steer?: () => Promise<void> } = {},
+) {
+  const path = recordPath();
+  const record = testRecord(path, { newId: randomUUID });
+  const root = tempDir("bots-");
+  const clock = manualClock();
+  clock.advance(10_000);
+  const held: (() => void)[] = [];
+  const agent = new ScriptedAgent({
+    turns,
+    clock: { sleep: () => new Promise<void>((resolve) => held.push(resolve)) },
+    capabilities: { canSteer: options.canSteer === true },
+  });
+  /** Each steer's text and links, and whether its message had the handover mark then. */
+  const steers: { text: string; links: unknown; marked: boolean }[] = [];
+  /** What each turn was given: its text and the note ahead of it. */
+  const given: { text: string; context: string | undefined; links: unknown }[] = [];
+  /** Runs one statement on the record's file, apart from the record; a read's first row. */
+  const sql = (statement: string, ...values: (string | number)[]) => {
+    const db = new DatabaseSync(path);
+    try {
+      return db.prepare(statement).get(...values);
+    } finally {
+      db.close();
+    }
+  };
+  const control = { launch: true, notFound: false };
+  const adapter: AgentAdapter = {
+    kind: agent.kind,
+    capabilities: () => agent.capabilities(),
+    async openSession(input) {
+      if (!control.launch) throw new Error("The program would not start.");
+      if (control.notFound) throw new ProgramNotFoundError("Not on this computer.");
+      const session = await agent.openSession(input);
+      return {
+        subscribe: (listener) => session.subscribe(listener),
+        startTurn: (turn) => (
+          given.push({ text: turn.text, context: turn.context, links: turn.links }),
+          session.startTurn(turn)
+        ),
+        async steerTurn(steer) {
+          const marked = sql("SELECT handed_at FROM messages WHERE text = ?", steer.text);
+          steers.push({ text: steer.text, links: steer.links, marked: marked?.handed_at != null });
+          await options.steer?.();
+          return session.steerTurn(steer);
+        },
+        interruptTurn: () => session.interruptTurn(),
+        respond: (answer) => session.respond(answer),
+        close: () => session.close(),
+      };
+    },
+  };
+  const runner = createTurnRunner({
+    record,
+    agents: new Map([["codex", adapter]]),
+    resolveBot: createBotResolver({ record, botsRoot: root, rules: "" }),
+    live: new Live(),
+    clock,
+    situation: createSituation({ record, botsRoot: root, clock }),
+  });
+  onTestFinished(() => runner.close());
+  const worker = record.startWorker({
+    handlers: { ...botEffectHandlers(record, root), ...runner.handlers },
+    now: clock.now,
+  });
+  let n = 0;
+  const commit = (kind: string, payload: Frame, id = `test-${++n}`) =>
+    record.commit({ id, kind, payload, at: clock.now() });
+  commit("bot.create", { name: "Ada", job: "", agent: "codex" });
+  await worker.drain();
+  const task = (title: string) =>
+    String(commit("task.create", { botId: "ada", title }).events[0]?.taskId);
+  const taskId = task("Plan");
+  /** A person's message to the task: its id. */
+  const send = (payload: Frame = {}) => {
+    const result = commit("message.send", { taskId, text: "Hello", ...payload });
+    expect(result.receipt.error).toBeNull();
+    return String(result.receipt.made[0]);
+  };
+  const put = (name: string, size: number, inTask = taskId) => {
+    const payload = { taskId: inTask, name, type: "text/plain", size, hash: HASH };
+    const file = commit("file.put", payload);
+    expect(file.receipt.error).toBeNull();
+    return String((file.events[0]?.payload.file as { id: string }).id);
+  };
+  const turnOf = (messageId: string) =>
+    record.view((state) => state.turnOfMessage(messageId))?.status;
+  const message = (id: string) => record.view((state) => state.message(id));
+  /** Lets the turn waiting go, once it waits. */
+  const release = async () => {
+    await vi.waitFor(() => expect(held.length).toBeGreaterThan(0));
+    held.shift()?.();
+  };
+  const row = (messageId: string) => sql("SELECT * FROM messages WHERE id = ?", messageId);
+  /** As a message the person wrote that no client sent: an answer sent as a new message. */
+  const notByClient = (messageId: string) =>
+    sql("UPDATE messages SET by_client = 0 WHERE id = ? RETURNING id", messageId);
+  return {
+    path,
+    record,
+    clock,
+    worker,
+    control,
+    given,
+    commit,
+    task,
+    taskId,
+    send,
+    put,
+    turnOf,
+    message,
+    release,
+    row,
+    sql,
+    notByClient,
+    steers,
+  };
+}
+
+const refusal = (result: { receipt: { status: string; error: string | null } }) =>
+  result.receipt.status === "refused" ? result.receipt.error : "accepted";
+
+describe("deleting a message that never ran", () => {
+  it("removes a message whose program would not start, with its turn, files and links", async () => {
+    const e = await engine();
+    const budget = e.task("Budget");
+    const fileId = e.put("notes.txt", 10);
+    e.control.launch = false;
+    const messageId = e.send({ files: [fileId], links: [budget] });
+    await vi.waitFor(() => expect(e.turnOf(messageId)).toBe("failed"));
+    expect(e.record.snapshot(e.taskId).task?.status).toBe("failed");
+
+    const deleted = e.commit("message.delete", { messageId }, "delete-1");
+    expect(refusal(deleted)).toBe("accepted");
+    expect(deleted.events.map((event) => event.kind)).toEqual(["turn.cancelled"]);
+    const after = e.record.snapshot(e.taskId);
+    expect([after.messages, after.turns, after.task?.status]).toEqual([[], [], "idle"]);
+    expect(e.record.view((state) => state.storedFile(fileId))).toBeUndefined();
+    expect(e.row(messageId)).toBeUndefined();
+
+    // The same command again answers as before and writes nothing; another finds nothing.
+    const sequence = after.sequence;
+    expect(e.commit("message.delete", { messageId }, "delete-1")).toMatchObject({
+      committed: false,
+      receipt: { status: "accepted" },
+    });
+    expect(refusal(e.commit("message.delete", { messageId }))).toBe("That message does not exist.");
+    expect(e.record.snapshot(e.taskId).sequence).toBe(sequence);
+  });
+
+  it("refuses a message that ran, runs or waits, a bot's and a check-in's, and changes nothing", async () => {
+    const e = await engine([HOLD, FAIL, HOLD, HOLD]);
+    const ran = e.send({ text: "First" });
+    await vi.waitFor(() => expect(e.turnOf(ran)).toBe("running"));
+    const waiting = e.send({ text: "Second" });
+    const before = e.record.snapshot(e.taskId);
+    expect(refusal(e.commit("message.delete", { messageId: ran }))).toBe(ALREADY_READ);
+    expect(refusal(e.commit("message.delete", { messageId: waiting }))).toBe(
+      "That message is still waiting. Cancel it.",
+    );
+    expect(e.record.snapshot(e.taskId)).toEqual(before);
+
+    await e.release();
+    // Its program had it and failed: it ran.
+    await vi.waitFor(() => expect(e.turnOf(waiting)).toBe("failed"));
+    await vi.waitFor(() => expect(e.turnOf(ran)).toBe("finished"));
+    const reply = e.record.snapshot(e.taskId).messages.find((each) => each.role === "bot");
+    const checkIn = e.commit("checkin.create", {
+      botId: "ada",
+      name: "Morning",
+      text: "Plan the day.",
+      schedule: { kind: "once", at: e.clock.now() + 3_600_000 },
+    }).events[0]?.payload.checkIn as { id: string };
+    const fired = e.commit("checkin.run", { checkInId: checkIn.id }).events;
+    const byCheckIn = String(fired.find((each) => each.kind === "message.sent")?.payload.messageId);
+    const ended = e.record.snapshot(e.taskId);
+    for (const [messageId, reason] of [
+      [ran, ALREADY_READ],
+      [waiting, ALREADY_READ],
+      [reply?.id ?? "", NOT_YOURS],
+      [byCheckIn, NOT_YOURS],
+    ] as const) {
+      expect(refusal(e.commit("message.delete", { messageId })), messageId).toBe(reason);
+    }
+    expect(e.record.snapshot(e.taskId)).toEqual(ended);
+  });
+});
+
+describe("taking a queued message back", () => {
+  it("removes it and puts its files back unsent under the same ids, keeping none of its words", async () => {
+    const e = await engine();
+    const server = await serve(e.record, { clock: e.clock });
+    const peer = await owner(server.port);
+    const budget = e.task("Budget");
+    e.send({ text: "First" });
+    await vi.waitFor(() => expect(e.record.snapshot(e.taskId).turns[0]?.status).toBe("running"));
+    const notes = e.put("notes.txt", 10);
+    const plan = e.put("plan.txt", 20);
+    const words = "Words only the person keeps";
+    const queued = e.send({ text: words, files: [notes, plan], links: [budget] });
+    expect(e.record.view((state) => state.unsentFileBytes())).toBe(0);
+    e.clock.advance(60_000);
+
+    const back = {
+      t: "command",
+      id: "back-1",
+      kind: "queued.take-back",
+      payload: { messageId: queued },
+    };
+    peer.send(back);
+    const answer = await peer.next();
+    expect(answer).toEqual({
+      t: "result",
+      id: "back-1",
+      ok: true,
+      committed: true,
+      sequence: expect.any(Number),
+      made: [],
+    });
+    expect(e.message(queued)).toBeUndefined();
+    expect(e.turnOf(queued)).toBeUndefined();
+    expect(e.record.snapshot(e.taskId).turns).toHaveLength(1);
+    // No receipt, event, row or effect keeps its words.
+    const db = new DatabaseSync(e.path);
+    for (const table of ["receipts", "events", "messages", "effects"]) {
+      expect(JSON.stringify(db.prepare(`SELECT * FROM ${table}`).all()), table).not.toContain(
+        words,
+      );
+    }
+    db.close();
+    // Put and not sent, kept from now as a file just put is.
+    for (const id of [notes, plan]) {
+      expect(e.record.view((state) => state.storedFile(id))).toMatchObject({
+        messageId: null,
+        createdAt: e.clock.now(),
+      });
+    }
+    expect(e.record.view((state) => state.unsentFileBytes())).toBe(30);
+    // A repeat answers as any repeated command does.
+    peer.send(back);
+    expect(await peer.next()).toEqual({ ...answer, committed: false });
+
+    // Sent again in a new message, or dropped.
+    const again = e.send({ text: "Again", files: [notes] });
+    expect(e.message(again)?.files).toEqual([
+      { id: notes, name: "notes.txt", type: "text/plain", size: 10 },
+    ]);
+    expect(refusal(e.commit("file.drop", { fileId: plan }))).toBe("accepted");
+    expect(e.record.view((state) => state.unsentFileBytes())).toBe(0);
+  });
+
+  it("refuses a message that is not waiting, and one whose files would be too many unsent", async () => {
+    const e = await engine();
+    const running = e.send({ text: "First" });
+    await vi.waitFor(() => expect(e.turnOf(running)).toBe("running"));
+    expect(refusal(e.commit("queued.take-back", { messageId: running }))).toBe(NOT_WAITING);
+    expect(refusal(e.commit("queued.take-back", { messageId: "no-such" }))).toBe(NOT_WAITING);
+
+    // Half of all that may wait unsent, in this task's message; the other half and a byte put in
+    // other tasks, as a task holds at most a half.
+    const many = MAX_UNSENT_FILE_BYTES / 2 / MAX_SENT_FILE_BYTES;
+    const half = Array.from({ length: many }, (_, n) => e.put(`${n}.bin`, MAX_SENT_FILE_BYTES));
+    const queued = e.send({ text: "Big", files: half });
+    const other = e.task("Other");
+    for (let n = 0; n < many; n++) e.put(`${n}.bin`, MAX_SENT_FILE_BYTES, other);
+    e.put("one.bin", 1, e.task("Third"));
+    const before = e.record.snapshot(e.taskId);
+    expect(refusal(e.commit("queued.take-back", { messageId: queued }))).toBe(
+      "Too many files are waiting to be sent. Send or remove some first.",
+    );
+    expect(e.record.snapshot(e.taskId)).toEqual(before);
+  });
+
+  it("takes back whole or refuses whole when its turn starts at the same moment, either order", async () => {
+    const e = await engine();
+    const first = e.send({ text: "First" });
+    await vi.waitFor(() => expect(e.turnOf(first)).toBe("running"));
+    const fileId = e.put("notes.txt", 10);
+    const taken = e.send({ text: "Taken", files: [fileId] });
+
+    // Taken back as the turn before it ends: its turn never starts.
+    await e.release();
+    expect(refusal(e.commit("queued.take-back", { messageId: taken }))).toBe("accepted");
+    await e.worker.drain();
+    expect(e.given.map((each) => each.text)).toEqual(["First"]);
+    expect(e.record.view((state) => state.storedFile(fileId))?.messageId).toBeNull();
+
+    // Its turn began first: refused, and the message is whole.
+    const started = e.send({ text: "Started", files: [fileId] });
+    await vi.waitFor(() => expect(e.turnOf(started)).toBe("running"));
+    expect(refusal(e.commit("queued.take-back", { messageId: started }))).toBe(NOT_WAITING);
+    expect(e.message(started)?.files).toMatchObject([{ id: fileId }]);
+    expect(e.record.view((state) => state.storedFile(fileId))?.messageId).toBe(started);
+    await e.release();
+    await vi.waitFor(() => expect(e.given.map((each) => each.text)).toEqual(["First", "Started"]));
+  });
+});
+
+describe("unlinking a thread from a sent message", () => {
+  /** A message linking Budget whose turn has finished, and Budget's id. */
+  const linked = async () => {
+    const e = await engine();
+    const budget = e.task("Budget");
+    const messageId = e.send({ text: "See", links: [budget] });
+    await e.release();
+    await vi.waitFor(() => expect(e.turnOf(messageId)).toBe("finished"));
+    return { e, budget, messageId };
+  };
+
+  it("marks it unlinked in the snapshot, the history and its event, and tells the next turn once", async () => {
+    const { e, budget, messageId } = await linked();
+    const events: StoredEvent[] = [];
+    onTestFinished(e.record.subscribe((event) => events.push(event)));
+    e.clock.advance(5000);
+    const at = e.clock.now();
+    expect(refusal(e.commit("message.unlink", { messageId, taskId: budget }))).toBe("accepted");
+    const link = { taskId: budget, name: "Budget", state: "unlinked", unlinkedAt: at };
+    expect(events.map((event) => [event.kind, event.payload])).toEqual([
+      ["message.unlinked", { messageId, taskId: budget, link }],
+    ]);
+    expect(e.message(messageId)?.links).toEqual([link]);
+    const last = e.record.snapshot(e.taskId).messages.at(-1)?.id;
+    const history = e.record.readers()["task.history"]!({
+      taskId: e.taskId,
+      before: last,
+      limit: 5,
+    }) as {
+      value: { messages: { id: string; links: unknown[] }[] };
+    };
+    expect(history.value.messages.find((each) => each.id === messageId)?.links).toEqual([link]);
+    // It stays unlinked whatever becomes of the thread.
+    e.commit("task.delete", { taskId: budget });
+    expect(e.message(messageId)?.links).toEqual([link]);
+
+    // A second time writes nothing.
+    expect(e.commit("message.unlink", { messageId, taskId: budget }).events).toEqual([]);
+
+    const told = 'The person unlinked the thread "Budget": you can no longer read it.';
+    e.send({ text: "Next" });
+    await e.release();
+    e.send({ text: "After" });
+    await e.release();
+    await vi.waitFor(() => expect(e.given).toHaveLength(3));
+    expect(e.given.map((each) => [each.text, each.context?.includes(told)])).toEqual([
+      ["See", false],
+      ["Next", true],
+      ["After", false],
+    ]);
+  });
+
+  it("refuses a message not the person's, a waiting one, and a thread it does not link", async () => {
+    const { e, budget, messageId } = await linked();
+    const reply = e.record.snapshot(e.taskId).messages.find((each) => each.role === "bot");
+    const running = e.send({ text: "Running" });
+    await vi.waitFor(() => expect(e.turnOf(running)).toBe("running"));
+    const waiting = e.send({ text: "Waiting", links: [budget] });
+    const before = e.record.snapshot(e.taskId);
+    for (const [payload, reason] of [
+      [{ messageId: "no-such", taskId: budget }, "That message does not exist."],
+      [{ messageId: reply?.id, taskId: budget }, NOT_YOURS],
+      [{ messageId: waiting, taskId: budget }, "That message is still waiting."],
+      [{ messageId, taskId: e.taskId }, "That message doesn't link that thread."],
+    ] as const) {
+      expect(refusal(e.commit("message.unlink", payload)), JSON.stringify(payload)).toBe(reason);
+    }
+    expect(e.record.snapshot(e.taskId)).toEqual(before);
+  });
+
+  it("opens a record from before with no link unlinked and every turn that is not waiting given", async () => {
+    const { e, budget, messageId } = await linked();
+    e.record.close();
+    const db = new DatabaseSync(e.path);
+    db.exec(BEFORE_HANDED);
+    db.prepare("UPDATE meta SET value = '20' WHERE key = 'schema_version'").run();
+    db.close();
+
+    const after = testRecord(e.path);
+    expect(after.snapshot(e.taskId).messages.find((each) => each.id === messageId)?.links).toEqual([
+      { taskId: budget, name: "Budget", state: "open" },
+    ]);
+    expect(after.view((state) => state.turnOfMessage(messageId))?.handed).toBe(true);
+  });
+});
+
+describe("a person's message no client sent", () => {
+  it("is unlinked while its link reaches a task, and the reach ends", async () => {
+    const e = await engine();
+    const budget = e.task("Budget");
+    const messageId = e.send({ text: "See", links: [budget] });
+    await e.release();
+    await vi.waitFor(() => expect(e.turnOf(messageId)).toBe("finished"));
+    expect(e.notByClient(messageId)).toBeDefined();
+    const reach = () => e.record.view((state) => state.linkReach("ada", e.taskId, budget));
+    expect(reach()).toBe("open");
+    expect(refusal(e.commit("message.unlink", { messageId, taskId: budget }))).toBe("accepted");
+    expect(reach()).toBe("unlinked");
+  });
+
+  it("is deleted when it never ran and taken back while it waits", async () => {
+    const e = await engine();
+    e.control.launch = false;
+    const failed = e.send({ text: "Failed" });
+    await vi.waitFor(() => expect(e.turnOf(failed)).toBe("failed"));
+    e.control.launch = true;
+    const running = e.send({ text: "Running" });
+    await vi.waitFor(() => expect(e.turnOf(running)).toBe("running"));
+    const queued = e.send({ text: "Queued" });
+    for (const id of [failed, queued]) expect(e.notByClient(id)).toBeDefined();
+    expect(refusal(e.commit("message.delete", { messageId: failed }))).toBe("accepted");
+    expect(refusal(e.commit("queued.take-back", { messageId: queued }))).toBe("accepted");
+    expect([e.message(failed), e.message(queued)]).toEqual([undefined, undefined]);
+  });
+});
+
+describe("a steered message", () => {
+  it("is marked given before the program has it, and a link unlinked since is not handed again", async () => {
+    let refuse = (_: Error) => {};
+    const e = await engine(undefined, {
+      canSteer: true,
+      steer: () => new Promise<void>((_, reject) => (refuse = reject)),
+    });
+    const budget = e.task("Budget");
+    const first = e.send({ text: "First" });
+    await vi.waitFor(() => expect(e.turnOf(first)).toBe("running"));
+    const steered = e.send({ text: "Steered", links: [budget] });
+    expect(e.message(steered)?.status).toBe("steered");
+    await vi.waitFor(() => expect(e.steers).toHaveLength(1));
+    expect(e.steers[0]).toMatchObject({ text: "Steered", marked: true });
+
+    // Unlinked once it is given; then the program would not take it, so it gets a turn of its own.
+    expect(refusal(e.commit("message.unlink", { messageId: steered, taskId: budget }))).toBe(
+      "accepted",
+    );
+    refuse(new Error("Not now."));
+    await vi.waitFor(() => expect(e.turnOf(steered)).toBe("queued"));
+    await e.release();
+    await vi.waitFor(() => expect(e.given).toHaveLength(2));
+    const told = 'The person unlinked the thread "Budget": you can no longer read it.';
+    expect(e.given[1]).toMatchObject({ text: "Steered", links: undefined });
+    expect(e.given[1]?.context).toContain(told);
+  });
+
+  it("can't be unlinked before its steer is given, and stays given if it is requeued and fails", () => {
+    const record = testRecord();
+    let n = 0;
+    const commit = (kind: string, payload: Frame) =>
+      record.commit({ id: `c-${++n}`, kind, payload, at: 1000 });
+    const taskId = taskIdOf(createTask(record));
+    const budget = taskIdOf(createTask(record, "create-2"));
+    const first = commit("message.send", { taskId, text: "First" });
+    const firstTurn = String(first.events[0]?.payload.startsTurn);
+    commit("turn.begin", { turnId: firstTurn, canSteer: true });
+    const steered = String(
+      commit("message.send", { taskId, text: "Steered", links: [budget] }).receipt.made[0],
+    );
+    expect(record.view((state) => state.message(steered))?.status).toBe("steered");
+    const unlink = () => refusal(commit("message.unlink", { messageId: steered, taskId: budget }));
+    expect(unlink()).toBe("That message is still waiting.");
+    commit("message.hand", { messageId: steered });
+    expect(unlink()).toBe("accepted");
+
+    // The program would not take it: a turn of its own, which fails before it starts.
+    commit("message.requeue", { messageId: steered });
+    commit("turn.end", { turnId: firstTurn, status: "finished" });
+    const own = String(record.view((state) => state.turnOfMessage(steered))?.id);
+    commit("turn.begin", { turnId: own });
+    commit("turn.end", { turnId: own, status: "failed" });
+    expect(refusal(commit("message.delete", { messageId: steered }))).toBe(ALREADY_READ);
+  });
+});
+
+it("never removes or changes a message that ran: only its link is marked", async () => {
+  const e = await engine([FAIL, HOLD]);
+  const budget = e.task("Budget");
+  const fileId = e.put("notes.txt", 10);
+  const messageId = e.send({ text: "See", files: [fileId], links: [budget] });
+  await vi.waitFor(() => expect(e.turnOf(messageId)).toBe("failed"));
+  const before = e.row(messageId) as Record<string, unknown>;
+
+  expect(refusal(e.commit("message.delete", { messageId }))).toBe(ALREADY_READ);
+  expect(refusal(e.commit("queued.take-back", { messageId }))).toBe(NOT_WAITING);
+  expect(e.row(messageId)).toEqual(before);
+  expect(refusal(e.commit("message.unlink", { messageId, taskId: budget }))).toBe("accepted");
+  const { links_json: links, ...rest } = e.row(messageId) as Record<string, unknown>;
+  const { links_json: linksBefore, ...restBefore } = before;
+  expect(rest).toEqual(restBefore);
+  expect(JSON.parse(String(links))).toEqual([
+    { ...(JSON.parse(String(linksBefore)) as object[])[0], unlinkedAt: e.clock.now() },
+  ]);
+  expect(e.record.view((state) => state.storedFile(fileId))?.messageId).toBe(messageId);
+  expect(e.record.view((state) => state.linkReach("ada", e.taskId, budget))).toBe("unlinked");
+});
+
+/**
+ * The `handed` of the turn `messageId` started, the same in the whole snapshot and in a page of it
+ * (the history's own read); and `message.delete` of the message agrees with it: accepted for a turn
+ * that ended with it false, refused with it true. Last in a test: an accepted delete removes it.
+ */
+function handedAgrees(record: EngineRecord, taskId: string, messageId: string): boolean {
+  const whole = record.snapshot(taskId).turns.find((turn) => turn.messageId === messageId);
+  const paged = record.snapshot(taskId, 100).turns.find((turn) => turn.messageId === messageId);
+  if (whole === undefined) throw new Error("The message started no turn.");
+  expect(paged?.handed).toBe(whole.handed);
+  expect(record.view((state) => state.turnOfMessage(messageId))?.handed).toBe(whole.handed);
+  const ended = whole.status !== "queued" && whole.status !== "running";
+  const deleted = record.commit({
+    id: `delete-${messageId}`,
+    kind: "message.delete",
+    payload: { messageId },
+    at: 9000,
+  });
+  expect(refusal(deleted)).toBe(ended && !whole.handed ? "accepted" : ALREADY_READ);
+  return whole.handed;
+}
+
+/** A record with two tasks, and commands sent to it as a person and the turn runner send them. */
+function turnsRecord(path = recordPath()) {
+  const record = testRecord(path);
+  let n = 0;
+  const commit = (kind: string, payload: Frame) =>
+    record.commit({ id: `${kind}-${++n}`, kind, payload, at: 1000 + n });
+  const taskId = taskIdOf(createTask(record));
+  const other = taskIdOf(createTask(record, "create-2"));
+  /** A person's message: its id and its turn's. */
+  const send = (text: string, inTask = taskId) => {
+    const sent = commit("message.send", { taskId: inTask, text });
+    return {
+      messageId: String(sent.receipt.made[0]),
+      turnId: String(sent.events[0]?.payload.startsTurn),
+    };
+  };
+  const turnEvents = (kind: string) =>
+    record
+      .eventsAfter(0)
+      .filter((event) => event.kind === kind)
+      .map((event) => event.payload.handed);
+  return { record, commit, taskId, other, send, turnEvents };
+}
+
+describe("whether a turn reached the agent's program", () => {
+  it("is false for a turn whose program is not found, everywhere a turn is given, and its message goes", async () => {
+    const e = await engine();
+    const events: StoredEvent[] = [];
+    onTestFinished(e.record.subscribe((event) => events.push(event)));
+    e.control.notFound = true;
+    const messageId = e.send({ text: "Hello" });
+    await vi.waitFor(() => expect(e.turnOf(messageId)).toBe("failed"));
+    expect(e.record.view((state) => state.turnOfMessage(messageId))).toMatchObject({
+      failureKind: "not-found",
+      handed: false,
+    });
+    const turnEvents = events.filter((event) => event.kind.startsWith("turn."));
+    expect(turnEvents.map((event) => [event.kind, event.payload.handed])).toEqual([
+      ["turn.began", false],
+      ["turn.ended", false],
+    ]);
+    expect(handedAgrees(e.record, e.taskId, messageId)).toBe(false);
+    expect(e.message(messageId)).toBeUndefined();
+  });
+
+  it("is true from the moment its message is given, for a turn that then fails, and its message stays", async () => {
+    const e = await engine([FAIL]);
+    const events: StoredEvent[] = [];
+    onTestFinished(e.record.subscribe((event) => events.push(event)));
+    const messageId = e.send({ text: "Hello" });
+    await vi.waitFor(() => expect(e.turnOf(messageId)).toBe("failed"));
+    const turnEvents = events.filter((event) => event.kind.startsWith("turn."));
+    expect(turnEvents.map((event) => [event.kind, event.payload.handed])).toEqual([
+      ["turn.began", false],
+      ["turn.handed", true],
+      ["turn.ended", true],
+    ]);
+    expect(handedAgrees(e.record, e.taskId, messageId)).toBe(true);
+    expect(e.message(messageId)).toBeDefined();
+  });
+
+  it("is false for a turn stopped before its message was given; one stopped while queued is gone", () => {
+    const { record, commit, taskId, send, turnEvents } = turnsRecord();
+    const waiting = send("Waiting");
+    expect(record.view((state) => state.turnOfMessage(waiting.messageId))?.handed).toBe(false);
+    commit("turn.stop", { turnId: waiting.turnId });
+    expect(record.view((state) => state.message(waiting.messageId))).toBeUndefined();
+    expect(record.snapshot(taskId).turns).toEqual([]);
+
+    const starting = send("Starting");
+    commit("turn.begin", { turnId: starting.turnId });
+    commit("turn.stop", { turnId: starting.turnId });
+    commit("turn.end", { turnId: starting.turnId, status: "stopped" });
+    expect(turnEvents("turn.stopping")).toEqual([false]);
+    expect(turnEvents("turn.ended")).toEqual([false]);
+    expect(handedAgrees(record, taskId, starting.messageId)).toBe(false);
+  });
+
+  it("is what each turn the engine finds at a restart had, given or not", () => {
+    const { record, commit, taskId, other, send, turnEvents } = turnsRecord();
+    const opening = send("Opening");
+    commit("turn.begin", { turnId: opening.turnId });
+    const given = send("Given", other);
+    commit("turn.begin", { turnId: given.turnId });
+    commit("turn.hand", { turnId: given.turnId });
+    commit("turns.recover", {});
+    expect(turnEvents("turn.ended")).toEqual([false, true]);
+    expect(handedAgrees(record, other, given.messageId)).toBe(true);
+    expect(handedAgrees(record, taskId, opening.messageId)).toBe(false);
+  });
+
+  it("is on no row of a queued message steered into the running turn, and true on the turn it gets back", () => {
+    const { record, commit, taskId, send, turnEvents } = turnsRecord();
+    const first = send("First");
+    const queued = send("Queued");
+    commit("turn.begin", { turnId: first.turnId, canSteer: true });
+    commit("turn.hand", { turnId: first.turnId });
+    commit("queued.send-now", { messageId: queued.messageId });
+    // Its queued turn's row is gone: the message is part of the running turn, which has no say.
+    expect(record.view((state) => state.turnOfMessage(queued.messageId))).toBeUndefined();
+    expect(record.snapshot(taskId).turns.map((turn) => turn.id)).toEqual([first.turnId]);
+    expect(refusal(commit("message.delete", { messageId: queued.messageId }))).toBe(ALREADY_READ);
+
+    // Given, then the program would not take it: its own turn starts out given.
+    commit("message.hand", { messageId: queued.messageId });
+    commit("message.requeue", { messageId: queued.messageId });
+    expect(turnEvents("turn.queued")).toEqual([true]);
+    const own = String(record.view((state) => state.turnOfMessage(queued.messageId))?.id);
+    commit("turn.end", { turnId: first.turnId, status: "finished" });
+    commit("turn.begin", { turnId: own });
+    commit("turn.end", { turnId: own, status: "failed" });
+    expect(handedAgrees(record, taskId, queued.messageId)).toBe(true);
+  });
+
+  it("gives a record made before it the same answers as message.delete", () => {
+    const path = recordPath();
+    const made = turnsRecord(path);
+    const { commit } = made;
+    const ended = (text: string, status: string, given: boolean, inTask = made.taskId) => {
+      const { messageId, turnId } = made.send(text, inTask);
+      commit("turn.begin", { turnId });
+      if (given) commit("turn.hand", { turnId });
+      commit("turn.end", { turnId, status });
+      return messageId;
+    };
+    const cases = [
+      [ended("Never", "failed", false), false],
+      [ended("Read", "failed", true), true],
+      [ended("Done", "finished", true), true],
+      [ended("Stopped", "stopped", false), false],
+    ] as const;
+    // A step without the mark, as a turn from before the mark has: it ran.
+    const { messageId: stepped, turnId } = made.send("Stepped", made.other);
+    commit("turn.begin", { turnId });
+    commit("turn.item", {
+      turnId,
+      itemId: "i1",
+      kind: "tool_call",
+      status: "completed",
+      title: "Read",
+    });
+    commit("turn.end", { turnId, status: "failed" });
+    made.record.close();
+
+    const opened = testRecord(path, { newId: randomUUID });
+    for (const [messageId, handed] of cases) {
+      expect(handedAgrees(opened, made.taskId, messageId), messageId).toBe(handed);
+    }
+    expect(handedAgrees(opened, made.other, stepped)).toBe(true);
+  });
+});

@@ -12,6 +12,7 @@ import {
   type BridgeCommand,
   type ClawtrateClient,
   type ClawtrateState,
+  type MenuRow,
   type Task,
 } from "@clawtrate/core";
 import { createElement, useSyncExternalStore } from "react";
@@ -208,6 +209,10 @@ type Screen = {
   refuse?: (command: BridgeCommand) => Error | null;
   /** The host's redactor (`Secrets.redact`): none by default. */
   redact?: (text: string) => string;
+  /** The app runs on an engine (`Runtime.engine`). */
+  engine?: boolean;
+  /** The task's bot, `BOT` unless named. */
+  bot?: typeof BOT;
 };
 type Drawn = {
   renderer: ReactTestRenderer;
@@ -228,6 +233,7 @@ async function draw(
   const commands: BridgeCommand[] = [];
   let refuse = screen.refuse;
   const runtime = {
+    ...(screen.engine && { engine: true }),
     client,
     send: (command: BridgeCommand) => {
       commands.push(command);
@@ -239,14 +245,14 @@ async function draw(
     drafts,
     attached: createAttached(attachments, { read: async () => "", remove: () => {} }),
   } as unknown as Runtime;
-  function Live({ task, newTask, state: shape }: Screen) {
+  function Live({ task, newTask, state: shape, bot = BOT }: Screen) {
     const live = useSyncExternalStore(client.store.subscribe, client.store.get);
     const state = shape ? shape(live) : live;
     const body = newTask
-      ? createElement(NewTask, { state, bot: BOT, onBack: () => {}, onCreated: () => {} })
+      ? createElement(NewTask, { state, bot, onBack: () => {}, onCreated: () => {} })
       : createElement(Chat, {
           state,
-          bot: BOT,
+          bot,
           task: task ?? TASK,
           now: 0,
           onBack: () => {},
@@ -322,7 +328,7 @@ describe("F-649: task keys in the iPhone composer", () => {
   const backupRow = "Backups, Task, Otto";
   const tripRow = "Travel plans, Task, Otto";
 
-  async function taskPicker() {
+  async function taskPicker(screen: Screen = {}) {
     const gateway = identifiedGateway(identity);
     const tasks = new Map(
       [TASK, OTHER, trip].map((task) => [
@@ -338,9 +344,15 @@ describe("F-649: task keys in the iPhone composer", () => {
       session: tasks.get((params as { key: string }).key) ?? null,
     });
     lists(gateway);
+    let made = 0;
+    gateway.handlers["sessions.create"] = () => ({
+      ok: true,
+      key: `agent:otto:fresh-${++made}`,
+      sessionId: `s-${made}`,
+    });
     const { client } = await openTask({ gateway });
     const store = memoryStorage();
-    const drawn = await draw(client, {}, createDrafts(store, client.store));
+    const drawn = await draw(client, screen, createDrafts(store, client.store));
     await focus(drawn);
     return {
       drawn,
@@ -389,6 +401,60 @@ describe("F-649: task keys in the iPhone composer", () => {
     ).toHaveLength(0);
     await press(one(drawn, "composer-task-remove"));
     expect(drawn.drafts.taskKeys(key)).toEqual([]);
+    client.stop();
+  });
+
+  /** Each command of this type that was sent, by the tasks it links: "none" without the field. */
+  const linkKeysOf = (drawn: Drawn, type: "sendMessage" | "createTask") =>
+    drawn.commands.flatMap((command) =>
+      command.type === type ? ["linkKeys" in command ? command.linkKeys : "none"] : [],
+    );
+  /** Send's sheet, opened with a long press, and the choice made from it. */
+  const fromSendSheet = async (drawn: Drawn, choice: string) => {
+    await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
+    const sheet = native.sheets.at(-1)!;
+    await act(async () => sheet.choose(sheet.options.options.indexOf(choice)));
+    await flush();
+  };
+
+  it("names the chips' tasks on a send and on Start as new task, and only with chips", async () => {
+    const { drawn, client } = await taskPicker();
+    const linkBackups = async (words: string) => {
+      await typeAt(drawn, "@Back");
+      await flush();
+      await choose(drawn, backupRow);
+      await typeAt(drawn, words);
+      await flush();
+    };
+    await typeAt(drawn, "Plain words");
+    await press(one(drawn, "send"));
+    await flush();
+    await linkBackups("Read this");
+    await press(one(drawn, "send"));
+    await flush();
+    expect(linkKeysOf(drawn, "sendMessage")).toEqual(["none", [OTHER.key]]);
+
+    await typeAt(drawn, "A fresh start");
+    await fromSendSheet(drawn, "Start as new task");
+    await linkBackups("A fresh start with this");
+    await fromSendSheet(drawn, "Start as new task");
+    expect(linkKeysOf(drawn, "createTask")).toEqual(["none", [OTHER.key]]);
+    client.stop();
+  });
+
+  it("names the chips' tasks on a new task's first message, and only with chips", async () => {
+    const { drawn, client } = await taskPicker({ newTask: true });
+    await typeAt(drawn, "Plain words");
+    await press(one(drawn, "send"));
+    await flush();
+    await typeAt(drawn, "@Back");
+    await flush();
+    await choose(drawn, backupRow);
+    await typeAt(drawn, "Read this");
+    await flush();
+    await press(one(drawn, "send"));
+    await flush();
+    expect(linkKeysOf(drawn, "createTask")).toEqual(["none", [OTHER.key]]);
     client.stop();
   });
 
@@ -644,6 +710,97 @@ describe('the "/" menu on iPhone (F-071)', () => {
     expect(gateway.calls("skills.library.activate")).toEqual([]);
     expect(gateway.calls("device.scopes.requestUpgrade")).toEqual([]);
     client.stop();
+  });
+
+  it("on the engine offers no library skill to attach, and a gateway still does", async () => {
+    for (const engine of [false, true]) {
+      const { client, gateway } = await openTask({ client: PHONE_CLIENT });
+      lists(gateway);
+      gateway.handlers["skills.library.list"] = () => library([tide], [moon]);
+      const drawn = await draw(client, { engine });
+      await focus(drawn);
+      await typeAt(drawn, "/");
+      await flush();
+      expect(rows(drawn).includes("moon-phase, Your skill")).toBe(!engine);
+      expect(rows(drawn)).toContain(SLASH_ROWS[0]);
+      if (engine)
+        expect(drawn.commands.map(({ type }) => type)).not.toContain("attachLibrarySkill");
+      client.stop();
+    }
+  });
+
+  // The engine's "/" rows (`slashRows`): the bot's own skills first, then the agent's, each saying whose.
+  const ENGINE_ROWS: MenuRow[] = [
+    { kind: "skill", name: "tidy", description: "Tidy the desk.", insert: "/tidy", source: "bot" },
+    { kind: "skill", name: "review", description: null, insert: "/review", source: "agent" },
+    { kind: "command", name: "compact", description: null, insert: "/compact", source: "agent" },
+  ];
+  const ownMarks = (drawn: Drawn) => all(drawn, "composer-menu-own").map(textOf);
+
+  it("on the engine marks the bot's own skill with its name and \"'s own\", and the agent's rows not at all, in the engine's order; a gateway's rows keep their tags", async () => {
+    for (const engine of [false, true]) {
+      const { client, gateway } = await openTask();
+      lists(gateway);
+      if (engine) vi.spyOn(client, "readComposerMenu").mockResolvedValue(ENGINE_ROWS);
+      const drawn = await draw(client, { engine });
+      await focus(drawn);
+      await typeAt(drawn, "/");
+      await flush();
+      if (engine) {
+        expect(rows(drawn)).toEqual(["/tidy, Otto's own, Tidy the desk.", "/review", "/compact"]);
+        expect(ownMarks(drawn)).toEqual(["Otto's own"]);
+      } else {
+        expect(rows(drawn)).toEqual(SLASH_ROWS);
+        expect(ownMarks(drawn)).toEqual([]);
+      }
+      client.stop();
+    }
+  });
+
+  it('on the engine cuts a long bot name in the middle, so "\'s own" stays attached to its end', async () => {
+    const { client, gateway } = await openTask();
+    lists(gateway);
+    vi.spyOn(client, "readComposerMenu").mockResolvedValue(ENGINE_ROWS);
+    const name = "Bartholomew the Exceedingly Thorough Quarterly Reconciler";
+    const drawn = await draw(client, { engine: true, bot: { ...BOT, name } });
+    await focus(drawn);
+    await typeAt(drawn, "/");
+    await flush();
+    // One line, cut in the middle: its start and its end stay, "'s own" with the name's end.
+    const texts = one(drawn, "composer-menu-own").findAllByType("Text" as never);
+    expect(texts).toHaveLength(1);
+    expect(textOf(texts[0]!)).toBe(`${name}'s own`);
+    expect(texts[0]!.props).toMatchObject({ numberOfLines: 1, ellipsizeMode: "middle" });
+    expect(rows(drawn)[0]).toBe(`/tidy, ${name}'s own, Tidy the desk.`);
+    client.stop();
+  });
+
+  it('on the engine a chosen skill\'s chip reads "Skill", whoever\'s it is, and a command keeps "Command"; a gateway\'s skill keeps "Bot skill"', async () => {
+    const chipWords = (drawn: Drawn) =>
+      textOf(one(drawn, "token-chip").findAllByType("Text" as never)[0]!);
+    for (const engine of [false, true]) {
+      const { client, gateway } = await openTask();
+      lists(gateway);
+      if (engine) vi.spyOn(client, "readComposerMenu").mockResolvedValue(ENGINE_ROWS);
+      const drawn = await draw(client, { engine });
+      await focus(drawn);
+      const picks = engine
+        ? [
+            ["/tidy, Otto's own, Tidy the desk.", "Skill, /tidy"],
+            ["/review", "Skill, /review"],
+            ["/compact", "Command, /compact"],
+          ]
+        : [["/weather, Bot skill, Get the weather.", "Bot skill, /weather"]];
+      for (const [row, label] of picks) {
+        await typeAt(drawn, "/");
+        await flush();
+        await choose(drawn, row!);
+        expect(chip(drawn)).toBe(label);
+        expect(chipWords(drawn)).toBe(label!.split(", ")[0]);
+        await press(one(drawn, "token-chip-remove"));
+      }
+      client.stop();
+    }
   });
 
   async function pendingSelection(redact = (value: string) => value) {

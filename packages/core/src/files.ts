@@ -349,6 +349,8 @@ export type TaskFileList = {
   files: TaskFile[];
   /** Files the gateway listed that did not fit this answer. */
   omitted: number;
+  /** On the engine: the task changed more files than its list holds, so their count is unknown. */
+  incomplete?: true;
   /** When the gateway answered. */
   checkedAt: number;
 };

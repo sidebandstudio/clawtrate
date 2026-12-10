@@ -8,6 +8,8 @@ import { Directory, Paths } from "expo-file-system";
 import { requestCameraPermissionsAsync } from "expo-image-picker";
 import * as SecureStore from "expo-secure-store";
 import { Settings, type ViewProps } from "react-native";
+import { devEngineHint, type DevEngineHint, type SimulatorCheck } from "./dev-engine.ts";
+import { createEngineSessions, type EngineSessions } from "./engine-session.ts";
 import { approvalInstructionsFor, devGatewayHint, type DevGatewayHint } from "./dev-gateway.ts";
 import { createHostFetch, type NativeFetch } from "./fetch.ts";
 import { createSetupSocketFactory, type NativeSetupSocket } from "./setup-socket.ts";
@@ -53,6 +55,14 @@ export type IosHost = {
   createSetupSocket: WebSocketFactory;
   gateways: GatewayStore;
   devGateway: DevGatewayHint | null;
+  /** An engine the app runs on instead of a gateway, named only by the Simulator checks. */
+  devEngine: DevEngineHint | null;
+  /** The engine session this phone joined by a code, in the Keychain. */
+  engineSessions: EngineSessions;
+  /** The model's machine identifier, such as "iPhone18,3". */
+  deviceModel: () => string | null;
+  /** The app runs in the iOS Simulator, which shares its computer's loopback. */
+  simulator: boolean;
   secrets: Secrets;
   /** This install has run before: a saved gateway is its own choice. */
   installedBefore: boolean;
@@ -126,10 +136,16 @@ export function createIosHost(): IosHost {
   const camera = requireNativeModule<CameraCheck>("ClawtrateCamera");
   const pickers = createPickers(camera);
   pickers.sweep();
-  const fetch = requireNativeModule<NativeFetch & NativeSetupSocket>("ClawtrateFetch");
+  const fetch = requireNativeModule<
+    NativeFetch & NativeSetupSocket & SimulatorCheck & { deviceModel(): string }
+  >("ClawtrateFetch");
   return {
     createSetupSocket: createSetupSocketFactory(fetch),
     devGateway,
+    devEngine: devEngineHint(fetch),
+    engineSessions: createEngineSessions(SecureStore, accessible, secrets.learn),
+    deviceModel: () => fetch.deviceModel(),
+    simulator: fetch.isSimulator(),
     gateways,
     secrets,
     installedBefore: Settings.get(INSTALL_MARK) === "1",

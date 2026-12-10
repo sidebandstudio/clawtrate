@@ -34,7 +34,7 @@ export const FAST_MODE_LABEL = "Fast mode";
 /** The one line of what it costs, under the bot's switch: no number, no figure for the speed. */
 /** True both on a plan, whose limit it spends faster, and on an account billed per token. */
 export const FAST_MODE_COST =
-  "Fast mode is quicker and costs more: on a plan it uses your limit faster.";
+  "Quicker and costs more: it uses your limit faster, or you pay extra.";
 
 /** A speed as the gateway's protocol sends it; null for anything else. */
 export function readFastMode(value: unknown): FastMode | null {
@@ -52,6 +52,14 @@ export function fastModeStateWords(mode: FastMode | null | undefined): string {
 
 export function taskFastAnnouncement(mode: FastMode | null | undefined): string {
   return `${fastModeStateWords(mode)} for this task`;
+}
+
+/** Fast mode turned on for a bot whose model, by its agent's list, can't run fast: nothing was sent. */
+export const NO_FAST_MODE = "This model doesn't offer fast mode.";
+
+/** What the bot's pane says in the switch's place then, by the name the model menu shows. */
+export function noFastModeWords(model: string): string {
+  return `${model} doesn't offer fast mode.`;
 }
 
 export function fastModeFailure(reason: string): string {

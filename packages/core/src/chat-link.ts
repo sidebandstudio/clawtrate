@@ -27,7 +27,13 @@ export type ChatLink = { bot: string; gateway: string; text: string };
  * deliveries of the same link apart: each gets its own validation and choice.
  */
 export type ChatLinkDelivery =
-  { id: number; status: "valid"; link: ChatLink } | { id: number; status: "invalid" };
+  | { id: number; status: "valid"; link: ChatLink }
+  | { id: number; status: "invalid" }
+  /**
+   * Another computer's setup link (`clawtrate://pair?…`), read and written again by the host: it
+   * opens Connect to another computer with it filled in, and connects nothing by itself.
+   */
+  | { id: number; status: "pair"; link: string };
 
 /** The link's values, or null when any rule of docs/design/links.md section 1 fails. */
 export function parseChatLink(raw: string): ChatLink | null {

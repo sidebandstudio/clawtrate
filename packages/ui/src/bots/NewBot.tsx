@@ -18,6 +18,7 @@ import {
   cleanJob,
   firstChoice,
   MAX_BOT_JOB_CHARS,
+  nameTaken,
   NEEDS_A_JOB,
   STARTER_BOTS,
   type StarterBot,
@@ -37,7 +38,8 @@ import { requestBotSettings } from "./settings-request.ts";
 import { Connect } from "./Connect.tsx";
 import { Dialog } from "./Dialog.tsx";
 import { useFindAccounts } from "./FoundAccounts.tsx";
-import { AdminBar, GrantedBar, Note, useAnnouncer, useGranted } from "./parts.tsx";
+import { AdminBar, GrantedBar, Note, useAnnouncer, useGranted, Wait } from "./parts.tsx";
+import { systemName } from "../help-prompt.ts";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import {
   FINISH_AND_CREATE,
@@ -67,6 +69,7 @@ import {
   JOB_EXAMPLE,
   jobGiven,
   JOB_PROMPT,
+  MADE_SETUP_ASK,
   setupAskFor as setupFor,
   type SetupAsk,
 } from "./setup-ask.ts";
@@ -75,6 +78,9 @@ import {
   defaultAccount,
   defaultRef,
   effortFor,
+  engineCreateLine,
+  engineState,
+  engineWaitLine,
   firstNewBotAccount,
   gatewayLine,
   sharedAccounts,
@@ -84,6 +90,7 @@ import {
   firstEffort,
   firstBotModel,
   firstModel,
+  modelsOf,
   providerName,
   recoveredSignInAccount,
 } from "./words.ts";
@@ -181,6 +188,10 @@ export function NewBot({
       : "look",
   );
   const [jobMissing, setJobMissing] = useState(false);
+  // On the engine, its refusal of Create, said under the name until the name is edited.
+  const [nameRefused, setNameRefused] = useState<string | null>(null);
+  // On the engine, any other refusal of Create: said above Create, until the next press.
+  const [createRefused, setCreateRefused] = useState<string | null>(null);
   const jobRef = useRef<HTMLTextAreaElement>(null);
   const [announcer, announce] = useAnnouncer();
   const [pictureFailed, setPictureFailed] = useState(false);
@@ -258,6 +269,13 @@ export function NewBot({
   const previewRef = useRef<HTMLSpanElement>(null);
   const granted = useGranted(connection);
   const admin = connection.canAdmin;
+  // On the engine: no gateway to choose or connect through, and the computer its bots run on.
+  const engine = connection.engine ? { computer: connection.computer ?? "this computer" } : null;
+  // On the engine, why a bot can't be made here yet, on the waiting line: never an empty body.
+  const engineWait = (why: Parameters<typeof engineWaitLine>[0]) => (
+    <Wait>{engineWaitLine(why, connection.computer, systemName(globalThis.navigator))}</Wait>
+  );
+  const cantMake = connection.status === "connected" && !admin ? "no-manage" : "reconnecting";
   const [now] = useState(() => Date.now());
   const keepFirstDraft = (
     name: string,
@@ -329,7 +347,8 @@ export function NewBot({
 
   // Past the look only with a job: the bot is never made without one by this path.
   const toAccount = () => {
-    if (pictureBusy) return;
+    // Not on with a name the engine refused, until it is edited.
+    if (pictureBusy || nameRefused !== null) return;
     if (!jobGiven(draft.job)) {
       setJobMissing(true);
       jobRef.current?.focus();
@@ -471,8 +490,11 @@ export function NewBot({
     preparing ||
     accounts.creation?.status === "creating" ||
     accounts.creation?.status === "checking";
+  // On the engine the person's choice stands while it can't answer: the other agent never takes
+  // its place by itself.
   const gone =
     first &&
+    !engine &&
     ready &&
     canSubmitHere &&
     admin &&
@@ -507,7 +529,8 @@ export function NewBot({
     setConnectReadAt(connection.connectedAt);
     setKnownAtConnect(candidates.map((account) => account.id));
     setFirstConnect(
-      attempt === null &&
+      !engine &&
+        attempt === null &&
         // The sheet's own sign-in's ending is shown again on the tiles; another screen's isn't,
         // and the account it may have saved is offered to be named instead.
         ((signInUnsure && !foreignSignIn && signedIn === null) ||
@@ -603,6 +626,7 @@ export function NewBot({
   }, [rereading, rereadOn]);
   const showFirstConnect =
     first &&
+    !engine &&
     firstConnect === true &&
     connection.gatewayUrl === gateway &&
     connection.target === target &&
@@ -705,9 +729,13 @@ export function NewBot({
 
   // A choice counts only while the list as it stands shows it: an account the last read lost,
   // or a list that failed to load, cannot be created on.
+  // On the engine, only an account that can answer.
   const listedChoice =
-    draft.account === GATEWAY_CHOICE ||
-    (accounts.status === "ready" && shared.some((a) => a.id === draft.account));
+    (!engine && draft.account === GATEWAY_CHOICE) ||
+    (accounts.status === "ready" &&
+      shared.some(
+        (a) => a.id === draft.account && (!engine || engineState(a, engine.computer) === null),
+      ));
   const busy = creation?.status === "creating" || creation?.status === "checking";
   const [existingBotError, setExistingBotError] = useState(false);
   const startExistingConversation = async (botId: string) => {
@@ -743,6 +771,7 @@ export function NewBot({
     pending.current = true;
     setPreparing(true);
     setFirstRequestFailed(false);
+    setCreateRefused(null);
     try {
       // A picture the person chose must be drawn to be sent; if it can't be, nothing is created.
       const avatar = sent.picture
@@ -820,11 +849,24 @@ export function NewBot({
         if (opens) onCreated(botId);
       }
       // The first message goes on the connection this dialog was read on, or not at all.
-      else onCreated(botId, undefined, setupFor(botId, sent.job, { gatewayId: openedOn, target }));
+      else {
+        const ask = setupFor(botId, sent.job, { gatewayId: openedOn, target });
+        // On the engine the job is the bot's own instructions already: the ask doesn't repeat it.
+        onCreated(botId, undefined, engine && ask ? { ...ask, text: MADE_SETUP_ASK } : ask);
+      }
       return made;
-    } catch {
+    } catch (error) {
       if (stands()) {
         if (first) setFirstRequestFailed(true);
+        else if (engine) {
+          const said = error instanceof Error ? error.message : String(error);
+          // A name another bot has, by the list the app holds, is said under the name, which
+          // takes focus on its step. Anything else stays above Create, where it was pressed.
+          if (nameTaken(bots, "", sent.name)) {
+            setNameRefused(said);
+            setStep("look");
+          } else setCreateRefused(said);
+        }
         announce("Could not create the bot");
       }
       return null;
@@ -1320,20 +1362,61 @@ export function NewBot({
             </p>
           </Note>
         ) : !canSubmitHere || !admin ? (
-          <p role="status">
-            {waitingForGateway && waitExpired
-              ? "Your gateway hasn’t reconnected. Try again to finish setup."
-              : connection.status !== "connected" && connection.target === target
-                ? "Waiting for your gateway to reconnect. Setup will continue when it returns."
-                : "Reconnect to this gateway with full control to finish setting up."}
-          </p>
+          engine ? (
+            engineWait(cantMake)
+          ) : (
+            <p role="status">
+              {waitingForGateway && waitExpired
+                ? "Your gateway hasn’t reconnected. Try again to finish setup."
+                : connection.status !== "connected" && connection.target === target
+                  ? "Waiting for your gateway to reconnect. Setup will continue when it returns."
+                  : "Reconnect to this gateway with full control to finish setting up."}
+            </p>
+          )
         ) : failed ? (
-          <Note tone="warn">
-            <p>Couldn’t load this gateway’s accounts and models.</p>
-            {retry}
-          </Note>
+          !engine && (
+            <Note tone="warn">
+              <p>Couldn’t load this gateway’s accounts and models.</p>
+              {retry}
+            </Note>
+          )
         ) : !ready ? (
-          <p role="status">Checking which models your gateway can use…</p>
+          engine ? (
+            engineWait("looking")
+          ) : (
+            <p role="status">Checking which models your gateway can use…</p>
+          )
+        ) : engine ? (
+          // Every account, one that can't answer saying why: the person chooses among the others.
+          <>
+            {nameField}
+            <AccountChoices
+              label="Account"
+              list={sharedAccounts(accounts)}
+              accounts={accounts}
+              bots={bots}
+              chosen={firstChoice?.account.id ?? signedIn}
+              onChoose={chooseFirstAccount}
+              disabled={busy || preparing || creation?.uncertain === true}
+              gatewayLine=""
+              now={now}
+              engine={engine}
+            />
+            {startersShown && (
+              <StarterGroup
+                ticked={ticked}
+                rows={null}
+                disabled={busy || preparing}
+                onTick={(id, on) => {
+                  const next = withStarter(ticked, id, on);
+                  setTicked(next);
+                  keepFirstDraft(draft.name, signedIn, unsureNow, next);
+                }}
+                onRetry={() => {}}
+                groupRef={startersRef}
+              />
+            )}
+          </>
         ) : nameIt ? (
           <label className="b-field">
             Account
@@ -1405,7 +1488,8 @@ export function NewBot({
             </p>
           </Note>
         )}
-        {!partial &&
+        {!engine &&
+          !partial &&
           !onPlan &&
           !madeOnPlan &&
           ready &&
@@ -1466,6 +1550,16 @@ export function NewBot({
         {existingBotError && <p role="alert">Couldn’t open a conversation. Try again.</p>}
       </>
     );
+    // On the engine, Create stands where an account is to be chosen, off until one that can
+    // answer is: the line under it says why.
+    const engineCreate = engine !== null && ready && canSubmitHere && admin;
+    const engineLine = engineCreate
+      ? engineCreateLine(
+          firstChoice?.account ?? accounts.accounts.find((each) => each.id === signedIn) ?? null,
+          candidates.length > 0,
+          engine.computer,
+        )
+      : null;
     // The bot made on the plan: its card ends the sheet, with no empty foot under it.
     foot = madeOnPlan ? null : (
       <>
@@ -1500,28 +1594,43 @@ export function NewBot({
               Start a conversation with this bot
             </button>
           )}
-        {!madeOnPlan && !partial && (onPlan || (firstChoice && problem !== "unusable")) && (
-          <button
-            type="button"
-            className="button"
-            data-variant="primary"
-            data-size="lg"
-            // Refused while a bot of the same id is still being removed: Finish removing and create
-            // is the press that can help.
-            disabled={busy || preparing || !canSubmitHere || !admin || pendingRemoval !== null}
-            onClick={() => void (onPlan ? createOnPlan() : create())}
-            data-testid="create"
-          >
-            {checking
-              ? "Checking…"
-              : busy || preparing
-                ? "Creating…"
-                : problem === "unchecked" && !onPlan && !(startersShown && ticked.length > 0)
-                  ? "Try again"
-                  : createLabel(startersShown ? ticked.length : 0)}
-          </button>
+        {!madeOnPlan &&
+          !partial &&
+          (onPlan || (firstChoice && problem !== "unusable") || engineCreate) && (
+            <button
+              type="button"
+              className="button"
+              data-variant="primary"
+              data-size="lg"
+              // Refused while a bot of the same id is still being removed: Finish removing and
+              // create is the press that can help.
+              disabled={
+                busy ||
+                preparing ||
+                !canSubmitHere ||
+                !admin ||
+                pendingRemoval !== null ||
+                (engineCreate && !firstChoice)
+              }
+              onClick={() => void (onPlan ? createOnPlan() : create())}
+              data-testid="create"
+            >
+              {checking
+                ? "Checking…"
+                : busy || preparing
+                  ? "Creating…"
+                  : problem === "unchecked" && !onPlan && !(startersShown && ticked.length > 0)
+                    ? "Try again"
+                    : createLabel(startersShown ? ticked.length : 0)}
+            </button>
+          )}
+        {engineLine && !partial && !busy && !preparing && (
+          <p className="b-hint" role="status" style={{ textAlign: "center", margin: 0 }}>
+            {engineLine}
+          </p>
         )}
-        {ready &&
+        {!engine &&
+          ready &&
           !madeOnPlan &&
           canSubmitHere &&
           admin &&
@@ -1571,7 +1680,13 @@ export function NewBot({
           maxLength={40}
           placeholder="Name"
           value={draft.name}
-          onChange={(event) => setDraft((was) => ({ ...was, name: event.target.value }))}
+          aria-invalid={nameRefused ? true : undefined}
+          data-refused={nameRefused ? "" : undefined}
+          aria-describedby={nameRefused ? "b-name-error" : undefined}
+          onChange={(event) => {
+            setDraft((was) => ({ ...was, name: event.target.value }));
+            setNameRefused(null);
+          }}
           onKeyDown={(event) => {
             if (event.key === "Enter") {
               event.preventDefault();
@@ -1581,6 +1696,11 @@ export function NewBot({
             }
           }}
         />
+        {nameRefused && (
+          <p className="b-field-error" id="b-name-error" role="alert">
+            {nameRefused}
+          </p>
+        )}
         <label className="b-label b-job-label" htmlFor="b-job">
           {JOB_PROMPT}
         </label>
@@ -1620,7 +1740,7 @@ export function NewBot({
         className="button"
         data-variant="primary"
         data-size="lg"
-        disabled={pictureBusy}
+        disabled={pictureBusy || nameRefused !== null}
         onClick={toAccount}
       >
         {pictureBusy ? "Reading the picture…" : "Next"}
@@ -1651,7 +1771,19 @@ export function NewBot({
     const loading = accounts.status === "loading" || accounts.status === "idle";
     const failed = accounts.status === "error";
     const line = gatewayLine(accounts, gw?.provider ?? null, gw?.model ?? null, null);
+    // On the engine, why Create is off for want of an account that can answer.
+    const chosenAccount = shared.find((each) => each.id === draft.account) ?? null;
+    const engineLine =
+      engine && !loading && !failed && (draft.account === null || chosenAccount !== null)
+        ? engineCreateLine(
+            chosenAccount,
+            shared.some((each) => engineState(each, engine.computer) === null),
+            engine.computer,
+          )
+        : null;
     const who = provider ? providerName(provider) : null;
+    // On the engine, an agent that listed its models offers them as a gateway's are.
+    const listed = engine !== null && provider !== null && modelsOf(accounts, provider).length > 1;
     // "No accounts yet", or, beside the plan found first, only a quiet Connect an account: one
     // element whichever, its button in one place, so a check that answers while it has focus
     // changes only its look.
@@ -1702,7 +1834,7 @@ export function NewBot({
           </div>
         )}
         <p className="b-lead">
-          Choose the account {name} runs on. The sign-in stays on your gateway.
+          Choose the account {name} runs on.{!engine && " The sign-in stays on your gateway."}
         </p>
         {loading && (
           <div aria-busy="true" aria-label="Loading accounts" data-testid="accounts-loading">
@@ -1711,7 +1843,7 @@ export function NewBot({
             <div className="skeleton" style={{ height: 58, width: "100%" }} />
           </div>
         )}
-        {failed && (
+        {failed && !engine && (
           <Note tone="danger">
             <p>
               <b>Couldn't load the gateway's accounts.</b>
@@ -1750,8 +1882,9 @@ export function NewBot({
           disabled={!admin}
           gatewayLine={line}
           now={now}
+          engine={engine}
         />
-        {!loading && !failed && shared.length > 0 && (
+        {!engine && !loading && !failed && shared.length > 0 && (
           <ul className="b-choices" style={{ marginTop: 12 }}>
             <li>
               <button
@@ -1773,7 +1906,16 @@ export function NewBot({
         {draft.account !== null && draft.account === defaultAccount(accounts) && (
           <p className="b-hint">Chosen because the gateway's default model names it.</p>
         )}
-        {provider && who && (
+        {provider && who && engine && !listed && (
+          // The one model an account has on the engine, in words: nothing to open.
+          <>
+            <h4 className="b-group">Model</h4>
+            <p className="b-model-plain" data-testid="model-plain">
+              {modelsOf(accounts, provider).find((m) => m.id === draft.model)?.name ?? draft.model}
+            </p>
+          </>
+        )}
+        {provider && who && (!engine || listed) && (
           <>
             <h4 className="b-group">Model</h4>
             <ModelPair
@@ -1791,11 +1933,13 @@ export function NewBot({
               }
               onEffort={(effort) => setDraft((was) => ({ ...was, effort }))}
             />
-            <p className="b-hint">
-              {who}'s models, as the gateway lists them. Which ones{" "}
-              {draft.account === GATEWAY_CHOICE ? "an account" : "this account"} may use is {who}'s
-              decision. Change either later in {name}'s settings.
-            </p>
+            {!engine && (
+              <p className="b-hint">
+                {who}'s models, as the gateway lists them. Which ones{" "}
+                {draft.account === GATEWAY_CHOICE ? "an account" : "this account"} may use is {who}
+                's decision. Change either later in {name}'s settings.
+              </p>
+            )}
           </>
         )}
       </>
@@ -1803,11 +1947,15 @@ export function NewBot({
     foot = granted ? (
       <GrantedBar />
     ) : !admin ? (
-      <AdminBar
-        connection={connection}
-        info={info}
-        need="Creating a bot changes the gateway's settings, which needs admin access. What you chose stays here while you ask."
-      />
+      engine ? (
+        engineWait(cantMake)
+      ) : (
+        <AdminBar
+          connection={connection}
+          info={info}
+          need="Creating a bot changes the gateway's settings, which needs admin access. What you chose stays here while you ask."
+        />
+      )
     ) : (
       <>
         {creation?.status === "failed" && pendingRemoval !== null && (
@@ -1882,6 +2030,13 @@ export function NewBot({
             </div>
           </Note>
         )}
+        {createRefused && !busy && !preparing && (
+          <Note tone="danger" testId="create-not-sent">
+            <p>
+              Couldn&apos;t create {name}. {createRefused}
+            </p>
+          </Note>
+        )}
         <button
           type="button"
           className="button"
@@ -1902,7 +2057,13 @@ export function NewBot({
           {/* On the plan nothing is sent to the bot to set it up: the plain Create. */}
           {busy || preparing ? "Creating…" : onPlan ? "Create bot" : CREATE_AND_SET_UP}
         </button>
-        {!canSubmitHere && (
+        {engineLine && !busy && (
+          <p className="b-hint" role="status" style={{ textAlign: "center", margin: 0 }}>
+            {engineLine}
+          </p>
+        )}
+        {!canSubmitHere && engine && engineWait("reconnecting")}
+        {!canSubmitHere && !engine && (
           <p className="b-hint" role="status" style={{ textAlign: "center", margin: 0 }}>
             {connection.gatewayUrl !== gateway ||
             (connection.status === "connected" && connection.gatewayId !== null)
@@ -1910,12 +2071,12 @@ export function NewBot({
               : "Waiting for the gateway to say which gateway it is."}
           </p>
         )}
-        {!draft.account && !onPlan && !busy && (
+        {!engine && !draft.account && !onPlan && !busy && (
           <p className="b-hint" style={{ textAlign: "center", margin: 0 }}>
             Choose an account, or let the gateway choose.
           </p>
         )}
-        {draft.account && !listedChoice && !busy && (
+        {!engine && draft.account && !listedChoice && !busy && (
           <p
             className="b-hint"
             role="status"

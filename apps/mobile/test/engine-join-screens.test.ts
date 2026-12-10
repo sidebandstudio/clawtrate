@@ -1,0 +1,452 @@
+// The joining screens on an engine, drawn as keyboard-appearance.test.ts draws the setup screens:
+// the welcome's title and hint, an engine code's review without a time, its problems in their own
+// words on the same page, the ended session's two buttons, and Forget's one confirm.
+
+import { createElement, type ReactElement } from "react";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { initialState } from "@clawtrate/core";
+import { RuntimeContext, type Runtime } from "../src/runtime.ts";
+import { SessionEnded, SetupCodeEntry, Welcome } from "../src/screens/Connect.tsx";
+import { ENGINE_CODE_WORDS, SETUP_CODE_WORDS } from "../src/presentation/connect-words.ts";
+import { accessWords, engineVersionWords } from "../src/presentation/gateway-state.ts";
+import { parseEngineLink } from "../src/engine-link.ts";
+import type { SetupCodeProblem, SetupCodes } from "../src/setup-code.ts";
+import { ThemeContext, themeFor } from "../src/theme/index.ts";
+
+/** A dotted address from its parts: test spellings, never a real computer's. */
+const dotted = (...parts: (string | number)[]) => parts.join(".");
+
+const sheets = vi.hoisted(() => ({
+  shown: [] as { options: Record<string, unknown>; chosen: (index: number) => void }[],
+}));
+
+vi.mock("react-native", async () => {
+  const { createElement, forwardRef } = await import("react");
+  return {
+    ...(await import("./swipe-back-native.ts")).swipeBackNative(),
+    View: "View",
+    Text: "Text",
+    ScrollView: "ScrollView",
+    Pressable: "Pressable",
+    Modal: "Modal",
+    Image: "Image",
+    ActivityIndicator: "ActivityIndicator",
+    TextInput: forwardRef<unknown, object>((props, ref) =>
+      createElement("TextInput", { ...props, ref }),
+    ),
+    KeyboardAvoidingView: "KeyboardAvoidingView",
+    Linking: { openURL: async () => {} },
+    useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
+    ActionSheetIOS: {
+      showActionSheetWithOptions: (
+        options: Record<string, unknown>,
+        chosen: (index: number) => void,
+      ) => void sheets.shown.push({ options, chosen }),
+      dismissActionSheet: () => {},
+    },
+    AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+    AccessibilityInfo: {
+      announceForAccessibilityWithOptions: () => {},
+      sendAccessibilityEvent: () => {},
+      addEventListener: () => ({ remove: () => {} }),
+      isReduceMotionEnabled: async () => false,
+    },
+  };
+});
+vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
+vi.mock("react-native-safe-area-context", () => ({
+  SafeAreaView: "SafeAreaView",
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
+vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
+vi.mock("../src/components/Creature.tsx", () => ({ Creature: "Creature" }));
+vi.mock("../src/host/index.ts", () => ({
+  APP_VERSION: "0.1.0",
+  SetupCodeScanner: "SetupCodeScanner",
+  createIosHost: () => {
+    throw new Error("the unit tests start no iOS host");
+  },
+}));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const HOST = "127.0.0.1:4410";
+// As the engine's `pairLink` writes it (packages/engine/src/serve.ts).
+const LINK = `clawtrate://pair?${new URLSearchParams({ host: HOST, code: "ABCDEFGHIJKLMNOPQRST" })}`;
+const drawn: ReactTestRenderer[] = [];
+
+afterEach(() => {
+  for (const renderer of drawn.splice(0)) act(() => renderer.unmount());
+  sheets.shown = [];
+});
+
+async function draw(screen: ReactElement, runtime: Partial<Runtime>) {
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(
+      createElement(
+        RuntimeContext.Provider,
+        { value: { redact: (text: string) => text, ...runtime } as Runtime },
+        createElement(ThemeContext.Provider, { value: themeFor("dark") }, screen),
+      ),
+    );
+  });
+  drawn.push(renderer);
+  return renderer;
+}
+
+const texts = (renderer: ReactTestRenderer) =>
+  renderer.root
+    .findAll((node) => (node.type as unknown) === "Text")
+    .map((node) => node.children.join(""));
+/** What VoiceOver reads of each text: its label, else what it draws. */
+const spoken = (renderer: ReactTestRenderer) =>
+  renderer.root
+    .findAll((node) => (node.type as unknown) === "Text")
+    .map((node) => (node.props.accessibilityLabel as string | undefined) ?? node.children.join(""));
+const buttons = (renderer: ReactTestRenderer) =>
+  renderer.root.findAll((node) => (node.type as unknown) === "Pressable" && node.props.testID);
+const press = (renderer: ReactTestRenderer, id: string) =>
+  act(async () =>
+    renderer.root
+      .find((node) => (node.type as unknown) === "Pressable" && node.props.testID === id)
+      .props.onPress({ nativeEvent: {} }),
+  );
+
+/** An engine's link to `host`, as the phone reads it. */
+const linkTo = (host: string) =>
+  parseEngineLink(
+    `clawtrate://pair?${new URLSearchParams({ host, code: "ABCDEFGHIJKLMNOPQRST" })}`,
+  )!;
+
+/** Engine codes whose one review, of a link to `host`, redeems to `outcome`. */
+function engineCodes(outcome: SetupCodeProblem | "paired", host = HOST): SetupCodes {
+  const engine = linkTo(host);
+  return {
+    inspect: () => ({
+      review: {
+        url: engine.url,
+        engine,
+        expiresAtMs: Date.now() + 60_000,
+        redeem: async () => outcome,
+      },
+    }),
+    cancel: async () => {},
+  };
+}
+
+/** The scan page on an engine, prepared, with `LINK` scanned and reviewed. */
+async function scanAndReview(outcome: SetupCodeProblem | "paired") {
+  const renderer = await draw(
+    createElement(SetupCodeEntry, {
+      source: "scan",
+      onBack: () => {},
+      onAdvanced: () => {},
+      onConnect: () => {},
+      onFailure: () => {},
+    }),
+    { setupCodes: engineCodes(outcome), engine: true, prepareScan: async () => "ready" },
+  );
+  await scanned(renderer, LINK);
+  return renderer;
+}
+const scanned = (renderer: ReactTestRenderer, value: string) =>
+  act(async () =>
+    renderer.root
+      .find((node) => (node.type as unknown) === "SetupCodeScanner")
+      .props.onCode({ nativeEvent: { count: 1, value } }),
+  );
+
+/** The paste page, on an engine or on a gateway, with the link pasted and reviewed. */
+async function pasteAndReview(
+  outcome: SetupCodeProblem | "paired",
+  {
+    engine = true,
+    host,
+    onConnect = vi.fn(),
+  }: { engine?: boolean; host?: string; onConnect?: () => void } = {},
+) {
+  const renderer = await draw(
+    createElement(SetupCodeEntry, {
+      source: "paste",
+      onBack: () => {},
+      onAdvanced: () => {},
+      onConnect,
+      onFailure: () => {},
+    }),
+    { setupCodes: engineCodes(outcome, host), ...(engine && { engine: true as const }) },
+  );
+  const ids = buttons(renderer).map((button) => button.props.testID);
+  const field = renderer.root.find(
+    (node) => (node.type as unknown) === "TextInput" && node.props.testID === "setup-code-field",
+  );
+  await act(async () => field.props.onChangeText(LINK));
+  await press(renderer, "review-setup-code");
+  return { renderer, pasteButtons: ids };
+}
+
+/** Every button's name, as VoiceOver reads it. */
+const labels = (renderer: ReactTestRenderer) =>
+  renderer.root
+    .findAll((node) => (node.type as unknown) === "Pressable")
+    .map((node) => node.props.accessibilityLabel as string);
+const ids = (renderer: ReactTestRenderer) => buttons(renderer).map((button) => button.props.testID);
+
+describe("joining an engine, on screen", () => {
+  it("asks to connect to your computer on the first screen, and Add a gateway keeps its own hint", async () => {
+    const first = await draw(
+      createElement(Welcome, {
+        connection: initialState.connection,
+        onCode: () => {},
+        onConnect: () => {},
+        onSample: () => {},
+      }),
+      {},
+    );
+    expect(texts(first)).toEqual(
+      expect.arrayContaining([
+        "Your agents, orchestrated.",
+        "Connect to your computer",
+        "Make a setup code in Clawtrate on your computer, under Connect a phone.",
+        "Made-up bots to look around with. Nothing to connect.",
+      ]),
+    );
+    const adding = await draw(
+      createElement(Welcome, {
+        connection: initialState.connection,
+        onCode: () => {},
+        onConnect: () => {},
+        onBack: () => {},
+      }),
+      {},
+    );
+    expect(texts(adding)).toEqual(
+      expect.arrayContaining([
+        "Add a gateway",
+        "Get a setup code from the gateway's owner, made on the gateway's computer.",
+      ]),
+    );
+    expect(texts(adding)).not.toContain("Connect to your computer");
+  });
+
+  it("offers Advanced on the paste page on a gateway only", async () => {
+    expect((await pasteAndReview("paired", { engine: false })).pasteButtons).toContain(
+      "setup-code-advanced",
+    );
+    expect((await pasteAndReview("paired")).pasteButtons).not.toContain("setup-code-advanced");
+  });
+
+  it("reviews an engine's code with no time and a true line, and connects with no approval", async () => {
+    const onConnect = vi.fn();
+    const { renderer } = await pasteAndReview("paired", { onConnect });
+    expect(spoken(renderer)).toEqual(
+      expect.arrayContaining([
+        `Connect to ${HOST}?`,
+        `This code leads to ${HOST}, on this device.`,
+      ]),
+    );
+    expect(texts(renderer).some((text) => text.includes("encrypted"))).toBe(false);
+    expect(texts(renderer).some((text) => text.startsWith("Expires at"))).toBe(false);
+    expect(ids(renderer)).toEqual(["setup-code-back", "connect-setup-code", "cancel-setup-code"]);
+    await press(renderer, "connect-setup-code");
+    // No gateway setup is followed: the app moves onto the engine's session.
+    expect(onConnect).not.toHaveBeenCalled();
+
+    // Drawn as the link wrote it, which is the host it dials: never as a URL parser rewrites it.
+    const away = await pasteAndReview("paired", { host: "studio.example.com:443" });
+    expect(spoken(away.renderer)).toContain(
+      "This code leads to studio.example.com:443, over an encrypted connection.",
+    );
+    expect(linkTo("studio.example.com:443").url).toBe("wss://studio.example.com:443/ws");
+    // Another computer on a 127 address is not this device.
+    const other = await pasteAndReview("paired", { host: `${dotted(127, 0, 0, 2)}:4410` });
+    expect(spoken(other.renderer)).toContain(
+      `This code leads to ${dotted(127, 0, 0, 2)}:4410, over an encrypted connection.`,
+    );
+    expect(linkTo(`${dotted(127, 0, 0, 2)}:4410`).url).toBe(
+      `wss://${dotted(127, 0, 0, 2)}:4410/ws`,
+    );
+  });
+
+  it("draws a long address so it may wrap only after a dot or the colon, never at its hyphen, and reads it as it is", async () => {
+    // As long as a tailnet name, with a port.
+    const host = "garden-mac.home.example.net:8443";
+    const { renderer } = await pasteAndReview("paired", { host });
+    const at = "garden-\u2060mac.\u200Bhome.\u200Bexample.\u200Bnet:\u200B8443";
+    expect(texts(renderer)).toEqual(
+      expect.arrayContaining([
+        `Connect to ${at}?`,
+        `This code leads to ${at}, over an encrypted connection.`,
+      ]),
+    );
+    expect(spoken(renderer)).toEqual(
+      expect.arrayContaining([
+        `Connect to ${host}?`,
+        `This code leads to ${host}, over an encrypted connection.`,
+      ]),
+    );
+  });
+
+  it("offers Scan a setup code once a scanned engine code is refused, which opens the scanner again", async () => {
+    const renderer = await scanAndReview("code-refused");
+    await press(renderer, "connect-setup-code");
+    expect(texts(renderer)).toContain(ENGINE_CODE_WORDS["code-refused"]);
+    const shown = labels(renderer);
+    expect(shown).toContain(SETUP_CODE_WORDS.scan);
+    expect(shown).not.toContain("Try again");
+    await act(async () =>
+      renderer.root
+        .find(
+          (node) =>
+            (node.type as unknown) === "Pressable" &&
+            node.props.accessibilityLabel === SETUP_CODE_WORDS.scan,
+        )
+        .props.onPress({ nativeEvent: {} }),
+    );
+    expect(
+      renderer.root.findAll((node) => (node.type as unknown) === "SetupCodeScanner"),
+    ).toHaveLength(1);
+  });
+
+  it("keeps Try again after a scan for a code a gateway refuses", async () => {
+    const renderer = await draw(
+      createElement(SetupCodeEntry, {
+        source: "scan",
+        onBack: () => {},
+        onAdvanced: () => {},
+        onConnect: () => {},
+        onFailure: () => {},
+      }),
+      {
+        setupCodes: { inspect: () => ({ problem: "expired" }), cancel: async () => {} },
+        prepareScan: async () => "no-camera",
+      },
+    );
+    const field = renderer.root.find(
+      (node) => (node.type as unknown) === "TextInput" && node.props.testID === "setup-code-field",
+    );
+    await act(async () => field.props.onChangeText("old code"));
+    await press(renderer, "review-setup-code");
+    expect(texts(renderer)).toContain(SETUP_CODE_WORDS.problems.expired);
+    const shown = labels(renderer);
+    expect(shown).toContain("Try again");
+    expect(shown).not.toContain(SETUP_CODE_WORDS.scan);
+  });
+
+  it.each([
+    ["code-refused", ENGINE_CODE_WORDS["code-refused"]],
+    ["join-dropped", SETUP_CODE_WORDS.problems["join-dropped"]],
+    ["unreachable", `Could not reach ${HOST} from your iPhone.`],
+  ] as const)("says %s in the engine's words, with no Advanced", async (problem, words) => {
+    const { renderer } = await pasteAndReview(problem);
+    await press(renderer, "connect-setup-code");
+    expect(
+      renderer.root.find(
+        (node) => (node.type as unknown) === "Text" && node.props.testID === "setup-code-problem",
+      ).children,
+    ).toEqual([words]);
+    expect(ids(renderer)).toContain("review-setup-code");
+    expect(ids(renderer)).not.toContain("setup-code-advanced");
+  });
+
+  it("names the computer it couldn't reach as the review showed it, not as a URL parser rewrites it", async () => {
+    // A parser would lower-case this host and drop its 443.
+    const host = "Studio.example.com:443";
+    const { renderer } = await pasteAndReview("unreachable", { host });
+    await press(renderer, "connect-setup-code");
+    expect(
+      renderer.root.find(
+        (node) => (node.type as unknown) === "Text" && node.props.testID === "setup-code-problem",
+      ).children,
+    ).toEqual([`Could not reach ${host} from your iPhone.`]);
+  });
+
+  it("offers no Advanced after an engine's code is refused before joining, told by the link's form", async () => {
+    // The runtime isn't on the engine until it joins.
+    const { renderer } = await pasteAndReview("code-refused", { engine: false });
+    await press(renderer, "connect-setup-code");
+    expect(texts(renderer)).toContain(ENGINE_CODE_WORDS["code-refused"]);
+    expect(ids(renderer)).toContain("review-setup-code");
+    expect(ids(renderer)).not.toContain("setup-code-advanced");
+    // A link in the engine's form it can't use, and a code it can't tell apart.
+    for (const [value, advanced] of [
+      [LINK, false],
+      ["not a code at all", true],
+    ] as const) {
+      const shown = await draw(
+        createElement(SetupCodeEntry, {
+          source: "paste",
+          onBack: () => {},
+          onAdvanced: () => {},
+          onConnect: () => {},
+          onFailure: () => {},
+        }),
+        { setupCodes: { inspect: () => ({ problem: "invalid" }), cancel: async () => {} } },
+      );
+      const field = shown.root.find(
+        (node) =>
+          (node.type as unknown) === "TextInput" && node.props.testID === "setup-code-field",
+      );
+      await act(async () => field.props.onChangeText(value));
+      await press(shown, "review-setup-code");
+      expect(texts(shown)).toContain(SETUP_CODE_WORDS.problems.invalid);
+      expect(ids(shown).includes("setup-code-advanced"), value).toBe(advanced);
+    }
+  });
+
+  it("says what an engine session may do in plain words, and its version", () => {
+    const at = (scopes: string[]) => ({
+      ...initialState.connection,
+      status: "connected" as const,
+      scopes,
+    });
+    expect(accessWords(at(["read", "operate", "manage"]))).toBe("Everything");
+    expect(accessWords(at(["read", "operate"]))).toBe("Read and send");
+    expect(accessWords(at(["read"]))).toBe("Read only");
+    expect(engineVersionWords("0.4.0")).toBe("Clawtrate 0.4.0");
+  });
+
+  it("shows an ended session with Scan and Forget, and forgets after one confirm", async () => {
+    const forget = vi.fn(async () => {});
+    const onScan = vi.fn();
+    const renderer = await draw(createElement(SessionEnded, { computer: "Garden Mac", onScan }), {
+      engine: true,
+      engineSession: {
+        computer: "Garden Mac",
+        host: "garden.example.com:443",
+        name: "iPhone 17",
+        forget,
+      },
+    });
+    expect(texts(renderer)).toEqual(
+      expect.arrayContaining([
+        "This iPhone is no longer connected to Garden Mac.",
+        "It was removed there, or went unused for 30 days. To use it again, scan a new setup code.",
+      ]),
+    );
+    const shown = buttons(renderer);
+    expect(shown.map((button) => [button.props.testID, button.props.accessibilityLabel])).toEqual([
+      ["engine-ended-scan", "Scan a setup code"],
+      ["forget-computer", "Forget this computer"],
+    ]);
+    await press(renderer, "engine-ended-scan");
+    expect(onScan).toHaveBeenCalledOnce();
+
+    await press(renderer, "forget-computer");
+    expect(sheets.shown.map((sheet) => sheet.options)).toEqual([
+      expect.objectContaining({
+        title: "Forget Garden Mac?",
+        message: "This iPhone will need a new setup code to connect again.",
+        options: ["Forget", "Cancel"],
+        destructiveButtonIndex: 0,
+        cancelButtonIndex: 1,
+      }),
+    ]);
+    await act(async () => sheets.shown[0]!.chosen(1));
+    expect(forget).not.toHaveBeenCalled();
+    await press(renderer, "forget-computer");
+    await act(async () => sheets.shown[1]!.chosen(0));
+    expect(forget).toHaveBeenCalledOnce();
+  });
+});

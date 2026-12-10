@@ -1,0 +1,500 @@
+// The engine the "on the engine:" checks run the app on: `pnpm mobile:check` starts it for them
+// instead of a development gateway. The real engine in a home of its own, its bots' agent
+// scripted, and an owner's secret made for this run alone.
+import { randomBytes } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { WebSocket } from "ws";
+import {
+  ScriptedAgent,
+  type AgentCommand,
+  type AgentEvent,
+  type AgentLook,
+  type AgentModel,
+  type AgentSession,
+  type OpenSessionInput,
+  type ToolServer,
+} from "../../../packages/agents/src/index.ts";
+import type { BridgeSession, ClawtrateState } from "@clawtrate/core";
+import {
+  createEngineClient,
+  createEngineSession,
+  type EngineClient,
+  type EngineSocket,
+} from "../../../packages/engine-client/src/index.ts";
+import { startEngine } from "../../../packages/engine/src/index.ts";
+import { pairLink } from "../../../packages/engine/src/serve.ts";
+
+/** The name the test engine gives its computer, as the phone shows it. */
+export const ENGINE_COMPUTER = "Garden Mac";
+/** What a bot says to the first message of a chat. */
+export const ENGINE_REPLY = "The beds are watered.";
+/** What it starts to say to the second, before it waits until it is stopped. */
+export const ENGINE_WORKING = "Checking the next bed";
+
+/** The models the agent's program lists: its default can run fast, the other can't. */
+export const ENGINE_MODELS: readonly AgentModel[] = [
+  {
+    id: "garden-large",
+    name: "Garden Large",
+    isDefault: true,
+    efforts: ["low", "medium", "high"],
+    defaultEffort: "medium",
+    fast: true,
+  },
+  { id: "garden-small", name: "Garden Small", isDefault: false, efforts: [], fast: false },
+];
+
+/** The job of a bot whose sessions say `ENGINE_LONG_REPLY` and report `ENGINE_SKILLS`. */
+export const ENGINE_TALKER = "Looks after every bed, and says so at length.";
+/** The last words of its reply, which is several screens long. */
+export const ENGINE_LONG_END = "That is the last bed of the garden.";
+export const ENGINE_LONG_REPLY = [
+  ...Array.from(
+    { length: 24 },
+    (_, bed) =>
+      `Bed ${bed + 1}: the soil was dry, so it had a long drink, and the weeds along its edge came out by the roots.`,
+  ),
+  ENGINE_LONG_END,
+].join("\n\n");
+/** What its agent's program offers by name: two skills and a command. */
+export const ENGINE_SKILLS = [
+  { name: "prune", kind: "skill", description: "Cuts back what has overgrown." },
+  { name: "seed", kind: "skill", description: "Sows the next row." },
+  { name: "review", kind: "command", description: "Reviews the changes." },
+] as const;
+
+/** A task's second message that has its bot hand over `HANDED`, a picture and a file. */
+export const ENGINE_HAND_OVER = "Send me the chart and the notes";
+/** A 1×1 PNG and a short Markdown file, by their paths in the turn's folder. */
+export const HANDED = {
+  "out/chart.png": Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    "base64",
+  ),
+  "notes.md": Buffer.from("# Beds\n\nTomatoes first, then the beans.\n"),
+};
+
+/** A task's message that has its bot's agent set up the bot's skills and offer `OFFERED` in "/". */
+export const ENGINE_SET_UP_SKILLS = "Set up the garden skills";
+/** The bot's own skill the agent offers; the bot's folder holds it. */
+export const OWN_SKILL = "compost";
+/** The bot's skills something is in the way of: one more than the five lines a turn says. */
+export const SKILLS_IN_THE_WAY = ["beans", "herbs", "leeks", "peas", "roses", "tulips"];
+/** What the agent offers in "/": the bot's own skill, a skill of its own and a command. */
+export const OFFERED: readonly AgentCommand[] = [
+  { name: OWN_SKILL, kind: "skill", description: "Turn the compost heap." },
+  { name: "weeding", kind: "skill", description: "Pull the weeds." },
+  { name: "review", kind: "command", description: "Review the changes" },
+];
+
+/**
+ * Gives the bot's folder `cwd` its skills, `OWN_SKILL` and `SKILLS_IN_THE_WAY`, with a file in the
+ * way of each of the latter where the engine links a skill for the agent, as the engine's own tests
+ * do: the turn's end links them and says what it left as it was.
+ */
+function leaveSkills(cwd: string) {
+  for (const name of [OWN_SKILL, ...SKILLS_IN_THE_WAY]) {
+    mkdirSync(join(cwd, "skills", name), { recursive: true });
+    writeFileSync(
+      join(cwd, "skills", name, "SKILL.md"),
+      `---\nname: ${name}\ndescription: Looks after the ${name}.\n---\nLook after the ${name}.\n`,
+    );
+  }
+  mkdirSync(join(cwd, ".claude", "skills"), { recursive: true });
+  for (const name of SKILLS_IN_THE_WAY)
+    writeFileSync(join(cwd, ".claude", "skills", name), "in the way");
+}
+
+/** Each pause's wake, in the order they began: a hand-over ends its own turn's pause. */
+const pauses: Array<() => void> = [];
+
+/** Writes each file in the turn's folder and calls the engine's `send_file` as that turn. */
+async function handOver(cwd: string, server: ToolServer) {
+  for (const [path, bytes] of Object.entries(HANDED)) {
+    mkdirSync(dirname(join(cwd, path)), { recursive: true });
+    writeFileSync(join(cwd, path), bytes);
+    const answer = await fetch(server.url, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${server.bearerToken}`,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "send_file", arguments: { path } },
+      }),
+    });
+    const { result } = (await answer.json()) as { result?: { isError?: boolean } };
+    if (!result || result.isError === true) throw new Error(`send_file refused ${path}`);
+  }
+}
+
+/**
+ * A scripted agent whose program a look finds signed in, with its models. A session of a bot with
+ * the talker's job runs the talker's script instead. A turn asked for `ENGINE_HAND_OVER` hands its
+ * files over while its pause holds it, then goes on to its end. One asked for
+ * `ENGINE_SET_UP_SKILLS` leaves the bot its skills (`leaveSkills`) and offers `OFFERED`.
+ */
+class LookedAgent extends ScriptedAgent {
+  readonly #talker = new ScriptedAgent({
+    turns: [
+      [
+        { type: "say", pieces: [ENGINE_LONG_REPLY] },
+        { type: "commands", commands: ENGINE_SKILLS },
+      ],
+    ],
+  });
+
+  async look(): Promise<AgentLook> {
+    return { found: true, signedIn: true, models: ENGINE_MODELS };
+  }
+
+  override async openSession(input?: OpenSessionInput): Promise<AgentSession> {
+    if (input?.instructions.includes(ENGINE_TALKER)) return this.#talker.openSession(input);
+    const session = await super.openSession(input);
+    const server = input?.toolServer;
+    if (input === undefined || server === undefined) return session;
+    // Who listens to the session, so the list it offers goes to them as a program's would.
+    const listeners = new Set<(event: AgentEvent) => void>();
+    const subscribe = session.subscribe.bind(session);
+    session.subscribe = (listener) => {
+      listeners.add(listener);
+      const stop = subscribe(listener);
+      return () => {
+        listeners.delete(listener);
+        stop();
+      };
+    };
+    const start = session.startTurn.bind(session);
+    session.startTurn = async (turn) => {
+      if (turn.text.includes(ENGINE_SET_UP_SKILLS)) {
+        leaveSkills(input.cwd);
+        for (const listener of listeners) listener({ type: "commands", commands: OFFERED });
+      }
+      const before = pauses.length;
+      await start(turn);
+      // The turn's pause began as it started: only that one is ended.
+      const wake = pauses.length > before ? pauses[pauses.length - 1] : undefined;
+      if (!turn.text.includes(ENGINE_HAND_OVER) || wake === undefined) return;
+      void handOver(input.cwd, server)
+        .catch((error: unknown) => console.error(`The hand-over failed: ${String(error)}`))
+        .finally(wake);
+    };
+    return session;
+  }
+}
+
+const WAIT_MS = 15 * 60_000;
+/** How long the owner's client may take to be let in. */
+const WELCOME_MS = 30_000;
+/** How long the owner waits for a task to come to what it waits for. */
+const SETTLE_MS = 120_000;
+const clock = {
+  sleep: (ms: number) =>
+    new Promise<void>((resolve) => {
+      pauses.push(resolve);
+      setTimeout(resolve, ms).unref();
+    }),
+};
+
+export async function serveEngine() {
+  const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-engine-"));
+  const credential = randomBytes(32).toString("base64url");
+  const hour = 3_600_000;
+  const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+  const agent = new LookedAgent({
+    clock,
+    turns: [
+      [
+        { type: "say", pieces: ["The beds", " are watered."] },
+        // As a program says its limits once a turn tells it: a five-hour and a weekly window.
+        {
+          type: "limits",
+          limits: {
+            windows: [
+              { id: "five_hour", usedPercent: 42, resetsAt: at(3 * hour) },
+              { id: "seven_day", usedPercent: 18, resetsAt: at(4 * 24 * hour) },
+            ],
+          },
+        },
+      ],
+      [
+        { type: "say", pieces: [ENGINE_WORKING] },
+        { type: "pause", ms: WAIT_MS },
+      ],
+    ],
+  });
+  try {
+    const engine = await startEngine({
+      home: join(home, "engine"),
+      ownerSecret: credential,
+      agents: new Map([["codex", agent]]),
+      env: {},
+      computer: { host: ENGINE_COMPUTER, os: "macOS 27.0", arch: "arm64" },
+    });
+    return {
+      url: `ws://127.0.0.1:${engine.port}/ws`,
+      credential,
+      close: async () => {
+        await engine.close();
+        rmSync(home, { recursive: true, force: true });
+      },
+    };
+  } catch (error) {
+    rmSync(home, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+/** Runs `work` as the engine's owner, once let in, and lets go after. */
+async function asOwner<T>(
+  url: string,
+  credential: string,
+  work: (client: EngineClient, session: BridgeSession) => Promise<T>,
+): Promise<T> {
+  const client = createEngineClient({
+    credential,
+    open: (address) => new WebSocket(address) as unknown as EngineSocket,
+  });
+  const session = createEngineSession(client);
+  try {
+    await client.connect({ url });
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        stop();
+        reject(
+          new Error(`The engine at ${url} didn't let its owner in within ${WELCOME_MS / 1000} s.`),
+        );
+      }, WELCOME_MS);
+      const check = () => {
+        const { status, error } = client.state.connection;
+        if (status !== "connected" && status !== "error") return;
+        clearTimeout(timer);
+        stop();
+        if (status === "connected") resolve();
+        else reject(new Error(`The engine refused its owner: ${error?.message ?? "no reason"}`));
+      };
+      const stop = client.store.subscribe(check);
+      check();
+    });
+    return await work(client, session);
+  } finally {
+    session.dispose();
+    client.stop();
+  }
+}
+
+/**
+ * Makes a bot for each name on the engine, as its owner, and resolves with their ids in order.
+ * Each looks after the garden, unless `job` says otherwise.
+ */
+export function engineBots(
+  url: string,
+  credential: string,
+  names: readonly string[],
+  job?: string,
+) {
+  return asOwner(url, credential, async (client, session) => {
+    const ids: string[] = [];
+    for (const name of names) {
+      const { gatewayId, target } = client.state.connection;
+      const { botId } = await session.apply({
+        type: "createBot",
+        name,
+        avatar: null,
+        account: null,
+        provider: "codex",
+        model: "",
+        effort: null,
+        job: job ?? `${name} looks after the garden.`,
+        stamp: { gatewayId, target },
+      });
+      ids.push(botId);
+    }
+    return ids;
+  });
+}
+
+/** Adds a subscription of the bots' agent, at `home`, as the owner does on the computer. */
+export function engineSubscription(url: string, credential: string, name: string, home: string) {
+  return asOwner(url, credential, (client) =>
+    client.command("subscription.add", { agent: "codex", name, home }),
+  );
+}
+
+/** Writes one of the bot's instruction files, as the owner does in its settings. */
+export function engineInstruction(
+  url: string,
+  credential: string,
+  botId: string,
+  name: "AGENTS.md" | "SOUL.md",
+  content: string,
+) {
+  return asOwner(url, credential, async (client, session) => {
+    const { gatewayId, target } = client.state.connection;
+    const stamp = { gatewayId, target };
+    const files = await session.apply({ type: "readBotInstructions", botId, stamp });
+    const expectedHash = files.find((file) => file.name === name)?.hash ?? null;
+    await session.apply({ type: "writeBotInstruction", botId, name, content, expectedHash, stamp });
+  });
+}
+
+/** Puts a skill in the bot's own folder, whose text its card then shows. */
+export function engineSkill(
+  url: string,
+  credential: string,
+  botId: string,
+  name: string,
+  text: string,
+) {
+  return asOwner(url, credential, (client) =>
+    client.call("bot.file.write", { botId, name: `skills/${name}/SKILL.md`, text, hash: null }),
+  );
+}
+
+/**
+ * Starts a task for the bot with its first message, as the owner, and resolves with its key. A
+ * `label` is its title; without one the engine names it.
+ */
+export function engineTask(
+  url: string,
+  credential: string,
+  botId: string,
+  text: string,
+  label: string | null = null,
+) {
+  return asOwner(url, credential, async (_client, session) => {
+    const { key } = await session.apply({ type: "createTask", botId, text, label });
+    return key;
+  });
+}
+
+/** Resolves once `pick` finds what it waits for in the owner's client, or rejects after a while. */
+function settled<T>(client: EngineClient, what: string, pick: (state: ClawtrateState) => T) {
+  return new Promise<Exclude<T, false | null | undefined>>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      stop();
+      reject(new Error(`The engine didn't show ${what} within ${SETTLE_MS / 1000} s.`));
+    }, SETTLE_MS);
+    const check = () => {
+      const found = pick(client.state);
+      if (found === undefined || found === null || found === false) return;
+      clearTimeout(timer);
+      stop();
+      resolve(found as Exclude<T, false | null | undefined>);
+    };
+    const stop = client.store.subscribe(check);
+    check();
+  });
+}
+
+/** The bot's tasks as its owner's client shows them, its main one among them, once it has `count`. */
+export function engineTasks(url: string, credential: string, botId: string, count = 1) {
+  return asOwner(url, credential, (client) =>
+    settled(client, `the bot's ${count} tasks`, (state) => {
+      const tasks = state.tasksByBot[botId] ?? [];
+      return tasks.length >= count && tasks.some((task) => task.isMain) && tasks;
+    }),
+  );
+}
+
+/**
+ * A task of the bot's in which it handed over `HANDED`, as the owner asked in its second message:
+ * resolves with its key once its bot's picture and file are both in it.
+ */
+export function engineHandedFiles(url: string, credential: string, botId: string) {
+  return asOwner(url, credential, async (client, session) => {
+    const { key } = await session.apply({
+      type: "createTask",
+      botId,
+      text: "Plan the beds",
+      label: null,
+    });
+    await session.apply({ type: "openSession", key });
+    const runs = (state: ClawtrateState) => state.transcripts[key]?.runs ?? [];
+    await settled(client, "the first reply", (state) => runs(state)[0]?.state === "completed");
+    await session.apply({
+      type: "sendMessage",
+      key,
+      text: ENGINE_HAND_OVER,
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await settled(client, "the handed-over picture and file", (state) => {
+      const items = state.transcripts[key]?.items ?? [];
+      return (
+        items.some((item) => (item.pictures?.length ?? 0) > 0) &&
+        items.some((item) => (item.files?.length ?? 0) > 0) &&
+        runs(state)[1]?.state === "completed"
+      );
+    });
+    return key;
+  });
+}
+
+/**
+ * A task of the bot's in which its agent was asked for `ENGINE_SET_UP_SKILLS`: resolves with its key once
+ * the engine wrote both kinds of its skill lines in it.
+ */
+export function engineSkills(url: string, credential: string, botId: string) {
+  return asOwner(url, credential, async (client, session) => {
+    const { key } = await session.apply({
+      type: "createTask",
+      botId,
+      text: ENGINE_SET_UP_SKILLS,
+      label: null,
+    });
+    await session.apply({ type: "openSession", key });
+    await settled(client, "the skill lines", (state) => {
+      const kinds = (state.transcripts[key]?.items ?? []).map((item) => item.engineLine?.kind);
+      return kinds.includes("skill-left") && kinds.includes("skills-left");
+    });
+    return key;
+  });
+}
+
+/** The person's messages of a task as the engine serves them: words, files and links. */
+export function engineSent(url: string, credential: string, key: string) {
+  return asOwner(url, credential, async (client, session) => {
+    await session.apply({ type: "openSession", key });
+    const items = await settled(
+      client,
+      "the task's history",
+      (state) => state.transcripts[key]?.status === "ready" && state.transcripts[key]!.items,
+    );
+    return items
+      .filter((item) => item.role === "user")
+      .map((item) => ({
+        text: item.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join(""),
+        files: (item.attachments ?? []).map((file) => file.fileName),
+        links: (item.links ?? []).map((link) => link.key),
+      }));
+  });
+}
+
+/** The link the computer's Clawtrate shows for a new code, made as the owner makes one. */
+export function engineLink(url: string, credential: string): Promise<string> {
+  const host = new URL(url).host;
+  return asOwner(url, credential, async (client) => {
+    const { code } = (await client.call("device.code.create", { host })) as { code: string };
+    return pairLink(host, code);
+  });
+}
+
+/** A link to the engine whose code it never made, so it refuses it. */
+export const refusedLink = (url: string): string =>
+  pairLink(new URL(url).host, "ABCDEFGHIJKLMNOPQRST");
+
+/** Removes every device the engine let in, as its owner does on the computer. */
+export function revokeDevices(url: string, credential: string): Promise<number> {
+  return asOwner(url, credential, async (client) => {
+    const devices = (await client.read("devices.list", {})) as { id: string }[];
+    for (const { id } of devices) await client.call("device.revoke", { deviceId: id });
+    return devices.length;
+  });
+}

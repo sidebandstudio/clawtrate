@@ -1,0 +1,336 @@
+// How Codex is started. Nothing else in the adapter decides it.
+
+import { existsSync } from "node:fs";
+import { win32 } from "node:path";
+import type { NameTaskInput, OpenSessionInput } from "../adapter.ts";
+import { isProgram, programOnPath } from "../find.ts";
+import { namePrompt, type ProgramCall } from "../name.ts";
+import { CODEX_STANDARD_TIER } from "./models.ts";
+import type { PlanType } from "./protocol/PlanType.ts";
+
+/** The variable that carries the tool server's token to Codex, so it never sits on a command line. */
+export const TOOL_SERVER_TOKEN_VARIABLE = "CLAWTRATE_TOOL_SERVER_TOKEN";
+
+export interface CodexLaunch {
+  readonly command: string;
+  readonly args: readonly string[];
+  readonly cwd: string;
+  readonly env: Readonly<Record<string, string>>;
+  /** The arguments are already quoted for `cmd.exe`. */
+  readonly windowsVerbatimArguments?: true;
+}
+
+export interface LaunchHost {
+  readonly platform: NodeJS.Platform;
+  readonly exists: (path: string) => boolean;
+}
+
+const THIS_HOST: LaunchHost = { platform: process.platform, exists: existsSync };
+
+/** The variable Codex reads its home folder from: its settings, sign-in and conversations. */
+export const CODEX_HOME_VARIABLE = "CODEX_HOME";
+
+/** The environment with Codex's home set to `home`, when there is one; every Codex start uses it. */
+export function codexEnv(
+  env: Readonly<Record<string, string>>,
+  home: string | undefined,
+): Record<string, string> {
+  return home === undefined ? { ...env } : { ...env, [CODEX_HOME_VARIABLE]: home };
+}
+
+/**
+ * The `codex` a session would start, as the system would find it: `codexPath`, or the first on the
+ * session's PATH; undefined when there is none.
+ */
+export async function findCodex(
+  env: Readonly<Record<string, string>>,
+  codexPath?: string,
+  host: LaunchHost = THIS_HOST,
+): Promise<string | undefined> {
+  if (host.platform === "win32") {
+    const resolved = resolveOnWindows(codexPath ?? "codex", env, host);
+    return host.exists(resolved) ? resolved : undefined;
+  }
+  if (codexPath !== undefined) return (await isProgram(codexPath)) ? codexPath : undefined;
+  return programOnPath("codex", env);
+}
+
+/** The plans' short names the protocol names (its `PlanType`), less `unknown`: any other is not passed on. */
+export const CODEX_PLANS: readonly string[] = [
+  "free",
+  "go",
+  "plus",
+  "pro",
+  "prolite",
+  "promax",
+  "team",
+  "self_serve_business_prolite",
+  "self_serve_business_usage_based",
+  "business",
+  "ent26",
+  "enterprise_cbp_automation",
+  "enterprise_cbp_usage_based",
+  "enterprise",
+  "edu",
+  "edu_plus",
+  "edu_pro",
+  "sci",
+  "sci_plus",
+] satisfies Exclude<PlanType, "unknown">[];
+
+/** Codex's own sign-in, with no flags. */
+export const CODEX_SIGN_IN: readonly string[] = ["login"];
+
+/** `codex` found by `findCodex` with these arguments, in `cwd`, on `home` when one is named. */
+export function codexProgramLaunch(
+  codex: string,
+  args: readonly string[],
+  input: {
+    readonly env: Readonly<Record<string, string>>;
+    readonly home?: string;
+    readonly cwd: string;
+  },
+  host: LaunchHost = THIS_HOST,
+): CodexLaunch {
+  const env = codexEnv(input.env, input.home);
+  if (host.platform !== "win32") return { command: codex, args, cwd: input.cwd, env };
+  return { ...windowsCommand(codex, args, env), cwd: input.cwd, env };
+}
+
+/**
+ * `codex app-server` from the person's PATH (or `codexPath`), in the session's folder, with the
+ * session's environment. Codex's home is set only when the session names one; otherwise it runs
+ * on the person's own settings.
+ */
+export function codexLaunch(
+  input: OpenSessionInput,
+  codexPath?: string,
+  host: LaunchHost = THIS_HOST,
+): CodexLaunch {
+  const args = ["app-server"];
+  const env = codexEnv(input.env, input.home);
+  if (input.toolServer) {
+    // `-c` values are TOML; a JSON string is a valid TOML string.
+    args.push(
+      "-c",
+      `mcp_servers.clawtrate.url=${JSON.stringify(input.toolServer.url)}`,
+      "-c",
+      `mcp_servers.clawtrate.bearer_token_env_var=${JSON.stringify(TOOL_SERVER_TOKEN_VARIABLE)}`,
+      // Commands the agent runs inherit Codex's environment; this empties the token for them.
+      // Codex adds a `-c` key to its table (`set`), so the person's own settings stay as they
+      // are; an `exclude` list would replace theirs, and `filters` cannot sit beside one.
+      "-c",
+      `shell_environment_policy.set.${TOOL_SERVER_TOKEN_VARIABLE}=""`,
+    );
+    env[TOOL_SERVER_TOKEN_VARIABLE] = input.toolServer.bearerToken;
+    // When asking, Codex puts every approval of a tool call as the elicitation that names its
+    // server, tool and input (its default, which a person's settings can turn off), so the
+    // adapter can tell the engine's own tools and say what each call wants to do.
+    if (input.permissionMode === "ask") args.push("-c", "features.tool_call_mcp_elicitation=true");
+  }
+  const command = codexPath ?? "codex";
+  if (host.platform !== "win32") return { command, args, cwd: input.cwd, env };
+  return {
+    ...windowsCommand(resolveOnWindows(command, env, host), args, env),
+    cwd: input.cwd,
+    env,
+  };
+}
+
+/** The effort a task's name is asked at when no list says the model's lowest. */
+export const CODEX_NAME_EFFORT = "low";
+/**
+ * The light families a task's name is asked of, as words in a model's id: Codex's list says no
+ * size or price, so the first model of the list whose id holds one of these is taken.
+ */
+export const CODEX_LIGHT_FAMILIES: readonly string[] = ["luna", "mini", "nano"];
+
+/**
+ * The model and effort a task's name is asked of: the first model of the program's list, in its
+ * order, whose id holds one of `CODEX_LIGHT_FAMILIES`; when none does or no list was read, the
+ * bot's own model (the program's default when it has none). At the lowest effort that model
+ * lists, its first; `CODEX_NAME_EFFORT` when no list says it, and none when the model lists none.
+ */
+export function codexNameModel(input: Pick<NameTaskInput, "model" | "models">): {
+  model?: string;
+  effort?: string;
+} {
+  const { models, model } = input;
+  const light = models?.find((each) =>
+    CODEX_LIGHT_FAMILIES.some((family) => each.id.toLowerCase().includes(family)),
+  );
+  const chosen = light?.id ?? model;
+  if (models === undefined)
+    return { ...(chosen === undefined ? {} : { model: chosen }), effort: CODEX_NAME_EFFORT };
+  const entry = models.find((each) => (chosen === undefined ? each.isDefault : each.id === chosen));
+  const effort = entry === undefined ? CODEX_NAME_EFFORT : entry.efforts[0];
+  return {
+    ...(chosen === undefined ? {} : { model: chosen }),
+    ...(effort === undefined ? {} : { effort }),
+  };
+}
+/** How long listing the person's tool servers may take before the name call goes on without. */
+export const CODEX_TOOL_SERVER_LIST_MS = 10_000;
+
+/** Plugins, apps and connectors bring tool servers of their own; these keep them off. */
+const NO_PLUGINS = [
+  "-c",
+  "features.connectors=false",
+  "-c",
+  "features.plugins=false",
+  "-c",
+  "features.apps=false",
+];
+
+/** `codex` with `args`, from the person's PATH (or `codexPath`), as this host starts it. */
+function codexCall(
+  args: readonly string[],
+  input: NameTaskInput,
+  stdin: string,
+  codexPath: string | undefined,
+  host: LaunchHost,
+): ProgramCall {
+  const env = codexEnv(input.env, input.home);
+  const command = codexPath ?? "codex";
+  if (host.platform !== "win32") return { command, args, cwd: input.cwd, env, stdin };
+  return {
+    ...windowsCommand(resolveOnWindows(command, env, host), args, env),
+    cwd: input.cwd,
+    env,
+    stdin,
+  };
+}
+
+/** `codex mcp list --json`: the tool servers the person has set up, read before a name call. */
+export function codexToolServerList(
+  input: NameTaskInput,
+  codexPath?: string,
+  host: LaunchHost = THIS_HOST,
+): ProgramCall {
+  return codexCall([...NO_PLUGINS, "mcp", "list", "--json"], input, "", codexPath, host);
+}
+
+/** The names of the enabled servers in that list; none when it cannot be read. */
+export function enabledToolServers(stdout: string): string[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+  return parsed.flatMap((server: unknown) => {
+    if (typeof server !== "object" || server === null) return [];
+    const { name, enabled } = server as Record<string, unknown>;
+    return typeof name === "string" && name !== "" && enabled === true ? [name] : [];
+  });
+}
+
+/**
+ * One `codex exec` that answers with a task's name, with the prompt on stdin and the answer as
+ * its last message on stdout: from the same `codex` and environment a session uses, the model and
+ * effort `codexNameModel` picks from the list (a fixed one may not run on their sign-in) at
+ * standard speed, so a model whose own default tier is the faster one does not run in it, nothing
+ * saved (`--ephemeral`), a
+ * read-only sandbox, and no hooks, plugins, apps or connectors. No tool server is given to it, and
+ * each of the person's own, `toolServers`, is turned off by name for this call: in one table
+ * (which adds to theirs, never replaces it), and again one flag each for a name a flag can hold.
+ */
+export function codexNameCall(
+  input: NameTaskInput,
+  toolServers: readonly string[] = [],
+  codexPath?: string,
+  host: LaunchHost = THIS_HOST,
+): ProgramCall {
+  const table = toolServers.map((name) => `${JSON.stringify(name)}={enabled=false}`).join(",");
+  const { model, effort } = codexNameModel(input);
+  const args = [
+    "exec",
+    ...(toolServers.length === 0 ? [] : ["-c", `mcp_servers={${table}}`]),
+    ...NO_PLUGINS,
+    // A flag's key is split at each dot and its first "=".
+    ...toolServers
+      .filter((name) => !name.includes(".") && !name.includes("="))
+      .flatMap((name) => ["-c", `mcp_servers.${name}.enabled=false`]),
+    "--ephemeral",
+    "--skip-git-repo-check",
+    "-s",
+    "read-only",
+    ...(model === undefined ? [] : ["-c", `model=${JSON.stringify(model)}`]),
+    ...(effort === undefined ? [] : ["-c", `model_reasoning_effort=${JSON.stringify(effort)}`]),
+    "-c",
+    `service_tier="${CODEX_STANDARD_TIER}"`,
+    "-c",
+    "features.codex_hooks=false",
+    "-c",
+    "features.hooks=false",
+    "-",
+  ];
+  return codexCall(args, input, namePrompt(input.text), codexPath, host);
+}
+
+/** Refuses a NUL byte, which the program could not be given, naming where it is but never it. */
+export function refuseNul(launch: CodexLaunch): void {
+  for (const [name, value] of Object.entries(launch.env)) {
+    if (name.includes("\0") || value.includes("\0")) {
+      throw new Error(`the environment variable ${name.replaceAll("\0", "")} holds a NUL byte`);
+    }
+  }
+  if (launch.args.some((arg) => arg.includes("\0")))
+    throw new Error("an argument holds a NUL byte");
+  if (launch.command.includes("\0") || launch.cwd.includes("\0")) {
+    throw new Error("the program or its folder holds a NUL byte");
+  }
+}
+
+/** Windows finds only `.exe` and `.com` without a shell; npm installs Codex as `codex.cmd`. */
+export function resolveOnWindows(
+  command: string,
+  env: Readonly<Record<string, string>>,
+  host: LaunchHost,
+): string {
+  const variable = (name: string) =>
+    Object.entries(env).find(([key]) => key.toUpperCase() === name)?.[1];
+  const extensions = (variable("PATHEXT") ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean);
+  const named = win32.extname(command) === "" ? extensions : ["", ...extensions];
+  const folders =
+    command.includes("\\") || command.includes("/")
+      ? [""]
+      : (variable("PATH") ?? "").split(";").filter(Boolean);
+  for (const folder of folders) {
+    for (const extension of named) {
+      const candidate = folder ? win32.join(folder, command + extension) : command + extension;
+      if (host.exists(candidate)) return candidate;
+    }
+  }
+  return command;
+}
+
+const CMD_META = /([()\][%!^"`<>&|;, *?])/g;
+// npm's `.cmd` shims hand their arguments to `cmd.exe` a second time.
+const NPM_SHIM = /(node_modules[\\/]\.bin|[\\/]npm)[\\/][^\\/]+\.cmd$/i;
+
+/**
+ * A `.cmd` or `.bat` runs through `cmd.exe /d /s /c`, each argument quoted on its own. The
+ * quoting is ported from cross-spawn 7.0.6 (lib/util/escape.js, lib/parse.js; MIT).
+ */
+function windowsCommand(
+  resolved: string,
+  args: readonly string[],
+  env: Readonly<Record<string, string>>,
+): Pick<CodexLaunch, "command" | "args" | "windowsVerbatimArguments"> {
+  if (!/\.(cmd|bat)$/i.test(resolved)) return { command: resolved, args };
+  const twice = NPM_SHIM.test(resolved);
+  const quoted = args.map((arg) => {
+    let escaped = arg.replace(/(?=(\\+?)?)\1"/g, '$1$1\\"').replace(/(?=(\\+?)?)\1$/, "$1$1");
+    escaped = `"${escaped}"`.replace(CMD_META, "^$1");
+    return twice ? escaped.replace(CMD_META, "^$1") : escaped;
+  });
+  const line = [win32.normalize(resolved).replace(CMD_META, "^$1"), ...quoted].join(" ");
+  const shell = Object.entries(env).find(([key]) => key.toUpperCase() === "COMSPEC")?.[1];
+  return {
+    command: shell ?? "cmd.exe",
+    args: ["/d", "/s", "/c", `"${line}"`],
+    windowsVerbatimArguments: true,
+  };
+}

@@ -7,15 +7,25 @@ import {
   type UsagePeriod,
   type UsageReport,
 } from "@clawtrate/core";
+import { isNotAvailable } from "./not-available.ts";
 
 type Send = <C extends BridgeCommand>(
   command: C,
   current?: () => boolean,
 ) => Promise<BridgeResultFor<C>>;
-type Request = { stamp: GatewayStamp; botId: string | null; period: UsagePeriod; timeZone: string };
+type Request = {
+  stamp: GatewayStamp;
+  botId: string | null;
+  period: UsagePeriod;
+  timeZone: string;
+  /** False on an engine, which keeps no counts: only the limits are read. */
+  counts?: boolean;
+};
 export type UsageResult<T> =
   | { status: "ready"; value: T }
   | { status: "unavailable" }
+  /** The engine doesn't answer it yet (`not-available.ts`). */
+  | { status: "not-yet" }
   | { status: "error"; message: string }
   | { status: "busy" };
 
@@ -52,6 +62,7 @@ async function result<T>(
   try {
     return { status: "ready", value: await read() };
   } catch (error) {
+    if (isNotAvailable(error)) return { status: "not-yet" };
     const message = safeError(error);
     if (
       (typeof error === "object" &&
@@ -71,7 +82,7 @@ export function createUsageReader() {
   let keptLimits: { key: string; result: UsageResult<ProviderLimits> } | undefined;
   return (
     send: Send,
-    { stamp, botId, period, timeZone }: Request,
+    { stamp, botId, period, timeZone, counts = true }: Request,
     current: () => boolean,
     safeError: (error: unknown) => string,
     limitsKey?: string,
@@ -86,6 +97,7 @@ export function createUsageReader() {
           : null;
       if (limits && limitsKey !== undefined) keptLimits = { key: limitsKey, result: limits };
       if (!current()) return null;
+      if (!counts) return { limits, report: { status: "unavailable" } };
       const report = await result(
         () =>
           send(

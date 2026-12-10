@@ -109,6 +109,7 @@ import {
 } from "./task-menu.ts";
 import { isUnread } from "./unread.ts";
 import { dropQuotes } from "./quotes.ts";
+import { dragThread } from "./thread-links.ts";
 
 /**
  * The gateway's state in words, for the footer, its menu and its accessible name; while OpenClaw
@@ -147,6 +148,12 @@ function presenceDot(
   updating: UpdatingHere | null,
 ): string {
   if (updating && ordinaryUpdate(updating)) return "busy";
+  // Another computer's engine being reached again needs nothing from the person: grey, as its card.
+  if (
+    connection.otherComputer?.current &&
+    (connection.status === "reconnecting" || connection.status === "connecting")
+  )
+    return "busy";
   return connection.status === "connected" && catchingUp ? "connecting" : connection.status;
 }
 
@@ -450,8 +457,10 @@ function TaskRows({
                 event.dataTransfer.setData(THREAD_DRAG_TYPE, link);
                 event.dataTransfer.setData("text/plain", link);
                 event.dataTransfer.effectAllowed = "copyLink";
+                dragThread(task.key);
                 onTip(null);
               }}
+              onDragEnd={() => dragThread(null)}
               onContextMenu={(event) => {
                 event.preventDefault();
                 onTip(null);
@@ -600,6 +609,7 @@ export function Rail({
   onBubbles,
   top,
   notice,
+  unseen = false,
   onOpenSettings,
   settingsKeys = "⌘,",
   onNewBot,
@@ -653,6 +663,8 @@ export function Rail({
   top?: ReactNode;
   /** A quiet line above the gateway row: the devices asking to use this gateway (setup-effortless.md §5). */
   notice?: ReactNode;
+  /** The bots are there but this app can't see them (another computer out of reach): no empty line. */
+  unseen?: boolean;
   onOpenSettings: (section?: SettingsSection) => void;
   /** Settings' keys as this platform names them, for the gear's tooltip. */
   settingsKeys?: string;
@@ -772,9 +784,23 @@ export function Rail({
     };
   }, []);
   const address = gatewayLabel(connection.gatewayUrl);
-  // The name given on this device, or else the address (titlebar.md, section 4).
-  const gateway = connection.gatewayName ?? address;
   const words = presenceWords(connection, catchingUp, updating);
+  // On the engine, the computer the bots run on and whether it runs, as Settings says them: no
+  // address, which is only this window's way to it. A paired app is told the computer's name.
+  const engineAt = connection.engine
+    ? {
+        computer: (connection.computer ?? "this computer").replace(/^this /, "This "),
+        state:
+          connection.status === "connected"
+            ? "Running"
+            : // Another computer that let this one go: not connected, rather than the gateway's words.
+              connection.otherComputer?.current && connection.error?.code === "DEVICE_SESSION_ENDED"
+              ? "Not connected"
+              : words,
+      }
+    : null;
+  // The name given on this device, or else the address (titlebar.md, section 4).
+  const gateway = engineAt?.computer ?? connection.gatewayName ?? address;
   const dot = presenceDot(connection, catchingUp, updating);
   const onScreenKey = routinesOpen ? null : (selection.task?.key ?? null);
   const manual = roster.prefs.sort === "manual";
@@ -1571,12 +1597,15 @@ export function Rail({
     {
       kind: "head",
       title: gateway,
-      lines: [
-        `${words} · ${connection.gatewayUrl ?? "no address"}`,
-        ...(connection.serverVersion ? [`OpenClaw ${connection.serverVersion}`] : []),
-      ],
+      lines: engineAt
+        ? [engineAt.state]
+        : [
+            `${words} · ${connection.gatewayUrl ?? "no address"}`,
+            ...(connection.serverVersion ? [`OpenClaw ${connection.serverVersion}`] : []),
+          ],
     },
-    ...(forgetUrl
+    // The engine doesn't answer `nameGateway` yet.
+    ...(forgetUrl && !connection.engine
       ? [
           {
             kind: "item",
@@ -1676,7 +1705,8 @@ export function Rail({
         onOpenSettings();
       },
     },
-    ...(openHelp
+    // Get help's checks aren't the engine's yet.
+    ...(openHelp && !connection.engine
       ? [
           {
             kind: "item",
@@ -1688,7 +1718,8 @@ export function Rail({
           } satisfies MenuEntry,
         ]
       : []),
-    ...(forgetUrl
+    // A window may not disconnect the engine.
+    ...(forgetUrl && !connection.engine
       ? [
           {
             kind: "item",
@@ -2055,9 +2086,11 @@ export function Rail({
             },
           ]
         : []),
-      // Only on a task Clawtrate made: nothing of ours writes to another tool's.
-      // Its session goes with the press, so a task reset meanwhile is never the one renamed.
-      ...(items.includes("rename") && namedInAutoLabel(task.key) && task.sessionId
+      // Only on a task Clawtrate made: nothing of ours writes to another tool's. Every task on
+      // the engine is. Its session goes with the press, so a task reset meanwhile is never the
+      // one renamed; an engine task's session is its task id.
+      ...(items.includes("rename") &&
+      (connection.engine || (namedInAutoLabel(task.key) && task.sessionId))
         ? [
             {
               kind: "item" as const,
@@ -2065,7 +2098,7 @@ export function Rail({
               icon: <RefreshIcon />,
               onSelect: () => {
                 closeMenu(true);
-                regenerate(task, task.sessionId!);
+                regenerate(task, task.sessionId ?? task.key);
               },
             },
           ]
@@ -2188,7 +2221,9 @@ export function Rail({
     },
   ];
 
-  const gatewayName = `${gateway}, ${words.replace("…", "").toLowerCase()}. Open the gateway menu.`;
+  const gatewayName = engineAt
+    ? `${gateway}, ${engineAt.state.replace("…", "").toLowerCase()}.`
+    : `${gateway}, ${words.replace("…", "").toLowerCase()}. Open the gateway menu.`;
 
   const onContextMenu = (bot: Bot) => (event: MouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
@@ -2487,13 +2522,16 @@ export function Rail({
           aria-busy={discovery.status === "loading" && bots.length === 0 ? true : undefined}
         >
           {bots.length === 0 &&
+            !unseen &&
             (discovery.status === "loading" ? (
               <li className="rail-empty">
-                <strong>Loading bots</strong>Loading this gateway's bots.
+                <strong>Loading bots</strong>
+                {!connection.engine && "Loading this gateway's bots."}
               </li>
             ) : (
               <li className="rail-empty">
-                <strong>No bots</strong>Bots appear here once the gateway has one.
+                <strong>No bots</strong>
+                {!connection.engine && "Bots appear here once the gateway has one."}
               </li>
             ))}
           {matches ? (
@@ -2632,7 +2670,13 @@ export function Rail({
           <span className="gateway-pill-text" aria-hidden="true">
             <strong>{gateway}</strong>
             {/* Named and connected: the address. Otherwise the state, which matters more. */}
-            <span>{connection.gatewayName && words === "Connected" ? address : words}</span>
+            <span>
+              {engineAt
+                ? engineAt.state
+                : connection.gatewayName && words === "Connected"
+                  ? address
+                  : words}
+            </span>
           </span>
         </button>
         <button
@@ -2647,7 +2691,7 @@ export function Rail({
       </div>
       {menu?.kind === "gateway" && (
         <Menu
-          label="Gateway"
+          label={engineAt ? "Computer and settings" : "Gateway"}
           className="gateway-menu"
           entries={gatewayEntries}
           onClose={closeMenu}

@@ -3,6 +3,7 @@ import {
   gatewayStamp,
   sameStamp,
   type ClawtrateState,
+  type ProviderLimit,
   type ProviderLimits,
   type UsagePeriod,
   type UsageReport,
@@ -49,6 +50,8 @@ import { useInFront } from "../components/motion.ts";
 import { SettingsDivider, SettingsGroup, settingsRowStyle } from "../components/SettingsRows.tsx";
 import { Button, Txt } from "../components/ui.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
+import { NOT_YET } from "../not-available.ts";
+import { noLimitsFor } from "../presentation/usage.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import {
@@ -98,10 +101,17 @@ function Bar({ width, limit, warning }: { width: number; limit?: boolean; warnin
   );
 }
 
+/** Each entry's key: its agent and name, or its place where another entry has both. */
+function entryKeys(providers: readonly ProviderLimit[]): string[] {
+  const named = providers.map((each) => JSON.stringify([each.provider, each.displayName]));
+  return named.map((key, at) => (named.indexOf(key) === named.lastIndexOf(key) ? key : `${at}`));
+}
+
 function LimitList({ limits, clean }: { limits: ProviderLimits; clean: (text: string) => string }) {
-  const windows = limits.providers.flatMap((provider) =>
+  const keys = entryKeys(limits.providers);
+  const windows = limits.providers.flatMap((provider, at) =>
     provider.windows.map((window, index) => ({
-      id: `${provider.provider}:${index}`,
+      id: `${keys[at]}:${index}`,
       ...limitWords(
         clean(provider.displayName),
         { ...window, label: clean(window.label) },
@@ -109,9 +119,13 @@ function LimitList({ limits, clean }: { limits: ProviderLimits; clean: (text: st
       ),
     })),
   );
+  // Those that report none, and say no reason, in one line.
+  const silent = limits.providers
+    .filter((provider) => provider.windows.length === 0 && provider.error === null)
+    .map((provider) => clean(provider.displayName));
   return (
     <>
-      {windows.length === 0 && (
+      {windows.length === 0 && silent.length === 0 && (
         <Note testID="usage-limits-none">{limitsNone(limits.updatedAt)}</Note>
       )}
       {windows.map((window) => (
@@ -142,16 +156,20 @@ function LimitList({ limits, clean }: { limits: ProviderLimits; clean: (text: st
           <Bar width={window.width} limit warning={window.tone === "warn"} />
         </View>
       ))}
-      {limits.providers
-        .filter((provider) => provider.windows.length === 0)
-        .map((provider) => (
-          <Note key={provider.provider}>
-            {silentLimit(
-              clean(provider.displayName),
-              provider.error === null ? null : clean(provider.error),
-            )}
-          </Note>
-        ))}
+      {silent.length > 0 && (
+        <Note testID={windows.length === 0 ? "usage-limits-none" : "usage-limits-silent"}>
+          {noLimitsFor(silent, windows.length === 0 ? limits.updatedAt : null)}
+        </Note>
+      )}
+      {limits.providers.map(
+        (provider, at) =>
+          provider.windows.length === 0 &&
+          provider.error !== null && (
+            <Note key={keys[at]}>
+              {silentLimit(clean(provider.displayName), clean(provider.error))}
+            </Note>
+          ),
+      )}
     </>
   );
 }
@@ -167,7 +185,8 @@ function ReportNotice({
 }) {
   if (!result) return <Note>{name === null ? USAGE_LOADING : botUsageLoading(name)}</Note>;
   if (result.status === "unavailable") return <Note>{TOO_OLD}</Note>;
-  if (result.status === "ready") return null;
+  // The engine keeps no counts: its report is never read.
+  if (result.status === "ready" || result.status === "not-yet") return null;
   const message =
     result.status === "busy"
       ? "Clawtrate is reading other usage from the gateway first."
@@ -313,7 +332,7 @@ export function Usage({
   preview?: UsageSnapshot;
 }) {
   const { c } = useTheme();
-  const { client, send, redact, redactExcerpt } = useRuntime();
+  const { client, send, redact, redactExcerpt, engine } = useRuntime();
   const { connection } = state;
   const opened = useOpenedOn(connection);
   const foreground = useInFront(preview === undefined);
@@ -367,7 +386,7 @@ export function Usage({
     };
     void readUsage(
       send,
-      { stamp: opened, botId, period, timeZone },
+      { stamp: opened, botId, period, timeZone, ...(engine && { counts: false }) },
       current,
       (error) => safeUsageError(error, gatewayUrl, redact),
       limitsKey,
@@ -382,6 +401,7 @@ export function Usage({
     botId,
     client,
     connectedAt,
+    engine,
     gatewayUrl,
     key,
     limitsKey,
@@ -437,7 +457,7 @@ export function Usage({
     >
       {botId === null ? (
         <>
-          <Heading>Provider limits</Heading>
+          <Heading>Limits</Heading>
           {fresh?.limits?.status === "ready" ? (
             <LimitList
               limits={fresh.limits.value}
@@ -445,6 +465,8 @@ export function Usage({
             />
           ) : fresh?.limits?.status === "unavailable" ? (
             <Note>This gateway doesn't report provider limits.</Note>
+          ) : fresh?.limits?.status === "not-yet" ? (
+            <Note testID="usage-limits-not-yet">{NOT_YET.limits}</Note>
           ) : fresh?.limits?.status === "error" ? (
             <>
               <Note>{`${LIMITS_ERROR} ${fresh.limits.message}`}</Note>
@@ -462,44 +484,46 @@ export function Usage({
       ) : (
         name !== null && <Heading>{name}</Heading>
       )}
-      <View
-        accessibilityRole="radiogroup"
-        accessibilityLabel="Period"
-        style={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-1"] }}
-      >
-        {PERIODS.map(([value, label]) => {
-          const selected = value === period;
-          return (
-            <Pressable
-              key={value}
-              testID={`usage-period-${value}`}
-              accessibilityRole="radio"
-              ref={selected ? selectedPeriod : undefined}
-              accessibilityState={{ checked: selected }}
-              onPress={() => onPeriod(value)}
-              style={{
-                minHeight: TOUCH.taskRow,
-                paddingHorizontal: S["space-3"],
-                paddingVertical: S["space-2"],
-                justifyContent: "center",
-                borderRadius: S["radius-md"],
-                backgroundColor: selected ? c["bg-inverse"] : c["bg-bubble"],
-              }}
-            >
-              <Txt
-                weight={selected ? "strong" : "regular"}
-                color={selected ? "text-inverse" : "text"}
+      {!engine && (
+        <View
+          accessibilityRole="radiogroup"
+          accessibilityLabel="Period"
+          style={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-1"] }}
+        >
+          {PERIODS.map(([value, label]) => {
+            const selected = value === period;
+            return (
+              <Pressable
+                key={value}
+                testID={`usage-period-${value}`}
+                accessibilityRole="radio"
+                ref={selected ? selectedPeriod : undefined}
+                accessibilityState={{ checked: selected }}
+                onPress={() => onPeriod(value)}
+                style={{
+                  minHeight: TOUCH.taskRow,
+                  paddingHorizontal: S["space-3"],
+                  paddingVertical: S["space-2"],
+                  justifyContent: "center",
+                  borderRadius: S["radius-md"],
+                  backgroundColor: selected ? c["bg-inverse"] : c["bg-bubble"],
+                }}
               >
-                {label}
-              </Txt>
-            </Pressable>
-          );
-        })}
-      </View>
+                <Txt
+                  weight={selected ? "strong" : "regular"}
+                  color={selected ? "text-inverse" : "text"}
+                >
+                  {label}
+                </Txt>
+              </Pressable>
+            );
+          })}
+        </View>
+      )}
       {problem ? (
         <Note>{problem}</Note>
       ) : (
-        <ReportNotice name={name} result={fresh?.report} onRetry={() => retry()} />
+        !engine && <ReportNotice name={name} result={fresh?.report} onRetry={() => retry()} />
       )}
       {((report && stillCounted(report)) ||
         (fresh?.limits?.status === "ready" && fresh.limits.value.refreshing)) && (

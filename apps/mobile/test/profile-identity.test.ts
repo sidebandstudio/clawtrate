@@ -150,6 +150,15 @@ async function profile(avatarUrl: string | null = null, throughScreen = false) {
   };
 }
 
+it("offers no picture change on the engine, which gives no bot picture to show, and keeps Edit", async () => {
+  const ui = await profile();
+  expect(ui.host("profile-change-picture")).toBeTruthy();
+  runtime.mockReturnValue({ ...runtime(), engine: true });
+  await ui.show(ui.bot);
+  expect(() => ui.host("profile-change-picture")).toThrow();
+  expect(ui.host("profile-edit")).toBeTruthy();
+});
+
 it.each(["same picture", "changed picture", "admin lost", "different gateway"] as const)(
   "F-037: a picture choice survives a profile reconnect and is checked before Save (%s)",
   async (outcome) => {

@@ -14,15 +14,32 @@ export const TAG: Record<MenuRow["kind"], string> = {
   bot: "Bot",
   routine: "Routine",
   thread: "Task",
+  file: "File",
 };
 
 /**
+ * On the engine, what ends a "/" row of the bot's own skill, after the bot's name ("Ada's own"); an
+ * agent's skill or command has no mark.
+ */
+export const OWN_MARK = "'s own";
+
+/**
+ * The tag of a chosen chip above the composer. On the engine a skill's chip says only what it is,
+ * whoever's it is: the "/" row already said whose.
+ */
+export const chipTag = (kind: MenuRow["kind"], engine: boolean): string =>
+  engine && kind === "skill" ? "Skill" : TAG[kind];
+
+/**
  * What a row and its chip show: a library skill by its slug, since the generated command name it
- * inserts (`/skill s_tide_tabl_…`) means nothing to a person, and a thread by its title, never its
- * link; anything else by what it inserts.
+ * inserts (`/skill s_tide_tabl_…`) means nothing to a person, a thread by its title, never its
+ * link, and a file by its name, its folder beside it; anything else by what it inserts.
  */
 export const shown = (row: MenuRow) =>
-  row.kind === "your-skill" || row.kind === "team-skill" || row.kind === "thread"
+  row.kind === "your-skill" ||
+  row.kind === "team-skill" ||
+  row.kind === "thread" ||
+  row.kind === "file"
     ? row.name
     : row.insert;
 
@@ -102,20 +119,21 @@ export const MAX_SHOWN = 50;
 
 /**
  * Whether a row matches what was typed after the trigger: by what it shows or inserts. A thread
- * only by its title: its link holds a session key no one sees.
+ * only by its title: its link holds a session key no one sees. A file only by its name.
  */
 export function matches(row: MenuRow, query: string): boolean {
   const typed = query.toLowerCase();
   return (
     !typed ||
     row.name.toLowerCase().includes(typed) ||
-    (row.kind !== "thread" && row.insert.toLowerCase().includes(typed))
+    (row.kind !== "thread" && row.kind !== "file" && row.insert.toLowerCase().includes(typed))
   );
 }
 
 /**
  * The field once `row` is chosen from the menu `at`, the caret at `caret`. A mention stays where
- * it was typed, as text, the caret after it: the gateway's mentions are people only. A thread
+ * it was typed, as text, the caret after it: the gateway's mentions are people only. So does a
+ * file's path, which the bot opens with its own tools. A thread
  * becomes a chip sent after the words (`withThreadLinks`), so the trigger and what follows it
  * leave them, the caret where they were. A skill or command becomes a chip, so the trigger and
  * what follows it leave the words.
@@ -126,7 +144,7 @@ export function chosenText(
   caret: number,
   row: MenuRow,
 ): { text: string; caret: number | null } {
-  if (row.kind === "bot" || row.kind === "routine") {
+  if (row.kind === "bot" || row.kind === "routine" || row.kind === "file") {
     const inserted = `${row.insert} `;
     return {
       // The spaces after it give way to the one it brings; a line break stays.

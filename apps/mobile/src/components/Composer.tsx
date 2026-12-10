@@ -182,6 +182,9 @@ const FIELD_VERTICAL_PADDING = 10;
 /** Why a message with tasks waits: their links are made from the connected gateway's list. */
 export const TASK_LINKS_OFFLINE = "Tasks go with a message once you reconnect.";
 
+/** The chips' tasks a send links, only when there are any: a send without chips is unchanged. */
+const linksOf = (linkKeys: string[]) => (linkKeys.length > 0 ? { linkKeys } : {});
+
 export function Composer({
   bot,
   taskKey,
@@ -635,6 +638,7 @@ export function Composer({
             mode: how.mode,
             attachmentIds,
             ...(replyTo ? { replyToId: replyTo } : {}),
+            ...linksOf(keys),
           });
         });
         if (sample) held.release();
@@ -654,7 +658,13 @@ export function Composer({
         say(first);
         const { body, keys } = linkedBody(token, words, false);
         held.linked(keys, body);
-        const { key } = await send({ type: "createTask", botId: bot.id, text: body, label: null });
+        const { key } = await send({
+          type: "createTask",
+          botId: bot.id,
+          text: body,
+          label: null,
+          ...linksOf(keys),
+        });
         onCreated?.(key);
       }
     } catch (error) {
@@ -731,7 +741,13 @@ export function Composer({
       const linked = linkedBody(token, words, false);
       body = linked.body;
       held.linked(linked.keys, body);
-      const { key } = await send({ type: "createTask", botId: bot.id, text: body, label: null });
+      const { key } = await send({
+        type: "createTask",
+        botId: bot.id,
+        text: body,
+        label: null,
+        ...linksOf(linked.keys),
+      });
       // The new task runs on its own; this viewer stays on this one.
       void send({ type: "closeSession", key }).catch(() => {});
       say(M.started);
@@ -976,6 +992,7 @@ export function Composer({
       )}
       {at && (
         <ComposerMenu
+          bot={bot.name}
           trigger={at.trigger}
           query={at.query}
           rows={menuRows?.filter(skill.available) ?? null}

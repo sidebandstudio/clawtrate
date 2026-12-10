@@ -122,7 +122,7 @@
     - definition: dev-1
     - term: Effort
     - definition: Medium
-    - text: Fast mode
+    - text: "Fast mode Quicker and costs more: it uses your limit faster, or you pay extra."
     - switch "Fast mode" [disabled]
     - term: Last activity
     - definition: Today 5:36 PM

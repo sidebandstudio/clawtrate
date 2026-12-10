@@ -1,0 +1,105 @@
+// The words of the engine's first-run page, "What your bots run on". `where` is the computer the
+// bots run on as the app says it: "this Mac", "this PC", or the computer's name.
+import type { AgentInstallEnd, EngineAgentKind } from "@clawtrate/core";
+
+type Failure = Extract<AgentInstallEnd, { result: "failed" }>["reason"];
+
+/** What each agent is, as the page names it. */
+export const AGENT_FACTS: Readonly<
+  Record<EngineAgentKind, { name: string; maker: string; plan: string; account: string }>
+> = {
+  claude: {
+    name: "Claude Code",
+    maker: "Anthropic",
+    plan: "Your Claude plan",
+    account: "Claude account",
+  },
+  codex: {
+    name: "Codex",
+    maker: "OpenAI",
+    plan: "Your ChatGPT plan",
+    account: "ChatGPT account",
+  },
+};
+
+/** How an install that didn't finish ended, first in its sentence. */
+export const INSTALL_ENDS: Partial<Record<Failure, (name: string, where: string) => string>> = {
+  "download-failed": () => "The download didn't finish.",
+  "installer-failed": () => "Its installer stopped with an error.",
+  "still-not-found": (name, where) =>
+    `The installer finished, but ${name} still isn't on ${where}.`,
+  "cannot-start": () => "The installer couldn't be started.",
+};
+
+export const FIRST_RUN_WORDS = {
+  welcome: "Welcome to Clawtrate",
+  lead: "Your bots run on Claude Code or Codex, on a plan you already pay for.",
+  part: "What your bots run on",
+  setUpBoth: "Set up both",
+  looking: (where: string) => `Looking on ${where}…`,
+  notHere: (where: string) => `Not on ${where}.`,
+  planNotHere: (plan: string, where: string) => `${plan}. Not on ${where}.`,
+  notSignedIn: "Not signed in",
+  unreachable: (name: string) => `This computer won't let Clawtrate reach ${name}'s sign-in.`,
+  unchecked: (name: string) => `Couldn't check ${name}.`,
+  ready: "Ready",
+  setUp: "Set up",
+  signIn: "Sign in",
+  checkAgain: "Check again",
+  tryAgain: "Try again",
+  cancel: "Cancel",
+  copy: "Copy",
+  showCommand: "Show command",
+  hideCommand: "Hide command",
+  step: (n: number) => `Step ${n} of 2`,
+  installing: (name: string) => `Installing ${name}…`,
+  installingLine: (maker: string) =>
+    `With ${maker}'s own installer. It keeps going if you leave this page.`,
+  installed: "Installed",
+  install: (name: string) => `Install ${name}`,
+  cantInstall: (where: string, maker: string, shell: string) =>
+    `Clawtrate can't install it on ${where} yet. Run ${maker}'s command in ${shell}, then press Check again.`,
+  unfinished: (maker: string, shell: string) =>
+    `Its last install didn't finish. Run ${maker}'s command in ${shell}, then press Check again.`,
+  didntInstall: (name: string) => `${name} didn't finish installing.`,
+  tryOrRun: (name: string, shell: string) =>
+    `Try again, or run ${name}'s command in ${shell}, then press Check again.`,
+  slow: "Installing is taking longer than usual.",
+  slowLine: "It may still finish by itself. Press Check again in a minute.",
+  signInLater: (account: string) => `With your ${account}, in your browser.`,
+  signInLine: (name: string) =>
+    `${name} opens its sign-in page in your browser. Clawtrate never sees your sign-in.`,
+  signingIn: (name: string) => `${name} is signing you in`,
+  signingInLine: "Finish there. This turns to Ready when you're signed in.",
+  waitingFor: (name: string) => `Waiting for ${name}`,
+  signInDidnt: "Sign-in didn't finish.",
+  signInDidntLine: (name: string) =>
+    `Try again, or sign in inside ${name} itself, then press Check again.`,
+  signInThere: (name: string) => `Sign in inside ${name} itself, then press Check again.`,
+  // On another computer (a paired app): its name, and the sign-in by code.
+  on: (where: string) => `On ${where}`,
+  installedOn: (where: string) => `Installed on ${where}`,
+  signInOn: (where: string) => `Sign in on ${where}`,
+  pasteLine: (name: string) =>
+    `${name}'s sign-in page opens here. Sign in, then paste the code it shows.`,
+  openSignInPage: "Open sign-in page",
+  pasteCode: "Paste the code",
+  waitingForCode: "Waiting for the code",
+  codeRefused: "That code didn't work. Open the sign-in page again for a new one.",
+  deviceStart: "Sign in with a code on OpenAI's page.",
+  deviceLine: "Enter this code on OpenAI's page.",
+  openThePage: "Open the page",
+  waitingForEntry: "Waiting for you to enter the code",
+  expired: "This code has expired.",
+  newCode: "Get a new code",
+  // From a chat: a turn that ended because its agent is missing or signed out.
+  cantAnswer: (bot: string) => `${bot} can't answer yet`,
+  notSignedInOn: (name: string, where: string) => `${name} isn't signed in on ${where}.`,
+  notOn: (name: string, where: string) => `${name} isn't on ${where}.`,
+  // Settings' row that opens the page again, and its end once the first run is past.
+  again: "What your bots run on",
+  done: "Done",
+  skip: "Skip for now",
+  set: "You're set. Start makes your first bot.",
+  start: "Start",
+};

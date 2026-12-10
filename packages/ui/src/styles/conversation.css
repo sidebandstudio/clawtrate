@@ -442,7 +442,8 @@ div.status-line:hover {
   margin-top: 10px;
 }
 
-/* Keep Get help and Details/Raw together so Details does not drop alone onto a second line. */
+/* Details/Raw wraps with a partner so it never drops alone onto a line: Copy request ID when the run
+   has one, since a button with no fill never stands alone on a card, and Get help otherwise. */
 .turn-error-actions-group {
   display: flex;
   flex-wrap: wrap;
@@ -762,12 +763,23 @@ div.status-line:hover {
   color: var(--text-muted);
 }
 
-.chip[data-tone="danger"] {
+/* A refused chip, a file's or a thread link's, reads as refused at a glance: a hairline edge and
+   its reason in the danger colour, its title as any title. The edge is drawn inside, so the chip
+   keeps its size. */
+.chip[data-tone="danger"],
+.thread-link[data-tone="danger"] {
   background: var(--danger-soft);
+  box-shadow: inset 0 0 0 1px var(--danger);
 }
 
-.chip[data-tone="danger"] span {
+.chip[data-tone="danger"] b,
+.thread-link[data-tone="danger"] b {
   color: var(--text);
+}
+
+.chip[data-tone="danger"] span,
+.thread-link[data-tone="danger"] span {
+  color: var(--danger);
 }
 
 .chip-remove {
@@ -1799,6 +1811,54 @@ button.reaction {
 .chip-tag {
   color: var(--text-faint);
   font-size: var(--text-xs, 12px);
+}
+
+/* On the engine, a bot's own skill: "<Bot>'s own", the name cut first, "'s own" never. */
+.composer-menu-tag.own {
+  display: flex;
+  min-width: 0;
+  max-width: 12rem;
+  white-space: nowrap;
+}
+
+.composer-menu-tag.own > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* An engine line with a path in it wraps, its path in the code face. */
+.engine-line {
+  display: block;
+  max-width: 100%;
+  padding-block: 5px;
+  line-height: 18px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.engine-line code {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+
+/* On the engine, a bot's own line in its task (a bot it made, its own rename): a note in place. */
+.engine-note {
+  margin-block: 4px;
+}
+
+.made-line .name-line-words {
+  display: grid;
+  gap: 2px;
+}
+
+/* The job a made bot was given: two lines at most, then "…". */
+.made-line-job {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--text-muted);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
 }
 
 .composer-menu-note {

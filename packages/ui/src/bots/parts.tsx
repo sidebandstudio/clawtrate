@@ -24,6 +24,7 @@ import {
   WarnIcon,
 } from "../icons.tsx";
 import { CopyValue } from "../AccessBar.tsx";
+import { CommandText } from "../CommandText.tsx";
 
 /**
  * A state that can be well or unwell (rule 12): a dot and words, at a row's right end. The dot
@@ -114,7 +115,7 @@ export function Wait({ children }: { children: ReactNode }) {
   );
 }
 
-/** A command to run on the gateway's machine. It breaks between words, never inside one. */
+/** A command to run on the gateway's machine. It breaks between words (`CommandText`). */
 export function CommandBlock({
   command,
   label,
@@ -147,12 +148,7 @@ export function CommandBlock({
     <>
       <div className="command command-line" data-testid="command">
         <code ref={codeRef}>
-          {command.split(" ").map((token, index) => (
-            <span key={index}>
-              {index > 0 ? " " : ""}
-              <span className="b-tok">{token}</span>
-            </span>
-          ))}
+          <CommandText command={command} />
         </code>
         <button
           type="button"
@@ -449,6 +445,8 @@ export function AdminBar({
   need: string;
 }) {
   const send = useCommand();
+  // The engine gives a device its access when it is let in: nothing to ask for, nothing to say.
+  if (connection.engine) return null;
   const ask = () => void send({ type: "requestAccess", tier: "admin" }).catch(() => {});
   const upgrade = connection.upgrade;
   const mine = askingAdmin(connection);

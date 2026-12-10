@@ -1,0 +1,456 @@
+// Each event the engine stores for a task, folded into the client's record of it as the engine's
+// own projector writes its rows.
+import type {
+  AgentRequest,
+  Message,
+  Payload,
+  StoredEvent,
+  TaskLink,
+  Turn,
+  WorkItem,
+} from "@clawtrate/engine/wire";
+import type { TaskRecord } from "./record.ts";
+
+type Projector = (record: TaskRecord, event: StoredEvent) => TaskRecord;
+
+const text = (payload: Payload, key: string): string => String(payload[key] ?? "");
+const orNull = <T>(value: unknown): T | null => (value === undefined ? null : (value as T));
+/**
+ * Whether the turn's message has reached the agent's program, as the event says it was at that
+ * moment; an event that doesn't say keeps what the turn had.
+ */
+const handedBy = (payload: Payload, turn: Turn): boolean =>
+  typeof payload.handed === "boolean" ? payload.handed : turn.handed;
+
+/** `list` with each row `match` takes changed; the same list when none changed. */
+function change<T>(list: readonly T[], match: (row: T) => boolean, edit: (row: T) => T) {
+  let changed = false;
+  const next = list.map((row) => {
+    if (!match(row)) return row;
+    const edited = edit(row);
+    changed ||= edited !== row;
+    return edited;
+  });
+  return changed ? next : list;
+}
+
+const byOrdinal = (a: Message, b: Message) => a.ordinal - b.ordinal;
+
+function queuedTurn(event: StoredEvent, id: string, messageId: string): Turn {
+  // A steered message queued again may already have been given to the program.
+  return {
+    id,
+    taskId: event.taskId ?? "",
+    messageId,
+    status: "queued",
+    canSteer: false,
+    stopRequested: false,
+    createdAt: event.occurredAt,
+    startedAt: null,
+    endedAt: null,
+    failureKind: null,
+    failureMessage: null,
+    resetsAt: null,
+    stopReason: null,
+    handed: event.payload.handed === true,
+  };
+}
+
+/** A turn for the message; a message that could not steer the turn it was sent to has its own. */
+function queue(record: TaskRecord, event: StoredEvent, turnId: string, messageId: string) {
+  const messages = change(
+    record.messages,
+    (message) => message.id === messageId && message.status === "steered",
+    (message) => ({ ...message, status: "sent", turnId: null }),
+  );
+  return { ...record, messages, turns: [...record.turns, queuedTurn(event, turnId, messageId)] };
+}
+
+const editTurn = (record: TaskRecord, id: string, edit: (turn: Turn) => Turn): TaskRecord => ({
+  ...record,
+  turns: change(record.turns, (turn) => turn.id === id, edit),
+});
+
+const editRequest = (
+  record: TaskRecord,
+  payload: Payload,
+  edit: (request: AgentRequest) => AgentRequest,
+): TaskRecord => ({
+  ...record,
+  requests: change(
+    record.requests,
+    (request) =>
+      request.turnId === text(payload, "turnId") && request.id === text(payload, "requestId"),
+    edit,
+  ),
+});
+
+/** The line the event says is undone, marked so, as the engine's projector marks its row. */
+function lineUndone(record: TaskRecord, match: (line: NonNullable<Message["line"]>) => boolean) {
+  return {
+    ...record,
+    messages: change(
+      record.messages,
+      (message) => message.line !== null && match(message.line),
+      (message) => ({ ...message, line: { ...message.line!, undone: true } as Message["line"] }),
+    ),
+  };
+}
+
+/** One an event kind; the kinds a transcript doesn't draw are left out. */
+export const PROJECT: Record<string, Projector> = {
+  "message.sent"(record, event) {
+    const { payload } = event;
+    const message: Message = {
+      id: text(payload, "messageId"),
+      taskId: event.taskId ?? "",
+      role: text(payload, "role"),
+      text: text(payload, "text"),
+      status: typeof payload.status === "string" ? payload.status : "sent",
+      turnId: typeof payload.turnId === "string" ? payload.turnId : null,
+      fromBot: typeof payload.fromBot === "string" ? payload.fromBot : null,
+      file: null,
+      files: Array.isArray(payload.files) ? (payload.files as Message["files"]) : [],
+      links: Array.isArray(payload.links) ? (payload.links as Message["links"]) : [],
+      checkInId: typeof payload.checkInId === "string" ? payload.checkInId : null,
+      line:
+        typeof payload.line === "object" && payload.line !== null
+          ? (payload.line as Message["line"])
+          : null,
+      reactions: [],
+      createdAt: event.occurredAt,
+      ordinal: Number(payload.ordinal),
+    };
+    const next = { ...record, messages: [...record.messages, message].sort(byOrdinal) };
+    const { startsTurn } = payload;
+    return typeof startsTurn === "string" ? queue(next, event, startsTurn, message.id) : next;
+  },
+  /** The emoji a person put on a message, all of them as they are now. */
+  "message.reacted"(record, event) {
+    const { payload } = event;
+    const reactions = Array.isArray(payload.reactions) ? (payload.reactions as string[]) : [];
+    return {
+      ...record,
+      messages: change(
+        record.messages,
+        (message) => message.id === text(payload, "messageId"),
+        (message) => ({ ...message, reactions }),
+      ),
+    };
+  },
+  /** A file a bot's agent handed over: a whole bot message that carries it. */
+  "file.sent"(record, event) {
+    const { payload } = event;
+    const message: Message = {
+      id: text(payload, "messageId"),
+      taskId: event.taskId ?? "",
+      role: "bot",
+      text: text(payload, "text"),
+      status: "whole",
+      turnId: null,
+      fromBot: null,
+      file: payload.file as Message["file"],
+      files: [],
+      links: [],
+      checkInId: null,
+      line: null,
+      reactions: [],
+      createdAt: event.occurredAt,
+      ordinal: Number(payload.ordinal),
+    };
+    return { ...record, messages: [...record.messages, message].sort(byOrdinal) };
+  },
+  /** A page of an imported chat: finished turns, their messages and work items, as stored. */
+  "import.messages"(record, event) {
+    const { turns, messages, items, results } = event.payload as Record<string, Payload[]>;
+    const taskId = event.taskId ?? "";
+    const ends = new Map<string, number>();
+    const ended = (turnId: string, at: number) =>
+      ends.set(turnId, Math.max(ends.get(turnId) ?? at, at));
+    const made: Turn[] = (turns ?? []).map((each) => {
+      const at = Number(each.at);
+      ended(String(each.id), at);
+      return {
+        ...queuedTurn(event, String(each.id), String(each.messageId)),
+        status: "finished",
+        createdAt: at,
+        startedAt: at,
+        endedAt: at,
+        // As the engine reads it: a turn with a work item reached the agent.
+        handed: (items ?? []).some((item) => String(item.turnId) === String(each.id)),
+      };
+    });
+    const written: Message[] = (messages ?? []).map((each) => {
+      const turnId = each.turnId === null ? null : String(each.turnId);
+      if (turnId !== null) ended(turnId, Number(each.at));
+      return {
+        id: String(each.id),
+        taskId,
+        role: String(each.role),
+        text: String(each.text),
+        status: String(each.status),
+        turnId,
+        fromBot: null,
+        file: null,
+        files: [],
+        links: [],
+        checkInId: null,
+        line: null,
+        reactions: [],
+        createdAt: Number(each.at),
+        ordinal: Number(each.ordinal),
+      };
+    });
+    const added: WorkItem[] = [...record.items];
+    for (const each of items ?? []) {
+      const turnId = String(each.turnId);
+      const last = Math.max(0, ...added.filter((i) => i.turnId === turnId).map((i) => i.ordinal));
+      added.push({
+        id: String(each.id),
+        turnId,
+        taskId,
+        kind: "tool_call",
+        status: "completed",
+        title: String(each.title),
+        detail: null,
+        ordinal: last + 1,
+      });
+      ended(turnId, Number(each.at));
+    }
+    let all: readonly WorkItem[] = added;
+    for (const each of results ?? []) {
+      const turnId = String(each.turnId);
+      const id = String(each.id);
+      all = change(
+        all,
+        (item) => item.turnId === turnId && item.id === id,
+        (item) => ({ ...item, status: String(each.status), detail: each.text }),
+      );
+      ended(turnId, Number(each.at));
+    }
+    const finish = (turn: Turn): Turn => {
+      const at = ends.get(turn.id);
+      return at === undefined ? turn : { ...turn, endedAt: Math.max(turn.endedAt ?? at, at) };
+    };
+    return {
+      ...record,
+      messages: [...record.messages, ...written].sort(byOrdinal),
+      turns: [...record.turns, ...made].map(finish),
+      items: all,
+    };
+  },
+  "bot.make.undone": (record, event) =>
+    lineUndone(
+      record,
+      (line) => line.kind === "bot-made" && line.makeId === text(event.payload, "makeId"),
+    ),
+  "bot.rename.undone": (record, event) =>
+    lineUndone(
+      record,
+      (line) => line.kind === "bot-renamed" && line.renameId === text(event.payload, "renameId"),
+    ),
+  "turn.queued": (record, event) =>
+    queue(record, event, text(event.payload, "turnId"), text(event.payload, "messageId")),
+  "turn.began": (record, event) =>
+    editTurn(record, text(event.payload, "turnId"), (turn) => ({
+      ...turn,
+      status: "running",
+      startedAt: event.occurredAt,
+      canSteer: event.payload.canSteer === true,
+      handed: handedBy(event.payload, turn),
+    })),
+  // The turn's message was given to the agent's program: from here it can't be removed.
+  "turn.handed": (record, event) =>
+    editTurn(record, text(event.payload, "turnId"), (turn) => ({ ...turn, handed: true })),
+  /** With `reason` `limit` when the engine stopped it at its turn limit, not a person. */
+  "turn.stopping": (record, event) =>
+    editTurn(record, text(event.payload, "turnId"), (turn) => ({
+      ...turn,
+      stopRequested: true,
+      handed: handedBy(event.payload, turn),
+      stopReason: event.payload.reason === "limit" ? "limit" : null,
+    })),
+  "turn.ended"(record, event) {
+    const { payload } = event;
+    const turnId = text(payload, "turnId");
+    const ended = editTurn(record, turnId, (turn) => ({
+      ...turn,
+      status: payload.status as Turn["status"],
+      endedAt: event.occurredAt,
+      failureKind: orNull(payload.failureKind),
+      failureMessage: orNull(payload.failureMessage),
+      resetsAt: orNull(payload.resetsAt),
+      handed: handedBy(payload, turn),
+      stopReason: payload.stopReason === "limit" ? "limit" : null,
+    }));
+    // Whatever the turn left open ends with it, but a question: it never expires.
+    return {
+      ...ended,
+      items: change(
+        ended.items,
+        (item) => item.turnId === turnId && item.status === "running",
+        (item) => ({ ...item, status: "interrupted" }),
+      ),
+      requests: change(
+        ended.requests,
+        (request) =>
+          request.turnId === turnId && request.status === "open" && request.kind === "approval",
+        (request) => ({ ...request, status: "closed" }),
+      ),
+      messages: change(
+        ended.messages,
+        (message) =>
+          message.turnId === turnId && message.role === "bot" && message.status === "streaming",
+        (message) => ({ ...message, status: "whole" }),
+      ),
+    };
+  },
+  "turn.cancelled"(record, event) {
+    const turnId = text(event.payload, "turnId");
+    const messageId = text(event.payload, "messageId");
+    return {
+      ...record,
+      turns: record.turns.filter((turn) => turn.id !== turnId),
+      messages: record.messages.filter((message) => message.id !== messageId),
+    };
+  },
+  "message.steered"(record, event) {
+    const { payload } = event;
+    const messageId = text(payload, "messageId");
+    return {
+      ...record,
+      turns: record.turns.filter((turn) => turn.id !== text(payload, "queuedTurnId")),
+      messages: change(
+        record.messages,
+        (message) => message.id === messageId,
+        (message) => ({ ...message, status: "steered", turnId: text(payload, "turnId") }),
+      ),
+    };
+  },
+  // The link as the engine wrote it: unlinked, with when, whatever the task has become.
+  "message.unlinked"(record, event) {
+    const { payload } = event;
+    const link = payload.link as TaskLink;
+    return {
+      ...record,
+      messages: change(
+        record.messages,
+        (message) => message.id === text(payload, "messageId"),
+        (message) => ({
+          ...message,
+          links: message.links.map((each) => (each.taskId === link.taskId ? link : each)),
+        }),
+      ),
+    };
+  },
+  "turn.moved-first"(record, event) {
+    const behind = (event.payload.behind ?? []) as string[];
+    const moved = behind.flatMap((id) => record.turns.filter((turn) => turn.id === id));
+    const kept = record.turns.filter((turn) => !behind.includes(turn.id));
+    return { ...record, turns: [...kept, ...moved] };
+  },
+  "bot.message"(record, event) {
+    const { payload } = event;
+    const id = text(payload, "messageId");
+    const known = record.messages.find((message) => message.id === id);
+    if (known?.status === "whole") return record;
+    const message: Message = {
+      id,
+      taskId: event.taskId ?? "",
+      role: "bot",
+      text: text(payload, "text"),
+      status: text(payload, "status"),
+      turnId: text(payload, "turnId"),
+      fromBot: null,
+      file: null,
+      files: [],
+      links: [],
+      checkInId: known?.checkInId ?? null,
+      line: known?.line ?? null,
+      reactions: known?.reactions ?? [],
+      createdAt: known?.createdAt ?? event.occurredAt,
+      ordinal: known?.ordinal ?? Number(payload.ordinal),
+    };
+    const others = record.messages.filter((each) => each.id !== id);
+    return { ...record, messages: [...others, message].sort(byOrdinal) };
+  },
+  "item.changed"(record, event) {
+    const { payload } = event;
+    const turnId = text(payload, "turnId");
+    const id = text(payload, "itemId");
+    const fields = {
+      kind: text(payload, "kind"),
+      status: text(payload, "status"),
+      title: text(payload, "title"),
+      detail: payload.detail ?? null,
+    };
+    const known = record.items.find((item) => item.turnId === turnId && item.id === id);
+    if (known !== undefined) {
+      const items = change(
+        record.items,
+        (item) => item === known,
+        (item) => ({ ...item, ...fields }),
+      );
+      return { ...record, items };
+    }
+    const last = Math.max(
+      0,
+      ...record.items.filter((i) => i.turnId === turnId).map((i) => i.ordinal),
+    );
+    const item: WorkItem = { id, turnId, taskId: event.taskId ?? "", ...fields, ordinal: last + 1 };
+    return { ...record, items: [...record.items, item] };
+  },
+  "request.changed"(record, event) {
+    const { payload } = event;
+    const turnId = text(payload, "turnId");
+    const id = text(payload, "requestId");
+    let next = record;
+    if (!record.requests.some((request) => request.turnId === turnId && request.id === id)) {
+      const request: AgentRequest = {
+        id,
+        turnId,
+        taskId: event.taskId ?? "",
+        kind: payload.kind === "approval" ? "approval" : "question",
+        prompt: text(payload, "prompt"),
+        options: (payload.options ?? []) as AgentRequest["options"],
+        status: "open",
+        answer: null,
+        createdAt: event.occurredAt,
+      };
+      next = { ...record, requests: [...record.requests, request] };
+    }
+    // The agent stopped waiting: an approval is closed, a question stays open (it never expires).
+    const status = text(payload, "status");
+    if (status !== "answered" && status !== "dismissed") return next;
+    return editRequest(next, payload, (request) =>
+      request.status === "open" && (status === "answered" || request.kind === "approval")
+        ? { ...request, status: status === "answered" ? "answered" : "closed" }
+        : request,
+    );
+  },
+  "request.answered": (record, event) =>
+    editRequest(record, event.payload, (request) => ({
+      ...request,
+      status: "answered",
+      answer: event.payload.answer,
+    })),
+  "request.closed": (record, event) =>
+    editRequest(record, event.payload, (request) =>
+      request.status === "open" || request.status === "answered"
+        ? { ...request, status: "closed" }
+        : request,
+    ),
+  /** The task and all it held are gone from the engine. */
+  "task.deleted": (record) => ({
+    ...record,
+    task: null,
+    messages: [],
+    turns: [],
+    items: [],
+    requests: [],
+    earlier: false,
+    live: {},
+  }),
+  "request.skipped": (record, event) =>
+    editRequest(record, event.payload, (request) => ({ ...request, status: "skipped" })),
+};

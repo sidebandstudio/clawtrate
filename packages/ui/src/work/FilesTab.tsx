@@ -23,10 +23,11 @@ import {
 } from "react";
 import { clockTime } from "../format.ts";
 import { BackIcon, FileIcon, FolderIcon, RefreshIcon, SortIcon, WarnIcon } from "../icons.tsx";
+import { hostReadsSave } from "../BotFiles.tsx";
 import { readPreference, writePreference } from "../preferences.ts";
 import { shownStamp } from "../stamp.ts";
 import { FileRow, onRowKeys } from "./FileRow.tsx";
-import { shownFolder } from "./files-format.ts";
+import { folderOf, shownFolder } from "./files-format.ts";
 import type { FileRequest } from "./links.tsx";
 import { ArtifactReader, artifactBelongs, type ArtifactRequest } from "./ArtifactReader.tsx";
 import { Reader, type View } from "./Reader.tsx";
@@ -54,15 +55,19 @@ import {
 import { sentRowKey, type SentList, type SentRow } from "./sent-in-chat.ts";
 import { SentInChat } from "./SentInChat.tsx";
 import { useSentInChat } from "./useSentInChat.ts";
-import { useTaskFiles, useWorkspaceFolder } from "./useFiles.ts";
+import { useTaskFiles, useWorkspaceFolder, type ListState } from "./useFiles.ts";
 
 export type Level =
   | { kind: "task" }
-  | { kind: "folder"; path: string; from: string | null }
+  /** `shown`: on the engine, its path in the engine's names; the path itself is never shown. */
+  | { kind: "folder"; path: string; shown?: string; from: string | null }
   | {
       kind: "file";
       source: "task" | "workspace";
       path: string;
+      /** On the engine, its name and its folder in the engine's names (null: outside it). */
+      name?: string;
+      folder?: string | null;
       size: number | null;
       view: View | null;
       stepId: string | null;
@@ -124,6 +129,15 @@ const NO_MARKS = new Map<string, FileMark>();
 
 /** The filter appears past this many files (section 3). */
 const FILTER_FROM = 12;
+
+/** Which form the task's list takes. */
+export function taskListForm(
+  files: Pick<ListState, "list" | "loading" | "error">,
+): "list" | "loading" | "failed" {
+  if (files.list) return "list";
+  if (files.loading) return "loading";
+  return files.error ? "failed" : "list";
+}
 
 export function FilesTab({
   bridge,
@@ -381,7 +395,18 @@ export function FilesTab({
     }
   };
 
-  const files = useTaskFiles({ bridge, taskKey, transcript, visible, online, connectedAt });
+  const filesRev = bridge
+    .getState()
+    .tasksByBot[botId]?.find((task) => task.key === taskKey)?.filesRev;
+  const files = useTaskFiles({
+    bridge,
+    taskKey,
+    transcript,
+    visible,
+    online,
+    connectedAt,
+    filesRev,
+  });
   const marks = useMemo(
     () => (transcript ? fileMarks(transcript) : new Map<string, FileMark>()),
     [transcript],
@@ -398,6 +423,7 @@ export function FilesTab({
           transcript={transcript}
           now={now}
           sent={sent}
+          hostReads={hostReadsSave(bridge, connection.engine === true)}
           onOpenSent={openSent}
           onOpen={(file) =>
             push(
@@ -405,6 +431,12 @@ export function FilesTab({
                 kind: "file",
                 source: "task",
                 path: file.path,
+                ...(connection.engine
+                  ? {
+                      name: file.name,
+                      folder: file.workspacePath === null ? null : folderOf(file.workspacePath),
+                    }
+                  : {}),
                 size: file.size,
                 view: null,
                 stepId: null,
@@ -423,6 +455,8 @@ export function FilesTab({
           botId={botId}
           bot={bot}
           path={level.path}
+          name={level.shown?.split("/").pop()}
+          engine={connection.engine === true}
           online={online}
           marks={files.list?.folder.sameAsWorkspace ? marks : NO_MARKS}
           now={now}
@@ -432,12 +466,23 @@ export function FilesTab({
           onBack={back}
           onOpen={(entry) =>
             entry.kind === "directory"
-              ? push({ kind: "folder", path: entry.path, from: null }, `folder:${entry.path}`)
+              ? push(
+                  {
+                    kind: "folder",
+                    path: entry.path,
+                    ...(connection.engine
+                      ? { shown: level.shown ? `${level.shown}/${entry.name}` : entry.name }
+                      : {}),
+                    from: null,
+                  },
+                  `folder:${entry.path}`,
+                )
               : push(
                   {
                     kind: "file",
                     source: "workspace",
                     path: entry.path,
+                    ...(connection.engine ? { name: entry.name, folder: level.shown ?? "" } : {}),
                     size: entry.size,
                     view: null,
                     stepId: null,
@@ -454,8 +499,22 @@ export function FilesTab({
           bridge={bridge}
           source={
             level.source === "task"
-              ? { kind: "task", key: taskKey, path: level.path }
-              : { kind: "workspace", botId, path: level.path, size: level.size, key: taskKey }
+              ? {
+                  kind: "task",
+                  key: taskKey,
+                  path: level.path,
+                  name: level.name,
+                  folder: level.folder,
+                }
+              : {
+                  kind: "workspace",
+                  botId,
+                  path: level.path,
+                  name: level.name,
+                  folder: level.folder,
+                  size: level.size,
+                  key: taskKey,
+                }
           }
           bot={bot}
           transcript={level.source === "task" ? transcript : undefined}
@@ -505,7 +564,9 @@ function backLabel(stack: Level[]): string {
   const above = stack.at(-2);
   if (!above || above.kind === "task") return "Back to this task's files";
   if (above.kind === "folder")
-    return above.path ? `Back to ${above.path.split("/").pop()}` : "Back to the workspace";
+    return above.path
+      ? `Back to ${(above.shown ?? above.path).split("/").pop()}`
+      : "Back to the workspace";
   return "Back";
 }
 
@@ -572,6 +633,7 @@ function TaskLevel({
   transcript,
   now,
   sent,
+  hostReads,
   onOpenSent,
   onOpen,
   onWorkspace,
@@ -583,6 +645,8 @@ function TaskLevel({
   transcript: Transcript | undefined;
   now: number;
   sent: SentList;
+  /** The host saves a handed file by its ids, as the conversation's row does (`hostReadsSave`). */
+  hostReads: boolean;
   onOpenSent: (row: SentRow) => void;
   onOpen: (file: TaskFile) => void;
   onWorkspace: () => void;
@@ -616,7 +680,9 @@ function TaskLevel({
   const sentRows = sent.rows.filter((row) => !query || row.file.name.toLowerCase().includes(query));
   const total = all.length + writingNew.length + sent.rows.length;
   // The first group: what the bot handed over in this task (F-635).
-  const sentGroup = <SentInChat list={sent} rows={sentRows} now={now} onOpen={onOpenSent} />;
+  const sentGroup = (
+    <SentInChat list={sent} rows={sentRows} now={now} hostReads={hostReads} onOpen={onOpenSent} />
+  );
   const commands =
     list && transcript && commandsSince(transcript, list.checkedAt)
       ? `${bot} ran commands since then. A refresh shows what they changed in the files listed here; a file only a command created isn't listed here, but is in ${bot}'s workspace.`
@@ -647,7 +713,8 @@ function TaskLevel({
     </>
   );
 
-  if (!list && loading) {
+  const form = taskListForm(files);
+  if (form === "loading") {
     return (
       <>
         <Freshness checkedAt={null} checking online={online} onRefresh={files.refresh} />
@@ -657,7 +724,7 @@ function TaskLevel({
       </>
     );
   }
-  if (!list && error) {
+  if (form === "failed") {
     return (
       <>
         {sentRows.length > 0 && <div onKeyDown={onRowKeys}>{sentGroup}</div>}
@@ -749,10 +816,12 @@ function TaskLevel({
               onOpen={onOpen}
             />
           )}
-          {list && list.omitted > 0 && (
+          {list && (list.incomplete || list.omitted > 0) && (
             <p className="files-note">
-              {list.omitted} more of this task's files didn't fit here. The filter searches only the
-              files listed above.
+              {list.incomplete
+                ? "More of this task's files didn't fit here."
+                : `${list.omitted} more of this task's files didn't fit here.`}{" "}
+              The filter searches only the files listed above.
             </p>
           )}
         </div>
@@ -808,6 +877,8 @@ function FolderLevel({
   botId,
   bot,
   path,
+  name,
+  engine,
   online,
   marks,
   now,
@@ -821,6 +892,9 @@ function FolderLevel({
   botId: string;
   bot: string;
   path: string;
+  /** On the engine, the folder's name as it gave it. */
+  name: string | undefined;
+  engine: boolean;
   online: boolean;
   marks: Map<string, FileMark>;
   now: number;
@@ -848,7 +922,7 @@ function FolderLevel({
   useEffect(() => {
     if (menu) menuRef.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
   }, [menu]);
-  const title = path ? path.split("/").pop()! : `${bot}'s workspace`;
+  const title = path ? (name ?? path.split("/").pop()!) : `${bot}'s workspace`;
   const sorted = [...folder.entries].sort((a, b) => {
     if (a.kind !== b.kind) return a.kind === "directory" ? -1 : 1;
     if (sort === "modified")
@@ -929,9 +1003,11 @@ function FolderLevel({
         </div>
       </div>
       <p className="files-path">
-        {path && <code>{path}</code>}
-        {path && " · "}
+        {/* On the engine a path is never shown, nor a count before the folder's last page. */}
+        {path && !engine && <code>{path}</code>}
+        {path && !engine && " · "}
         {folder.checkedAt !== null &&
+          !(engine && partial) &&
           `${folder.totalEntries.toLocaleString("en-US")} ${folder.totalEntries === 1 ? "item" : "items"}`}
         {partial &&
           ` · Sorted by ${sort === "name" ? "name" : "modified time"} among the ${folder.entries.length.toLocaleString("en-US")} loaded.`}
@@ -1002,9 +1078,15 @@ function FolderLevel({
                   >
                     <span className="file-icon" aria-hidden="true" />
                     <span className="file-name">
-                      Show {Math.min(250, folder.totalEntries - folder.entries.length)} more ·{" "}
-                      {folder.entries.length.toLocaleString("en-US")} of{" "}
-                      {folder.totalEntries.toLocaleString("en-US")}
+                      {engine ? (
+                        "Show more"
+                      ) : (
+                        <>
+                          Show {Math.min(250, folder.totalEntries - folder.entries.length)} more ·{" "}
+                          {folder.entries.length.toLocaleString("en-US")} of{" "}
+                          {folder.totalEntries.toLocaleString("en-US")}
+                        </>
+                      )}
                     </span>
                   </button>
                 </li>

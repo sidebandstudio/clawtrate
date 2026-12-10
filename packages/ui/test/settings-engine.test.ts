@@ -1,0 +1,246 @@
+// Settings on the engine: each row whose every command the engine refuses is gone, with nothing
+// empty left behind; a row the engine doesn't answer yet is one grey line; on a gateway every
+// section is drawn as before.
+import {
+  initialAccountsState,
+  initialState,
+  type AccountsState,
+  type ClawtrateBridge,
+  type ClawtrateState,
+  type ConnectionState,
+  type GatewayAccount,
+  type HostInfo,
+} from "@clawtrate/core";
+import type * as React from "react";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { BridgeProvider } from "../src/bridge.tsx";
+import { Settings, type SettingsSection } from "../src/Settings.tsx";
+
+// Drawn once on the server: a store's snapshot is its current one.
+vi.mock("react", async (importOriginal) => {
+  const react = await importOriginal<typeof React>();
+  return {
+    ...react,
+    useSyncExternalStore: <T>(
+      subscribe: (listener: () => void) => () => void,
+      get: () => T,
+      server?: () => T,
+    ) => react.useSyncExternalStore(subscribe, get, server ?? get),
+  };
+});
+
+const CODEX: GatewayAccount = {
+  id: "codex:codex",
+  provider: "codex",
+  label: "Default",
+  type: null,
+  status: "ok",
+  expiresAt: null,
+  kind: "subscription",
+  made: null,
+  keptBy: null,
+  logoutSupported: false,
+  title: "Your ChatGPT plan",
+  detail: "Through Codex on this Mac.",
+};
+
+const ready: AccountsState = {
+  ...initialAccountsState,
+  status: "ready",
+  modelsStatus: "ready",
+  labels: true,
+};
+
+const connectionOf = (engine: boolean): ConnectionState => ({
+  ...initialState.connection,
+  status: "connected",
+  gatewayUrl: "ws://127.0.0.1:1/ws",
+  gatewayId: "gw",
+  target: 1,
+  connectedAt: 9,
+  serverVersion: "2026.10.6",
+  canWrite: true,
+  canAdmin: true,
+  ...(engine ? { engine: true as const, computer: "this Mac" } : {}),
+});
+
+const info = { kind: "desktop", version: "1.0.0", readOnly: false } as HostInfo;
+
+function draw(section: SettingsSection, engine: boolean, list = [CODEX]): string {
+  const connection = connectionOf(engine);
+  const accounts: AccountsState = { ...ready, accounts: list };
+  const state: ClawtrateState = { ...initialState, connection, accounts };
+  const bridge = {
+    info,
+    getState: () => state,
+    subscribe: () => () => {},
+    send: () => new Promise(() => {}),
+    invoke: () => new Promise(() => {}),
+  } as unknown as ClawtrateBridge;
+  return renderToStaticMarkup(
+    createElement(BridgeProvider, {
+      bridge,
+      children: createElement(Settings, {
+        connection,
+        info,
+        accounts,
+        checkIns: undefined,
+        bots: [],
+        waitingMessages: "",
+        initialSection: section,
+        updateReading: {
+          snapshot: null,
+          localChoice: null,
+          working: false,
+          message: null,
+          pending: null,
+        } as never,
+        onClose: () => {},
+      }),
+    }),
+  ).replaceAll("&#x27;", "'");
+}
+
+/** The settings list's sections, by name. */
+const nav = (html: string) =>
+  [...html.matchAll(/class="b-nav-item"[^>]*>([^<]+)</g)].map(([, name]) => name);
+
+/** Each card's label on the section shown. */
+const groups = (html: string) =>
+  [...html.matchAll(/<h4 class="b-group[^"]*"[^>]*>(?:<span>)?([^<]+)/g)].map(([, name]) => name);
+
+// The dialog keeps the control that opened it: none here.
+beforeAll(() => vi.stubGlobal("document", { activeElement: null }));
+
+describe("Settings on the engine", () => {
+  it("names the Gateway section Computer, and opens it for the machines' section; a gateway's list is unchanged", () => {
+    const gateway = ["Accounts", "General", "Computer", "Usage", "Gateway", "Updates"];
+    expect(nav(draw("general", false))).toEqual(gateway);
+    expect(nav(draw("general", true))).toEqual([
+      "Accounts",
+      "General",
+      "Usage",
+      "Computer",
+      "Updates",
+    ]);
+    // A section kept from a gateway's visit, or asked for by name, opens the engine's Computer.
+    for (const html of [draw("computer", true), draw("gateway", true)])
+      expect(html).toContain('<h3 id="b-section-title" tabindex="-1">Computer');
+  });
+
+  it("General: no other chats, bot voice, check-ins, skills or bot guides; the turn limit is set as on a gateway", () => {
+    const gateway = draw("general", false);
+    for (const row of ["Other chats", "Bot voice", "Skills", "Turn time limit", "Check-ins"])
+      expect(gateway).toContain(row);
+    expect(gateway).toContain('data-testid="turn-limit"');
+
+    const html = draw("general", true);
+    for (const row of [
+      "Other chats",
+      "Bot voice",
+      "Check-ins",
+      "Skills",
+      "skill library",
+      "AGENTS.md",
+    ])
+      expect(html).not.toContain(row);
+    // The engine keeps the limit and stops a turn at it: the same control as a gateway's.
+    expect(html).toContain('data-testid="turn-limit"');
+    expect(html).not.toContain("Turn time limit isn't available yet.");
+    expect(html).not.toContain("Check-ins aren't available yet.");
+    // The engine stops every turn at it, whichever device started it.
+    expect(html).toContain(
+      "Stops any bot's turn that runs this long, whichever device started it.",
+    );
+    expect(gateway).toContain("Stops a turn started on this device when it runs this long.");
+    // The line names the thing itself: no title over it.
+    expect(html).not.toContain("<span>Turn time limit</span>");
+    // Bots has no row left on the engine, so no card.
+    expect(groups(html)).toEqual(["Conversation"]);
+  });
+
+  it("Computer: this Mac, running, and connecting a phone not available yet; nothing of a gateway's", () => {
+    const gateway = draw("gateway", false);
+    for (const part of ["OpenClaw settings", "Use another gateway", ">Switch<", ">Disconnect<"])
+      expect(gateway).toContain(part);
+
+    const html = draw("gateway", true);
+    expect(html).toContain('<span class="settings-card-title">This Mac</span>');
+    expect(html).toContain("<small>Your bots run here.</small>");
+    expect(html).toMatch(/data-testid="gateway-state">.*Running<\/span>/);
+    expect(html).toContain("Connecting a phone isn't available yet.");
+    expect(html).toContain('data-page="details"');
+    for (const gone of [">Switch<", ">Disconnect<", "Use another gateway", "pairing", "OpenClaw"])
+      expect(html).not.toContain(gone);
+    expect(html).not.toContain("T3 Code");
+    expect(groups(html)).toEqual([]);
+  });
+
+  it("Updates: the app's own updates alone, no OpenClaw", () => {
+    expect(draw("updates", true)).not.toContain("OpenClaw");
+    expect(groups(draw("updates", true))).toEqual(["Clawtrate on this device"]);
+  });
+
+  it("Usage: the limits alone, no counts or budgets", () => {
+    const gateway = draw("usage", false);
+    for (const part of ["Provider limits", "By bot", "Budgets"]) expect(gateway).toContain(part);
+    expect(gateway).toContain('id="limits-note"');
+
+    const html = draw("usage", true);
+    expect(groups(html)).toEqual(["Limits"]);
+    expect(html).not.toContain("Budget");
+    expect(html).not.toContain("gateway");
+  });
+
+  it("Accounts: an agent that couldn't be checked says so, with Check again and nothing else to do", () => {
+    const html = draw("accounts", true, [{ ...CODEX, status: "unchecked" }]);
+    expect(html).toContain("Couldn't check Codex.");
+    expect(html).toContain(">Check again</button>");
+    expect(html).not.toContain("Connected");
+    for (const offer of ["Not on this Mac", "Not signed in", "Needs sign-in", "Install", "Sign in"])
+      expect(html).not.toContain(offer);
+    // A ready one offers no Check again.
+    expect(draw("accounts", true)).not.toContain("Check again");
+    // A gateway's status of "unchecked" is nothing of the engine's: the row is as ever.
+    const { title: _title, detail: _detail, ...plain } = CODEX;
+    const gateway = draw("accounts", false, [{ ...plain, status: "unchecked" }]);
+    expect(gateway).not.toContain("Couldn't check");
+    expect(gateway).not.toContain("Check again");
+    expect(gateway).toBe(draw("accounts", false, [plain]));
+  });
+
+  it("Accounts: no sign-in or Claude plan of the gateway's; connecting and the default model aren't available yet", () => {
+    // A gateway's account carries no title or line of the engine's.
+    const { title: _title, detail: _detail, ...plain } = CODEX;
+    const gateway = draw("accounts", false, [plain]);
+    expect(gateway).toContain('data-open="connect"');
+    expect(gateway).toContain('data-testid="existing-sign-in"');
+    expect(gateway).toContain('data-page="models"');
+    expect(gateway).toContain("Your gateway signs in");
+    expect(gateway).toContain("Default · Not used yet");
+
+    const html = draw("accounts", true);
+    expect(html).not.toContain('data-open="connect"');
+    expect(html).not.toContain('data-testid="existing-sign-in"');
+    expect(html).not.toContain('data-page="models"');
+    expect(html).not.toContain("gateway");
+    expect(html).toContain("Adding another subscription isn't available yet.");
+    // The engine keeps no list of models: no default model, and no New bots card.
+    expect(html).not.toContain("Default model");
+    expect(groups(html)).toEqual(["Subscriptions"]);
+    // Each account in the engine's words, as New bot draws it.
+    expect(html).toContain('<span class="b-choice-name">Your ChatGPT plan</span>');
+    expect(html).toContain('<span class="b-choice-sub">Through Codex on this Mac.</span>');
+    expect(html).toContain(
+      'aria-label="Your ChatGPT plan, Through Codex on this Mac., Connected. Open."',
+    );
+
+    // With no accounts: the line still, and no empty card.
+    const none = draw("accounts", true, []);
+    expect(none).toContain("Adding another subscription isn't available yet.");
+    expect(none).not.toContain("No accounts yet");
+    expect(none).not.toMatch(/settings-more-rows">\s*<\/dl>/);
+  });
+});

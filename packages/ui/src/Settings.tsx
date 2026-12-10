@@ -5,6 +5,9 @@
 // connection's facts on its Details page. A modal dialog: focus stays inside it,
 // Escape closes it, and focus returns to where it was.
 
+import { OtherComputerPane, WayInRow } from "./OtherComputer.tsx";
+import { requestAgentsPage } from "./setup/agents-page.ts";
+import { FIRST_RUN_WORDS } from "./setup/first-run-words.ts";
 import {
   INTERACTIVE_SCOPES,
   LOCAL_ROUTE_ONLY,
@@ -31,6 +34,7 @@ import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { filledUpdate, shownUpdateAction, Updates } from "./Updates.tsx";
 import { BotGuidesPane } from "./BotGuides.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
+import { notAvailableWords } from "./NotAvailable.tsx";
 import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
 import { useAccountsSection, type SectionView } from "./bots/AccountsSection.tsx";
 import { defaultModelName } from "./bots/ModelsSection.tsx";
@@ -182,6 +186,13 @@ export const SETTINGS_SECTIONS: Array<[Section, string, string]> = [
   ["gateway", "Gateway", "The connection, a phone, T3 Code and OpenClaw's own settings"],
   ["updates", "Updates", "Clawtrate's own updates, and OpenClaw's on the gateway"],
 ];
+
+/**
+ * A section's name as Settings shows it: on the engine, the section that stands in the Gateway's
+ * place is the computer the bots run on, named Computer.
+ */
+export const sectionNameOn = (engine: boolean, id: SettingsSection, name: string) =>
+  engine && id === "gateway" ? "Computer" : name;
 
 /** A page one level down: the section whose row opens it, and its heading. */
 export type SettingsPage =
@@ -341,6 +352,17 @@ function SwitchRow({
   );
 }
 
+/** A row the engine doesn't answer yet: one grey line, which names it, and nothing to press. */
+function NotYetRow({ thing }: { thing: string }) {
+  return (
+    <div className="b-row" data-testid="not-yet">
+      <span className="b-row-main">
+        <small>{notAvailableWords(thing)}</small>
+      </span>
+    </div>
+  );
+}
+
 /** "Show thinking" and "Show commands", both off by default (conversation.md, 7.11). */
 function ShownSwitches({ announce }: { announce: (text: string) => void }) {
   const [commands, setCommands] = useShowCommands();
@@ -466,6 +488,8 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
   const send = useCommand();
   const state = useClawtrateState();
   const minutes = state.turnLimitMinutes ?? 50;
+  // On the engine the limit is the engine's, for every turn whichever device started it.
+  const engine = state.connection.engine === true;
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const commit = () => {
@@ -493,7 +517,11 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
             </label>
             <InfoTip id="turn-limit-note" about="Turn time limit" />
           </span>
-          <small>Stops a turn started on this device when it runs this long.</small>
+          <small>
+            {engine
+              ? "Stops any bot's turn that runs this long, whichever device started it."
+              : "Stops a turn started on this device when it runs this long."}
+          </small>
         </span>
         <span className="turn-limit-field">
           <input
@@ -1106,10 +1134,16 @@ export function Settings({
   onOpenBot?: ((botId: string) => void) | null;
 }) {
   const send = useCommand();
+  const { engineAgents } = useClawtrateState();
   const dialogRef = useRef<HTMLDivElement>(null);
-  const [section, setSectionState] = useState<Section>(
+  const engine = connection.engine === true;
+  const [chosenSection, setSectionState] = useState<Section>(
     () => initialSection ?? recall<Section>(SHOWN_LAST) ?? "accounts",
   );
+  // Computer is the gateway's machines and devices: on the engine, the computer is the section
+  // that stands in the Gateway's place, named Computer.
+  const section = engine && chosenSection === "computer" ? "gateway" : chosenSection;
+  const sectionName = (id: Section, name: string) => sectionNameOn(engine, id, name);
   const [page, setPageState] = useState<SettingsPage | null>(null);
   // On a phone the list comes first; a section replaces it.
   const [pane, setPane] = useState<"nav" | "section">(initialSection ? "section" : "nav");
@@ -1305,7 +1339,7 @@ export function Settings({
     canWrite: connection.canWrite && !info.readOnly,
     announce,
     // Only while General or its page is on screen: on a phone, the section list ends the visit.
-    shown: sectionShown && section === "general" && (page === null || page === "voice"),
+    shown: !engine && sectionShown && section === "general" && (page === null || page === "voice"),
     onOpen: () => openPage("voice"),
   });
   // Bot voice opened, then the read says the gateway has no plugin: the page would be empty, so
@@ -1318,7 +1352,7 @@ export function Settings({
   useEffect(() => {
     if (wentBack > 0) dialogRef.current?.querySelector<HTMLElement>("#b-section-title")?.focus();
   }, [wentBack]);
-  const t3Word = useT3CodeWord(connection, section === "gateway" && page === null);
+  const t3Word = useT3CodeWord(connection, !engine && section === "gateway" && page === null);
   const usageSection = useUsageSection({
     bots,
     connection,
@@ -1358,7 +1392,7 @@ export function Settings({
       type="button"
       className="icon-button b-back"
       data-variant="quiet"
-      aria-label={`Back to ${SETTINGS_SECTIONS.find(([id]) => id === section)![1]}`}
+      aria-label={`Back to ${sectionName(section, SETTINGS_SECTIONS.find(([id]) => id === section)![1])}`}
       onClick={closePage}
     >
       <BackIcon />
@@ -1368,6 +1402,15 @@ export function Settings({
   // its actions), a phone, the services it connects, and its own settings; a device asking and a
   // failed connection, which are tasks, under the first card.
   const gatewayName = gatewayRowName(connection);
+  // Connect a phone (F-506): only on a host that makes codes, for a device with admin.
+  const phoneCard = phoneOffered(info, connection) && (
+    <>
+      <h4 className="b-group">Phone</h4>
+      <div className="facts settings-card">
+        <ConnectPhoneButton />
+      </div>
+    </>
+  );
   const gatewayPane = (
     <div className="settings-cards">
       <h4 className="b-group">This gateway</h4>
@@ -1468,15 +1511,7 @@ export function Settings({
       )}
       {/* Devices waiting for approval (setup-effortless.md §5). */}
       <DeviceRequestsList />
-      {/* Connect a phone (F-506): only on a host that makes codes, for a device with admin. */}
-      {phoneOffered(info, connection) && (
-        <>
-          <h4 className="b-group">Phone</h4>
-          <div className="facts settings-card">
-            <ConnectPhoneButton />
-          </div>
-        </>
-      )}
+      {phoneCard}
       {/* T3 Code, which only the gateway talks to (bots.md section 16). */}
       {t3Word !== null && (
         <>
@@ -1621,6 +1656,72 @@ export function Settings({
     </>
   );
 
+  // On the engine this section is the computer the bots run on: its state, Details with its
+  // version, and paired devices, which aren't read yet. A window can't connect or disconnect it.
+  const computer = connection.computer ?? "this computer";
+  const enginePane = connection.otherComputer?.current ? (
+    <div className="settings-cards">
+      <OtherComputerPane connection={connection} />
+    </div>
+  ) : (
+    <div className="settings-cards">
+      <div className="facts settings-card">
+        <div className="settings-card-row settings-gateway-row">
+          <span className="settings-card-text">
+            <span className="settings-card-title">{computer.replace(/^this /, "This ")}</span>
+            <small>Your bots run here.</small>
+          </span>
+          <span className="settings-state" data-testid="gateway-state">
+            <span className="status-dot" data-status={dot} aria-hidden="true" />
+            {connection.status === "connected" ? "Running" : rowState}
+          </span>
+          {connection.serverVersion && (
+            <button
+              type="button"
+              className="settings-card-open settings-card-more"
+              data-page="details"
+              onClick={() => openPage("details")}
+            >
+              Details
+              <ChevronIcon />
+            </button>
+          )}
+        </div>
+        {/* What the bots run on, the first run's page, opened again. */}
+        {connection.canAdmin && (engineAgents?.length ?? 0) > 0 && (
+          <div>
+            <button
+              type="button"
+              className="b-open settings-card-row"
+              data-page="agents"
+              onClick={() => {
+                if (requestAgentsPage()) onClose();
+              }}
+            >
+              <span className="settings-card-text">
+                <span className="settings-card-title">{FIRST_RUN_WORDS.again}</span>
+              </span>
+              <span className="settings-card-open" aria-hidden="true">
+                <ChevronIcon />
+              </span>
+            </button>
+          </div>
+        )}
+        <NotYetRow thing="Connecting a phone" />
+      </div>
+      {phoneCard}
+      <WayInRow connection={connection} />
+    </div>
+  );
+  const engineDetails = (
+    <dl className="facts" data-testid="gateway-facts">
+      <div>
+        <dt>Version</dt>
+        <dd>{connection.serverVersion}</dd>
+      </div>
+    </dl>
+  );
+
   const sectionView = (): SectionView => {
     if (page !== null) {
       const title = SETTINGS_PAGES[page][1];
@@ -1653,7 +1754,7 @@ export function Settings({
                         }
                       : page === "credits"
                         ? { body: <CreditsPane />, foot: null }
-                        : { body: detailsPane, foot: null };
+                        : { body: engine ? engineDetails : detailsPane, foot: null };
       return { title, back: pageBack, body: shown.body, foot: shown.foot };
     }
     switch (section) {
@@ -1661,7 +1762,8 @@ export function Settings({
         const view = accountsSection.view!;
         // The list ends with the default model, for new bots; an account's own page has only
         // that account.
-        if (view.back !== toNav) return view;
+        // The engine keeps no list of models: no default model to choose.
+        if (view.back !== toNav || engine) return view;
         return {
           ...view,
           body: (
@@ -1695,30 +1797,35 @@ export function Settings({
                 <ShownSwitches announce={announce} />
                 <TurnLimitRow announce={announce} />
               </div>
-              <h4 className="b-group">Bots</h4>
-              <div className="facts settings-card">
-                <OpenRow
-                  name={SETTINGS_PAGES.otherchats[1]}
-                  line="Chats from channels and from other tools."
-                  page="otherchats"
-                  onOpen={() => openPage("otherchats")}
-                />
-                {botVoice.row}
-                <OpenRow
-                  name={SETTINGS_PAGES.checkins[1]}
-                  value={checkInsValue(checkIns, bots)}
-                  line="Bots check in on a schedule."
-                  page="checkins"
-                  onOpen={() => openPage("checkins")}
-                />
-                <OpenRow
-                  name={SETTINGS_PAGES.skills[1]}
-                  line="Your gateway skill library, and importing SKILL.md files."
-                  page="skills"
-                  onOpen={() => openPage("skills")}
-                />
-              </div>
-              <BotGuidesPane canWrite={connection.canAdmin && !info.readOnly} />
+              {/* None of these rows is the engine's, whose check-ins are its routines. */}
+              {!engine && (
+                <>
+                  <h4 className="b-group">Bots</h4>
+                  <div className="facts settings-card">
+                    <OpenRow
+                      name={SETTINGS_PAGES.otherchats[1]}
+                      line="Chats from channels and from other tools."
+                      page="otherchats"
+                      onOpen={() => openPage("otherchats")}
+                    />
+                    {botVoice.row}
+                    <OpenRow
+                      name={SETTINGS_PAGES.checkins[1]}
+                      value={checkInsValue(checkIns, bots)}
+                      line="Bots check in on a schedule."
+                      page="checkins"
+                      onOpen={() => openPage("checkins")}
+                    />
+                    <OpenRow
+                      name={SETTINGS_PAGES.skills[1]}
+                      line="Your gateway skill library, and importing SKILL.md files."
+                      page="skills"
+                      onOpen={() => openPage("skills")}
+                    />
+                  </div>
+                  <BotGuidesPane canWrite={connection.canAdmin && !info.readOnly} />
+                </>
+              )}
               <QuietHoursRow announce={announce} />
             </div>
           ),
@@ -1757,7 +1864,9 @@ export function Settings({
           ),
         };
       case "gateway":
-        return { title: "Gateway", back: toNav, body: gatewayPane, foot: null };
+        return engine
+          ? { title: "Computer", back: toNav, body: enginePane, foot: null }
+          : { title: "Gateway", back: toNav, body: gatewayPane, foot: null };
     }
   };
   const connecting = section === "accounts" && page === null && accountsSection.connect !== null;
@@ -1798,7 +1907,7 @@ export function Settings({
               <h2 id="settings-title">Settings</h2>
               {closeButton}
             </div>
-            {SETTINGS_SECTIONS.map(([id, label]) => (
+            {SETTINGS_SECTIONS.filter(([id]) => !engine || id !== "computer").map(([id, label]) => (
               <button
                 key={id}
                 type="button"
@@ -1806,7 +1915,7 @@ export function Settings({
                 aria-current={id === section ? "page" : undefined}
                 onClick={() => setSection(id)}
               >
-                {label}
+                {sectionName(id, label)}
                 <ChevronIcon />
               </button>
             ))}

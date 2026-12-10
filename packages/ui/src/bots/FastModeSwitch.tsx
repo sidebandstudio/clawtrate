@@ -7,6 +7,8 @@ import {
   FAST_MODE_LABEL,
   fastModeFailure,
   isFast,
+  NO_FAST_MODE,
+  noFastModeWords,
   type BotBinding,
   type FastMode,
 } from "@clawtrate/core";
@@ -15,6 +17,7 @@ import { useState } from "react";
 /** One switch row: its name and one grey line on the left, the switch on the right. */
 export function FastSwitch({
   id,
+  label = FAST_MODE_LABEL,
   on,
   line,
   disabled,
@@ -22,6 +25,8 @@ export function FastSwitch({
   onSwitch,
 }: {
   id: string;
+  /** The row's name; fast mode's unless another switch names its own. */
+  label?: string;
   on: boolean;
   line: string | null;
   disabled: boolean;
@@ -32,7 +37,7 @@ export function FastSwitch({
     <div className="facts b-notify b-fast" data-testid={testId}>
       <div>
         <span className="b-fast-text">
-          <span id={`${id}-label`}>{FAST_MODE_LABEL}</span>
+          <span id={`${id}-label`}>{label}</span>
           {line && (
             <span className="b-fast-line" id={`${id}-line`} data-testid={`${testId}-line`}>
               {line}
@@ -63,18 +68,30 @@ export function BotFastMode({
   binding,
   gatewayDefault,
   admin,
+  model,
   save,
 }: {
   binding: Pick<BotBinding, "fast">;
   gatewayDefault: FastMode | null;
   admin: boolean;
+  /** The model's name as the model menu shows it. */
+  model: string;
   save: (on: boolean) => Promise<void>;
 }) {
   const own = binding.fast ?? null;
   // While a press goes, the switch shows what was chosen; then what the gateway has.
   const [going, setGoing] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // A press refused because the model can't run fast: one line in the switch's place, until the
+  // binding next changes.
+  const [refusedFor, setRefusedFor] = useState<object | null>(null);
   const on = going ?? isFast(own ?? gatewayDefault);
+  if (refusedFor === binding)
+    return (
+      <p className="b-hint" role="status" data-testid="bot-fast-mode-refused">
+        {noFastModeWords(model)}
+      </p>
+    );
   return (
     <FastSwitch
       id="bot-fast"
@@ -89,7 +106,9 @@ export function BotFastMode({
           () => setGoing(null),
           (failure: unknown) => {
             setGoing(null);
-            setError(fastModeFailure(failure instanceof Error ? failure.message : String(failure)));
+            const reason = failure instanceof Error ? failure.message : String(failure);
+            if (reason === NO_FAST_MODE) setRefusedFor(binding);
+            else setError(fastModeFailure(reason));
           },
         );
       }}

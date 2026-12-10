@@ -246,7 +246,14 @@ textarea {
   outline: none;
   box-shadow:
     0 0 0 2px var(--bg),
-    0 0 0 4px var(--accent-line);
+    0 0 0 4px var(--ring, var(--accent-line));
+}
+
+/* A value that was refused, under its field: every field draws its focus ring in the error colour
+   (`--ring`) until it is edited. A field marks itself, or the box that draws its ring. */
+[aria-invalid="true"][data-refused],
+[data-refused]:has(> [aria-invalid="true"]) {
+  --ring: var(--danger);
 }
 
 /* Avatars ------------------------------------------------------------------ */
@@ -1240,13 +1247,105 @@ button.thread-link:hover {
   color: var(--text-muted);
 }
 
+/* What has become of a thread is a few words, never cut: its title gives way first, whole in its
+   tooltip (ThreadLink.tsx). */
+.thread-link .thread-link-state {
+  flex: none;
+  overflow: visible;
+}
+
+.thread-link .thread-link-state::before {
+  content: "· ";
+}
+
+/* A refusal that isn't a state is a sentence: it wraps under the title, Remove staying beside the
+   title, and is never cut. */
+.thread-link:has(> .thread-link-why) {
+  flex-wrap: wrap;
+  border-radius: var(--radius-md);
+  padding-block: 2px;
+}
+
+.thread-link .thread-link-why {
+  flex-basis: 100%;
+  order: 1;
+  overflow: visible;
+  white-space: normal;
+}
+
+/* In a person's bubble its words are the bubble's text colour at full strength, at least 4.5:1 on
+   the fill in either message colour and theme; the title's weight sets it apart from its state. */
 .msg[data-role="user"] .thread-link {
-  background: color-mix(in srgb, var(--bubble-user-text) 16%, transparent);
+  background: color-mix(in srgb, var(--bubble-user-text) 10%, transparent);
 }
 
 .msg[data-role="user"] .thread-link span {
   color: inherit;
-  opacity: 0.8;
+}
+
+/* A thread the person unlinked from the message: its words say so, on no fill, inside an edge. */
+.msg[data-role="user"] .thread-link[data-state="unlinked"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
+/* A sent chip's Unlink: the composer chip's ✕, at the chip's end (ThreadLink.tsx). An open chip
+   holds two buttons side by side, the press that opens its thread and the ✕; the title gives way
+   first and the ✕ keeps its room. */
+.thread-link-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.thread-link:has(> .thread-link-open:hover) {
+  background: var(--bg-hover);
+}
+
+.thread-link > .chip-remove {
+  position: relative;
+  flex: none;
+  margin-right: -6px;
+}
+
+/* Its press reaches past the drawn ✕ without making the chip taller: 24 by 24, and 44 by 44 at
+   phone width. */
+.thread-link > .chip-remove::before {
+  position: absolute;
+  inset: -2px;
+  content: "";
+}
+
+@media (max-width: 520px) {
+  /* Its press never reaches over the title's: the gap before it is as wide as that reach. */
+  .thread-link > .chip-remove {
+    margin-left: 8px;
+  }
+
+  .thread-link > .chip-remove::before {
+    inset: -12px;
+  }
+}
+
+/* In a person's bubble the ✕ is the bubble's text colour at full strength, its hover the chip's
+   own 10% fill. */
+.msg[data-role="user"] .thread-link > .chip-remove {
+  color: inherit;
+}
+
+.msg[data-role="user"] .thread-link > .chip-remove:hover {
+  background: color-mix(in srgb, var(--bubble-user-text) 10%, transparent);
+}
+
+.msg[data-role="user"] .thread-link:has(> .thread-link-open:hover) {
+  background: color-mix(in srgb, var(--bubble-user-text) 16%, transparent);
 }
 
 .md blockquote {
@@ -1410,6 +1509,34 @@ button.thread-link:hover {
   color: var(--text-muted);
 }
 
+/* A bot's whole job before its ask is pressed: read-only, never cut, scrolling in its box. */
+.empty .empty-job {
+  display: grid;
+  gap: 4px;
+  width: min(60ch, 100%);
+  margin-top: var(--space-3);
+  text-align: start;
+}
+
+.empty .empty-job h2 {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-muted);
+}
+
+.empty .empty-job p {
+  max-width: none;
+  max-height: 40vh;
+  overflow-y: auto;
+  padding: 10px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-bubble);
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* new: an empty state offers its next step where it explains it. */
 .empty-actions {
   display: flex;
@@ -1417,6 +1544,10 @@ button.thread-link:hover {
   justify-content: center;
   gap: var(--space-2);
   margin-top: var(--space-4);
+}
+
+.empty-actions + p {
+  margin-top: var(--space-3);
 }
 
 /* Loading is a few grey bubbles, the shape of what is coming. */
@@ -1931,6 +2062,14 @@ button.thread-link:hover {
   color: var(--text-muted);
 }
 
+/* Something the engine doesn't answer yet (NotAvailable.tsx): one grey line. */
+.not-available {
+  margin: 0;
+  padding: 0 2px;
+  font-size: var(--text-md);
+  color: var(--text-muted);
+}
+
 /* Connection and pairing screens ------------------------------------------ */
 
 /* One column on the bare stage, with the bots along the foot. The bots are in
@@ -2073,6 +2212,13 @@ button.thread-link:hover {
   font-family: var(--font-mono);
   font-size: var(--text-sm);
   line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+/* A command's word (CommandText): kept whole, unless it alone is longer than the line. */
+.command-word {
+  display: inline-block;
+  max-width: 100%;
   overflow-wrap: anywhere;
 }
 
@@ -3571,8 +3717,14 @@ button.settings-card-open:hover {
 }
 
 .in-place-input:focus-visible {
-  outline: 2px solid var(--accent-line);
+  outline: 2px solid var(--ring, var(--accent-line));
   outline-offset: 0;
+}
+
+/* A value that was refused: its edge in the error colour too (its ring is the shared rule's),
+   until it is edited. Not a label changed elsewhere, which keeps the focus colour. */
+.in-place-input[aria-invalid="true"][data-refused] {
+  border-color: var(--danger);
 }
 
 .in-place-input::placeholder {

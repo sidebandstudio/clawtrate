@@ -1,0 +1,407 @@
+// The app's runtime on an engine instead of a gateway: the real engine in this process, its agent
+// scripted, reached over a socket as the phone reaches it. Out of tsconfig.node.json: the runtime
+// brings React Native's globals, which the engine's Node sources don't type-check under.
+import { randomBytes, randomUUID } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  AttachmentStore,
+  toBase64,
+  type ClawtrateState,
+  type KeyValueStore,
+  type WebSocketLike,
+} from "@clawtrate/core";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
+import { WebSocket } from "ws";
+import { ScriptedAgent, type AgentLook } from "../../../packages/agents/src/index.ts";
+import { ENGINE_SEND_LIMITS, NOT_AVAILABLE } from "../../../packages/engine-client/src/index.ts";
+import { startEngine, type Engine } from "../../../packages/engine/src/index.ts";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { createGatewayStore } from "../src/host/gateways.ts";
+import { engineClient } from "../src/engine.ts";
+import type { IosHost } from "../src/host/index.ts";
+import type { Runtime } from "../src/runtime.ts";
+
+const hint = vi.hoisted(() => ({ url: "", credential: "", gateway: false }));
+/** What the app did through its host: each socket it opened, each key it kept, the install mark. */
+const host = vi.hoisted(() => ({ opened: [] as string[], kept: [] as string[], installed: 0 }));
+
+vi.mock("react-native", () => ({ Settings: { get: () => undefined, set: () => {} } }));
+vi.mock("../src/host/index.ts", () => {
+  const storage: KeyValueStore = {
+    get: async () => null,
+    set: async (key) => {
+      host.kept.push(key);
+    },
+    delete: async () => {},
+  };
+  const unused = () => {
+    throw new Error("not on an engine");
+  };
+  const iosHost: Partial<IosHost> = {
+    host: {
+      client: { displayName: "Clawtrate iPhone", version: "0.1.0", platform: "ios" },
+      storage,
+      createWebSocket: (url) => {
+        host.opened.push(url);
+        return new WebSocket(url) as unknown as WebSocketLike;
+      },
+      signer: { loadIdentity: unused, sign: unused },
+      randomId: randomUUID,
+    },
+    gateways: createGatewayStore({ ...storage, set: async () => {} }),
+    devGateway: null,
+    // A runtime on a gateway when the test says so.
+    get devEngine() {
+      return hint.gateway ? null : hint;
+    },
+    engineSessions: { read: () => null } as unknown as IosHost["engineSessions"],
+    // A file the test chose is its own words, whatever its address.
+    pickers: {
+      read: async () => toBase64(new TextEncoder().encode(NOTES)),
+      remove: () => {},
+    } as unknown as IosHost["pickers"],
+    secrets: { redact: (text) => text, excerpt: (text) => text } as IosHost["secrets"],
+    installedBefore: false,
+    markInstalled: () => {
+      host.installed += 1;
+    },
+  };
+  return { createIosHost: () => iosHost };
+});
+
+const REPLY = "The beds are watered.";
+const NOTES = "# Beds\n\nWater the roses first.\n";
+const MB = 1024 * 1024;
+
+let engine: Engine;
+let home: string;
+let runtime: Runtime;
+let botId: string;
+
+/** Resolves with what `pick` finds in the runtime's state, as soon as it finds it. */
+function until<T>(pick: (state: ClawtrateState) => T | undefined | null | false): Promise<T> {
+  return new Promise((resolve) => {
+    const check = () => {
+      const found = pick(runtime.client.state);
+      if (found === undefined || found === null || found === false) return;
+      stop();
+      resolve(found);
+    };
+    const stop = runtime.client.store.subscribe(check);
+    check();
+  });
+}
+
+const stamp = () => ({
+  gatewayId: runtime.client.state.connection.gatewayId,
+  target: runtime.client.state.connection.target,
+});
+
+/** A program a look finds signed in, with a default model that runs fast and one that doesn't. */
+class LookedAgent extends ScriptedAgent {
+  async look(): Promise<AgentLook> {
+    return {
+      found: true,
+      signedIn: true,
+      models: [
+        {
+          id: "garden-large",
+          name: "Garden Large",
+          isDefault: true,
+          efforts: ["low", "medium", "high"],
+          defaultEffort: "medium",
+          fast: true,
+        },
+        { id: "garden-small", name: "Garden Small", isDefault: false, efforts: [], fast: false },
+      ],
+    };
+  }
+}
+
+beforeAll(async () => {
+  const ownerSecret = randomBytes(32).toString("base64url");
+  const agent = new LookedAgent({
+    turns: [
+      [
+        { type: "say", pieces: ["The beds", " are watered."] },
+        // What the program offers by name, as it says once a session starts.
+        {
+          type: "commands",
+          commands: [
+            { name: "prune", kind: "skill", description: "Cuts back what has overgrown." },
+            { name: "seed", kind: "skill", description: "Sows the next row." },
+            { name: "review", kind: "command", description: "Reviews the changes." },
+          ],
+        },
+      ],
+      [{ type: "ask", id: "wait", kind: "question", prompt: "Which bed next?" }],
+    ],
+  });
+  engine = await startEngine({
+    home: (home = join(tempDir("mobile-engine-"), "home")),
+    ownerSecret,
+    agents: new Map([["codex", agent]]),
+    env: {},
+  });
+  hint.url = `ws://127.0.0.1:${engine.port}/ws`;
+  hint.credential = ownerSecret;
+  runtime = (await import("../src/runtime.ts")).startRuntime();
+  await until((state) => state.connection.status === "connected");
+  ({ botId } = await runtime.send({
+    type: "createBot",
+    name: "Ada",
+    avatar: null,
+    account: null,
+    provider: "codex",
+    model: "",
+    effort: null,
+    job: "Looks after the garden.",
+    stamp: stamp(),
+  }));
+});
+
+afterAll(async () => {
+  runtime?.client.stop();
+  await engine?.close();
+});
+
+describe("the app on an engine", () => {
+  it("lists the engine's bots, sends a message, shows the reply, and stops a run", async () => {
+    expect(runtime.setupCodes).toBeUndefined();
+    const listed = await until((state) => state.bots.find((bot) => bot.id === botId));
+    expect(listed.name).toBe("Ada");
+
+    const { key } = await runtime.send({
+      type: "createTask",
+      botId,
+      text: "Water the beds",
+      label: null,
+    });
+    await runtime.send({ type: "openSession", key });
+    const done = await until((state) => {
+      const transcript = state.transcripts[key];
+      return transcript?.runs[0]?.state === "completed" && transcript;
+    });
+    expect(
+      done.items.map((item) => [
+        item.role,
+        item.blocks[0]?.kind === "text" ? item.blocks[0].text : null,
+      ]),
+    ).toEqual([
+      ["user", "Water the beds"],
+      ["assistant", REPLY],
+    ]);
+
+    await runtime.send({
+      type: "sendMessage",
+      key,
+      text: "And next?",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    const running = await until(
+      (state) =>
+        state.transcripts[key]?.runs[1]?.state === "waiting" && state.transcripts[key]!.runs[1]!,
+    );
+    await runtime.send({ type: "stopRun", key, runId: running.id });
+    await until((state) => state.transcripts[key]?.runs[1]?.state === "stopped");
+  });
+
+  it("refuses what the engine doesn't answer as not available", async () => {
+    const at = stamp();
+    const refused = [
+      runtime.send(
+        { type: "readUsage", botId, period: "today", timeZone: "UTC", detail: true, stamp: at },
+        () => true,
+      ),
+      runtime.send({ type: "readComposerMenu", key: null, trigger: "/" }),
+      runtime.client.readProfileSkillFile(botId, at, "skills/prune/SKILL.md"),
+      runtime.client.eraseDevicePairing("ws://127.0.0.1:1/ws", []),
+    ];
+    for (const each of refused) await expect(each).rejects.toThrow(NOT_AVAILABLE);
+    expect(() => runtime.client.requireNoPendingGatewayMessages()).toThrow(NOT_AVAILABLE);
+    // "@" lists the engine's bots.
+    expect(await runtime.send({ type: "readComposerMenu", key: null, trigger: "@" })).toEqual([
+      { kind: "bot", name: "Ada", description: null, insert: "@Ada" },
+    ]);
+    // The engine stays connected: a refusal is the command's alone.
+    expect(runtime.client.state.connection.status).toBe("connected");
+  });
+
+  it("answers the bot profile from what the engine gives", async () => {
+    const at = stamp();
+    await until((state) => state.accounts.models.length > 0);
+    await expect(runtime.client.refreshProfileBot(botId, at)).resolves.toBeUndefined();
+    expect(await runtime.client.readProfileSettings(botId, at)).toEqual({
+      model: { text: "codex/default", cut: false },
+      hasOwnModel: false,
+      fast: false,
+      gatewayFast: null,
+      effort: { text: "medium", cut: false },
+    });
+    // The agent's default, by its name and what it runs today, with that model's efforts.
+    expect(
+      await runtime.client.readProfileModel(botId, at, {
+        provider: "codex",
+        model: "default",
+        account: null,
+      }),
+    ).toMatchObject({
+      name: "Codex's default",
+      today: "Garden Large",
+      levels: ["low", "medium", "high"],
+      supportsFast: true,
+    });
+    // Its instructions as the engine reads its files.
+    const [agents] = await runtime.send({ type: "readBotInstructions", botId, stamp: at });
+    await runtime.send({
+      type: "writeBotInstruction",
+      botId,
+      name: "AGENTS.md",
+      content: "Water the beds at dawn.",
+      expectedHash: agents!.hash,
+      stamp: at,
+    });
+    expect(await runtime.client.readProfileInstruction(botId, at, "AGENTS.md")).toEqual({
+      text: "Water the beds at dawn.",
+      cut: false,
+    });
+    // The job it was made with.
+    expect(await runtime.client.readProfileInstruction(botId, at, "SOUL.md")).toEqual({
+      text: "Looks after the garden.\n",
+      cut: false,
+    });
+    // Its skills by name and description, never on or off or a path: one in the bot's own folder
+    // has a card, its text; the agent's own has none, and none is read for it.
+    const folder = join(home, "bots", botId, "skills", "prune");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "SKILL.md"), "Cut back to the second bud.");
+    const skill = (name: string, description: string, hasCard: boolean) => ({
+      key: name,
+      name: { text: name, cut: false },
+      description: { text: description, cut: false },
+      enabled: null,
+      hasCard,
+      path: null,
+    });
+    // The engine lists what the agent offered once the first test's turn has said so: wait for it.
+    await vi.waitFor(async () =>
+      expect(await runtime.client.readProfileSkills(botId, at)).toEqual({
+        rows: [
+          skill("prune", "Cuts back what has overgrown.", true),
+          skill("seed", "Sows the next row.", false),
+        ],
+        truncated: false,
+      }),
+    );
+    expect(await runtime.client.readProfileSkillCard(botId, at, "prune")).toEqual({
+      text: "Cut back to the second bud.",
+      cut: false,
+    });
+    // The fast switch saves, and the read after it shows what was saved: no false failure.
+    for (const on of [true, false]) {
+      await runtime.send({ type: "setBotFastMode", botId, on, stamp: at });
+      expect((await runtime.client.readProfileSettings(botId, at)).fast).toBe(on);
+    }
+    // Another connection's profile is never answered.
+    await expect(
+      runtime.client.readProfileSettings(botId, { ...at, gatewayId: "elsewhere" }),
+    ).rejects.toThrow("The bot profile is unavailable on this connection.");
+  });
+
+  it("sends the credential to the engine it was started on and no other address", async () => {
+    const elsewhere = "wss://elsewhere.example/ws";
+    await expect(runtime.send({ type: "connect", url: elsewhere, token: null })).rejects.toThrow(
+      NOT_AVAILABLE,
+    );
+    await expect(runtime.client.connect({ url: elsewhere })).rejects.toThrow(NOT_AVAILABLE);
+    await expect(
+      runtime.send({ type: "connect", url: "ws://127.0.0.1:1/ws", token: null }),
+    ).rejects.toThrow(NOT_AVAILABLE);
+    expect(host.opened.every((url) => url === hint.url)).toBe(true);
+    expect(runtime.client.state.connection).toMatchObject({
+      status: "connected",
+      gatewayUrl: hint.url,
+    });
+  });
+
+  it("holds a message's files to the engine's limits, in its words, and sends them", async () => {
+    // The composer checks a message against the same limits.
+    expect(runtime.client.state.connection.sendLimits).toBe(ENGINE_SEND_LIMITS);
+    const picture = { uri: "file:///garden.png", name: "garden.png", mimeType: "image/png" };
+    runtime.attached.add("large", [{ ...picture, bytes: 32 * MB + 1 }]);
+    await expect(runtime.attached.send("large", async () => null)).rejects.toThrow(
+      /^garden\.png is too large\. Files can be up to 32 MB\.$/,
+    );
+    // A picture of 32 MB is room taken, not a refusal: the gateway's limit is far smaller.
+    runtime.attached.add("ceiling", [{ ...picture, bytes: 32 * MB }]);
+    await expect(runtime.attached.send("ceiling", async () => null)).rejects.toThrow(
+      /^garden\.png: /,
+    );
+
+    const { key } = await runtime.send({ type: "createTask", botId, text: "Notes", label: null });
+    await runtime.send({ type: "openSession", key });
+    const notes = { uri: "file:///notes.md", name: "notes.md", mimeType: "text/markdown" };
+    runtime.attached.add("notes", [{ ...notes, bytes: new TextEncoder().encode(NOTES).length }]);
+    await runtime.attached.send("notes", (attachmentIds) =>
+      runtime.send({ type: "sendMessage", key, text: "Read these", mode: "auto", attachmentIds }),
+    );
+    const sent = await until((state) =>
+      state.transcripts[key]?.items.find((item) => item.attachments?.length),
+    );
+    // The engine gives a file its type from its bytes and name.
+    expect(sent.attachments).toEqual([
+      { fileName: "notes.md", mimeType: "text/plain", sizeBytes: NOTES.length },
+    ]);
+  });
+
+  it("links a task the engine lists, from its own list, and none it doesn't or while not connected", async () => {
+    const { key } = await runtime.send({ type: "createTask", botId, text: "Roses", label: null });
+    const engineId = runtime.client.state.connection.gatewayId!;
+    const title = (await until((state) => state.tasksByBot[botId]?.find((t) => t.key === key)))
+      .title;
+    expect(runtime.client.linkTasks([key, "not-a-task"])).toEqual([
+      { link: { gateway: engineId, key }, title },
+    ]);
+    // A client of the same engine that hasn't connected links nothing.
+    const idle = engineClient(
+      (url) => new WebSocket(url) as never,
+      hint.url,
+      { credential: hint.credential },
+      new AttachmentStore({ newId: randomUUID }),
+    );
+    expect(idle.client.linkTasks([key])).toEqual([]);
+    idle.client.stop();
+  });
+
+  it("keeps drafts in memory and leaves the install unmarked", async () => {
+    const at = runtime.drafts.place(runtime.client.state.connection, "agent:ada:roses").key;
+    runtime.drafts.set(at, "Water the roses");
+    expect(runtime.drafts.get(at)).toBe("Water the roses");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(host.kept).toEqual([]);
+    expect(host.installed).toBe(0);
+  });
+});
+
+describe("the app on a gateway", () => {
+  it("holds a message's files to the gateway's limits, not the engine's", async () => {
+    hint.gateway = true;
+    vi.stubGlobal("__DEV__", false);
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    vi.resetModules();
+    const gateway = (await import("../src/runtime.ts")).startRuntime();
+    expect(gateway.engine).toBeUndefined();
+    expect(gateway.client.state.connection.sendLimits).not.toBe(ENGINE_SEND_LIMITS);
+    gateway.attached.add("large", [
+      { uri: "file:///garden.png", name: "garden.png", mimeType: "image/png", bytes: 32 * MB },
+    ]);
+    await expect(gateway.attached.send("large", async () => null)).rejects.toThrow(
+      /^garden\.png is \d+ bytes; the gateway accepts at most \d+ bytes for this kind of file\.$/,
+    );
+    gateway.client.stop();
+  });
+});

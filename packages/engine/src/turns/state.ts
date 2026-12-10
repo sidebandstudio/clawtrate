@@ -1,0 +1,404 @@
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+import { ITEM_CHANGES_MAX, recordChanges } from "./changes.ts";
+import type {
+  AgentRequest,
+  FailureKind,
+  Projector,
+  StateView,
+  StoredEvent,
+  Turn,
+  TurnStatus,
+  WorkItem,
+} from "../types.ts";
+
+type Row = Record<string, unknown>;
+
+const orNull = <T>(value: unknown, as: (value: unknown) => T): T | null =>
+  value === null || value === undefined ? null : as(value);
+
+/**
+ * Whether a turn's message was given to the agent's program (it has the handover mark), or the
+ * turn has an item or a request: the one rule a turn's `handed` and `message.delete` go by.
+ */
+const HANDED = `(EXISTS (SELECT 1 FROM messages
+    WHERE messages.id = turns.message_id AND messages.handed_at IS NOT NULL)
+  OR EXISTS (SELECT 1 FROM items WHERE items.turn_id = turns.id)
+  OR EXISTS (SELECT 1 FROM requests WHERE requests.turn_id = turns.id))`;
+
+/** The turns' rows as `toTurn` reads them, each with its `handed`. */
+export const TURNS = `SELECT turns.*, ${HANDED} AS handed FROM turns`;
+
+/** A row of `TURNS`. */
+export const toTurn = (row: Row): Turn => ({
+  id: String(row.id),
+  taskId: String(row.task_id),
+  messageId: String(row.message_id),
+  status: String(row.status) as TurnStatus,
+  canSteer: row.can_steer === 1,
+  stopRequested: row.stop_requested === 1,
+  createdAt: Number(row.created_at),
+  startedAt: orNull(row.started_at, Number),
+  endedAt: orNull(row.ended_at, Number),
+  failureKind: orNull(row.failure_kind, String) as FailureKind | null,
+  failureMessage: orNull(row.failure_message, String),
+  ...(row.failure_detail == null ? {} : { failureDetail: String(row.failure_detail) }),
+  resetsAt: orNull(row.resets_at, Number),
+  stopReason: row.stop_reason === "limit" ? "limit" : null,
+  handed: row.handed === 1,
+});
+
+export const toItem = (row: Row): WorkItem => ({
+  id: String(row.id),
+  turnId: String(row.turn_id),
+  taskId: String(row.task_id),
+  kind: String(row.kind),
+  status: String(row.status),
+  title: String(row.title),
+  detail: JSON.parse(String(row.detail_json)) as unknown,
+  ordinal: Number(row.ordinal),
+});
+
+export const toRequest = (row: Row): AgentRequest => ({
+  id: String(row.id),
+  turnId: String(row.turn_id),
+  taskId: String(row.task_id),
+  kind: row.kind === "approval" ? "approval" : "question",
+  prompt: String(row.prompt),
+  options: JSON.parse(String(row.options_json)) as AgentRequest["options"],
+  status: String(row.status),
+  answer: orNull(row.answer_json, (json) => JSON.parse(String(json)) as unknown),
+  createdAt: Number(row.created_at),
+});
+
+export const turnsOf = (db: DatabaseSync, taskId: string): Turn[] =>
+  db.prepare(`${TURNS} WHERE task_id = ? ORDER BY rowid`).all(taskId).map(toTurn);
+
+export const itemsOf = (db: DatabaseSync, taskId: string): WorkItem[] =>
+  db.prepare("SELECT * FROM items WHERE task_id = ? ORDER BY rowid").all(taskId).map(toItem);
+
+export const requestsOf = (db: DatabaseSync, taskId: string): AgentRequest[] =>
+  db.prepare("SELECT * FROM requests WHERE task_id = ? ORDER BY rowid").all(taskId).map(toRequest);
+
+type TurnView = Pick<
+  StateView,
+  | "turn"
+  | "runningTurn"
+  | "activeTurns"
+  | "turnOfMessage"
+  | "request"
+  | "openRequests"
+  | "unfinishedTurns"
+>;
+
+export function turnView(db: DatabaseSync): TurnView {
+  const turn = (sql: string, ...values: string[]): Turn | undefined => {
+    const row = db.prepare(sql).get(...values);
+    return row === undefined ? undefined : toTurn(row);
+  };
+  return {
+    turn: (id) => turn(`${TURNS} WHERE id = ?`, id),
+    runningTurn: (taskId) =>
+      turn(`${TURNS} WHERE task_id = ? AND status = 'running' LIMIT 1`, taskId),
+    activeTurns: (taskId) =>
+      db
+        .prepare(`${TURNS} WHERE task_id = ? AND status IN ('queued', 'running') ORDER BY rowid`)
+        .all(taskId)
+        .map(toTurn),
+    turnOfMessage: (messageId) => turn(`${TURNS} WHERE message_id = ?`, messageId),
+    request(turnId, id) {
+      const row = db.prepare("SELECT * FROM requests WHERE turn_id = ? AND id = ?").get(turnId, id);
+      return row === undefined ? undefined : toRequest(row);
+    },
+    openRequests: (taskId) =>
+      db
+        .prepare("SELECT * FROM requests WHERE task_id = ? AND status = 'open' ORDER BY rowid")
+        .all(taskId)
+        .map(toRequest),
+    unfinishedTurns: () =>
+      db
+        .prepare(
+          `${TURNS} WHERE status = 'running' OR (status = 'queued' AND NOT EXISTS (
+             SELECT 1 FROM effects WHERE effects.kind = 'turn.start' AND effects.status = 'pending'
+               AND json_extract(effects.payload_json, '$.turnId') = turns.id))
+           ORDER BY rowid`,
+        )
+        .all()
+        .map(toTurn),
+  };
+}
+
+const ENDED: Record<string, string> = { finished: "done", failed: "failed", stopped: "stopped" };
+
+/** Sets the task's status as a person sees it, from its turns and open requests. */
+export function refreshTask(db: DatabaseSync, event: StoredEvent): void {
+  const taskId = event.taskId;
+  const turnWith = (status: TurnStatus) =>
+    db.prepare("SELECT id FROM turns WHERE task_id = ? AND status = ? LIMIT 1").get(taskId, status);
+  const open = db
+    .prepare(
+      "SELECT kind, turn_id FROM requests WHERE task_id = ? AND status = 'open' ORDER BY rowid",
+    )
+    .all(taskId);
+  const running = turnWith("running");
+  const asking = open.find((request) => request.turn_id === running?.id) ?? open[0];
+  let status: string;
+  if (running !== undefined && asking?.turn_id === running.id) status = "waiting";
+  else if (running !== undefined) status = "running";
+  else if (turnWith("queued") !== undefined) status = "queued";
+  else if (asking !== undefined) status = "waiting";
+  else {
+    // The latest live turn that ended: one a message sent here started, never an imported one.
+    const last = db
+      .prepare(
+        `SELECT turns.status FROM turns
+           JOIN messages ON messages.id = turns.message_id AND messages.source IS NULL
+         WHERE turns.task_id = ? AND turns.status IN ('finished', 'failed', 'stopped')
+         ORDER BY turns.rowid DESC`,
+      )
+      .get(taskId);
+    status = last === undefined ? "idle" : (ENDED[String(last.status)] ?? "idle");
+  }
+  const waitingFor = status === "waiting" ? String(asking?.kind) : null;
+  const changed = db
+    .prepare(
+      `UPDATE tasks SET status = ?, waiting_for = ?, updated_at = ?, last_sequence = ?
+       WHERE id = ?`,
+    )
+    .run(status, waitingFor, event.occurredAt, event.sequence, taskId);
+  if (changed.changes !== 1) throw new Error(`${event.kind} names no task`);
+}
+
+const value = (event: StoredEvent, key: string): string => {
+  const found = event.payload[key];
+  if (typeof found !== "string") throw new Error(`${event.kind} has no ${key}`);
+  return found;
+};
+
+const orNullValue = (event: StoredEvent, key: string): unknown => event.payload[key] ?? null;
+
+/** A turn for the message, waiting in its task's lane. */
+export function queueTurn(
+  db: DatabaseSync,
+  event: StoredEvent,
+  turnId: string,
+  messageId: string,
+): void {
+  db.prepare(
+    `INSERT INTO turns (id, task_id, message_id, status, created_at)
+     VALUES (?, ?, ?, 'queued', ?)`,
+  ).run(turnId, event.taskId, messageId, event.occurredAt);
+  // A message that could not steer the turn it was sent to gets a turn of its own.
+  db.prepare(
+    "UPDATE messages SET status = 'sent', turn_id = NULL WHERE id = ? AND status = 'steered'",
+  ).run(messageId);
+}
+
+/** Each changes its rows, then the task's status. */
+const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void> = {
+  "turn.queued"(db, event) {
+    queueTurn(db, event, value(event, "turnId"), value(event, "messageId"));
+  },
+  "turn.began"(db, event) {
+    db.prepare(
+      "UPDATE turns SET status = 'running', started_at = ?, can_steer = ? WHERE id = ?",
+    ).run(event.occurredAt, event.payload.canSteer === true ? 1 : 0, value(event, "turnId"));
+    // Whether this turn was asked to run fast on a model the agent does not say can.
+    db.prepare("UPDATE tasks SET fast_unavailable = ? WHERE id = ?").run(
+      event.payload.fastUnavailable === true ? 1 : 0,
+      event.taskId,
+    );
+  },
+  /** The turn's message given to the agent's program. */
+  "turn.handed"(db, event) {
+    db.prepare(
+      "UPDATE messages SET handed_at = ? WHERE id = (SELECT message_id FROM turns WHERE id = ?)",
+    ).run(event.occurredAt, value(event, "turnId"));
+  },
+  /** With `reason` when the engine asked, not a person. */
+  "turn.stopping"(db, event) {
+    db.prepare("UPDATE turns SET stop_requested = 1, stop_reason = ? WHERE id = ?").run(
+      event.payload.reason === "limit" ? "limit" : null,
+      value(event, "turnId"),
+    );
+  },
+  "turn.ended"(db, event) {
+    const turnId = value(event, "turnId");
+    db.prepare(
+      `UPDATE turns SET status = ?, ended_at = ?, failure_kind = ?, failure_message = ?,
+         failure_detail = ?, resets_at = ?, stop_reason = ? WHERE id = ?`,
+    ).run(
+      value(event, "status"),
+      event.occurredAt,
+      orNullValue(event, "failureKind") as string | null,
+      orNullValue(event, "failureMessage") as string | null,
+      orNullValue(event, "failureDetail") as string | null,
+      orNullValue(event, "resetsAt") as number | null,
+      event.payload.stopReason === "limit" ? "limit" : null,
+      turnId,
+    );
+    // Whatever the turn left open ends with it, but a question: it never expires.
+    db.prepare(
+      "UPDATE items SET status = 'interrupted' WHERE turn_id = ? AND status = 'running'",
+    ).run(turnId);
+    db.prepare(
+      `UPDATE requests SET status = 'closed'
+       WHERE turn_id = ? AND status = 'open' AND kind = 'approval'`,
+    ).run(turnId);
+    db.prepare(
+      "UPDATE messages SET status = 'whole' WHERE turn_id = ? AND role = 'bot' AND status = 'streaming'",
+    ).run(turnId);
+  },
+  "turn.cancelled"(db, event) {
+    const messageId = value(event, "messageId");
+    db.prepare("DELETE FROM turns WHERE id = ?").run(value(event, "turnId"));
+    db.prepare("DELETE FROM messages WHERE id = ?").run(messageId);
+    // Its files go with it.
+    db.prepare("DELETE FROM files WHERE message_id = ?").run(messageId);
+    // And its words, files and links leave the event that sent it, its reactions those that set them.
+    db.prepare(
+      `UPDATE events SET payload_json = json_set(payload_json, '$.text', '',
+         '$.files', json('[]'), '$.copies', json('[]'), '$.links', json('[]'))
+       WHERE task_id = ? AND kind = 'message.sent'
+         AND json_extract(payload_json, '$.messageId') = ?`,
+    ).run(event.taskId, messageId);
+    db.prepare(
+      `UPDATE events SET payload_json = json_set(payload_json, '$.reactions', json('[]'))
+       WHERE task_id = ? AND kind = 'message.reacted'
+         AND json_extract(payload_json, '$.messageId') = ?`,
+    ).run(event.taskId, messageId);
+  },
+  /** A steered message given to the agent's program. */
+  "message.handed"(db, event) {
+    db.prepare("UPDATE messages SET handed_at = ? WHERE id = ?").run(
+      event.occurredAt,
+      value(event, "messageId"),
+    );
+  },
+  "message.steered"(db, event) {
+    db.prepare("DELETE FROM turns WHERE id = ?").run(value(event, "queuedTurnId"));
+    db.prepare("UPDATE messages SET status = 'steered', turn_id = ? WHERE id = ?").run(
+      value(event, "turnId"),
+      value(event, "messageId"),
+    );
+  },
+  /**
+   * The turn goes first: each turn `behind` keeps its id and its row and moves after it, in order.
+   * Their starts still waiting are cancelled; the event's command queues new ones behind.
+   */
+  "turn.moved-first"(db, event) {
+    for (const turnId of event.payload.behind as string[]) {
+      const row = db.prepare("SELECT * FROM turns WHERE id = ?").get(turnId);
+      if (row === undefined) continue;
+      const columns = Object.keys(row);
+      db.prepare("DELETE FROM turns WHERE id = ?").run(turnId);
+      db.prepare(
+        `INSERT INTO turns (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
+      ).run(...(Object.values(row) as SQLInputValue[]));
+      db.prepare(
+        `UPDATE effects SET status = 'cancelled', payload_json = '{}', completed_at = ?,
+           updated_at = ?, last_error = 'Moved behind a message sent now.'
+         WHERE kind = 'turn.start' AND status = 'pending'
+           AND json_extract(payload_json, '$.turnId') = ?`,
+      ).run(event.occurredAt, event.occurredAt, turnId);
+    }
+  },
+  "agent.session"(db, event) {
+    const { subscription } = event.payload;
+    db.prepare("UPDATE tasks SET agent_session_id = ?, agent_subscription = ? WHERE id = ?").run(
+      value(event, "agentSessionId"),
+      typeof subscription === "string" ? subscription : null,
+      event.taskId,
+    );
+  },
+  "bot.message"(db, event) {
+    db.prepare(
+      `INSERT INTO messages (id, task_id, role, text, status, turn_id, created_at, ordinal)
+       VALUES (?, ?, 'bot', ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET text = excluded.text, status = excluded.status
+         WHERE messages.status <> 'whole'`,
+    ).run(
+      value(event, "messageId"),
+      event.taskId,
+      value(event, "text"),
+      value(event, "status"),
+      value(event, "turnId"),
+      event.occurredAt,
+      Number(event.payload.ordinal),
+    );
+  },
+  "item.changed"(db, event) {
+    const turnId = value(event, "turnId");
+    db.prepare(
+      `INSERT INTO items (turn_id, id, task_id, kind, status, title, detail_json, ordinal)
+       VALUES (?, ?, ?, ?, ?, ?, ?,
+         (SELECT COALESCE(MAX(ordinal), 0) + 1 FROM items WHERE turn_id = ?))
+       ON CONFLICT (turn_id, id) DO UPDATE SET kind = excluded.kind, status = excluded.status,
+         title = excluded.title, detail_json = excluded.detail_json`,
+    ).run(
+      turnId,
+      value(event, "itemId"),
+      event.taskId,
+      value(event, "kind"),
+      value(event, "status"),
+      value(event, "title"),
+      JSON.stringify(event.payload.detail ?? null),
+      turnId,
+    );
+    if (event.payload.status === "completed") {
+      recordChanges(db, event, Number(event.payload.changesTotal) > ITEM_CHANGES_MAX);
+    }
+  },
+  /** More of a completed item's changes than its `item.changed` event carries. */
+  "item.files"(db, event) {
+    recordChanges(db, event);
+  },
+  "request.changed"(db, event) {
+    const key = [value(event, "turnId"), value(event, "requestId")];
+    db.prepare(
+      `INSERT INTO requests (turn_id, id, task_id, kind, prompt, options_json, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'open', ?) ON CONFLICT (turn_id, id) DO NOTHING`,
+    ).run(
+      ...key,
+      event.taskId,
+      value(event, "kind"),
+      value(event, "prompt"),
+      JSON.stringify(event.payload.options ?? []),
+      event.occurredAt,
+    );
+    // The agent stopped waiting: an approval is closed, a question stays open (it never expires).
+    const status = value(event, "status");
+    if (status === "answered" || status === "dismissed") {
+      db.prepare(
+        `UPDATE requests SET status = ? WHERE turn_id = ? AND id = ? AND status = 'open'
+           AND (? = 'answered' OR kind = 'approval')`,
+      ).run(status === "answered" ? "answered" : "closed", ...key, status);
+    }
+  },
+  "request.answered"(db, event) {
+    db.prepare(
+      "UPDATE requests SET status = 'answered', answer_json = ? WHERE turn_id = ? AND id = ?",
+    ).run(JSON.stringify(event.payload.answer), value(event, "turnId"), value(event, "requestId"));
+  },
+  "request.closed"(db, event) {
+    db.prepare(
+      `UPDATE requests SET status = 'closed'
+       WHERE turn_id = ? AND id = ? AND status IN ('open', 'answered')`,
+    ).run(value(event, "turnId"), value(event, "requestId"));
+  },
+  "request.skipped"(db, event) {
+    db.prepare("UPDATE requests SET status = 'skipped' WHERE turn_id = ? AND id = ?").run(
+      value(event, "turnId"),
+      value(event, "requestId"),
+    );
+  },
+};
+
+export const TURN_PROJECTORS: Record<string, Projector> = Object.fromEntries(
+  Object.entries(projectors).map(([kind, project]) => [
+    kind,
+    (db: DatabaseSync, event: StoredEvent) => {
+      project(db, event);
+      refreshTask(db, event);
+    },
+  ]),
+);

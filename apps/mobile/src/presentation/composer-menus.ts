@@ -6,7 +6,14 @@
 // hears. Pure, so the unit tests cover it.
 
 import { MAX_INSERT_CHARS, type MenuRow } from "@clawtrate/core";
-import { matches, MAX_SHOWN, shown, TAG } from "../../../../packages/ui/src/menu-rows.ts";
+import {
+  chipTag,
+  matches,
+  MAX_SHOWN,
+  OWN_MARK,
+  shown,
+  TAG,
+} from "../../../../packages/ui/src/menu-rows.ts";
 import { TOUCH } from "../theme/tokens.ts";
 import { scrubText } from "./action-details.ts";
 
@@ -60,12 +67,28 @@ export function shownRows(
     .slice(0, MAX_SHOWN);
 }
 
-/** What VoiceOver reads for a row: what it shows, its tag, and what it does. */
-export const rowLabel = (row: MenuRow) =>
-  [shown(row), TAG[row.kind], row.description].filter(Boolean).join(", ");
+/**
+ * The grey detail at a row's end, as the desktop's `MenuRowTag` draws it: a gateway's row its tag;
+ * on the engine, a skill of the bot's own "<Bot>'s own" (`bot` its name, which is cut before the
+ * mark is), and an agent's skill or command none.
+ */
+export function rowTag(row: MenuRow, bot: string): { bot: string | null; words: string } | null {
+  if (row.source === undefined) return { bot: null, words: TAG[row.kind] };
+  if (row.source === "agent") return null;
+  return { bot, words: OWN_MARK };
+}
 
-/** What VoiceOver reads for the chip: its tag and what it shows. */
-export const chipLabel = (chip: MenuRow) => `${TAG[chip.kind]}, ${shown(chip)}`;
+/** What VoiceOver reads for a row: what it shows, its tag, and what it does. */
+export function rowLabel(row: MenuRow, bot: string) {
+  const tag = rowTag(row, bot);
+  return [shown(row), tag && (tag.bot ?? "") + tag.words, row.description]
+    .filter(Boolean)
+    .join(", ");
+}
+
+/** What VoiceOver reads for the chip: its tag, "Skill" for any skill on the engine, and what it shows. */
+export const chipLabel = (chip: MenuRow, engine: boolean) =>
+  `${chipTag(chip.kind, engine)}, ${shown(chip)}`;
 
 /** The most of the window's height the list takes, so the field and the chat keep room. */
 export const MENU_SHARE = 0.25;

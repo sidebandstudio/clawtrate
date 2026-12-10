@@ -1,0 +1,680 @@
+// The engine's first-run page, "What your bots run on", against approved baselines, dark, at 1440
+// and at phone width; and what its presses send. The fixture's connection is made the engine
+// owner's as its client folds it (packages/engine-client/src/fold/connection.ts), its agents' rows
+// as the engine last looked at them, and the engine's answers to the page's calls are the test's.
+import { test, type Page } from "@playwright/test";
+import type { ClawtrateState, EngineAgent } from "../packages/core/src/index.ts";
+import {
+  contextFor,
+  expect,
+  NOW,
+  openFixture,
+  OTTO_DISK,
+  settle,
+  SIZES,
+  type Theme,
+} from "./fixture.ts";
+
+const FIRST = "scene=first-bot&access=admin&accounts=none";
+const COMMANDS = {
+  claude: "curl -fsSL https://claude.ai/install.sh | bash",
+  codex: "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh",
+};
+
+const row = (
+  agent: EngineAgent["agent"],
+  state: EngineAgent["state"],
+  more: Partial<EngineAgent> = {},
+): EngineAgent => ({
+  agent,
+  state,
+  canInstall: true,
+  canSignIn: true,
+  installCommand: COMMANDS[agent],
+  installing: false,
+  installUnfinished: false,
+  signingIn: false,
+  lastSignIn: null,
+  ...more,
+});
+
+/** The engine's rows, on the owner's connection to it on `computer`. */
+/** `owner` false: another computer's app, paired with the engine, whose sign-ins go by code. */
+async function agents(page: Page, rows: EngineAgent[], computer = "this Mac", owner = true) {
+  await page.evaluate(
+    ({ rows, computer, owner }) => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+      };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: {
+          ...state.connection,
+          engine: true,
+          computer,
+          scopes: ["read", "operate", "manage", ...(owner ? ["owner"] : [])],
+        },
+        engineAgents: rows,
+      }));
+    },
+    { rows, computer, owner },
+  );
+}
+
+/**
+ * The engine's answer to each of the page's calls by its type: a value, `hold` (none comes) or
+ * `refuse`. The calls made are kept in `window.agentCalls`.
+ */
+async function answers(page: Page, given: Record<string, unknown>) {
+  await page.evaluate((given) => {
+    const host = window as unknown as {
+      clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+      agentCalls: unknown[];
+    };
+    const invoke = host.clawtrateFixture.invoke.bind(host.clawtrateFixture);
+    host.agentCalls = [];
+    host.clawtrateFixture.invoke = (command) => {
+      if (!(command.type in given)) return invoke(command);
+      host.agentCalls.push(command);
+      const answer = given[command.type];
+      if (answer === "hold") return new Promise(() => {});
+      if (answer === "refuse") return Promise.reject(new Error("refused"));
+      return Promise.resolve(answer);
+    };
+  }, given);
+}
+
+const calls = (page: Page) =>
+  page.evaluate(() => (window as unknown as { agentCalls: unknown[] }).agentCalls);
+
+/** The page, open by itself on the engine owner's first run, over New bot's own. */
+async function firstRun(
+  page: Page,
+  rows: EngineAgent[],
+  computer?: string,
+  owner = true,
+  theme?: Theme,
+) {
+  await openFixture(page, FIRST, theme);
+  await page.getByTestId("new-bot").waitFor();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("new-bot")).toHaveCount(0);
+  await answers(page, {
+    installAgent: "hold",
+    signInAgent: "hold",
+    stopAgentSignIn: undefined,
+    refreshAccounts: undefined,
+  });
+  await agents(page, rows, computer, owner);
+  const shown = page.getByTestId("first-run");
+  await expect(shown.getByRole("heading", { name: "What your bots run on" })).toBeVisible();
+  return shown;
+}
+
+const agentRow = (page: Page, agent: string) =>
+  page.getByTestId("first-run").locator(`[data-agent="${agent}"].fr-agent`);
+
+async function picture(page: Page, name: string, size: string, theme: Theme = "dark") {
+  await page.mouse.move(0, 0);
+  await settle(page);
+  await expect(page).toHaveScreenshot(`engine-first-run-${name}-${theme}-${size}.png`);
+}
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`The engine's first run at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("one is ready: Start is the one white button", async ({ page }) => {
+      const shown = await firstRun(page, [row("claude", "ready"), row("codex", "not-found")]);
+      await expect(agentRow(page, "claude")).toContainText("Ready");
+      await expect(agentRow(page, "codex")).toContainText("Not on this Mac.");
+      await expect(shown.getByRole("button", { name: "Start" })).toBeEnabled();
+      await expect(shown.getByRole("button", { name: "Skip for now" })).toHaveCount(0);
+      await picture(page, "ready", size.name);
+    });
+  });
+
+  test.describe(`The engine's first run, light, at ${size.name}`, () => {
+    test.use(contextFor(size, "light"));
+
+    test("one is ready, each agent beside its own logo", async ({ page }) => {
+      await firstRun(
+        page,
+        [row("claude", "ready"), row("codex", "not-found")],
+        undefined,
+        true,
+        "light",
+      );
+      for (const [agent, logo] of [
+        ["claude", "claude-code"],
+        ["codex", "codex"],
+      ] as const)
+        await expect(
+          agentRow(page, agent).locator(`.fr-mark[data-logo="${logo}"] svg`),
+        ).toBeVisible();
+      await picture(page, "ready", size.name, "light");
+    });
+  });
+}
+
+test.describe("The engine's first run at 1440", () => {
+  test.use(contextFor(SIZES[0]!));
+
+  test("looking: each row waits on its line, and Start waits", async ({ page }) => {
+    const shown = await firstRun(page, [row("claude", "looking"), row("codex", "looking")]);
+    await expect(shown.getByText("Looking on this Mac…")).toHaveCount(2);
+    await expect(shown.getByRole("button", { name: "Start" })).toBeDisabled();
+    await picture(page, "looking", "1440");
+  });
+
+  test("a look cut short: the row says so, and Check again looks again", async ({ page }) => {
+    await firstRun(page, [row("claude", "unchecked"), row("codex", "ready")]);
+    const claude = agentRow(page, "claude");
+    await expect(claude).toContainText("Couldn't check Claude Code.");
+    await claude.getByRole("button", { name: "Check again" }).click();
+    expect(await calls(page)).toEqual([{ type: "refreshAccounts" }]);
+  });
+
+  test("nothing here yet: the first Set up is white, beside Set up both", async ({ page }) => {
+    const shown = await firstRun(page, [row("claude", "not-found"), row("codex", "not-found")]);
+    await expect(agentRow(page, "claude")).toContainText("Your Claude plan. Not on this Mac.");
+    await expect(shown.getByRole("button", { name: "Set up both" })).toBeVisible();
+    await expect(shown.locator('[data-variant="primary"]:enabled')).toHaveText("Set up");
+    await picture(page, "nothing-yet", "1440");
+  });
+
+  test("Set up installs once, and Show command shows the engine's line", async ({ page }) => {
+    await firstRun(page, [row("claude", "not-found"), row("codex", "not-found")]);
+    await agentRow(page, "claude").getByRole("button", { name: "Set up" }).click();
+    await agents(page, [
+      row("claude", "not-found", { installing: true }),
+      row("codex", "not-found"),
+    ]);
+    const claude = agentRow(page, "claude");
+    await expect(claude).toContainText("Installing Claude Code…");
+    await expect(claude.getByRole("button", { name: "Cancel" })).toHaveCount(0);
+    await claude.getByRole("button", { name: "Show command" }).click();
+    await expect(claude.locator("code")).toHaveText(COMMANDS.claude);
+    expect(await calls(page)).toEqual([{ type: "installAgent", agent: "claude" }]);
+    await picture(page, "installing", "1440");
+  });
+
+  test("installed: step 2 waits for its press", async ({ page }) => {
+    await firstRun(page, [row("claude", "not-found"), row("codex", "not-found")]);
+    await agentRow(page, "claude").getByRole("button", { name: "Set up" }).click();
+    await agents(page, [row("claude", "not-signed-in"), row("codex", "not-found")]);
+    const claude = agentRow(page, "claude");
+    await expect(claude).toContainText("Step 2 of 2");
+    await expect(claude).toContainText("Installed");
+    expect(await calls(page)).toEqual([{ type: "installAgent", agent: "claude" }]);
+    await picture(page, "installed", "1440");
+  });
+
+  test("signing in: Claude Code does it, and Cancel stops only that one", async ({ page }) => {
+    await firstRun(page, [row("claude", "not-signed-in"), row("codex", "not-signed-in")]);
+    await agentRow(page, "claude").getByRole("button", { name: "Sign in" }).click();
+    await agents(page, [
+      row("claude", "not-signed-in", { signingIn: true }),
+      row("codex", "not-signed-in"),
+    ]);
+    const claude = agentRow(page, "claude");
+    await expect(claude).toContainText("Waiting for Claude Code");
+    await picture(page, "signing-in", "1440");
+    await claude.getByRole("button", { name: "Cancel" }).click();
+    expect(await calls(page)).toEqual([
+      { type: "signInAgent", agent: "claude" },
+      { type: "stopAgentSignIn", agent: "claude" },
+    ]);
+    // The engine's record of the stop says it didn't finish, with Sign in and Check again.
+    await agents(page, [
+      row("claude", "not-signed-in", { lastSignIn: "not-finished" }),
+      row("codex", "not-signed-in"),
+    ]);
+    await expect(claude).toContainText("Sign-in didn't finish.");
+    await expect(claude.getByRole("button", { name: "Check again" })).toBeVisible();
+  });
+
+  test("where the engine starts no sign-in, Sign in sends nothing", async ({ page }) => {
+    await firstRun(page, [row("claude", "not-signed-in", { canSignIn: false })], "this PC");
+    await agentRow(page, "claude").getByRole("button", { name: "Sign in" }).click();
+    const claude = agentRow(page, "claude");
+    await expect(claude).toContainText(
+      "Sign in inside Claude Code itself, then press Check again.",
+    );
+    expect(await calls(page)).toEqual([]);
+  });
+
+  test("after Set up both, the next opens at its step once one is Ready", async ({ page }) => {
+    const shown = await firstRun(page, [row("claude", "not-found"), row("codex", "not-found")]);
+    await shown.getByRole("button", { name: "Set up both" }).click();
+    await agents(page, [row("claude", "ready"), row("codex", "not-signed-in")]);
+    await expect(agentRow(page, "codex")).toContainText("Step 2 of 2");
+    await expect(shown.locator('[data-variant="primary"]:enabled')).toHaveText("Start");
+    expect(await calls(page)).toEqual([
+      { type: "installAgent", agent: "claude" },
+      { type: "installAgent", agent: "codex" },
+    ]);
+    await picture(page, "next-step", "1440");
+  });
+
+  test("a sign-in that didn't finish says so, with Sign in and Check again", async ({ page }) => {
+    await firstRun(page, [row("claude", "not-signed-in"), row("codex", "not-found")]);
+    await answers(page, { signInAgent: { result: "failed", reason: "could-not-start" } });
+    await agentRow(page, "claude").getByRole("button", { name: "Sign in" }).click();
+    const claude = agentRow(page, "claude");
+    await expect(claude).toContainText("Sign-in didn't finish.");
+    await expect(claude.getByRole("button", { name: "Check again" })).toBeVisible();
+    await picture(page, "sign-in-unfinished", "1440");
+  });
+
+  test("an install that didn't finish says how, with Try again and Check again", async ({
+    page,
+  }) => {
+    await firstRun(page, [row("claude", "not-found"), row("codex", "not-found")]);
+    await answers(page, { installAgent: { result: "failed", reason: "download-failed" } });
+    await agentRow(page, "codex").getByRole("button", { name: "Set up" }).click();
+    const codex = agentRow(page, "codex");
+    await expect(codex).toContainText("Codex didn't finish installing.");
+    await expect(codex).toContainText(
+      "The download didn't finish. Try again, or run Codex's command in Terminal, then press Check again.",
+    );
+    await expect(codex.locator("code")).toHaveText(COMMANDS.codex);
+    await expect(codex.getByRole("link")).toHaveCount(0);
+    await expect(codex.getByRole("button", { name: "Try again" })).toBeVisible();
+    await expect(codex.getByRole("button", { name: "Check again" })).toBeVisible();
+    await picture(page, "install-unfinished", "1440");
+  });
+
+  test("taking longer than usual: Check again only", async ({ page }) => {
+    await firstRun(page, [row("claude", "not-found"), row("codex", "not-found")]);
+    await answers(page, { installAgent: { result: "failed", reason: "timed-out" } });
+    await agentRow(page, "codex").getByRole("button", { name: "Set up" }).click();
+    const codex = agentRow(page, "codex");
+    await expect(codex).toContainText("Installing is taking longer than usual.");
+    await expect(codex.getByRole("button")).toHaveText(["Check again"]);
+    await picture(page, "install-slow", "1440");
+  });
+
+  test("where the engine can't install, the maker's command and Check again", async ({ page }) => {
+    const line = "irm https://claude.ai/install.ps1 | iex";
+    await firstRun(
+      page,
+      [row("claude", "not-found", { canInstall: false, installCommand: line })],
+      "this PC",
+    );
+    await agentRow(page, "claude").getByRole("button", { name: "Set up" }).click();
+    const claude = agentRow(page, "claude");
+    await expect(claude).toContainText("Clawtrate can't install it on this PC yet.");
+    await expect(claude.locator("code")).toHaveText(line);
+    expect(await calls(page)).toEqual([]);
+    await picture(page, "by-hand", "1440");
+  });
+});
+
+// The sign-in by code, on another computer's app: what the engine answers is the test's, made up.
+const ADDRESS = "https://claude.ai/oauth/authorize?code=true&state=made-up-address-7f3c";
+const DEVICE_PAGE = "https://auth.example.test/codex/device-made-up-page-5e1";
+const LATER = NOW.getTime() + 10 * 60_000;
+
+/** The pages the app opened with `window.open`, kept in `window.opened`. */
+async function opens(page: Page) {
+  await page.evaluate(() => {
+    const host = window as unknown as { opened: string[] };
+    host.opened = [];
+    window.open = ((url: string) => (host.opened.push(url), null)) as typeof window.open;
+  });
+}
+const opened = (page: Page) =>
+  page.evaluate(() => (window as unknown as { opened: string[] }).opened);
+/** The state the store holds, as text: nothing of a sign-in's address or code is in it. */
+const stored = (page: Page) =>
+  page.evaluate(() =>
+    JSON.stringify(
+      (
+        window as unknown as { clawtrateFixture: { getState(): unknown } }
+      ).clawtrateFixture.getState(),
+    ),
+  );
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`The engine's first run on another computer at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("Claude Code's page opens here, and its code is pasted once", async ({ page }) => {
+      const shown = await firstRun(
+        page,
+        [row("claude", "not-signed-in"), row("codex", "not-signed-in")],
+        "studio",
+        false,
+      );
+      await opens(page);
+      await answers(page, {
+        signInAgent: { result: "started", way: "paste", url: ADDRESS, expiresAt: LATER },
+        sendAgentSignInCode: "hold",
+      });
+      await expect(shown.getByText("On studio")).toBeVisible();
+      await agentRow(page, "claude").getByRole("button", { name: "Sign in" }).click();
+      const claude = agentRow(page, "claude");
+      const field = claude.getByRole("textbox", { name: "Paste the code" });
+      await expect(field).toBeVisible();
+      await expect(claude).toContainText("Sign in on studio");
+      await expect(claude).toContainText("Waiting for the code");
+      expect(await opened(page)).toEqual([ADDRESS]);
+      await picture(page, "away-paste", size.name);
+      await field.fill("made-up-pasted-code-91d2");
+      await claude.getByRole("button", { name: "Sign in" }).click();
+      expect(await calls(page)).toEqual([
+        { type: "signInAgent", agent: "claude", away: true },
+        { type: "sendAgentSignInCode", agent: "claude", code: "made-up-pasted-code-91d2" },
+      ]);
+      await expect(field).toHaveCount(0);
+      const kept = await stored(page);
+      expect(kept).not.toContain("made-up-pasted-code");
+      expect(kept).not.toContain("made-up-address");
+    });
+
+    for (const url of ["javascript:alert(1)", "file:///etc/hosts", "made-up-scheme://sign-in"])
+      test(`an address that isn't an https page, ${url.split(":")[0]}:, opens nothing`, async ({
+        page,
+      }) => {
+        test.skip(
+          size.name !== "1440",
+          "Drawn at 1440; its phone picture is in the test that takes one.",
+        );
+        await firstRun(
+          page,
+          [row("claude", "not-signed-in"), row("codex", "ready")],
+          "studio",
+          false,
+        );
+        await opens(page);
+        await answers(page, {
+          signInAgent: { result: "started", way: "paste", url, expiresAt: LATER },
+          stopAgentSignIn: undefined,
+        });
+        await agentRow(page, "claude").getByRole("button", { name: "Sign in" }).click();
+        const claude = agentRow(page, "claude");
+        await expect(claude).toContainText("Sign-in didn't finish.");
+        await expect(claude.getByRole("button", { name: "Try again" })).toBeVisible();
+        await expect(claude.getByRole("link")).toHaveCount(0);
+        expect(await opened(page)).toEqual([]);
+        expect(await calls(page)).toEqual([
+          { type: "signInAgent", agent: "claude", away: true },
+          { type: "stopAgentSignIn", agent: "claude", away: true },
+        ]);
+      });
+
+    test("Codex's page that isn't https is never linked", async ({ page }) => {
+      test.skip(
+        size.name !== "1440",
+        "Drawn at 1440; its phone picture is in the test that takes one.",
+      );
+      await firstRun(page, [row("codex", "not-signed-in")], "studio", false);
+      // Before its code comes, the step says what it does without one.
+      await answers(page, { signInAgent: "hold" });
+      const codex = agentRow(page, "codex");
+      await codex.getByRole("button", { name: "Sign in" }).click();
+      await expect(codex).toContainText("Sign in with a code on OpenAI's page.");
+      await expect(codex).not.toContainText("this code");
+      await answers(page, {
+        signInAgent: {
+          result: "started",
+          way: "device",
+          url: "javascript:alert(1)",
+          code: "WXRT-4KQ9",
+          expiresAt: LATER,
+        },
+        stopAgentSignIn: undefined,
+      });
+      await codex.getByRole("button", { name: "Sign in" }).click();
+      await expect(codex).toContainText("Sign-in didn't finish.");
+      await expect(codex.getByRole("link")).toHaveCount(0);
+      await expect(codex.locator("code")).toHaveCount(0);
+    });
+
+    test("two quick submits of the code send it once", async ({ page }) => {
+      test.skip(
+        size.name !== "1440",
+        "Drawn at 1440; its phone picture is in the test that takes one.",
+      );
+      await firstRun(page, [row("claude", "not-signed-in")], "studio", false);
+      await opens(page);
+      await answers(page, {
+        signInAgent: { result: "started", way: "paste", url: ADDRESS, expiresAt: LATER },
+        sendAgentSignInCode: "hold",
+      });
+      await agentRow(page, "claude").getByRole("button", { name: "Sign in" }).click();
+      const field = agentRow(page, "claude").getByRole("textbox", { name: "Paste the code" });
+      await field.fill("made-up-pasted-code-91d2");
+      await field.evaluate((input) => {
+        const form = (input as HTMLInputElement).form!;
+        form.requestSubmit();
+        form.requestSubmit();
+      });
+      await expect(field).toHaveCount(0);
+      expect(
+        (await calls(page)).filter(
+          (each) => (each as { type: string }).type === "sendAgentSignInCode",
+        ),
+      ).toHaveLength(1);
+    });
+
+    test("a reconnect clears what was typed, and the new sign-in's field starts empty", async ({
+      page,
+    }) => {
+      test.skip(
+        size.name !== "1440",
+        "Drawn at 1440; its phone picture is in the test that takes one.",
+      );
+      await firstRun(page, [row("claude", "not-signed-in")], "studio", false);
+      await opens(page);
+      await answers(page, {
+        signInAgent: { result: "started", way: "paste", url: ADDRESS, expiresAt: LATER },
+        stopAgentSignIn: undefined,
+      });
+      const claude = agentRow(page, "claude");
+      await claude.getByRole("button", { name: "Sign in" }).click();
+      await claude.getByRole("textbox", { name: "Paste the code" }).fill("made-up-stale-code");
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, hello: state.connection.hello + 1 },
+        }));
+      });
+      await claude.getByRole("button", { name: "Open sign-in page" }).click();
+      await expect(claude.getByRole("textbox", { name: "Paste the code" })).toHaveValue("");
+      expect(await opened(page)).toEqual([ADDRESS, ADDRESS]);
+    });
+
+    test("a refused code reads the design's line, with the page to open again", async ({
+      page,
+    }) => {
+      test.skip(
+        size.name !== "1440",
+        "Drawn at 1440; its phone picture is in the test that takes one.",
+      );
+      await firstRun(page, [row("claude", "not-signed-in")], "studio", false);
+      await opens(page);
+      await answers(page, {
+        signInAgent: { result: "started", way: "paste", url: ADDRESS, expiresAt: LATER },
+        sendAgentSignInCode: "refuse",
+      });
+      await agentRow(page, "claude").getByRole("button", { name: "Sign in" }).click();
+      const claude = agentRow(page, "claude");
+      await claude.getByRole("textbox", { name: "Paste the code" }).fill("wrong");
+      await claude.getByRole("button", { name: "Sign in" }).click();
+      await expect(claude).toContainText(
+        "That code didn't work. Open the sign-in page again for a new one.",
+      );
+      await expect(claude.getByRole("button", { name: "Open sign-in page" })).toBeVisible();
+    });
+
+    test("Codex's code shows with Copy, and after a reconnect another is asked for", async ({
+      page,
+    }) => {
+      await firstRun(
+        page,
+        [row("claude", "ready"), row("codex", "not-signed-in")],
+        "studio",
+        false,
+      );
+      await answers(page, {
+        signInAgent: {
+          result: "started",
+          way: "device",
+          url: DEVICE_PAGE,
+          code: "WXRT-4KQ9",
+          expiresAt: LATER,
+        },
+        stopAgentSignIn: undefined,
+      });
+      await agentRow(page, "codex").getByRole("button", { name: "Sign in" }).click();
+      const codex = agentRow(page, "codex");
+      await expect(codex.locator("code")).toHaveText("WXRT-4KQ9");
+      await expect(codex.getByRole("button", { name: "Copy" })).toBeVisible();
+      await expect(codex.getByRole("link", { name: "Open the page" })).toHaveAttribute(
+        "href",
+        DEVICE_PAGE,
+      );
+      await expect(codex).toContainText("Waiting for you to enter the code");
+      expect(await stored(page)).not.toContain("WXRT-4KQ9");
+      await picture(page, "away-device", size.name);
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, hello: state.connection.hello + 1 },
+        }));
+      });
+      await expect
+        .poll(() => calls(page))
+        .toEqual([
+          { type: "signInAgent", agent: "codex", away: true },
+          { type: "stopAgentSignIn", agent: "codex", away: true },
+          { type: "signInAgent", agent: "codex", away: true },
+        ]);
+    });
+
+    test("on this Mac, a sign-in it can't reach goes by code", async ({ page }) => {
+      test.skip(
+        size.name !== "1440",
+        "Drawn at 1440; its phone picture is in the test that takes one.",
+      );
+      await firstRun(page, [row("claude", "not-signed-in", { signedOutBecause: "unreachable" })]);
+      await opens(page);
+      await answers(page, {
+        signInAgent: { result: "started", way: "paste", url: ADDRESS, expiresAt: LATER },
+      });
+      const claude = agentRow(page, "claude");
+      await expect(claude).toContainText(
+        "This computer won't let Clawtrate reach Claude Code's sign-in.",
+      );
+      await claude.getByRole("button", { name: "Sign in" }).click();
+      await expect(claude.getByRole("textbox", { name: "Paste the code" })).toBeVisible();
+      expect(await calls(page)).toEqual([{ type: "signInAgent", agent: "claude", away: true }]);
+    });
+
+    test("a code past its time has expired, with Get a new code", async ({ page }) => {
+      test.skip(
+        size.name !== "1440",
+        "Drawn at 1440; its phone picture is in the test that takes one.",
+      );
+      await firstRun(page, [row("codex", "not-signed-in")], "studio", false);
+      await answers(page, {
+        signInAgent: {
+          result: "started",
+          way: "device",
+          url: DEVICE_PAGE,
+          code: "WXRT-4KQ9",
+          expiresAt: NOW.getTime() - 1,
+        },
+        stopAgentSignIn: undefined,
+      });
+      await agentRow(page, "codex").getByRole("button", { name: "Sign in" }).click();
+      const codex = agentRow(page, "codex");
+      await expect(codex).toContainText("This code has expired.");
+      await expect(codex.getByRole("button", { name: "Get a new code" })).toBeVisible();
+      await expect(codex.locator("code")).toHaveCount(0);
+    });
+  });
+}
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`The engine's first run from a chat and from Settings at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("a turn its agent couldn't run says why, and Sign in opens that row", async ({ page }) => {
+      await openFixture(page, `scene=not-run-no-account&access=admin&${OTTO_DISK}`);
+      await expect(page.getByTestId("turn-error")).toBeVisible();
+      await answers(page, { signInAgent: "hold" });
+      await page.evaluate(
+        (rows) => {
+          const { clawtrateFixture } = window as unknown as {
+            clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+          };
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            connection: {
+              ...state.connection,
+              engine: true,
+              computer: "this Mac",
+              scopes: ["read", "operate", "manage", "owner"],
+            },
+            engineAgents: rows,
+            accounts: {
+              ...state.accounts,
+              bindings: state.accounts.bindings.map((each) =>
+                each.botId === "otto" ? { ...each, provider: "claude" } : each,
+              ),
+            },
+            transcripts: Object.fromEntries(
+              Object.entries(state.transcripts).map(([key, transcript]) => [
+                key,
+                {
+                  ...transcript,
+                  runs: transcript.runs.map((run) =>
+                    run.error ? { ...run, error: { message: "", kind: "not-signed-in" } } : run,
+                  ),
+                },
+              ]),
+            ),
+          }));
+        },
+        [row("claude", "not-signed-in"), row("codex", "ready")],
+      );
+      const card = page.getByTestId("agent-missing");
+      await expect(card).toContainText("Otto can't answer yet");
+      await expect(card).toContainText("Claude Code isn't signed in on this Mac.");
+      await picture(page, "from-a-chat", size.name);
+      await card.getByRole("button", { name: "Sign in" }).click();
+      await expect(agentRow(page, "claude")).toContainText("Step 2 of 2");
+      expect(await calls(page)).toEqual([]);
+    });
+
+    test("Settings' row opens the page again, which ends with Done", async ({ page }) => {
+      test.skip(
+        size.name !== "1440",
+        "Drawn at 1440; its phone picture is in the test that takes one.",
+      );
+      await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`);
+      await agents(page, [row("claude", "ready"), row("codex", "not-found")]);
+      await page.keyboard.press("ControlOrMeta+,");
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await settings
+        .getByRole("button", { name: /^Computer/ })
+        .first()
+        .click();
+      await settings.getByRole("button", { name: "What your bots run on" }).click();
+      const shown = page.getByTestId("first-run");
+      await expect(shown.getByRole("heading", { name: "What your bots run on" })).toBeVisible();
+      await expect(settings).toHaveCount(0);
+      await shown.getByRole("button", { name: "Done" }).click();
+      await expect(shown).toHaveCount(0);
+    });
+  });
+}

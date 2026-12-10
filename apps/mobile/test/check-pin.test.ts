@@ -21,6 +21,7 @@ const io = vi.hoisted(() => {
   const ok = (stdout = ""): Result => ({ status: 0, stdout, stderr: "" });
   return {
     saveDevLogs: vi.fn(),
+    closeEngine: vi.fn(async () => {}),
     device,
     /** What the device answers for its own TZ, and whether its first command finds it shut down. */
     simulator: {
@@ -124,6 +125,13 @@ vi.mock("../../desktop/src/host/runtime.ts", () => ({
   readDevConnection: () => ({ url: "ws://127.0.0.1:47001", token: "check-pin-token" }),
 }));
 vi.mock("../simulator/harness.ts", () => ({ saveDevLogs: io.saveDevLogs }));
+vi.mock("../simulator/engine-fixture.ts", () => ({
+  serveEngine: async () => ({
+    url: "ws://127.0.0.1:47002/ws",
+    credential: "check-pin-secret",
+    close: io.closeEngine,
+  }),
+}));
 vi.mock("../scripts/build.ts", () => ({
   APP_PATH: "/check-pin/Clawtrate.app",
   BUILD_DIR: "/check-pin/build",
@@ -221,7 +229,7 @@ describe.skipIf(process.platform === "win32")("the Simulator check's time zone a
         ["--desktop", "none"],
       ],
       filters: [
-        "!bot-profile && !bot-pictures && !host-desktop",
+        "!bot-profile && !bot-pictures && !host-desktop && !engine",
         "bot-profile",
         "bot-pictures",
         "host-desktop",
@@ -254,6 +262,34 @@ describe.skipIf(process.platform === "win32")("the Simulator check's time zone a
       ).toEqual(filters.map((filter) => `--tagsFilter=${filter}`));
     },
   );
+
+  it("starts the engine instead of a gateway for the checks on the engine, and closes it", async () => {
+    io.simulator.titles = ["F-059: context use", "on the engine: home"];
+    expect(await main([])).toBe(0);
+    const starts = io.spawnSync.mock.calls.filter(
+      ([command, args]) =>
+        command === process.execPath &&
+        args[0]?.endsWith("dev-gateway/src/cli.ts") &&
+        args[1] === "start",
+    );
+    expect(starts).toHaveLength(1);
+    const runs = io.spawn.mock.calls.map(([, args, options]) => ({
+      filter: args.find((arg) => arg.startsWith("--tagsFilter=")),
+      env: options.env,
+    }));
+    expect(runs.map((run) => run.filter)).toEqual([
+      "--tagsFilter=!bot-profile && !bot-pictures && !host-desktop && !engine",
+      "--tagsFilter=engine",
+    ]);
+    expect(runs[0]!.env).toMatchObject({ CLAWTRATE_IOS_TOKEN: "check-pin-token" });
+    expect(runs[0]!.env).not.toHaveProperty("CLAWTRATE_IOS_ENGINE");
+    expect(runs[1]!.env).toMatchObject({
+      CLAWTRATE_IOS_ENGINE: "ws://127.0.0.1:47002/ws",
+      CLAWTRATE_IOS_ENGINE_CREDENTIAL: "check-pin-secret",
+    });
+    expect(runs[1]!.env).not.toHaveProperty("CLAWTRATE_IOS_TOKEN");
+    expect(io.closeEngine).toHaveBeenCalledOnce();
+  });
 
   it.each([false, true])(
     "archives each gateway before resetting it, including when the picture gateway fails to start (%s)",

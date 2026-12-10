@@ -31,7 +31,7 @@ import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { Select, type SelectRow, type SelectSection } from "./parts.tsx";
 import { UpdateOpenClawNote, useUpdateRun } from "./UpdateOpenClaw.tsx";
 import { updateLinkLine } from "./update-words.ts";
-import { levelWord, modelsOf, providerName } from "./words.ts";
+import { levelWord, modelsOf, providerName, todayNote } from "./words.ts";
 
 /** One "View more" answer, as this screen holds it for the provider and connection it shows. */
 type Held = { status: "loading" } | ModelList;
@@ -532,19 +532,26 @@ export function ModelPair({
   // an update stands, or nothing. The result points to it only as it is.
   const state = useClawtrateState();
   const note = noteBelow(state, updateRun, update);
+  // On the engine a model goes by its name where it has one; on a gateway, by its id.
+  const shownName = (each: CatalogModel) => (state.connection.engine && each.name) || each.id;
   // What a Refresh found: one line under the row, the rest behind "Why". Nothing before a
   // press, so the menu at rest has no paragraph; the config's model list is said with a result.
+  // On the engine, only what was found: the reasons are the gateway's.
+  const engine = state.connection.engine === true;
+  const sentences = (said: RefreshSaid): RefreshSaid => (engine ? { ...said, reasons: [] } : said);
   const shownResult =
     found && found.status !== "looking"
       ? refreshLines(
-          refreshSentences(
-            found,
-            who,
-            note?.offer ? update : null,
-            note !== null && !note.offer,
-            !wildcardLimits(accounts, provider, state.connection.serverVersion),
+          sentences(
+            refreshSentences(
+              found,
+              who,
+              note?.offer ? update : null,
+              note !== null && !note.offer,
+              !wildcardLimits(accounts, provider, state.connection.serverVersion),
+            ),
           ),
-          allowlistLine(accounts, provider, state.connection.serverVersion),
+          engine ? null : allowlistLine(accounts, provider, state.connection.serverVersion),
         )
       : null;
   // The first line is said once, politely, when it arrives; focus stays where it was.
@@ -635,8 +642,10 @@ export function ModelPair({
     onSelect: () => list.lookAgain(),
   });
   let section: SelectSection | undefined;
-  if (held === null) rows.push({ label: "View more", expands: true, onSelect: () => list.ask() });
-  else if (held.status === "loading")
+  if (held === null) {
+    // On the engine the menu is the agent's whole list: there is nothing more to read.
+    if (!engine) rows.push({ label: "View more", expands: true, onSelect: () => list.ask() });
+  } else if (held.status === "loading")
     rows.push({ label: "View more", note: "Loading…", disabled: true, onSelect: () => {} });
   else if (held.status === "ready")
     section = {
@@ -648,7 +657,7 @@ export function ModelPair({
           : held.total > held.models.length
             ? `The gateway lists ${count(held.total - held.models.length)} more of ${who}'s models that can't be shown here.`
             : `The gateway lists no more models for ${who}.`,
-      choices: menu.more.map((each) => ({ value: each.id, label: each.id })),
+      choices: menu.more.map((each) => ({ value: each.id, label: shownName(each) })),
       rows: [
         ...(held.total > held.models.length
           ? [
@@ -679,10 +688,13 @@ export function ModelPair({
   else rows.push(typeRow);
 
   const levels = menu.row?.levels ?? [];
+  // On the engine, a model with no levels has no Effort control: Model takes the row.
+  const noEffort = engine && levels.length === 0;
   return (
     <>
       <div
         className="b-pair"
+        data-alone={noEffort || undefined}
         ref={pairRef}
         onFocus={(event) => {
           const item =
@@ -697,9 +709,11 @@ export function ModelPair({
             ...(menu.pinned ? [{ value: menu.pinned, label: menu.pinned }] : []),
             ...menu.picker.map((each) => ({
               value: each.id,
-              label: each.id,
+              label: shownName(each),
               disabled: !each.available,
               ...(each.available ? {} : { note: "Not available" }),
+              // On the engine, the agent's default names the model it runs today.
+              ...(each.available && each.today ? { note: todayNote(each.today) } : {}),
             })),
           ]}
           rows={rows}
@@ -714,14 +728,16 @@ export function ModelPair({
           disabled={disabled}
           testId="model-select"
         />
-        <Select
-          label="Effort"
-          value={levels.length > 0 && effort ? effort : "Not offered"}
-          choices={levels.map((level) => ({ value: level, label: levelWord(level) }))}
-          onChoose={onEffort}
-          disabled={disabled || levels.length === 0}
-          testId="effort-select"
-        />
+        {!noEffort && (
+          <Select
+            label="Effort"
+            value={levels.length > 0 && effort ? effort : "Not offered"}
+            choices={levels.map((level) => ({ value: level, label: levelWord(level) }))}
+            onChoose={onEffort}
+            disabled={disabled || levels.length === 0}
+            testId="effort-select"
+          />
+        )}
       </div>
       {typing && !disabled && (
         <div className="b-model-typed" data-testid="model-typed" ref={fieldRef}>

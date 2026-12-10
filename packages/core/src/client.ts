@@ -4223,6 +4223,8 @@ export class ClawtrateClient {
         error: null,
         pairing: null,
         target: this.target,
+        // Its request was cancelled above, so no answer reaches it and Reconnect starts without it.
+        ...this.stoppedUpgrade(false),
       });
     });
   }

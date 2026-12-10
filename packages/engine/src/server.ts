@@ -1,0 +1,926 @@
+import { randomUUID } from "node:crypto";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { Duplex } from "node:stream";
+import { WebSocket, WebSocketServer, type RawData } from "ws";
+import type { AgentWork } from "./agents/setup.ts";
+import type { DirectRequest } from "./bots/work.ts";
+import { createDevices, deviceCalls, type Caller } from "./devices/devices.ts";
+import { createPushNotifier, pushKindOf } from "./devices/push.ts";
+import { LAN_HOST, type Lan } from "./lan/lan.ts";
+import { FOLLOW_PAGE } from "./log.ts";
+import type { EngineRecord } from "./record.ts";
+import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
+import type { Live } from "./turns/live.ts";
+import type { Tunnel } from "./tunnel/tunnel.ts";
+import type { FollowResult, Payload, StoredEvent } from "./types.ts";
+import { LINK_NOT_YOURS } from "./wire/frames.ts";
+import { ENGINE_VERSION } from "./version.ts";
+import {
+  decodeClientFrame,
+  ENGINE_PROTOCOL,
+  MAX_CLIENT_FRAME_BYTES,
+  type ClientFrame,
+  type RefusedReason,
+  type Scope,
+  type ServerFrame,
+} from "./wire/protocol.ts";
+import type { DevicePaired, Sharing, ShellLan, ShellTunnel } from "./wire/frames.ts";
+import {
+  callScope,
+  commandScope,
+  credentialScopes,
+  FOLLOW_SCOPE,
+  readScope,
+} from "./wire/scopes.ts";
+import { REPORT_ID_PREFIX } from "./worker.ts";
+
+/**
+ * A socket with more than this waiting behind the frame it is sending is closed; its client
+ * follows again from its cursor. One frame, however large, never closes it by itself.
+ */
+export const MAX_BUFFERED_BYTES = 8 * 1024 * 1024;
+/** A `task.live` piece for a socket with more than this waiting is dropped; the stored text follows. */
+export const MAX_LIVE_BUFFERED_BYTES = 64 * 1024;
+/** Until `hello` is accepted, `ws` closes the socket (1009) on a frame longer than this. */
+export const MAX_HELLO_BYTES = 4096;
+/** After `hello`, past this `ws` closes the socket (1009) unread; between the two it is refused. */
+const HARD_FRAME_BYTES = 4 * MAX_CLIENT_FRAME_BYTES;
+/** The owner's secret is at least this long. */
+export const MIN_SECRET_CHARS = 32;
+/** And has at least this many different characters. */
+export const MIN_SECRET_DISTINCT_CHARS = 16;
+/** A socket that has not said `hello` by then is closed. */
+export const HELLO_DEADLINE_MS = 10_000;
+/**
+ * Sockets that have not said `hello` yet, for each way in (loopback and the tunnel, then the local
+ * network's listener); past this, an upgrade by that way is answered 503.
+ */
+export const MAX_PENDING_SOCKETS = 16;
+/** An answer to a read longer than this is not sent; the client is told it is too large. */
+export const MAX_ANSWER_BYTES = 4 * 1024 * 1024;
+/** `close()` waits this long for a peer to answer its close before cutting the socket. */
+export const CLOSE_GRACE_MS = 1000;
+/**
+ * Every socket is sent the protocol's own ping this often. One that has sent nothing since the last,
+ * neither the answer nor any frame, is cut at the next, so a device frozen in the background stops
+ * counting as connected; one still taking a large frame of ours (what waits to go out to it has gone
+ * down) is given another interval.
+ */
+export const PING_INTERVAL_MS = 30_000;
+
+/** The time and the timers the server uses; tests pass one they move by hand. */
+export interface ServerClock {
+  now(): number;
+  /** Calls `fn` after `ms`; what it returns cancels that. */
+  after(ms: number, fn: () => void): () => void;
+}
+
+const SYSTEM_CLOCK: ServerClock = {
+  now: Date.now,
+  after(ms, fn) {
+    const timer = setTimeout(fn, ms);
+    timer.unref();
+    return () => clearTimeout(timer);
+  },
+};
+
+export interface EngineServerOptions {
+  record: EngineRecord;
+  /** Gives every scope; at least `MIN_SECRET_CHARS` long. Never logged, never sent. */
+  ownerSecret: string;
+  host?: string;
+  /** 0, the default, lets the system pick. */
+  port?: number;
+  /** The computer the engine runs on, said in every `welcome`; left out when unknown. */
+  computer?: { host: string; os: string; arch: string };
+  /** Origins let in besides the server's own. A socket from a browser page sends one. */
+  allowedOrigins?: readonly string[];
+  /**
+   * The `Host` headers answered; any other upgrade is refused first. By default the loopback
+   * names with the server's port.
+   */
+  allowedHosts?: readonly string[];
+  /** One a read kind, besides the record's own; a kind with none is refused. */
+  readers?: Readonly<Record<string, DirectRequest | DirectCall>>;
+  /** One a call kind; a kind with none is refused. One that returns a promise answers when it settles. */
+  callers?: Readonly<Record<string, DirectRequest | DirectCall>>;
+  clock?: ServerClock;
+  /** What a socket has waiting to go out; tests pass their own. */
+  bufferedAmount?: (socket: WebSocket) => number;
+  /** What streams but is not stored, sent as `task.live` to the followers of its task. */
+  live?: Live;
+  /** The tools for agents, answered at `/mcp`; told the address once the server listens. */
+  tools?: ToolEndpoint;
+  /**
+   * The agents' programs as last looked at, sent in the shell, which is sent again on a change; told
+   * when a client follows the shell, which is when they are first looked at.
+   */
+  programs?: Pick<AgentWork, "list" | "subscribe" | "followed">;
+  /**
+   * Tailscale as last looked at, sent in the shell as `programs` is. While its entry serves the
+   * engine, its host lets in device sessions as a code's host does, and a code the owner makes
+   * without a host carries it.
+   */
+  tunnel?: Pick<Tunnel, "shell" | "subscribe" | "followed" | "host" | "freshHost">;
+  /**
+   * The engine's listener on the local network, sent in the shell. What comes in by it passes this
+   * server's checks as a device only; a code the owner makes without a host while it listens is for
+   * it, and `sharing.off` turns it off.
+   */
+  lan?: Pick<Lan, "attach" | "hosts" | "shown" | "shell" | "subscribe" | "off">;
+  /** A device session has been made or has ended. */
+  sessionsChanged?: () => void;
+  /**
+   * The sender that notifies a device with a push address and no socket open of a question, an
+   * approval, or a turn's end; none sends nothing. `log` is told a fixed line when one fails.
+   */
+  push?: { url: string; log?: (line: string) => void };
+}
+
+type Answered = { value: unknown } | { refused: string };
+/** A call answered once its work ends; `signal` aborts when its socket closes first. */
+export type DirectCall = (
+  payload: Payload,
+  signal: AbortSignal,
+  /** Who asked: a device session, or the owner (none, or no `deviceId`). */
+  caller?: Caller,
+) => Promise<Answered>;
+
+export interface EngineServer {
+  port: number;
+  /** Stops accepting and closes every socket; the record stays open. */
+  close(): Promise<void>;
+  /** The last error a command threw; a client is told only that it failed. */
+  readonly lastError: unknown;
+  /** The calls the owner makes on devices and the tunnel, and what the shell says of both. */
+  readonly owner: ServerOwner;
+}
+
+/** What the person at this computer may do without a socket of the server's own. */
+export interface ServerOwner {
+  /** Answered when its work ends; `signal` aborts when whoever asked has gone. */
+  call(kind: OwnerCall, payload: Payload, signal: AbortSignal): Promise<Answered>;
+  sharing(): Sharing;
+  /** The tunnel as last looked at; undefined for an engine without one. */
+  tunnel(): ShellTunnel | undefined;
+  /** The host the tunnel serves the engine at, after a look when the last one is old. */
+  tunnelHost(): Promise<string | undefined>;
+  /** The engine on the local network; undefined for an engine that cannot listen there. */
+  lan(): ShellLan | undefined;
+}
+
+export type OwnerCall =
+  "device.code.create" | "sharing.off" | "tunnel.on" | "tunnel.off" | "lan.on" | "lan.off";
+
+interface Connection {
+  socket: WebSocket;
+  /** Set once refused: it no longer holds a pending place. */
+  refused: boolean;
+  /** Undefined until a `hello` is accepted. */
+  scopes: readonly Scope[] | undefined;
+  /** The device session it said hello with; undefined for the owner. */
+  deviceId: string | undefined;
+  /** The `Host` it came in by, and whether only a device session may use it. */
+  host: string;
+  deviceHost: boolean;
+  /** It came in by the listener on the local network (its `host` is then `LAN_HOST`). */
+  lan: boolean;
+  shell: boolean;
+  /** Each followed task, with the last sequence this connection has of it. */
+  tasks: Map<string, number>;
+  /** Each followed task's unfollow of `live`. */
+  live: Map<string, () => void>;
+  /** The size of the last frame sent while nothing was waiting: it may still be going out. */
+  inFlight: number;
+  /** Aborts when the socket closes: a call still running for it is ended. */
+  gone: AbortController;
+  /** Whether the socket has sent anything since the last ping (its answer or a frame), or had none yet. */
+  answered: boolean;
+  /** What waited to go out to it when it was last pinged. */
+  bufferedAtPing: number;
+}
+
+const STATUS_TEXT: Record<number, string> = {
+  400: "Bad Request",
+  403: "Forbidden",
+  404: "Not Found",
+  503: "Service Unavailable",
+};
+
+function answerAndClose(socket: Duplex, status: number): void {
+  socket.once("finish", () => socket.destroy());
+  socket.end(
+    `HTTP/1.1 ${status} ${STATUS_TEXT[status]}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`,
+  );
+}
+
+/**
+ * An http or https origin as `scheme://host:port`, lowercase, its port written even when it is
+ * the default; undefined for any other scheme or what is not an origin.
+ */
+function originKey(origin: string): string | undefined {
+  try {
+    const url = new URL(origin);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
+    const port = url.port === "" ? (url.protocol === "https:" ? "443" : "80") : url.port;
+    return `${url.protocol}//${url.hostname}:${port}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/** `ws` takes one payload limit for a server: a socket's own is raised once it has said hello. */
+function raisePayloadLimit(socket: WebSocket): void {
+  const receiver = (socket as unknown as { _receiver?: { _maxPayload?: unknown } })._receiver;
+  if (typeof receiver?._maxPayload !== "number") {
+    throw new Error("This version of ws keeps its payload limit elsewhere.");
+  }
+  receiver._maxPayload = HARD_FRAME_BYTES;
+}
+
+/** Throws unless `secret` is long and varied enough to be the owner's. */
+export function checkOwnerSecret(secret: unknown): void {
+  if (typeof secret !== "string" || secret.length < MIN_SECRET_CHARS) {
+    throw new Error(`The owner's secret must be at least ${MIN_SECRET_CHARS} characters.`);
+  }
+  // The caller passes random bytes; this only catches a mistake, such as one letter repeated.
+  if (new Set(secret).size < MIN_SECRET_DISTINCT_CHARS) {
+    throw new Error(
+      `The owner's secret must have at least ${MIN_SECRET_DISTINCT_CHARS} different characters.`,
+    );
+  }
+}
+
+/** Puts the record on a WebSocket at `/ws`. */
+export async function startEngineServer(options: EngineServerOptions): Promise<EngineServer> {
+  const { record, ownerSecret, host = "127.0.0.1", port = 0 } = options;
+  const { allowedOrigins = [], readers = {}, callers = {}, clock = SYSTEM_CLOCK, live } = options;
+  const { tools, programs, tunnel, lan, sessionsChanged, push } = options;
+  const { bufferedAmount = (socket: WebSocket) => socket.bufferedAmount } = options;
+  if (typeof host !== "string" || host === "") throw new Error("The host must be named.");
+  checkOwnerSecret(ownerSecret);
+  // The record's own reads, then the caller's.
+  /** The sockets of the sessions given, or of every device, are told and closed after what is being answered. */
+  const closeDevices = (which: (deviceId: string) => boolean): void =>
+    queueMicrotask(() => {
+      for (const connection of connections) {
+        const { deviceId, refused } = connection;
+        if (deviceId !== undefined && which(deviceId) && !refused) refuse(connection, "revoked");
+      }
+    });
+  const devices = createDevices({
+    rows: record.deviceRows(),
+    clock,
+    ended: (ids) => {
+      closeDevices((id) => ids.includes(id));
+      sessionsChanged?.();
+    },
+    sharingChanged: () => queueShell(),
+  });
+  const notifier =
+    push === undefined
+      ? undefined
+      : createPushNotifier({
+          url: push.url,
+          clock,
+          gone: (id, address) => devices.dropPush(id, address),
+          keeps: (id, address) =>
+            devices.pushTargets().some((each) => each.id === id && each.address === address),
+          ...(push.log === undefined ? {} : { log: push.log }),
+        });
+  const deviceConnected = (id: string): boolean =>
+    [...connections].some((connection) => connection.deviceId === id && !connection.refused);
+  const readTable: Readonly<Record<string, DirectRequest | DirectCall>> = {
+    ...record.readers(),
+    "devices.list": () => ({ value: devices.list(deviceConnected) }),
+    ...readers,
+  };
+  const startId = randomUUID();
+  const connections = new Set<Connection>();
+  const deviceCallTable = deviceCalls(
+    devices,
+    () => closeDevices(() => true),
+    tunnel === undefined ? undefined : () => tunnel.freshHost(),
+    lan,
+  );
+  let closing: Promise<void> | undefined;
+  let lastError: unknown;
+
+  const sendText = (connection: Connection, text: string): void => {
+    const { socket } = connection;
+    if (socket.readyState !== WebSocket.OPEN) return;
+    const waiting = bufferedAmount(socket);
+    if (waiting === 0) connection.inFlight = Buffer.byteLength(text);
+    else if (waiting - connection.inFlight > MAX_BUFFERED_BYTES) return void socket.terminate();
+    socket.send(text);
+  };
+  const send = (connection: Connection, frame: ServerFrame): void =>
+    sendText(connection, JSON.stringify(frame));
+  /** A refused socket gives its pending place back at once, and is cut if it does not close. */
+  const refuse = (connection: Connection, reason: RefusedReason): void => {
+    connection.refused = true;
+    send(connection, { t: "refused", reason });
+    connection.socket.close(1008);
+    clock.after(CLOSE_GRACE_MS, () => connection.socket.terminate());
+  };
+  /**
+   * The shell; `full` for the owner and a device on the local network, which are told its port and
+   * the computer's addresses there. Any other device is told only whether it is on.
+   */
+  const shellFrame = (full: boolean): ServerFrame => ({
+    t: "shell",
+    ...record.shell(clock.now()),
+    ...(programs === undefined ? {} : { agents: programs.list() }),
+    sharing: devices.sharing(),
+    ...(tunnel === undefined ? {} : { tunnel: tunnel.shell() }),
+    ...(lan === undefined ? {} : { lan: lan.shell(full) }),
+  });
+  const seesLan = (connection: Connection): boolean =>
+    connection.deviceId === undefined || connection.lan;
+
+  // One shell frame after a commit's events, however many there were.
+  let shellQueued = false;
+  const queueShell = (): void => {
+    if (shellQueued) return;
+    shellQueued = true;
+    queueMicrotask(() => {
+      shellQueued = false;
+      const followers = [...connections].filter((connection) => connection.shell);
+      if (followers.length === 0 || closing !== undefined) return;
+      const texts = new Map<boolean, string>();
+      try {
+        for (const full of new Set(followers.map(seesLan))) {
+          texts.set(full, JSON.stringify(shellFrame(full)));
+        }
+      } catch {
+        return; // The record was closed after the commit: there is nothing more to tell.
+      }
+      for (const connection of followers) sendText(connection, texts.get(seesLan(connection))!);
+    });
+  };
+
+  const command = (
+    scopes: readonly Scope[],
+    frame: ClientFrame & { t: "command" },
+  ): ServerFrame => {
+    const { id, kind, payload } = frame;
+    if (id.startsWith(REPORT_ID_PREFIX))
+      return { t: "result", id, ok: false, reason: "reserved id" };
+    const needs = commandScope(kind);
+    if (needs === undefined) return { t: "result", id, ok: false, reason: "unknown command" };
+    if (!scopes.includes(needs)) return { t: "result", id, ok: false, reason: "not allowed" };
+    // A task a message links is one its bot may read from then on: only a caller that may read
+    // it links it. The refusal is about every link at once, so it names none.
+    const links = kind === "message.send" || kind === "task.create" ? payload.links : undefined;
+    if (Array.isArray(links) && links.length > 0 && !scopes.includes(FOLLOW_SCOPE)) {
+      return { t: "result", id, ok: false, reason: LINK_NOT_YOURS };
+    }
+    try {
+      const { committed, receipt } = record.commit({ id, kind, payload, at: clock.now() });
+      if (receipt.status === "refused") {
+        const { refusedFor } = receipt;
+        const reason = receipt.error ?? "refused";
+        return {
+          t: "result",
+          id,
+          ok: false,
+          reason,
+          ...(refusedFor !== null && { taskId: refusedFor }),
+        };
+      }
+      const { resultSequence: sequence, made } = receipt;
+      return { t: "result", id, ok: true, committed, sequence, made };
+    } catch (error) {
+      lastError = error;
+      return { t: "result", id, ok: false, reason: "failed" };
+    }
+  };
+
+  /** A read or a call: answered by the table of its frame's kinds, at once or when a call ends. */
+  const direct = (
+    scopes: readonly Scope[],
+    frame: ClientFrame & { t: "read" | "call" },
+    gone: AbortSignal,
+    caller: Caller,
+  ): ServerFrame | Promise<ServerFrame> => {
+    const { id, kind, payload } = frame;
+    const [needs, table] =
+      frame.t === "read" ? [readScope(kind), readTable] : [callScope(kind), callers];
+    const answer =
+      frame.t === "call" && Object.hasOwn(deviceCallTable, kind)
+        ? (given: Payload) => deviceCallTable[kind]!(given, caller)
+        : Object.hasOwn(table, kind)
+          ? table[kind]
+          : undefined;
+    if (needs === undefined || answer === undefined) {
+      return { t: "answer", id, ok: false, reason: `unknown ${frame.t}` };
+    }
+    if (!scopes.includes(needs)) return { t: "answer", id, ok: false, reason: "not allowed" };
+    const failed = (error: unknown): ServerFrame => {
+      lastError = error;
+      return { t: "answer", id, ok: false, reason: "failed" };
+    };
+    const framed = (answered: Answered): ServerFrame =>
+      "refused" in answered
+        ? { t: "answer", id, ok: false, reason: answered.refused }
+        : { t: "answer", id, ok: true, value: answered.value };
+    try {
+      const answered = (answer as DirectCall)(payload, gone, caller);
+      return answered instanceof Promise ? answered.then(framed, failed) : framed(answered);
+    } catch (error) {
+      return failed(error);
+    }
+  };
+
+  const follow = (connection: Connection, frame: ClientFrame & { t: "follow" }): void => {
+    if (frame.stream === "shell") {
+      connection.shell = true;
+      send(connection, shellFrame(seesLan(connection)));
+      tunnel?.followed();
+      return programs?.followed();
+    }
+    const { taskId } = frame;
+    if (live !== undefined && !connection.live.has(taskId)) {
+      const unfollow = live.follow(taskId, (piece) => {
+        // A slow socket never holds a turn up: the piece is dropped, the stored message follows.
+        if (bufferedAmount(connection.socket) > MAX_LIVE_BUFFERED_BYTES) return;
+        send(connection, { t: "task.live", ...piece });
+      });
+      connection.live.set(taskId, unfollow);
+    }
+    // A client that holds nothing of the task gets its newest page; a long task is never sent whole.
+    const limit = Math.min(frame.limit ?? FOLLOW_PAGE, FOLLOW_PAGE);
+    const result: FollowResult =
+      frame.after === undefined
+        ? { mode: "snapshot", snapshot: record.snapshot(taskId, limit) }
+        : record.follow({ taskId, after: frame.after, limit });
+    if (result.mode === "events") {
+      const { events } = result;
+      connection.tasks.set(taskId, events.at(-1)?.sequence ?? frame.after ?? 0);
+      return send(connection, { t: "task.events", taskId, events });
+    }
+    const { sequence, task, ...rest } = result.snapshot;
+    connection.tasks.set(taskId, sequence);
+    send(connection, { t: "task.snapshot", taskId, sequence, task: task ?? null, ...rest });
+  };
+
+  const unfollowTask = (connection: Connection, taskId: string): void => {
+    connection.tasks.delete(taskId);
+    connection.live.get(taskId)?.();
+    connection.live.delete(taskId);
+  };
+
+  const hello = (connection: Connection, frame: ClientFrame): void => {
+    if (frame.t !== "hello") return refuse(connection, "malformed");
+    // The credential first, so a caller without it cannot learn what answers here. A wrong code
+    // is refused as a wrong credential is.
+    if ("pair" in frame) {
+      const via = { host: connection.host, deviceHost: connection.deviceHost };
+      const code = devices.findCode(frame.pair.code, via);
+      if (code === undefined) return refuse(connection, "credential");
+      if (frame.protocol !== ENGINE_PROTOCOL) return refuse(connection, "protocol");
+      const { name } = frame.pair;
+      const { id, token, scopes, codeId, createdAt } = devices.redeem(code, name);
+      sessionsChanged?.();
+      welcome(connection, scopes, id, { id, token });
+      return paired({ codeId, deviceId: id, name, pairedAt: createdAt });
+    }
+    // The owner comes in only by the hosts it was given.
+    const owned = connection.deviceHost
+      ? undefined
+      : credentialScopes(frame.credential, ownerSecret);
+    const via = { host: connection.host, deviceHost: connection.deviceHost };
+    const session = owned === undefined ? devices.authenticate(frame.credential, via) : undefined;
+    const given = owned ?? session?.scopes;
+    if (given === undefined) return refuse(connection, "credential");
+    if (frame.protocol !== ENGINE_PROTOCOL) return refuse(connection, "protocol");
+    welcome(connection, given, session?.id);
+  };
+
+  /**
+   * A code was redeemed: told, as the shell's changes are, to the connections that follow the
+   * shell, but only those that hold `manage` (what `devices.list` needs), so never a device that
+   * may only read or operate, nor the one that paired, which follows nothing yet.
+   */
+  const paired = (notice: DevicePaired): void => {
+    let text: string | undefined;
+    for (const connection of connections) {
+      const { shell, refused, scopes, deviceId } = connection;
+      if (!shell || refused || scopes?.includes("manage") !== true) continue;
+      if (deviceId === notice.deviceId) continue;
+      text ??= JSON.stringify({ t: "device.paired", ...notice } satisfies ServerFrame);
+      sendText(connection, text);
+    }
+  };
+
+  const welcome = (
+    connection: Connection,
+    scopes: readonly Scope[],
+    deviceId: string | undefined,
+    device?: { id: string; token: string },
+  ): void => {
+    raisePayloadLimit(connection.socket);
+    connection.scopes = scopes;
+    connection.deviceId = deviceId;
+    const { engineId } = record;
+    const welcomed = { protocol: ENGINE_PROTOCOL, engineId, startId, version: ENGINE_VERSION };
+    const { computer } = options;
+    // Only a device that came in over the local network is told the others.
+    const lanShown = connection.lan && deviceId !== undefined ? lan?.shown() : undefined;
+    send(connection, {
+      t: "welcome",
+      ...welcomed,
+      scopes: [...scopes],
+      ...(device && { device }),
+      ...(computer && { computer: { host: computer.host, os: computer.os, arch: computer.arch } }),
+      ...(lanShown && { lan: lanShown }),
+    });
+  };
+
+  const receive = (connection: Connection, data: RawData, isBinary: boolean): void => {
+    if (connection.socket.readyState !== WebSocket.OPEN) return;
+    if (isBinary || !Buffer.isBuffer(data) || data.length > MAX_CLIENT_FRAME_BYTES) {
+      return refuse(connection, "malformed");
+    }
+    let frame: ClientFrame;
+    try {
+      frame = decodeClientFrame(data.toString("utf8"));
+    } catch {
+      return refuse(connection, "malformed");
+    }
+    const { scopes, deviceId } = connection;
+    if (scopes === undefined) return hello(connection, frame);
+    // A session that has ended, or is past its time, is served nothing more.
+    if (deviceId !== undefined && !devices.use(deviceId)) return refuse(connection, "revoked");
+    switch (frame.t) {
+      case "hello":
+        return refuse(connection, "malformed");
+      case "command":
+        return send(connection, command(scopes, frame));
+      case "read":
+      case "call": {
+        const reply = (answer: ServerFrame): void => {
+          const text = JSON.stringify(answer);
+          if (Buffer.byteLength(text) <= MAX_ANSWER_BYTES) return sendText(connection, text);
+          send(connection, { t: "answer", id: frame.id, ok: false, reason: "too large" });
+        };
+        const caller = { deviceId, host: connection.host };
+        const answer = direct(scopes, frame, connection.gone.signal, caller);
+        if (answer instanceof Promise) return void answer.then(reply);
+        return reply(answer);
+      }
+      case "follow":
+        if (!scopes.includes(FOLLOW_SCOPE)) return refuse(connection, "credential");
+        return follow(connection, frame);
+      case "unfollow":
+        if (frame.stream === "shell") connection.shell = false;
+        else unfollowTask(connection, frame.taskId);
+        return;
+      case "ping":
+        return send(connection, { t: "pong" });
+    }
+  };
+
+  const accept = (socket: WebSocket, host: string, deviceHost: boolean, lanDoor: boolean): void => {
+    if (closing !== undefined) return void socket.terminate();
+    const connection: Connection = {
+      socket,
+      refused: false,
+      scopes: undefined,
+      deviceId: undefined,
+      host,
+      deviceHost,
+      lan: lanDoor,
+      shell: false,
+      tasks: new Map(),
+      live: new Map(),
+      inFlight: 0,
+      gone: new AbortController(),
+      answered: true,
+      bufferedAtPing: 0,
+    };
+    connections.add(connection);
+    const cancelDeadline = clock.after(HELLO_DEADLINE_MS, () => {
+      if (connection.scopes === undefined) socket.terminate();
+    });
+    socket.on("message", (data, isBinary) => {
+      connection.answered = true;
+      try {
+        receive(connection, data, isBinary);
+      } catch {
+        // The record could not answer (it was closed): this socket can do nothing more.
+        socket.close(1011);
+      }
+    });
+    socket.on("close", () => {
+      cancelDeadline();
+      connection.gone.abort();
+      for (const taskId of [...connection.live.keys()]) unfollowTask(connection, taskId);
+      connections.delete(connection);
+      const { deviceId } = connection;
+      if (deviceId === undefined || deviceConnected(deviceId)) return;
+      try {
+        devices.flush(deviceId);
+      } catch {
+        // The record was closed first: what it last wrote stands.
+      }
+    });
+    socket.on("pong", () => (connection.answered = true));
+    // `ws` closes the socket after an error of its own (a frame past its limit, bad UTF-8).
+    socket.on("error", () => {});
+  };
+
+  const origins = allowedOrigins.map((origin) => originKey(origin) ?? origin.toLowerCase());
+  const originAllowed = (request: IncomingMessage): boolean => {
+    const { origin } = request.headers;
+    if (origin === undefined) return true;
+    const key = originKey(origin);
+    if (origins.includes(key ?? origin.toLowerCase())) return true;
+    if (key === undefined) return false;
+    // The page's own server: the same scheme's default port made explicit on both sides.
+    return key === originKey(`${new URL(origin).protocol}//${request.headers.host ?? ""}`);
+  };
+
+  // Node keeps the first of a repeated header, so a second one could hide behind it.
+  const named = (request: IncomingMessage, header: string) =>
+    request.rawHeaders.filter((value, index) => index % 2 === 0 && value.toLowerCase() === header)
+      .length;
+  const hostAllowed = (request: IncomingMessage): boolean =>
+    named(request, "host") === 1 && hosts.includes(request.headers.host?.toLowerCase() ?? "");
+  const pathOf = (request: IncomingMessage): string | undefined => {
+    try {
+      return new URL(request.url ?? "/", "http://engine").pathname;
+    } catch {
+      return undefined;
+    }
+  };
+
+  /** Past the host: the path, the origin, the limit on sockets not yet welcomed, then the socket. */
+  const admit = (
+    request: IncomingMessage,
+    socket: Duplex,
+    head: Buffer,
+    door: { host: string; deviceHost: boolean; lan: boolean; origin: () => boolean },
+  ): void => {
+    const path = pathOf(request);
+    if (path === undefined) return answerAndClose(socket, 400);
+    if (path !== "/ws") return answerAndClose(socket, 404);
+    if (!door.origin()) return answerAndClose(socket, 403);
+    // Each way in has its own limit: a peer on the local network never fills loopback's or the
+    // tunnel's.
+    const pending = [...connections].filter(
+      (connection) =>
+        connection.scopes === undefined && !connection.refused && connection.lan === door.lan,
+    );
+    if (pending.length >= MAX_PENDING_SOCKETS) return answerAndClose(socket, 503);
+    sockets.handleUpgrade(request, socket, head, (ws) =>
+      accept(ws, door.host, door.deviceHost, door.lan),
+    );
+  };
+
+  const upgrade = (request: IncomingMessage, socket: Duplex, head: Buffer): void => {
+    const host = request.headers.host?.toLowerCase() ?? "";
+    const ownerHost = hostAllowed(request);
+    // A host a code or a session was given for lets in device sessions only; the local network's
+    // own are let in only by its listener.
+    const deviceHost =
+      !ownerHost &&
+      named(request, "host") === 1 &&
+      host !== LAN_HOST.toLowerCase() &&
+      (devices.hosts().has(host) || tunnel?.host() === host);
+    if (!(ownerHost || deviceHost) || named(request, "origin") > 1) {
+      return answerAndClose(socket, 403);
+    }
+    admit(request, socket, head, {
+      host,
+      deviceHost,
+      lan: false,
+      origin: () => originAllowed(request),
+    });
+  };
+
+  /**
+   * An upgrade on the local network's listener: one `Host`, naming one of the computer's private
+   * addresses or the engine's Bonjour name with the listener's port; no browser page but one of that
+   * very address; and a device only, by a code or a session made for the local network.
+   */
+  const lanUpgrade = (request: IncomingMessage, socket: Duplex, head: Buffer): void => {
+    const host = request.headers.host?.toLowerCase() ?? "";
+    const known = named(request, "host") === 1 && lan !== undefined && lan.hosts().includes(host);
+    if (!known || named(request, "origin") > 1) return answerAndClose(socket, 403);
+    const { origin } = request.headers;
+    const own = () => origin === undefined || originKey(origin) === originKey(`https://${host}`);
+    admit(request, socket, head, { host: LAN_HOST, deviceHost: true, lan: true, origin: own });
+  };
+
+  /** The tools' requests: the same host check as an upgrade, and no browser page at all. */
+  const plain = (request: IncomingMessage, response: ServerResponse): void => {
+    if (tools === undefined || pathOf(request) !== MCP_PATH) {
+      return void response.writeHead(404).end();
+    }
+    const toolHost = named(request, "host") === 1 && request.headers.host?.toLowerCase() === local;
+    if (!(hostAllowed(request) || toolHost) || named(request, "origin") > 0) {
+      return void response.writeHead(403, { Connection: "close" }).end();
+    }
+    tools.handle(request, response);
+  };
+
+  const http = createServer(plain);
+  lan?.attach({
+    upgrade: lanUpgrade,
+    // The listener has stopped: what came in by it goes away, its session kept for the next time.
+    closed: () => {
+      for (const { socket, lan: lanDoor } of connections) {
+        if (!lanDoor) continue;
+        socket.close(1001);
+        clock.after(CLOSE_GRACE_MS, () => socket.terminate());
+      }
+    },
+  });
+  const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_HELLO_BYTES });
+  http.on("upgrade", (request: IncomingMessage, socket: Duplex, head: Buffer) => {
+    socket.on("error", () => socket.destroy());
+    try {
+      upgrade(request, socket, head);
+    } catch {
+      // Nothing a peer sends may throw out of this listener.
+      socket.destroy();
+    }
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    http.once("error", reject);
+    http.listen(port, host, () => {
+      http.off("error", reject);
+      resolve();
+    });
+  });
+  const address = http.address();
+  if (address === null || typeof address === "string") throw new Error("The server has no port.");
+  const loopback = ["127.0.0.1", "localhost", "[::1]"].map((name) => `${name}:${address.port}`);
+  const hosts = (options.allowedHosts ?? loopback).map((host) => host.toLowerCase());
+  // An agent reaches the tools on the loopback name of the address listened on, and `/mcp` answers
+  // to that name and port as well as to the allowed hosts.
+  const name = host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host;
+  const local = `${name.includes(":") ? `[${name}]` : name}:${address.port}`.toLowerCase();
+  tools?.listening(`http://${local}${MCP_PATH}`);
+
+  /** A bot's whole message or an open request, in a task no socket follows, leaves it unread. */
+  const markUnread = (event: StoredEvent): void => {
+    const { taskId } = event;
+    const arrived =
+      (event.kind === "bot.message" && event.payload.status === "whole") ||
+      (event.kind === "request.changed" && event.payload.status === "open");
+    if (!arrived || taskId === null) return;
+    if ([...connections].some((connection) => connection.tasks.has(taskId))) return;
+    try {
+      record.commit({
+        id: `${REPORT_ID_PREFIX}unread:${event.eventId}`,
+        kind: "task.mark",
+        payload: { taskId, unread: true },
+        at: clock.now(),
+      });
+    } catch (error) {
+      lastError = error;
+    }
+  };
+
+  /** The requests already notified of, by turn: a card raised once notifies once. */
+  const notified = new Map<string, Set<string>>();
+  /**
+   * The moment `event` is, if it is one, sent to every device that keeps a push address and has no
+   * socket open now. Only what is committed while the engine runs is a moment: a restart sends none
+   * again.
+   */
+  const notify = (event: StoredEvent): void => {
+    const { taskId, payload } = event;
+    const raised = event.kind === "request.changed" && payload.status === "open";
+    if (notifier === undefined || taskId === null || !(raised || event.kind === "turn.ended")) {
+      return;
+    }
+    const turnId = typeof payload.turnId === "string" ? payload.turnId : "";
+    if (raised) {
+      const requestId = String(payload.requestId);
+      const asked = notified.get(turnId) ?? new Set<string>();
+      if (asked.has(requestId)) return;
+      notified.set(turnId, asked.add(requestId));
+    } else notified.delete(turnId);
+    try {
+      const targets = devices.pushTargets().filter(({ id }) => !deviceConnected(id));
+      if (targets.length === 0) return;
+      const moment = record.view((state) => {
+        const kind = pushKindOf(event, state);
+        const botId = state.task(taskId)?.botId;
+        const bot = botId === undefined ? undefined : state.bot(botId);
+        return kind === undefined || bot === undefined
+          ? undefined
+          : { kind, botId: bot.id, botName: bot.name };
+      });
+      if (moment === undefined) return;
+      notifier.notify(targets, { ...moment, engineId: record.engineId, taskId });
+    } catch (error) {
+      lastError = error;
+    }
+  };
+
+  // The protocol's own ping, to every socket: one that sent nothing since the last, and took
+  // nothing of what waited to go out to it, is cut.
+  let cancelPing = (): void => {};
+  let deciding: NodeJS.Immediate | undefined;
+  const ping = (): void => {
+    for (const connection of connections) {
+      const { socket } = connection;
+      const waiting = bufferedAmount(socket);
+      const drained = connection.bufferedAtPing > 0 && waiting < connection.bufferedAtPing;
+      if (!connection.answered && !drained) {
+        socket.terminate();
+        continue;
+      }
+      connection.answered = false;
+      connection.bufferedAtPing = waiting;
+      if (socket.readyState === WebSocket.OPEN) socket.ping();
+    }
+    schedulePing();
+  };
+  /** After the interval, and once what has come in meanwhile (an answer waiting) has been read. */
+  const schedulePing = (): void => {
+    cancelPing = clock.after(PING_INTERVAL_MS, () => {
+      deciding = setImmediate(() => {
+        deciding = undefined;
+        if (closing === undefined) ping();
+      });
+    });
+  };
+  schedulePing();
+
+  const unsubscribe = record.subscribe((event) => {
+    queueShell();
+    markUnread(event);
+    notify(event);
+    if (event.taskId === null) return;
+    let text: string | undefined;
+    for (const connection of connections) {
+      const last = connection.tasks.get(event.taskId);
+      if (last === undefined || event.sequence <= last) continue;
+      connection.tasks.set(event.taskId, event.sequence);
+      text ??= JSON.stringify({ t: "task.events", taskId: event.taskId, events: [event] });
+      sendText(connection, text);
+      // Nothing of a deleted task is sent after its deletion.
+      if (event.kind === "task.deleted") unfollowTask(connection, event.taskId);
+    }
+  });
+
+  const unsubscribePrograms = programs?.subscribe(queueShell);
+  const unsubscribeTunnel = tunnel?.subscribe(queueShell);
+  const unsubscribeLan = lan?.subscribe(queueShell);
+
+  const shutDown = async (): Promise<void> => {
+    unsubscribe();
+    cancelPing();
+    if (deciding !== undefined) clearImmediate(deciding);
+    notifier?.close();
+    unsubscribePrograms?.();
+    unsubscribeTunnel?.();
+    unsubscribeLan?.();
+    devices.close();
+    const stopped = new Promise<void>((resolve) => http.close(() => resolve()));
+    http.closeAllConnections();
+    const open = [...connections].map(({ socket }) => socket);
+    const cut = clock.after(CLOSE_GRACE_MS, () => {
+      for (const socket of open) socket.terminate();
+    });
+    await Promise.all(
+      open.map(
+        (socket) =>
+          new Promise<void>((resolve) => {
+            if (socket.readyState === WebSocket.CLOSED) return resolve();
+            socket.once("close", () => resolve());
+            socket.close(1001);
+          }),
+      ),
+    );
+    cut();
+    await stopped;
+  };
+
+  return {
+    port: address.port,
+    close: () => (closing ??= shutDown()),
+    get lastError() {
+      return lastError;
+    },
+    owner: {
+      async call(kind, payload, signal) {
+        if (Object.hasOwn(deviceCallTable, kind)) {
+          return deviceCallTable[kind]!(payload, { deviceId: undefined, host: local });
+        }
+        const caller = Object.hasOwn(callers, kind) ? callers[kind] : undefined;
+        return caller === undefined ? { refused: "unknown call" } : caller(payload, signal);
+      },
+      sharing: () => devices.sharing(),
+      tunnel: () => tunnel?.shell(),
+      tunnelHost: async () => tunnel?.freshHost(),
+      lan: () => lan?.shell(true),
+    },
+  };
+}

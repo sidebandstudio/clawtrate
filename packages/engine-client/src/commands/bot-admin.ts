@@ -1,0 +1,149 @@
+// Deleting a bot, and its picture: what their dialogs read before anything is written, and the write.
+import {
+  confirmMatches,
+  confirmTargetOf,
+  gatewayStamp,
+  GATEWAY_CHANGED_MESSAGE,
+  MAX_SHOWN_NAME_CHARS,
+  nameDigestOf,
+  PICTURE_REFUSED,
+  pictureDigest,
+  PictureSaveRefused,
+  sameStamp,
+  type BotDeleteOutcome,
+  type BotDeleteRead,
+} from "@clawtrate/core";
+import type { EngineClient } from "../client.ts";
+import { pictureUrl, type PictureRead } from "../pictures.ts";
+import { EngineRefusal } from "../requests.ts";
+import type { Handlers } from "../session.ts";
+import { heldTo, pictureOf, untilBot } from "./bots.ts";
+
+export const NOT_CONFIRMED = "What was typed isn't the bot's name, so nothing was deleted.";
+
+/** The digest of the bot's picture file as the engine has it now, as Edit picture compares it. */
+async function pictureNow(client: EngineClient, botId: string): Promise<string | null> {
+  const read = (await client.read("bot.picture", { botId })) as PictureRead | null;
+  return read === null ? null : pictureDigest(pictureUrl(read));
+}
+
+/** What the delete dialog shows of a bot, from the engine's latest shell. */
+function deleteRead(client: EngineClient, botId: string): BotDeleteRead {
+  const bot = client.bot(botId);
+  const listed = bot !== undefined && bot.status !== "removed";
+  const name = listed ? bot.name : null;
+  return {
+    stamp: gatewayStamp(client.state.connection),
+    botId,
+    listed,
+    main: false,
+    name: name === null ? null : name.slice(0, MAX_SHOWN_NAME_CHARS),
+    nameDigest: listed ? nameDigestOf(name) : null,
+    confirm: confirmTargetOf(name, botId),
+    createdAt: listed ? bot.createdAt : null,
+    // A bot's folder is its own, under the engine's home: no other bot shares it.
+    workspace: null,
+    folder: "own",
+    sharedWith: [],
+    sharedOmitted: 0,
+  };
+}
+
+const answered = (deleteFiles: boolean, purgeFailed: boolean): BotDeleteOutcome => ({
+  kind: "answered",
+  deleteFiles,
+  removedBindings: 0,
+  removed: [],
+  removedOmitted: 0,
+  missingOmitted: 0,
+  failed: [],
+  failedOmitted: 0,
+  purgeFailed,
+  listed: false,
+});
+
+/** Sends a removal command; a refusal sent nothing, anything else leaves the outcome open. */
+async function removal(
+  client: EngineClient,
+  kind: "bot.remove" | "bot.purge",
+  botId: string,
+): Promise<"done" | BotDeleteOutcome> {
+  try {
+    await client.command(kind, { botId });
+    return "done";
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (error instanceof EngineRefusal) return { kind: "not-sent", message };
+    return { kind: "unconfirmed", message, deleteFiles: kind === "bot.purge", listed: null };
+  }
+}
+
+export const BOT_ADMIN_COMMANDS = {
+  async readBotDelete(command, { client }) {
+    return deleteRead(client, command.botId);
+  },
+  async deleteBot(command, { client }) {
+    const { botId, deleteFiles, reviewed } = command;
+    if (!sameStamp(command.stamp, gatewayStamp(client.state.connection))) {
+      return { kind: "not-sent", message: GATEWAY_CHANGED_MESSAGE };
+    }
+    const read = deleteRead(client, botId);
+    if (!read.listed) return { kind: "changed", reason: "gone", read };
+    if (read.createdAt !== reviewed.createdAt) return { kind: "changed", reason: "replaced", read };
+    if (read.nameDigest !== reviewed.nameDigest)
+      return { kind: "changed", reason: "changed", read };
+    if (!confirmMatches(command.typed, read.confirm))
+      return { kind: "not-sent", message: NOT_CONFIRMED };
+
+    const before = client.bot(botId)?.failure ?? null;
+    const removed = await removal(client, "bot.remove", botId);
+    if (removed !== "done") return removed;
+    const left = await untilBot(
+      client,
+      botId,
+      (bot) => bot === undefined || bot.status === "removed" || bot.failure !== before,
+    );
+    if (left !== undefined && left.status !== "removed") {
+      const message = "The engine couldn't put the bot's folder away.";
+      return { kind: "unconfirmed", message, deleteFiles, listed: true };
+    }
+    if (!deleteFiles) return answered(false, false);
+    const purged = await removal(client, "bot.purge", botId);
+    if (purged !== "done") return purged;
+    const gone = await untilBot(client, botId, (bot) => bot === undefined || bot.failure !== null);
+    return answered(true, gone !== undefined);
+  },
+
+  async readBotPicture(command, { client }) {
+    heldTo(client, command.stamp);
+    return { read: await pictureNow(client, command.botId) };
+  },
+  async setBotPicture(command, { client }) {
+    const { botId } = command;
+    try {
+      heldTo(client, command.stamp);
+      const picture = pictureOf(command.avatar);
+      if (picture === null) throw new Error("That isn't a picture.");
+      // Saved only while the engine has the picture Edit picture opened on.
+      if (command.read !== undefined && (await pictureNow(client, botId)) !== command.read) {
+        throw new Error(PICTURE_REFUSED["picture-changed"]);
+      }
+      const sent = pictureDigest(command.avatar);
+      await client.command("bot.picture", { botId, picture });
+      // Read back after each change the shell shows, until the file is the one sent or failed.
+      for (;;) {
+        if ((await pictureNow(client, botId)) === sent) return { confirmed: true };
+        if (client.bot(botId)?.failure != null) return { confirmed: false };
+        await new Promise<void>((resolve) => {
+          const stop = client.onShell(() => {
+            stop();
+            resolve();
+          });
+        });
+      }
+    } catch (error) {
+      if (error instanceof PictureSaveRefused) throw error;
+      throw new PictureSaveRefused(error);
+    }
+  },
+} satisfies Handlers;

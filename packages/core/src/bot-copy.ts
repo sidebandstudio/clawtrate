@@ -1460,6 +1460,8 @@ export type BotExportRead = {
   files: Record<InstructionFile, ExportFile>;
   /** What it is for, as its instructions hold it: the file's own field. Null when it has none. */
   job: string | null;
+  /** On the engine, the default a bot with no model runs on, as the screens name it. */
+  defaultModel?: string;
 };
 
 /**
@@ -1519,6 +1521,8 @@ export type ImportModelCheck = {
   effort: "offered" | "refused" | "unknown" | "none";
   /** What a bot without its own model runs on here. */
   defaultModel: string | null;
+  /** On the engine, the model its agent's default is today, when its list names one. */
+  today?: string;
 };
 
 /** The gateway's models, as the account read found them: its rows, and the providers it cut. */

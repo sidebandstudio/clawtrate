@@ -1,0 +1,682 @@
+import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+
+/** Numbered in order; a migration never changes once released. */
+const MIGRATIONS: { version: number; sql: string }[] = [
+  {
+    version: 1,
+    sql: `
+      CREATE TABLE receipts (
+        command_id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        accepted_at INTEGER NOT NULL,
+        result_sequence INTEGER NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('accepted', 'refused')),
+        error TEXT
+      );
+      CREATE TABLE events (
+        sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_id TEXT NOT NULL UNIQUE,
+        command_id TEXT NOT NULL REFERENCES receipts (command_id),
+        task_id TEXT,
+        kind TEXT NOT NULL,
+        occurred_at INTEGER NOT NULL,
+        payload_json TEXT NOT NULL
+      );
+      CREATE INDEX events_by_command ON events (command_id);
+      CREATE INDEX events_by_task ON events (task_id, sequence);
+      CREATE TABLE effects (
+        effect_id TEXT PRIMARY KEY,
+        command_id TEXT NOT NULL REFERENCES receipts (command_id),
+        task_id TEXT,
+        kind TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        status TEXT NOT NULL
+          CHECK (status IN ('pending', 'running', 'succeeded', 'failed', 'cancelled')),
+        attempt_count INTEGER NOT NULL DEFAULT 0,
+        available_at INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        completed_at INTEGER,
+        last_error TEXT,
+        dies_with_agent INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX effects_unsettled ON effects (status) WHERE status IN ('pending', 'running');
+      CREATE TABLE tasks (
+        id TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        status TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        last_sequence INTEGER NOT NULL
+      );
+      CREATE TABLE messages (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        role TEXT NOT NULL,
+        text TEXT NOT NULL,
+        status TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        ordinal INTEGER NOT NULL,
+        UNIQUE (task_id, ordinal)
+      );
+    `,
+  },
+  {
+    version: 2,
+    sql: "ALTER TABLE receipts ADD COLUMN made_json TEXT NOT NULL DEFAULT '[]';",
+  },
+  {
+    version: 3,
+    sql: `
+      CREATE TABLE turns (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        message_id TEXT NOT NULL,
+        status TEXT NOT NULL
+          CHECK (status IN ('queued', 'running', 'finished', 'stopped', 'failed')),
+        can_steer INTEGER NOT NULL DEFAULT 0,
+        stop_requested INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        started_at INTEGER,
+        ended_at INTEGER,
+        failure_kind TEXT CHECK (failure_kind IN
+          ('usage-limit', 'not-signed-in', 'process-ended', 'engine-restarted', 'other')),
+        failure_message TEXT,
+        resets_at INTEGER
+      );
+      CREATE INDEX turns_by_task ON turns (task_id, status);
+      CREATE TABLE items (
+        turn_id TEXT NOT NULL REFERENCES turns (id),
+        id TEXT NOT NULL,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        kind TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'failed', 'interrupted')),
+        title TEXT NOT NULL,
+        detail_json TEXT NOT NULL,
+        ordinal INTEGER NOT NULL,
+        PRIMARY KEY (turn_id, id)
+      );
+      CREATE INDEX items_by_task ON items (task_id);
+      CREATE TABLE requests (
+        turn_id TEXT NOT NULL REFERENCES turns (id),
+        id TEXT NOT NULL,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        kind TEXT NOT NULL CHECK (kind IN ('question', 'approval')),
+        prompt TEXT NOT NULL,
+        options_json TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('open', 'answered', 'skipped', 'closed')),
+        answer_json TEXT,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (turn_id, id)
+      );
+      CREATE INDEX requests_by_task ON requests (task_id, status);
+      ALTER TABLE messages ADD COLUMN turn_id TEXT;
+      ALTER TABLE tasks ADD COLUMN waiting_for TEXT;
+      ALTER TABLE tasks ADD COLUMN agent_session_id TEXT;
+      UPDATE tasks SET status = 'idle' WHERE status = 'open';
+    `,
+  },
+  {
+    version: 4,
+    sql: `
+      CREATE TABLE bots (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        picture_json TEXT NOT NULL,
+        agent TEXT NOT NULL,
+        model TEXT,
+        effort TEXT,
+        permissions TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('creating', 'ready', 'failed', 'removed')),
+        failure TEXT,
+        removed_entry TEXT,
+        pending INTEGER NOT NULL DEFAULT 0
+      );
+    `,
+  },
+  {
+    version: 5,
+    sql: `
+      ALTER TABLE tasks ADD COLUMN title_source TEXT;
+      ALTER TABLE tasks ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE tasks ADD COLUMN unread INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE tasks ADD COLUMN archived_at INTEGER;
+      UPDATE tasks SET title_source = 'person' WHERE title <> '';
+    `,
+  },
+  {
+    version: 6,
+    sql: `
+      CREATE TABLE check_ins (
+        id TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        text TEXT NOT NULL,
+        schedule_json TEXT NOT NULL,
+        target TEXT NOT NULL CHECK (target IN ('new-task', 'one-task')),
+        task_id TEXT,
+        enabled INTEGER NOT NULL,
+        paused_reason TEXT CHECK (paused_reason IN ('person', 'imported', 'bot-removed')),
+        next_run_at INTEGER,
+        last_run_at INTEGER,
+        last_status TEXT
+          CHECK (last_status IN ('sent', 'skipped-missed', 'skipped-busy', 'failed')),
+        last_error TEXT,
+        made_by TEXT NOT NULL CHECK (made_by IN ('person', 'bot', 'import')),
+        source_id TEXT UNIQUE,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX check_ins_by_bot ON check_ins (bot_id);
+      CREATE TABLE check_in_runs (
+        id TEXT PRIMARY KEY,
+        check_in_id TEXT NOT NULL REFERENCES check_ins (id),
+        slot INTEGER NOT NULL,
+        fired_at INTEGER NOT NULL,
+        task_id TEXT,
+        turn_id TEXT,
+        status TEXT NOT NULL
+          CHECK (status IN ('sent', 'skipped-missed', 'skipped-busy', 'failed')),
+        reason TEXT
+      );
+      CREATE INDEX check_in_runs_by_check_in ON check_in_runs (check_in_id);
+      ALTER TABLE messages ADD COLUMN check_in_id TEXT;
+    `,
+  },
+  {
+    version: 7,
+    sql: `
+      CREATE TABLE imports (
+        id TEXT PRIMARY KEY,
+        home TEXT NOT NULL,
+        product TEXT NOT NULL CHECK (product IN ('openclaw', 'hermes')),
+        started_at INTEGER NOT NULL,
+        ended_at INTEGER,
+        status TEXT NOT NULL CHECK (status IN ('running', 'done', 'failed', 'stopped')),
+        stop_requested INTEGER NOT NULL DEFAULT 0,
+        failure TEXT,
+        counts_json TEXT NOT NULL DEFAULT '{}'
+      );
+      CREATE TABLE imported_files (
+        bot_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        hash TEXT NOT NULL,
+        PRIMARY KEY (bot_id, name)
+      );
+      ALTER TABLE bots ADD COLUMN source TEXT;
+      CREATE UNIQUE INDEX bots_by_source ON bots (source) WHERE source IS NOT NULL;
+      ALTER TABLE tasks ADD COLUMN imported INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE tasks ADD COLUMN source TEXT;
+      CREATE UNIQUE INDEX tasks_by_source ON tasks (source) WHERE source IS NOT NULL;
+      ALTER TABLE messages ADD COLUMN source TEXT;
+      CREATE UNIQUE INDEX messages_by_source ON messages (task_id, source) WHERE source IS NOT NULL;
+    `,
+  },
+  {
+    version: 8,
+    sql: `
+      ALTER TABLE bots ADD COLUMN name_by TEXT;
+      ALTER TABLE bots ADD COLUMN previous_name TEXT;
+      ALTER TABLE bots ADD COLUMN rename_id TEXT;
+      ALTER TABLE tasks ADD COLUMN started_by_bot TEXT;
+      ALTER TABLE tasks ADD COLUMN started_by_task TEXT;
+      ALTER TABLE tasks ADD COLUMN chain_depth INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE messages ADD COLUMN from_bot TEXT;
+      ALTER TABLE messages ADD COLUMN file_json TEXT;
+      CREATE TABLE files (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        message_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        type TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        hash TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX files_by_task ON files (task_id);
+      CREATE INDEX files_by_hash ON files (hash);
+    `,
+  },
+  {
+    version: 9,
+    // A bot has at most one main task; the engine's start gives one to each bot without.
+    sql: `
+      ALTER TABLE tasks ADD COLUMN main INTEGER NOT NULL DEFAULT 0;
+      CREATE UNIQUE INDEX tasks_one_main ON tasks (bot_id) WHERE main = 1;
+    `,
+  },
+  {
+    version: 10,
+    // A run of a check-in a bot made can be skipped as too soon: both tables are made again with
+    // that status allowed, the runs' table first, so no row ever names a check-in that is gone.
+    // A check-in a bot made keeps the task it was scheduled in, and how deep the tasks it makes are.
+    // An imported check-in the person removed is remembered by its source, so no import makes it again.
+    sql: `
+      CREATE TABLE check_ins_v12 (
+        id TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        text TEXT NOT NULL,
+        schedule_json TEXT NOT NULL,
+        target TEXT NOT NULL CHECK (target IN ('new-task', 'one-task')),
+        task_id TEXT,
+        enabled INTEGER NOT NULL,
+        paused_reason TEXT CHECK (paused_reason IN ('person', 'imported', 'bot-removed')),
+        next_run_at INTEGER,
+        last_run_at INTEGER,
+        last_status TEXT CHECK (last_status IN
+          ('sent', 'skipped-missed', 'skipped-busy', 'skipped-too-soon', 'failed')),
+        last_error TEXT,
+        made_by TEXT NOT NULL CHECK (made_by IN ('person', 'bot', 'import')),
+        source_id TEXT UNIQUE,
+        created_at INTEGER NOT NULL,
+        started_by_task TEXT,
+        chain_depth INTEGER NOT NULL DEFAULT 0
+      );
+      INSERT INTO check_ins_v12 (id, bot_id, name, text, schedule_json, target, task_id, enabled, paused_reason, next_run_at, last_run_at, last_status, last_error, made_by, source_id, created_at)
+        SELECT id, bot_id, name, text, schedule_json, target, task_id, enabled, paused_reason, next_run_at, last_run_at, last_status, last_error, made_by, source_id, created_at FROM check_ins;
+      CREATE TABLE check_in_runs_v12 (
+        id TEXT PRIMARY KEY,
+        check_in_id TEXT NOT NULL REFERENCES check_ins_v12 (id),
+        slot INTEGER NOT NULL,
+        fired_at INTEGER NOT NULL,
+        task_id TEXT,
+        turn_id TEXT,
+        status TEXT NOT NULL CHECK (status IN
+          ('sent', 'skipped-missed', 'skipped-busy', 'skipped-too-soon', 'failed')),
+        reason TEXT
+      );
+      INSERT INTO check_in_runs_v12 SELECT * FROM check_in_runs;
+      DROP TABLE check_in_runs;
+      DROP TABLE check_ins;
+      ALTER TABLE check_ins_v12 RENAME TO check_ins;
+      ALTER TABLE check_in_runs_v12 RENAME TO check_in_runs;
+      CREATE INDEX check_ins_by_bot ON check_ins (bot_id);
+      CREATE INDEX check_in_runs_by_check_in ON check_in_runs (check_in_id);
+      CREATE TABLE IF NOT EXISTS removed_check_in_sources (source_id TEXT PRIMARY KEY);
+    `,
+  },
+  {
+    version: 11,
+    sql: `
+      CREATE TABLE subscriptions (
+        id TEXT PRIMARY KEY,
+        agent TEXT NOT NULL,
+        name TEXT NOT NULL,
+        home TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE subscription_state (
+        subscription_id TEXT PRIMARY KEY,
+        limits_json TEXT,
+        limits_seen_at INTEGER,
+        out_at INTEGER,
+        out_until INTEGER
+      );
+      ALTER TABLE bots ADD COLUMN subscription TEXT;
+      UPDATE bots SET subscription = agent;
+      ALTER TABLE tasks ADD COLUMN agent_subscription TEXT;
+      UPDATE tasks SET agent_subscription = (SELECT agent FROM bots WHERE bots.id = tasks.bot_id)
+        WHERE agent_session_id IS NOT NULL;
+    `,
+  },
+  {
+    version: 12,
+    // A turn can fail because its agent's program is not on this computer. The table is made again
+    // with that kind allowed. Its items and requests name their turn: the checks wait for the end
+    // of the migration, by which the turns are back under the same name with the same ids.
+    sql: `
+      PRAGMA defer_foreign_keys = ON;
+      CREATE TABLE turns_old AS SELECT * FROM turns;
+      DROP TABLE turns;
+      CREATE TABLE turns (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        message_id TEXT NOT NULL,
+        status TEXT NOT NULL
+          CHECK (status IN ('queued', 'running', 'finished', 'stopped', 'failed')),
+        can_steer INTEGER NOT NULL DEFAULT 0,
+        stop_requested INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        started_at INTEGER,
+        ended_at INTEGER,
+        failure_kind TEXT CHECK (failure_kind IN ('usage-limit', 'not-found', 'not-signed-in',
+          'process-ended', 'engine-restarted', 'other')),
+        failure_message TEXT,
+        resets_at INTEGER
+      );
+      INSERT INTO turns SELECT * FROM turns_old;
+      DROP TABLE turns_old;
+      CREATE INDEX turns_by_task ON turns (task_id, status);
+    `,
+  },
+  {
+    version: 13,
+    // The device sessions: a token's hash, never the token. `host` is the name the device was let
+    // in by, answered for device sessions while a device holds it. `claimed` once the device has
+    // shown it holds the token.
+    sql: `
+      CREATE TABLE IF NOT EXISTS devices (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        scopes_json TEXT NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE,
+        host TEXT,
+        created_at INTEGER NOT NULL,
+        last_seen_at INTEGER NOT NULL,
+        claimed INTEGER NOT NULL DEFAULT 0
+      );
+    `,
+  },
+  {
+    version: 14,
+    // A person's message carries files: a file put and not sent yet has no message. The files'
+    // table is made again with its message allowed to be empty; nothing refers to its rows.
+    sql: `
+      ALTER TABLE messages ADD COLUMN files_json TEXT;
+      CREATE TABLE files_v14 (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        message_id TEXT,
+        name TEXT NOT NULL,
+        type TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        hash TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      INSERT INTO files_v14 SELECT id, task_id, message_id, name, type, size, hash, created_at
+        FROM files;
+      DROP TABLE files;
+      ALTER TABLE files_v14 RENAME TO files;
+      CREATE INDEX files_by_task ON files (task_id);
+      CREATE INDEX files_by_hash ON files (hash);
+      CREATE INDEX files_by_message ON files (message_id);
+    `,
+  },
+  {
+    version: 15,
+    // A bot can run fast; a task has its own model, effort and speed, null being the bot's; each
+    // subscription keeps the models its program last listed. A turn can fail because its program
+    // would not run the model: the turns' table is made again with that kind allowed, as in 12.
+    sql: `
+      PRAGMA defer_foreign_keys = ON;
+      ALTER TABLE bots ADD COLUMN fast INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE tasks ADD COLUMN model TEXT;
+      ALTER TABLE tasks ADD COLUMN effort TEXT;
+      ALTER TABLE tasks ADD COLUMN fast INTEGER;
+      ALTER TABLE tasks ADD COLUMN fast_unavailable INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE subscription_state ADD COLUMN models_json TEXT;
+      ALTER TABLE subscription_state ADD COLUMN models_at INTEGER;
+      CREATE TABLE turns_old AS SELECT * FROM turns;
+      DROP TABLE turns;
+      CREATE TABLE turns (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        message_id TEXT NOT NULL,
+        status TEXT NOT NULL
+          CHECK (status IN ('queued', 'running', 'finished', 'stopped', 'failed')),
+        can_steer INTEGER NOT NULL DEFAULT 0,
+        stop_requested INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        started_at INTEGER,
+        ended_at INTEGER,
+        failure_kind TEXT CHECK (failure_kind IN ('usage-limit', 'not-found', 'not-signed-in',
+          'process-ended', 'engine-restarted', 'model-refused', 'other')),
+        failure_message TEXT,
+        resets_at INTEGER
+      );
+      INSERT INTO turns SELECT * FROM turns_old;
+      DROP TABLE turns_old;
+      CREATE INDEX turns_by_task ON turns (task_id, status);
+    `,
+  },
+  {
+    version: 16,
+    // What the program was when its models were last read (its version and sign-in), so a look
+    // reads them again only when the list could have changed.
+    sql: "ALTER TABLE subscription_state ADD COLUMN models_seen_json TEXT;",
+  },
+  {
+    version: 17,
+    // What a task's agent made, changed or removed, one row a file with what happened to it last.
+    // A change takes a new id, so the newest change has the highest. The task's row counts the
+    // files, goes up a revision at each change of its list, and notes a list cut short.
+    sql: `
+      CREATE TABLE IF NOT EXISTS task_changes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        path TEXT NOT NULL,
+        outside INTEGER NOT NULL,
+        change TEXT NOT NULL CHECK (change IN ('made', 'changed', 'removed')),
+        turn_id TEXT NOT NULL,
+        changed_at INTEGER NOT NULL,
+        UNIQUE (task_id, outside, path)
+      );
+      CREATE INDEX IF NOT EXISTS task_changes_by_task ON task_changes (task_id, id);
+      ALTER TABLE tasks ADD COLUMN changed_files INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE tasks ADD COLUMN files_rev INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE tasks ADD COLUMN files_cut INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
+  {
+    version: 18,
+    // What a bot's agent last said it offers to run by name, when, and under which agent and
+    // subscription; a revision that goes up each time the list changes.
+    sql: `
+      ALTER TABLE bots ADD COLUMN commands_json TEXT;
+      ALTER TABLE bots ADD COLUMN commands_at INTEGER;
+      ALTER TABLE bots ADD COLUMN commands_under TEXT;
+      ALTER TABLE bots ADD COLUMN commands_rev INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
+  {
+    version: 19,
+    // The tasks a person linked in a message, on its row, so they go with it in the same write.
+    sql: "ALTER TABLE messages ADD COLUMN links_json TEXT;",
+  },
+  {
+    version: 20,
+    // Whether a client sent the message, with `message.send`: only such a message can run one of
+    // the bot's agent's commands. One from before is taken as not. And the id a refusal was for,
+    // when it was for one of the ids its command sent, so a repeat answers with it too.
+    sql: `
+      ALTER TABLE messages ADD COLUMN by_client INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE receipts ADD COLUMN refused_for TEXT;
+    `,
+  },
+  {
+    version: 21,
+    // When a person's message was given to the agent's program, with its turn or as a steer. A
+    // person's message from before that is not waiting is taken as given, so it is never deleted
+    // and a bot keeps reading it.
+    sql: `
+      ALTER TABLE messages ADD COLUMN handed_at INTEGER;
+      UPDATE messages SET handed_at = created_at WHERE role = 'person' AND NOT EXISTS (
+        SELECT 1 FROM turns WHERE turns.message_id = messages.id AND turns.status = 'queued');
+    `,
+  },
+  {
+    version: 22,
+    // Each bot a bot made at a person's word: which bot made it, in which task and turn, the line
+    // that says so, and how far down a chain of bots made by bots it is. Whether a client has
+    // changed a bot's settings or files. A system line's fields, for the lines kept with them.
+    sql: `
+      CREATE TABLE IF NOT EXISTS bot_makes (
+        id TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL UNIQUE,
+        maker_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        turn_id TEXT NOT NULL,
+        message_id TEXT NOT NULL,
+        depth INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS bot_makes_by_turn ON bot_makes (turn_id);
+      CREATE INDEX IF NOT EXISTS bot_makes_by_maker ON bot_makes (maker_id);
+      ALTER TABLE bots ADD COLUMN client_changed INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE messages ADD COLUMN line_json TEXT;
+    `,
+  },
+  {
+    version: 23,
+    // Which folder a subscription's home is beyond its path, so another folder made at the path
+    // is not taken for it, and whether its last check failed. One added before is kept at its
+    // next turn.
+    sql: `
+      ALTER TABLE subscriptions ADD COLUMN home_identity TEXT;
+      ALTER TABLE subscriptions ADD COLUMN home_changed INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
+  {
+    version: 24,
+    // The line under a bot's name, as its `bot.json` keeps it beside the name. The emoji a person
+    // put on a message, in the order they were added; null for none. The engine's own settings,
+    // one row; and why a turn was stopped when the engine stopped it at its time limit. The index
+    // of a task's messages that carry a file its bot handed over, newest first.
+    sql: `
+      ALTER TABLE bots ADD COLUMN label TEXT;
+      ALTER TABLE messages ADD COLUMN reactions_json TEXT;
+      CREATE TABLE IF NOT EXISTS settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        turn_limit_minutes INTEGER NOT NULL
+      );
+      ALTER TABLE turns ADD COLUMN stop_reason TEXT CHECK (stop_reason IN ('limit'));
+      CREATE INDEX IF NOT EXISTS messages_handed ON messages (task_id, ordinal)
+        WHERE file_json IS NOT NULL;
+    `,
+  },
+  {
+    version: 25,
+    // A count on a bot's row that goes up each time its picture changes, 1 for a bot that has one
+    // and 0 for one without; and the last count of each bot purged, so a bot made later under the
+    // same id counts on past it.
+    sql: `
+      ALTER TABLE bots ADD COLUMN picture_rev INTEGER NOT NULL DEFAULT 0;
+      UPDATE bots SET picture_rev = 1 WHERE picture_json <> 'null';
+      CREATE TABLE purged_picture_revs (bot_id TEXT PRIMARY KEY, rev INTEGER NOT NULL);
+    `,
+  },
+  {
+    version: 26,
+    // A failed turn's program's own words beside the engine's line, for a refused model.
+    sql: `
+      ALTER TABLE turns ADD COLUMN failure_detail TEXT;
+    `,
+  },
+  {
+    version: 27,
+    // Every bot's list of what its agent offers is forgotten: one kept before only the kinds that
+    // work in a turn were kept could still run a program's own command. A session reports it again.
+    sql: `
+      UPDATE bots SET commands_rev = commands_rev + (COALESCE(commands_json, '[]') IS NOT '[]'),
+        commands_json = NULL, commands_at = NULL, commands_under = NULL;
+    `,
+  },
+  {
+    version: 28,
+    // The other bots a bot takes no new task from, as its `bot.json` keeps them: "all" or a list
+    // of ids, as JSON; null when everyone may message it.
+    sql: `
+      ALTER TABLE bots ADD COLUMN closed_to_json TEXT;
+    `,
+  },
+  {
+    version: 29,
+    // The sealed address a device's notifications go to while it has no socket open; null when it
+    // gave none. It goes with the device's row.
+    sql: `
+      ALTER TABLE devices ADD COLUMN push_address TEXT;
+    `,
+  },
+];
+
+export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
+
+export const ENGINE_ID = "engine_id";
+
+export class RecordTooNewError extends Error {
+  readonly found: number;
+  constructor(path: string, found: number) {
+    super(
+      `${path} was written by a newer version (schema ${found}); this version reads schema ${SCHEMA_VERSION} at most. Update to open it.`,
+    );
+    this.name = "RecordTooNewError";
+    this.found = found;
+  }
+}
+
+/** Runs `fn` in one transaction, a write one unless told; anything it throws rolls the whole of it back. */
+export function transaction<T>(
+  db: DatabaseSync,
+  fn: () => T,
+  mode: "IMMEDIATE" | "DEFERRED" = "IMMEDIATE",
+): T {
+  db.exec(`BEGIN ${mode}`);
+  try {
+    const result = fn();
+    db.exec("COMMIT");
+    return result;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+export function readMeta(db: DatabaseSync, key: string): string | undefined {
+  const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(key);
+  return row === undefined ? undefined : String(row.value);
+}
+
+export function writeMeta(db: DatabaseSync, key: string, value: string | number): void {
+  db.prepare(
+    "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+  ).run(key, String(value));
+}
+
+function storedVersion(db: DatabaseSync): number {
+  const hasMeta = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'");
+  if (hasMeta.get() === undefined) return 0;
+  return Number(readMeta(db, "schema_version") ?? 0);
+}
+
+/**
+ * Opens or creates the database at `path` and brings its schema up to date. `exclusive` keeps it
+ * locked for as long as it is open: no other connection, in this process or another, can open it
+ * meanwhile, and the system lets the lock go when the process ends, however it ends.
+ */
+export function openDatabase(path: string, options: { exclusive?: boolean } = {}): DatabaseSync {
+  const { exclusive = false } = options;
+  // Held, a lock is never let go of, so there is nothing to wait for.
+  const timeout = exclusive ? 0 : 5000;
+  const db = new DatabaseSync(path, { enableForeignKeyConstraints: true, timeout });
+  try {
+    // Before the first read: from it on, the locks taken are kept. The write below takes them all.
+    if (exclusive) db.exec("PRAGMA locking_mode = EXCLUSIVE");
+    // Checked before anything is written, so a newer database is left exactly as it was.
+    const found = storedVersion(db);
+    if (found > SCHEMA_VERSION) throw new RecordTooNewError(path, found);
+    db.exec("PRAGMA journal_mode = WAL");
+    // What is deleted or cleared is overwritten with zeros, so a settled effect's text (a bot's job
+    // or instructions) cannot be read from the file's bytes. Not FAST: it leaves the freelist pages,
+    // where a long text's overflow pages go, as they were.
+    db.exec("PRAGMA secure_delete = ON");
+    transaction(db, () => {
+      db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+      // Read again inside the write lock: another process may have migrated meanwhile.
+      const current = storedVersion(db);
+      if (current > SCHEMA_VERSION) throw new RecordTooNewError(path, current);
+      for (const migration of MIGRATIONS) {
+        if (migration.version <= current) continue;
+        db.exec(migration.sql);
+        writeMeta(db, "schema_version", migration.version);
+      }
+      // Made once, so a client can tell this record from another.
+      if (readMeta(db, ENGINE_ID) === undefined) writeMeta(db, ENGINE_ID, randomUUID());
+    });
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}

@@ -1,0 +1,115 @@
+import { connect as connectTcp } from "node:net";
+import { expect, onTestFinished } from "vitest";
+import { WebSocket } from "ws";
+import {
+  ENGINE_PROTOCOL,
+  startEngineServer,
+  type EngineRecord,
+  type EngineServerOptions,
+  type ServerClock,
+} from "../src/index.ts";
+
+export const SECRET = "owner-secret-4f1c-0b7e-49d2-a3c8-5e6f";
+
+export type Frame = Record<string, unknown>;
+
+export async function serve(
+  record: EngineRecord,
+  options: Partial<Omit<EngineServerOptions, "record">> = {},
+) {
+  const server = await startEngineServer({ record, ownerSecret: SECRET, ...options });
+  onTestFinished(() => server.close());
+  return server;
+}
+
+/** A client that keeps every frame it is sent, in order. `host` is the `Host` header it sends. */
+export async function connect(
+  port: number,
+  options: { path?: string; origin?: string; host?: string } = {},
+) {
+  const { path = "/ws", origin, host } = options;
+  const socket = new WebSocket(`ws://127.0.0.1:${port}${path}`, {
+    ...(origin === undefined ? {} : { origin }),
+    ...(host === undefined ? {} : { headers: { host } }),
+  });
+  onTestFinished(() => socket.terminate());
+  const texts: string[] = [];
+  const queue: Frame[] = [];
+  const waiting: ((frame: Frame) => void)[] = [];
+  socket.on("message", (data) => {
+    const text = String(data);
+    texts.push(text);
+    const frame = JSON.parse(text) as Frame;
+    const waiter = waiting.shift();
+    if (waiter) waiter(frame);
+    else queue.push(frame);
+  });
+  const closed = new Promise<number>((resolve) => socket.on("close", resolve));
+  await new Promise((resolve, reject) => {
+    socket.once("open", resolve);
+    socket.once("error", reject);
+  });
+  return {
+    socket,
+    texts,
+    closed,
+    send: (frame: Frame | string) =>
+      socket.send(typeof frame === "string" ? frame : JSON.stringify(frame)),
+    next: (): Promise<Frame> => {
+      const frame = queue.shift();
+      return frame ? Promise.resolve(frame) : new Promise((resolve) => waiting.push(resolve));
+    },
+  };
+}
+
+export type Peer = Awaited<ReturnType<typeof connect>>;
+
+/** A client that said hello with the owner's secret. */
+export async function owner(port: number) {
+  const peer = await connect(port);
+  peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+  expect(await peer.next()).toMatchObject({
+    t: "welcome",
+    scopes: ["read", "operate", "manage", "owner"],
+  });
+  return peer;
+}
+
+/** Writes `request` on a plain TCP socket and returns all it is sent until the server closes it. */
+export function rawRequest(port: number, request: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const socket = connectTcp(port, "127.0.0.1", () => socket.write(request));
+    let text = "";
+    socket.on("data", (data) => (text += String(data)));
+    socket.on("close", () => resolve(text));
+    socket.on("error", reject);
+  });
+}
+
+/** A clock that moves only when the test says; `jump` moves it without running its timers. */
+export function manualClock(): ServerClock & { advance(ms: number): void; jump(ms: number): void } {
+  let time = 0;
+  const timers = new Set<{ at: number; fn: () => void }>();
+  return {
+    now: () => time,
+    after(ms, fn) {
+      const timer = { at: time + ms, fn };
+      timers.add(timer);
+      return () => timers.delete(timer);
+    },
+    jump(ms) {
+      time += ms;
+    },
+    advance(ms) {
+      time += ms;
+      for (const timer of [...timers]) {
+        if (timer.at > time) continue;
+        timers.delete(timer);
+        timer.fn();
+      }
+    },
+  };
+}
+
+export const sequences = (frame: Frame) =>
+  (frame.events as { sequence: number }[]).map((event) => event.sequence);

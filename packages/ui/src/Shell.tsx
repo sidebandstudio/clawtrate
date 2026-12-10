@@ -8,6 +8,7 @@ import {
   NOT_OPEN_IN_VIEW,
   type BridgeCommand,
   type ClawtrateState,
+  type EngineAgentKind,
   type HostInfo,
   type NoticeTarget,
   type Transcript,
@@ -86,6 +87,9 @@ import { setUsageOpener } from "./usage/navigation.ts";
 import { setBotSettingsOpener } from "./bots/settings-request.ts";
 import { NewBot } from "./bots/NewBot.tsx";
 import { BotComputer } from "./setup/BotComputer.tsx";
+import { FirstRun } from "./setup/FirstRun.tsx";
+import { WhereBotsLive } from "./setup/WhereBotsLive.tsx";
+import { setAgentsPageHandler } from "./setup/agents-page.ts";
 import { sendSetup, setSetupAskHandler, type SetupAsk } from "./bots/setup-ask.ts";
 import {
   askAnswered,
@@ -159,6 +163,7 @@ export function Shell({
   inert = false,
   routinesLinkRef,
   botLinkRef,
+  cover,
 }: {
   state: ClawtrateState;
   info: HostInfo;
@@ -176,6 +181,11 @@ export function Shell({
   routinesLinkRef?: RefObject<((botId: string) => void) | null>;
   /** Set to what opens a bot's own conversation, for Settings, which is outside the shell. */
   botLinkRef?: RefObject<((botId: string) => void) | null>;
+  /**
+   * What stands where a chat would be while there are no bots to show (another computer that
+   * can't be reached, or let this one go); in one pane, under the rail's top.
+   */
+  cover?: ReactNode;
 }) {
   const send = useCommand();
   const interactive = canWrite(state.connection, info);
@@ -433,8 +443,12 @@ export function Shell({
     if (!going) return setSetupAsk(null);
     const sending: SetupAsk = { ...going, state: "sending" };
     setSetupAsk(sending);
-    void sendSetup(going, key, gatewayStamp(state.connection), (command) =>
-      setupBridge.invoke(command),
+    void sendSetup(
+      going,
+      key,
+      gatewayStamp(state.connection),
+      (command) => setupBridge.invoke(command),
+      state.connection.engine,
     ).then((next) => {
       // An ask from a job's offer: the offer says when it wasn't sent, in any conversation.
       const kept = askAnswered(going, next);
@@ -471,6 +485,37 @@ export function Shell({
         onlyBot.isDefault &&
         !onlyBot.ownerless &&
         (state.tasksByBot.main?.length ?? 0) === 0));
+  // On the engine, the first run of a connection that may set agents up opens on what the bots run
+  // on (FirstRun): by itself, and again from the welcome's Get started, Settings or a chat's card
+  // (with its agent's row open); Start goes on to New bot. A paired app's sign-ins go by code.
+  const engineAgents =
+    state.connection.engine && state.connection.canAdmin ? (state.engineAgents ?? []) : [];
+  // `first`: opened by the welcome's Get started, as the first run.
+  const [agentsPage, setAgentsPage] = useState<
+    { open: EngineAgentKind | null; first?: true } | false | null
+  >(null);
+  useEffect(() => setAgentsPageHandler((open) => setAgentsPage({ open })), []);
+  const agentsPageOpen =
+    interactive && engineAgents.length > 0 && (agentsPage === null ? firstBotSetup : !!agentsPage);
+  // In the desktop app on this computer's own engine, the first run asks first where the bots
+  // live (WhereBotsLive); on a machine set up over SSH it goes on there, by its name.
+  const machine = state.connection.machine;
+  const onMachine =
+    machine?.kept?.current === true && machine.kept.name === state.connection.computer;
+  const [hereChosen, setHereChosen] = useState(false);
+  const whereFirst =
+    firstBotSetup &&
+    (agentsPage === null || (agentsPage !== false && agentsPage.first === true)) &&
+    !onMachine &&
+    !hereChosen &&
+    info.kind === "desktop" &&
+    state.connection.scopes.includes("owner");
+  const ran = machine?.run;
+  const ranOnMachine =
+    onMachine && ran && ran.name === machine.kept?.name && ran.status === "done"
+      ? ran.results.keepRunning
+      : undefined;
+  const lingerCommand = (ranOnMachine as { lingerCommand?: unknown } | undefined)?.lingerCommand;
   // Delete bot…: the bot as it was when chosen, so the result stays after it leaves the rail.
   const [deleting, setDeleting] = useState<{ id: string; name: string; isDefault: boolean } | null>(
     null,
@@ -493,14 +538,17 @@ export function Shell({
     exporting !== null ||
     importing ||
     botComputer !== null ||
+    agentsPageOpen ||
     deviceSheetOpen;
   useEffect(() => {
     if (firstBotSetup && firstGateway !== null)
       void send({ type: "refreshAccounts" }).catch(() => {});
   }, [firstBotSetup, firstTarget, firstHello, firstGateway, send]);
   const accountRead = state.accounts.readOn;
+  // On the engine, first setup opens only from the welcome's Get started.
   if (
     firstBotSetup &&
+    !state.connection.engine &&
     firstGateway !== null &&
     firstPromptedTarget !== firstTarget &&
     !shellDialogOpen &&
@@ -1231,6 +1279,7 @@ export function Shell({
         openDetail();
       },
       bot: (botId) => state.bots.find((each) => each.id === botId) ?? null,
+      engine: state.connection.engine === true,
     }),
     [tasksRead, state.connection, listed, state.tasksByBot, state.bots, selectTask, openDetail],
   );
@@ -1279,7 +1328,7 @@ export function Shell({
   const connectionStrip = stripFor(state, phase, taskKey);
   // OpenClaw updating on this gateway, as the update engine knows it: the strip, the footer and
   // the conversation's announcement say so (#590).
-  const updating = updatingHere(state);
+  const updating = state.connection.engine ? null : updatingHere(state);
   const strip =
     granted && connectionStrip?.tone !== "danger"
       ? {
@@ -1408,7 +1457,7 @@ export function Shell({
         className="shell"
         ref={shellRef}
         data-panel={panelOpen && !routines ? "open" : "closed"}
-        data-view={view}
+        data-view={cover && onePane ? "list" : view}
         data-wide={wideShown || undefined}
         data-covers-window={wideShown || undefined}
         // The default width is the stylesheet's, which follows the window at once; a kept or
@@ -1443,7 +1492,17 @@ export function Shell({
           bubbles={bubbles}
           onBubbles={onBubbles}
           top={railTop}
-          notice={<DevicesAsking onReview={() => onOpenSettings("gateway")} />}
+          // The engine lets a device in by its one-time code: no device waits for approval.
+          unseen={!!cover}
+          notice={
+            cover && onePane ? (
+              <div className="rail-cover">{cover}</div>
+            ) : (
+              !state.connection.engine && (
+                <DevicesAsking onReview={() => onOpenSettings("gateway")} />
+              )
+            )
+          }
           onOpenSettings={onOpenSettings}
           updating={updating}
           settingsKeys={mac ? "⌘," : "Ctrl+,"}
@@ -1451,7 +1510,7 @@ export function Shell({
           onDuplicateBot={(each) => setDuplicating({ id: each.id, name: each.name })}
           onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
           onImportBot={() => setImporting(true)}
-          importReason={importUnavailable(copyOffer(state.connection, info))}
+          importReason={importUnavailable(copyOffer(state.connection, info), state.connection)}
           duplicateReason={(name) => copyUnavailable(name, copyOffer(state.connection, info))}
           routines={state.routines.routines}
           showRoutineRuns={state.showOtherToolSessions === true}
@@ -1479,7 +1538,9 @@ export function Shell({
           />
         )}
         <div className="main-pane" ref={mainRef}>
-          {routines ? (
+          {cover && !onePane ? (
+            cover
+          ) : routines ? (
             <PanelBoundary
               key="routines"
               back={{ label: "Close Routines", onClick: closeRoutines }}
@@ -1539,16 +1600,29 @@ export function Shell({
                       current={current}
                       toggleRef={toggleRef}
                       inert={drawerOpen || inert || wideShown}
-                      onShowComputer={showComputer}
+                      {...(state.connection.engine ? {} : { onShowComputer: showComputer })}
                       updatingWords={updating ? updatingStripWords(updating).text : null}
-                      onFirstBot={firstBotSetup ? openNewBot : null}
+                      onFirstBot={
+                        !firstBotSetup
+                          ? null
+                          : engineAgents.length > 0
+                            ? () => setAgentsPage({ open: null, first: true })
+                            : openNewBot
+                      }
                       firstConversation={
                         firstConversation?.botId === bot?.id &&
                         firstConversation?.target === firstTarget
                       }
                       setupAsk={
                         setupAsk && task && bot?.id === setupAsk.botId && task.isMain === true
-                          ? { state: setupAsk.state, ask: () => askSetup(task.key, setupAsk) }
+                          ? {
+                              state: setupAsk.state,
+                              ask: () => askSetup(task.key, setupAsk),
+                              refused: setupAsk.refused,
+                              ...(state.connection.engine && setupAsk.job !== undefined
+                                ? { job: setupAsk.job }
+                                : {}),
+                            }
                           : null
                       }
                     />
@@ -1578,7 +1652,8 @@ export function Shell({
                   bot={bot}
                   task={task}
                   transcript={transcript}
-                  tab={workTab}
+                  // The engine has no Computer tab: a pane kept on it opens on Details.
+                  tab={state.connection.engine && workTab === "computer" ? "details" : workTab}
                   onTab={setWorkTab}
                   online={state.connection.status === "connected"}
                   connectedAt={state.connection.connectedAt}
@@ -1633,7 +1708,7 @@ export function Shell({
             </PanelBoundary>
           )}
         </div>
-        {offerOpen && (
+        {offerOpen && !state.connection.engine && (
           <FullControlOffer
             // Each gateway's offer is its own: a switch shows that gateway's choices afresh.
             key={offerFor ?? ""}
@@ -1642,10 +1717,12 @@ export function Shell({
           />
         )}
         {/* A device waiting for approval, opened by itself when it is the only one (§5). */}
-        <DeviceRequestPrompt
-          busy={inert === true || shellDialogOpen}
-          onOpenChange={setDeviceSheetOpen}
-        />
+        {!state.connection.engine && (
+          <DeviceRequestPrompt
+            busy={inert === true || shellDialogOpen}
+            onOpenChange={setDeviceSheetOpen}
+          />
+        )}
         {shortcuts && <ShortcutList onClose={() => setShortcuts(false)} />}
         {searchOpen && (
           <SearchPalette
@@ -1682,6 +1759,36 @@ export function Shell({
             }}
           />
         )}
+        {agentsPageOpen && whereFirst && (
+          <WhereBotsLive
+            here={state.connection.computer ?? "this computer"}
+            run={machine?.run ?? null}
+            onThisMac={() => setHereChosen(true)}
+            onClose={() => setAgentsPage(false)}
+          />
+        )}
+        {agentsPageOpen && !whereFirst && (
+          <FirstRun
+            key={agentsPage ? `open:${agentsPage.open}` : "first"}
+            agents={engineAgents}
+            accounts={state.accounts.accounts}
+            computer={state.connection.computer ?? "this computer"}
+            away={!state.connection.scopes.includes("owner")}
+            hello={state.connection.hello}
+            first={firstBotSetup}
+            opened={agentsPage ? agentsPage.open : null}
+            machine={
+              onMachine
+                ? { lingerCommand: typeof lingerCommand === "string" ? lingerCommand : null }
+                : null
+            }
+            onStart={() => {
+              setAgentsPage(false);
+              openNewBot();
+            }}
+            onClose={() => setAgentsPage(false)}
+          />
+        )}
         {botComputer !== null && (
           <BotComputer
             bridge={bridge}
@@ -1710,6 +1817,7 @@ export function Shell({
         {duplicating && (
           <DuplicateBot
             bot={duplicating}
+            bots={state.bots}
             connection={state.connection}
             info={info}
             accounts={state.accounts.accounts}

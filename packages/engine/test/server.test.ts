@@ -1,0 +1,199 @@
+import { describe, expect, it } from "vitest";
+import type { WebSocket } from "ws";
+import {
+  ENGINE_PROTOCOL,
+  FOLLOW_MAX_EVENTS,
+  FOLLOW_PAGE,
+  MAX_BUFFERED_BYTES,
+  MAX_CLIENT_FRAME_BYTES,
+  MAX_HELLO_BYTES,
+} from "../src/index.ts";
+import { createTask, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
+import { connect, owner, SECRET, sequences, serve, type Frame } from "./socket.ts";
+
+describe("the engine's server", () => {
+  it("says which computer it runs on in its welcome, when it was told", async () => {
+    const computer = { host: "studio", os: "Testix 1.2", arch: "riscv64" };
+    const told = await serve(testRecord(), { computer });
+    const peer = await connect(told.port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+    expect(await peer.next()).toMatchObject({ t: "welcome", computer });
+
+    const untold = await serve(testRecord());
+    const other = await connect(untold.port);
+    other.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+    expect(await other.next()).not.toHaveProperty("computer");
+  });
+
+  it("refuses a first frame that is not hello, another protocol and a wrong secret, then closes", async () => {
+    const { port } = await serve(testRecord());
+    const cases: [Frame | string, string][] = [
+      [{ t: "ping" }, "malformed"],
+      ["not json", "malformed"],
+      [{ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET, extra: 1 }, "malformed"],
+      [{ t: "hello", protocol: ENGINE_PROTOCOL + 1, credential: SECRET }, "protocol"],
+      [{ t: "hello", protocol: ENGINE_PROTOCOL, credential: "not-the-secret" }, "credential"],
+      // Without the secret, nothing says what answers here.
+      [{ t: "hello", protocol: ENGINE_PROTOCOL + 1, credential: "not-the-secret" }, "credential"],
+    ];
+    for (const [frame, reason] of cases) {
+      const peer = await connect(port);
+      peer.send(frame);
+      expect(await peer.next()).toEqual({ t: "refused", reason });
+      expect(await peer.closed).toBe(1008);
+      expect(peer.texts.join("\n")).not.toContain(SECRET);
+    }
+    await expect(connect(port, { path: "/other" })).rejects.toThrow("404");
+  });
+
+  it("closes a socket that sends a long frame before hello, and refuses one too long after", async () => {
+    const { port } = await serve(testRecord());
+    const early = await connect(port);
+    early.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: "x".repeat(MAX_HELLO_BYTES) });
+    expect(await early.closed).toBe(1009);
+    expect(early.texts).toEqual([]);
+
+    const peer = await owner(port);
+    const title = "x".repeat(MAX_HELLO_BYTES * 4);
+    peer.send({ t: "command", id: "c-1", kind: "task.create", payload: { botId: "bot-1", title } });
+    expect(await peer.next()).toMatchObject({ t: "result", id: "c-1", ok: true });
+    peer.send({
+      t: "command",
+      id: "c-2",
+      kind: "task.create",
+      payload: { botId: "bot-1", title: "x".repeat(MAX_CLIENT_FRAME_BYTES) },
+    });
+    expect(await peer.next()).toEqual({ t: "refused", reason: "malformed" });
+    expect(await peer.closed).toBe(1008);
+  });
+
+  it("commits a command and answers a repeat of its id the same, writing once", async () => {
+    const record = testRecord();
+    const peer = await owner((await serve(record)).port);
+    const create = {
+      t: "command",
+      id: "create-1",
+      kind: "task.create",
+      payload: { botId: "bot-1", title: "Plan" },
+    };
+    peer.send(create);
+    const first = await peer.next();
+    expect(first).toEqual({
+      t: "result",
+      id: "create-1",
+      ok: true,
+      committed: true,
+      sequence: 1,
+      made: ["id-1"],
+    });
+    peer.send(create);
+    expect(await peer.next()).toEqual({ ...first, committed: false });
+    expect(record.shell().tasks.map((task) => task.id)).toEqual(["id-1"]);
+  });
+
+  it("refuses a command kind the scope table does not name, though the record could decide it", async () => {
+    const record = testRecord(undefined, {
+      deciders: { "bot.forget": () => ({ events: [], effects: [] }) },
+    });
+    const peer = await owner((await serve(record)).port);
+    peer.send({ t: "command", id: "forget-1", kind: "bot.forget", payload: {} });
+    expect(await peer.next()).toEqual({
+      t: "result",
+      id: "forget-1",
+      ok: false,
+      reason: "unknown command",
+    });
+    // Nothing was written under the id.
+    expect(
+      record.commit({ id: "forget-1", kind: "bot.forget", payload: {}, at: 1 }).committed,
+    ).toBe(true);
+  });
+
+  it("follows the shell, and a task by events for a small gap or a snapshot for a large one", async () => {
+    const record = testRecord();
+    const taskId = taskIdOf(createTask(record)); // 1
+    for (const id of ["a", "b", "c"]) sendMessage(record, taskId, id); // 2 to 4
+    const peer = await owner((await serve(record)).port);
+
+    peer.send({ t: "follow", stream: "shell" });
+    expect(await peer.next()).toMatchObject({ t: "shell", sequence: 4, tasks: [{ id: taskId }] });
+    const other = taskIdOf(createTask(record, "create-2", 3000)); // 5
+    const shell = await peer.next();
+    expect(shell).toMatchObject({ t: "shell", sequence: 5 });
+    expect((shell.tasks as { id: string }[]).map((task) => task.id)).toEqual([other, taskId]);
+    peer.send({ t: "unfollow", stream: "shell" });
+
+    peer.send({ t: "follow", stream: "task", taskId, after: 1 });
+    const small = await peer.next();
+    expect(small).toMatchObject({ t: "task.events", taskId });
+    expect(sequences(small)).toEqual([2, 3, 4]);
+
+    for (let n = 0; n <= FOLLOW_MAX_EVENTS; n++) sendMessage(record, taskId, `more-${n}`);
+    for (let n = 0; n <= FOLLOW_MAX_EVENTS; n++) {
+      expect(sequences(await peer.next())).toEqual([6 + n]);
+    }
+    const head = 6 + FOLLOW_MAX_EVENTS;
+    peer.send({ t: "follow", stream: "task", taskId, after: 4 });
+    const large = await peer.next();
+    expect(large).toMatchObject({
+      t: "task.snapshot",
+      taskId,
+      sequence: head,
+      task: { id: taskId },
+    });
+    // The newest page of them: a long task is never sent whole.
+    expect(large.messages).toHaveLength(Math.min(FOLLOW_MAX_EVENTS + 4, FOLLOW_PAGE));
+
+    sendMessage(record, taskId, "live-1");
+    sendMessage(record, taskId, "live-2");
+    expect(sequences(await peer.next())).toEqual([head + 1]);
+    expect(sequences(await peer.next())).toEqual([head + 2]);
+  });
+
+  it("gives two followers every event once, in order, and closes only the one that falls behind", async () => {
+    const record = testRecord();
+    const taskId = taskIdOf(createTask(record)); // 1
+    // The server's sockets in the order it first sends on them, and how much the test says each
+    // has waiting.
+    const sockets: WebSocket[] = [];
+    const waiting = new Map<WebSocket, number>();
+    const { port } = await serve(record, {
+      bufferedAmount(socket) {
+        if (!sockets.includes(socket)) sockets.push(socket);
+        return waiting.get(socket) ?? 0;
+      },
+    });
+    const fast = await owner(port);
+    const slow = await owner(port);
+    for (const peer of [fast, slow]) {
+      peer.send({ t: "follow", stream: "task", taskId, after: 1 });
+      expect(await peer.next()).toMatchObject({ t: "task.events", events: [] });
+    }
+    for (const id of ["a", "b", "c"]) sendMessage(record, taskId, id);
+    for (const peer of [fast, slow]) {
+      for (const sequence of [2, 3, 4]) expect(sequences(await peer.next())).toEqual([sequence]);
+    }
+
+    // Just at the limit the slow one still gets the next event; past it, it is closed.
+    const slowSocket = sockets[1] as WebSocket;
+    waiting.set(slowSocket, MAX_BUFFERED_BYTES);
+    sendMessage(record, taskId, "d"); // 5
+    expect(sequences(await slow.next())).toEqual([5]);
+    waiting.set(slowSocket, MAX_BUFFERED_BYTES + 1024 * 1024);
+    sendMessage(record, taskId, "e"); // 6
+    expect(await slow.closed).toBe(1006);
+    expect(sequences(await fast.next())).toEqual([5]);
+    expect(sequences(await fast.next())).toEqual([6]);
+    fast.send({ t: "ping" });
+    expect(await fast.next()).toEqual({ t: "pong" });
+  });
+
+  it("closes every socket when it closes and leaves the record usable", async () => {
+    const record = testRecord();
+    const server = await serve(record);
+    const peer = await owner(server.port);
+    await server.close();
+    expect(await peer.closed).toBe(1001);
+    expect(createTask(record).committed).toBe(true);
+  });
+});

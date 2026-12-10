@@ -1,0 +1,93 @@
+// Every command is answered by this slice or refused with `NotAvailable`: never a silent nothing.
+import type { BridgeCommand, ClawtrateClient } from "@clawtrate/core";
+import { describe, expect, expectTypeOf, it } from "vitest";
+import {
+  ANSWERED,
+  createEngineClient,
+  createEngineSession,
+  NotAvailable,
+  type HostClient,
+  type Kind,
+} from "../src/index.ts";
+
+/** Every kind of command: the type refuses this list when one is missing. */
+// prettier-ignore
+const EVERY: Record<Kind, 0> = {
+  connect: 0, connectDevGateway: 0, disconnect: 0, nameGateway: 0, setupLook: 0, setupCancel: 0,
+  setupConnect: 0, setupStart: 0, setupReset: 0, setupReadCode: 0, setupConnectCode: 0,
+  setupCancelCode: 0, setupInstall: 0, setupInstalled: 0, setupRemove: 0, setupCloseRemoval: 0,
+  otherComputerRead: 0, otherComputerConnect: 0, otherComputerUse: 0, otherComputerForget: 0,
+  otherComputerPhoneCode: 0, machinesFound: 0, machineAdd: 0, machineShown: 0,
+  machineConnectAgain: 0, machineRemove: 0, machineForget: 0, machineUse: 0,
+  suspend: 0, retry: 0, helpCheck: 0, helpRepair: 0, helpClose: 0, openSession: 0, closeSession: 0,
+  reloadSession: 0, loadEarlier: 0, requestAccess: 0, requestFullControl: 0, dismissFullControl: 0,
+  sendMessage: 0, answerLateQuestion: 0, setReaction: 0, setTurnLimit: 0, readBotVoice: 0,
+  setBotVoice: 0, readBotGuides: 0, undoSkillChange: 0, listSkillLibrary: 0, importLibrarySkill: 0,
+  activateSkillLibrary: 0, setShowChannelChats: 0, setShowOtherToolSessions: 0,
+  setShowGatewayBot: 0, readComposerMenu: 0, linkTasks: 0, attachLibrarySkill: 0,
+  detachLibrarySkill: 0, retryMessage: 0, deleteMessage: 0, cancelQueued: 0, sendQueuedNow: 0,
+  takeBackMessage: 0, unlinkThread: 0, sendAgain: 0, retryNotRun: 0, dismissNotRun: 0, changeNotRunComputerUse: 0,
+  createTask: 0, stopRun: 0, answerQuestion: 0, dismissQuestion: 0, resolveApproval: 0,
+  readApprovalText: 0, checkApproval: 0, readHistoryItem: 0, readStepRaw: 0, readRunRaw: 0,
+  releaseAttachments: 0, retryCreation: 0, dismissCreation: 0, listTaskFiles: 0,
+  listHandedFiles: 0, readTaskFile: 0, listMemory: 0, readMemory: 0, writeMemory: 0,
+  listWorkspace: 0, readWorkspaceFile: 0, readCheckoutDiff: 0, readChatPicture: 0, readChatFile: 0,
+  readSentPicture: 0, readFileChunk: 0, releaseFile: 0, refreshRoutines: 0, readBotRoutines: 0,
+  readRoutineRuns: 0, readCalendarRuns: 0, readRunConversation: 0, createRoutine: 0,
+  checkRoutineCreate: 0, checkRoutineUpdate: 0, readRoutine: 0, updateRoutine: 0,
+  setRoutineEnabled: 0, runRoutineNow: 0, removeRoutine: 0, readGatewayHooks: 0,
+  refreshAccounts: 0, checkClaudeCode: 0, useClaudeCode: 0, undoClaudeCode: 0, claudeCodeMoves: 0,
+  createClaudeCodeBot: 0, signInClaudeCode: 0, cancelClaudeCodeSignIn: 0, setUpClaudeCode: 0,
+  claudeCodeSetUp: 0, findAccounts: 0, installAgent: 0, signInAgent: 0, stopAgentSignIn: 0, sendAgentSignInCode: 0, loadModelCatalog: 0, refreshModels: 0, checkLock: 0,
+  startSignIn: 0, answerSignIn: 0, cancelSignIn: 0, dismissSignIn: 0, recheckSignIn: 0,
+  chooseSignInAccount: 0, saveApiKey: 0, setAccountLabel: 0, disconnectAccount: 0, createBot: 0,
+  dismissBotCreation: 0, sendSetupMessage: 0, undoNewBot: 0, dismissNewBot: 0, readBotJob: 0,
+  setBotJob: 0, finishBot: 0, changeBotAccount: 0, setBotModel: 0, removeBotFallbacks: 0,
+  setModelDefaults: 0, putBackModelDefaults: 0, changeGatewaySetting: 0, saveGatewaySettings: 0,
+  searchGatewaySettings: 0, discardGatewaySettings: 0, settleGatewaySetting: 0, putBackModel: 0,
+  setBotEffort: 0, setBotFastMode: 0, setBotPermissions: 0, allowBotModel: 0, undoModelAllowed: 0, clearBotOrder: 0,
+  undoBotName: 0, dismissBotName: 0, renameBot: 0, setBotLabel: 0, readBotInstructions: 0,
+  writeBotInstruction: 0, startOpenClawUpdate: 0, dismissOpenClawUpdate: 0, checkOpenClawUpdate: 0,
+  releaseOpenClawUpdateHold: 0, setBotPicture: 0, readBotPicture: 0, refreshCheckIns: 0,
+  saveCheckIn: 0, dismissCheckInSave: 0, newTask: 0, newMainTask: 0, listTaskModels: 0,
+  setTaskModel: 0, renameTask: 0, regenerateTaskName: 0, pinTask: 0, markTask: 0, archiveTask: 0,
+  restoreTask: 0, deleteTask: 0, listArchived: 0, changeSidebar: 0, computerShow: 0,
+  computerLeave: 0, computerTabs: 0, computerChoose: 0, computerWatch: 0, computerStopWatching: 0,
+  computerFrame: 0, computerTake: 0, computerCancelTake: 0, computerInput: 0, computerRelease: 0,
+  computerCheck: 0, computerDismiss: 0, computerStopTask: 0, desktopRetry: 0, desktopSetUp: 0,
+  desktopSignIn: 0, desktopControl: 0, desktopRead: 0, desktopWrite: 0, readMachine: 0,
+  readUsage: 0, readUsageLimits: 0, changeBudget: 0, refreshUsage: 0, listRoutines: 0,
+  searchMessages: 0, searchRoutines: 0, searchFiles: 0, readPlacement: 0, readMachines: 0,
+  setCommandMachine: 0, setBotWorkspace: 0, setMachineDefaults: 0, renameMachine: 0,
+  removeMachine: 0, renameDevice: 0, removeDevice: 0, makePhoneCode: 0, readPhoneCodeUse: 0,
+  removePhoneCodeDevice: 0, readDeviceRequests: 0, takeDevicePrompt: 0, approveDevice: 0,
+  approveMoreAccess: 0, refuseDevice: 0, readBotDelete: 0, deleteBot: 0, finishBotDelete: 0,
+  readBotCopy: 0, duplicateBot: 0, checkBotCopy: 0, retryBotCopy: 0, findBotCopy: 0,
+  readBotExport: 0, checkBotImport: 0, importBot: 0,
+  readT3Code: 0, connectT3Code: 0, checkT3SignIn: 0, endT3SignIn: 0, disconnectT3Code: 0,
+  helpReadAgain: 0, switchToClaudeCode: 0,
+};
+
+describe("the commands a session answers", () => {
+  it("refuses with NotAvailable every command it does not answer", async () => {
+    const client = createEngineClient({
+      credential: "unused",
+      open: () => {
+        throw new Error("nothing is opened");
+      },
+    });
+    const session = createEngineSession(client);
+    const refused = Object.keys(EVERY).filter((kind) => !Object.hasOwn(ANSWERED, kind));
+    expect(Object.keys(ANSWERED).filter((kind) => !Object.hasOwn(EVERY, kind))).toEqual([]);
+    for (const kind of refused) {
+      const outcome = session.apply({ type: kind } as BridgeCommand);
+      await expect(outcome, kind).rejects.toBeInstanceOf(NotAvailable);
+    }
+    expect(refused.length + Object.keys(ANSWERED).length).toBe(Object.keys(EVERY).length);
+  });
+
+  it("offers a host what it uses of core's client", () => {
+    expectTypeOf<ClawtrateClient>().toExtend<HostClient>();
+    expectTypeOf<ReturnType<typeof createEngineClient>>().toExtend<HostClient>();
+  });
+});

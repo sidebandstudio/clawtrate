@@ -5,6 +5,7 @@
 import {
   listedBots,
   admitApproval,
+  bridgeError,
   applyQuestionRequested,
   emptyActivity,
   INTERACTIVE_SCOPES,
@@ -64,6 +65,7 @@ export const LIVE_SCENES = [
   "not-run-computer-use",
   "not-run-computer-use-repeat",
   "not-run-computer-use-off",
+  "not-run-computer-use-off-request",
   "not-run-computer-use-access",
   "not-run-computer-use-unreceipted",
   "not-run-computer-use-unreceipted-access",
@@ -1132,6 +1134,7 @@ export function liveScene(
     case "not-run-computer-use":
     case "not-run-computer-use-repeat":
     case "not-run-computer-use-off":
+    case "not-run-computer-use-off-request":
     case "not-run-computer-use-access":
     case "not-run-computer-use-unreceipted":
     case "not-run-computer-use-unreceipted-access": {
@@ -1151,6 +1154,9 @@ export function liveScene(
         error,
         ...(name.startsWith("not-run-computer-use-unreceipted")
           ? { computerUseReadback: "already-off" as const }
+          : {}),
+        ...(name === "not-run-computer-use-off-request"
+          ? { requestId: "b3f0c2a1-4d5e-4f60-8a71-92c3d4e5f607" }
           : {}),
       });
       const state = earlier
@@ -1180,7 +1186,7 @@ export function liveScene(
         initial: {
           ...state,
           connection: { ...state.connection, canAdmin },
-          ...(name === "not-run-computer-use-off"
+          ...(name.startsWith("not-run-computer-use-off")
             ? {
                 computerUseUndo: {
                   taskKey: OPEN_TASK,
@@ -1379,6 +1385,15 @@ export function liveScene(
 /** What the fixture stands in for a credential the client holds, in a task's title. */
 export const FIXTURE_HELD = "held-credential";
 
+/**
+ * The engine's refusal of a link, naming its task, in its own words. The wire is loaded only when
+ * asked: its text module needs `Intl.Segmenter` as it loads, which some scenes take away.
+ */
+async function refusedFor(key: string, why: "LINK_OWN_TASK" | "LINK_GONE"): Promise<never> {
+  const wire = await import("@clawtrate/engine/wire");
+  throw bridgeError(wire[why], key, why === "LINK_GONE" ? "gone" : undefined);
+}
+
 export function liveCommand(
   command: BridgeCommand,
   get: () => ClawtrateState,
@@ -1412,6 +1427,9 @@ export function liveCommand(
       return Promise.resolve();
     }
     case "sendMessage": {
+      // As the engine refuses a message that links its own thread: the refusal names that task.
+      if (get().connection.engine && command.linkKeys?.includes(command.key))
+        return refusedFor(command.key, "LINK_OWN_TASK");
       const id = `msg-${Math.random().toString(36).slice(2, 8)}`;
       const attachments = command.attachmentIds.flatMap((each) => {
         const file = files.get(each);
@@ -1689,6 +1707,13 @@ export function liveCommand(
       const { connection, tasksByBot } = get();
       const tasks = Object.values(tasksByBot).flat();
       const gateway = connection.gatewayId;
+      // On the engine, as its client: none while not connected, and for a send a chip whose task
+      // the list no longer holds is refused, naming it.
+      if (connection.engine && connection.status !== "connected") return Promise.resolve([]);
+      const gone = command.refuseUnlisted
+        ? command.keys.find((key) => !tasks.some((task) => task.key === key))
+        : undefined;
+      if (gone !== undefined) return refusedFor(gone, "LINK_GONE");
       return Promise.resolve(
         gateway === null
           ? []

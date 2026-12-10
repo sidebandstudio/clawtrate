@@ -9,6 +9,7 @@ import type {
   Transcript,
   TranscriptItem,
 } from "@clawtrate/core";
+import { WayInRow } from "./OtherComputer.tsx";
 import {
   browserUse,
   cutRow,
@@ -54,7 +55,7 @@ import { onReadingSent, useReadingAsk } from "./work/reading-ask.ts";
 import { NameLine } from "./bots/NameLine.tsx";
 import { JobLine } from "./bots/JobLine.tsx";
 import { NewBotLines } from "./bots/NewBotLine.tsx";
-import { askWords, notAskedWords, type SetupAsk } from "./bots/setup-ask.ts";
+import { askWords, JOB_ROW, notAskedWords, type SetupAsk } from "./bots/setup-ask.ts";
 import { useClawtrateState, useCommand } from "./bridge.tsx";
 import { Avatar, Presence } from "./Avatar.tsx";
 import {
@@ -95,6 +96,7 @@ import { contextWords, daysAgo, fullDate, stampTime } from "./format.ts";
 import { BudgetLine, UsageNotes } from "./usage/ConversationUsage.tsx";
 import { ArrowDownIcon, BackIcon, PanelIcon, ScreenIcon } from "./icons.tsx";
 import { SystemLine } from "./GatewayEventLine.tsx";
+import { EngineLine } from "./EngineLine.tsx";
 import { UpdateLine } from "./UpdateLine.tsx";
 import { SkillNoteLine, type SkillNoteItem } from "./SkillNotes.tsx";
 import {
@@ -107,6 +109,7 @@ import {
 } from "./Messages.tsx";
 import { CutNotice, cutOf, PersonText, useWholeReads, WholeReadsProvider } from "./whole-text.tsx";
 import { SentFiles } from "./SentFiles.tsx";
+import { SentLinkActionsContext, SentLinksContext } from "./ThreadLink.tsx";
 import { TEXT_BLOCKS } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx";
@@ -154,27 +157,31 @@ function Turn({
               : null
           }
         >
-          {item.blocks.map((block, i) => {
-            if (block.kind !== "text" || !block.text.trim()) return null;
-            const cut = cutOf(item, i);
-            return (
-              <Fragment key={i}>
-                {/* Passages quoted with "Ask about this" above the words, drawn in part or whole. */}
-                <PersonText
-                  text={block.text}
-                  cut={cut}
-                  bubble={(words) => (
-                    <div className="msg" data-role={role}>
-                      <div className="bubble" title={time}>
-                        {words}
+          <SentLinksContext.Provider
+            value={{ links: item.links ?? [], messageId: item.messageId ?? null, taskKey }}
+          >
+            {item.blocks.map((block, i) => {
+              if (block.kind !== "text" || !block.text.trim()) return null;
+              const cut = cutOf(item, i);
+              return (
+                <Fragment key={i}>
+                  {/* Passages quoted with "Ask about this" above the words, drawn in part or whole. */}
+                  <PersonText
+                    text={block.text}
+                    cut={cut}
+                    bubble={(words) => (
+                      <div className="msg" data-role={role}>
+                        <div className="bubble" title={time}>
+                          {words}
+                        </div>
                       </div>
-                    </div>
-                  )}
-                />
-                <CutNotice text={block.text} cut={cut} />
-              </Fragment>
-            );
-          })}
+                    )}
+                  />
+                  <CutNotice text={block.text} cut={cut} />
+                </Fragment>
+              );
+            })}
+          </SentLinksContext.Provider>
           <SentFiles
             taskKey={taskKey}
             messageKey={item.idempotencyKey ?? item.messageId ?? null}
@@ -731,7 +738,9 @@ function TranscriptView({
     const updateLine = updateNoticeLine(item, task.key, noticeScope);
     rows.push(
       <CardSlot key={item.id} item={item}>
-        {updateLine ? (
+        {item.engineLine ? (
+          <EngineLine line={item.engineLine} bot={bot.name} />
+        ) : updateLine ? (
           <UpdateLine
             line={updateLine}
             {...(item.messageId ? { messageId: item.messageId } : {})}
@@ -860,12 +869,18 @@ function EmptyState({
   body,
   busy = false,
   children,
+  job,
+  note,
 }: {
   bot?: Bot | undefined;
   title: string;
   body: string | null;
   busy?: boolean;
   children?: ReactNode;
+  /** A bot's whole job, as written, above its action: "What it's for". */
+  job?: string | undefined;
+  /** What became of its action, under it. */
+  note?: string | undefined;
 }) {
   return (
     <div className="transcript-wrap">
@@ -875,7 +890,15 @@ function EmptyState({
             {bot && <Avatar bot={bot} />}
             <h1 tabIndex={-1}>{title}</h1>
             {body && <p>{body}</p>}
+            {job && (
+              <section className="empty-job" aria-label={JOB_ROW} data-testid="setup-ask-job">
+                <h2>{JOB_ROW}</h2>
+                {/* Read-only, never cut: a long one scrolls in its box, reached by keyboard too. */}
+                <p tabIndex={0}>{job}</p>
+              </section>
+            )}
             {children && <div className="empty-actions">{children}</div>}
+            {note && <p role="alert">{note}</p>}
           </div>
         </div>
       </div>
@@ -1242,8 +1265,14 @@ export function Conversation({
   /**
    * A bot made with New bot, in its main conversation: its first message to send once the
    * conversation is open (`send`), or, not sent, the line with a button that asks it (#1444).
+   * On the engine, `job` is a made bot's whole job, shown before the ask is pressed.
    */
-  setupAsk?: { state: SetupAsk["state"]; ask: () => void } | null;
+  setupAsk?: {
+    state: SetupAsk["state"];
+    ask: () => void;
+    refused?: string | undefined;
+    job?: string;
+  } | null;
   transcript: Transcript | undefined;
   /** Why the host refused to open this task, while this view doesn't hold it. */
   openError: string | null;
@@ -1531,14 +1560,26 @@ export function Conversation({
         <button type="button" className="button" data-variant="primary" onClick={onFirstBot}>
           Get started
         </button>
+        {connection.engine && !connection.otherComputer?.current && (
+          <div className="empty-way-in">
+            <WayInRow connection={connection} />
+          </div>
+        )}
       </EmptyState>
     );
   } else if (!bot) {
     body =
       discovery.status === "loading" ? (
-        <EmptyState title="Loading" body="Loading this gateway's bots." busy />
+        <EmptyState
+          title="Loading"
+          body={connection.engine ? null : "Loading this gateway's bots."}
+          busy
+        />
       ) : (
-        <EmptyState title="No bots to show" body="This gateway has no bots yet." />
+        <EmptyState
+          title="No bots to show"
+          body={connection.engine ? null : "This gateway has no bots yet."}
+        />
       );
   } else if (taskCount === 0 && !task) {
     // A task opened from elsewhere (a routine's run, a search) shows though the list holds none.
@@ -1608,7 +1649,13 @@ export function Conversation({
     );
   } else if (itemCount === 0 && !hasLive && setupAsk?.state === "unasked") {
     body = (
-      <EmptyState bot={bot} title={notAskedWords(bot.name)} body={null}>
+      <EmptyState
+        bot={bot}
+        title={notAskedWords(bot.name)}
+        body={null}
+        job={connection.engine ? setupAsk.job : undefined}
+        note={connection.engine ? setupAsk.refused : undefined}
+      >
         <button
           type="button"
           className="button"
@@ -1649,7 +1696,7 @@ export function Conversation({
           interactive,
           may: { canApprove, canAnswer },
           onRequestAccess:
-            info.readOnly || connection.fullPairing
+            info.readOnly || connection.fullPairing || connection.engine
               ? null
               : () => void send({ type: "requestAccess" }).catch(() => {}),
           onShowAction,
@@ -1740,7 +1787,16 @@ export function Conversation({
           )}
         </div>
       </header>
-      {body}
+      {/* A sent chip's Unlink; its refusal goes to the task's notices, as a take-back's does. */}
+      <SentLinkActionsContext.Provider
+        value={{
+          canWrite: connection.canWrite,
+          stamp: gatewayStamp(connection),
+          notice: addNotice,
+        }}
+      >
+        {body}
+      </SentLinkActionsContext.Provider>
       {task && !firstRun && bot && <UsageNotes bot={bot} canSet={!info.readOnly} />}
       {task && !firstRun && bot && <NameLine bot={bot} onAnnounce={onAnnounce} />}
       {/* Not in the conversation first setup has just opened: there it would come before hello. */}

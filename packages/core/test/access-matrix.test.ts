@@ -324,6 +324,34 @@ describe("an upgrade waiting when the connection stops for good", () => {
     client.stop();
   });
 
+  it("ends a pending request on Disconnect, so Reconnect starts without it (#2009)", async () => {
+    const gateway = gatewayWithWork();
+    gateway.handlers["device.scopes.requestUpgrade"] = () => ({ requestId: "up-4" });
+    gateway.handlers["device.scopes.waitUpgrade"] = () => new Promise(() => {});
+    const { client } = await openTask({ gateway, held: READ_SCOPES });
+    await client.requestAccess();
+    await until(() => client.state.connection.upgrade.status === "pending");
+
+    await client.suspend();
+    expect(client.state.connection).toMatchObject({
+      status: "disconnected",
+      upgrade: {
+        status: "error",
+        scopes: [...INTERACTIVE_SCOPES],
+        requestId: null,
+        approveCommand: null,
+        approveNote: null,
+        error: null,
+        stopped: true,
+      },
+    });
+
+    await client.retryNow();
+    await until(() => client.state.connection.status === "connected");
+    expect(client.state.connection.upgrade).toEqual(initialScopeUpgrade);
+    client.stop();
+  });
+
   it("keeps an approval it received when the reconnect that follows it is refused", async () => {
     const gateway = gatewayWithWork();
     const wait = deferred<unknown>();

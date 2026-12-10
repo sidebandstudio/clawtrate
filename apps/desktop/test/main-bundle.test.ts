@@ -73,10 +73,15 @@ describe("the desktop main bundle", () => {
     expect(build?.rolldownOptions?.input).toEqual({
       index: "src/main/index.ts",
       "settings-parse": "src/setup/settings-parse.ts",
+      engine: "src/engine/utility.ts",
     });
     const packages = packagesOf(resolve(DESKTOP, "src/setup/settings-parse.ts"));
     expect(required(packages)).toEqual([]);
     expect(packages.get("json5")).toMatch(/settings-extract\.ts$/);
     expect(bundled.has("json5")).toBe(true);
+  });
+
+  it("builds the engine's process as an entry of its own, needing no package at run time", () => {
+    expect(required(packagesOf(resolve(DESKTOP, "src/engine/utility.ts")))).toEqual([]);
   });
 });

@@ -39,6 +39,61 @@
           "repoPath": "apps/desktop/test/fixtures/install-cli-6ea542f/prepare_tmpdir.sh",
           "upstream": "scripts/install-cli.sh (prepare_tmpdir, v2026.11.13)",
           "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/src/agent-id.ts",
+          "upstream": "packages/normalization-core/src/agent-id.ts (normalizeAgentId, commit 82cdef4)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/src/transcript-tree.ts",
+          "upstream": "src/config/sessions/transcript-tree.ts (active branch selection, commit 82cdef4)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/src/schedules.ts",
+          "upstream": "src/cron/schedule-identity.ts, src/cron/stagger.ts, src/cron/store/paths.ts (schedule kinds and the live store, commit 82cdef4)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/src/identity.ts",
+          "upstream": "src/agents/identity-file.ts (IDENTITY.md line parsing, commit 82cdef4)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/src/cold-archive.ts",
+          "upstream": "src/config/sessions/session-cold-storage-codec.ts, session-cold-storage-chunks.ts, paths.ts (cold archive layout, chunk list and record checks, commit 82cdef4)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/src/chats.ts",
+          "upstream": "src/config/sessions/session-cold-storage-records.ts (where restored archive events go, commit 82cdef4)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/src/session-key.ts",
+          "upstream": "src/routing/session-key.ts, packages/session-url-contract/src/session-key.ts, src/config/sessions/paths.ts (chat keys and session ids, commit 82cdef4)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/src/file-chats.ts",
+          "upstream": "src/config/sessions/paths.ts, legacy-store-inspection.ts, transcript-file-names.ts (older chat files, commit 82cdef4)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/test/openclaw-tables.ts",
+          "upstream": "src/state/openclaw-state-schema.sql, src/state/openclaw-agent-schema.sql (table definitions, commit 82cdef4)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/src/hermes/homes.ts",
+          "upstream": "extensions/migrate-hermes/source.ts (where a Hermes home is, HERMES_HOME and the Windows folder, commit 82cdef4)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/src/hermes/home.ts",
+          "upstream": "extensions/migrate-hermes/source.ts (which profile is active, commit 82cdef4)",
+          "shipsIn": []
         }
       ]
     },
@@ -60,6 +115,11 @@
           "repoPath": "packages/relay-protocol/test/register-proof.test.ts",
           "upstream": "packages/shared/src/dpop.test.ts, infra/relay/src/auth/DpopProofs.verifyAndConsume.test.ts (commit 18d1c4db)",
           "shipsIn": []
+        },
+        {
+          "repoPath": "apps/desktop/src/engine/login-path.ts",
+          "upstream": "packages/shared/src/shell.ts, apps/server/src/os-jank.ts (reading PATH from the login shell, commit c1c461d0)",
+          "shipsIn": ["desktop"]
         },
         {
           "repoPath": "packages/core/src/task-names.ts",
@@ -85,6 +145,91 @@
           "repoPath": "packages/core/src/composer-menus.ts",
           "upstream": "apps/web/src/components/ThreadLinkPicker.tsx (tasks in the mention list, commit e82da03f)",
           "shipsIn": ["desktop", "mobile"]
+        },
+        {
+          "repoPath": "packages/agents/src/claude/launch.ts",
+          "upstream": "apps/server/src/provider/ClaudeAuth.ts (claudeSignInUrl, the sign-in address a sign-in prints, commit c1c461d0)",
+          "shipsIn": ["desktop"]
+        },
+        {
+          "repoPath": "packages/agents/src/codex/account.ts",
+          "upstream": "apps/server/src/provider/CodexCliAuth.ts (Codex's words when device code sign-in is off, commit c1c461d0)",
+          "shipsIn": ["desktop"]
+        },
+        {
+          "repoPath": "packages/engine/src/agents/installers.ts",
+          "upstream": "packages/shared/src/vendorCliInstall.ts, packages/provider-core/src/server/instanceEnvironment.ts (the installers' lines and folders, commit c1c461d0)",
+          "shipsIn": ["desktop"]
+        },
+        {
+          "repoPath": "packages/agents/test/recordings/simple/codex_transcript.ndjson",
+          "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/simple/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/agents/test/recordings/simple/claude_transcript.ndjson",
+          "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/simple/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/agents/test/recordings/tool_call_read_only_on_request/codex_transcript.ndjson",
+          "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/tool_call_read_only_on_request/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/agents/test/recordings/turn_interrupt/codex_transcript.ndjson",
+          "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/agents/test/recordings/plan_questions/codex_transcript.ndjson",
+          "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/plan_questions/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/agents/test/recordings/provider_thread_resume/codex_transcript.ndjson",
+          "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/provider_thread_resume/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders, its client name by this app's, and its one git origin, commit and branch cleared to null)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/agents/test/recordings/message_steering/codex_transcript.ndjson",
+          "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/message_steering/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/agents/test/recordings/command_output_streaming/claude_transcript.ndjson",
+          "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/command_output_streaming/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/agents/test/recordings/tool_call_denied_write/claude_transcript.ndjson",
+          "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/tool_call_denied_write/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/agents/test/recordings/turn_interrupt_mid_tool/claude_transcript.ndjson",
+          "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt_mid_tool/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/agents/test/recordings/multi_turn_restart/claude_transcript.ndjson",
+          "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/multi_turn_restart/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/agents/test/recordings/message_steering/claude_transcript.ndjson",
+          "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/message_steering/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/agents/test/recordings/usage_limit/claude_transcript.ndjson",
+          "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/usage_limit/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped; the name of the proxy it was recorded through replaced by a placeholder, in two places)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/agents/test/recordings/claude_result_is_error/claude_transcript.ndjson",
+          "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_result_is_error/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped; the id of the run it was transcribed from replaced by a placeholder)",
+          "shipsIn": []
         }
       ]
     },
@@ -150,6 +295,39 @@
       ]
     },
     {
+      "id": "cross-spawn",
+      "name": "cross-spawn",
+      "sourceUrl": "https://github.com/moxystudio/node-cross-spawn",
+      "version": "v7.0.6",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2018 Made With MOXY Lda",
+      "shipsIn": [],
+      "files": [
+        {
+          "repoPath": "packages/agents/src/codex/launch.ts",
+          "upstream": "lib/util/escape.js, lib/parse.js (quoting a .cmd's arguments for cmd.exe, v7.0.6)",
+          "shipsIn": []
+        }
+      ]
+    },
+    {
+      "id": "openai-codex",
+      "name": "OpenAI Codex app-server protocol types",
+      "sourceUrl": "https://github.com/openai/codex",
+      "version": "tag rust-v0.171.0",
+      "license": "Apache-2.0",
+      "copyright": "Copyright 2025 OpenAI",
+      "note": "packages/agents/src/codex/protocol holds TypeScript types that Codex generates for its app-server protocol, copied unchanged from codex-rs/app-server-protocol/schema/typescript at tag rust-v0.171.0, with a first line naming the tag. Codex's LICENSE (Apache License 2.0) and NOTICE are copied beside them. They are types only: nothing of them is in a built app.",
+      "shipsIn": [],
+      "files": [
+        {
+          "repoPath": "packages/agents/src/codex/protocol",
+          "upstream": "codex-rs/app-server-protocol/schema/typescript (tag rust-v0.171.0, the files the Codex adapter uses and what they import)",
+          "shipsIn": []
+        }
+      ]
+    },
+    {
       "id": "cacophony",
       "name": "Cacophony test vectors",
       "sourceUrl": "https://github.com/haskell-cryptography/cacophony",
@@ -162,6 +340,69 @@
           "repoPath": "packages/relay-protocol/test/vectors/cacophony-ik.json",
           "upstream": "vectors/cacophony.txt (commit 8ee9d41e)",
           "shipsIn": []
+        }
+      ]
+    },
+    {
+      "id": "hermes-agent",
+      "name": "Hermes Agent",
+      "sourceUrl": "https://github.com/NousResearch/hermes-agent",
+      "version": "commit 8f4d72f",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2025 Nous Research",
+      "shipsIn": [],
+      "files": [
+        {
+          "repoPath": "packages/import/src/hermes/home.ts",
+          "upstream": "hermes_cli/profiles.py (the export allow-list, commit 8f4d72f)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/src/hermes/secrets.ts",
+          "upstream": "hermes_cli/profiles.py, hermes_cli/home_data_layout.py, hermes_cli/profiles_export_scrub.py, agent/file_safety.py (the credential stores and their copies, commit 8f4d72f)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/src/hermes/settings.ts",
+          "upstream": "hermes_cli/profiles.py, agent/skill_utils.py (profile.yaml names, skills.disabled and external_dirs, commit 8f4d72f)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/src/hermes/skills.ts",
+          "upstream": "agent/skill_utils.py (EXCLUDED_SKILL_DIRS, commit 8f4d72f)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/src/hermes/schedules.ts",
+          "upstream": "cron/jobs.py (jobs.json shapes, schedule kinds, when a job is on, commit 8f4d72f)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/src/hermes/chats.ts",
+          "upstream": "persistence/sqlite/conversation/_store/messages.py, timeline.py, compaction_display.py (content decoding, the rows shown and their order, commit 8f4d72f)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/test/hermes/hermes-tables.ts",
+          "upstream": "persistence/sqlite/_schema_ddl.py (table definitions, commit 8f4d72f)",
+          "shipsIn": []
+        }
+      ]
+    },
+    {
+      "id": "rune-icons-machines",
+      "name": "Rune Icons: server, laptop and plus",
+      "sourceUrl": "https://github.com/Runeicons/runeicons",
+      "version": "commit 0da26cdcd739",
+      "license": "Apache-2.0",
+      "copyright": "Copyright (c) 2026 Rune Icons Team",
+      "note": "packages/ui/src/setup/machine-icons.tsx draws three of Rune Icons' outline icons (public/normal/code/server.svg, public/normal/gadgets/laptop.svg and public/normal/indicators/plus.svg at commit 0da26cdcd739), their paths unchanged and their stroke scaled to the app's. Rune Icons publishes its icons under the Apache License 2.0 (its LICENSE, Part 1). Built with Rune Icons by the Rune Icons Team (https://runeicons.com).",
+      "shipsIn": ["desktop"],
+      "files": [
+        {
+          "repoPath": "packages/ui/src/setup/machine-icons.tsx",
+          "upstream": "public/normal/code/server.svg, public/normal/gadgets/laptop.svg, public/normal/indicators/plus.svg (commit 0da26cdcd739)",
+          "shipsIn": ["desktop"]
         }
       ]
     }
@@ -210,6 +451,72 @@
       "license": "CC0 1.0 (MiniMax under MiniMax's own terms, simple-icons PR 13982)",
       "note": "Simple Icons distributes its icon paths under CC0 1.0, except where an upstream mark carries its own terms (MiniMax, recorded in simple-icons PR 13982). Brand marks remain trademarks of their respective owners.",
       "shipsIn": ["desktop"]
+    },
+    {
+      "id": "rune-icons-claude-code",
+      "name": "Claude Code logo, from Rune Icons",
+      "sourceUrl": "https://github.com/Runeicons/runeicons",
+      "sourceDetail": "public/brand-logos/claude-code.svg at 0da26cdcd739, licence as constants/brand-logos.ts lists it: MIT",
+      "repoPath": "packages/ui/src/agent-logos.ts",
+      "marks": ["Claude Code"],
+      "license": "MIT",
+      "note": "Rune Icons lists this logo as published under MIT (constants/brand-logos.ts). It is not covered by Rune Icons' own licence, and it remains a mark of its owner, shown only to identify the program.",
+      "shipsIn": ["desktop"]
+    },
+    {
+      "id": "rune-icons-codex",
+      "name": "Codex logo, from Rune Icons",
+      "sourceUrl": "https://github.com/Runeicons/runeicons",
+      "sourceDetail": "public/brand-logos/codex-openai.svg at 0da26cdcd739, licence as constants/brand-logos.ts lists it: MIT",
+      "repoPath": "packages/ui/src/agent-logos.ts",
+      "marks": ["Codex"],
+      "license": "MIT",
+      "note": "Rune Icons lists this logo as published under MIT (constants/brand-logos.ts). It is not covered by Rune Icons' own licence, and it remains a mark of its owner, shown only to identify the program.",
+      "shipsIn": ["desktop"]
+    },
+    {
+      "id": "rune-icons-hermes",
+      "name": "Hermes logo, from Rune Icons",
+      "sourceUrl": "https://github.com/Runeicons/runeicons",
+      "sourceDetail": "public/brand-logos/nousresearch-hermes.svg at 0da26cdcd739, licence as constants/brand-logos.ts lists it: MIT",
+      "repoPath": "packages/ui/src/agent-logos.ts",
+      "marks": ["Hermes"],
+      "license": "MIT",
+      "note": "Rune Icons lists this logo as published under MIT (constants/brand-logos.ts). It is not covered by Rune Icons' own licence, and it remains a mark of its owner, shown only to identify the program.",
+      "shipsIn": ["desktop"]
+    },
+    {
+      "id": "rune-icons-tailscale",
+      "name": "Tailscale logo, from Rune Icons",
+      "sourceUrl": "https://github.com/Runeicons/runeicons",
+      "sourceDetail": "public/brand-logos/tailscale.svg at 0da26cdcd739, licence as constants/brand-logos.ts lists it: CC0-1.0",
+      "repoPath": "packages/ui/src/agent-logos.ts",
+      "marks": ["Tailscale"],
+      "license": "CC0 1.0",
+      "note": "Rune Icons lists this logo as published under CC0 1.0 (constants/brand-logos.ts). It is not covered by Rune Icons' own licence, and it remains a mark of its owner, shown only to identify the program.",
+      "shipsIn": ["desktop"]
+    },
+    {
+      "id": "rune-icons-anthropic",
+      "name": "Anthropic logo, from Rune Icons",
+      "sourceUrl": "https://github.com/Runeicons/runeicons",
+      "sourceDetail": "public/brand-logos/anthropic.svg at 0da26cdcd739, licence as constants/brand-logos.ts lists it: CC0-1.0",
+      "repoPath": "packages/ui/src/agent-logos.ts",
+      "marks": ["Anthropic"],
+      "license": "CC0 1.0",
+      "note": "Rune Icons lists this logo as published under CC0 1.0 (constants/brand-logos.ts). It is not covered by Rune Icons' own licence, and it remains a mark of its owner, shown only to identify the program.",
+      "shipsIn": ["desktop"]
+    },
+    {
+      "id": "openclaw-mark",
+      "name": "OpenClaw logo",
+      "sourceUrl": "https://github.com/openclaw/openclaw",
+      "sourceDetail": "ui/public/favicon.svg at e44c89bdee5f, drawn at rest with its gradient as one colour",
+      "repoPath": "packages/ui/src/agent-logos.ts",
+      "marks": ["OpenClaw"],
+      "license": "MIT",
+      "copyright": "Copyright (c) 2026 OpenClaw Foundation",
+      "shipsIn": ["desktop"]
     }
   ],
   "runtimeNotes": [
@@ -219,6 +526,13 @@
       "license": "MIT and Chromium open-source licenses",
       "shipsIn": ["desktop"],
       "text": "The desktop app runs on Electron (MIT, Copyright (c) Electron contributors) and Chromium, with Squirrel.Mac for macOS updates. Packaged builds include LICENSE.electron.txt and LICENSES.chromium.html beside the app binary."
+    },
+    {
+      "name": "libatomic, the GCC runtime library",
+      "sourceUrl": "https://gcc.gnu.org/",
+      "license": "GPL-3.0-or-later WITH GCC-exception-3.1",
+      "shipsIn": ["desktop"],
+      "text": "The engine's Linux packages (linux-x64 and linux-arm64) carry lib/libatomic.so.1, which their Node.js needs, from Ubuntu 22.04's libatomic1 package (gcc-12 12-20220319-1ubuntu1). libatomic is part of GCC, Copyright (C) Free Software Foundation, Inc., licensed under the GNU General Public License version 3 or later with version 3.1 of the GCC Runtime Library Exception. The package's copyright file ships beside it as LICENSES/libatomic-copyright, and the GNU General Public License version 3 it names as LICENSES/GPL-3."
     }
   ],
   "creditsSections": [

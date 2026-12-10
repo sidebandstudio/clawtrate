@@ -1,0 +1,497 @@
+// Who besides the owner may connect: one-time codes the owner (or a device) makes, exchanged for a
+// device session. Codes live only in memory, as hashes; sessions are rows holding their token's hash.
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { isIP } from "node:net";
+import type { DirectRequest } from "../bots/work.ts";
+import { LAN_HOST, LAN_NO_ADDRESS, type LanShown } from "../lan/lan.ts";
+import type { Payload } from "../types.ts";
+import { isDeviceName, type DeviceSummary, type Scope, type Sharing } from "../wire/frames.ts";
+import type { DeviceRows } from "./rows.ts";
+
+/** A code is good this long after it is made. */
+export const PAIR_CODE_TTL_MS = 5 * 60_000;
+/** At most this many codes are alive at once; making another drops the oldest. */
+export const MAX_LIVE_CODES = 5;
+/** A device session is refused this long after its last use. */
+export const DEVICE_SESSION_TTL_MS = 30 * 24 * 60 * 60_000;
+/**
+ * A session no device has taken up (its `welcome` was lost) ends this long after it was made. A
+ * device takes it up by saying hello with its token, or by any frame on the socket that paired.
+ */
+export const UNCLAIMED_SESSION_MS = 10 * 60_000;
+/** A session's `lastSeenAt` is written at most once in this long. */
+export const LAST_SEEN_WRITE_MS = 60 * 60_000;
+/** A device's push address is this many characters at most. */
+export const PUSH_ADDRESS_MAX_CHARS = 512;
+/** What every device session has, for now. Never `owner`. */
+export const DEVICE_SCOPES: readonly Scope[] = ["read", "operate", "manage"];
+
+/** RFC 4648 base32: safe in a link, and a QR picture's compact alphanumeric mode. */
+const CODE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+/** Five bits each: 100 bits. */
+const CODE_CHARS = 20;
+/** 256 bits. */
+const TOKEN_BYTES = 32;
+
+const digest = (text: string): Buffer => createHash("sha256").update(text).digest();
+
+/**
+ * A name and an optional port the engine may be reached by, as a client sends it in `Host`: lower
+ * case, and without `:443`, which a secure socket leaves out. Undefined for anything else.
+ */
+export function hostName(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length > 300) return undefined;
+  const match = /^(\[[^\]]+\]|[^:[\]]+)(?::([1-9]\d{0,4}))?$/.exec(value);
+  if (match === null) return undefined;
+  const [, name = "", port] = match;
+  if (port !== undefined && Number(port) > 65_535) return undefined;
+  const sent = (port === "443" ? name : value).toLowerCase();
+  if (name.startsWith("[")) return isIP(name.slice(1, -1)) === 6 ? sent : undefined;
+  if (/^[\d.]+$/.test(name)) return isIP(name) === 4 ? sent : undefined;
+  const label = "[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?";
+  const named = new RegExp(`^(?=.{1,253}$)${label}(\\.${label})*$`, "i").test(name);
+  return named ? sent : undefined;
+}
+
+interface Code {
+  /** A fresh random id, not made from the code: it names the code in what is said of it later. */
+  id: string;
+  hash: Buffer;
+  expiresAt: number;
+  host: string | null;
+}
+
+interface Session {
+  id: string;
+  name: string;
+  scopes: Scope[];
+  hash: Buffer;
+  host: string | null;
+  createdAt: number;
+  /** As written in the record. */
+  lastSeenAt: number;
+  /** The last use this process saw, which may be later. */
+  lastUse: number;
+  claimed: boolean;
+  /** Where its notifications go while it has no socket open. */
+  pushAddress: string | null;
+}
+
+/** The time and the timers devices use: the server's own. */
+export interface DevicesClock {
+  now(): number;
+  after(ms: number, fn: () => void): () => void;
+}
+
+export interface DevicesOptions {
+  rows: DeviceRows;
+  clock: DevicesClock;
+  /** The sessions given have ended, whatever ended them: their sockets are told and closed. */
+  ended(ids: readonly string[]): void;
+  /** What `sharing()` says has changed. */
+  sharingChanged(): void;
+}
+
+/** The host a socket came in by, and whether only a device session may use it. */
+export interface Via {
+  host: string;
+  deviceHost: boolean;
+}
+
+export interface Devices {
+  /**
+   * A new code, good once, for `PAIR_CODE_TTL_MS`, with its `codeId`, which `device.paired` names
+   * when it is redeemed. Sharing is on from now.
+   */
+  makeCode(host: string | null): { code: string; codeId: string; expiresAt: number };
+  /** The live code `given` is, when it may be redeemed through `via`, or undefined. */
+  findCode(given: string, via: Via): Code | undefined;
+  /** Uses `code` up and opens a session for the device that gave it. */
+  redeem(
+    code: Code,
+    name: string,
+  ): { id: string; token: string; scopes: Scope[]; codeId: string; createdAt: number };
+  /**
+   * The session `token` belongs to, while sharing is on, it has not expired and `via` is its
+   * host; a use of it.
+   */
+  authenticate(token: string, via: Via): { id: string; scopes: Scope[] } | undefined;
+  /**
+   * A frame from the session's socket: whether it may be served. One past its time is ended
+   * here, before its last use moves.
+   */
+  use(id: string): boolean;
+  /** Writes the session's last use, when it is later than the one written: its last socket closed. */
+  flush(id: string): void;
+  revoke(id: string): boolean;
+  rename(id: string, name: string): boolean;
+  /** Keeps `address` (or none) as the live session's push address; false for no such session. */
+  setPush(id: string, address: string | null): boolean;
+  /** The live sessions that keep a push address, with it. */
+  pushTargets(): { id: string; address: string }[];
+  /** Forgets the session's push address while it is still `address`: the sender said it is no longer valid. */
+  dropPush(id: string, address: string): void;
+  list(connected: (id: string) => boolean): DeviceSummary[];
+  /** Ends every session and drops every code. */
+  off(): void;
+  /** The hosts answered for device sessions: those of live sessions and live codes. */
+  hosts(): Set<string>;
+  sharing(): Sharing;
+  /** Writes every session's last use and stops the expiry timer. */
+  close(): void;
+}
+
+/** `setTimeout` takes no longer wait; a later expiry is waited for in turns. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+export function createDevices(options: DevicesOptions): Devices {
+  const { rows, clock, ended, sharingChanged } = options;
+  const now = (): number => clock.now();
+  const sessions = new Map<string, Session>(
+    rows.all().map((row) => [
+      row.id,
+      {
+        ...row,
+        scopes: row.scopes.filter((scope) => scope !== "owner"),
+        hash: Buffer.from(row.tokenHash, "hex"),
+        lastUse: row.lastSeenAt,
+      },
+    ]),
+  );
+  let sharing = rows.sharing();
+  // No count of failed pairings is kept: a 100-bit code cannot be guessed, and dropping codes
+  // after failures would let any program on the network keep the owner from pairing at all.
+  let codes: Code[] = [];
+
+  const state = (): Sharing => ({ on: sharing, devices: sessions.size });
+  let told = JSON.stringify(state());
+  /** The shell is told only when what it carries changed. */
+  const tell = (): void => {
+    const current = JSON.stringify(state());
+    if (current === told) return;
+    told = current;
+    sharingChanged();
+  };
+
+  const liveCodes = (): Code[] => {
+    const at = now();
+    codes = codes.filter((code) => code.expiresAt > at);
+    return codes;
+  };
+  /** The last moment the session is good. */
+  const endsAt = (session: Session): number =>
+    session.claimed
+      ? Math.max(session.lastSeenAt, session.lastUse) + DEVICE_SESSION_TTL_MS
+      : session.createdAt + UNCLAIMED_SESSION_MS;
+  const expired = (session: Session): boolean => now() > endsAt(session);
+
+  /** The one way a session ends: its row goes, its sockets are closed, the shell is told. */
+  const end = (ids: readonly string[]): void => {
+    const gone = ids.filter((id) => sessions.delete(id));
+    for (const id of gone) rows.remove(id);
+    if (gone.length > 0) ended(gone);
+    tell();
+  };
+  /** Ends the sessions past their time and returns the rest. */
+  const live = (): Session[] => {
+    end([...sessions.values()].filter(expired).map((session) => session.id));
+    return [...sessions.values()];
+  };
+
+  // One timer, for the earliest end; it ends what is due and waits for the next.
+  let timer: { at: number; cancel: () => void } | undefined;
+  const schedule = (): void => {
+    const next = Math.min(...[...sessions.values()].map(endsAt));
+    if (!Number.isFinite(next)) {
+      timer?.cancel();
+      timer = undefined;
+      return;
+    }
+    if (timer !== undefined && timer.at <= next) return;
+    timer?.cancel();
+    const wait = Math.min(Math.max(next - now() + 1, 0), MAX_TIMER_MS);
+    timer = {
+      at: next,
+      cancel: clock.after(wait, () => {
+        timer = undefined;
+        live();
+        schedule();
+      }),
+    };
+  };
+  schedule();
+
+  const flush = (session: Session): void => {
+    if (session.lastUse <= session.lastSeenAt) return;
+    session.lastSeenAt = session.lastUse;
+    rows.seen(session.id, session.lastSeenAt);
+  };
+
+  /**
+   * A code or a session is for the host it names, or with none for the owner's own hosts: a
+   * device paired through one host is never let in through another.
+   */
+  const fits = (host: string | null, via: Via): boolean =>
+    host === null ? !via.deviceHost : host === via.host;
+
+  /** A use of a live session: its last use moves, and is written once in a while. */
+  const touch = (session: Session): void => {
+    if (!session.claimed) {
+      session.claimed = true;
+      rows.claim(session.id);
+    }
+    session.lastUse = now();
+    if (session.lastUse - session.lastSeenAt < LAST_SEEN_WRITE_MS) return;
+    session.lastSeenAt = session.lastUse;
+    rows.seen(session.id, session.lastSeenAt);
+  };
+
+  return {
+    makeCode(host) {
+      const bytes = randomBytes(CODE_CHARS);
+      const code = [...bytes].map((byte) => CODE_ALPHABET[byte & 31]).join("");
+      const expiresAt = now() + PAIR_CODE_TTL_MS;
+      const codeId = randomUUID();
+      const made = { id: codeId, hash: digest(code), expiresAt, host };
+      codes = [...liveCodes(), made].slice(-MAX_LIVE_CODES);
+      if (!sharing) rows.setSharing((sharing = true));
+      tell();
+      return { code, codeId, expiresAt };
+    },
+    findCode(given, via) {
+      const hash = digest(given.toUpperCase());
+      // Every live code is compared, in constant time, whichever matches.
+      let found: Code | undefined;
+      for (const code of liveCodes()) if (timingSafeEqual(code.hash, hash)) found = code;
+      return found !== undefined && fits(found.host, via) ? found : undefined;
+    },
+    redeem(code, name) {
+      codes = codes.filter((each) => each !== code);
+      const token = randomBytes(TOKEN_BYTES).toString("base64url");
+      const at = now();
+      const session: Session = {
+        id: randomUUID(),
+        name,
+        scopes: [...DEVICE_SCOPES],
+        hash: digest(token),
+        host: code.host,
+        createdAt: at,
+        lastSeenAt: at,
+        lastUse: at,
+        claimed: false,
+        pushAddress: null,
+      };
+      rows.insert({ ...session, tokenHash: session.hash.toString("hex") });
+      sessions.set(session.id, session);
+      schedule();
+      tell();
+      return { id: session.id, token, scopes: [...session.scopes], codeId: code.id, createdAt: at };
+    },
+    authenticate(token, via) {
+      if (!sharing) return undefined;
+      const hash = digest(token);
+      // As for codes: every session is compared and none ends the loop early.
+      let found: Session | undefined;
+      for (const session of live()) if (timingSafeEqual(session.hash, hash)) found = session;
+      if (found === undefined || !fits(found.host, via)) return undefined;
+      touch(found);
+      return { id: found.id, scopes: [...found.scopes] };
+    },
+    use(id) {
+      const session = sessions.get(id);
+      if (session === undefined) return false;
+      if (expired(session)) {
+        end([id]);
+        return false;
+      }
+      touch(session);
+      return true;
+    },
+    flush(id) {
+      const session = sessions.get(id);
+      if (session !== undefined) flush(session);
+    },
+    revoke(id) {
+      if (!sessions.has(id)) return false;
+      end([id]);
+      return true;
+    },
+    rename(id, name) {
+      const session = live().find((each) => each.id === id);
+      if (session === undefined) return false;
+      session.name = name;
+      rows.rename(id, name);
+      return true;
+    },
+    setPush(id, address) {
+      const session = live().find((each) => each.id === id);
+      if (session === undefined) return false;
+      // The same address again writes nothing.
+      if (session.pushAddress === address) return true;
+      session.pushAddress = address;
+      rows.setPush(id, address);
+      return true;
+    },
+    pushTargets: () =>
+      live().flatMap(({ id, pushAddress: address }) => (address === null ? [] : [{ id, address }])),
+    dropPush(id, address) {
+      const session = sessions.get(id);
+      if (session?.pushAddress !== address) return;
+      session.pushAddress = null;
+      rows.setPush(id, null);
+    },
+    list: (connected) =>
+      live().map((session) => ({
+        id: session.id,
+        name: session.name,
+        createdAt: session.createdAt,
+        lastSeenAt: Math.max(session.lastSeenAt, session.lastUse),
+        connected: connected(session.id),
+      })),
+    off() {
+      const all = [...sessions.keys()];
+      codes = [];
+      rows.setSharing((sharing = false));
+      end(all);
+    },
+    hosts() {
+      const hosts = [...live(), ...liveCodes()].map((each) => each.host);
+      return new Set(hosts.filter((host) => host !== null));
+    },
+    sharing: state,
+    close() {
+      for (const session of sessions.values()) flush(session);
+      timer?.cancel();
+      timer = undefined;
+    },
+  };
+}
+
+/** Who sent a call: a device session's id, or none for the owner, and the host it came in by. */
+export interface Caller {
+  deviceId: string | undefined;
+  host: string;
+}
+
+type Answered = ReturnType<DirectRequest>;
+export type DeviceCall = (payload: Payload, caller: Caller) => Answered | Promise<Answered>;
+
+const NO_SUCH_DEVICE = "No such device.";
+const DEVICE_OWN_HOST = "A device can only name the host it came in by.";
+const HOST_OR_LAN = "A host or the local network may be asked for, not both.";
+const PUSH_NO_DEVICE = "Only a paired device can keep a push address.";
+const PUSH_BAD_ADDRESS = "That push address can't be used.";
+
+/** A push address: printable ASCII, 1 to `PUSH_ADDRESS_MAX_CHARS` characters. */
+export const isPushAddress = (value: unknown): value is string =>
+  typeof value === "string" &&
+  value.length <= PUSH_ADDRESS_MAX_CHARS &&
+  /^[\x20-\x7e]+$/.test(value);
+
+/** The engine's listener on the local network, as the calls on devices see it. */
+export interface DevicesLan {
+  shown(): LanShown | undefined;
+  /** Turns it off at once. */
+  off(): void;
+}
+
+/**
+ * The calls on devices. `closeAll` closes every socket of a device, whether or not its session is
+ * held; `ownHost` is the host a code the owner makes without naming one carries, when there is
+ * one: a `host` of null names none. With no tunnel host, a code the owner makes without one is for
+ * the local network while `lan` listens there, as is one asked for with `lan: true`: its answer
+ * names the first private address with the listener's port, and the pin.
+ */
+export function deviceCalls(
+  devices: Devices,
+  closeAll: () => void,
+  ownHost?: () => Promise<string | undefined>,
+  lan?: DevicesLan,
+): Readonly<Record<string, DeviceCall>> {
+  const deviceId = (payload: Payload): string | undefined =>
+    typeof payload.deviceId === "string" ? payload.deviceId : undefined;
+  return {
+    "device.code.create"(payload, caller) {
+      const keys = Object.keys(payload);
+      if (keys.some((key) => key !== "host" && key !== "lan")) {
+        return { refused: "Only a host may be given." };
+      }
+      if (payload.lan !== undefined && (payload.lan !== true || payload.host !== undefined)) {
+        return { refused: HOST_OR_LAN };
+      }
+      const make = (host: string | null): Answered => ({
+        value: { ...devices.makeCode(host), host },
+      });
+      /** A code for the local network, good by whichever of its addresses it is redeemed. */
+      const makeLan = (shown: LanShown | undefined): Answered => {
+        const first = shown?.addresses[0];
+        if (shown === undefined || first === undefined) return { refused: LAN_NO_ADDRESS };
+        const host = `${first}:${shown.port}`;
+        return { value: { ...devices.makeCode(LAN_HOST), host, pin: shown.pin } };
+      };
+      // A code for the local network, asked for on purpose: refused, never made for another host,
+      // when the engine does not listen there now.
+      if (payload.lan === true) {
+        if (caller.deviceId !== undefined && caller.host !== LAN_HOST) {
+          return { refused: DEVICE_OWN_HOST };
+        }
+        return makeLan(lan?.shown());
+      }
+      // The owner's code for this computer itself.
+      if (payload.host === null && caller.deviceId === undefined) return make(null);
+      let host: string | null = null;
+      if (payload.host !== undefined) {
+        host = hostName(payload.host) ?? null;
+        if (host === null) return { refused: "The host is not a name or address with a port." };
+      }
+      // A device lets others in only by the host it came in by itself.
+      if (caller.deviceId !== undefined) {
+        if (caller.host === LAN_HOST) {
+          return host === null ? makeLan(lan?.shown()) : { refused: DEVICE_OWN_HOST };
+        }
+        if (host !== null && host !== caller.host) return { refused: DEVICE_OWN_HOST };
+        return make(caller.host);
+      }
+      if (payload.host !== undefined) return make(host);
+      // The owner's with none: the tunnel's host while it serves the engine, which reaches it from
+      // anywhere; else the local network while the engine listens there; else none.
+      const lanOrNone = (): Answered => {
+        const shown = lan?.shown();
+        return shown !== undefined && shown.addresses.length > 0 ? makeLan(shown) : make(null);
+      };
+      if (ownHost === undefined) return lanOrNone();
+      return ownHost().then((own) => (own === undefined ? lanOrNone() : make(own)));
+    },
+    "device.revoke"(payload) {
+      const id = deviceId(payload);
+      if (id === undefined || !devices.revoke(id)) return { refused: NO_SUCH_DEVICE };
+      return { value: null };
+    },
+    "device.rename"(payload) {
+      const id = deviceId(payload);
+      if (!isDeviceName(payload.name)) return { refused: "That name can't be used." };
+      if (id === undefined || !devices.rename(id, payload.name)) return { refused: NO_SUCH_DEVICE };
+      return { value: null };
+    },
+    // A device's own push address: only the calling socket's device, never another's. No answer
+    // carries the address back.
+    "device.push.set"(payload, caller) {
+      if (caller.deviceId === undefined) return { refused: PUSH_NO_DEVICE };
+      if (!isPushAddress(payload.address)) return { refused: PUSH_BAD_ADDRESS };
+      if (!devices.setPush(caller.deviceId, payload.address)) return { refused: NO_SUCH_DEVICE };
+      return { value: null };
+    },
+    "device.push.clear"(_payload, caller) {
+      if (caller.deviceId === undefined) return { refused: PUSH_NO_DEVICE };
+      if (!devices.setPush(caller.deviceId, null)) return { refused: NO_SUCH_DEVICE };
+      return { value: null };
+    },
+    "sharing.off"() {
+      devices.off();
+      closeAll();
+      // At once: a turn on under way is let go, and Bonjour's withdrawal goes on in the background.
+      lan?.off();
+      return { value: null };
+    },
+  };
+}

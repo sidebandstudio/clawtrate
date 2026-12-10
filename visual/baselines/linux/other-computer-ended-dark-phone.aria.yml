@@ -1,0 +1,14 @@
+- status
+- navigation "Bots":
+  - text: Clawtrate
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list
+  - status
+  - text: This Mac is no longer connected to studio It was removed there, or went unused for 30 days. To use it again, paste a new setup code.
+  - button "Paste a setup code"
+  - button "studio, not connected."
+  - button "Settings"
+- status

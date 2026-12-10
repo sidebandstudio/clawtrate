@@ -1,0 +1,160 @@
+// The engine's own store of the files bots hand over: `<home>/files/<sha256>`, one copy of each
+// content however many tasks hold it. A file no task holds any more is removed by `sweep`.
+import { createHash, randomUUID } from "node:crypto";
+import {
+  closeSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import type { DirectRequest } from "../bots/work.ts";
+import type { EngineRecord } from "../record.ts";
+import { servedType } from "./send-file.ts";
+
+/** A `task.file` read answers at most this many bytes of the file. */
+export const TASK_FILE_CHUNK_BYTES = 512 * 1024;
+
+const STORED = /^[0-9a-f]{64}$/;
+
+export interface FileStore {
+  /** Stores the bytes, kept from `sweep` until `release`; returns their hash. */
+  hold(bytes: Uint8Array): string;
+  /**
+   * Stores the file at `from`, whose bytes hash to `hash`, by moving it in (`from` must be on the
+   * store's disk); kept from `sweep` until `release`. `from` is gone afterwards either way.
+   */
+  holdFile(from: string, hash: string): void;
+  /** Where a stored file is on disk. */
+  path(hash: string): string;
+  release(hash: string): void;
+  /** Removes each stored file `used` says no task holds, and what a stopped write left. */
+  sweep(used: (hash: string) => boolean): void;
+  read(hash: string, offset: number, length: number): Uint8Array;
+}
+
+export function createFileStore(home: string): FileStore {
+  const folder = join(home, "files");
+  const held = new Map<string, number>();
+  const path = (hash: string): string => {
+    if (!STORED.test(hash)) throw new Error("Not a stored file.");
+    return join(folder, hash);
+  };
+  const release = (hash: string): void => {
+    const count = (held.get(hash) ?? 1) - 1;
+    if (count > 0) held.set(hash, count);
+    else held.delete(hash);
+  };
+  return {
+    release,
+    path,
+    holdFile(from, hash) {
+      const to = path(hash);
+      held.set(hash, (held.get(hash) ?? 0) + 1);
+      try {
+        mkdirSync(folder, { recursive: true });
+        renameSync(from, to);
+      } catch (error) {
+        release(hash);
+        rmSync(from, { force: true });
+        throw error;
+      }
+    },
+    hold(bytes) {
+      const hash = createHash("sha256").update(bytes).digest("hex");
+      held.set(hash, (held.get(hash) ?? 0) + 1);
+      try {
+        mkdirSync(folder, { recursive: true });
+        try {
+          if (statSync(path(hash)).size === bytes.byteLength) return hash;
+        } catch {
+          // Not stored yet.
+        }
+        const temp = join(folder, `.${hash}.${randomUUID()}.tmp`);
+        const fd = openSync(temp, "wx", 0o600);
+        try {
+          writeFileSync(fd, bytes);
+          fsyncSync(fd);
+        } finally {
+          closeSync(fd);
+        }
+        renameSync(temp, path(hash));
+        return hash;
+      } catch (error) {
+        release(hash);
+        throw error;
+      }
+    },
+    sweep(used) {
+      let names: string[];
+      try {
+        names = readdirSync(folder);
+      } catch {
+        return; // Nothing was ever stored.
+      }
+      for (const name of names) {
+        const stray = name.endsWith(".tmp") && held.size === 0;
+        if (stray || (STORED.test(name) && !held.has(name) && !used(name))) {
+          rmSync(join(folder, name), { force: true });
+        }
+      }
+    },
+    read(hash, offset, length) {
+      const fd = openSync(path(hash), "r");
+      try {
+        const bytes = new Uint8Array(length);
+        let done = 0;
+        while (done < length) {
+          const read = readSync(fd, bytes, done, length - done, offset + done);
+          if (read === 0) break;
+          done += read;
+        }
+        return bytes.subarray(0, done);
+      } finally {
+        closeSync(fd);
+      }
+    },
+  };
+}
+
+/** Removes each stored file no task holds any more. */
+export function sweepUnused(record: EngineRecord, store: FileStore): void {
+  store.sweep((hash) => {
+    const used = record.readers()["file.used"]?.({ hash });
+    return used === undefined || !("value" in used) || used.value === true;
+  });
+}
+
+/**
+ * `task.file`: a handed-over file's bytes, `TASK_FILE_CHUNK_BYTES` at most from `offset`, in
+ * base64, with its name, type and size.
+ */
+export function taskFileReader(record: EngineRecord, store: FileStore): DirectRequest {
+  return (payload) => {
+    const { taskId, fileId, offset = 0 } = payload;
+    if (typeof taskId !== "string" || typeof fileId !== "string") return { refused: "Bad read." };
+    if (!Number.isSafeInteger(offset) || (offset as number) < 0) return { refused: "Bad read." };
+    const found = record.readers()["file.stored"]?.({ taskId, fileId });
+    const row = found && "value" in found ? (found.value as Record<string, unknown> | null) : null;
+    if (row === null) return { refused: "That file is not in the task." };
+    const size = Number(row.size);
+    const from = Math.min(offset as number, size);
+    const bytes = store.read(String(row.hash), from, Math.min(TASK_FILE_CHUNK_BYTES, size - from));
+    return {
+      value: {
+        name: row.name,
+        type: servedType(String(row.type)),
+        size,
+        offset: from,
+        bytes: Buffer.from(bytes).toString("base64"),
+        done: from + bytes.byteLength >= size,
+      },
+    };
+  };
+}

@@ -375,8 +375,19 @@ function scheduled(
 export const runKey = (jobId: string, runId: string | null, runAt: number) =>
   runId === null ? `${jobId}:at:${runAt}` : `${jobId}:run:${runId}`;
 
+/** A run on the engine that sent its message, by how its turn went (`RoutineRun.turn`). */
+export const ENGINE_RUN = {
+  started: "Started",
+  running: "Running",
+  done: "Done",
+  stopped: "Stopped",
+} as const;
+
 /** "Succeeded · 2.6 s · 600 tokens", "Failed: …", and so on (automation.md section 6). */
-export function runOutcome(run: RoutineRun): { text: string; mark: "failed" | "stopped" | null } {
+export function runOutcome(
+  run: RoutineRun,
+  engine = false,
+): { text: string; mark: "failed" | "stopped" | null } {
   if (run.status === "error")
     return { text: `Failed: ${(run.error ?? "no reason given").split("\n")[0]}`, mark: "failed" };
   if (run.status === "skipped")
@@ -384,6 +395,8 @@ export function runOutcome(run: RoutineRun): { text: string; mark: "failed" | "s
       text: run.error ? `Skipped: ${run.error.split("\n")[0]}` : "Skipped",
       mark: "stopped",
     };
+  // On the engine, how the turn the run started went, while it is kept; else that it started.
+  if (engine && run.status === "ok") return { text: ENGINE_RUN[run.turn ?? "started"], mark: null };
   if (run.status === "ok" && run.completion === "failed")
     return {
       text: `Ran, but its result wasn't delivered${run.error ? `: ${run.error.split("\n")[0]}` : ""}`,

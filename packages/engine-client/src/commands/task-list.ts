@@ -1,0 +1,171 @@
+// The task list's own commands (rename, pin, mark, archive, restore, delete, the Archived list),
+// search, and an open task's earlier messages: each as the engine's own command or read.
+import {
+  ActiveRunError,
+  MAX_ARCHIVED_LISTED,
+  MESSAGE_SEARCH_LIMIT,
+  REGENERATE_FAILED,
+  taskLabel,
+  type ArchivedTask,
+  type MessageHit,
+  type MessageSearch,
+  type TaskNameOutcome,
+} from "@clawtrate/core";
+import type { Task } from "@clawtrate/engine/wire";
+import type { EngineClient } from "../client.ts";
+import { EngineRefusal } from "../requests.ts";
+import type { Handlers } from "../session.ts";
+import { titleOf } from "../fold/shell.ts";
+import { heldTo } from "./bots.ts";
+
+/** The engine's reasons for refusing to archive a task that is working or waiting on the person. */
+const STILL_WORKING = new Set(["That task has a turn running.", "That task has a question open."]);
+
+/** Reads one search makes at most before it says there may be more. */
+export const SEARCH_PAGES = 5;
+
+const ROLES: Record<string, MessageHit["role"]> = { person: "user", bot: "assistant" };
+
+/** The engine's answer to `task.name.again`: `empty`, `noModel`, `renamed` or `notSaved` when it fails. */
+type NameAgain =
+  { status: "renamed" | "unchanged"; name: string } | { status: "failed"; reason: string };
+
+type Hit = {
+  taskId: string;
+  botId: string;
+  title: string;
+  messageId: string;
+  role: string;
+  createdAt: number;
+  excerpt: string;
+};
+
+/** The task as the list holds it now. */
+const listed = (client: EngineClient, key: string) =>
+  Object.values(client.state.tasksByBot)
+    .flat()
+    .find((task) => task.key === key);
+
+function archived(task: Task): ArchivedTask {
+  return {
+    key: task.id,
+    botId: task.botId,
+    sessionId: task.id,
+    title: titleOf(task.title),
+    preview: null,
+    archivedAt: task.archivedAt,
+    updatedAt: task.updatedAt,
+  };
+}
+
+export const TASK_LIST_COMMANDS = {
+  async renameTask(command, { client }) {
+    heldTo(client, command.stamp);
+    await client.command("task.rename", { taskId: command.key, title: taskLabel(command.label) });
+  },
+  // The engine sends the shell of its commit before this answer: a new name is listed by now.
+  async regenerateTaskName(command, { client }): Promise<TaskNameOutcome> {
+    heldTo(client, command.stamp);
+    const answer = (await client.call("task.name.again", { taskId: command.key })) as NameAgain;
+    if (answer.status !== "failed") return answer;
+    // A reason this app doesn't know reads as a name the model didn't write.
+    const known = Object.hasOwn(REGENERATE_FAILED, answer.reason);
+    const reason = known ? (answer.reason as keyof typeof REGENERATE_FAILED) : "noModel";
+    return { status: "failed", reason: REGENERATE_FAILED[reason] };
+  },
+  async pinTask(command, { client }) {
+    heldTo(client, command.stamp);
+    await client.command("task.pin", { taskId: command.key, pinned: command.pinned });
+  },
+  async markTask(command, { client }) {
+    if (command.opened) {
+      // The read of opening a task: only while this connection writes, and only of an unread one.
+      if (!client.state.connection.canWrite || listed(client, command.key)?.unread !== true) return;
+    } else heldTo(client, command.stamp);
+    await client.command("task.mark", { taskId: command.key, unread: command.unread });
+  },
+  async archiveTask(command, { client }) {
+    heldTo(client, command.stamp);
+    try {
+      await client.command("task.archive", { taskId: command.key, stop: command.stop });
+    } catch (error) {
+      if (error instanceof EngineRefusal && STILL_WORKING.has(error.reason)) {
+        throw new ActiveRunError();
+      }
+      throw error;
+    }
+    // Without `stop` the engine archives only a task with nothing running, so it stopped nothing.
+    return { stoppedRun: false };
+  },
+  async restoreTask(command, { client }) {
+    if (command.stamp !== undefined) heldTo(client, command.stamp);
+    await client.command("task.restore", { taskId: command.key });
+  },
+  async deleteTask(command, { client }) {
+    heldTo(client, command.stamp);
+    await client.command("task.delete", { taskId: command.key });
+  },
+  async listArchived(command, { client }) {
+    const { tasks, next } = (await client.read("tasks.archived", {
+      botId: command.botId,
+      limit: MAX_ARCHIVED_LISTED,
+    })) as { tasks: Task[]; next: unknown };
+    return { tasks: tasks.map(archived), more: next !== null };
+  },
+
+  async searchMessages(command, { client }) {
+    const found: MessageSearch = {
+      hits: [],
+      titles: {},
+      truncated: false,
+      indexing: false,
+      archivedExcluded: 0,
+    };
+    if (command.query.trim() === "") return found;
+    // The list holds every task that is not archived: a hit in any other is left out and counted.
+    const shown = new Set(
+      Object.values(client.state.tasksByBot).flatMap((tasks) => tasks.map((task) => task.key)),
+    );
+    const excluded = new Set<string>();
+    let after: unknown = null;
+    for (let pages = 1; ; pages += 1) {
+      const { hits, next } = (await client.read("messages.search", {
+        text: command.query,
+        ...(command.botId === null ? {} : { botId: command.botId }),
+        limit: MESSAGE_SEARCH_LIMIT - found.hits.length,
+        ...(after === null ? {} : { after }),
+      })) as { hits: Hit[]; next: unknown };
+      for (const hit of hits) {
+        const role = ROLES[hit.role];
+        if (role === undefined) continue;
+        if (!shown.has(hit.taskId)) {
+          excluded.add(hit.taskId);
+          continue;
+        }
+        found.hits.push({
+          sessionKey: hit.taskId,
+          sessionId: hit.taskId,
+          messageId: hit.messageId,
+          botId: hit.botId,
+          role,
+          timestamp: hit.createdAt,
+          snippet: hit.excerpt,
+        });
+        found.titles[hit.taskId] = titleOf(hit.title);
+      }
+      if (next === null) break;
+      // Each read scans a bounded run of messages: read on, up to `SEARCH_PAGES` of them.
+      if (found.hits.length >= MESSAGE_SEARCH_LIMIT || pages >= SEARCH_PAGES) {
+        found.truncated = true;
+        break;
+      }
+      after = next;
+    }
+    found.archivedExcluded = excluded.size;
+    return found;
+  },
+
+  async loadEarlier(command, { client, mine }) {
+    await client.loadEarlier(mine(command.key));
+  },
+} satisfies Handlers;

@@ -26,10 +26,19 @@ export type SetupAsk = {
   offer?: { scope: string; job: string };
   /** An offer's ask, once it goes: its message id, the same for every press (`askGoing`). */
   id?: string;
+  /** On the engine, why its last send was refused, in the engine's words: shown under its button. */
+  refused?: string;
+  /**
+   * On the engine, for a bot a bot made: its whole job as read from it, shown before the ask is
+   * pressed. The ask itself doesn't repeat it: the bot has it whole as its own instructions.
+   */
+  job?: string;
 };
 
 export const JOB_PROMPT = "What is it for?";
 export const JOB_ROW = "What it's for";
+/** On the engine, the ask a bot a bot made is sent: its job is already its own instructions. */
+export const MADE_SETUP_ASK = "Set yourself up for the job you were made for.";
 /** The job field's example (New bot). */
 export const JOB_EXAMPLE = "For example: keeps my reading list and tells me what to read next";
 /** New bot's button on its last step: it makes the bot and asks it to set itself up. */
@@ -83,17 +92,19 @@ export function setupAskFor(
  * Send the first message once: on the dialog's connection for an ask that waits (`send`), on the
  * one a press of its button is made on (`now`) for one that wasn't sent. What it leaves: nothing
  * once sent, the line when it was refused or there was nowhere to send it. Never tried again.
+ * On the engine (`engine`) a refusal is kept in its words, and the engine says why it can't send.
  */
 export async function sendSetup(
   ask: SetupAsk,
   key: string,
   now: GatewayStamp | null,
   invoke: (command: Extract<BridgeCommand, { type: "sendSetupMessage" }>) => Promise<unknown>,
+  engine = false,
 ): Promise<SetupAsk | null> {
   const unasked: SetupAsk = { ...ask, state: "unasked" };
   if (ask.state === "sending") return ask;
   const stamp = ask.state === "send" ? ask.stamp : now;
-  if (!stamp || stamp.gatewayId === null) return unasked;
+  if (!stamp || (stamp.gatewayId === null && !engine)) return unasked;
   try {
     const receipt = (await invoke({
       type: "sendSetupMessage",
@@ -104,8 +115,9 @@ export async function sendSetup(
     })) as { messageId: string; sent?: false } | undefined;
     // An offer's ask the gateway didn't take: its next press goes under the id this one ended on.
     return receipt?.sent === false ? { ...unasked, id: receipt.messageId } : null;
-  } catch {
-    return unasked;
+  } catch (error) {
+    if (!engine) return unasked;
+    return { ...unasked, refused: error instanceof Error ? error.message : String(error) };
   }
 }
 

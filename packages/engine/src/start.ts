@@ -1,0 +1,404 @@
+// Puts the engine together in its home: the record, the bots, the turns, the worker and the socket.
+import type { AgentAdapter } from "@clawtrate/agents";
+import { createAgentWork, type AgentSetUp, type AgentWork } from "./agents/setup.ts";
+import { linkBotSkills } from "./bots/index.ts";
+import {
+  botCallers,
+  botEffectHandlers,
+  botReaders,
+  checkBots,
+  createBotResolver,
+  taskFileReaders,
+} from "./bots/work.ts";
+import { createCheckInScheduler, type CheckInScheduler } from "./checkins/scheduler.ts";
+import { pushUrlAllowed, PUSH_URL_UNUSABLE_LINE } from "./devices/push.ts";
+import { startControlSocket, type ControlSocket } from "./control.ts";
+import { openHomeRecord, prepareHome } from "./home.ts";
+import {
+  checkImports,
+  IMPORT_UNAVAILABLE,
+  importEffectHandlers,
+  importReaders,
+  type ImportFrom,
+} from "./import/work.ts";
+import { createLan, LAN_NOT_AVAILABLE, type Lan, type LanSetUp } from "./lan/lan.ts";
+import { EngineRecord } from "./record.ts";
+import { ENGINE_RULES } from "./rules.ts";
+import { createSituation, type Computer } from "./situation.ts";
+import { checkOwnerSecret, startEngineServer, type EngineServer } from "./server.ts";
+import { subscriptionDeciders } from "./subscriptions/record.ts";
+import { checkMainTasks } from "./tasks/main.ts";
+import { createNamer, type Namer } from "./tasks/naming.ts";
+import { TOOLS_RULES } from "./tools/index.ts";
+import { createFileStore, sweepUnused } from "./tools/files.ts";
+import { createToolEndpoint, type ToolEndpoint } from "./tools/server.ts";
+import { createUploads, type Uploads } from "./tools/uploads.ts";
+import { createTaskFiles, type TaskFiles } from "./turns/files.ts";
+import { Live } from "./turns/live.ts";
+import {
+  createTunnel,
+  tunnelHolds,
+  TUNNEL_UNAVAILABLE_CALLERS,
+  type Tunnel,
+  type TunnelStarter,
+} from "./tunnel/tunnel.ts";
+import {
+  createTurnRunner,
+  SESSION_OPEN_WAIT_MS,
+  type TurnClock,
+  type TurnRunner,
+} from "./turns/runner.ts";
+import type { Command, CommitResult } from "./types.ts";
+import { EngineClosingError, type Worker } from "./worker.ts";
+
+export interface StartEngineOptions {
+  /** The engine's folder, made when missing. One engine at a time may run in it. */
+  home: string;
+  /** Gives the app that started the engine every scope. */
+  ownerSecret: string;
+  host?: string;
+  /**
+   * Without it, the port the engine kept from an earlier start while a device session or a tunnel
+   * entry points at it; with none kept, one the system picks.
+   */
+  port?: number;
+  allowedHosts?: readonly string[];
+  allowedOrigins?: readonly string[];
+  /** The adapter for each agent kind a bot can run on. */
+  agents: ReadonlyMap<string, AgentAdapter>;
+  /** The environment an agent's program is started with: nothing else reaches it. */
+  env: Readonly<Record<string, string>>;
+  /** Where other products' homes are looked for; without it, importing is not available. */
+  importFrom?: ImportFrom;
+  clock?: TurnClock;
+  /** The computer the engine runs on, which each bot is told; left out when unknown. */
+  computer?: Computer;
+  /**
+   * Lets the engine install an agent's program and start its sign-in, for an engine started for
+   * the person at this computer. Without it, both are refused; nothing a client sends turns them on.
+   */
+  setUp?: AgentSetUp;
+  /**
+   * Listens on `<home>/control.sock` as well, where the person at this computer may make a code,
+   * read the status and turn sharing off, as the owner. Only `serve` asks for it.
+   */
+  control?: { platform: NodeJS.Platform };
+  /**
+   * Lets the engine look at Tailscale on this computer and add or remove its own entry there
+   * (`tunnel.on`, `tunnel.off`, `tunnel.look`), for an engine started for the person at this
+   * computer. Without it, the shell has no `tunnel` and the calls are refused; nothing a client
+   * sends turns it on.
+   */
+  tunnel?: TunnelStarter;
+  /**
+   * Lets the engine listen on the local network once a person turns it on (`lan.on`, `lan.off`),
+   * with its own key and certificate, and publish itself on Bonjour, for an engine started for the
+   * person at this computer. Without it, the shell has no `lan` and the calls are refused. `openssl`
+   * runs only at a `lan.on` that needs a certificate, never at a start.
+   */
+  lan?: LanSetUp;
+  /**
+   * The port stays the one from the last start, kept in the record whatever points at it, or
+   * `fallback` when none is kept; `free` is asked before listening, and a port it says is held
+   * fails the start as a taken port does. For `serve`, whose person's own tunnel may point at it.
+   */
+  fixedPort?: { fallback: number; free(port: number): Promise<boolean> };
+  /**
+   * The sender that notifies a device with a push address and no socket open: https, or http on
+   * this computer's loopback. Without it nothing is sent and nothing is kept to send.
+   */
+  pushUrl?: string;
+  /** Told a fixed line when something the engine does on its own fails, such as a notification. */
+  log?: (line: string) => void;
+  /** `CLAWTRATE_ENGINE_PUSH_URL` was set but can't be used: `log` is told so once, at the start. */
+  pushUnusable?: boolean;
+}
+
+/** The port the engine kept is taken: it does not move, since a device or a tunnel points at it. */
+export class PortTakenError extends Error {
+  readonly code = "PORT_TAKEN";
+  readonly port: number;
+  constructor(port: number) {
+    super(`Port ${port} is in use by another program; the engine keeps its port for its devices.`);
+    this.name = "PortTakenError";
+    this.port = port;
+  }
+}
+
+export interface Engine {
+  port: number;
+  engineId: string;
+  /** Stops everything it started, the agents' sessions included. Safe to call again. */
+  close(): Promise<void>;
+}
+
+const SYSTEM_CLOCK: TurnClock = {
+  now: Date.now,
+  after(ms, fn) {
+    const timer = setTimeout(fn, ms);
+    timer.unref();
+    return () => clearTimeout(timer);
+  },
+};
+
+/**
+ * The record, which stops taking commands once the engine is closing, apart from the worker's
+ * reports. A turn cut short by the close is left running in it, and the next start stops it with
+ * its line, as after any other restart; other work refused this way waits for the next start.
+ */
+class EngineHomeRecord extends EngineRecord {
+  closing = false;
+
+  override commit(command: Command): CommitResult {
+    if (this.closing) throw new EngineClosingError();
+    return super.commit(command);
+  }
+}
+
+/** The calls without a way to listen on the local network: all refused, and nothing in the shell. */
+const LAN_UNAVAILABLE_CALLERS = {
+  "lan.on": async () => LAN_NOT_AVAILABLE,
+  "lan.off": async () => LAN_NOT_AVAILABLE,
+};
+
+const isObject = (value: unknown): boolean =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** Starts the engine in `options.home` and resolves once its socket is listening. */
+export async function startEngine(options: StartEngineOptions): Promise<Engine> {
+  const { home: folder, ownerSecret, agents, env, importFrom, clock = SYSTEM_CLOCK } = options;
+  if (typeof folder !== "string" || folder === "") throw new Error("The engine needs a home.");
+  checkOwnerSecret(ownerSecret);
+  if (!(agents instanceof Map)) throw new Error("The engine needs its agents.");
+  if (!isObject(env)) throw new Error("The engine needs the agents' environment.");
+  const { pushUrl, log } = options;
+  if (pushUrl !== undefined && !pushUrlAllowed(pushUrl)) {
+    throw new Error("The notifications' sender must be an https address.");
+  }
+  if (options.pushUnusable === true) log?.(PUSH_URL_UNUSABLE_LINE);
+
+  let record: EngineHomeRecord | undefined;
+  let runner: TurnRunner | undefined;
+  let namer: Namer | undefined;
+  let worker: Worker | undefined;
+  let server: EngineServer | undefined;
+  let tools: ToolEndpoint | undefined;
+  let taskFiles: TaskFiles | undefined;
+  let uploads: Uploads | undefined;
+  let scheduler: CheckInScheduler | undefined;
+  let programs: AgentWork | undefined;
+  let control: ControlSocket | undefined;
+  let tunnel: Tunnel | undefined;
+  let lan: Lan | undefined;
+
+  const shutDown = async (): Promise<void> => {
+    try {
+      // No check-in fires once the close has begun.
+      scheduler?.stop();
+      const controlClosed = control?.close();
+      // Name calls end first and at once: none is waited on, and none touches the record after.
+      namer?.close();
+      // Looks and sign-ins end with the engine; an install runs on to its end.
+      const programsClosed = programs?.close();
+      // All begin at once, so nothing new starts once the close has begun.
+      const serverClosed = server?.close();
+      // Every token ends with the engine, and every unfinished upload.
+      tools?.close();
+      uploads?.close();
+      taskFiles?.close();
+      tunnel?.close();
+      const lanClosed = lan?.close();
+      if (record !== undefined) record.closing = true;
+      const stopped = worker?.stop();
+      // The work in hand ends with its agent's session; work that would not end is given up on.
+      const sessionsClosed = runner?.close();
+      let cancel = () => {};
+      const giveUp = new Promise<void>((resolve) => {
+        cancel = clock.after(SESSION_OPEN_WAIT_MS, resolve);
+      });
+      await serverClosed;
+      await lanClosed;
+      await controlClosed;
+      await sessionsClosed;
+      await programsClosed;
+      await Promise.race([stopped, giveUp]);
+      cancel();
+    } finally {
+      record?.close();
+    }
+  };
+
+  try {
+    const { recordPath, botsRoot } = prepareHome(folder);
+    // A subscription's home is never the engine's own folder or inside it.
+    const deciders = {
+      ...subscriptionDeciders({ engineHome: folder }),
+      ...(importFrom === undefined ? IMPORT_UNAVAILABLE.deciders : {}),
+    };
+    record = new EngineHomeRecord(openHomeRecord(folder, recordPath), { deciders });
+    const live = new Live();
+    const rules = `${ENGINE_RULES}\n${TOOLS_RULES}`;
+    const resolveBot = createBotResolver({ record, botsRoot, rules });
+    namer = createNamer({ record, agents, resolveBot, env: { ...env }, now: clock.now });
+    // The agents' tools, on the socket's listener; handed-over files and a person's are kept in
+    // one store in the home.
+    const files = createFileStore(folder);
+    tools = createToolEndpoint({ record, botsRoot, home: folder, files, clock });
+    const held = record;
+    uploads = createUploads({
+      record,
+      files,
+      sweep: () => sweepUnused(held, files),
+      home: folder,
+      clock,
+    });
+    const { setUp } = options;
+    programs = createAgentWork({
+      record,
+      agents,
+      env: { ...env },
+      cwd: folder,
+      clock,
+      ...(setUp === undefined ? {} : { setUp }),
+    });
+    const kept = options.port === undefined ? record.rememberedPort() : undefined;
+    const { fixedPort } = options;
+    const port = options.port ?? kept ?? fixedPort?.fallback;
+    if (fixedPort !== undefined && port !== undefined && !(await fixedPort.free(port))) {
+      throw new PortTakenError(port);
+    }
+    /**
+     * The port is kept while something points at it (a device session, an entry or a leftover of
+     * the tunnel on record) and forgotten once nothing does.
+     */
+    const settlePort = (): void => {
+      try {
+        if (server === undefined || record === undefined) return;
+        const needed =
+          fixedPort !== undefined || record.deviceRows().all().length > 0 || tunnelHolds(folder);
+        if (needed) record.rememberPort(server.port);
+        else record.forgetPort();
+      } catch {
+        // The record was closed first: what it last held stands.
+      }
+    };
+    if (options.tunnel !== undefined) {
+      tunnel = createTunnel({
+        starter: options.tunnel,
+        home: folder,
+        clock,
+        keepPort: () => record!.rememberPort(server!.port),
+        released: settlePort,
+      });
+    }
+    if (options.lan !== undefined) {
+      lan = createLan({
+        setUp: options.lan,
+        home: folder,
+        record,
+        engineId: record.engineId,
+        clock,
+        ...(log && { log }),
+      });
+    }
+    server = await startEngineServer({
+      record,
+      ownerSecret,
+      ...(options.host === undefined ? {} : { host: options.host }),
+      ...(port === undefined ? {} : { port }),
+      ...(options.allowedHosts === undefined ? {} : { allowedHosts: options.allowedHosts }),
+      ...(options.allowedOrigins === undefined ? {} : { allowedOrigins: options.allowedOrigins }),
+      ...(options.computer === undefined ? {} : { computer: options.computer }),
+      readers: {
+        ...botReaders({ record, botsRoot }),
+        ...taskFileReaders({ record, botsRoot }),
+        ...tools.readers(),
+        ...(importFrom === undefined
+          ? IMPORT_UNAVAILABLE.readers
+          : importReaders({ record, importFrom })),
+      },
+      callers: {
+        ...botCallers({ record, botsRoot }),
+        ...uploads.callers,
+        ...namer.callers,
+        ...programs.callers,
+        ...(tunnel?.callers ?? TUNNEL_UNAVAILABLE_CALLERS),
+        ...(lan?.callers ?? LAN_UNAVAILABLE_CALLERS),
+      },
+      clock,
+      live,
+      tools,
+      programs,
+      ...(tunnel === undefined ? {} : { tunnel }),
+      ...(lan === undefined ? {} : { lan }),
+      sessionsChanged: settlePort,
+      ...(pushUrl === undefined ? {} : { push: { url: pushUrl, ...(log && { log }) } }),
+    }).catch((error: unknown) => {
+      const taken = (error as NodeJS.ErrnoException).code === "EADDRINUSE";
+      const fixed = kept ?? (fixedPort === undefined ? undefined : port);
+      throw fixed !== undefined && taken ? new PortTakenError(fixed) : error;
+    });
+    tunnel?.listening(server.port);
+    settlePort();
+    // On the local network again when it was on, with the key and certificate kept: a taken port or
+    // a missing certificate is said, and the engine serves on as it does without it.
+    await lan?.start();
+    // Only once the home's lock is held: a socket file left in the home is then this engine's.
+    if (options.control !== undefined) {
+      const { port, owner } = server;
+      const { platform } = options.control;
+      control = await startControlSocket(
+        folder,
+        { port, engineId: record.engineId, owner },
+        { clock, platform },
+      );
+    }
+    // Last, once nothing else can fail: what changes the record and starts agents.
+    checkBots({ record, botsRoot, at: clock.now() });
+    checkMainTasks(record, clock.now());
+    // An import left running by a process that ended has stopped, whether or not this one imports.
+    checkImports({ record, at: clock.now() });
+    const { computer } = options;
+    const situation = createSituation({ record, botsRoot, clock, ...(computer && { computer }) });
+    runner = createTurnRunner({
+      record,
+      agents,
+      resolveBot,
+      live,
+      clock,
+      env: { ...env },
+      situation,
+      tools,
+      files: (taskFiles = createTaskFiles(folder, record, files)),
+      skills: { link: (botId) => linkBotSkills(botsRoot, botId) },
+    });
+    const turns = runner;
+    worker = record.startWorker({
+      handlers: {
+        ...runner.handlers,
+        ...namer.handlers,
+        ...botEffectHandlers(record, botsRoot, (botId) => turns.closeBot(botId)),
+        ...(importFrom === undefined
+          ? {}
+          : importEffectHandlers({ record, botsRoot, importFrom, now: clock.now })),
+      },
+      now: clock.now,
+      wait: (ms) => new Promise((resolve) => clock.after(ms, resolve)),
+      pools: namer.pools,
+    });
+    // The check-ins that come due from now on.
+    scheduler = createCheckInScheduler({ record, clock });
+    scheduler.start();
+    // No agent program is looked at until a client follows the shell.
+  } catch (error) {
+    await shutDown();
+    throw error;
+  }
+
+  let closing: Promise<void> | undefined;
+  return {
+    port: server.port,
+    engineId: record.engineId,
+    close: () => (closing ??= shutDown()),
+  };
+}

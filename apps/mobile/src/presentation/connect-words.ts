@@ -6,7 +6,7 @@ import { GATEWAY_LIMIT } from "../host/gateways.ts";
 import { gatewayLabel, gatewayTitle } from "../../../../packages/ui/src/format.ts";
 
 export const PRODUCT_NAME = "Clawtrate";
-export const SLOGAN = "Your OpenClaw agents, orchestrated.";
+export const SLOGAN = "Your agents, orchestrated.";
 
 export const CONNECT_WORDS = {
   /** The address form's submit, as on the desktop. */
@@ -49,10 +49,13 @@ export const CONNECT_WORDS = {
 } as const;
 
 export const SETUP_CODE_WORDS = {
-  title: "Connect to your OpenClaw",
+  title: "Connect to your computer",
   scan: "Scan a setup code",
   paste: "Paste a setup code",
-  hint: "Get a setup code from the gateway's owner, made on the gateway's computer.",
+  hint: "Make a setup code in Clawtrate on your computer, under Connect a phone.",
+  /** Add a gateway's hint: that screen is the gateway's alone. */
+  gatewayHint: "Get a setup code from the gateway's owner, made on the gateway's computer.",
+  sampleNote: "Made-up bots to look around with. Nothing to connect.",
   advanced: "Advanced",
   field: "Setup code",
   review: "Review code",
@@ -65,6 +68,8 @@ export const SETUP_CODE_WORDS = {
   cameraFailed: "Could not open the camera. Paste a setup code instead.",
   connect: "Connect",
   address: (address: string) => `This code leads to ${address}, over an encrypted connection.`,
+  /** The review's line for an address that is this device's own. */
+  addressHere: (address: string) => `This code leads to ${address}, on this device.`,
   connectTo: (host: string) => `Connect to ${host}?`,
   expires: (time: string) => `Expires at ${time}.`,
   approval: "Ask the gateway's owner to approve this iPhone. Its device code is:",
@@ -82,6 +87,8 @@ export const SETUP_CODE_WORDS = {
     "pairing-ended": "The pairing request is no longer pending.",
     unreachable: "Could not reach this gateway from your iPhone.",
     "too-old": "Update the gateway to use a setup code.",
+    "join-dropped":
+      "The connection dropped while joining, and a code works only once. Make a new one in Clawtrate on your computer.",
     "switch-waiting": GATEWAY_SWITCH_WAITING,
     "gateway-limit": GATEWAY_LIMIT,
     unavailable: "Setup codes aren't available in this version. Use Advanced to connect.",
@@ -89,6 +96,40 @@ export const SETUP_CODE_WORDS = {
     failed: "Couldn't complete the setup connection.",
   } satisfies Record<SetupCodeProblem, string>,
 } as const;
+
+/**
+ * An address as drawn where it may wrap: after a dot or the colon, never inside a part (a word
+ * joiner holds a hyphen to what follows it), so it is never cut. Only for what is drawn: what is
+ * read aloud and the address used stay as they are.
+ */
+export const breakableAddress = (address: string): string =>
+  address.replace(/[.:]/g, "$&\u200B").replace(/-/g, "-\u2060");
+
+/** An engine's code where its words differ from a gateway's (`engine-join.ts`). */
+export const ENGINE_CODE_WORDS = {
+  expired: "This code has expired. Make a new one in Clawtrate on your computer.",
+  "code-refused":
+    "This code couldn't be used. It may have been used already. Make a new one in Clawtrate on your computer.",
+  unreachable: (host: string) => `Could not reach ${host} from your iPhone.`,
+  /** The session the engine ended, where the connection's state shows. */
+  ended: (computer: string) => `This iPhone is no longer connected to ${computer}.`,
+  endedWhy:
+    "It was removed there, or went unused for 30 days. To use it again, scan a new setup code.",
+  forget: "Forget this computer",
+  forgetTitle: (computer: string) => `Forget ${computer}?`,
+  forgetMessage: "This iPhone will need a new setup code to connect again.",
+  forgetChoice: "Forget",
+  forgetting: "Forgetting…",
+} as const;
+
+/** What a setup code's problem says: an engine's in its own words where they differ. */
+export function codeProblemWords(problem: SetupCodeProblem, engineHost?: string): string {
+  if (engineHost !== undefined) {
+    if (problem === "unreachable") return ENGINE_CODE_WORDS.unreachable(engineHost);
+    if (problem === "expired" || problem === "code-refused") return ENGINE_CODE_WORDS[problem];
+  }
+  return SETUP_CODE_WORDS.problems[problem];
+}
 
 /**
  * A connection that is not encrypted: a `ws:` address whose host is not this

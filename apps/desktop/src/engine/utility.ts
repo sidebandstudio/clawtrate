@@ -1,0 +1,219 @@
+// The engine in a process of its own beside the app's windows, so an agent's work never stalls
+// them: an Electron utility process the main process starts (`process.ts`). It takes its start, the
+// owner's secret with it, once over its parent port, with a port of the main process's for the rest:
+// it says there where it listens, and closes when told to stop there or when that port closes.
+import type { AgentAdapter } from "@clawtrate/agents";
+import {
+  ownEnvironment,
+  realAgents,
+  realEngineOptions,
+  setUpStarter,
+  startEngine,
+  tailscaleStarter,
+  thisComputer,
+  type Engine,
+  type StartEngineOptions,
+} from "@clawtrate/engine";
+import { withLoginPath } from "./login-path.ts";
+import { agentsFor, type EngineAgents } from "./mode.ts";
+import { scriptedAgents } from "./scripted-agents.ts";
+
+/** What the main process sends first: the engine's home, the owner's secret, the port it had. */
+export interface EngineStart {
+  home: string;
+  secret: string;
+  /** The port it listened on before a restart, so the app's client finds it where it was. */
+  port?: number;
+  /** Which agents it gets, as the main process decided from the launch (`engineAgents`). */
+  agents: EngineAgents;
+  /** Whether it reaches the person's own home, as the main process decided (`engineReachesHome`). */
+  reachesHome: boolean;
+}
+
+/** Where it listens, sent back once the engine has started. */
+export interface EngineReady {
+  type: "ready";
+  port: number;
+  engineId: string;
+}
+
+/**
+ * Sent back when the engine can't start because another program holds the port it keeps: the
+ * process then waits for the main process's stop, so this reaches it before the process ends.
+ */
+export interface EnginePortTaken {
+  type: "failed";
+  code: "PORT_TAKEN";
+  port: number;
+}
+
+/** The main process's port, given with the start. */
+export interface MainPort {
+  on(event: "message", listener: (event: { data: unknown }) => void): unknown;
+  on(event: "close", listener: () => void): unknown;
+  postMessage(message: EngineReady | EnginePortTaken): void;
+  start(): void;
+}
+
+/** This process's parent port, as Electron gives it to a utility process. */
+export interface ParentPort {
+  once(
+    event: "message",
+    listener: (event: { data: unknown; ports: readonly MainPort[] }) => void,
+  ): unknown;
+}
+
+/** Sent on the main process's port to close the engine. */
+export interface EngineStop {
+  type: "stop";
+}
+
+/** The agents a start names; a start that names none, or something else, gets the scripted one. */
+function readAgents(agents: unknown): EngineAgents {
+  if (agents === "real") return "real";
+  const only = (agents as { only?: unknown } | null)?.only;
+  return only === "codex" || only === "claude" ? { only } : "scripted";
+}
+
+function readStart(data: unknown): EngineStart | null {
+  const { home, secret, port, agents, reachesHome } = (data ?? {}) as Partial<
+    Record<keyof EngineStart, unknown>
+  >;
+  if (typeof home !== "string" || home === "" || typeof secret !== "string") return null;
+  if (port !== undefined && !(Number.isInteger(port) && (port as number) > 0)) return null;
+  return {
+    home,
+    secret,
+    ...(port === undefined ? {} : { port: port as number }),
+    agents: readAgents(agents),
+    reachesHome: reachesHome === true,
+  };
+}
+
+/** What the engine gets of this computer besides its agents and their environment. */
+export type FromThisComputer = Pick<
+  StartEngineOptions,
+  "computer" | "importFrom" | "setUp" | "tunnel"
+>;
+
+/**
+ * What a start gets of this computer: every one, what it is; only one that reaches the person's
+ * own home, that home to import from, the installs and sign-ins of agents' programs there, and
+ * the person's tunnel program, run with `programs`, the environment the engine's programs get.
+ */
+export function fromThisComputer(
+  reachesHome: boolean,
+  env: NodeJS.ProcessEnv,
+  programs: Readonly<Record<string, string>>,
+  real = { realEngineOptions, setUpStarter, tailscaleStarter, thisComputer },
+): FromThisComputer {
+  if (!reachesHome) return { computer: real.thisComputer() };
+  const { importFrom, computer } = real.realEngineOptions(env);
+  return {
+    computer,
+    importFrom,
+    setUp: { home: importFrom.home, start: real.setUpStarter() },
+    tunnel: real.tailscaleStarter(programs),
+  };
+}
+
+/** The port the engine kept when another program holds it (`PortTakenError`); else undefined. */
+function takenPort(error: unknown): number | undefined {
+  const { code, port } = (error ?? {}) as { code?: unknown; port?: unknown };
+  return code === "PORT_TAKEN" && Number.isInteger(port) ? (port as number) : undefined;
+}
+
+function listen(
+  start: EngineStart,
+  agents: ReadonlyMap<string, AgentAdapter>,
+  env: Readonly<Record<string, string>>,
+  machine: FromThisComputer,
+): Promise<Engine> {
+  const options = { home: start.home, ownerSecret: start.secret, agents, env, ...machine };
+  if (start.port === undefined) return startEngine(options);
+  // Back where it was; elsewhere when another program has taken that port since.
+  return startEngine({ ...options, port: start.port }).catch((error: unknown) =>
+    (error as NodeJS.ErrnoException).code === "EADDRINUSE"
+      ? startEngine(options)
+      : Promise.reject(error),
+  );
+}
+
+/**
+ * Waits for the start on `parent`, runs the engine, and resolves once it has closed: after a stop
+ * on the main process's port, or that port's close, including one that comes while it starts.
+ */
+export function serveEngine(
+  parent: ParentPort,
+  /** The agents for the start's choice; the real ones are made only when it names them. */
+  agents: (choice: EngineAgents) => ReadonlyMap<string, AgentAdapter>,
+  env: () => Readonly<Record<string, string>>,
+  /** What the start gets of this computer, for whether it reaches the person's home. */
+  machine: (
+    reachesHome: boolean,
+    env: Readonly<Record<string, string>>,
+  ) => FromThisComputer = () => ({}),
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    parent.once("message", ({ data, ports }) => {
+      const start = readStart(data);
+      const main = ports[0];
+      if (start === null || main === undefined)
+        return reject(new Error("The engine was started without its start."));
+      let stopped = false;
+      /** A taken port, said to the main process: its stop ends this process with the error. */
+      let failed: { error: unknown } | null = null;
+      const programs = env();
+      const engine = listen(
+        start,
+        agents(start.agents),
+        programs,
+        machine(start.reachesHome, programs),
+      );
+      // A stop during start-up waits for the start, then closes what it started.
+      const stop = () => {
+        if (failed !== null) return reject(failed.error);
+        if (stopped) return;
+        stopped = true;
+        void engine.then((started) => started.close()).then(resolve, reject);
+      };
+      main.on("message", ({ data: message }) => {
+        if ((message as Partial<EngineStop> | null)?.type === "stop") stop();
+      });
+      main.on("close", stop);
+      main.start();
+      engine.then(
+        ({ port, engineId }) => {
+          if (!stopped) main.postMessage({ type: "ready", port, engineId });
+        },
+        (error: unknown) => {
+          const port = takenPort(error);
+          if (stopped || port === undefined) {
+            stopped = true;
+            return reject(error);
+          }
+          stopped = true;
+          failed = { error };
+          main.postMessage({ type: "failed", code: "PORT_TAKEN", port });
+        },
+      );
+    });
+  });
+}
+
+// Only in the utility process Electron started; a test calls `serveEngine` itself.
+const parentPort = (process as { parentPort?: ParentPort }).parentPort;
+if (parentPort !== undefined) {
+  serveEngine(
+    parentPort,
+    (choice) => agentsFor(choice, realAgents, scriptedAgents),
+    () => ownEnvironment(withLoginPath(process.env, process.platform)),
+    (reachesHome, programs) => fromThisComputer(reachesHome, process.env, programs),
+  ).then(
+    () => process.exit(0),
+    (error: unknown) => {
+      process.stderr.write(`[engine] ${error instanceof Error ? error.message : String(error)}\n`);
+      process.exit(1);
+    },
+  );
+}
