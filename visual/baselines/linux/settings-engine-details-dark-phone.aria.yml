@@ -2,7 +2,7 @@
 - dialog "Settings":
   - region "Details":
     - button "Close settings"
-    - button "Back to Computer"
+    - button "Back to This Mac"
     - heading "Details" [level=3]
     - term: Version
     - definition: 2026.10.6

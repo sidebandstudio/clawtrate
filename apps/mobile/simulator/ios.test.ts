@@ -275,6 +275,7 @@ import {
   engineHandedFiles,
   engineInstruction,
   engineLink,
+  enginePicture,
   engineSent,
   engineSkill,
   engineSkills,
@@ -1623,6 +1624,27 @@ describe("the iOS app", () => {
       } finally {
         if (canUnfold) await duoPosture("folded");
       }
+      // A long result list with the keyboard up (#2060), at its start and at its end. Dragging the
+      // list puts the keyboard away, so the end is reached first and the field tapped after.
+      await steps("search-long-list", [
+        typeInto("search-field", "e"),
+        waitFor({ id: "search-option-task:.*" }),
+        waitFor({ id: "search-option-message.*" }, 30_000),
+        still,
+      ]);
+      await shootPostures("search-keyboard-start");
+      await steps("search-long-list-end", [
+        {
+          repeat: {
+            times: 6,
+            commands: [{ swipe: { start: "50%,50%", end: "50%,15%", duration: 400 } }],
+          },
+        },
+        still,
+        tap({ id: "search-field" }),
+        still,
+      ]);
+      await shootPostures("search-keyboard-end");
       await steps("close-task-title-search", [
         tap({ id: "search-cancel" }),
         waitFor({ id: "home" }),
@@ -11814,6 +11836,84 @@ describe("the iOS app", () => {
         launch({ engine: true });
         await steps("engine-bot-picture-ax5", open(true));
         await shoot("engine-bot-picture-ax5", "dark");
+      } finally {
+        textSize("large");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
+    "on the engine: a bot's picture: Change picture saves a creature to the engine, the profile shows it, and the editor opens on it again after a relaunch",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const [ada] = await engineBots(engine.url, engine.credential, ["Ada"]);
+      const change = { id: "profile-change-picture", text: lit("Change Ada's picture") };
+      const save = { id: "profile-edit-save" };
+      const openProfile: Step[] = [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${ada}` }, 60_000),
+        ...openBotTasks(ada!),
+        waitFor({ id: `bot-tasks-${ada}` }, 20_000),
+        tap({ id: "bot-name", text: "Ada" }),
+        waitFor({ id: "bot-profile" }, 20_000),
+        waitFor(change, 30_000),
+      ];
+      // A picker choice is a radio: iOS gives its state only in its words, never as `checked`.
+      const chosen = (id: string) => ({ id, text: "radio button, checked" });
+      // A row under the editor's header counts as in view before it can be pressed.
+      const choose = (id: string): Step[] => [
+        scrollTo({ id }, "DOWN"),
+        ...tapUntilShown({ id }, chosen(id), id),
+      ];
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        for (const [size, color] of [
+          ["large", "pink"],
+          ["accessibility-extra-extra-extra-large", "sky"],
+        ] as const) {
+          const tag = size === "large" ? "default" : "ax5";
+          textSize(size);
+          launch({ fresh: true, engine: true });
+          await steps(`engine-picture-edit-${tag}`, [
+            ...openProfile,
+            tap(change),
+            waitFor(save, 20_000),
+            ...choose("creature-lantern"),
+            ...choose(`creature-${color}`),
+            waitFor({ ...save, enabled: true }),
+          ]);
+          await shoot(`engine-picture-editor-${tag}`, "dark");
+          await steps(`engine-picture-save-${tag}`, [
+            scrollTo(save, "UP"),
+            tap(save),
+            waitGone(save, 60_000),
+            see(change),
+          ]);
+          await until(
+            "the engine holds the phone's creature",
+            async () => {
+              const saved = await enginePicture(engine.url, engine.credential, ada!);
+              const choice = saved === null ? null : choiceFromPicture(saved);
+              return choice?.family === "lantern" && choice.color === color;
+            },
+            60_000,
+          );
+          await shoot(`engine-picture-profile-${tag}`, "dark");
+          // Read again from the engine: the editor opens on the saved creature.
+          launch({ engine: true });
+          await steps(`engine-picture-reopen-${tag}`, [
+            ...openProfile,
+            tap(change),
+            waitFor(save, 20_000),
+            scrollTo(chosen("creature-lantern"), "DOWN"),
+            scrollTo(chosen(`creature-${color}`), "DOWN"),
+            see({ ...save, enabled: false }),
+          ]);
+          await shoot(`engine-picture-reopened-${tag}`, "dark");
+        }
       } finally {
         textSize("large");
         simctlOnce(["ui", env.device, "appearance", "light"]);

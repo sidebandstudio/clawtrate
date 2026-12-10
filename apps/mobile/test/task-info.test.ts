@@ -7,6 +7,8 @@ import { NotAvailable } from "@clawtrate/engine-client";
 import { createElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { initialComputerState, type ComputerPane } from "../../../packages/core/src/computer.ts";
+import { KeyboardPadding } from "../src/components/KeyboardPadding.tsx";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { TaskInfo } from "../src/screens/TaskInfo.tsx";
 import { themeFor, ThemeContext } from "../src/theme/index.ts";
@@ -21,7 +23,7 @@ vi.mock("react-native", async () => ({
   TextInput: "TextInput",
   ActivityIndicator: "ActivityIndicator",
   KeyboardAvoidingView: "KeyboardAvoidingView",
-  Keyboard: { dismiss: () => {} },
+  Keyboard: { dismiss: () => {}, addListener: () => ({ remove: () => {} }) },
   useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
   AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
   AccessibilityInfo: {
@@ -57,6 +59,7 @@ const state: ClawtrateState = {
     tasksRead: { ...stamp, connectedAt: 5 },
   },
 };
+const VIEWER = "viewer-1";
 const drawn: ReactTestRenderer[] = [];
 
 afterEach(() => {
@@ -67,6 +70,7 @@ async function draw(
   task: typeof TASK | typeof MAIN,
   listTaskFiles: () => Promise<unknown>,
   engine: boolean,
+  shown = state,
 ) {
   const send = vi.fn(async (command: BridgeCommand) => {
     if (command.type === "listTaskFiles") return listTaskFiles();
@@ -74,7 +78,8 @@ async function draw(
   });
   const runtime = {
     send,
-    client: { store: { get: () => state, subscribe: () => () => {} } },
+    client: { store: { get: () => shown, subscribe: () => () => {} } },
+    session: { computerViewer: () => VIEWER },
     redact: (text: string) => text,
     readOn: () => null,
     ...(engine && { engine: true }),
@@ -89,7 +94,7 @@ async function draw(
           ThemeContext.Provider,
           { value: themeFor("dark") },
           createElement(TaskInfo, {
-            state,
+            state: shown,
             opened: stamp,
             task: { ...task, status: "idle", updatedAt: 1, preview: null, unread: false },
             bot: BOT,
@@ -120,6 +125,34 @@ const buttons = (renderer: ReactTestRenderer) =>
     .map((node) => node.props.accessibilityLabel as string | undefined);
 
 describe("Task details", () => {
+  it("keeps the computer's login fields above the keyboard as the chat's composer is kept (#2060)", async () => {
+    const signIn: ClawtrateState = {
+      ...state,
+      computer: {
+        ...initialComputerState,
+        desktop: true,
+        panes: {
+          [VIEWER]: {
+            key: TASK.key,
+            desktop: {
+              status: "sign-in",
+              n: 0,
+              asks: "account",
+              refused: false,
+              control: false,
+            },
+          } as ComputerPane,
+        },
+      },
+    };
+    const renderer = await draw(TASK, () => Promise.resolve({ files: [] }), false, signIn);
+    const padding = renderer.root.findByType(KeyboardPadding);
+    const inside = (id: string) =>
+      padding.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+    expect(inside("phone-computer-name")).toHaveLength(1);
+    expect(inside("phone-computer-password")).toHaveLength(1);
+  });
+
   it("says in one grey line that the task's files the engine refuses aren't available yet, with no Try again, Modified, Refresh or Checking…", async () => {
     const renderer = await draw(TASK, () => Promise.reject(new NotAvailable()), true);
     const line = byId(renderer, "task-files-not-yet");

@@ -477,6 +477,17 @@ export function engineSent(url: string, credential: string, key: string) {
   });
 }
 
+/** The bot's picture file as the engine holds it, as a `data:` URL; null for none. */
+export function enginePicture(url: string, credential: string, botId: string) {
+  return asOwner(url, credential, async (client) => {
+    const read = (await client.read("bot.picture", { botId })) as {
+      file: string;
+      bytes: string;
+    } | null;
+    return read === null ? null : `data:image/png;base64,${read.bytes}`;
+  });
+}
+
 /** The link the computer's Clawtrate shows for a new code, made as the owner makes one. */
 export function engineLink(url: string, credential: string): Promise<string> {
   const host = new URL(url).host;

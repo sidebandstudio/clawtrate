@@ -6,7 +6,7 @@
     - button "Accounts"
     - button "General"
     - button "Usage"
-    - button "Computer"
+    - button "Machines"
     - button "Updates"
     - paragraph: Clawtrate 0.1.0
   - region "Accounts":

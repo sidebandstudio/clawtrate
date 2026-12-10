@@ -21,11 +21,12 @@ import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { AccessibilityInfo, AppState, findNodeHandle, Pressable, View } from "react-native";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { formatJson } from "../../../../packages/ui/src/cards/raw-format.ts";
-import { endingOf, turnErrorOf, type TurnErrorEnding } from "../../../../packages/ui/src/live.ts";
+import { endingOf, type TurnErrorEnding } from "../../../../packages/ui/src/live.ts";
 import { scrubValue } from "../presentation/action-details.ts";
 import { COMPOSER_WORDS, refusalWords, sendWait } from "../presentation/composer.ts";
 import {
   ENDING_WORDS as W,
+  turnErrorPlan,
   type RunLineRow,
   type StopNoteRow,
   type TurnErrorRow,
@@ -120,7 +121,7 @@ export function TurnError({
   onToggle: (open: boolean) => void;
 }) {
   const { c } = useTheme();
-  const { client, send, redact } = useRuntime();
+  const { client, send, redact, engine } = useRuntime();
   const [dismissed, setDismissed] = useState(false);
   const [rawOpen, setRawOpen] = useState(false);
   const [payloadOpen, setPayloadOpen] = useState(false);
@@ -191,7 +192,13 @@ export function TurnError({
     const run = transcript?.runs.find((each) => each.id === row.runId);
     const ending = run && endingOf(run, transcript);
     if (!transcript || !run || !ending) return;
-    const said = turnErrorOf(run, ending as TurnErrorEnding, transcript, env.taskKey, env.bot);
+    const said = turnErrorPlan(
+      run,
+      ending as TurnErrorEnding,
+      transcript,
+      env.bot,
+      engine === true,
+    );
     const resend = said.resend;
     if (!resend || said.sending) return;
     const key = env.taskKey;
@@ -273,10 +280,14 @@ export function TurnError({
           fill="button-fill"
           onPress={() => {
             fold(true);
+            // On the engine, held to the engine the chat was opened on, as its other writes are.
             if (row.releases)
-              void send({ type: "dismissNotRun", key: env.taskKey, runId: row.runId }).catch(
-                () => {},
-              );
+              void send({
+                type: "dismissNotRun",
+                key: env.taskKey,
+                runId: row.runId,
+                ...(engine ? { stamp: env.opened } : {}),
+              }).catch(() => {});
           }}
         >
           <CloseIcon color={c["text-muted"]} size={14} />
