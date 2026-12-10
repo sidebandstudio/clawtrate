@@ -20,6 +20,7 @@ import type {
 } from "../types.ts";
 import {
   AGENTS,
+  checkClosedTo,
   checkFast,
   checkLabel,
   checkName,
@@ -33,13 +34,20 @@ import {
   PICTURE_MAX_BASE64,
   type Bot,
   type BotAgent,
+  type BotClosedTo,
   type BotPermissions,
   type BotPicture,
   type PictureInput,
+  withClosedTo,
   withLabel,
 } from "./bot.ts";
-import type { BotFailure, BotStatus, ShellBot } from "../wire/frames.ts";
-import { BotError, isDeviceName } from "./files.ts";
+import {
+  BOT_CONTENT_TOO_LARGE,
+  type BotFailure,
+  type BotStatus,
+  type ShellBot,
+} from "../wire/frames.ts";
+import { asMessage, BotError, isDeviceName } from "./files.ts";
 import { checkInstructions, checkSoul, SOUL_IS_JOB } from "./index.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { nameInLine } from "./make.ts";
@@ -57,6 +65,8 @@ export interface BotRow {
   effort: string | null;
   fast: boolean;
   permissions: BotPermissions;
+  /** The other bots it takes no new task from; null when everyone may message it. */
+  closedTo: BotClosedTo | null;
   /** The subscription it runs on; its agent's default unless one is named. */
   subscription: string;
   createdAt: number;
@@ -104,6 +114,8 @@ const toBot = (row: Row): BotRow => ({
   effort: row.effort === null ? null : String(row.effort),
   fast: row.fast === 1,
   permissions: String(row.permissions) as BotPermissions,
+  closedTo:
+    row.closed_to_json == null ? null : (JSON.parse(String(row.closed_to_json)) as BotClosedTo),
   subscription: row.subscription == null ? String(row.agent) : String(row.subscription),
   createdAt: Number(row.created_at),
   status: String(row.status) as BotStatus,
@@ -118,9 +130,9 @@ const toBot = (row: Row): BotRow => ({
 });
 
 /** The columns a bot's row is read from: not its agent's list, which only `bot.commands` reads. */
-const BOT_COLUMNS = `id, name, label, picture_json, agent, model, effort, fast, permissions, subscription,
-  created_at, status, failure, removed_entry, pending, name_by, previous_name, rename_id,
-  commands_rev, picture_rev`;
+const BOT_COLUMNS = `id, name, label, picture_json, agent, model, effort, fast, permissions,
+  closed_to_json, subscription, created_at, status, failure, removed_entry, pending, name_by,
+  previous_name, rename_id, commands_rev, picture_rev`;
 
 /** Every bot, oldest first. */
 export function listBotRows(db: DatabaseSync): BotRow[] {
@@ -141,6 +153,7 @@ export const toShellBot = (row: BotRow): ShellBot => {
     effort,
     fast,
     permissions,
+    ...withClosedTo(row.closedTo),
     subscription,
     createdAt,
     status,
@@ -256,6 +269,14 @@ const botIdOf = (command: Command): string => {
   if (typeof botId !== "string") throw new BotError("invalid", "a bot is named by its id");
   return botId;
 };
+
+/**
+ * Whether a new bot may not take `id`: a bot has it, or a bot's `closedTo` names it (its bot was
+ * deleted), so a bot made later is on no one's list.
+ */
+const idTaken = (state: StateView, id: string): boolean =>
+  state.bot(id) !== undefined ||
+  state.bots().some(({ closedTo }) => Array.isArray(closedTo) && closedTo.includes(id));
 
 /** The first id from `base` that `taken` does not hold. */
 function freeId(taken: (id: string) => boolean, base: string): string {
@@ -387,15 +408,12 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         (typeof instructions.instructions === "string" ? onWire(instructions.instructions) : 0) +
         (soul === undefined ? 0 : onWire(soul));
       if (carried > BOT_CREATE_CONTENT_MAX_BYTES) {
-        throw new BotError(
-          "too-large",
-          "the picture, job, instructions and soul are too large together",
-        );
+        throw new BotError("too-large", asMessage(BOT_CONTENT_TOO_LARGE));
       }
       const agent = checkOneOf(AGENTS, payload.agent, "agent");
       const subscription = subscriptionFor(state, payload.subscription, agent);
       const bot: Bot = {
-        id: freeId((id) => state.bot(id) !== undefined, folderFor(name)),
+        id: freeId((id) => idTaken(state, id), folderFor(name)),
         name,
         ...withLabel(checkLabel(payload.label ?? null)),
         picture,
@@ -442,7 +460,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const name = checkName(command.payload.name);
       const { label, picture, agent, model, effort, fast, permissions } = source;
       const bot: Bot = {
-        id: freeId((id) => state.bot(id) !== undefined, folderFor(name)),
+        id: freeId((id) => idTaken(state, id), folderFor(name)),
         name,
         ...withLabel(label),
         picture,
@@ -476,6 +494,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         payload: {
           botId: row.id,
           change: { name },
+          closedTo: row.closedTo,
           rename,
           requestId: command.id,
         },
@@ -492,11 +511,12 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         return { refused: NOTHING_TO_UNDO };
       }
       const name = row.previousName;
-      return request(row, ["ready"], ({ id }) => ({
+      return request(row, ["ready"], ({ id, closedTo }) => ({
         kind: "bot.change",
         payload: {
           botId: id,
           change: { name },
+          closedTo,
           rename: { id: command.id, by: "undo", undoes: renameId },
         },
       }));
@@ -514,6 +534,9 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if ("permissions" in payload) {
         change.permissions = checkOneOf(PERMISSIONS, payload.permissions, "permissions");
       }
+      // `[]` (or null) opens it to every bot again.
+      const closing = "closedTo" in payload;
+      const closedTo = closing ? checkClosedTo(payload.closedTo, botIdOf(command)) : null;
       const row = state.bot(botIdOf(command));
       if (row === undefined) return { refused: "That bot does not exist." };
       const agent = (change.agent ?? row.agent) as BotAgent;
@@ -524,17 +547,26 @@ export const BOT_DECIDERS: Record<string, Decider> = {
           : agent === row.agent
             ? undefined
             : agent;
-      if (Object.keys(change).length === 0) {
+      if (Object.keys(change).length === 0 && !closing) {
         if (subscription === undefined) return { refused: "Nothing to change." };
         if (row.status !== "ready") return { refused: `That bot is ${row.status}.` };
         const subscribed = { kind: "bot.subscribed", payload: { botId: row.id, subscription } };
         return { events: [subscribed], effects: [] };
       }
-      // With a new agent, the subscription changes when its bot.json does.
-      return request(row, ["ready"], ({ id }) => ({
+      // With a new agent, the subscription changes when its bot.json does. Who it is closed to
+      // is the record's from now, whatever the file says; the file is written to match.
+      const decided = request(row, ["ready"], ({ id }) => ({
         kind: "bot.change",
-        payload: { botId: id, change, ...(subscription === undefined ? {} : { subscription }) },
+        payload: {
+          botId: id,
+          change,
+          closedTo: closing ? closedTo : row.closedTo,
+          ...(subscription === undefined ? {} : { subscription }),
+        },
       }));
+      if (!closing || "refused" in decided) return decided;
+      const closed = { kind: "bot.closed", payload: { botId: row.id, closedTo } };
+      return { ...decided, events: [...decided.events, closed] };
     }),
 
   "bot.picture": (state, command) =>
@@ -542,7 +574,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const { stored } = storedPicture(command.payload.picture);
       return request(state.bot(botIdOf(command)), ["ready"], (row) => ({
         kind: "bot.picture",
-        payload: { botId: row.id, picture: stored, requestId: command.id },
+        payload: { botId: row.id, picture: stored, closedTo: row.closedTo, requestId: command.id },
       }));
     }),
 
@@ -684,8 +716,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if (state.botWorkWaiting(row.id)) continue;
       if (row.status === "removed") {
         if (bot === undefined) continue;
-        const taken = (id: string) =>
-          state.bot(id) !== undefined || present.has(id) || reserved.has(id);
+        const taken = (id: string) => idTaken(state, id) || present.has(id) || reserved.has(id);
         const id = freeId(taken, row.id);
         reserved.add(id);
         events.push({ kind: "bot.reserved", payload: { bot: { ...bot, id } } });
@@ -711,10 +742,19 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     for (const bot of unknown.values()) {
       events.push({ kind: "bot.adopted", payload: { bot } }, mainTaskCreated(bot.id, newId()));
     }
+    // An adopted folder's id is a new bot's: no list that still named it keeps it.
+    const adopted = new Set(unknown.keys());
+    for (const { id, closedTo } of state.bots()) {
+      if (!Array.isArray(closedTo) || !closedTo.some((each) => adopted.has(each))) continue;
+      const kept = closedTo.filter((each) => !adopted.has(each));
+      const payload = { botId: id, closedTo: kept.length === 0 ? null : kept };
+      events.push({ kind: "bot.closed", payload });
+    }
     return { events, effects };
   },
 };
 
+/** A new row, open to everyone whatever its `bot.json` says: only `bot.closed` closes one. */
 const insertBot = (
   db: DatabaseSync,
   bot: Bot,
@@ -787,6 +827,14 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     forgetCommandsOf(db, String(event.payload.botId));
   },
   "bot.adopted": (db, event) => insertBot(db, botOf(event), "ready"),
+  /** A person's `bot.update` naming `closedTo`, or an id taken off a list: the only writes of it. */
+  "bot.closed"(db, event) {
+    const { botId, closedTo } = event.payload;
+    db.prepare("UPDATE bots SET closed_to_json = ? WHERE id = ?").run(
+      closedTo == null ? null : JSON.stringify(closedTo),
+      String(botId),
+    );
+  },
   "bot.requested"(db, event) {
     db.prepare("UPDATE bots SET pending = pending + 1 WHERE id = ?").run(
       String(event.payload.botId),
