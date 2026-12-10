@@ -262,19 +262,19 @@ jobs:
 
   # Every screenshot test, in the pinned Linux image (visual/linux/), against the text records in
   # visual/baselines/linux/ and the rule checks, with no picture taken (CLAWTRATE_VISUAL_PICTURES
-  # unset), split by test across four runners. This is the screenshot gate; the macos job runs
+  # unset), split by test across eight runners. This is the screenshot gate; the macos job runs
   # the small macOS set.
   visual-linux:
     needs: changes
     if: needs.changes.outputs.visual == 'true'
     runs-on: ubuntu-latest
-    # Four shards and 40 minutes: with three, the first passed 30 minutes as behaviour specs were
-    # added to it and was cancelled at the limit, on a run whose other shards took 19 and 26.
-    timeout-minutes: 40
+    # Eight shards and 25 minutes: the time is the tests themselves (about 20 minutes a shard with
+    # four, pictures or not), so only more runners shorten it; a shard takes about 10 to 12.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v7
       - run: docker build -t clawtrate-visual visual/linux
@@ -284,8 +284,8 @@ jobs:
           key: visual-linux-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: visual-linux-pnpm-
       # The github reporter puts each runner's summary on the run's page, naming each test that
-      # passed only on its retry, so a flaky check is seen without opening three logs.
-      - run: bash visual/linux/run.sh --shard=${{ matrix.shard }}/4 --reporter=list,github
+      # passed only on its retry, so a flaky check is seen without opening eight logs.
+      - run: bash visual/linux/run.sh --shard=${{ matrix.shard }}/8 --reporter=list,github
         env:
           CLAWTRATE_VISUAL_IMAGE: clawtrate-visual
           CLAWTRATE_VISUAL_STORE: ${{ runner.temp }}/pnpm-store
