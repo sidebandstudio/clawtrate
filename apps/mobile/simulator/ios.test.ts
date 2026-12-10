@@ -11836,10 +11836,12 @@ describe("the iOS app", () => {
         waitFor({ id: "bot-profile" }, 20_000),
         waitFor(change, 30_000),
       ];
+      // A picker choice is a radio: iOS gives its state only in its words, never as `checked`.
+      const chosen = (id: string) => ({ id, text: "radio button, checked" });
       // A row under the editor's header counts as in view before it can be pressed.
       const choose = (id: string): Step[] => [
         scrollTo({ id }, "DOWN"),
-        ...tapUntilShown({ id }, { id, checked: true }, id),
+        ...tapUntilShown({ id }, chosen(id), id),
       ];
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
@@ -11881,8 +11883,8 @@ describe("the iOS app", () => {
             ...openProfile,
             tap(change),
             waitFor(save, 20_000),
-            scrollTo({ id: "creature-lantern", checked: true }, "DOWN"),
-            scrollTo({ id: `creature-${color}`, checked: true }, "DOWN"),
+            scrollTo(chosen("creature-lantern"), "DOWN"),
+            scrollTo(chosen(`creature-${color}`), "DOWN"),
             see({ ...save, enabled: false }),
           ]);
           await shoot(`engine-picture-reopened-${tag}`, "dark");
