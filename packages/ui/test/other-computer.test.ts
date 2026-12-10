@@ -15,7 +15,13 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { connectProblem, ConnectOtherBody, OTHER_WORDS } from "../src/OtherComputer.tsx";
+import {
+  connectProblem,
+  ConnectOtherBody,
+  isTailscaleHost,
+  OTHER_WORDS,
+  OtherComputerCover,
+} from "../src/OtherComputer.tsx";
 import { Settings } from "../src/Settings.tsx";
 
 vi.mock("react", async (importOriginal) => {
@@ -203,9 +209,12 @@ describe("Settings › Computer", () => {
 
   it("says it can't reach that computer, and that it was let go there", () => {
     const trying = computerSection(studio({ status: "reconnecting" }));
-    expect(trying).toContain("Can't reach studio");
-    expect(trying).toContain("Clawtrate keeps trying. Your bots carry on there meanwhile.");
+    expect(trying).toContain("Can't reach studio<");
+    expect(trying).toContain("Clawtrate keeps trying. Your bots keep running there.");
+    expect(trying).toContain("Check that studio is on and online.");
     expect(trying).toContain(">Reconnecting…<");
+    expect(trying).toContain(">Try now<");
+    // Settings › Computer keeps the way back to this Mac.
     expect(trying).toContain("Use this Mac instead");
     const ended = computerSection(
       studio({
@@ -218,6 +227,67 @@ describe("Settings › Computer", () => {
       "It was removed there, or went unused for 30 days. To use it again, paste a new setup code.",
     );
     expect(ended).toContain("Paste a setup code");
+    expect(ended).toContain("Use this Mac instead");
+  });
+
+  it("covers the window with one thing to do, and no way back to an empty Mac", () => {
+    const cover = (connection: ConnectionState) =>
+      unescape(
+        renderToStaticMarkup(
+          createElement(BridgeProvider, {
+            bridge: bridgeOf({ ...initialState, connection }),
+            children: createElement(OtherComputerCover, { connection }),
+          }),
+        ),
+      );
+    const trying = cover(studio({ status: "reconnecting" }));
+    expect(trying).toContain(">Try now<");
+    expect(trying).not.toContain("Use this Mac instead");
+    const tailnet = cover(
+      studio({
+        status: "reconnecting",
+        otherComputer: {
+          name: "studio",
+          host: "studio.example-tailnet.ts.net",
+          current: true,
+          here: "this Mac",
+        },
+      }),
+    );
+    expect(tailnet).toContain("Check that studio is on and connected to Tailscale.");
+    const ended = cover(
+      studio({
+        status: "error",
+        error: { code: "DEVICE_SESSION_ENDED", message: "", hint: null },
+      }),
+    );
+    expect(ended).toContain(">Paste a setup code<");
+    expect(ended).not.toContain("Use this Mac instead");
+    expect(ended.match(/<button/g)).toHaveLength(1);
+  });
+
+  it("knows a Tailscale address by its name or its range, and nothing else", () => {
+    // Private-range addresses are built from their parts: no tracked file carries one.
+    const v4 = (...parts: number[]) => parts.join(".");
+    const v6 = (...groups: string[]) => groups.join(":");
+    for (const host of [
+      "studio.example-tailnet.ts.net",
+      "Studio.Example-Tailnet.TS.NET:443",
+      v4(100, 64, 0, 1),
+      `${v4(100, 127, 255, 254)}:4410`,
+      `[${v6("fd7a", "115c", "a1e0", "", "1")}]:443`,
+      `[${v6("FD7A", "115C", "A1E0", "", "1")}]`,
+    ])
+      expect(isTailscaleHost(host), host).toBe(true);
+    for (const host of [
+      "studio.example.net",
+      "ts.net.example.com",
+      v4(100, 63, 255, 255),
+      v4(100, 128, 0, 1),
+      `${v4(10, 0, 0, 5)}:4410`,
+      `[${v6("fd7a", "115c", "a1e1", "", "1")}]:443`,
+    ])
+      expect(isTailscaleHost(host), host).toBe(false);
   });
 
   it("leaves a gateway's Computer as it was", () => {

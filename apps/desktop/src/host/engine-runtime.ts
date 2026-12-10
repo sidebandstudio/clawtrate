@@ -42,12 +42,12 @@ export function windowSession(
   const session = createEngineSession(client, policy);
   return {
     ...session,
-    apply: (command) =>
-      HOST_ONLY.has(command.type)
-        ? Promise.reject(new NotAvailable())
-        : !ownRetry && command.type === "retry"
-          ? Promise.resolve(undefined as never)
-          : session.apply(command),
+    apply: (command) => {
+      if (HOST_ONLY.has(command.type)) return Promise.reject(new NotAvailable());
+      if (command.type !== "retry") return session.apply(command);
+      if (ownRetry) client.retry();
+      return Promise.resolve(undefined as never);
+    },
   };
 }
 

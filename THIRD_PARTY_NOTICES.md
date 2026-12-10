@@ -249,6 +249,12 @@ SOFTWARE.
 | Lobe Icons (https://github.com/lobehub/lobe-icons)                         | OpenAI, xAI                                              | `packages/ui/src/bots/logos/ProviderLogo.tsx` | MIT                                                                |
 | GitHub Primer Octicons (https://primer.style/foundations/icons/copilot-24) | GitHub Copilot                                           | `packages/ui/src/bots/logos/ProviderLogo.tsx` | MIT                                                                |
 | Simple Icons (https://simpleicons.org)                                     | Claude, MiniMax, OpenRouter, OpenCode, Ollama, LM Studio | `packages/ui/src/bots/logos/ProviderLogo.tsx` | CC0 1.0 (MiniMax under MiniMax's own terms, simple-icons PR 13982) |
+| Claude Code logo, from Rune Icons (https://github.com/Runeicons/runeicons) | Claude Code                                              | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
+| Codex logo, from Rune Icons (https://github.com/Runeicons/runeicons)       | Codex                                                    | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
+| Hermes logo, from Rune Icons (https://github.com/Runeicons/runeicons)      | Hermes                                                   | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
+| Tailscale logo, from Rune Icons (https://github.com/Runeicons/runeicons)   | Tailscale                                                | `packages/ui/src/agent-logos.ts`              | CC0 1.0                                                            |
+| Anthropic logo, from Rune Icons (https://github.com/Runeicons/runeicons)   | Anthropic                                                | `packages/ui/src/agent-logos.ts`              | CC0 1.0                                                            |
+| OpenClaw logo (https://github.com/openclaw/openclaw)                       | OpenClaw                                                 | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
 
 ### T3 Code logo
 
@@ -339,6 +345,64 @@ SOFTWARE.
 Source: https://simpleicons.org (simple-icons 16.38.1 (icons/claude.svg, icons/minimax.svg, icons/openrouter.svg, icons/opencode.svg, icons/ollama.svg, icons/lmstudio.svg)).
 
 Simple Icons distributes its icon paths under CC0 1.0, except where an upstream mark carries its own terms (MiniMax, recorded in simple-icons PR 13982). Brand marks remain trademarks of their respective owners.
+
+### Claude Code logo, from Rune Icons
+
+Source: https://github.com/Runeicons/runeicons (public/brand-logos/claude-code.svg at 0da26cdcd739, licence as constants/brand-logos.ts lists it: MIT).
+
+Rune Icons lists this logo as published under MIT (constants/brand-logos.ts). It is not covered by Rune Icons' own licence, and it remains a mark of its owner, shown only to identify the program.
+
+### Codex logo, from Rune Icons
+
+Source: https://github.com/Runeicons/runeicons (public/brand-logos/codex-openai.svg at 0da26cdcd739, licence as constants/brand-logos.ts lists it: MIT).
+
+Rune Icons lists this logo as published under MIT (constants/brand-logos.ts). It is not covered by Rune Icons' own licence, and it remains a mark of its owner, shown only to identify the program.
+
+### Hermes logo, from Rune Icons
+
+Source: https://github.com/Runeicons/runeicons (public/brand-logos/nousresearch-hermes.svg at 0da26cdcd739, licence as constants/brand-logos.ts lists it: MIT).
+
+Rune Icons lists this logo as published under MIT (constants/brand-logos.ts). It is not covered by Rune Icons' own licence, and it remains a mark of its owner, shown only to identify the program.
+
+### Tailscale logo, from Rune Icons
+
+Source: https://github.com/Runeicons/runeicons (public/brand-logos/tailscale.svg at 0da26cdcd739, licence as constants/brand-logos.ts lists it: CC0-1.0).
+
+Rune Icons lists this logo as published under CC0 1.0 (constants/brand-logos.ts). It is not covered by Rune Icons' own licence, and it remains a mark of its owner, shown only to identify the program.
+
+### Anthropic logo, from Rune Icons
+
+Source: https://github.com/Runeicons/runeicons (public/brand-logos/anthropic.svg at 0da26cdcd739, licence as constants/brand-logos.ts lists it: CC0-1.0).
+
+Rune Icons lists this logo as published under CC0 1.0 (constants/brand-logos.ts). It is not covered by Rune Icons' own licence, and it remains a mark of its owner, shown only to identify the program.
+
+### OpenClaw logo
+
+Source: https://github.com/openclaw/openclaw (ui/public/favicon.svg at e44c89bdee5f, drawn at rest with its gradient as one colour).
+
+```text
+MIT License
+
+Copyright (c) 2026 OpenClaw Foundation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## Embedded fonts and shipped runtime libraries
 
