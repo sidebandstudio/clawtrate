@@ -18,6 +18,7 @@ import {
   MACHINE_WORDS as W,
   stoppedAt,
   stopWords,
+  unknownStop,
   type LinePart,
   type StopWords,
 } from "./machine-words.ts";
@@ -332,10 +333,12 @@ const textOf = (result: unknown, field: string): string | null => {
 export function RunSteps({ run, here }: { run: MachineRun; here: string }) {
   const { name, results } = run;
   const index = Math.max(0, MACHINE_STEPS.indexOf(run.step as (typeof MACHINE_STEPS)[number]));
-  const at = (step: number) => (step < index ? "done" : step === index ? "now" : "later");
+  const at = (step: number) =>
+    step < index ? ("done" as const) : step === index ? ("now" as const) : ("later" as const);
   const user = textOf(results.reach, "user");
   const kept = results.keepRunning;
   const phone = kept?.state === "running" && (kept as { phone?: unknown }).phone != null;
+  const titles = W.steps(name, here);
   const shown = (step: number) =>
     at(step) === "now" && <ShowRuns key={run.step} step={MACHINE_STEPS[step]!} />;
   return (
@@ -351,19 +354,24 @@ export function RunSteps({ run, here }: { run: MachineRun; here: string }) {
           </div>
         </div>
         <ol className="fr-steps">
-          {/* Its title says it is connected: nothing until it is. */}
           <Step
             n={1}
             at={at(0)}
-            title={at(0) === "done" ? W.connected : undefined}
-            line={at(0) === "done" && user ? W.connectedLine(user) : undefined}
+            title={titles[0]![at(0)]}
+            line={
+              at(0) === "now"
+                ? W.connectingLine
+                : at(0) === "done" && user
+                  ? W.connectedLine(user)
+                  : undefined
+            }
           >
             {shown(0)}
           </Step>
           <Step
             n={2}
             at={at(1)}
-            title={at(1) === "now" ? W.installing(name) : W.installing(name).replace(/…$/, "")}
+            title={titles[1]![at(1)]}
             line={at(1) === "later" ? undefined : W.installingLine}
           >
             {shown(1)}
@@ -371,7 +379,7 @@ export function RunSteps({ run, here }: { run: MachineRun; here: string }) {
           <Step
             n={3}
             at={at(2)}
-            title={W.keepRunning}
+            title={titles[2]![at(2)]}
             line={
               kept?.state === "no-session"
                 ? W.noSession(name)
@@ -382,7 +390,7 @@ export function RunSteps({ run, here }: { run: MachineRun; here: string }) {
           >
             {shown(2)}
           </Step>
-          <Step n={4} at={at(3)} title={W.connect(here)}>
+          <Step n={4} at={at(3)} title={titles[3]![at(3)]}>
             {shown(3)}
           </Step>
         </ol>
@@ -393,18 +401,16 @@ export function RunSteps({ run, here }: { run: MachineRun; here: string }) {
 
 /** Panel 5: what stopped the run, then the one thing to do. */
 export function RunStopped({
-  run,
   words,
   titleId,
   onAgain,
 }: {
-  run: MachineRun;
-  words: StopWords | null;
+  words: StopWords;
   titleId: string;
   onAgain: () => void;
 }) {
   const infoId = useId();
-  const button = words === null ? "tryAgain" : words.button;
+  const { button } = words;
   return (
     <ul className="fr-card">
       <li className="fr-agent">
@@ -414,20 +420,20 @@ export function RunStopped({
           </Mark>
           <div className="fr-grow">
             <h2 className="fr-name wbl-title" id={titleId} tabIndex={-1}>
-              {words?.title ?? run.name}
-              {words?.info && <InfoTip id={infoId} about={words.title} />}
+              {words.title}
+              {words.info && <InfoTip id={infoId} about={words.title} />}
             </h2>
-            {words?.info && (
+            {words.info && (
               <InfoCard id={infoId}>
                 <Line parts={words.info} />
               </InfoCard>
             )}
-            {words?.line && (
+            {words.line && (
               <p className="fr-line">
                 <Line parts={words.line} />
               </p>
             )}
-            {words?.code && <Code line={words.code} />}
+            {words.code && <Code line={words.code} />}
             {button && (
               <div className="fr-acts">
                 <Button primary onClick={onAgain}>
@@ -435,7 +441,7 @@ export function RunStopped({
                 </Button>
               </div>
             )}
-            {words?.shown && (
+            {words.shown && (
               <div className="fr-acts">
                 <ShowRuns step={words.shown} open />
               </div>
@@ -491,9 +497,11 @@ export function WhereBotsLive({
   const mine = view.at === "run" && run?.name === view.name ? run : null;
   const stop = mine?.status === "stopped" ? stoppedAt(mine) : null;
   const words =
-    mine && mine.status === "stopped" && stop
-      ? stopWords(mine, stop, here, tailscaleName(mine.name, found))
-      : null;
+    mine?.status !== "stopped"
+      ? null
+      : stop
+        ? stopWords(mine, stop, here, tailscaleName(mine.name, found))
+        : unknownStop(mine.name);
   // A name ssh can't use, or a Windows machine: said under the field, where another can be typed.
   const field = view.at === "add" ? { name: view.name, refusal: null } : null;
   const refused =
@@ -517,9 +525,8 @@ export function WhereBotsLive({
           testId="machine-run"
         >
           <div className="fr-page">
-            {shown.status === "stopped" ? (
+            {words ? (
               <RunStopped
-                run={shown}
                 words={words}
                 titleId="machine-run-title"
                 onAgain={() => add(shown.name)}

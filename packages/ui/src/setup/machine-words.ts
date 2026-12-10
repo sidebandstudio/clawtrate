@@ -36,16 +36,28 @@ export const MACHINE_WORDS = {
   runsWindows: (name: string) => `${name} runs Windows. Clawtrate can't run bots on Windows yet.`,
   // Setup, a step at a time.
   step: (n: number) => `Step ${n} of 4`,
-  connected: "Connected over SSH",
+  /** Each step's title before it starts, while it runs, and once it is done. */
+  steps: (name: string, here: string) => [
+    { later: "Connect over SSH", now: "Connecting over SSH…", done: "Connected over SSH" },
+    {
+      later: `Install Clawtrate on ${name}`,
+      now: `Installing Clawtrate on ${name}…`,
+      done: `Installed on ${name}`,
+    },
+    { later: "Keep it running", now: "Setting it to keep running…", done: "Set to keep running" },
+    {
+      later: `Connect ${here}`,
+      now: `Connecting ${here}…`,
+      done: `${sentence(here)} is connected`,
+    },
+  ],
+  connectingLine: "With your own SSH setup.",
   connectedLine: (user: string) => `As ${user}, with your own SSH setup.`,
-  installing: (name: string) => `Installing Clawtrate on ${name}…`,
   installingLine: "In your own folder there. Nothing needs admin rights.",
   showRuns: "Show what runs",
-  keepRunning: "Keep it running",
   keepRunningLine: (name: string) => `It starts with ${name} and keeps going.`,
   phone: "Where Tailscale is on, your phone can reach it too.",
   noSession: (name: string) => `Set up. It starts each time you sign in on ${name}.`,
-  connect: (here: string) => `Connect ${here}`,
   leave: "You can leave this page. Setup carries on.",
   tryAgain: "Try again",
   installAgain: "Install again",
@@ -98,6 +110,7 @@ export const MACHINE_WORDS = {
   signInThere: (name: string) =>
     `It starts when you sign in on ${name}. Sign in there, then press Try again.`,
   connectFailed: (here: string, name: string) => `Couldn't connect ${here} to ${name}.`,
+  couldntSetUp: (name: string) => `Couldn't set up ${name}.`,
 } as const;
 
 const W = MACHINE_WORDS;
@@ -148,16 +161,23 @@ export function stoppedAt(run: MachineRun): { call: MachineCall; result: Machine
   return null;
 }
 
+/** What a run that stopped says when the table has no line for why: it couldn't set it up. */
+export const unknownStop = (name: string): StopWords => ({
+  title: W.couldntSetUp(name),
+  line: [W.pressTryAgain],
+  button: "tryAgain",
+});
+
 /**
- * The desk's words for the result a run stopped at, or null for a state the desk has none for.
- * `tailscale`: the name is one ssh reaches over Tailscale.
+ * The desk's words for the result a run stopped at; `unknownStop`'s for a state the table has none
+ * for. `tailscale`: the name is one ssh reaches over Tailscale.
  */
 export function stopWords(
   run: MachineRun,
   stop: { call: MachineCall; result: MachineResult },
   here: string,
   tailscale: boolean,
-): StopWords | null {
+): StopWords {
   const { name } = run;
   const { call, result } = stop;
   const ssh = { command: `ssh ${name}` };
@@ -238,6 +258,6 @@ export function stopWords(
     case "connect-failed":
       return { title: W.connectFailed(here, name), line: [W.pressTryAgain], ...tryAgain };
     default:
-      return null;
+      return unknownStop(name);
   }
 }

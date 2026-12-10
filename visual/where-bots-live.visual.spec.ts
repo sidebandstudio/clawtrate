@@ -157,11 +157,21 @@ const RUNNING = {
 };
 
 /** Each step running, with the results before it. */
-const STEPS: [number, string, Record<string, unknown>][] = [
-  [1, "connected", {}],
-  [2, "installing", { reach: REACHED, look: LOOKED }],
-  [3, "keep-running", { reach: REACHED, look: LOOKED, install: INSTALLED }],
-  [4, "connect", { reach: REACHED, look: LOOKED, install: INSTALLED, keepRunning: RUNNING }],
+const STEPS: [number, string, Record<string, unknown>, string][] = [
+  [1, "connected", {}, "Connecting over SSH…"],
+  [2, "installing", { reach: REACHED, look: LOOKED }, "Installing Clawtrate on studio…"],
+  [
+    3,
+    "keep-running",
+    { reach: REACHED, look: LOOKED, install: INSTALLED },
+    "Setting it to keep running…",
+  ],
+  [
+    4,
+    "connect",
+    { reach: REACHED, look: LOOKED, install: INSTALLED, keepRunning: RUNNING },
+    "Connecting this Mac…",
+  ],
 ];
 
 /** Each stopped state the desk has words for, by the results it stopped with. */
@@ -258,6 +268,11 @@ const STOPS: [string, Record<string, unknown>, string][] = [
     },
     "Couldn't connect this Mac to homelab.",
   ],
+  [
+    "unknown",
+    { reach: REACHED, look: LOOKED, install: { state: "a-state-the-table-has-not" } },
+    "Couldn't set up homelab.",
+  ],
 ];
 
 /** The app on the machine once its run is done: the first run goes on there. */
@@ -337,7 +352,7 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("bad-name"));
       });
 
-      for (const [n, step, results] of STEPS)
+      for (const [n, step, results, title] of STEPS)
         test(`2: step ${n} of 4 running`, async ({ page }) => {
           await open(page, FOUND, theme);
           await page.getByRole("button", { name: "Use studio" }).click();
@@ -345,6 +360,7 @@ for (const theme of ["dark", "light"] as const) {
           await machineRun(page, run("studio", step, "running", results));
           const shown = page.getByTestId("machine-run");
           await expect(shown.getByText(`Step ${n} of 4`)).toBeVisible();
+          await expect(shown.getByText(title, { exact: true })).toBeVisible();
           await expect(shown.getByText("You can leave this page. Setup carries on.")).toBeVisible();
           await picture(page, name(`step-${n}`));
         });
