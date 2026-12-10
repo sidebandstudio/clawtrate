@@ -50,6 +50,16 @@ describe("a card for one of the engine's tools", () => {
     expect(engineToolPrompt("schedule_check_in", at)).toBe(
       "Schedule a routine: Wish them luck, at 2026-12-24T09:00:00+01:00",
     );
+    const named = { text: "Look at the build", every_minutes: 60, name: "Hourly\nbuild" };
+    expect(engineToolPrompt("schedule_check_in", { ...named, new_task_each_time: true })).toBe(
+      'Schedule a routine "Hourly build": Look at the build, every 60 minutes, a new task each time',
+    );
+    expect(engineToolPrompt("schedule_check_in", { ...named, new_task_each_time: false })).toBe(
+      'Schedule a routine "Hourly build": Look at the build, every 60 minutes',
+    );
+    expect(engineToolPrompt("schedule_check_in", { name: "  ", new_task_each_time: true })).toBe(
+      "Schedule a routine, a new task each time",
+    );
     const cron = { text: "Standup notes", cron: "0 8 * * 1-5", time_zone: "Europe/Berlin" };
     expect(engineToolPrompt("schedule_check_in", cron)).toBe(
       "Schedule a routine: Standup notes, on 0 8 * * 1-5 (Europe/Berlin)",
@@ -78,6 +88,16 @@ describe("a card for one of the engine's tools", () => {
     );
     const broken = engineToolPrompt("make_bot", { name: "Sc\nout‮", job: "one\r\ntwo\u0007" });
     expect(broken).toBe("Make a bot named Sc out: one two");
+    const longest = engineToolPrompt("schedule_check_in", {
+      name: "n".repeat(500),
+      text: "t".repeat(500),
+      at: "a".repeat(500),
+      new_task_each_time: true,
+    });
+    expect(longest).toBe(
+      `Schedule a routine "${"n".repeat(CARD_NAME_MAX_CHARS)}": ${"t".repeat(CARD_WORDS_MAX_CHARS)}…, ` +
+        `at ${"a".repeat(CARD_NAME_MAX_CHARS)}, a new task each time`,
+    );
     const unbroken = engineToolPrompt("schedule_check_in", { text: "x".repeat(500), cron: "* *" });
     expect(unbroken).toBe(`Schedule a routine: ${"x".repeat(CARD_WORDS_MAX_CHARS)}…, on * *`);
   });

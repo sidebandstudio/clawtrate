@@ -113,9 +113,12 @@ export function engineToolPrompt(
       );
     }
     case "schedule_check_in": {
-      const what = joined("Schedule a routine", firstWords(input.text));
-      const time = when(input);
-      return time === undefined ? what : `${what}, ${time}`;
+      const name = quoted(input.name);
+      const head = name === undefined ? "Schedule a routine" : `Schedule a routine ${name}`;
+      const each = input.new_task_each_time === true ? "a new task each time" : undefined;
+      return [joined(head, firstWords(input.text)), when(input), each]
+        .filter((part) => part !== undefined)
+        .join(", ");
     }
     default: {
       const text = firstWords(Object.values(input).find((value) => firstWords(value)));
