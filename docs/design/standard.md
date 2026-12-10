@@ -25,6 +25,10 @@ The one list every screen is built and checked against, on the desktop and the i
 13. Amber means something needs you: a question, an approval, a sign-in that has run out. A triangle means something went wrong or cannot be undone. A state that is merely so takes neither.
 14. A card with one row that carries the card's name has no label above it.
 
+<!-- numbered across the sections -->
+
+24. A card of one line is centred on its icon; a card of more lines starts level with the icon's top.
+
 ## Words
 
 15. The state first, then what to do. A confirmation is titled by what it asks.
@@ -33,6 +37,10 @@ The one list every screen is built and checked against, on the desktop and the i
 18. No inside words on the first level: no ids, no model paths, none of the gateway's own labels. They live one level down. A model goes by its short name.
 19. One name for one thing, everywhere it appears.
 20. A card carries one grey sentence, which may wrap on a narrow screen. In a card of steps, the top row and each step may each carry one. A second sentence of explanation sits behind an "i".
+
+<!-- numbered across the sections -->
+
+25. A copyable command wraps only between words: never at a hyphen or inside a word, unless one word alone is longer than the line. Copy copies it exactly.
 
 ## Motion
 

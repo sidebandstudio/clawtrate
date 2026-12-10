@@ -1681,6 +1681,7 @@ export function NewBot({
           placeholder="Name"
           value={draft.name}
           aria-invalid={nameRefused ? true : undefined}
+          data-refused={nameRefused ? "" : undefined}
           aria-describedby={nameRefused ? "b-name-error" : undefined}
           onChange={(event) => {
             setDraft((was) => ({ ...was, name: event.target.value }));

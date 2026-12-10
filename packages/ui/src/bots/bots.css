@@ -242,14 +242,6 @@
   text-align: center;
 }
 
-/* A name the engine refused: its ring in the error colour until the name is edited. */
-.b-name[aria-invalid="true"]:focus,
-.b-copy-name[aria-invalid="true"]:focus {
-  box-shadow:
-    0 0 0 2px var(--bg),
-    0 0 0 4px var(--danger);
-}
-
 /* new: a bot's job in its Settings: one row whose text wraps, changed in place. */
 .b-job-fact > div {
   flex-wrap: wrap;
@@ -2213,11 +2205,6 @@ button.b-open > .icon {
 
 .b-tab .command-line {
   margin: 0 0 8px;
-}
-
-/* A command breaks between words, never inside a flag. */
-.b-tok {
-  white-space: nowrap;
 }
 
 .b-tab .command-line code,
