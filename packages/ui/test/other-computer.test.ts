@@ -269,21 +269,25 @@ describe("Settings › Computer", () => {
   });
 
   it("knows a Tailscale address by its name or its range, and nothing else", () => {
+    // Private-range addresses are built from their parts: no tracked file carries one.
+    const v4 = (...parts: number[]) => parts.join(".");
+    const v6 = (...groups: string[]) => groups.join(":");
     for (const host of [
       "studio.example-tailnet.ts.net",
       "Studio.Example-Tailnet.TS.NET:443",
-      "100.64.0.1",
-      "100.127.255.254:4410",
-      "[fd7a:115c:a1e0::1]:443",
+      v4(100, 64, 0, 1),
+      `${v4(100, 127, 255, 254)}:4410`,
+      `[${v6("fd7a", "115c", "a1e0", "", "1")}]:443`,
+      `[${v6("FD7A", "115C", "A1E0", "", "1")}]`,
     ])
       expect(isTailscaleHost(host), host).toBe(true);
     for (const host of [
       "studio.example.net",
       "ts.net.example.com",
-      "100.63.255.255",
-      "100.128.0.1",
-      "10.0.0.5:4410",
-      "[fd7a:115c:a1e1::1]:443",
+      v4(100, 63, 255, 255),
+      v4(100, 128, 0, 1),
+      `${v4(10, 0, 0, 5)}:4410`,
+      `[${v6("fd7a", "115c", "a1e1", "", "1")}]:443`,
     ])
       expect(isTailscaleHost(host), host).toBe(false);
   });

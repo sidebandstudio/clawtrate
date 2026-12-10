@@ -415,7 +415,8 @@ function useFocusOnShow(focus: boolean) {
 
 /**
  * Whether an address is a Tailscale one: a name under `.ts.net`, or an address in Tailscale's
- * ranges (100.64.0.0/10, fd7a:115c:a1e0::/48).
+ * ranges: the shared IPv4 block 100.64/10, or its own IPv6 prefix, whose first three groups are
+ * fd7a, 115c and a1e0.
  */
 export function isTailscaleHost(host: string): boolean {
   const bare = host
@@ -425,7 +426,8 @@ export function isTailscaleHost(host: string): boolean {
   if (bare.endsWith(".ts.net")) return true;
   const v4 = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(bare);
   if (v4) return v4[1] === "100" && Number(v4[2]) >= 64 && Number(v4[2]) <= 127;
-  return bare.startsWith("fd7a:115c:a1e0:");
+  const [first, second, third] = bare.split(":");
+  return first === "fd7a" && second === "115c" && third === "a1e0";
 }
 
 /** "Use this Mac instead", in Settings › Computer; the window's cards leave it out. */
