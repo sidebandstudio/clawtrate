@@ -276,7 +276,7 @@ import {
   engineSubscription,
   engineTask,
   engineTasks,
-  enginePicture,
+  engineSetPicture,
   engineStop,
   engineWorking,
   HANDED,
@@ -11436,9 +11436,9 @@ describe("the iOS app", () => {
         "Moss",
         "Fern",
       ]);
-      await enginePicture(url, credential, otto!, pictureWithChoice(photo, shellfolk)!);
-      await enginePicture(url, credential, pip!, pictureWithChoice(photo, lantern)!);
-      await enginePicture(url, credential, marlow!, photo);
+      await engineSetPicture(url, credential, otto!, pictureWithChoice(photo, shellfolk)!);
+      await engineSetPicture(url, credential, pip!, pictureWithChoice(photo, lantern)!);
+      await engineSetPicture(url, credential, marlow!, photo);
       const earlier = await engineTask(
         url,
         credential,

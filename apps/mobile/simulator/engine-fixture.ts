@@ -436,7 +436,7 @@ export function engineTasks(url: string, credential: string, botId: string, coun
 }
 
 /** Gives the bot a picture, a PNG data URL, as the owner does from its profile. */
-export function enginePicture(url: string, credential: string, botId: string, avatar: string) {
+export function engineSetPicture(url: string, credential: string, botId: string, avatar: string) {
   return asOwner(url, credential, async (client, session) => {
     const { gatewayId, target } = client.state.connection;
     const { confirmed } = await session.apply({
