@@ -297,6 +297,21 @@ const idTaken = (state: StateView, id: string): boolean =>
   state.bot(id) !== undefined ||
   state.bots().some(({ closedTo }) => Array.isArray(closedTo) && closedTo.includes(id));
 
+/**
+ * Whether two bots' names are one name: another case of the same letters is the same, as
+ * `message_bot` finds a bot by its name.
+ */
+export const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+
+/** A bot other than `self` that has `name`; a removed bot's name is free. */
+const namedOther = (state: StateView, name: string, self?: string): BotRow | undefined =>
+  state
+    .bots()
+    .find((row) => row.id !== self && row.status !== "removed" && sameName(row.name, name));
+
+/** Why a bot may not take a name another bot has, naming it as that bot has it. */
+const nameTaken = (other: BotRow): string => `Another bot is already called ${other.name}.`;
+
 /** The first id from `base` that `taken` does not hold. */
 function freeId(taken: (id: string) => boolean, base: string): string {
   for (let n = 1; ; n++) {
@@ -518,65 +533,79 @@ function catchUp(state: StateView, command: Command, decided: Decision): Decisio
   };
 }
 
+/**
+ * A new bot from the command's payload. Its name is one no other bot has, but for `anyName`: an
+ * import brings a bot in with the name it had.
+ */
+export function createBot(
+  state: StateView,
+  command: Command,
+  newId: () => string,
+  anyName = false,
+): Decision {
+  return decide(() => {
+    const { payload } = command;
+    const name = checkName(payload.name);
+    const other = anyName ? undefined : namedOther(state, name);
+    if (other !== undefined) return { refused: nameTaken(other) };
+    // A bot's job is its `SOUL.md`: a soul given is the job, and no other is taken beside it.
+    const soul = payload.soul == null ? undefined : checkSoul(payload.soul);
+    const { job } = payload;
+    if (soul === undefined && typeof job !== "string") {
+      throw new BotError("invalid", "a bot's job is text");
+    }
+    if (soul !== undefined && job != null && (typeof job !== "string" || job.trim() !== "")) {
+      throw new BotError("invalid", SOUL_IS_JOB);
+    }
+    if (typeof job === "string" && Buffer.byteLength(job) > JOB_MAX_BYTES) {
+      throw new BotError("too-large", "the job is too long");
+    }
+    const instructions = instructionsOf(state, payload);
+    const { picture, stored } = storedPicture(payload.picture);
+    const carried =
+      (typeof stored?.bytes === "string" ? stored.bytes.length : 0) +
+      (typeof job === "string" ? onWire(job) : 0) +
+      (typeof instructions.instructions === "string" ? onWire(instructions.instructions) : 0) +
+      (soul === undefined ? 0 : onWire(soul));
+    if (carried > BOT_CREATE_CONTENT_MAX_BYTES) {
+      throw new BotError("too-large", asMessage(BOT_CONTENT_TOO_LARGE));
+    }
+    const agent = checkOneOf(AGENTS, payload.agent, "agent");
+    const subscription = subscriptionFor(state, payload.subscription, agent);
+    const bot: Bot = {
+      id: freeId((id) => idTaken(state, id), folderFor(name)),
+      name,
+      ...withLabel(checkLabel(payload.label ?? null)),
+      picture,
+      agent,
+      model: checkSetting(payload.model ?? null, "model"),
+      effort: checkSetting(payload.effort ?? null, "effort"),
+      fast: checkFast(payload.fast ?? false),
+      permissions: checkOneOf(PERMISSIONS, payload.permissions ?? "full", "permissions"),
+      createdAt: command.at,
+    };
+    // The job, the instructions and the soul stay in the work's payload until it settles, never
+    // in an event.
+    const work = {
+      ...bot,
+      botId: bot.id,
+      picture: stored,
+      ...instructions,
+      ...(soul === undefined ? { job } : { soul }),
+    };
+    return {
+      events: [
+        { kind: "bot.reserved", payload: { bot, subscription } },
+        mainTaskCreated(bot.id, newId()),
+      ],
+      effects: [{ kind: "bot.create", payload: work }],
+      made: [bot.id],
+    };
+  });
+}
+
 export const BOT_DECIDERS: Record<string, Decider> = {
-  "bot.create": (state, command, newId) =>
-    decide(() => {
-      const { payload } = command;
-      const name = checkName(payload.name);
-      // A bot's job is its `SOUL.md`: a soul given is the job, and no other is taken beside it.
-      const soul = payload.soul == null ? undefined : checkSoul(payload.soul);
-      const { job } = payload;
-      if (soul === undefined && typeof job !== "string") {
-        throw new BotError("invalid", "a bot's job is text");
-      }
-      if (soul !== undefined && job != null && (typeof job !== "string" || job.trim() !== "")) {
-        throw new BotError("invalid", SOUL_IS_JOB);
-      }
-      if (typeof job === "string" && Buffer.byteLength(job) > JOB_MAX_BYTES) {
-        throw new BotError("too-large", "the job is too long");
-      }
-      const instructions = instructionsOf(state, payload);
-      const { picture, stored } = storedPicture(payload.picture);
-      const carried =
-        (typeof stored?.bytes === "string" ? stored.bytes.length : 0) +
-        (typeof job === "string" ? onWire(job) : 0) +
-        (typeof instructions.instructions === "string" ? onWire(instructions.instructions) : 0) +
-        (soul === undefined ? 0 : onWire(soul));
-      if (carried > BOT_CREATE_CONTENT_MAX_BYTES) {
-        throw new BotError("too-large", asMessage(BOT_CONTENT_TOO_LARGE));
-      }
-      const agent = checkOneOf(AGENTS, payload.agent, "agent");
-      const subscription = subscriptionFor(state, payload.subscription, agent);
-      const bot: Bot = {
-        id: freeId((id) => idTaken(state, id), folderFor(name)),
-        name,
-        ...withLabel(checkLabel(payload.label ?? null)),
-        picture,
-        agent,
-        model: checkSetting(payload.model ?? null, "model"),
-        effort: checkSetting(payload.effort ?? null, "effort"),
-        fast: checkFast(payload.fast ?? false),
-        permissions: checkOneOf(PERMISSIONS, payload.permissions ?? "full", "permissions"),
-        createdAt: command.at,
-      };
-      // The job, the instructions and the soul stay in the work's payload until it settles, never
-      // in an event.
-      const work = {
-        ...bot,
-        botId: bot.id,
-        picture: stored,
-        ...instructions,
-        ...(soul === undefined ? { job } : { soul }),
-      };
-      return {
-        events: [
-          { kind: "bot.reserved", payload: { bot, subscription } },
-          mainTaskCreated(bot.id, newId()),
-        ],
-        effects: [{ kind: "bot.create", payload: work }],
-        made: [bot.id],
-      };
-    }),
+  "bot.create": (state, command, newId) => createBot(state, command, newId),
 
   /**
    * A new bot from a ready one, named `name`: its label, settings and subscription as they are now, and
@@ -593,6 +622,8 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       // Its files are read as they are: never while its agent may be writing them.
       if (state.botTurnRunning(source.id)) return { refused: BUSY_SOURCE };
       const name = checkName(command.payload.name);
+      const other = namedOther(state, name);
+      if (other !== undefined) return { refused: nameTaken(other) };
       const { label, picture, agent, model, effort, fast, permissions } = source;
       const bot: Bot = {
         id: freeId((id) => idTaken(state, id), folderFor(name)),
@@ -624,6 +655,9 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if (rename.by === "bot" && NOT_ONE_LINE.test(name)) {
         throw new BotError("invalid", "a bot's name is one line of text");
       }
+      // Its own name in another case is its own.
+      const other = namedOther(state, name, botIdOf(command));
+      if (other !== undefined) return { refused: nameTaken(other) };
       return request(state.bot(botIdOf(command)), ["ready"], (row) => ({
         kind: "bot.change",
         payload: { botId: row.id, name, rename, requestId: command.id },
@@ -640,6 +674,8 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         return { refused: NOTHING_TO_UNDO };
       }
       const name = row.previousName;
+      const other = namedOther(state, name, row.id);
+      if (other !== undefined) return { refused: nameTaken(other) };
       return request(row, ["ready"], ({ id }) => ({
         kind: "bot.change",
         payload: { botId: id, name, rename: { id: command.id, by: "undo", undoes: renameId } },

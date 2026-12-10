@@ -167,6 +167,75 @@ async function engine(extraHandlers: Record<string, EffectHandler> = {}) {
 const commit = (record: EngineRecord, kind: string, payload: Frame, id = `${kind}-1`) =>
   record.commit({ id, kind, payload, at: 1000 });
 
+describe("a bot's name", () => {
+  const taken = (name: string) => ({ ok: false, reason: `Another bot is already called ${name}.` });
+
+  it("is one no other bot has: a person's rename, a new bot and a copy are refused", async () => {
+    const e = await engine();
+    await e.ready();
+    await e.ready({ ...NOTES, name: "Ada" });
+    // Another case of the same letters is the same name, as message_bot finds a bot.
+    expect(await e.command("bot.rename", { botId: "notes", name: "ADA" })).toMatchObject(
+      taken("Ada"),
+    );
+    expect(await e.command("bot.create", { ...NOTES, name: "ada" })).toMatchObject(taken("Ada"));
+    expect(await e.command("bot.duplicate", { botId: "notes", name: "Ada" })).toMatchObject(
+      taken("Ada"),
+    );
+    expect((await e.settle("notes"))?.name).toBe("Notes");
+    // Its own name in another case is its own.
+    expect(await e.command("bot.rename", { botId: "notes", name: "NOTES" })).toMatchObject({
+      ok: true,
+    });
+    expect((await e.settle("notes"))?.name).toBe("NOTES");
+  });
+
+  it("refuses an undo whose old name another bot has taken since", async () => {
+    const e = await engine();
+    await e.ready();
+    await e.command("bot.rename", { botId: "notes", name: "Journal" });
+    const { renameId } = (await e.settle("notes")) as ShellBot & { renameId: string };
+    await e.ready({ ...NOTES, name: "notes" });
+    expect(await e.command("bot.rename.undo", { botId: "notes", renameId })).toMatchObject(
+      taken("notes"),
+    );
+    expect((await e.settle("notes"))?.name).toBe("Journal");
+  });
+
+  it("is free again once its bot is removed", async () => {
+    const e = await engine();
+    await e.ready();
+    await e.command("bot.remove", { botId: "notes" });
+    await e.settle("notes");
+    expect(await e.command("bot.create", NOTES)).toMatchObject({ ok: true });
+  });
+
+  it("is never changed for bots that already share it: an import comes in with it", async () => {
+    const e = await engine();
+    await e.ready();
+    const source = { source: "import-test:notes", name: "Notes", agent: "codex" };
+    const imported = commit(e.record, "import.bot", source, "import-bot-1");
+    expect(imported.receipt.status).toBe("accepted");
+    const reserved = imported.events.find((event) => event.kind === "bot.reserved");
+    const twin = (reserved?.payload.bot as { id: string }).id;
+    await e.settle(twin);
+    const names = e.record.shell().bots.map((bot) => `${bot.id}=${bot.name}`);
+    expect(names).toEqual(expect.arrayContaining(["notes=Notes", `${twin}=Notes`]));
+    // Both work, and either can take a name no one has; a name the other has is still refused.
+    expect(await e.command("bot.rename", { botId: twin, name: "notes" })).toMatchObject(
+      taken("Notes"),
+    );
+    expect(await e.command("bot.rename", { botId: twin, name: "Diary" })).toMatchObject({
+      ok: true,
+    });
+    expect((await e.settle(twin))?.name).toBe("Diary");
+    expect(await e.command("bot.rename", { botId: "notes", name: "Notebook" })).toMatchObject({
+      ok: true,
+    });
+    expect((await e.settle("notes"))?.name).toBe("Notebook");
+  });
+});
+
 describe("bots in the record", () => {
   it("creates a bot through the socket: creating, then ready with its folder", async () => {
     const e = await engine();
@@ -179,12 +248,16 @@ describe("bots in the record", () => {
     expect(readFileSync(join(e.root, "notes", "SOUL.md"), "utf8")).toBe("Keeps notes.\n");
   });
 
-  it("gives two creates of one name two ids", async () => {
+  it("gives two names of one folder two ids, and refuses a name another bot has", async () => {
     const e = await engine();
     expect(await e.command("bot.create", NOTES)).toMatchObject({
       made: ["notes", expect.any(String)],
     });
-    expect(await e.command("bot.create", NOTES)).toMatchObject({
+    expect(await e.command("bot.create", { ...NOTES, name: "NOTES" })).toMatchObject({
+      ok: false,
+      reason: "Another bot is already called Notes.",
+    });
+    expect(await e.command("bot.create", { ...NOTES, name: "Notes!" })).toMatchObject({
       made: ["notes-2", expect.any(String)],
     });
     await e.settle("notes");
@@ -689,7 +762,7 @@ describe("bots in the record", () => {
       error: "The picture is too large.",
     });
     const job = "x".repeat(JOB_MAX_BYTES + 1);
-    const long = commit(record, "bot.create", { ...NOTES, job }, "create-2");
+    const long = commit(record, "bot.create", { ...NOTES, name: "Notes!", job }, "create-2");
     expect(long.receipt).toMatchObject({ status: "refused", error: "The job is too long." });
     expect(record.shell().bots.map((bot) => bot.id)).toEqual(["bot-1", "notes"]);
   });
@@ -1164,7 +1237,8 @@ describe("a bot made with its instructions", () => {
     expect(statSync(join(e.root, "notes", "AGENTS.md")).size).toBe(INSTRUCTIONS_MAX_BYTES);
     // A character of two bytes that crosses the limit.
     const past = `${"x".repeat(INSTRUCTIONS_MAX_BYTES - 1)}é`;
-    expect(await e.command("bot.create", { ...NOTES, instructions: past })).toMatchObject({
+    const named = { ...NOTES, name: "Notes!" };
+    expect(await e.command("bot.create", { ...named, instructions: past })).toMatchObject({
       ok: false,
       reason: "The instructions are too long.",
     });
@@ -1523,7 +1597,7 @@ describe("a bot made with its instructions", () => {
     picture.set(PNG);
     const bytes = Buffer.from(picture).toString("base64");
     const left = BOT_CREATE_CONTENT_MAX_BYTES - bytes.length - 10;
-    const fits = { ...SOULED, picture: { bytes }, instructions: "i".repeat(10) };
+    const fits = { ...SOULED, name: "Notes!", picture: { bytes }, instructions: "i".repeat(10) };
     const over = { ...fits, soul: "s".repeat(left + 1) };
     expect(await e.command("bot.create", over)).toMatchObject({
       ok: false,

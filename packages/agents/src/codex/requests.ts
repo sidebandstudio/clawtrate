@@ -3,6 +3,7 @@
 
 import { isAbsolute } from "node:path";
 import type { RequestAnswer, RequestOption } from "../adapter.ts";
+import { engineCard, type EngineServer } from "../engine-tools.ts";
 import { fromFolder, OWN_SETTINGS_REFUSAL, type OwnSettings } from "../settings-files.ts";
 import { shownPath } from "../text.ts";
 import type { ApplyPatchApprovalParams } from "./protocol/ApplyPatchApprovalParams.ts";
@@ -172,12 +173,50 @@ function permissionLines(profile: RequestPermissionProfile): string[] {
   ];
 }
 
+/** Codex's mark on an elicitation that asks to approve a call of a tool server's tool. */
+const TOOL_CALL_APPROVAL = "mcp_tool_call";
+
+/**
+ * The engine's tool and its input, when a request asks to approve a call of one: Codex's approval
+ * of a tool call, from the server the engine named `engineServer` at launch. Any other server's
+ * tool, whatever it is called, is none.
+ */
+export function engineToolCall(
+  method: string,
+  params: unknown,
+  engineServer: string | undefined,
+): { readonly tool: string; readonly input: Record<string, unknown> } | undefined {
+  if (method !== "mcpServer/elicitation/request" || engineServer === undefined) return undefined;
+  const p = params as McpServerElicitationRequestParams;
+  const meta = p._meta;
+  if (p.serverName !== engineServer || typeof meta !== "object" || meta === null) return undefined;
+  const {
+    codex_approval_kind: kind,
+    tool_name: tool,
+    tool_params: input,
+  } = meta as Record<string, unknown>;
+  if (kind !== TOOL_CALL_APPROVAL || typeof tool !== "string") return undefined;
+  const given = typeof input === "object" && input !== null && !Array.isArray(input) ? input : {};
+  return { tool, input: given as Record<string, unknown> };
+}
+
+/** Codex's reply that approves a call of a tool server's tool, once. */
+export const APPROVE_TOOL_CALL = { action: "accept", content: {}, _meta: null };
+
 /**
  * What a request from Codex asks, or null for a method this adapter does not answer. With `own`
  * (asking, the bot's listed places), a root to grant that would let the bot write one is not
- * offered for the session: the change is allowed once.
+ * offered for the session: the change is allowed once. A call of the engine's own tool
+ * (`engine`, its server) says what the bot wants to do, from the call's input; `count`, for
+ * `start_task`, which of the running turn's it is.
  */
-export function describeAsk(method: string, params: unknown, own?: OwnSettings): CodexAsk | null {
+export function describeAsk(
+  method: string,
+  params: unknown,
+  own?: OwnSettings,
+  engine?: EngineServer,
+  count?: number,
+): CodexAsk | null {
   const grantsOwn = (root: string | null | undefined) =>
     own !== undefined &&
     typeof root === "string" &&
@@ -259,9 +298,14 @@ export function describeAsk(method: string, params: unknown, own?: OwnSettings):
         { id: DECLINE, label: "Decline" },
         { id: "cancel", label: "Cancel" },
       ];
+      const call = engineToolCall(method, params, engine?.name);
+      const prompt =
+        call === undefined
+          ? lines(p.message, p.mode === "url" ? p.url : null)
+          : engineCard(engine!, call.tool, call.input, count);
       return {
         codexTurnId: p.turnId,
-        parts: [approval(lines(p.message, p.mode === "url" ? p.url : null), options)],
+        parts: [approval(prompt, options)],
         reply: ([answer]) => {
           const action = chosen(answer, DECLINE);
           const content = action === "accept" && p.mode !== "url" ? {} : null;

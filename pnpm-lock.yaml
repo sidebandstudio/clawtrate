@@ -315,6 +315,8 @@ importers:
         specifier: 26.6.11
         version: 26.6.11
 
+  packages/machines: {}
+
   packages/relay-protocol:
     dependencies:
       '@noble/ciphers':

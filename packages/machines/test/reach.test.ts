@@ -1,0 +1,173 @@
+import { describe, expect, it } from "vitest";
+import {
+  KNOWN_HOSTS_FILES_LIMIT,
+  reach,
+  readResolved,
+  SSH_PHRASES,
+  TRUE_COMMAND,
+} from "../src/reach.ts";
+import type { Answer } from "../src/transport.ts";
+import { fakeTransport, type Table } from "./fake.ts";
+
+const FILES =
+  "userknownhostsfile ~/.ssh/known_hosts ~/.ssh/known_hosts2\nglobalknownhostsfile /etc/ssh/ssh_known_hosts /etc/ssh/ssh_known_hosts2\n";
+const RESOLVED = `user sam\nhostname studio.example.com\nport 22\nbatchmode no\n${FILES}`;
+const KNOWN_FILES = [
+  "~/.ssh/known_hosts",
+  "~/.ssh/known_hosts2",
+  "/etc/ssh/ssh_known_hosts",
+  "/etc/ssh/ssh_known_hosts2",
+];
+const ALL_GOOD: Table = {
+  resolve: { stdout: RESOLVED },
+  known: { code: 0 },
+  run: { [TRUE_COMMAND]: { code: 0 } },
+};
+/** ssh's own failure, with `stderr`, and the known-hosts lookup's answer. */
+const failing = (
+  stderr: string,
+  known: Partial<Answer> = { code: 0 },
+  resolve = RESOLVED,
+): Table => ({
+  resolve: { stdout: resolve },
+  known,
+  run: { [TRUE_COMMAND]: { code: 255, stderr } },
+});
+const withRun = (run: Partial<Answer>): Table => ({ ...ALL_GOOD, run: { [TRUE_COMMAND]: run } });
+const methods = (transport: ReturnType<typeof fakeTransport>) =>
+  transport.calls.map((call) => call.method);
+
+describe("reach", () => {
+  it("reaches a box the settings know, as their user, without a lookup", async () => {
+    const transport = fakeTransport(ALL_GOOD);
+    expect(await reach(transport, "studio")).toEqual({
+      state: "reached",
+      user: "sam",
+      hostName: "studio.example.com",
+      port: 22,
+    });
+    // The lookup never gates the dial: `known` is not called when `true` succeeds.
+    expect(methods(transport)).toEqual(["resolve", "run"]);
+    expect(transport.calls[0]?.args[0]).toBe("studio");
+    expect(transport.calls[1]?.args.slice(0, 2)).toEqual(["studio", "true"]);
+  });
+
+  it("refuses a root user and calls nothing after", async () => {
+    const transport = fakeTransport({
+      ...ALL_GOOD,
+      resolve: { stdout: "user root\nhostname box\nport 22\n" },
+    });
+    expect(await reach(transport, "box")).toEqual({ state: "root" });
+    expect(methods(transport)).toEqual(["resolve"]);
+  });
+
+  it("looks the host up only when ssh fails: unknown gives the line to run once", async () => {
+    const transport = fakeTransport(failing("Host key verification failed.", { code: 1 }));
+    expect(await reach(transport, "sam@studio")).toEqual({
+      state: "host-unknown",
+      runOnce: "ssh sam@studio",
+    });
+    expect(methods(transport)).toEqual(["resolve", "run", "known"]);
+    expect(transport.calls[2]?.args.slice(0, 3)).toEqual(["studio.example.com", 22, KNOWN_FILES]);
+  });
+
+  it("looks the host up by its port, or by its key alias alone", async () => {
+    const other = fakeTransport(
+      failing("", { code: 1 }, `user sam\nhostname box\nport 2222\n${FILES}`),
+    );
+    await reach(other, "box");
+    expect(other.calls[2]?.args.slice(0, 2)).toEqual(["box", 2222]);
+    const alias = fakeTransport(
+      failing("", { code: 1 }, `user sam\nhostname box\nport 2222\nhostkeyalias lab-key\n`),
+    );
+    await reach(alias, "box");
+    expect(alias.calls[2]?.args.slice(0, 3)).toEqual(["lab-key", 22, []]);
+  });
+
+  it("tells each of ssh's listed phrases apart for a known host", async () => {
+    for (const { phrase, state } of SSH_PHRASES) {
+      const stderr = `ssh: connect to host box port 22: ${phrase}\r\n`;
+      expect(await reach(fakeTransport(failing(stderr)), "box"), phrase).toEqual({ state });
+    }
+    const denied = "sam@box: Permission denied (publickey,keyboard-interactive).\r\n";
+    expect(await reach(fakeTransport(failing(denied)), "box")).toEqual({ state: "sign-in-failed" });
+  });
+
+  it("says ssh-failed for any other failure of ssh, a failed lookup, and a cut answer", async () => {
+    const other = "kex_exchange_identification: Connection closed by remote host";
+    expect(await reach(fakeTransport(failing(other)), "box")).toEqual({ state: "ssh-failed" });
+    expect(await reach(fakeTransport(failing("")), "box")).toEqual({ state: "ssh-failed" });
+    for (const known of [{ code: 2 }, { code: null, timedOut: true }]) {
+      expect(await reach(fakeTransport(failing("Permission denied", known)), "box")).toEqual({
+        state: "ssh-failed",
+      });
+    }
+    for (const run of [{ code: null }, { code: null, cut: true, stderr: "Permission denied" }]) {
+      const transport = fakeTransport(withRun(run));
+      expect(await reach(transport, "box"), JSON.stringify(run)).toEqual({ state: "ssh-failed" });
+      expect(methods(transport)).toEqual(["resolve", "run"]);
+    }
+  });
+
+  it("says unreachable when the transport's time runs out", async () => {
+    const transport = fakeTransport(
+      withRun({ code: null, timedOut: true, stderr: "Permission denied" }),
+    );
+    expect(await reach(transport, "box")).toEqual({ state: "unreachable" });
+    expect(methods(transport)).toEqual(["resolve", "run"]);
+  });
+
+  it("fails on settings it cannot read, and calls nothing after", async () => {
+    for (const resolve of [
+      { code: 255, stderr: "Bad configuration option" },
+      { stdout: "user sam\nport 22\n" },
+      { stdout: "user sam\nhostname box\nport 0\n" },
+      { stdout: "user a;b\nhostname box\nport 22\n" },
+      { stdout: "user sam\nhostname $(x)\nport 22\n" },
+      { stdout: "user sam\nhostname box\nport 22\nhostkeyalias a;b\n" },
+      { stdout: RESOLVED, cut: true, code: null },
+      { stdout: RESOLVED, timedOut: true, code: null },
+    ]) {
+      const transport = fakeTransport({ ...ALL_GOOD, resolve });
+      expect(await reach(transport, "box"), JSON.stringify(resolve)).toEqual({
+        state: "ssh-failed",
+      });
+      expect(methods(transport)).toEqual(["resolve"]);
+    }
+  });
+
+  it("counts a box's own failing code as reached: the sign-in worked", async () => {
+    const stderr = "'true' is not recognized as an internal or external command";
+    expect(await reach(fakeTransport(withRun({ code: 1, stderr })), "box")).toMatchObject({
+      state: "reached",
+    });
+  });
+});
+
+describe("readResolved", () => {
+  it("takes the first of each key, and the known-hosts files as given", () => {
+    expect(
+      readResolved(`user sam\nuser bob\nhostname h\nport 22\nhostkeyalias none\n${FILES}`),
+    ).toEqual({
+      user: "sam",
+      hostName: "h",
+      port: 22,
+      hostKeyAlias: null,
+      knownHostsFiles: KNOWN_FILES,
+    });
+  });
+
+  it("keeps at most its bound of files, none with a control character or too long", () => {
+    const many = Array.from({ length: KNOWN_HOSTS_FILES_LIMIT + 4 }, (_, at) => `/k/${at}`).join(
+      " ",
+    );
+    const read = readResolved(
+      `user sam\nhostname h\nport 22\nuserknownhostsfile ${many}\nglobalknownhostsfile /a\tb /${"x".repeat(1100)}\n`,
+    );
+    expect(read?.knownHostsFiles).toHaveLength(KNOWN_HOSTS_FILES_LIMIT);
+    expect(
+      readResolved(`user sam\nhostname h\nport 22\nuserknownhostsfile /a\u0007b /ok\n`)
+        ?.knownHostsFiles,
+    ).toEqual(["/ok"]);
+  });
+});

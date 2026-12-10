@@ -1,0 +1,173 @@
+// The engine's own tools, as the adapters see them when a bot asks first: which of them run with
+// no card, and what a card says for the rest. The engine's tool server is known by the name the
+// engine gives it at launch (`TOOL_SERVER_NAME`), never by a tool's name alone.
+
+import type { EngineToolCard, OpenSessionInput } from "./adapter.ts";
+import { cleanText } from "./text.ts";
+
+/** The name each program knows the engine's own tool server by. */
+export const TOOL_SERVER_NAME = "clawtrate";
+
+/** The engine's own tool server as an adapter knows it: its name, and the engine's card words. */
+export interface EngineServer {
+  readonly name: string;
+  readonly card?: EngineToolCard | undefined;
+}
+
+/** The session's engine server: only when the engine gave it a tool server. */
+export const engineServer = (input: OpenSessionInput): EngineServer | undefined =>
+  input.toolServer === undefined
+    ? undefined
+    : { name: TOOL_SERVER_NAME, card: input.engineToolCard };
+
+/**
+ * The engine's tools that need no card when asking: each reaches only the person or the bot
+ * itself. A tool not listed asks, so a tool added later asks until it is put here.
+ */
+export const OWN_TOOLS: ReadonlySet<string> = new Set([
+  // Puts a question to the person; the person's answer is all it does.
+  "ask_question",
+  // Hands the person a file from the bot's own folder, in the task they are reading.
+  "send_file",
+  // Changes the bot's own name, with a line in the task the person can undo.
+  "rename_bot",
+  // Changes the bot's own picture.
+  "set_bot_picture",
+  // Starts a task of the bot's own, whose turns ask first as this one's do: only the first in a
+  // turn (`FREE_TASKS_A_TURN`), so one message cannot fan out unasked.
+  "start_task",
+  // Reads a task the engine lets this bot read; it changes nothing.
+  "read_task",
+]);
+
+/** A turn's first task of the bot's own runs with no card; any more in that same turn ask. */
+export const FREE_TASKS_A_TURN = 1;
+
+/**
+ * Whether a call of the engine's `tool` runs with no card when asking. `count`, for `start_task`:
+ * how many of its calls the running turn has made, let through or asked, this one included.
+ */
+export const runsWithNoCard = (tool: string, count = 0): boolean =>
+  OWN_TOOLS.has(tool) && (tool !== "start_task" || count <= FREE_TASKS_A_TURN);
+
+/** 1st, 2nd, 3rd, 4th, … 11th, 12th, 13th, … 21st. */
+export function ordinal(n: number): string {
+  const tens = n % 100;
+  const ones = n % 10;
+  const suffix =
+    tens >= 11 && tens <= 13
+      ? "th"
+      : ones === 1
+        ? "st"
+        : ones === 2
+          ? "nd"
+          : ones === 3
+            ? "rd"
+            : "th";
+  return `${n}${suffix}`;
+}
+
+/** A card names a bot, a routine's time or a field at most this many characters long. */
+export const CARD_NAME_MAX_CHARS = 80;
+/** And the first words of a message, a job or a routine's text up to this many. */
+export const CARD_WORDS_MAX_CHARS = 120;
+
+const named = (value: unknown): string | undefined => {
+  const text = typeof value === "string" ? cleanText(value, CARD_NAME_MAX_CHARS) : "";
+  return text === "" ? undefined : text;
+};
+
+/** The first words of `value`, one line, cut at a word with "…" when it is longer. */
+function firstWords(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const whole = cleanText(value, Infinity);
+  if (whole === "") return undefined;
+  const cut = cleanText(whole, CARD_WORDS_MAX_CHARS);
+  if (cut === whole) return whole;
+  // Cut inside a word: back to the space before it, when there is one.
+  const space = whole[cut.length] === " " ? cut.length : cut.lastIndexOf(" ");
+  return `${(space > 0 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
+/** A name as it was typed, in straight quotes, so it is not read as a known bot's name. */
+const quoted = (value: unknown): string | undefined => {
+  const text = named(value);
+  return text === undefined ? undefined : `"${text}"`;
+};
+
+const joined = (head: string, rest: string | undefined) =>
+  rest === undefined ? head : `${head}: ${rest}`;
+
+/** When a routine runs, in the words its input gives. */
+function when(input: Record<string, unknown>): string | undefined {
+  const at = named(input.at);
+  if (at !== undefined) return `at ${at}`;
+  const every = input.every_minutes;
+  if (typeof every === "number" && Number.isFinite(every)) {
+    return every === 1 ? "every minute" : `every ${every} minutes`;
+  }
+  const cron = named(input.cron);
+  if (cron === undefined) return undefined;
+  const zone = named(input.time_zone);
+  return zone === undefined ? `on ${cron}` : `on ${cron} (${zone})`;
+}
+
+/** "send_file" as a person would read it: "Send file". */
+const readable = (tool: string) => {
+  const words = cleanText(tool.replace(/[_-]+/gu, " "), CARD_NAME_MAX_CHARS);
+  return words === "" ? "Use a tool" : `${words[0]!.toUpperCase()}${words.slice(1)}`;
+};
+
+/**
+ * What a card says the bot wants to do with one of the engine's tools, built from the call's own
+ * input, cleaned and bounded: never the tool's bare title. `known.botName`: the current name of
+ * the bot a message goes to, as the engine resolves it; without it the bot is named as typed.
+ * `known.count`: which `start_task` of its turn this one is.
+ */
+export function engineToolPrompt(
+  tool: string,
+  input: Record<string, unknown>,
+  known: { readonly botName?: string; readonly count?: number | undefined } = {},
+): string {
+  switch (tool) {
+    case "start_task": {
+      if (known.count === undefined) break;
+      const head = `Start a ${ordinal(known.count)} task of its own this turn`;
+      return joined(head, firstWords(input.title) ?? firstWords(input.message));
+    }
+    case "message_bot": {
+      const to = named(known.botName) ?? quoted(input.bot) ?? "a bot";
+      return joined(`Message ${to}`, firstWords(input.message));
+    }
+    case "make_bot": {
+      // The new bot takes its maker's agent, model and permissions, and a card is made only when
+      // the maker asks first: so does the new bot.
+      const name = named(input.name);
+      const what = joined(
+        name === undefined ? "Make a bot" : `Make a bot named ${name}`,
+        firstWords(input.job),
+      );
+      return `${what.replace(/[.,;:!?]+$/u, "")}, also asking first`;
+    }
+    case "schedule_check_in": {
+      const name = quoted(input.name);
+      const head = name === undefined ? "Schedule a routine" : `Schedule a routine ${name}`;
+      const each = input.new_task_each_time === true ? "a new task each time" : undefined;
+      return [joined(head, firstWords(input.text)), when(input), each]
+        .filter((part) => part !== undefined)
+        .join(", ");
+    }
+  }
+  const text = firstWords(Object.values(input).find((value) => firstWords(value)));
+  return text === undefined
+    ? `${readable(tool)}, with nothing given`
+    : `${readable(tool)}: ${text}`;
+}
+
+/** A card's words for a call of the engine's tool: the engine's own when it gives any. */
+export const engineCard = (
+  server: EngineServer,
+  tool: string,
+  input: Record<string, unknown>,
+  count?: number,
+): string => server.card?.(tool, input) ?? engineToolPrompt(tool, input, { count });
