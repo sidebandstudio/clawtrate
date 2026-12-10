@@ -112,7 +112,8 @@ export async function answerControl(
     const answered = await owner.call("device.code.create", payload, signal);
     if ("refused" in answered) return { ok: false, reason: answered.refused };
     const { code, expiresAt, host } = answered.value as Record<string, unknown>;
-    return { ok: true, code, expiresAt, host };
+    // The engine's own port and id with the code, so a caller knows which engine made it.
+    return { ok: true, code, expiresAt, host, port: engine.port, engineId: engine.engineId };
   }
   if (kind === "status" && keys.length === 0) {
     const sharing = owner.sharing();

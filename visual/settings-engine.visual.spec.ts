@@ -285,10 +285,48 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(settings.locator('[data-account="codex:codex"]')).toBeFocused();
     });
 
-    test("Usage: the limits alone", async ({ page }) => {
+    test("Usage: the limits alone, each subscription beside its agent's logo", async ({ page }) => {
       const settings = await openSettings(page, "Usage");
+      // The engine's subscriptions, as its client folds their limits.
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        const resetAt = Date.parse("2026-11-20T12:00:00Z");
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          usage: {
+            ...state.usage!,
+            limits: {
+              ...state.usage!.limits,
+              providers: [
+                {
+                  provider: "claude",
+                  displayName: "Claude Code",
+                  windows: [{ label: "5-hour", usedPercent: 32, resetAt }],
+                  error: null,
+                },
+                {
+                  provider: "codex",
+                  displayName: "Codex",
+                  windows: [{ label: "Weekly", usedPercent: 64, resetAt }],
+                  error: null,
+                },
+              ],
+            },
+          },
+        }));
+      });
       await expect(settings.getByRole("heading", { name: "Limits" })).toBeVisible();
       await expect(settings.getByText(/Budgets|By bot/)).toHaveCount(0);
+      for (const [name, logo] of [
+        ["Claude Code · 5-hour", "claude-code"],
+        ["Codex · Weekly", "codex"],
+      ] as const) {
+        const row = settings.getByTestId("limit").filter({ hasText: name });
+        await expect(row.locator(`.agent-tile[data-logo="${logo}"] svg`)).toBeVisible();
+        await expect(row.locator(".c-limit-which")).toHaveText(name);
+      }
       await picture(page, `settings-engine-usage-dark-${size.name}.png`);
     });
 
@@ -319,8 +357,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const tab = page.getByTestId("bot-settings");
       const row = tab.locator('[data-bs="account"]');
       // The plan's whole name; its line stays on the Account page.
-      const name = row.locator(".b-open-value > span");
+      const name = row.locator(".b-open-value > span:not(.agent-tile)");
       await expect(name).toHaveText("Your ChatGPT plan");
+      // Beside it, its agent's logo; the row's name is its own.
+      await expect(row.locator('.b-open-value > .agent-tile[data-logo="codex"] svg')).toBeVisible();
+      await expect(row).toHaveAccessibleName("Account: Your ChatGPT plan. Open.");
       await expect(row).not.toContainText("Through Codex on this Mac.");
       await expect(tab.getByTestId("account-word")).toHaveCount(0);
       await expect(tab.getByRole("switch", { name: /Fast mode/ })).toHaveCount(0);
@@ -428,6 +469,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(choices.getByRole("radio", { name: /^Your Claude plan/ })).toBeDisabled();
       await expect(tab.locator('[data-bs="connect"]')).toHaveCount(0);
       await choices.getByRole("radio", { name: /^Work/ }).click();
+      // Each account beside its agent's logo, the one that can't answer too.
+      for (const [name, logo] of [
+        [/^Your ChatGPT plan/, "codex"],
+        [/^Your Claude plan/, "claude-code"],
+        [/^Work/, "codex"],
+      ] as const)
+        await expect(
+          choices.getByRole("radio", { name }).locator(`.agent-tile[data-logo="${logo}"] svg`),
+        ).toBeVisible();
       await picture(page, `bot-change-account-engine-dark-${size.name}.png`);
       // A run is under way: the plan's title inside the sentence starts lower-case.
       await expect(
@@ -448,6 +498,17 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(settings.locator('.b-choice .agent-tile[data-logo="codex"] svg')).toBeVisible();
       await expect(settings.locator('.b-logo[data-logo="none"]')).toHaveCount(0);
       await picture(page, `settings-engine-accounts-light-${size.name}.png`);
+    });
+
+    test("a bound bot's Settings tab: its plan beside its agent's logo", async ({ page }) => {
+      await openFixture(page, PANE, "light");
+      await onEngine(page, true);
+      const row = page.getByTestId("bot-settings").locator('[data-bs="account"]');
+      await expect(row.locator('.b-open-value > .agent-tile[data-logo="codex"] svg')).toBeVisible();
+      await expect(row.locator(".b-open-value > span:not(.agent-tile)")).toHaveText(
+        "Your ChatGPT plan",
+      );
+      await picture(page, `bot-settings-bound-engine-light-${size.name}.png`);
     });
   });
 }

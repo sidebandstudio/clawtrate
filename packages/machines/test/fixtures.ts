@@ -67,7 +67,13 @@ export const RUNNING = JSON.stringify({
   devices: 1,
   tunnel: null,
 });
-export const PAIRED = JSON.stringify({ code: CODE, expiresAt: EXPIRES });
+/** `pair --here --json`: the code, when it ends, and the port and id of the engine that made it. */
+export const PAIRED = JSON.stringify({
+  code: CODE,
+  expiresAt: EXPIRES,
+  port: 4790,
+  engineId: ENGINE_ID,
+});
 
 /** A Tailscale name, built in parts so no file holds one whole. */
 export const tailnetName = (...labels: string[]): string => [...labels, "ts", "net"].join(".");
