@@ -1,21 +1,80 @@
+- banner: Clawtrate
 - status
 - dialog "Settings":
-  - region "studio Your bots":
+  - navigation "Settings":
+    - heading "Settings" [level=2]
+    - button "Accounts"
+    - button "General"
+    - button "Usage"
+    - button "Machines"
+    - button "Updates"
+    - paragraph: Clawtrate 0.1.0
+  - region "homelab Your bots":
     - button "Close settings"
     - button "Back to Machines"
-    - heading "studio Your bots" [level=3]
-    - text: Connected · with a setup code
-    - button "Bring your bots over None found on studio yet"
+    - heading "homelab Your bots" [level=3]
+    - text: Connected · over SSH
     - heading "Phones and other apps" [level=4]
-    - text: Connect a phone Makes a setup code for studio.
-    - button "Make a code"
-    - paragraph: Turning sharing off is done on studio itself.
+    - text: Connecting a phone isn't available yet.
     - button "Details"
-    - button "Forget studio…"
+    - button "Remove Clawtrate from homelab…"
+    - alertdialog "Remove Clawtrate from homelab?":
+      - heading "Remove Clawtrate from homelab?" [level=2]
+      - paragraph: Clawtrate stops there and this Mac disconnects. Your bots and their files stay on homelab. Install again to bring them back.
+      - button "Show what runs" [expanded]
+      - list:
+        - listitem:
+          - code: ssh -o StrictHostKeyChecking=yes homelab 'exec "$HOME/.local/bin/clawtrate-engine" tunnel off'
+        - listitem:
+          - code: ssh -o StrictHostKeyChecking=yes homelab 'exec "$HOME/.local/bin/clawtrate-engine" service uninstall --json'
+        - listitem:
+          - code: ssh -o StrictHostKeyChecking=yes homelab 'exec "$HOME/.local/bin/clawtrate-engine" status --json'
+        - listitem:
+          - code: ssh -o StrictHostKeyChecking=yes homelab 'sh -s' < remove.sh
+      - button "Cancel"
+      - button "Remove"
   - status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
+      - list "Otto's tasks":
+        - listitem:
+          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+        - listitem:
+          - button "Disk almost full on the media box"
+        - listitem:
+          - button "Weekly backup check, unread": Weekly backup check
+        - listitem:
+          - button "Certificate renewal warning"
+        - listitem:
+          - button "Router firmware"
+        - listitem:
+          - button "Printer offline again"
+        - listitem:
+          - button "Show all 14"
+        - listitem:
+          - button "New task"
+        - listitem:
+          - button "Archived"
+    - listitem:
+      - button "Juniper, 3 tasks, unread, research": Juniper research
+    - listitem:
+      - button "Marlow, editing": Marlow editing
+    - listitem:
+      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+  - status
+  - button "homelab, running."
+  - button "Settings"
+- separator "Sidebar width"
 - region "Conversation":
-  - button "Back to bots"
-  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
   - button "Show work panel"
   - region "Transcript":
     - heading "Disk almost full on the media box" [level=1]

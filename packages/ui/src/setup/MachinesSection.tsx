@@ -1,29 +1,31 @@
 // Settings › Machines, on the engine in the desktop app: where the bots live (tagged "Your bots"),
 // the other machines with Switch, Add a machine, and a phone. A machine's row opens its page: its
-// state, what its bots run on, a phone, and Details. A machine is this computer,
+// state, what its bots run on, a phone, Details, and Remove at the end. A machine is this computer,
 // the one added over SSH (`connection.machine.kept`), or the one added with a setup code
 // (`connection.otherComputer`); the host holds each, and these screens draw what they are given.
-import type { ConnectionState, FoundMachine, OtherComputer } from "@clawtrate/core";
-import { useEffect, useState, type ReactNode } from "react";
+import type { ConnectionState, FoundMachine, MachineResult, OtherComputer } from "@clawtrate/core";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import type { SectionView } from "../bots/AccountsSection.tsx";
+import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { ConnectPhoneButton, phoneOffered } from "../ConnectPhone.tsx";
-import { BackIcon, ChevronIcon } from "../icons.tsx";
+import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { BringOverRow } from "../import/BringBotsOver.tsx";
+import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { notAvailableWords } from "../NotAvailable.tsx";
 import {
   CantReachCard,
   EndedCard,
-  ForgetDialog,
   OtherPhone,
   otherState,
   OTHER_WORDS,
 } from "../OtherComputer.tsx";
 import { requestAgentsPage } from "./agents-page.ts";
+import { Code } from "./FirstRun.tsx";
 import { FIRST_RUN_WORDS } from "./first-run-words.ts";
 import { AddIcon, LaptopIcon, ServerIcon } from "./machine-icons.tsx";
-import { MACHINES_WORDS as W } from "./machine-words.ts";
-import { tailscaleName, WhereBotsLive } from "./WhereBotsLive.tsx";
+import { MACHINES_WORDS as W, removeFailed } from "./machine-words.ts";
+import { ShowRuns, tailscaleName, WhereBotsLive } from "./WhereBotsLive.tsx";
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -56,7 +58,14 @@ export function machinesOf(connection: ConnectionState, found: readonly FoundMac
       name: kept.name,
       current: onMachine,
       how: tailscaleName(kept.name, found) ? "tailscale" : "ssh",
-      state: onMachine ? live : null,
+      state:
+        onMachine && live === "connected"
+          ? "connected"
+          : kept.revoked
+            ? "ended"
+            : onMachine
+              ? live
+              : null,
     });
   if (other)
     list.push({
@@ -113,6 +122,7 @@ function MachinesList({
   machines,
   hereState,
   phones,
+  removed,
   onOpen,
   onAdd,
   onPhones,
@@ -121,11 +131,13 @@ function MachinesList({
   /** This computer's own state, while the bots live here. */
   hereState: ReactNode;
   phones: boolean;
+  removed: Removed | null;
   onOpen: (machine: Machine) => void;
   onAdd: () => void;
   onPhones: () => void;
 }) {
   const bridge = useBridge();
+  const infoId = useId();
   const { bots } = useClawtrateState();
   const living = machines.find((each) => each.current)!;
   const use = (machine: Machine) =>
@@ -136,6 +148,20 @@ function MachinesList({
     );
   return (
     <div className="settings-cards mh-cards">
+      {removed && (
+        <p className="settings-note mh-removed" role="status" data-testid="machine-removed">
+          {removed.line}
+          {removed.lingerOffCommand && (
+            <>
+              <InfoTip id={infoId} about={removed.line} />
+              <InfoCard id={infoId} block>
+                {W.lingering}
+                <Code line={removed.lingerOffCommand} />
+              </InfoCard>
+            </>
+          )}
+        </p>
+      )}
       <div className="facts settings-card" data-testid="machines">
         {machines.map((machine) => {
           // This computer has a page only while the bots live here.
@@ -226,7 +252,7 @@ function NotYetRow() {
   );
 }
 
-/** A machine's page: its state, what its bots run on, a phone, Details, and Forget. */
+/** A machine's page: its state, what its bots run on, a phone, Details, and Remove. */
 export function MachinePage({
   machine,
   connection,
@@ -234,7 +260,7 @@ export function MachinePage({
   hereState,
   other,
   onDetails,
-  onForget,
+  onRemove,
   onClose,
 }: {
   machine: Machine;
@@ -244,13 +270,14 @@ export function MachinePage({
   /** The other computer as the connection gives it, for its cards. */
   other: OtherComputer | null;
   onDetails: (() => void) | null;
-  onForget: () => void;
+  onRemove: () => void;
   /** Closes Settings, for the agents page. */
   onClose: () => void;
 }) {
   const bridge = useBridge();
   const { engineAgents } = useClawtrateState();
   const live = machine.current && (machine.kind === "here" || machine.state === "connected");
+  const card = { name: machine.name, here };
   const state =
     machine.kind === "here" ? (
       <div className="facts settings-card">
@@ -265,8 +292,8 @@ export function MachinePage({
       </div>
     ) : machine.state === "trying" && other ? (
       <CantReachCard other={other} />
-    ) : machine.state === "ended" && other ? (
-      <EndedCard other={other} />
+    ) : machine.state === "ended" ? (
+      <EndedCard other={card} ssh={machine.kind === "ssh"} again={machine.current} />
     ) : machine.state === "connected" ? (
       <div className="facts settings-card">
         <div className="settings-card-row">
@@ -318,15 +345,15 @@ export function MachinePage({
           </div>
         </div>
       )}
-      {machine.kind === "code" && (
+      {machine.kind !== "here" && (
         <button
           type="button"
           className="button mh-remove"
           data-tone="danger"
           data-size="sm"
-          onClick={onForget}
+          onClick={onRemove}
         >
-          {OTHER_WORDS.forget(machine.name)}
+          {machine.kind === "ssh" ? W.removeSsh(machine.name) : W.removeCode(machine.name, here)}
         </button>
       )}
     </div>
@@ -358,6 +385,144 @@ function AgentsRow({ agents, onClose }: { agents: number; onClose: () => void })
   );
 }
 
+/** The line at the top of Machines once one is removed. */
+type Removed = { line: string; lingerOffCommand: string | null };
+
+/** The lingering command a removal gave, when it is the package's. */
+const lingerOf = (result: MachineResult) => {
+  const command = (result as { lingerOffCommand?: unknown }).lingerOffCommand;
+  return typeof command === "string" ? command : null;
+};
+
+/**
+ * Remove, for a machine added over SSH: what it does, Show what runs, then Remove. A failure keeps
+ * the sheet, with Try again and Only remove it from this computer. `removal`: the host's last.
+ */
+export function RemoveSheet({
+  machine,
+  here,
+  removal,
+  onRemoved,
+  onClose,
+}: {
+  machine: Machine;
+  here: string;
+  removal: MachineResult | null;
+  onRemoved: (removed: Removed) => void;
+  onClose: () => void;
+}) {
+  const bridge = useBridge();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<MachineResult | null>(removal);
+  const infoId = useId();
+  const { name } = machine;
+  const ssh = machine.kind === "ssh";
+  const remove = () => {
+    if (busy) return;
+    setBusy(true);
+    if (!ssh) {
+      void bridge
+        .send({ type: "otherComputerForget" })
+        .then(() => onRemoved({ line: W.removedCode(name, here), lingerOffCommand: null }))
+        .finally(() => setBusy(false));
+      return;
+    }
+    bridge.invoke({ type: "machineRemove" }).then(
+      (result) => {
+        setBusy(false);
+        if (result.state === "removed")
+          onRemoved({ line: W.removedSsh(name), lingerOffCommand: lingerOf(result) });
+        else setFailed(result);
+      },
+      () => {
+        setBusy(false);
+        setFailed({ state: "remove-failed", at: "no-answer" } as MachineResult);
+      },
+    );
+  };
+  const forget = () => void bridge.send({ type: "machineForget" }).finally(onClose);
+  return (
+    <Dialog
+      kind="confirm"
+      labelledBy="machine-remove-title"
+      describedBy="machine-remove-line"
+      onClose={onClose}
+      testId="machine-remove"
+      role="alertdialog"
+    >
+      <div className="b-confirm">
+        <div className="mh-remove-head">
+          <h2 id="machine-remove-title" tabIndex={-1}>
+            {ssh ? W.removeSshTitle(name) : W.removeCodeTitle(name, here)}
+          </h2>
+          {failed && (
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Close"
+              title="Close"
+              data-b-focus
+              onClick={onClose}
+            >
+              <CloseIcon />
+            </button>
+          )}
+        </div>
+        {failed ? (
+          <p id="machine-remove-line" className="form-error" role="alert">
+            {removeFailed(failed, name)}
+          </p>
+        ) : (
+          <p id="machine-remove-line">
+            {ssh ? W.removeSshLine(name, here) : W.removeCodeLine(name)}
+          </p>
+        )}
+        {ssh && (
+          <div className="mh-runs">
+            <ShowRuns step="remove" />
+          </div>
+        )}
+        {failed ? (
+          // Failed: Try again first, then only here, one under the other; the ✕ closes it.
+          <div className="mh-failed-actions">
+            <button
+              type="button"
+              className="button"
+              data-variant="primary"
+              aria-disabled={busy || undefined}
+              onClick={remove}
+            >
+              {busy ? W.removing : W.tryAgain}
+            </button>
+            <span className="mh-only">
+              <button type="button" className="button" disabled={busy} onClick={forget}>
+                {W.onlyHere(here)}
+              </button>
+              <InfoTip id={infoId} about={W.onlyHere(here)} />
+              <InfoCard id={infoId}>{W.onlyHereInfo(name)}</InfoCard>
+            </span>
+          </div>
+        ) : (
+          <div className="b-actions">
+            <button type="button" className="button" data-b-focus onClick={onClose}>
+              {W.cancel}
+            </button>
+            <button
+              type="button"
+              className="button"
+              data-tone="danger"
+              aria-disabled={busy || undefined}
+              onClick={remove}
+            >
+              {busy ? W.removing : W.remove}
+            </button>
+          </div>
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
 type At =
   | { page: "list" }
   | { page: "machine"; kind: Machine["kind"] }
@@ -382,10 +547,18 @@ export function useEngineMachines({
 }): SectionView {
   const bridge = useBridge();
   const [at, setAt] = useState<At>({ page: "list" });
-  const [forgetting, setForgetting] = useState(false);
+  const [removed, setRemoved] = useState<Removed | null>(null);
+  // Said once: gone when Machines is left, so it isn't there when Machines is opened again.
+  const [wasActive, setWasActive] = useState(active);
+  if (wasActive !== active) {
+    setWasActive(active);
+    if (!active) setRemoved(null);
+  }
+  const [removing, setRemoving] = useState(false);
   const [adding, setAdding] = useState(false);
   const [found, setFound] = useState<readonly FoundMachine[]>([]);
-  const keptName = connection.machine?.kept?.name ?? null;
+  const kept = connection.machine?.kept ?? null;
+  const keptName = kept?.name ?? null;
   // How an SSH machine connects comes from where it was found: listed only, nothing dialled.
   useEffect(() => {
     if (!active || keptName === null) return;
@@ -401,7 +574,7 @@ export function useEngineMachines({
   const here = hereOf(connection);
   const machines = machinesOf(connection, found);
   const shown = at.page === "list" ? null : machines.find((each) => each.kind === at.kind);
-  // A machine no longer listed (forgotten) takes the page back to the list.
+  // A machine no longer listed (removed, or forgotten) takes the page back to the list.
   const page = shown ? at : ({ page: "list" } as const);
   const other = connection.otherComputer ?? null;
   const back = (to: At, label: string) => (
@@ -417,8 +590,18 @@ export function useEngineMachines({
   );
   const sheets = (
     <>
-      {forgetting && shown?.kind === "code" && other && (
-        <ForgetDialog other={other} onClose={() => setForgetting(false)} />
+      {removing && shown && shown.kind !== "here" && (
+        <RemoveSheet
+          machine={shown}
+          here={here}
+          removal={shown.kind === "ssh" ? (kept?.removal ?? null) : null}
+          onRemoved={(line) => {
+            setRemoving(false);
+            setRemoved(line);
+            setAt({ page: "list" });
+          }}
+          onClose={() => setRemoving(false)}
+        />
       )}
       {adding && (
         <WhereBotsLive
@@ -441,8 +624,15 @@ export function useEngineMachines({
             machines={machines}
             hereState={hereState}
             phones={machines[0]!.kind === "here" || machines[0]!.state === "connected"}
-            onOpen={(machine) => setAt({ page: "machine", kind: machine.kind })}
-            onAdd={() => setAdding(true)}
+            removed={removed}
+            onOpen={(machine) => {
+              setRemoved(null);
+              setAt({ page: "machine", kind: machine.kind });
+            }}
+            onAdd={() => {
+              setRemoved(null);
+              setAdding(true);
+            }}
             onPhones={() => setAt({ page: "machine", kind: machines[0]!.kind })}
           />
           {sheets}
@@ -484,7 +674,7 @@ export function useEngineMachines({
           hereState={hereState}
           other={shown.kind === "here" ? null : other}
           onDetails={version ? () => setAt({ page: "details", kind: shown.kind }) : null}
-          onForget={() => setForgetting(true)}
+          onRemove={() => setRemoving(true)}
           onClose={onClose}
         />
         {sheets}

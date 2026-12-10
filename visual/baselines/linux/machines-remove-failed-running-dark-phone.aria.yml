@@ -1,17 +1,22 @@
 - status
 - dialog "Settings":
-  - region "studio Your bots":
+  - region "homelab Your bots":
     - button "Close settings"
     - button "Back to Machines"
-    - heading "studio Your bots" [level=3]
-    - text: Connected · with a setup code
-    - button "Bring your bots over None found on studio yet"
+    - heading "homelab Your bots" [level=3]
+    - text: Connected · over SSH
     - heading "Phones and other apps" [level=4]
-    - text: Connect a phone Makes a setup code for studio.
-    - button "Make a code"
-    - paragraph: Turning sharing off is done on studio itself.
+    - text: Connecting a phone isn't available yet.
     - button "Details"
-    - button "Forget studio…"
+    - button "Remove Clawtrate from homelab…"
+    - alertdialog "Remove Clawtrate from homelab?":
+      - heading "Remove Clawtrate from homelab?" [level=2]
+      - button "Close"
+      - alert: Couldn't remove Clawtrate from homelab. It's still installed there, and your bots keep running.
+      - button "Show what runs"
+      - button "Try again"
+      - button "Only remove it from this Mac"
+      - button "About Only remove it from this Mac"
   - status
 - region "Conversation":
   - button "Back to bots"

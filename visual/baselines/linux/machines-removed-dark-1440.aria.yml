@@ -9,18 +9,20 @@
     - button "Machines"
     - button "Updates"
     - paragraph: Clawtrate 0.1.0
-  - region "studio Your bots":
+  - region "Machines":
     - button "Close settings"
-    - button "Back to Machines"
-    - heading "studio Your bots" [level=3]
-    - text: Connected · with a setup code
-    - button "Bring your bots over None found on studio yet"
-    - heading "Phones and other apps" [level=4]
-    - text: Connect a phone Makes a setup code for studio.
-    - button "Make a code"
-    - paragraph: Turning sharing off is done on studio itself.
-    - button "Details"
-    - button "Forget studio…"
+    - heading "Machines" [level=3]
+    - status:
+      - text: Removed Clawtrate from homelab. Your bots and their files stay there.
+      - button "About Removed Clawtrate from homelab. Your bots and their files stay there." [expanded]
+      - note:
+        - text: "Lingering stays on. Other programs may use it. To turn it off:"
+        - code: loginctl disable-linger sam
+        - button "Copy"
+    - button "This MacYour bots Bots here work while this Mac is on."
+    - text: Running
+    - button "Add a machine Over SSH, or with a setup code"
+    - button "Phones and other apps Connect a phone to this Mac"
   - status
 - navigation "Bots":
   - button "Routines"
@@ -58,7 +60,7 @@
     - listitem:
       - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
-  - button "studio, running."
+  - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":

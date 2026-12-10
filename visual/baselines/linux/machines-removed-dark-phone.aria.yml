@@ -1,14 +1,20 @@
 - status
 - dialog "Settings":
-  - region "homelab Your bots":
+  - region "Machines":
     - button "Close settings"
-    - button "Back to Machines"
-    - heading "homelab Your bots" [level=3]
-    - text: Connected · over SSH
-    - button "Bring your bots over None found on homelab yet"
-    - heading "Phones and other apps" [level=4]
-    - text: Connecting a phone isn't available yet.
-    - button "Details"
+    - button "Back to settings"
+    - heading "Machines" [level=3]
+    - status:
+      - text: Removed Clawtrate from homelab. Your bots and their files stay there.
+      - button "About Removed Clawtrate from homelab. Your bots and their files stay there." [expanded]
+      - note:
+        - text: "Lingering stays on. Other programs may use it. To turn it off:"
+        - code: loginctl disable-linger sam
+        - button "Copy"
+    - button "This MacYour bots Bots here work while this Mac is on."
+    - text: Running
+    - button "Add a machine Over SSH, or with a setup code"
+    - button "Phones and other apps Connect a phone to this Mac"
   - status
 - region "Conversation":
   - button "Back to bots"

@@ -14,10 +14,25 @@
     - button "Back to Machines"
     - heading "homelab Your bots" [level=3]
     - text: Connected · over SSH
-    - button "Bring your bots over None found on homelab yet"
     - heading "Phones and other apps" [level=4]
     - text: Connecting a phone isn't available yet.
     - button "Details"
+    - button "Remove Clawtrate from homelab…"
+    - alertdialog "Remove Clawtrate from homelab?":
+      - heading "Remove Clawtrate from homelab?" [level=2]
+      - paragraph: Clawtrate stops there and this Mac disconnects. Your bots and their files stay on homelab. Install again to bring them back.
+      - button "Show what runs" [expanded]
+      - list:
+        - listitem:
+          - code: ssh -o StrictHostKeyChecking=yes homelab 'exec "$HOME/.local/bin/clawtrate-engine" tunnel off'
+        - listitem:
+          - code: ssh -o StrictHostKeyChecking=yes homelab 'exec "$HOME/.local/bin/clawtrate-engine" service uninstall --json'
+        - listitem:
+          - code: ssh -o StrictHostKeyChecking=yes homelab 'exec "$HOME/.local/bin/clawtrate-engine" status --json'
+        - listitem:
+          - code: ssh -o StrictHostKeyChecking=yes homelab 'sh -s' < remove.sh
+      - button "Cancel"
+      - button "Remove"
   - status
 - navigation "Bots":
   - button "Routines"
