@@ -435,6 +435,66 @@ export function engineTasks(url: string, credential: string, botId: string, coun
   );
 }
 
+/** Gives the bot a picture, a PNG data URL, as the owner does from its profile. */
+export function engineSetPicture(url: string, credential: string, botId: string, avatar: string) {
+  return asOwner(url, credential, async (client, session) => {
+    const { gatewayId, target } = client.state.connection;
+    const { confirmed } = await session.apply({
+      type: "setBotPicture",
+      botId,
+      avatar,
+      // A new bot has no picture yet.
+      expected: null,
+      stamp: { gatewayId, target },
+    });
+    if (!confirmed) throw new Error("The engine didn't keep the bot's picture.");
+  });
+}
+
+/**
+ * A task of the bot's whose second reply, `ENGINE_WORKING`, goes on until it is stopped: resolves
+ * with its key once the bot works on it.
+ */
+export function engineWorking(url: string, credential: string, botId: string) {
+  return asOwner(url, credential, async (client, session) => {
+    const { key } = await session.apply({
+      type: "createTask",
+      botId,
+      text: "Plan the beds",
+      label: null,
+    });
+    await session.apply({ type: "openSession", key });
+    const status = (state: ClawtrateState) =>
+      state.tasksByBot[botId]?.find((task) => task.key === key)?.status;
+    await settled(client, "the first reply", (state) => status(state) === "done");
+    await session.apply({
+      type: "sendMessage",
+      key,
+      text: "And the next one?",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await settled(client, "the second reply to run", (state) => status(state) === "running");
+    return key;
+  });
+}
+
+/** Stops the task's running reply, as its owner does, and resolves once the task has stopped. */
+export function engineStop(url: string, credential: string, key: string) {
+  return asOwner(url, credential, async (client, session) => {
+    await session.apply({ type: "openSession", key });
+    const run = await settled(client, "the running reply", (state) =>
+      state.transcripts[key]?.runs.find((each) => each.state === "running"),
+    );
+    await session.apply({ type: "stopRun", key, runId: run.id });
+    await settled(client, "the reply to stop", (state) =>
+      Object.values(state.tasksByBot)
+        .flat()
+        .some((task) => task.key === key && task.status !== "running"),
+    );
+  });
+}
+
 /**
  * A task of the bot's in which it handed over `HANDED`, as the owner asked in its second message:
  * resolves with its key once its bot's picture and file are both in it.
