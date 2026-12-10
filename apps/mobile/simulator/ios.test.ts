@@ -95,6 +95,7 @@ import { SENT_PICTURE_LINES, sentPictureAlt } from "../src/presentation/sent-fil
 import { BOT_FILE_WORDS } from "../src/presentation/bot-files.ts";
 import { ATTACH_TEXT, reviewsDraftPdf } from "../../../tools/dev-gateway/src/scripted-files.ts";
 import { T3_STATE_WORDS } from "../../../packages/ui/src/bots/t3-code-words.ts";
+import { MADE_SETUP_ASK } from "../../../packages/ui/src/bots/setup-ask.ts";
 import { DESKTOP_WORDS, desktopAccountLabel } from "../../../packages/ui/src/work/desktop-words.ts";
 import { devT3CodeAddress } from "../../desktop/src/host/runtime.ts";
 import { T3_APPROVE_LABEL, type T3HttpLog } from "../../../tools/dev-gateway/src/t3-code-http.ts";
@@ -11949,12 +11950,28 @@ describe("the iOS app", () => {
           waitGone({ id: "new-bot" }, 120_000),
           waitFor({ id: "transcript" }, 60_000),
           see({ id: "title-pill", text: lit(name) }),
-          waitFor({ text: `(?s).*${lit(`What you're for: ${job}`)}.*` }, 90_000),
+          // On the engine the job is already the bot's own instructions: the ask is only this.
+          waitFor({ text: `(?s).*${lit(MADE_SETUP_ASK)}.*` }, 90_000),
+          notSee({ text: `(?s).*${lit("What you're for")}.*` }),
           notSee({ id: "ask-to-set-up" }),
           waitFor(lit(ENGINE_REPLY), 120_000),
         ]);
-        await shoot("engine-new-bot-setup-ask", "dark");
+        await shoot("engine-new-bot-setup-ask-default", "dark");
+        // The same chat at the largest size.
+        textSize("accessibility-extra-extra-extra-large");
+        await steps("engine-new-bot-ax5", [
+          {
+            runFlow: {
+              when: { visible: { id: "jump-to-latest" } },
+              commands: [tap({ id: "jump-to-latest" })],
+            },
+          },
+          scrollTo({ text: `(?s).*${lit(MADE_SETUP_ASK)}.*` }, "UP", 60_000),
+          notSee({ text: `(?s).*${lit("What you're for")}.*` }),
+        ]);
+        await shoot("engine-new-bot-setup-ask-ax5", "dark");
       } finally {
+        textSize("large");
         simctlOnce(["ui", env.device, "appearance", "light"]);
       }
     },
