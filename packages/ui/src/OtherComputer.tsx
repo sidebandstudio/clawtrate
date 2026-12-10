@@ -54,8 +54,7 @@ export const OTHER_WORDS = {
   phoneLine: (name: string) => `Makes a setup code for ${name}.`,
   makeCode: "Make a code",
   copyCode: "Copy code",
-  doneThere: (name: string) =>
-    `Turning sharing off, and signing an agent in, are done on ${name} itself.`,
+  doneThere: (name: string) => `Turning sharing off is done on ${name} itself.`,
   cantReach: (name: string) => `Can't reach ${name}`,
   cantReachLine: "Clawtrate keeps trying. Your bots carry on there meanwhile.",
   /** The rail's own word for this state. */

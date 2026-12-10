@@ -10,7 +10,7 @@ import {
   type EngineAgentKind,
   type GatewayAccount,
 } from "@clawtrate/core";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Creature } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
@@ -30,6 +30,8 @@ interface Done {
   install?: "pending" | Failure | undefined;
   signIn?: "pending" | "started" | "running" | "failed" | undefined;
   command?: boolean;
+  /** Presses of Sign in on another computer: each starts the sign-in by code. */
+  awayPress?: number;
 }
 
 const HERO = firstChoice("clawling", "blue");
@@ -59,9 +61,9 @@ function Button({
   );
 }
 
-function Code({ line }: { line: string }) {
+function Code({ line, face }: { line: string; face?: "code" }) {
   return (
-    <div className="fr-code">
+    <div className="fr-code" data-face={face}>
       <code>{line}</code>
       <Button primary={false} onClick={() => void copyText(line)}>
         {W.copy}
@@ -100,6 +102,274 @@ function Step({
   );
 }
 
+/** The engine's address as a page to open: an https one only, never another scheme. */
+function httpsPage(url: string): string | null {
+  try {
+    const page = new URL(url);
+    return page.protocol === "https:" ? page.href : null;
+  } catch {
+    return null;
+  }
+}
+
+/** An away sign-in under way, as its one answer gave it: held by this step alone, never kept. */
+type Held =
+  | { way: "paste"; url: string; expiresAt: number; hello: number; opened: boolean; sent: boolean }
+  | { way: "device"; url: string; code: string; expiresAt: number; hello: number };
+
+/**
+ * Sign in on another computer (a paired app's), by code: the agent's sign-in runs there and opens
+ * nothing; its address, and the device way's code, come in the answer to this step alone. Claude
+ * Code's page opens here and its code is pasted back; Codex's code is entered on OpenAI's page.
+ * The code goes to that sign-in and nowhere else. After a reconnect the sign-in is stopped and
+ * another started; leaving the step stops it.
+ */
+function AwaySignIn({
+  row,
+  where,
+  primary,
+  hello,
+  pressed,
+  checkAgain,
+}: {
+  row: EngineAgent;
+  where: string;
+  primary: boolean;
+  hello: number;
+  /** Raised by each press of the row's Sign in: the sign-in starts, and Claude Code's page opens. */
+  pressed: number;
+  checkAgain: () => void;
+}) {
+  const bridge = useBridge();
+  const { agent } = row;
+  const facts = AGENT_FACTS[agent];
+  const [held, setHeld] = useState<(Held & { running?: boolean }) | null>(null);
+  const [end, setEnd] = useState<"refused" | "expired" | "failed" | null>(null);
+  const [code, setCode] = useState("");
+  /** Whether a sign-in this step started may still run there. */
+  const live = useRef(false);
+  /** Set the moment a code goes: a second submit in the same frame sends nothing. */
+  const sending = useRef(false);
+  const stop = () => {
+    live.current = false;
+    return bridge.invoke({ type: "stopAgentSignIn", agent, away: true }).catch(() => {});
+  };
+  /** Ends what is held: what was typed goes with it. */
+  const drop = () => {
+    setHeld(null);
+    setCode("");
+  };
+  const start = (open: boolean) => {
+    setEnd(null);
+    drop();
+    sending.current = false;
+    live.current = true;
+    bridge.invoke({ type: "signInAgent", agent, away: true }).then(
+      (answer) => {
+        if (answer.result === "started" && "way" in answer) {
+          // Only an https page is opened or linked; any other address ends it here.
+          const url = httpsPage(answer.url);
+          if (url === null) {
+            setEnd("failed");
+            void stop();
+            return;
+          }
+          if (answer.way === "paste") {
+            if (open) window.open(url, "_blank", "noopener,noreferrer");
+            const { expiresAt } = answer;
+            setHeld({ way: "paste", url, expiresAt, hello, opened: open, sent: false });
+          } else {
+            const { code, expiresAt } = answer;
+            setHeld({ way: "device", url, code, expiresAt, hello });
+          }
+          return;
+        }
+        live.current = false;
+        if (answer.result === "failed") setEnd("failed");
+      },
+      () => {
+        live.current = false;
+        setEnd("failed");
+      },
+    );
+  };
+  // Each press starts it once, an effect run again for the same press included.
+  const taken = useRef(0);
+  useEffect(() => {
+    if (pressed <= taken.current) return;
+    taken.current = pressed;
+    start(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- on a press only
+  }, [pressed]);
+  // A reconnect: the sign-in is stopped and another started, whose page opens on a press.
+  useEffect(() => {
+    if (held === null || held.hello === hello) return;
+    void stop().then(() => start(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- on a new connection only
+  }, [hello]);
+  // Past its time the code is gone: the engine ends its sign-in too.
+  const expiresAt = held?.expiresAt;
+  useEffect(() => {
+    if (expiresAt === undefined) return;
+    const timer = setTimeout(() => {
+      drop();
+      setEnd("expired");
+      void stop();
+    }, expiresAt - Date.now());
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- its own time alone
+  }, [expiresAt]);
+  // Leaving the step leaves no sign-in waiting for a code that can't come.
+  // An effect run again at once (React's development check) is not a leaving.
+  const shown = useRef(false);
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+      queueMicrotask(() => void (!shown.current && live.current && stop()));
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on leaving
+  }, []);
+  // The engine's record says how it ended, once it ran.
+  if (held !== null && row.signingIn && held.running !== true) setHeld({ ...held, running: true });
+  else if (held?.running === true && !row.signingIn) {
+    // Ended there; a stop on leaving finds none, which is all it says.
+    drop();
+    const ended = row.lastSignIn;
+    setEnd(
+      ended === "code-refused"
+        ? "refused"
+        : ended === "expired"
+          ? "expired"
+          : ended === "finished"
+            ? null
+            : "failed",
+    );
+  }
+  const send = (event: FormEvent) => {
+    event.preventDefault();
+    const given = code.trim();
+    if (sending.current || given === "" || held?.way !== "paste" || held.sent) return;
+    sending.current = true;
+    setCode("");
+    setHeld({ ...held, sent: true });
+    bridge.invoke({ type: "sendAgentSignInCode", agent, code: given }).catch(() => {
+      drop();
+      setEnd("refused");
+      void stop();
+    });
+  };
+  const waiting = (words: string) => (
+    <span className="fr-state" role="status">
+      <i className="fr-dot" data-tone="wait" />
+      {words}
+    </span>
+  );
+  const title = W.signInOn(where);
+  if (end === "failed")
+    return (
+      <Step n={2} at="now" title={W.signInDidnt} line={W.signInDidntLine(facts.name)}>
+        <div className="fr-acts">
+          <Button primary={primary} onClick={() => start(true)}>
+            {W.tryAgain}
+          </Button>
+          <Button primary={false} onClick={checkAgain}>
+            {W.checkAgain}
+          </Button>
+        </div>
+      </Step>
+    );
+  if (end === "expired")
+    return (
+      <Step n={2} at="now" title={title} line={W.expired}>
+        <div className="fr-acts">
+          <Button primary={primary} onClick={() => start(true)}>
+            {W.newCode}
+          </Button>
+        </div>
+      </Step>
+    );
+  if (held?.way === "device")
+    return (
+      <Step n={2} at="now" title={title} line={W.deviceLine}>
+        <Code line={held.code} face="code" />
+        <div className="fr-acts">
+          <a
+            className="button"
+            data-size="sm"
+            data-variant={primary ? "primary" : undefined}
+            href={held.url}
+            target="_blank"
+            rel="noreferrer noopener"
+          >
+            {W.openThePage}
+          </a>
+          <span className="fr-sp" />
+          {waiting(W.waitingForEntry)}
+        </div>
+      </Step>
+    );
+  if (agent === "codex")
+    return (
+      <Step
+        n={2}
+        at="now"
+        title={title}
+        line={W.deviceStart}
+        action={
+          <Button primary={primary} onClick={() => start(true)}>
+            {W.signIn}
+          </Button>
+        }
+      />
+    );
+  if (held?.way === "paste" && held.opened)
+    return (
+      <Step n={2} at="now" title={title} line={W.pasteLine(facts.name)}>
+        {!held.sent && (
+          <form className="fr-code" onSubmit={send}>
+            <input
+              className="fr-paste"
+              aria-label={W.pasteCode}
+              placeholder={W.pasteCode}
+              autoComplete="off"
+              spellCheck={false}
+              value={code}
+              onChange={(event) => setCode(event.target.value)}
+            />
+            <button type="submit" className="button" data-size="sm" data-variant="primary">
+              {W.signIn}
+            </button>
+          </form>
+        )}
+        <div className="fr-acts">
+          {waiting(held.sent ? W.waitingFor(facts.name) : W.waitingForCode)}
+        </div>
+      </Step>
+    );
+  return (
+    <Step
+      n={2}
+      at="now"
+      title={title}
+      line={end === "refused" ? W.codeRefused : W.pasteLine(facts.name)}
+    >
+      <div className="fr-acts">
+        <Button
+          primary={primary}
+          onClick={() => {
+            if (held?.way !== "paste" || end === "refused") return start(true);
+            window.open(held.url, "_blank", "noopener,noreferrer");
+            setHeld({ ...held, opened: true });
+          }}
+        >
+          {W.openSignInPage}
+        </Button>
+      </div>
+    </Step>
+  );
+}
+
 /** The rows' order, as the page draws them. */
 const ORDER: readonly EngineAgentKind[] = ["claude", "codex"];
 
@@ -107,6 +377,10 @@ export function FirstRun({
   agents: given,
   accounts,
   computer,
+  away = false,
+  hello = 0,
+  first = true,
+  opened = null,
   onStart,
   onClose,
 }: {
@@ -114,12 +388,20 @@ export function FirstRun({
   accounts: readonly GatewayAccount[];
   /** Where the bots run, as the app says it: "this Mac", "this PC", or the computer's name. */
   computer: string;
+  /** The bots run on another computer (a paired app): sign-ins go by code. */
+  away?: boolean;
+  /** The connection's hello: a new one restarts a sign-in by code. */
+  hello?: number;
+  /** The first run, whose end is Start; opened again later, it ends with Done. */
+  first?: boolean;
+  /** The row open as the page opens: a chat's agent that couldn't answer. */
+  opened?: EngineAgentKind | null;
   onStart: () => void;
   onClose: () => void;
 }) {
   const bridge = useBridge();
   const agents = [...given].sort((a, b) => ORDER.indexOf(a.agent) - ORDER.indexOf(b.agent));
-  const [open, setOpen] = useState<EngineAgentKind | null>(null);
+  const [open, setOpen] = useState<EngineAgentKind | null>(opened);
   /** After Set up both: the rows still to open, in order. */
   const [queue, setQueue] = useState<EngineAgentKind[]>([]);
   const [done, setDone] = useState<Partial<Record<EngineAgentKind, Done>>>({});
@@ -153,10 +435,14 @@ export function FirstRun({
       () => mark(agent, { install: "cannot-start" }),
     );
   };
+  /** Its sign-in goes by code: on another computer, or where this one can't reach it. */
+  const byCode = (agent: EngineAgentKind) =>
+    away || find(agent)?.signedOutBecause === "unreachable";
   const signIn = (agent: EngineAgentKind) => {
     setOpen(agent);
     // Where the engine starts no sign-in, the open row says to sign in inside the program.
     if (!find(agent)?.canSignIn) return;
+    if (byCode(agent)) return mark(agent, { awayPress: (done[agent]?.awayPress ?? 0) + 1 });
     mark(agent, { signIn: "pending" });
     bridge.invoke({ type: "signInAgent", agent }).then(
       (start) =>
@@ -305,6 +591,17 @@ export function FirstRun({
           </div>
         </Step>
       );
+    else if (byCode(agent))
+      second = (
+        <AwaySignIn
+          row={row}
+          where={computer}
+          primary={primary}
+          hello={hello}
+          pressed={mine.awayPress ?? 0}
+          checkAgain={() => checkAgain(agent)}
+        />
+      );
     else if (waiting)
       second = (
         <Step n={2} at="now" title={W.signingIn(facts.name)} line={W.signingInLine}>
@@ -350,7 +647,12 @@ export function FirstRun({
       );
     return (
       <>
-        <Step n={1} at="done" title={W.installed} />
+        <Step
+          n={1}
+          at="done"
+          title={away ? W.installedOn(computer) : W.installed}
+          line={row.version === undefined ? undefined : `${facts.name} ${row.version}`}
+        />
         {second}
       </>
     );
@@ -389,7 +691,7 @@ export function FirstRun({
         </Button>
       );
     } else if (state === "not-signed-in") {
-      line = W.notSignedIn;
+      line = row.signedOutBecause === "unreachable" ? W.unreachable(facts.name) : W.notSignedIn;
       end = (
         <Button primary={lead === agent} onClick={() => signIn(agent)}>
           {W.signIn}
@@ -432,6 +734,7 @@ export function FirstRun({
         </div>
         <div className="fr-part">
           <h3>{W.part}</h3>
+          {away && <span className="fr-note">{W.on(computer)}</span>}
           {bothAtOnce.length > 1 && !ready && open === null && (
             <Button primary={false} onClick={setUpBoth}>
               {W.setUpBoth}
@@ -440,7 +743,7 @@ export function FirstRun({
         </div>
         <ul className="fr-card">{agents.map(rowOf)}</ul>
         <div className="fr-foot">
-          {ready ? (
+          {!first ? null : ready ? (
             <p className="fr-line">{W.set}</p>
           ) : (
             <button type="button" className="fr-quiet" onClick={onClose}>
@@ -452,10 +755,10 @@ export function FirstRun({
             type="button"
             className="button"
             data-variant="primary"
-            disabled={!ready}
-            onClick={onStart}
+            disabled={first && !ready}
+            onClick={first ? onStart : onClose}
           >
-            {W.start}
+            {first ? W.start : W.done}
           </button>
         </div>
       </div>
