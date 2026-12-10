@@ -57,8 +57,10 @@ export const MAX_ANSWER_BYTES = 4 * 1024 * 1024;
 /** `close()` waits this long for a peer to answer its close before cutting the socket. */
 export const CLOSE_GRACE_MS = 1000;
 /**
- * Every socket is sent the protocol's own ping this often; one that has not answered the last by
- * the next is cut, so a device frozen in the background stops counting as connected.
+ * Every socket is sent the protocol's own ping this often. One that has sent nothing since the last,
+ * neither the answer nor any frame, is cut at the next, so a device frozen in the background stops
+ * counting as connected; one still taking a large frame of ours (what waits to go out to it has gone
+ * down) is given another interval.
  */
 export const PING_INTERVAL_MS = 30_000;
 
@@ -177,8 +179,10 @@ interface Connection {
   inFlight: number;
   /** Aborts when the socket closes: a call still running for it is ended. */
   gone: AbortController;
-  /** Whether the socket has answered the last ping, or had none yet. */
+  /** Whether the socket has sent anything since the last ping (its answer or a frame), or had none yet. */
   answered: boolean;
+  /** What waited to go out to it when it was last pinged. */
+  bufferedAtPing: number;
 }
 
 const STATUS_TEXT: Record<number, string> = {
@@ -265,6 +269,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           url: push.url,
           clock,
           gone: (id, address) => devices.dropPush(id, address),
+          keeps: (id, address) =>
+            devices.pushTargets().some((each) => each.id === id && each.address === address),
           ...(push.log === undefined ? {} : { log: push.log }),
         });
   const deviceConnected = (id: string): boolean =>
@@ -544,12 +550,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       inFlight: 0,
       gone: new AbortController(),
       answered: true,
+      bufferedAtPing: 0,
     };
     connections.add(connection);
     const cancelDeadline = clock.after(HELLO_DEADLINE_MS, () => {
       if (connection.scopes === undefined) socket.terminate();
     });
     socket.on("message", (data, isBinary) => {
+      connection.answered = true;
       try {
         receive(connection, data, isBinary);
       } catch {
@@ -721,21 +729,35 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   };
 
-  // The protocol's own ping, to every socket: one that did not answer the last is cut.
+  // The protocol's own ping, to every socket: one that sent nothing since the last, and took
+  // nothing of what waited to go out to it, is cut.
   let cancelPing = (): void => {};
+  let deciding: NodeJS.Immediate | undefined;
   const ping = (): void => {
     for (const connection of connections) {
       const { socket } = connection;
-      if (!connection.answered) {
+      const waiting = bufferedAmount(socket);
+      const drained = connection.bufferedAtPing > 0 && waiting < connection.bufferedAtPing;
+      if (!connection.answered && !drained) {
         socket.terminate();
         continue;
       }
       connection.answered = false;
+      connection.bufferedAtPing = waiting;
       if (socket.readyState === WebSocket.OPEN) socket.ping();
     }
-    cancelPing = clock.after(PING_INTERVAL_MS, ping);
+    schedulePing();
   };
-  cancelPing = clock.after(PING_INTERVAL_MS, ping);
+  /** After the interval, and once what has come in meanwhile (an answer waiting) has been read. */
+  const schedulePing = (): void => {
+    cancelPing = clock.after(PING_INTERVAL_MS, () => {
+      deciding = setImmediate(() => {
+        deciding = undefined;
+        if (closing === undefined) ping();
+      });
+    });
+  };
+  schedulePing();
 
   const unsubscribe = record.subscribe((event) => {
     queueShell();
@@ -760,6 +782,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const shutDown = async (): Promise<void> => {
     unsubscribe();
     cancelPing();
+    if (deciding !== undefined) clearImmediate(deciding);
     notifier?.close();
     unsubscribePrograms?.();
     unsubscribeTunnel?.();

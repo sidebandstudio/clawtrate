@@ -11,7 +11,7 @@ import {
   taskFileReaders,
 } from "./bots/work.ts";
 import { createCheckInScheduler, type CheckInScheduler } from "./checkins/scheduler.ts";
-import { pushUrlAllowed } from "./devices/push.ts";
+import { pushUrlAllowed, PUSH_URL_UNUSABLE_LINE } from "./devices/push.ts";
 import { startControlSocket, type ControlSocket } from "./control.ts";
 import { openHomeRecord, prepareHome } from "./home.ts";
 import {
@@ -102,6 +102,8 @@ export interface StartEngineOptions {
   pushUrl?: string;
   /** Told a fixed line when something the engine does on its own fails, such as a notification. */
   log?: (line: string) => void;
+  /** `CLAWTRATE_ENGINE_PUSH_URL` was set but can't be used: `log` is told so once, at the start. */
+  pushUnusable?: boolean;
 }
 
 /** The port the engine kept is taken: it does not move, since a device or a tunnel points at it. */
@@ -159,6 +161,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   if (pushUrl !== undefined && !pushUrlAllowed(pushUrl)) {
     throw new Error("The notifications' sender must be an https address.");
   }
+  if (options.pushUnusable === true) log?.(PUSH_URL_UNUSABLE_LINE);
 
   let record: EngineHomeRecord | undefined;
   let runner: TurnRunner | undefined;

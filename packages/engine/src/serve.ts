@@ -152,6 +152,8 @@ export interface RunServeOptions {
   computer?: Computer;
   /** The notifications' sender; none sends nothing. */
   pushUrl?: string;
+  /** `CLAWTRATE_ENGINE_PUSH_URL` is set but can't be used: said once, at the start. */
+  pushUnusable?: true;
   stdout: Writable;
   /** The engine closes once it aborts. */
   stop: AbortSignal;
@@ -197,6 +199,7 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     ...(importFrom === undefined ? {} : { importFrom }),
     ...(computer && { computer }),
     ...(pushUrl === undefined ? {} : { pushUrl }),
+    ...(options.pushUnusable && { pushUnusable: true }),
     log: (line) => void options.stdout.write(`${line}\n`),
   });
   const closed = new Promise<void>((resolve, reject) => {

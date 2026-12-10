@@ -19,23 +19,35 @@ export const PUSH_TIMEOUT_MS = 10_000;
 export const PUSH_FAILED_LINE = "A notification to a device could not be sent.";
 /** The sender's answer that the address is no longer valid: it is dropped from the device. */
 export const PUSH_GONE_STATUS = 410;
+/** At most this many sends at once; one more while they are in flight is dropped, with the fixed line. */
+export const PUSH_MAX_IN_FLIGHT = 16;
+/** The line logged at start when `CLAWTRATE_ENGINE_PUSH_URL` is set but can't be used. */
+export const PUSH_URL_UNUSABLE_LINE =
+  "Notifications are off: CLAWTRATE_ENGINE_PUSH_URL is not an https address that can be used.";
 
 /**
  * The sender's address for an engine started with `env`: its `CLAWTRATE_ENGINE_PUSH_URL` when set,
- * else the build's. Https only: one that is not names none, and none sends nothing.
+ * else the build's. Https only: a setting that is not turns notifications off (`unusable`), with no
+ * fall-back to the build's; none sends nothing.
  */
-export function pushUrlFrom(env: Readonly<Record<string, string | undefined>>): string | undefined {
-  const url = env[PUSH_URL_ENV]?.trim() || ENGINE_PUSH;
-  return url === undefined || httpsAddressProblem(url) !== undefined ? undefined : url;
+export function pushUrlFrom(env: Readonly<Record<string, string | undefined>>): {
+  url?: string;
+  unusable?: true;
+} {
+  const set = env[PUSH_URL_ENV]?.trim() || undefined;
+  const url = set ?? ENGINE_PUSH;
+  if (url === undefined) return {};
+  if (httpsAddressProblem(url) === undefined) return { url };
+  return set === undefined ? {} : { unusable: true };
 }
 
-/** Whether the engine may be given `url` as the sender's: https, or http on this computer's loopback. */
+/** Whether the engine may be given `url` as the sender's: https, or http to a loopback address literal. */
 export function pushUrlAllowed(url: string): boolean {
   try {
     const { protocol, hostname, username, password } = new URL(url);
     if (username !== "" || password !== "") return false;
     if (protocol === "https:") return true;
-    return protocol === "http:" && ["127.0.0.1", "[::1]", "localhost"].includes(hostname);
+    return protocol === "http:" && ["127.0.0.1", "[::1]"].includes(hostname);
   } catch {
     return false;
   }
@@ -112,6 +124,8 @@ export interface PushNotifierOptions {
   clock: PushClock;
   /** The sender said `address` is no longer valid for the device `id`. */
   gone(id: string, address: string): void;
+  /** Whether the device `id` still keeps `address`: a retry is sent only then. */
+  keeps(id: string, address: string): boolean;
   log?: (line: string) => void;
 }
 
@@ -123,8 +137,9 @@ export interface PushNotifier {
 }
 
 export function createPushNotifier(options: PushNotifierOptions): PushNotifier {
-  const { url, clock, gone, log = () => {} } = options;
+  const { url, clock, gone, keeps, log = () => {} } = options;
   const closing = new AbortController();
+  let inFlight = 0;
   const timers = new Set<() => void>();
   const wait = (ms: number): Promise<void> =>
     new Promise((resolve) => {
@@ -160,6 +175,8 @@ export function createPushNotifier(options: PushNotifierOptions): PushNotifier {
     let status = await attempt(body);
     if ((status === undefined || status >= 500) && !closing.signal.aborted) {
       await wait(PUSH_RETRY_MS);
+      // A device revoked, or one whose address went, meanwhile gets nothing more.
+      if (!keeps(target.id, target.address)) return;
       status = await attempt(body);
     }
     if (closing.signal.aborted) return;
@@ -170,9 +187,18 @@ export function createPushNotifier(options: PushNotifierOptions): PushNotifier {
   return {
     notify(targets, moment) {
       if (closing.signal.aborted) return;
+      let dropped = false;
       for (const target of targets) {
-        void deliver(target, pushBody(target.address, moment)).catch(() => {});
+        if (inFlight >= PUSH_MAX_IN_FLIGHT) {
+          dropped = true;
+          continue;
+        }
+        inFlight += 1;
+        void deliver(target, pushBody(target.address, moment))
+          .catch(() => {})
+          .finally(() => (inFlight -= 1));
       }
+      if (dropped) log(PUSH_FAILED_LINE);
     },
     close() {
       closing.abort();

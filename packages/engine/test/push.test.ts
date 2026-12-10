@@ -13,12 +13,15 @@ import {
   PUSH_ADDRESS_MAX_CHARS,
   PUSH_BODY_MAX_BYTES,
   PUSH_FAILED_LINE,
+  PUSH_MAX_IN_FLIGHT,
   PUSH_RETRY_MS,
+  PUSH_URL_UNUSABLE_LINE,
   pushBody,
   pushUrlFrom,
   startEngine,
   type EngineRecord,
 } from "../src/index.ts";
+import { createPushNotifier, pushUrlAllowed } from "../src/devices/push.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { standInSender, type StandInSender } from "./push-sender.ts";
 import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
@@ -206,6 +209,58 @@ describe("the ping", () => {
     expect(await me.next()).toEqual({ t: "pong" });
     expect(me.socket.readyState).toBe(WebSocket.OPEN);
   });
+
+  /** A client that never answers a ping by itself, said hello as the owner. */
+  async function silentClient(port: number) {
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`, { autoPong: false });
+    onTestFinished(() => socket.terminate());
+    await new Promise((resolve) => socket.once("open", resolve));
+    socket.send(JSON.stringify({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET }));
+    await new Promise((resolve) => socket.once("message", resolve));
+    const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+    return { socket, closed };
+  }
+
+  it("keeps a socket still taking a large frame of ours over two intervals, and ends it once nothing drains", async () => {
+    const clock = manualClock();
+    // What waits to go out to the one socket, as the test sets it.
+    let waiting = 1000;
+    const server = await serve(testRecord(), { clock, bufferedAmount: () => waiting });
+    const slow = await silentClient(server.port);
+    const tick = async () => {
+      const pinged = new Promise((resolve) => slow.socket.once("ping", resolve));
+      clock.advance(PING_INTERVAL_MS);
+      await pinged;
+    };
+    await tick();
+    waiting = 500;
+    await tick();
+    waiting = 200;
+    await tick();
+    expect(slow.socket.readyState).toBe(WebSocket.OPEN);
+    // Nothing came back and nothing more drained.
+    clock.advance(PING_INTERVAL_MS);
+    await slow.closed;
+  });
+
+  it("counts any frame from the socket as an answer", async () => {
+    const clock = manualClock();
+    const server = await serve(testRecord(), { clock });
+    const talking = await silentClient(server.port);
+    const tick = async () => {
+      const pinged = new Promise((resolve) => talking.socket.once("ping", resolve));
+      clock.advance(PING_INTERVAL_MS);
+      await pinged;
+    };
+    await tick();
+    const pong = new Promise((resolve) => talking.socket.once("message", resolve));
+    talking.socket.send(JSON.stringify({ t: "ping" }));
+    await pong;
+    await tick();
+    expect(talking.socket.readyState).toBe(WebSocket.OPEN);
+    clock.advance(PING_INTERVAL_MS);
+    await talking.closed;
+  });
 });
 
 describe("pushBody", () => {
@@ -237,14 +292,70 @@ describe("pushBody", () => {
     expect(cleaned.botName).toBe("Ada Bot");
   });
 
-  it("takes the sender's address from the environment, https only", () => {
-    expect(pushUrlFrom({})).toBeUndefined();
-    expect(pushUrlFrom({ CLAWTRATE_ENGINE_PUSH_URL: "https://push.example/notify" })).toBe(
-      "https://push.example/notify",
-    );
+  it("takes the sender's address from the environment, https only, and says when one set can't be used", () => {
+    expect(pushUrlFrom({})).toEqual({});
+    expect(pushUrlFrom({ CLAWTRATE_ENGINE_PUSH_URL: " " })).toEqual({});
+    expect(pushUrlFrom({ CLAWTRATE_ENGINE_PUSH_URL: "https://push.example/notify" })).toEqual({
+      url: "https://push.example/notify",
+    });
     for (const url of ["http://push.example/notify", "https://push.example/notify#here", "nope"]) {
-      expect(pushUrlFrom({ CLAWTRATE_ENGINE_PUSH_URL: url })).toBeUndefined();
+      expect(pushUrlFrom({ CLAWTRATE_ENGINE_PUSH_URL: url })).toEqual({ unusable: true });
     }
+  });
+
+  it("takes http for the sender only to a loopback address literal", async () => {
+    expect(pushUrlAllowed("http://127.0.0.1:9/notify")).toBe(true);
+    expect(pushUrlAllowed("http://[::1]:9/notify")).toBe(true);
+    expect(pushUrlAllowed("https://push.example/notify")).toBe(true);
+    for (const url of ["http://localhost:9/notify", "http://push.example/notify", "ftp://x/"]) {
+      expect(pushUrlAllowed(url)).toBe(false);
+    }
+    const home = join(tempDir("engine-push-"), "home");
+    await expect(
+      startEngine({
+        home,
+        ownerSecret: SECRET,
+        agents: new Map(),
+        env: {},
+        pushUrl: "http://localhost:9/notify",
+      }),
+    ).rejects.toThrow("must be an https address");
+  });
+
+  it("sends at most PUSH_MAX_IN_FLIGHT at once, dropping one more with the fixed line", async () => {
+    const held: Socket[] = [];
+    const silent = createTcpServer((socket) => held.push(socket));
+    await new Promise<void>((resolve) => silent.listen(0, "127.0.0.1", resolve));
+    onTestFinished(() => {
+      for (const socket of held) socket.destroy();
+      silent.close();
+    });
+    const { port } = silent.address() as { port: number };
+    const lines: string[] = [];
+    const notifier = createPushNotifier({
+      url: `http://127.0.0.1:${port}/notify`,
+      clock: manualClock(),
+      gone: () => {},
+      keeps: () => true,
+      log: (line) => lines.push(line),
+    });
+    onTestFinished(() => notifier.close());
+    const moment = {
+      kind: "finished" as const,
+      engineId: "e",
+      botId: "b",
+      taskId: "t",
+      botName: "",
+    };
+    const targets = (count: number, from = 0) =>
+      Array.from({ length: count }, (_, at) => ({ id: `d${from + at}`, address: `a${from + at}` }));
+    notifier.notify(targets(PUSH_MAX_IN_FLIGHT), moment);
+    while (held.length < PUSH_MAX_IN_FLIGHT) await sleep(5);
+    expect(lines).toEqual([]);
+    notifier.notify(targets(1, PUSH_MAX_IN_FLIGHT), moment);
+    await settle();
+    expect(held).toHaveLength(PUSH_MAX_IN_FLIGHT);
+    expect(lines).toEqual([PUSH_FAILED_LINE]);
   });
 });
 
@@ -281,7 +392,7 @@ function scriptedSessions(sessions: ScriptStep[][][]): AgentAdapter {
 /** An engine on the scripted agent with the stand-in as its sender, and the owner's socket. */
 async function engineWith(
   sessions: ScriptStep[][][],
-  options: { pushUrl?: string; home?: string } = {},
+  options: { pushUrl?: string; home?: string; pushUnusable?: boolean } = {},
 ) {
   const home = options.home ?? join(tempDir("engine-push-"), "home");
   const clock = manualClock();
@@ -293,6 +404,7 @@ async function engineWith(
     env: {},
     clock,
     ...(options.pushUrl === undefined ? {} : { pushUrl: options.pushUrl }),
+    ...(options.pushUnusable === undefined ? {} : { pushUnusable: options.pushUnusable }),
     log: (line) => lines.push(line),
   });
   onTestFinished(() => engine.close());
@@ -529,6 +641,38 @@ describe("notifications to a closed device", () => {
     await settle();
     expect(sender.bodies).toHaveLength(4);
     expect(lines).toEqual([PUSH_FAILED_LINE]);
+  });
+
+  it("sends no retry to a device revoked since the first attempt", async () => {
+    const sender = await standInSender();
+    const { engine, me, clock, lines } = await engineWith([[say("One")]], { pushUrl: sender.url });
+    const { taskId } = await botAndTask(me);
+    const device = await closedDevice(engine.port, me);
+    sender.answerNext(503);
+    await message(me, taskId);
+    await sender.received(1);
+    expect(await ask(me, "call", "device.revoke", { deviceId: device.id })).toEqual({
+      value: null,
+    });
+    for (let tries = 0; tries < 5; tries += 1) {
+      clock.advance(PUSH_RETRY_MS);
+      await sleep(20);
+    }
+    await settle();
+    expect(sender.bodies).toHaveLength(1);
+    expect(lines).toEqual([]);
+  });
+
+  it("says once at the start that notifications are off when the set address can't be used", async () => {
+    const sender = await standInSender();
+    const { engine, me, lines } = await engineWith([[say("One")]], { pushUnusable: true });
+    expect(lines).toEqual([PUSH_URL_UNUSABLE_LINE]);
+    const { taskId } = await botAndTask(me);
+    await closedDevice(engine.port, me);
+    await message(me, taskId);
+    await settle();
+    expect(sender.bodies).toEqual([]);
+    expect(lines).toEqual([PUSH_URL_UNUSABLE_LINE]);
   });
 
   it("drops the device's address when the sender answers 410", async () => {
