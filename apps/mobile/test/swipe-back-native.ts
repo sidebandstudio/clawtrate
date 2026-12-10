@@ -8,9 +8,9 @@ export function swipeBackNative() {
     value: InstanceType<typeof motion.Animated.Value>,
     { toValue }: { toValue: number },
   ) => ({
-    start(done: (result: { finished: boolean }) => void) {
+    start(done?: (result: { finished: boolean }) => void) {
       value.setValue(toValue);
-      done({ finished: true });
+      done?.({ finished: true });
     },
     stop: () => {},
   });

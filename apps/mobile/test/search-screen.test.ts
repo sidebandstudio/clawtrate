@@ -27,6 +27,7 @@ import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { countedHolds } from "../src/holds.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { createQuestionDrafts } from "../src/question-drafts.ts";
+import { KeyboardPadding } from "../src/components/KeyboardPadding.tsx";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat, RING_MS } from "../src/screens/Chat.tsx";
 import { Search, type SearchTarget } from "../src/screens/Search.tsx";
@@ -334,10 +335,9 @@ describe("the search screen", () => {
     const hint = one(renderer, "search-empty");
     expect(textOf(hint)).toBe("Search bots, tasks, links and messages.");
     expect(hint.props.style).toMatchObject({ flex: 1, justifyContent: "center" });
-    const visibleResults = renderer.root.find(
-      (node) => String(node.type) === "KeyboardAvoidingView",
-    );
-    expect(visibleResults.props).toMatchObject({ behavior: "padding", enabled: true });
+    // The hint centres in the room the keyboard leaves, and moves with it (#2060).
+    const padding = renderer.root.findByType(KeyboardPadding);
+    expect(padding.findAll((node) => node === hint)).toHaveLength(1);
     await press(one(renderer, "search-cancel"));
     expect(cancelled).toEqual([1]);
   });

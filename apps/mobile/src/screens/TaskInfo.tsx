@@ -23,13 +23,13 @@ import {
 import {
   AccessibilityInfo,
   Image,
-  KeyboardAvoidingView,
   Pressable,
   ScrollView,
   View,
   type ViewStyle,
 } from "react-native";
 import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
+import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { NameValueRow } from "../components/NameValueRow.tsx";
 import { contextValue, stampTime } from "../../../../packages/ui/src/format.ts";
 import { folderOf, formatSize } from "../../../../packages/ui/src/work/files-format.ts";
@@ -947,9 +947,7 @@ export function TaskInfo({
         )}
         {!preview && status}
         {computerSignIn ? (
-          <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-            {content}
-          </KeyboardAvoidingView>
+          <KeyboardPadding style={{ flex: 1 }}>{content}</KeyboardPadding>
         ) : (
           <>
             {!scrollComputerRow && computerRow}
