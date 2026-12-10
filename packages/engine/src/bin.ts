@@ -256,8 +256,9 @@ const PERSON_COMMANDS = new Set(["serve", "pair", "status", "sharing", "tunnel"]
 async function main(): Promise<void> {
   const [command, ...rest] = process.argv.slice(2);
   if (command === "--version" || command === "version") {
-    if (rest.some((arg) => arg !== "--json"))
-      fail(new Error("Use: clawtrate-engine --version [--json]"));
+    if (rest.some((arg) => arg !== "--json")) {
+      failFor(rest)(new Refusal("Use: clawtrate-engine --version [--json]", "usage"));
+    }
     process.stdout.write(versionText(rest.includes("--json")));
     process.exit(0);
   }

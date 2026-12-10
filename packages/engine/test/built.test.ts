@@ -79,6 +79,19 @@ describe("the built engine", () => {
     });
   });
 
+  it("refuses an argument it does not take, with --json as one object", async () => {
+    expect(await run(["--version", "now"])).toEqual({
+      code: 1,
+      stdout: "",
+      stderr: "Use: clawtrate-engine --version [--json]\n",
+    });
+    expect(await run(["--version", "now", "--json"])).toEqual({
+      code: 1,
+      stdout: '{"refused":"usage"}\n',
+      stderr: "",
+    });
+  });
+
   it("serves in its own home, answers status, pair and sharing off over its socket, and ends on its signal", async () => {
     const home = join(tempDir("built-home-"), "h");
     const port = await freePort();
