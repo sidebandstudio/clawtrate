@@ -335,6 +335,7 @@ export interface ReleasePackage {
  * - `root`, `home`: the script ran as root, or not in the look's home.
  * - `folder`, `temp`: the program folder or its temporary folder could not be made (or is a link).
  * - `busy`: another install holds the box's install lock.
+ * - `space`: the download or the unpack could not be written: the box's disk is full (or a quota).
  * - `current`: `current` is there and is not a link; nothing was downloaded.
  * - `no-hash-tool`: neither `shasum` nor `sha256sum` is there, so nothing could be checked.
  * - `unpack`, `contents`: the tarball did not unpack, or did not hold the one expected folder and
@@ -353,6 +354,7 @@ export type InstallStep =
   | "busy"
   | "current"
   | "temp"
+  | "space"
   | "no-hash-tool"
   | "unpack"
   | "contents"

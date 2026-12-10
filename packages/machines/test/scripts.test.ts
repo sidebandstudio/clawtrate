@@ -49,6 +49,7 @@ const TOOLS = [
   "mv",
   "ln",
   "sleep",
+  "grep",
 ];
 const TARGET = "darwin-arm64";
 
@@ -333,6 +334,30 @@ describe("the install script's own safety", () => {
     utimesSync(lock, stale, stale);
     expect(installFrom(s, "1.2.3", pkg)?.get("result")).toBe("installed");
     expect(leftovers(s)).toEqual([]);
+  });
+});
+
+describe("a full disk", () => {
+  it("is space when the download can't be written, or tar says so", () => {
+    const writing = scratch(["head"]);
+    const pkg = makePackage(writing.root, "1.2.3");
+    downloader(writing, pkg.file);
+    standIn(writing.bin, "head", "cat > /dev/null\nexit 1");
+    const said = installFrom(writing, "1.2.3", pkg);
+    expect([said?.get("result"), said?.get("at")]).toEqual(["install-failed", "space"]);
+    expect(leftovers(writing)).toEqual([]);
+
+    for (const [line, at] of [
+      ["tar: clawtrate-engine/lib/node: Cannot write: No space left on device", "space"],
+      ["tar: Error is not recoverable: exiting now", "unpack"],
+    ] as const) {
+      const unpacking = scratch(["tar"]);
+      downloader(unpacking, pkg.file);
+      standIn(unpacking.bin, "tar", `echo '${line}' >&2\nexit 2`);
+      const failed = installFrom(unpacking, "1.2.3", pkg);
+      expect([failed?.get("result"), failed?.get("at")]).toEqual(["install-failed", at]);
+      expect(leftovers(unpacking)).toEqual([]);
+    }
   });
 });
 

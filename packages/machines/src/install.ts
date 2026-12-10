@@ -24,6 +24,7 @@ const INSTALL_STEPS: readonly InstallStep[] = [
   "busy",
   "current",
   "temp",
+  "space",
   "no-hash-tool",
   "unpack",
   "contents",

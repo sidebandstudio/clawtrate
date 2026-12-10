@@ -29,7 +29,7 @@ export const INSTALL_LOCK_STALE_MINUTES = 30;
 /**
  * Install. Arguments: `$1` version, `$2` URL, `$3` size, `$4` SHA-256, `$5` target (one of the
  * package's four constant words) and `$6` the look's home. Tools: `sh` and its built-ins (`printf`,
- * `test`, `command`, `trap`, `umask`, `case`), `id`, `uname`, `mkdir`, `rmdir`, `mktemp`, `find`,
+ * `test`, `command`, `trap`, `umask`, `case`), `id`, `uname`, `mkdir`, `rmdir`, `mktemp`, `find`, `grep`,
  * `curl` or `wget`, `head`, `wc`, `cat`, `shasum` or `sha256sum`, `tar` (with gzip), `ls`,
  * `readlink`, `rm`, `mv`, `ln`. It trusts no tool's output but what it asked for with a fixed
  * argument list, and signals nothing.
@@ -46,9 +46,11 @@ export const INSTALL_LOCK_STALE_MINUTES = 30;
  *    `wget` (5 redirects, a minute's silence at most; it can't hold a redirect to https, so the size
  *    and hash are what guard it), through `head -c` one byte past the size, keeping the tool's exit
  *    code: too many bytes or a wrong size is `checksum-mismatch`, a tool that failed or none is
- *    `no-download`.
+ *    `no-download`. The download is written by `head`, the pipeline's last program: when it fails,
+ *    the file could not be written (a full disk, or a quota), and the install fails at `space`.
  * 7. Checks the SHA-256 (`shasum -a 256`, else `sha256sum`; neither: nothing is installed).
- * 8. Unpacks with `tar` into the temporary folder and requires the one top folder
+ * 8. Unpacks with `tar` into the temporary folder (`space` when `tar`, in the C locale, says "No
+ *    space left on device", as GNU's does; another `tar` that does not say so is `unpack`), and requires the one top folder
  *    `clawtrate-engine-<version>-<target>` to be whole (`whole`): it, `bin` and `lib` folders and no
  *    links, and `bin/clawtrate-engine`, `lib/node` and `lib/engine.mjs` plain files.
  * 9. Runs the unpacked program's `--version --json`, whose first line must start
@@ -87,7 +89,9 @@ export const INSTALL_SCRIPT = [
   `if [ -L "$p/current" ]; then :; elif [ -e "$p/current" ]; then fin install-failed current; fi`,
   `tmp=$(mktemp -d "$p/.install-XXXXXX") || fin install-failed temp`,
   `f="$tmp/package.tar.gz"`,
-  `if command -v curl >/dev/null 2>&1; then { curl --proto =https --proto-redir =https --location --max-redirs 5 --fail --silent --max-time 900 -- "$u" 2>/dev/null; echo "$?" > "$tmp/code"; } | head -c "$((n + 1))" > "$f"; elif command -v wget >/dev/null 2>&1; then { wget --quiet --max-redirect=5 --timeout=60 --tries=1 -O - -- "$u" 2>/dev/null; echo "$?" > "$tmp/code"; } | head -c "$((n + 1))" > "$f"; else fin no-download; fi`,
+  `if command -v curl >/dev/null 2>&1; then dl=curl; elif command -v wget >/dev/null 2>&1; then dl=wget; else fin no-download; fi`,
+  `fetch() { if [ "$dl" = curl ]; then curl --proto =https --proto-redir =https --location --max-redirs 5 --fail --silent --max-time 900 -- "$u" 2>/dev/null; else wget --quiet --max-redirect=5 --timeout=60 --tries=1 -O - -- "$u" 2>/dev/null; fi; echo "$?" > "$tmp/code"; }`,
+  `if fetch | head -c "$((n + 1))" > "$f"; then :; else fin install-failed space; fi`,
   `got=$(( $(wc -c < "$f") + 0 ))`,
   `if [ "$got" -gt "$n" ]; then fin checksum-mismatch; fi`,
   `if [ "$(cat "$tmp/code" 2>/dev/null)" = 0 ]; then :; else fin no-download; fi`,
@@ -95,7 +99,8 @@ export const INSTALL_SCRIPT = [
   `if command -v shasum >/dev/null 2>&1; then sum=$(shasum -a 256 "$f"); elif command -v sha256sum >/dev/null 2>&1; then sum=$(sha256sum "$f"); else fin install-failed no-hash-tool; fi`,
   `sum=\${sum%% *}`,
   `if [ "$sum" = "$s" ]; then :; else fin checksum-mismatch; fi`,
-  `mkdir "$tmp/unpacked" && tar -xzf "$f" -C "$tmp/unpacked" >/dev/null 2>&1 || fin install-failed unpack`,
+  `mkdir "$tmp/unpacked" || fin install-failed unpack`,
+  `if LC_ALL=C tar -xzf "$f" -C "$tmp/unpacked" >/dev/null 2>"$tmp/tar-error"; then :; elif grep -q "No space left on device" "$tmp/tar-error" 2>/dev/null; then fin install-failed space; else fin install-failed unpack; fi`,
   `top="clawtrate-engine-$v-$t"`,
   `if [ "$(ls -A "$tmp/unpacked")" = "$top" ]; then :; else fin install-failed contents; fi`,
   `d="$tmp/unpacked/$top"`,
