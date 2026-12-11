@@ -23,16 +23,25 @@ import {
   subscriptionGroups,
   subscriptionName,
 } from "./runs-on-words.ts";
-import { firstModel } from "./words.ts";
+import { firstModel, stateWord } from "./words.ts";
 
-/** The line under a subscription: signed out, else its limit; amber when it needs the person. */
+/**
+ * The line under a subscription: its program not on the computer, signed out, else its limit;
+ * amber when it needs the person.
+ */
 export function useSubscriptionLine(): (
   account: GatewayAccount,
   bots: number,
 ) => { text: string; warn: boolean } | null {
-  const limits = useClawtrateState().usage?.limits.providers;
+  const { usage, connection } = useClawtrateState();
+  const limits = usage?.limits.providers;
   const now = useNow();
   return (account, bots) => {
+    if (account.status === "not-found")
+      return {
+        text: stateWord(account, now, connection.computer ?? "this computer").word,
+        warn: true,
+      };
     if (signedOut(account)) return { text: signedOutLine(bots), warn: true };
     const limit = limitLine(account, limits, now);
     return limit === null ? null : { text: limit.text, warn: limit.low };
