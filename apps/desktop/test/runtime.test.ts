@@ -78,6 +78,7 @@ describe("token-free development mode (A1)", () => {
       startHostRuntime({
         kind: "web",
         displayName: "Clawtrate Web",
+        version: "0.2.0",
         dataDir,
         devGateway,
         autoConnectDev: true,
@@ -96,6 +97,7 @@ describe("token-free development mode (A1)", () => {
     const runtime = await startHostRuntime({
       kind: "web",
       displayName: "Clawtrate Web",
+      version: "0.2.0",
       dataDir,
       devGateway,
       recheckDevGateway: () => devGateway,
@@ -276,6 +278,7 @@ describe("development eligibility needs proof, not two agreeing files (A1)", () 
       const runtime = await startHostRuntime({
         kind: "web",
         displayName: "Clawtrate Web",
+        version: "0.2.0",
         dataDir: tempDir("clawtrate-runtime-"),
         devGateway,
         devOnly: true,
@@ -348,6 +351,7 @@ describe("development eligibility needs proof, not two agreeing files (A1)", () 
       const runtime = await startHostRuntime({
         kind: mode === "desktop" ? "desktop" : "web",
         displayName: "Clawtrate",
+        version: "0.2.0",
         dataDir: tempDir("clawtrate-runtime-"),
         devGateway,
         autoConnectDev: true,
@@ -388,6 +392,7 @@ describe("development eligibility needs proof, not two agreeing files (A1)", () 
       startHostRuntime({
         kind: "web",
         displayName: "Clawtrate Web",
+        version: "0.2.0",
         dataDir: tempDir("clawtrate-runtime-"),
         devGateway: null,
         devOnly: true,
@@ -463,5 +468,23 @@ describe("where a development host first tries T3 Code", () => {
     }
     expect(devT3CodeAddress(repo, "t3c")).toBeUndefined();
     expect(devT3CodeAddress(repo, null)).toBeUndefined();
+  });
+});
+
+describe("the host's version", () => {
+  it("is the version the app runs, as it was given, never a fixed one", async () => {
+    const runtime = await startHostRuntime({
+      kind: "desktop",
+      displayName: "Clawtrate Desktop",
+      version: "0.2.7",
+      dataDir: tempDir("clawtrate-runtime-"),
+      devGateway: null,
+      resume: false,
+    });
+    try {
+      expect(runtime.info.version).toBe("0.2.7");
+    } finally {
+      runtime.client.stop();
+    }
   });
 });
