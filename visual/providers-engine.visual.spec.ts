@@ -593,7 +593,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await usedUp(page, ["claude:claude"]);
       const card = page.getByTestId("used-up");
       await expect(card.locator(".fr-name")).toHaveText(
-        "Claude Code · Max is used up until 7:20 PM",
+        "Claude Code · Max is used up until 7:20 PM.",
       );
       const move = card.getByTestId("move-to");
       await expect(move).toHaveText("Move to Claude Code · Work");
@@ -653,7 +653,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await usedUp(page, ["claude:claude", "claude:work"]);
       const card = page.getByTestId("used-up");
       await expect(card.locator(".fr-name")).toHaveText(
-        "Claude Code · Max is used up until 7:20 PM",
+        "Claude Code · Max is used up until 7:20 PM.",
       );
       await expect(card.getByRole("button")).toHaveCount(0);
       await picture(page, `used-up-dark-${size.name}.png`);

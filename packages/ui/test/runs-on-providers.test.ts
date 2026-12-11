@@ -858,7 +858,7 @@ describe("a bot whose subscription is used up", () => {
     const html = card(recordWith({ work: UNTIL }));
     // The card's own words for the time, in the runner's zone, whatever day that makes it.
     expect(title(html)).toBe(
-      `Claude Code\u00a0·\u00a0Work is used up until ${untilWords(UNTIL, NOW)}`,
+      `Claude Code\u00a0·\u00a0Work is used up until ${untilWords(UNTIL, NOW)}.`,
     );
     expect(buttons(html)).toEqual(["Move to Claude Code\u00a0·\u00a0Max"]);
   });

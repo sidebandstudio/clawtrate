@@ -20,8 +20,8 @@ export const RUNS_ON_WORDS = {
   signInAgain: "Adding it back means signing in again.",
   startsHere: "New bots start here",
   homeChanged: "Its folder has moved or changed.",
-  /** "Claude Code · Personal is used up until 4:20 PM" */
-  usedUp: (subscription: string, until: string) => `${subscription} is used up until ${until}`,
+  /** "Claude Code · Personal is used up until 4:20 PM." */
+  usedUp: (subscription: string, until: string) => `${subscription} is used up until ${until}.`,
   /** "Claude Code · Max is used up for now.": the agent gave no time it resets. */
   usedUpForNow: (subscription: string) => `${subscription} is used up for now.`,
   /** "Move to Codex · Plus" */
