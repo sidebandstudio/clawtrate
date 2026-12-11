@@ -25,7 +25,6 @@ export const MACHINE_WORDS = {
   another: "Another machine",
   anotherLine: "A server or another computer, over SSH or with a setup code",
   skip: "Skip for now",
-  start: "Start",
   // The first launch of an install that connected to an OpenClaw gateway, in place of the welcome.
   gatewayTitle: "Clawtrate now runs your bots itself",
   gatewayLead: "Bring your bots over with their chats. Your OpenClaw stays as it is.",
