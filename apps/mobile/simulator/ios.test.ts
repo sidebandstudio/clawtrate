@@ -262,6 +262,7 @@ import {
   ENGINE_COMPUTER,
   ENGINE_DRAFTER,
   ENGINE_DRAFT_REPLY,
+  ENGINE_NOTER,
   ENGINE_LONG_END,
   ENGINE_LONG_REPLY,
   ENGINE_REPLY,
@@ -11396,15 +11397,22 @@ describe("the iOS app", () => {
         Basil: "Kitchen",
         Tansy: "Borders",
       };
+      // What each is asked, which it notes back: each row's line is its own.
+      const asks: Record<string, string> = {
+        "Clawtrate Main Bot": "Sort the shed",
+        Clover: "Mow the lawn",
+        Basil: "Pick the herbs",
+        Tansy: "Weed the borders",
+      };
       const names = Object.keys(labels);
       // The engine makes a bot's id from its name: this one has the id a gateway's Main Bot has.
-      const ids = await engineBots(url, credential, names);
+      const ids = await engineBots(url, credential, names, ENGINE_NOTER);
       expect(ids[0]).toBe(MAIN_BOT);
       for (const [i, name] of names.entries())
         await engineCommand(url, credential, "bot.update", { botId: ids[i], label: labels[name] });
       // Its task is the oldest, and the others' are made in an order of their own.
       for (const i of [0, 2, 3, 1])
-        await engineTask(url, credential, ids[i]!, "Water the beds", `${names[i]}'s beds`);
+        await engineTask(url, credential, ids[i]!, asks[names[i]!]!, `${names[i]}'s job`);
       // Each task answered, so no row's time or line moves after it is read.
       const tasks = await until("each task's reply", async () => {
         const all = await Promise.all(ids.map((id) => engineTasks(url, credential, id, 2)));
@@ -11413,7 +11421,13 @@ describe("the iOS app", () => {
       const newest = (list: readonly Task[]) =>
         [...list].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))[0]!;
       const order = names
-        .map((name, i) => ({ name, id: ids[i]!, label: labels[name]!, tasks: tasks[i]! }))
+        .map((name, i) => ({
+          name,
+          id: ids[i]!,
+          label: labels[name]!,
+          line: `Noted: ${asks[name]}`,
+          tasks: tasks[i]!,
+        }))
         .sort((a, b) => (newest(b.tasks).updatedAt ?? 0) - (newest(a.tasks).updatedAt ?? 0));
       expect(order.map((bot) => bot.name)).toEqual([
         "Clover",
@@ -11428,7 +11442,7 @@ describe("the iOS app", () => {
           waitFor({ id: `bot-${bot.id}`, text: `${lit(bot.name)}, 1 task.*` }, 60_000),
           notSee({ id: `bot-${bot.id}`, text: ".*, primary bot.*" }),
           see({ id: `bot-label-${bot.id}`, text: lit(bot.label) }),
-          see({ id: `bot-preview-${bot.id}`, text: ".+" }),
+          see({ id: `bot-preview-${bot.id}`, text: lit(bot.line) }),
           see({ id: `bot-time-${bot.id}`, text: ".+" }),
         ]),
         // In order of their latest activity, newest first, the one named Clawtrate Main Bot too.
@@ -11451,15 +11465,10 @@ describe("the iOS app", () => {
         const time = positions.get(`bot-time-${bot.id}`)?.[0]?.text.replace(/\s+/g, " ");
         expect(expectedTimes, `latest activity for ${bot.name}`).toContain(time);
         // Its main conversation, with nothing said in it, gives no line: the task's reply gives it.
-        const line = plainPreview(newest(bot.tasks.filter((task) => !task.isMain)).preview) ?? "";
-        const preview = positions.get(`bot-preview-${bot.id}`)?.[0]?.text ?? "";
-        expect(preview.length).toBeGreaterThan(0);
-        expect(
-          line
-            .replace(/\s+/g, " ")
-            .startsWith(preview.replace(/\s+/g, " ").replace(/…$/, "").slice(0, 30)),
-          `expected "${line}", saw "${preview}"`,
-        ).toBe(true);
+        expect(plainPreview(newest(bot.tasks.filter((task) => !task.isMain)).preview)).toBe(
+          bot.line,
+        );
+        expect(positions.get(`bot-preview-${bot.id}`)?.[0]?.text).toBe(bot.line);
       }
       await shoot("engine-home");
     },
@@ -11490,7 +11499,14 @@ describe("the iOS app", () => {
       const discard = { id: "draft-discard" };
       const folded = { id: "draft-folded" };
       const card = { id: "draft-content", text: `.*${lit(body)}, ${lit(count)}` };
-      const reactions = () => engineReactions(url, credential, key);
+      /** Each message's emoji as the engine keeps them, by whose message and its words. */
+      const reactions = async () =>
+        (await engineReactions(url, credential, key)).map(({ role, text, reactions }) => ({
+          role,
+          draft: text === ENGINE_DRAFT_REPLY,
+          reactions,
+        }));
+      const emoji = async () => (await reactions()).flatMap((message) => message.reactions);
 
       if (canUnfold) await duoPosture("folded");
       launch({ fresh: true, engine: true });
@@ -11516,11 +11532,15 @@ describe("the iOS app", () => {
         notSee({ id: "reaction" }),
       ]);
       await shootPostures("engine-draft-discarded");
-      const kept = await until("the discard's reaction on the engine", async () => {
-        const now = await reactions();
-        return now.length > 0 ? now : null;
-      });
-      expect(kept).toEqual([DRAFT_DISCARD_EMOJI]);
+      await until(
+        "the discard's reaction on the engine",
+        async () => (await emoji()).length > 0 || null,
+      );
+      // On the bot's reply that holds the draft, and on no other message.
+      expect(await reactions()).toEqual([
+        { role: "person", draft: false, reactions: [] },
+        { role: "bot", draft: true, reactions: [DRAFT_DISCARD_EMOJI] },
+      ]);
       await steps("engine-draft-restore", [
         tap(folded),
         waitFor({ id: "draft-card" }),
@@ -11532,7 +11552,7 @@ describe("the iOS app", () => {
       ]);
       await until(
         "the reaction gone from the engine",
-        async () => (await reactions()).length === 0 || null,
+        async () => (await emoji()).length === 0 || null,
       );
 
       await steps("engine-draft-user-stays-text", [

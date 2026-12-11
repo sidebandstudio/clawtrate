@@ -14,6 +14,7 @@ import {
   type AgentModel,
   type AgentSession,
   type OpenSessionInput,
+  type ScriptStep,
   type ToolServer,
 } from "../../../packages/agents/src/index.ts";
 import { isTerminal, type BridgeSession, type ClawtrateState } from "@clawtrate/core";
@@ -70,6 +71,9 @@ export const ENGINE_DRAFTER = "Drafts replies about the garden for other places.
 /** A reply with a draft for X in it, marked as the guide teaches (`drafts.ts`). */
 export const ENGINE_DRAFT_REPLY =
   "Here's one for the thread.\n\nDraft reply for X\n\nIn reply to Ivy Marsh (@ivy)\n\n> Raised beds aren't worth the wood. Change my mind.\n\nMine warm up a week sooner in spring, and the weeds gave up first.\n\nEnd draft\n\nWant it shorter?";
+
+/** The job of a bot that answers each message with "Noted: " and the message. */
+export const ENGINE_NOTER = "Notes down what it is told.";
 
 /** A task's second message that has its bot hand over `HANDED`, a picture and a file. */
 export const ENGINE_HAND_OVER = "Send me the chart and the notes";
@@ -169,6 +173,7 @@ class LookedAgent extends ScriptedAgent {
     const own = input?.instructions.split("The other bots here:")[0] ?? "";
     if (own.includes(ENGINE_TALKER)) return this.#talker.openSession(input);
     if (own.includes(ENGINE_DRAFTER)) return this.#drafter.openSession(input);
+    if (input !== undefined && own.includes(ENGINE_NOTER)) return noter(input);
     const session = await super.openSession(input);
     const server = input?.toolServer;
     if (input === undefined || server === undefined) return session;
@@ -200,6 +205,18 @@ class LookedAgent extends ScriptedAgent {
     };
     return session;
   }
+}
+
+/** A noter's session: each turn says "Noted: " and its message, the turn's last line. */
+async function noter(input: OpenSessionInput): Promise<AgentSession> {
+  const turns: ScriptStep[][] = [];
+  const session = await new ScriptedAgent({ turns }).openSession(input);
+  const start = session.startTurn.bind(session);
+  session.startTurn = (turn) => {
+    turns.push([{ type: "say", pieces: [`Noted: ${turn.text.trim().split("\n").pop()}`] }]);
+    return start(turn);
+  };
+  return session;
 }
 
 const WAIT_MS = 15 * 60_000;
@@ -592,7 +609,7 @@ export function engineSent(url: string, credential: string, key: string) {
   });
 }
 
-/** The emoji on the task's messages as the engine keeps them, message by message. */
+/** The task's messages as the engine keeps them, each with whose it is and its emoji. */
 export function engineReactions(url: string, credential: string, key: string) {
   return asOwner(url, credential, async (client, session) => {
     await session.apply({ type: "openSession", key });
@@ -601,7 +618,11 @@ export function engineReactions(url: string, credential: string, key: string) {
       "the task's history",
       (state) => state.transcripts[key]?.status === "ready",
     );
-    return (client.record(key)?.messages ?? []).flatMap((message) => message.reactions);
+    return (client.record(key)?.messages ?? []).map(({ role, text, reactions }) => ({
+      role,
+      text,
+      reactions,
+    }));
   });
 }
 
