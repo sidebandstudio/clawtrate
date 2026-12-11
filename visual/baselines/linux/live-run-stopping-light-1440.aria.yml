@@ -97,13 +97,13 @@
       - code: transcode-cache.old
       - text: "instead of deleting it. To undo:"
     - code: mv /var/lib/transcode-cache.old /var/lib/transcode-cache
+    - button "Copy the text"
     - paragraph:
       - text: I will remove it in a week unless you say otherwise. The size check (
       - code: du
       - text: ) did not report back, so the figures above come from the disk's own counters.
     - group: 2 actions · 1 unknown
     - paragraph: Can you check the backup log from last night too?
-    - paragraph: The backup finished at 02:14 and wrote 41 GB. Two folders were skipped because they were
     - 'group "Otto, idle: Stopping…."': Stopping…
     - status
   - text: Queued Then send me a summary.

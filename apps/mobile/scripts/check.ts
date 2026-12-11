@@ -30,8 +30,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { readDevConnection } from "../../desktop/src/host/runtime.ts";
 import { selectedTitles } from "../simulator/jobs.ts";
-import { protectedCertificate, saveDevLogs } from "../simulator/harness.ts";
-import { serveT3Approval } from "../simulator/t3-fixture.ts";
+import { saveDevLogs } from "../simulator/harness.ts";
 import { bootDevice, installApp, type SimctlRun } from "./boot.ts";
 import { APP_PATH, BUILD_DIR, BUNDLE_ID } from "./build.ts";
 import {
@@ -42,7 +41,6 @@ import {
   ownsDevice,
   readRecord,
   runnerAlive,
-  startFlags,
   startTime,
   writeRecord,
   type CheckRecord,
@@ -426,8 +424,6 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
     deviceName: deviceName(run),
     instance: instanceName(run),
   };
-  let t3Tls: ReturnType<typeof protectedCertificate> | undefined;
-  let t3Approval: Awaited<ReturnType<typeof serveT3Approval>> | undefined;
   let engine: { close(): Promise<void> } | undefined;
   let child: ChildProcess | null = null;
   let stopping = false;
@@ -475,7 +471,6 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
 
     const form = choice.type === DUO ? "duo" : "phone";
     const titles = selectedTitles(vitestArgs, { ...env, ...CHECKS_ENV, CLAWTRATE_IOS_FORM: form });
-    const t3SignIn = titles.some((title) => title.startsWith("F-655 F-656 F-657 F-659:"));
     const onlyLookedAt = titles.length === 1 && titles[0]!.startsWith("F-683:");
     const onlyFastMode =
       titles.length > 0 &&
@@ -488,13 +483,8 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
       {
         name: "ordinary",
         filter: "!bot-profile && !bot-pictures && !host-desktop && !engine",
-        flags: [
-          ...(t3SignIn ? ["--with-t3-code-sign-in"] : []),
-          // These checks pair their own phone and use no sample chats.
-          ...(onlyFastMode || onlyLookedAt || (t3SignIn && titles.length === 1)
-            ? ["--no-seed"]
-            : []),
-        ],
+        // These checks pair their own phone and use no sample chats.
+        flags: onlyFastMode || onlyLookedAt ? ["--no-seed"] : [],
       },
       { name: "profile", filter: "bot-profile", flags: ["--with-plugin", "clawtrate-bots"] },
       { name: "pictures", filter: "bot-pictures", flags: ["--with-images", "--with-message-tool"] },
@@ -524,7 +514,6 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
             `Could not reset the development gateway before the ${group.name} check.`,
           );
       }
-      const withT3Proof = group.flags.includes("--with-t3-code-sign-in");
       let target: NodeJS.ProcessEnv;
       if (group.name === "engine") {
         console.log("Starting the engine…");
@@ -541,11 +530,6 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
           ? ""
           : " (it seeds its bots; a few minutes)";
         console.log(`Starting the development gateway instance ${record.instance}${seeding}…`);
-        if (withT3Proof) {
-          t3Tls = protectedCertificate();
-          simctl(env, "keychain", device, "add-root-cert", t3Tls.ca);
-          t3Approval = await serveT3Approval(t3Tls);
-        }
         const start = () =>
           devGateway(
             "start",
@@ -555,12 +539,7 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
             run,
             // No check calls the coding agent, and its start held turns up to 30 s each (#1479).
             "--no-coding-agent",
-            ...startFlags(
-              group.flags,
-              t3Tls && t3Approval
-                ? { ca: t3Tls.ca, origin: new URL(t3Approval.url).origin }
-                : undefined,
-            ),
+            ...group.flags,
           );
         let started = start();
         // These are the gateway health wait's two failures (startProblem in the dev tool).
@@ -611,12 +590,6 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
             CLAWTRATE_IOS_APP: APP_PATH,
             CLAWTRATE_IOS_INSTANCE: record.instance,
             ...target,
-            ...(withT3Proof && t3Tls && t3Approval
-              ? {
-                  NODE_EXTRA_CA_CERTS: t3Tls.ca,
-                  CLAWTRATE_IOS_T3_HTTPS: t3Approval.url,
-                }
-              : {}),
           },
         },
       );
@@ -631,8 +604,6 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
     return 0;
   } finally {
     await engine?.close();
-    await t3Approval?.close();
-    t3Tls?.close();
     saveDevLogs(record.instance, record.run);
     if (!clean(record, env)) process.exitCode = 1;
   }

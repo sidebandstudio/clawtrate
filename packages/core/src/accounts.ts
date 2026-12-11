@@ -175,6 +175,16 @@ export type GatewayAccount = {
   title?: string;
   /** The row's grey line, with `title`; else its kind and who uses it. */
   detail?: string;
+  /** On the engine: the plan's short name as its agent reports it ("max", "plus"), when it does. */
+  plan?: string;
+  /** On the engine, for one a person can rename: the longest name the engine takes. */
+  nameMax?: number;
+  /** On the engine, on the one subscription of its agent that new bots start on. */
+  startsHere?: true;
+  /** On the engine, on one whose folder has moved or changed until the person confirms it. */
+  homeChanged?: true;
+  /** On the engine, while a turn on it last stopped on its usage limit: when that resets, if said. */
+  out?: { until: number | null };
 };
 
 /** What the person does in a sign-in, predicted from the method; the steps decide. */

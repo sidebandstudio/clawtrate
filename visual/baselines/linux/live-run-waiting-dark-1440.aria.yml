@@ -97,6 +97,7 @@
       - code: transcode-cache.old
       - text: "instead of deleting it. To undo:"
     - code: mv /var/lib/transcode-cache.old /var/lib/transcode-cache
+    - button "Copy the text"
     - paragraph:
       - text: I will remove it in a week unless you say otherwise. The size check (
       - code: du
@@ -115,7 +116,7 @@
       - button "Allow"
       - button "Deny"
       - paragraph: Expires in 25 minutes; the command is not run if it does.
-    - group "Otto, waiting for you.": Waiting for you
+    - group "Otto, waiting for you.": Waiting for you · 1 action
     - status
   - text: Otto needs your approval to run a command
   - button "Review"

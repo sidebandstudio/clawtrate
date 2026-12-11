@@ -65,7 +65,7 @@
       - textbox "Type your own answer Send this answer":
         - /placeholder: Type your own answer
       - button "Send this answer" [disabled]
-    - group "Juniper, waiting for you.": Waiting for you
+    - group "Juniper, waiting for you.": Waiting for you · 6 actions
     - status
   - text: Juniper asked you a question
   - button "Review"

@@ -129,6 +129,31 @@ textarea {
   box-shadow: none;
 }
 
+/* Every Copy (`copied.tsx`): for 1.5 s after a press, a check in its face's place, the face's
+   room kept. */
+.copy-face {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+}
+
+.copy-face > .copy-face-was {
+  visibility: hidden;
+}
+
+.copy-face-check {
+  position: absolute;
+  color: var(--accent);
+  animation: copy-check-in var(--dur-quick) var(--ease-out);
+}
+
+@keyframes copy-check-in {
+  from {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+}
+
 .icon-button:disabled {
   background: var(--bg-bubble);
   box-shadow: none;
@@ -1375,6 +1400,19 @@ button.thread-link:hover {
   background: var(--bg-code);
   font-family: var(--font-mono);
   font-size: 0.88em;
+}
+
+/* An inline code span and the punctuation touching it: whole on a line when it fits, wrapped
+   inside its box only when it is longer than the line (keepCodeWhole in Markdown.tsx). */
+.md .md-code-run {
+  display: inline-block;
+  max-width: 100%;
+}
+
+/* A link's underline doesn't reach into a box, so a box in a link draws it. */
+.md a .md-code-run {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .md pre {
@@ -3328,6 +3366,11 @@ button.thread-link:hover {
   padding: 14px 18px;
 }
 
+/* A button under a row (Check again, Confirm): clear of the divider under it. */
+.settings-account-rows > li > .button {
+  margin-bottom: 12px;
+}
+
 .settings-account-main {
   display: flex;
   flex: 1;
@@ -4327,11 +4370,16 @@ button.settings-card-open:hover {
   margin-top: var(--space-4);
 }
 
-/* A fenced block in a reply (`ReplyCodeBlock`): the block keeps the reply's margins, and Copy
-   shows over its corner on hover or focus. */
+/* A fenced block in a reply (`ReplyCodeBlock`): one inset that keeps the reply's margins. A block
+   that names its language has a head with that name and Copy; plain text has Copy over its
+   corner. No line numbers, and nothing cut off: text and Markdown wrap, breaking a word only
+   when it is longer than the line; code keeps its lines whole and scrolls sideways. */
 .md .reply-code {
   position: relative;
   margin: 0 0 0.6em;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-pane);
 }
 
 .md > .reply-code:last-child {
@@ -4340,33 +4388,54 @@ button.settings-card-open:hover {
 
 .md .reply-code > pre {
   margin: 0;
+  border-radius: 0;
+  background: none;
 }
 
-.md .reply-code .code-line {
+.md .reply-code[data-wraps] > pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.md .reply-code:not([data-wraps]) > pre {
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.md .reply-code[data-plain] > pre {
+  padding-right: 44px;
+}
+
+.reply-code-head {
   display: flex;
-  min-width: max-content;
+  user-select: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 4px 0 12px;
+  border-bottom: 1px solid var(--border);
 }
 
-.md .reply-code .ln {
-  flex: none;
-  width: 28px;
-  margin-right: 12px;
-  color: var(--text-faint);
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-  user-select: none;
+.reply-code-name {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
 }
 
 .reply-code-copy {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  opacity: 0;
+  width: 28px;
+  height: 28px;
 }
 
-.reply-code:hover .reply-code-copy,
-.reply-code:focus-within .reply-code-copy {
-  opacity: 1;
+.reply-code[data-plain] > .reply-code-copy {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+}
+
+.md .reply-code-preview {
+  padding: 10px 14px 12px;
 }
 
 /* The pane's code colours (`work/files.css`), on a reply's block. */

@@ -34,12 +34,9 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-675:", // launches fresh and stays offline
   ],
   [
-    "F-015 F-017 F-019 F-562:", // 7 (6 to 10), with the job's pairing
     "F-562:", // 2, on one run
     "on iPhone, Search opens", // new, not timed yet, in the job's pairing after F-562
-    "F-665:",
     "F-243:", // the long-message case split from F-063 F-065
-    "F-063 F-065:", // 26 (17 to 42), waits ten minutes after its first message for a stamp
     "F-020 F-323:", // 16 (9 to 20)
     "F-002:", // new, not timed yet
     "F-044 F-045:", // pairs with write and runs one turn
@@ -56,7 +53,6 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-230 F-507:",
     "F-230 F-389 F-390:",
     "F-526:",
-    "F-658:",
     "on iPhone, Use another gateway lets go", // new, not timed yet, before Settings forgets it
     "F-131 F-232 F-233 F-235 F-237:", // new, with the job's read-only pairing
     "F-664:",
@@ -72,7 +68,6 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-115: on iPhone, tapping a PDF",
     "F-043: on iPhone, only an admin changes a bot's effort",
     "F-043: on iPhone, a bot's fast mode",
-    "F-655 F-656 F-657 F-659:", // pairs over a non-loopback address and requests admin
     "F-040 F-042 F-242:", // with the job's read pairing
     "F-252: on iPhone, a bot's routines", // with the job's read pairing
     "F-252: on iPhone, Next run",
@@ -98,7 +93,6 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-081 F-084 F-089:", // new, not timed yet
     "F-662:",
     "F-663:",
-    "F-673:",
     "F-674:",
     "F-090 F-102:", // new, not timed yet, with the status line check's pairing
     "F-235:", // new, not timed yet, pairs through a relay that answers usage.status
@@ -107,7 +101,7 @@ export const JOBS: readonly (readonly string[])[] = [
 
 export const DUO_CHECKS = [
   "on the engine: F-622:",
-  "F-622 F-665:",
+  "on the engine: F-622 F-665:",
   "on the engine: F-622 F-668:",
   "F-622 F-693:",
   "on the engine: F-666:",
@@ -167,7 +161,6 @@ export const OWN_START: readonly string[] = [
   "F-663:", // pairs with write to start a run that waits for approval
   "F-423 F-090 F-429:", // pairs with write to send the scripted turn
   "F-668:", // pairs with write to open a pending typed-answer question
-  "F-673:", // pairs with write to discard and restore a draft
   "F-674:", // pairs with write to send a late answer
   PAIRING, // starts on the address screen the welcome check leaves
   "on iPhone, a paired gateway that repeats",
@@ -192,7 +185,6 @@ export const OWN_START: readonly string[] = [
   "F-043: on iPhone, only an admin changes a bot's effort",
   "F-043: on iPhone, a bot's fast mode",
   "F-660 F-661:", // pairs, requests admin and changes the scripted computer's sign-in
-  "F-655 F-656 F-657 F-659:", // pairs with write at a protected address of its own
   "F-037 F-038:", // pairs and requests admin from the profile
   "F-095 F-433:", // pairs read-only through a relay that holds the first reply in place
   "F-351:", // pairs and requests admin before running a routine
@@ -223,6 +215,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: New bot's set-up ask:", // runs on an engine, with no gateway
   "on the engine: the bot profile:", // runs on an engine, with no gateway
   "on the engine: skill lines and marks:", // runs on an engine, with no gateway
+  "on the engine: made and rename lines:", // runs on an engine, with no gateway
   "on the engine: F-666:", // runs on an engine, with no gateway
   "on the engine: F-667:", // runs on an engine, with no gateway
   "on the engine: F-064:", // runs on an engine, with no gateway
@@ -234,6 +227,11 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-646:", // runs on an engine, with no gateway
   "on the engine: F-646 MENU:", // runs on an engine, with no gateway
   "on the engine: on iPhone at the largest text size", // runs on an engine, with no gateway
+  "on the engine: F-665:", // runs on an engine, with no gateway
+  "on the engine: F-015 F-017 F-019:", // runs on an engine, with no gateway
+  "on the engine: F-673:", // runs on an engine, with no gateway
+  "on the engine: F-063 F-065:", // runs on an engine, with no gateway
+  "on the engine: on iPhone, long names:", // runs on an engine, with no gateway
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */
@@ -258,21 +256,6 @@ export type VersionSensitive = {
  * should do the same on every version the development gateway runs.
  */
 export const VERSION_SENSITIVE: readonly VersionSensitive[] = [
-  {
-    check: "F-655 F-656 F-657 F-659:",
-    versions: "2026.12.1 and later",
-    why: "mcp.authLogin starts and completes sign-in by link on these gateways",
-  },
-  {
-    check: "F-658:",
-    versions: "before 2026.12.1",
-    why: "the gateway lacks mcp.authLogin by link, so Settings shows the update state",
-  },
-  {
-    check: "F-015 F-017 F-019 F-562:",
-    versions: "2026.11.10 and later",
-    why: "Home leaves out agents.list's defaultId, which 2026.11.10 answers from other code (main-bot-onboarding.md §14); #960 asks for this check on each version",
-  },
   {
     check: "F-115: on iPhone, a file a bot attaches",
     versions: "2026.11.10 and later",

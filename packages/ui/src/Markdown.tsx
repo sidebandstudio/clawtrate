@@ -36,6 +36,52 @@ export function numberDiagrams() {
     visit(tree);
   };
 }
+/** Opening marks that touch a code span before it, and closing marks after it: a few at most. */
+const OPENING = /["'([{«‹“‘「『（［｛【〔〈《]{1,3}$/u;
+const CLOSING = /^["'.,;:!?)\]}»›”’…。，、；：！？）］｝】〕〉》」』]{1,4}/u;
+/** What may hold a code span alone and is then the unit kept whole, with its marks. */
+const HOLDERS = new Set(["strong", "em", "a"]);
+
+/** Inline code, or a strong, emphasis or link holding only that. */
+const codeAlone = (node: Node): boolean =>
+  node.tagName === "code" ||
+  (HOLDERS.has(node.tagName ?? "") && node.children?.length === 1 && codeAlone(node.children[0]!));
+
+/**
+ * Keep each inline code span whole: it (or the strong, emphasis or link holding only it) and the
+ * punctuation touching it, such as a "(" before or a "." after, go in one run laid out as a box
+ * (`.md-code-run`). A span that fits on a line moves to the next whole, never split at its hyphen;
+ * only one longer than the line wraps, inside the box. Letters, digits and other text stay out.
+ */
+export function keepCodeWhole() {
+  return (tree: Node) => {
+    const visit = (node: Node) => {
+      if (node.tagName === "pre" || node.children === undefined) return;
+      const kids = node.children;
+      kids.forEach((kid, at) => {
+        if (!codeAlone(kid)) return visit(kid);
+        const before = kids[at - 1];
+        const after = kids[at + 1];
+        const open = before?.type === "text" ? OPENING.exec(before.value ?? "")?.[0] : undefined;
+        const close = after?.type === "text" ? CLOSING.exec(after.value ?? "")?.[0] : undefined;
+        if (open) before!.value = before!.value!.slice(0, -open.length);
+        if (close) after!.value = after!.value!.slice(close.length);
+        kids[at] = {
+          type: "element",
+          tagName: "span",
+          properties: { className: ["md-code-run"] },
+          children: [
+            ...(open ? [{ type: "text", value: open }] : []),
+            kid,
+            ...(close ? [{ type: "text", value: close }] : []),
+          ],
+        };
+      });
+    };
+    visit(tree);
+  };
+}
+
 /**
  * A diagram's block that couldn't be drawn at all (its reader's chunk didn't load, or it threw):
  * its source and one sentence, in its own place, never the message or panel around it.
@@ -83,8 +129,8 @@ const components: Components = {
       <table>{children}</table>
     </div>
   ),
-  // A fenced block that names its language: highlighted, numbered past a few lines, cut when
-  // long, with Copy (#1370).
+  // A fenced block: named by its language and highlighted, or plain text with no name; never
+  // numbered, cut when long, with Copy (#1370). Markdown's Preview is drawn as a reply is.
   pre: ({ node, children }) => {
     const code = (node as Node | undefined)?.children?.find((child) => child.type === "element");
     if (code?.tagName !== "code") return <pre>{children}</pre>;
@@ -94,8 +140,7 @@ const components: Components = {
           (name): name is string => typeof name === "string" && name.startsWith("language-"),
         )
       : undefined;
-    // A block that names no language stays as it always was.
-    if (!named) return <pre>{children}</pre>;
+    if (!named) return <ReplyCodeBlock text={textOf(code)} language={null} />;
     // A diagram: drawn by the app's own reader, off the page's thread (F-639).
     if (named === "language-mermaid") {
       const index = code.properties?.dataDiagram;
@@ -114,11 +159,20 @@ const components: Components = {
         </DiagramBoundary>
       );
     }
-    return <ReplyCodeBlock text={textOf(code)} language={named.slice("language-".length)} />;
+    return (
+      <ReplyCodeBlock
+        text={textOf(code)}
+        language={named.slice("language-".length)}
+        preview={previewOf}
+      />
+    );
   },
   // Transcripts are untrusted; never load remote images from them.
   img: ({ alt }) => <span>{alt ? `[image: ${alt}]` : "[image]"}</span>,
 };
+
+/** Markdown's Preview in a reply's block: the source drawn as a reply's words are. */
+const previewOf = (source: string) => <Markdown text={source} />;
 
 /**
  * A selection copied from rendered Markdown, wholly inside one: its plain text as the browser
@@ -194,7 +248,7 @@ export const Markdown = memo(function Markdown({
     <div className="md" data-markdown="">
       <ReactMarkdown
         remarkPlugins={tree ? [[parsedAlready, tree]] : [remarkGfm]}
-        rehypePlugins={[numberDiagrams]}
+        rehypePlugins={[numberDiagrams, keepCodeWhole]}
         components={components}
         urlTransform={keepThreadLinks}
         skipHtml

@@ -6,6 +6,7 @@ import {
   gatewayStamp,
   NO_FAST_MODE,
   halfWords,
+  type Bot,
   type BridgeCommand,
   type ClawtrateState,
 } from "@clawtrate/core";
@@ -1252,12 +1253,12 @@ it("F-043 #2074 #2243: a fast-mode press that raced a change to a model without 
     expect(byId("bot-fast-mode")).toHaveLength(0);
     const refusal = () => byId("bot-fast-mode-refused")[0]?.props.children as string | undefined;
     expect(refusal()).toBe(
-      "This model doesn't offer fast mode. To use fast mode, choose a model that offers it.",
+      "This model doesn't offer fast mode. In Clawtrate on your computer, choose a model that offers fast mode.",
     );
     await act(async () => named.resolve());
     await act(() => until(() => refusal()?.startsWith("Garden Small") === true));
     expect(refusal()).toBe(
-      "Garden Small doesn't offer fast mode. To use fast mode, choose a model that offers it.",
+      "Garden Small doesn't offer fast mode. In Clawtrate on your computer, choose a model that offers fast mode.",
     );
     // A reconnect reads the profile again, and what it read before the refusal no longer holds.
     await act(async () =>
@@ -1270,6 +1271,107 @@ it("F-043 #2074 #2243: a fast-mode press that raced a change to a model without 
     await act(() => until(() => readsOfTwo() > 1));
     await act(() => until(() => view!.root.findAllByProps({ value: "Garden Small" }).length > 0));
     expect(byId("bot-fast-mode-refused")).toHaveLength(0);
+  } finally {
+    await act(async () => view?.unmount());
+    client.stop();
+  }
+});
+
+it("F-043 #2264 #2293: a fast-mode refusal names only the model it was for, holds through a rename, goes when the bot's model changes even if that model's read fails, and a change back doesn't bring it back", async () => {
+  const { client, open } = fixture(true);
+  let view: ReactTestRenderer | undefined;
+  try {
+    const stamp = await open();
+    vi.spyOn(client, "refreshProfileBot").mockResolvedValue();
+    vi.spyOn(client, "readProfileSettings").mockResolvedValue({
+      model: { text: "demo/one", cut: false },
+      hasOwnModel: true,
+      fast: false,
+      gatewayFast: null,
+      effort: { text: "", cut: false },
+    });
+    const named = deferred<void>();
+    const readModel = vi.spyOn(client, "readProfileModel");
+    readModel.mockImplementation(async (_bot, _stamp, ref) => {
+      if (ref.model === "two") await named.promise;
+      if (ref.model === "three") throw new Error("The engine didn't answer.");
+      return {
+        provider: "demo",
+        id: ref.model,
+        name: ref.model === "one" ? "Garden Large" : "Garden Small",
+        available: true,
+        levels: [],
+        defaultLevel: null,
+        supportsFast: ref.model === "one",
+      };
+    });
+    vi.spyOn(client, "readProfileInstruction").mockResolvedValue(null);
+    vi.spyOn(client, "readProfileSkills").mockResolvedValue({ rows: [], truncated: false });
+    const session = createBridgeSession(client);
+    // The engine client refuses from the bot's model as its store holds it: another device's change
+    // has reached the store, and the profile still shows the model it replaced.
+    const send = vi.fn(async (command: BridgeCommand) => {
+      if (command.type !== "setBotFastMode") return session.apply(command);
+      client.store.update((state) => ({
+        ...state,
+        bots: state.bots.map((bot) => (bot.id === botId ? { ...bot, model: "demo/two" } : bot)),
+      }));
+      throw new Error(NO_FAST_MODE);
+    });
+    runtime.mockReturnValue({ client, send, redact: String, redactExcerpt: String });
+    const change = (patch: Partial<Bot>) =>
+      act(async () =>
+        client.store.update((state) => ({
+          ...state,
+          bots: state.bots.map((bot) => (bot.id === botId ? { ...bot, ...patch } : bot)),
+        })),
+      );
+    function Live() {
+      const state = useSyncExternalStore(client.store.subscribe, client.store.get);
+      return createElement(BotProfile, {
+        bot: state.bots[0]!,
+        state,
+        stamp,
+        left: 0,
+        reader: createProfileReader(),
+        visible: true,
+        preview: null,
+        onBack: vi.fn(),
+        onRoutines: vi.fn(),
+        onUsage: vi.fn(),
+        onFiles: vi.fn(),
+      });
+    }
+    await act(async () => {
+      view = create(
+        createElement(ThemeContext.Provider, { value: themeFor("dark") }, createElement(Live)),
+      );
+    });
+    const byId = (id: string) =>
+      view!.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+    const refusal = () => byId("bot-fast-mode-refused")[0]?.props.children as string | undefined;
+    await act(() => until(() => byId("bot-fast-mode").length > 0));
+    await act(async () => byId("bot-fast-mode")[0]!.props.onValueChange(true));
+    await act(() => until(() => byId("bot-fast-mode-refused").length > 0));
+    // While the refused model's details load the line names no model, never the one it replaced.
+    await act(() => until(() => readModel.mock.calls.some(([, , ref]) => ref.model === "two")));
+    expect(byId("bot-fast-mode")).toHaveLength(0);
+    expect(refusal()).toMatch(/^This model doesn't offer fast mode\./);
+    await act(async () => named.resolve());
+    await act(() => until(() => refusal()?.startsWith("Garden Small") === true));
+    await change({ name: "Otto Two", avatarUrl: "https://example.invalid/otto.png" });
+    expect(refusal()).toMatch(/^Garden Small doesn't offer fast mode\./);
+    expect(byId("bot-fast-mode")).toHaveLength(0);
+    // Another change of model ends it, though that model's read fails.
+    await change({ model: "demo/three" });
+    await act(() => until(() => readModel.mock.calls.some(([, , ref]) => ref.model === "three")));
+    await act(async () => {});
+    expect(byId("bot-fast-mode-refused")).toHaveLength(0);
+    // Back on the refused model, with no press since, the profile reads it and offers nothing.
+    await change({ model: "demo/two" });
+    await act(() => until(() => view!.root.findAllByProps({ value: "Garden Small" }).length > 0));
+    expect(byId("bot-fast-mode-refused")).toHaveLength(0);
+    expect(byId("bot-fast-mode")).toHaveLength(0);
   } finally {
     await act(async () => view?.unmount());
     client.stop();

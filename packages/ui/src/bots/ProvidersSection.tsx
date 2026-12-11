@@ -1,0 +1,540 @@
+// Settings › Providers on the engine: every subscription the bots can run on, with its plan and how
+// many bots are on it, amber when it is signed out, and the one new bots start on; and one
+// subscription's page, where new bots are started on it and a named one is renamed and removed, its
+// bots moved in the same write. One whose folder moved or changed says so, amber, in its row and on
+// top of its page, and the owner confirms it there. An agent's own that is signed out has Sign in,
+// which is first run's, on that agent's row. With none, first run's page is a press away.
+
+import type {
+  AccountsState,
+  Bot,
+  ConnectionState,
+  EngineAgentKind,
+  GatewayAccount,
+} from "@clawtrate/core";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { AgentLogo } from "../AgentLogo.tsx";
+import { engineAgentLogo } from "../agent-logos.ts";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { BackIcon, ChevronIcon } from "../icons.tsx";
+import { requestAgentsPage } from "../setup/agents-page.ts";
+import { FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
+import { screenStamp, shownStamp } from "../stamp.ts";
+import { LookAgain } from "./AccountChoices.tsx";
+import type { SectionView } from "./AccountsSection.tsx";
+import { Confirm } from "./Dialog.tsx";
+import {
+  botNames,
+  botsOn,
+  botsWord,
+  isAgentsOwn,
+  movesTo,
+  nameProblem,
+  openLabel,
+  ownName,
+  planWord,
+  RUNS_ON_WORDS as W,
+  signedOut,
+  signedOutLine,
+  subscriptionGroups,
+  subscriptionName,
+} from "./runs-on-words.ts";
+import { stateWord } from "./words.ts";
+
+export function useProvidersSection({
+  accounts,
+  bots,
+  connection,
+  announce,
+  toNav,
+  shown: open,
+  onClose,
+}: {
+  accounts: AccountsState;
+  bots: readonly Bot[];
+  connection: ConnectionState;
+  announce: (text: string) => void;
+  toNav: ReactNode;
+  /** The section is on screen: once it isn't, its page and its edit box close. */
+  shown: boolean;
+  /** Closes Settings, for first run's page. */
+  onClose: () => void;
+}): SectionView {
+  const bridge = useBridge();
+  // The engine's agent rows: first run's page opens only at an agent the record has a row for.
+  const { engineAgents } = useClawtrateState();
+  const [shown, setShown] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState(false);
+  // The subscriptions whose folder is being confirmed: each Confirm is off until its own answer.
+  const [confirming, setConfirming] = useState<ReadonlySet<string>>(new Set());
+  // Each Confirm's refusal, by subscription: shown only on its own page, while its folder still
+  // needs confirming.
+  const [refused, setRefused] = useState<Readonly<Record<string, string>>>({});
+  const stale = Object.keys(refused).filter(
+    (id) => !accounts.accounts.some((each) => each.id === id && each.homeChanged),
+  );
+  if (stale.length > 0)
+    setRefused((was) =>
+      Object.fromEntries(Object.entries(was).filter(([id]) => !stale.includes(id))),
+    );
+  // The page shown now, for an answer that comes after the person moved on.
+  const shownNow = useRef(shown);
+  useEffect(() => {
+    shownNow.current = shown;
+  });
+  const admin = connection.canAdmin;
+  // Only the owner's own app says a folder is still theirs.
+  const owner = connection.scopes.includes("owner");
+  // Another section shown: back to the list, with nothing being edited or asked.
+  if (!open && (shown !== null || editing || asking)) {
+    setShown(null);
+    setEditing(false);
+    setAsking(false);
+    setError(null);
+  }
+
+  // Opening a page puts focus on its heading; back to the list, on the row that opened it.
+  const go = (next: string | null) => {
+    const opener = next === null && shown !== null ? `[data-account="${CSS.escape(shown)}"]` : null;
+    setShown(next);
+    setEditing(false);
+    setAsking(false);
+    setError(null);
+    requestAnimationFrame(() =>
+      (
+        (opener ? document.querySelector<HTMLElement>(opener) : null) ??
+        document.querySelector<HTMLElement>("#b-section-title")
+      )?.focus(),
+    );
+  };
+
+  const failed = (failure: unknown) => {
+    const message = failure instanceof Error ? failure.message : String(failure);
+    setError(message);
+    announce(message);
+  };
+  // One press, one write; refused, that subscription's page says why in its grey line, opened on
+  // it when the list is still what's shown.
+  const confirmHome = async (account: GatewayAccount) => {
+    const { id } = account;
+    setConfirming((was) => new Set(was).add(id));
+    setRefused(({ [id]: _, ...rest }) => rest);
+    try {
+      await bridge.invoke({ type: "confirmAccountHome", profileId: id });
+    } catch (failure) {
+      const message = failure instanceof Error ? failure.message : String(failure);
+      setRefused((was) => ({ ...was, [id]: message }));
+      announce(message);
+      if (shownNow.current === null) go(id);
+    } finally {
+      setConfirming((was) => {
+        const next = new Set(was);
+        next.delete(id);
+        return next;
+      });
+    }
+  };
+  const confirmButton = (account: GatewayAccount, describedBy?: string) =>
+    owner && (
+      <button
+        type="button"
+        className="button"
+        data-bs="confirm-home"
+        aria-describedby={describedBy}
+        disabled={confirming.has(account.id)}
+        onClick={() => void confirmHome(account)}
+      >
+        {W.confirm}
+      </button>
+    );
+
+  // Signed back in as first run signs it in: its page, at that agent's row, over the shell. Only
+  // where that page can open: on the engine, to a connection that may, with the agent's row there.
+  const canSignIn = (account: GatewayAccount) =>
+    admin &&
+    connection.engine === true &&
+    signedOut(account) &&
+    !account.homeChanged &&
+    (engineAgents ?? []).some((each) => each.agent === account.provider);
+  const signInButton = (account: GatewayAccount, filled: boolean) =>
+    canSignIn(account) && (
+      <button
+        type="button"
+        className="button"
+        data-variant={filled ? "primary" : undefined}
+        data-bs="sign-in"
+        onClick={() => {
+          if (requestAgentsPage(account.provider as EngineAgentKind, "providers")) onClose();
+        }}
+      >
+        {FIRST_RUN_WORDS.signIn}
+      </button>
+    );
+
+  const account = shown === null ? undefined : accounts.accounts.find((each) => each.id === shown);
+  if (account) return subscriptionPage(account);
+
+  const rows = subscriptionGroups(accounts.accounts).flatMap((group) => group.accounts);
+  // One filled button on the card: the first Sign in; any other is a grey pill.
+  const firstSignIn = rows.find(canSignIn)?.id;
+  const loading =
+    rows.length === 0 && (accounts.status === "loading" || accounts.status === "idle");
+  const body = (
+    <div className="settings-cards settings-accounts">
+      {loading ? (
+        <div aria-busy="true" aria-label="Loading" style={{ marginTop: 16 }}>
+          <div className="skeleton" style={{ height: 58, width: "100%" }} />
+          <div className="skeleton" style={{ height: 58, width: "100%" }} />
+        </div>
+      ) : rows.length > 0 ? (
+        <ul className="b-choices settings-account-rows settings-card" data-testid="providers">
+          {rows.map((each) => (
+            <ProviderRow
+              key={each.id}
+              account={each}
+              bots={botsOn(each, accounts.bindings).length}
+              onOpen={() => go(each.id)}
+              beside={
+                each.homeChanged ? confirmButton(each) : signInButton(each, each.id === firstSignIn)
+              }
+            />
+          ))}
+        </ul>
+      ) : (
+        // None at all: first run's page, with each agent's Set up or Sign in, is the way on.
+        <>
+          <p className="b-hint" data-testid="no-subscriptions">
+            {W.noSubscriptions}
+          </p>
+          {admin && (
+            <dl className="facts settings-card">
+              <div>
+                <button
+                  type="button"
+                  className="b-open settings-card-row"
+                  data-page="agents"
+                  onClick={() => {
+                    if (requestAgentsPage(null, "providers")) onClose();
+                  }}
+                >
+                  <span className="settings-card-text">
+                    <span className="settings-card-title">{FIRST_RUN_WORDS.again}</span>
+                  </span>
+                  <span className="settings-card-open" aria-hidden="true">
+                    <ChevronIcon />
+                  </span>
+                </button>
+              </div>
+            </dl>
+          )}
+        </>
+      )}
+    </div>
+  );
+  return { title: W.section, back: toNav, body, foot: null };
+
+  function subscriptionPage(account: GatewayAccount): SectionView {
+    const named = !isAgentsOwn(account);
+    const plan = planWord(account);
+    const on = botsOn(account, accounts.bindings).map(
+      (id) => bots.find((bot) => bot.id === id)?.name ?? id,
+    );
+    // Why the name typed can't be kept, in our own words; Done is off while it shows.
+    const problem = editing ? nameProblem(name, account.nameMax) : null;
+    const rename = async () => {
+      if (problem !== null) return;
+      setBusy(true);
+      try {
+        await bridge.invoke({ type: "setAccountLabel", profileId: account.id, label: name.trim() });
+        setEditing(false);
+      } catch {
+        // The engine's sentence is not shown: the field stays open with what was typed.
+      } finally {
+        setBusy(false);
+      }
+    };
+    // Its bots move where new bots start, named before the press, in the same write as the removal.
+    const to = on.length === 0 ? undefined : movesTo(account, accounts.accounts);
+    const remove = async () => {
+      const shownOn = accounts.readOn ?? shownStamp(connection);
+      setBusy(true);
+      try {
+        await bridge.invoke({
+          type: "disconnectAccount",
+          profileId: account.id,
+          stamp: await screenStamp(bridge, shownOn),
+          ...(to === undefined ? {} : { moveBotsTo: to.id }),
+        });
+        go(null);
+      } catch (failure) {
+        setAsking(false);
+        failed(failure);
+      } finally {
+        setBusy(false);
+      }
+    };
+    const startHere = async () => {
+      setBusy(true);
+      setError(null);
+      try {
+        await bridge.invoke({ type: "setNewBotsStart", profileId: account.id });
+      } catch (failure) {
+        failed(failure);
+      } finally {
+        setBusy(false);
+      }
+    };
+    const nameRow =
+      named &&
+      (editing ? (
+        <div className="b-row b-edit-row">
+          <dt>{W.name}</dt>
+          <dd className="b-edit">
+            <input
+              className="input"
+              value={name}
+              maxLength={account.nameMax}
+              aria-label={W.name}
+              aria-invalid={problem ? true : undefined}
+              aria-describedby={problem ? "b-subscription-name-line" : undefined}
+              autoFocus
+              onChange={(event) => setName(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") void rename();
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  setEditing(false);
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="button"
+              data-variant="primary"
+              data-size="sm"
+              disabled={busy || problem !== null}
+              onClick={() => void rename()}
+            >
+              {W.done}
+            </button>
+          </dd>
+          {problem && (
+            <small className="b-edit-line" id="b-subscription-name-line">
+              {problem}
+            </small>
+          )}
+        </div>
+      ) : (
+        <div>
+          <button
+            type="button"
+            className="b-open"
+            data-bs="rename"
+            disabled={!admin}
+            onClick={() => {
+              setName(account.label ?? "");
+              setError(null);
+              setEditing(true);
+            }}
+          >
+            <span>{W.name}</span>
+            <span className="b-open-value">
+              <span>{account.label}</span>
+            </span>
+            <ChevronIcon />
+          </button>
+        </div>
+      ));
+    const body = (
+      <div className="settings-cards" data-testid="subscription">
+        {account.homeChanged && (
+          <div className="facts settings-card" data-testid="home-changed">
+            <div className="settings-card-row">
+              <span className="settings-card-text">
+                <small id="b-home-changed" data-tone="warn">
+                  {W.homeChanged}
+                </small>
+              </span>
+              {confirmButton(account, "b-home-changed")}
+            </div>
+          </div>
+        )}
+        {(nameRow || plan) && (
+          <dl className="facts settings-card">
+            {nameRow}
+            {plan && (
+              <div>
+                <dt>{W.plan}</dt>
+                <dd>{plan}</dd>
+              </div>
+            )}
+          </dl>
+        )}
+        {(error ?? refused[account.id]) && (
+          // Only a race reaches here: the engine's sentence, grey.
+          <p className="b-hint" id="b-subscription-error" role="alert">
+            {error ?? refused[account.id]}
+          </p>
+        )}
+        <dl className="facts settings-card">
+          {/* On, it stays on: new bots start elsewhere once another is chosen. */}
+          <div className="b-row">
+            <dt id="b-starts-here-label">{W.startsHere}</dt>
+            <dd>
+              <button
+                type="button"
+                className="b-switch"
+                role="switch"
+                aria-checked={account.startsHere === true}
+                aria-labelledby="b-starts-here-label"
+                data-bs="starts-here"
+                disabled={!admin || busy || account.startsHere === true}
+                onClick={() => void startHere()}
+              />
+            </dd>
+          </div>
+          <div>
+            <dt>{W.botsOn}</dt>
+            <dd className="b-wrap-value">{botNames(on)}</dd>
+          </div>
+        </dl>
+        {/* Never an agent's own. With bots on it, the row names where they move. */}
+        {named &&
+          admin &&
+          (to === undefined ? (
+            <div className="b-actions b-subscription-remove">{removeButton()}</div>
+          ) : (
+            <div className="facts settings-card">
+              <div className="settings-card-row">
+                <span className="settings-card-text">
+                  <small id="b-subscription-moves" className="b-subscription-moves">
+                    {W.movesTo(on, subscriptionName(to))}
+                  </small>
+                </span>
+                {removeButton("b-subscription-moves")}
+              </div>
+            </div>
+          ))}
+        {asking && (
+          <Confirm
+            title={W.removeTitle(subscriptionName(account))}
+            text={
+              to === undefined
+                ? W.signInAgain
+                : `${W.movesTo(on, subscriptionName(to))} ${W.signInAgain}`
+            }
+            action={W.remove}
+            busy={busy}
+            onAction={() => void remove()}
+            onCancel={() => setAsking(false)}
+          />
+        )}
+      </div>
+    );
+    // Removing deletes the sign-in folder Clawtrate made for it: asked once, then one write.
+    function removeButton(describedBy?: string) {
+      return (
+        <button
+          type="button"
+          className="button"
+          data-tone="danger"
+          data-bs="remove-subscription"
+          aria-describedby={describedBy}
+          disabled={busy}
+          onClick={() => {
+            setError(null);
+            setAsking(true);
+          }}
+        >
+          {W.removeAsk}
+        </button>
+      );
+    }
+    return {
+      title: subscriptionName(account),
+      back: (
+        <button
+          type="button"
+          className="icon-button b-back"
+          data-variant="quiet"
+          aria-label={`Back to ${W.section}`}
+          onClick={() => go(null)}
+        >
+          <BackIcon />
+        </button>
+      ),
+      body,
+      foot: null,
+    };
+  }
+}
+
+/**
+ * A subscription's row: its name, then its plan, how many bots are on it and whether new bots start
+ * here, or signed out, or that its folder moved or changed, with Confirm.
+ */
+function ProviderRow({
+  account,
+  bots,
+  onOpen,
+  beside,
+}: {
+  account: GatewayAccount;
+  bots: number;
+  onOpen: () => void;
+  /** Beside the row: the owner's Confirm when its folder moved or changed, Sign in when signed out. */
+  beside: ReactNode;
+}) {
+  const self = useRef<HTMLButtonElement>(null);
+  const logo = engineAgentLogo(account.provider);
+  const name = subscriptionName(account);
+  // Its agent's program couldn't be looked at: nothing is known of it but that, with Check again.
+  const unchecked = isAgentsOwn(account) && account.status === "unchecked";
+  const changed = account.homeChanged === true;
+  const out = signedOut(account) || unchecked || changed;
+  const line = unchecked
+    ? stateWord(account, 0, true).word
+    : changed
+      ? W.homeChanged
+      : out
+        ? signedOutLine(bots)
+        : // Its plan, unless that is already its name or it has none, then its bots.
+          [
+            planWord(account) !== ownName(account) ? planWord(account) : null,
+            botsWord(bots),
+            account.startsHere ? W.startsHere : null,
+          ]
+            .filter(Boolean)
+            .join(" · ");
+  return (
+    <li>
+      <button
+        type="button"
+        className="b-choice"
+        ref={self}
+        data-account={account.id}
+        aria-label={openLabel([name, line])}
+        onClick={onOpen}
+      >
+        {logo && <AgentLogo logo={logo} className="b-agent-logo" />}
+        <span className="b-choice-text">
+          <span className="b-choice-title">
+            <span className="b-choice-name">{name}</span>
+          </span>
+          {line && (
+            <span className="b-choice-sub">
+              {out ? <span data-tone="warn">{line}</span> : line}
+            </span>
+          )}
+        </span>
+        <ChevronIcon />
+      </button>
+      {unchecked && <LookAgain account={account} row={() => self.current} />}
+      {beside}
+    </li>
+  );
+}

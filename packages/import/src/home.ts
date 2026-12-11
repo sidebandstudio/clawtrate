@@ -23,6 +23,8 @@ import type {
 import { readPicture, readWorkspaceFiles } from "./workspace.ts";
 
 const MAX_IDENTITY_BYTES = 4 * 1024 * 1024;
+/** What a bot's chats that weren't read are counted under. */
+const CHATS_LEFT = new Set<LeftReason>(["unreadableChats", "unreadableStores", "storesFromNewer"]);
 
 /** `path` as it is on the disk, or as given when it can't be resolved. */
 const realOrSelf = (path: string): string => {
@@ -73,7 +75,7 @@ export function readOpenClawHome(dir: string, options: ReadOptions = {}): OpenCl
   const gaveUp: GaveUp = new Set();
   const context: Context = { dir, homeId, policy: homePolicy(dir), options, skipped, gaveUp };
   const config = readConfig(dir, skipped);
-  const { bots, defaultId } = config ? readBots(context, config) : { bots: [] };
+  const { bots, defaultId, hidden } = config ? readBots(context, config) : { bots: [] };
   const read = withDatabase(
     dir,
     STATE_DB,
@@ -101,6 +103,21 @@ export function readOpenClawHome(dir: string, options: ReadOptions = {}): OpenCl
   }
   if (!("why" in read)) skipped.push(...read.left);
   const schedules = "why" in read ? [] : read.schedules;
+  // The gateway's own bot, beside others, was never shown, so it isn't a bot to bring over; one
+  // with chats of its own, read or not, or a routine of its own still is.
+  if (hidden !== undefined) {
+    const owns = (agent: string | undefined) => (agent ?? defaultId) === hidden.id;
+    const routines =
+      schedules.some((schedule) => owns(schedule.agentId)) ||
+      skipped.some((each) => each.left === "scheduleKinds" && owns(each.bot));
+    if (!routines) {
+      bots.splice(
+        bots.findIndex((bot) => bot.id === hidden.id),
+        1,
+      );
+      skipped.splice(hidden.from, hidden.to - hidden.from);
+    }
+  }
   const home = {
     dir,
     id: homeId,
@@ -188,7 +205,13 @@ export function summarize(home: OpenClawHome): OpenClawSummary {
 function readBots(
   context: Context,
   config: HomeConfig,
-): { bots: OpenClawBot[]; defaultId?: string } {
+): {
+  bots: OpenClawBot[];
+  /** The bot a schedule naming none runs on: OpenClaw's default, else its system agent. */
+  defaultId?: string;
+  /** The gateway's own bot with no chats, and what reading it left in `skipped`, from and to. */
+  hidden?: { id: string; from: number; to: number };
+} {
   const { skipped } = context;
   // No roster at all: OpenClaw's one implied bot, `main`.
   const listed: AgentEntry[] = config.entries ?? [{ id: "main", identity: {}, isDefault: false }];
@@ -206,8 +229,12 @@ function readBots(
       : roster.size === 1
         ? [...roster.keys()][0]
         : undefined;
+  const gatewayBot = gatewayBotOf(config, roster, defaultId);
+  let hidden: { id: string; from: number; to: number } | undefined;
   const bots: OpenClawBot[] = [];
   for (const [id, entry] of roster) {
+    // What reading this bot leaves behind, dropped with it if it is left out.
+    const mark = skipped.length;
     const workspace = workspaceOf(context, id, entry, config, id === defaultId);
     // A workspace not on this computer, or not read: the bot still comes, with its chats and
     // the skills outside the workspace, and the folder is counted.
@@ -221,11 +248,35 @@ function readBots(
         bot: id,
       });
     const bot = readBot(context, id, entry, "why" in workspace ? undefined : workspace);
+    // Left out once the routines are read, unless it has one (readOpenClawHome).
+    const chatsLeft = skipped.slice(mark).some((each) => each.left && CHATS_LEFT.has(each.left));
+    if (id === gatewayBot && roster.size > 1 && bot.chats.length === 0 && !chatsLeft)
+      hidden = { id, from: mark, to: skipped.length };
     const model = entry.model ?? config.defaultModel;
     bots.push(model === undefined ? bot : { ...bot, model });
   }
   reportRemovedBots(context, roster);
-  return { bots, ...(defaultId === undefined ? {} : { defaultId }) };
+  return {
+    bots,
+    ...(gatewayBot === undefined ? {} : { defaultId: gatewayBot }),
+    ...(hidden === undefined ? {} : { hidden }),
+  };
+}
+
+/**
+ * The bot OpenClaw's `agents.list` names as the gateway's own (src/gateway/agent-list.ts,
+ * `resolveGatewayAgentSelectionState`): its default bot, else the system agent an explicit roster
+ * names. Undefined when it names none and a person picks the bot (`selectionRequired`).
+ */
+function gatewayBotOf(
+  config: HomeConfig,
+  roster: Map<string, AgentEntry>,
+  defaultId: string | undefined,
+): string | undefined {
+  if (defaultId !== undefined) return defaultId;
+  const named = config.explicitOwnership ? config.systemAgent : undefined;
+  const id = named === undefined ? undefined : normalizeAgentId(named);
+  return id !== undefined && roster.has(id) ? id : undefined;
 }
 
 /** Folders under `agents/` with chats but no bot in the settings. */

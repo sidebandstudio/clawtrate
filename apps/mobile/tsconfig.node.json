@@ -10,7 +10,6 @@
     "test/access.test.ts",
     "test/gateway-event.test.ts",
     "test/settings.test.ts",
-    "test/t3-code-connect.test.ts",
     "test/composer.test.ts",
     "test/chat-header.test.ts",
     "test/held-tasks.test.ts",
@@ -39,6 +38,7 @@
     "test/run-endings.test.ts",
     "test/messaged.test.ts",
     "test/swipe-back.test.ts",
+    "test/keyboard-now.test.ts",
     "test/names.test.ts",
     "test/creature.test.ts",
     "test/swipe-back-native.ts",
@@ -49,6 +49,8 @@
     "test/task-info.test.ts",
     "test/engine-models.test.ts",
     "test/engine-lines.test.ts",
-    "test/engine-not-run-card.test.ts"
+    "test/engine-not-run-card.test.ts",
+    "test/bot-lines.test.ts",
+    "test/sample-runtime.test.ts"
   ]
 }

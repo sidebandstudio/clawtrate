@@ -549,6 +549,7 @@ const runError = object<RunError>()({
   beforeReply: FLAG,
   quiet: FLAG,
   reason: ENUM,
+  resetsAt: NUMBER,
 });
 const runEnding = object<RunEnding>()({
   stopReason: NAME,
@@ -1274,6 +1275,7 @@ const providerLimit = object<ProviderLimit>()({
   displayName: limitText,
   windows: list(MAX_LIMIT_WINDOWS, limitWindow),
   error: limitText,
+  account: ID,
 });
 /** OpenClaw's settings (`gateway-settings.ts`): the waiting edits and the last write. */
 const settingText = text(MAX_SETTING_PATH_CHARS + 2);
@@ -1586,6 +1588,11 @@ const account = object<GatewayAccount>()({
   logoutSupported: FLAG,
   title: NAME,
   detail: NAME,
+  plan: ID,
+  nameMax: NUMBER,
+  startsHere: FLAG,
+  homeChanged: FLAG,
+  out: object<NonNullable<GatewayAccount["out"]>>()({ until: NUMBER }),
 });
 const signInMethod = object<SignInMethod>()({
   id: ID,

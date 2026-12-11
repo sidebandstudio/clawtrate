@@ -272,6 +272,11 @@ export const SHORT_WORDS = {
   partial: "partial",
 } as const;
 
+/** The short outcomes counted in more than one: "2 calls made". The rest read the same. */
+export const SHORT_WORDS_MANY: Partial<Record<keyof typeof SHORT_WORDS, string>> = {
+  callMade: "calls made",
+};
+
 /** What an opened card says about an outcome short of Done (8.1, "Opened"). */
 export const OUTCOME_SENTENCES = {
   started:
