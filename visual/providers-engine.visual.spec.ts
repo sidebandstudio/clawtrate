@@ -415,6 +415,63 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(signIn).toBeVisible();
     });
 
+    test("Sign in while the record already reads its agent signed in: first run stays open", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page, true);
+      // The engine's row reads Codex signed in; its subscription's row still reads signed out.
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          engineAgents: (state.engineAgents ?? []).map((each) => ({
+            ...each,
+            state: "ready" as const,
+          })),
+        }));
+      });
+      await settings.locator('li:has([data-account="codex:codex"]) [data-bs="sign-in"]').click();
+      const firstRun = page.getByTestId("first-run");
+      await expect(firstRun).toBeVisible();
+      await page.waitForTimeout(300);
+      await expect(firstRun).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(settings.locator("#b-section-title")).toHaveText("Providers");
+    });
+
+    test("with no subscriptions, first run from Providers comes back to Providers", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page, false, true);
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          engineAgents: (["claude", "codex"] as const).map((agent) => ({
+            agent,
+            state: "not-signed-in" as const,
+            canInstall: true,
+            canSignIn: true,
+            installCommand: null,
+            installing: false,
+            installUnfinished: false,
+            signingIn: false,
+            lastSignIn: null,
+          })),
+        }));
+      });
+      await settings.locator('[data-page="agents"]').click();
+      const firstRun = page.getByTestId("first-run");
+      await expect(firstRun).toBeVisible();
+      await firstRun.getByRole("button", { name: "Done" }).click();
+      await expect(firstRun).toHaveCount(0);
+      await expect(settings.locator("#b-section-title")).toHaveText("Providers");
+    });
+
     test("first run opened from a chat's card still closes to the chat", async ({ page }) => {
       await openFixture(page, `scene=not-run-no-account&access=admin&${OTTO_DISK}`);
       await expect(page.getByTestId("turn-error")).toBeVisible();

@@ -95,6 +95,7 @@ import {
   backToProviders,
   pageOf,
   setAgentsPageHandler,
+  settledPage,
   signedInBack,
   type AgentsPage,
 } from "./setup/agents-page.ts";
@@ -502,9 +503,15 @@ export function Shell({
   // `first`: opened by the welcome's Get started, as the first run; `from`: Providers' Sign in.
   const [agentsPage, setAgentsPage] = useState<AgentsPage | false | null>(null);
   useEffect(() => setAgentsPageHandler((open, from) => setAgentsPage(pageOf(open, from))), []);
-  // Opened from Providers, it closes by itself once the record shows its agent signed in.
+  // Opened from Providers: kept to the engine it was opened on, and closed by itself once the
+  // record shows its agent turn signed in while it is open.
+  const engineOn = state.connection.engine
+    ? `${state.connection.gatewayId}#${state.connection.target}`
+    : null;
   const [signedInBacks, setSignedInBacks] = useState(0);
-  if (signedInBack(agentsPage, engineAgents)) {
+  const settled = settledPage(agentsPage, engineOn, engineAgents);
+  if (settled !== agentsPage) setAgentsPage(settled);
+  else if (signedInBack(agentsPage, engineAgents)) {
     setAgentsPage(false);
     setSignedInBacks((count) => count + 1);
   }

@@ -218,7 +218,7 @@ export function useProvidersSection({
                   className="b-open settings-card-row"
                   data-page="agents"
                   onClick={() => {
-                    if (requestAgentsPage()) onClose();
+                    if (requestAgentsPage(null, "providers")) onClose();
                   }}
                 >
                   <span className="settings-card-text">
