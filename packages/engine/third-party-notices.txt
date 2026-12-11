@@ -1692,7 +1692,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-range-parser 1.2.1
+range-parser 1.3.0
 https://github.com/jshttp/range-parser
 
 (The MIT License)
