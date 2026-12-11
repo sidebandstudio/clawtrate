@@ -129,7 +129,7 @@ export function duoPattern(): string {
  * The checks a pull request's run has, in one Simulator job: engine checks alone, so the job
  * starts no development gateway. Together they join by a setup code, hide the controls the engine
  * lacks, and send a chat message that gets its reply. Build and checks must stay under the job's
- * 60 minutes on GitHub's runner, so a check is swapped in for another, never added on. Every check
+ * 90 minutes on GitHub's runner, so a check is swapped in for another, never added on. Every check
  * runs nightly in the numbered jobs.
  */
 export const PR_CHECKS: readonly string[] = [
