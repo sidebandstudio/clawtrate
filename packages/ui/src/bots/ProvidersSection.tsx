@@ -5,7 +5,7 @@
 // top of its page, and the owner confirms it there. With none, first run's page is a press away.
 
 import type { AccountsState, Bot, ConnectionState, GatewayAccount } from "@clawtrate/core";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { engineAgentLogo } from "../agent-logos.ts";
 import { useBridge } from "../bridge.tsx";
@@ -41,7 +41,6 @@ export function useProvidersSection({
   announce,
   toNav,
   shown: open,
-  initialShown = null,
   onClose,
 }: {
   accounts: AccountsState;
@@ -51,20 +50,33 @@ export function useProvidersSection({
   toNav: ReactNode;
   /** The section is on screen: once it isn't, its page and its edit box close. */
   shown: boolean;
-  /** The subscription whose page it opens on, when opened from elsewhere. */
-  initialShown?: string | null;
   /** Closes Settings, for first run's page. */
   onClose: () => void;
 }): SectionView {
   const bridge = useBridge();
-  const [shown, setShown] = useState<string | null>(initialShown);
+  const [shown, setShown] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
-  // The subscription whose folder is being confirmed: its Confirm is off until the engine answers.
-  const [confirming, setConfirming] = useState<string | null>(null);
+  // The subscriptions whose folder is being confirmed: each Confirm is off until its own answer.
+  const [confirming, setConfirming] = useState<ReadonlySet<string>>(new Set());
+  // Each Confirm's refusal, by subscription: shown only on its own page, while its folder still
+  // needs confirming.
+  const [refused, setRefused] = useState<Readonly<Record<string, string>>>({});
+  const stale = Object.keys(refused).filter(
+    (id) => !accounts.accounts.some((each) => each.id === id && each.homeChanged),
+  );
+  if (stale.length > 0)
+    setRefused((was) =>
+      Object.fromEntries(Object.entries(was).filter(([id]) => !stale.includes(id))),
+    );
+  // The page shown now, for an answer that comes after the person moved on.
+  const shownNow = useRef(shown);
+  useEffect(() => {
+    shownNow.current = shown;
+  });
   const admin = connection.canAdmin;
   // Only the owner's own app says a folder is still theirs.
   const owner = connection.scopes.includes("owner");
@@ -96,17 +108,25 @@ export function useProvidersSection({
     setError(message);
     announce(message);
   };
-  // One press, one write; refused, the page says why in its grey line.
+  // One press, one write; refused, that subscription's page says why in its grey line, opened on
+  // it when the list is still what's shown.
   const confirmHome = async (account: GatewayAccount) => {
-    setConfirming(account.id);
-    setError(null);
+    const { id } = account;
+    setConfirming((was) => new Set(was).add(id));
+    setRefused(({ [id]: _, ...rest }) => rest);
     try {
-      await bridge.invoke({ type: "confirmAccountHome", profileId: account.id });
+      await bridge.invoke({ type: "confirmAccountHome", profileId: id });
     } catch (failure) {
-      if (shown !== account.id) go(account.id);
-      failed(failure);
+      const message = failure instanceof Error ? failure.message : String(failure);
+      setRefused((was) => ({ ...was, [id]: message }));
+      announce(message);
+      if (shownNow.current === null) go(id);
     } finally {
-      setConfirming(null);
+      setConfirming((was) => {
+        const next = new Set(was);
+        next.delete(id);
+        return next;
+      });
     }
   };
   const confirmButton = (account: GatewayAccount, describedBy?: string) =>
@@ -116,7 +136,7 @@ export function useProvidersSection({
         className="button"
         data-bs="confirm-home"
         aria-describedby={describedBy}
-        disabled={confirming === account.id}
+        disabled={confirming.has(account.id)}
         onClick={() => void confirmHome(account)}
       >
         {W.confirm}
@@ -318,10 +338,10 @@ export function useProvidersSection({
             )}
           </dl>
         )}
-        {error && (
+        {(error ?? refused[account.id]) && (
           // Only a race reaches here: the engine's sentence, grey.
           <p className="b-hint" id="b-subscription-error" role="alert">
-            {error}
+            {error ?? refused[account.id]}
           </p>
         )}
         <dl className="facts settings-card">

@@ -4,13 +4,17 @@
 // on as the record marks it, where a removed one's bots move, and nothing drawn for what the engine
 // does not say (the account's address, Add, Sign in, Usage).
 import {
+  emptyActivity,
   initialState,
+  newRun,
   type Bot,
   type ClawtrateBridge,
   type ClawtrateState,
   type ConnectionState,
   type GatewayAccount,
   type HostInfo,
+  type Run,
+  type Transcript,
 } from "@clawtrate/core";
 import type * as React from "react";
 import { createElement, type ReactElement } from "react";
@@ -34,6 +38,7 @@ import {
   subscriptionGroups,
   subscriptionName,
 } from "../src/bots/runs-on-words.ts";
+import { RunEnding } from "../src/LiveTurn.tsx";
 import { Settings } from "../src/Settings.tsx";
 import { BotSettingsWithUsage } from "../src/usage/BotUsage.tsx";
 
@@ -556,11 +561,7 @@ describe("a subscription whose folder moved or changed", () => {
     const read = { gatewayId: "gw", target: 1, connectedAt: 9 };
     return foldAccounts(start, shell, read, NOW);
   };
-  const settings = (
-    state: ClawtrateState,
-    on: ConnectionState = owner,
-    initialAccount: string | null = null,
-  ) =>
+  const settings = (state: ClawtrateState, on: ConnectionState = owner) =>
     draw(
       state,
       createElement(Settings, {
@@ -571,7 +572,6 @@ describe("a subscription whose folder moved or changed", () => {
         bots: BOTS,
         waitingMessages: "",
         initialSection: "accounts",
-        initialAccount,
         updateReading: {} as never,
         onClose: () => {},
       }),
@@ -604,19 +604,41 @@ describe("a subscription whose folder moved or changed", () => {
     expect(confirms(html)).toBe(0);
   });
 
-  it("says so on top of its page, opened on it, and the line goes when the record changes", () => {
-    const html = settings(changed(true), owner, "claude:work");
-    const top = /<div class="settings-cards" data-testid="subscription">([\s\S]*?)<dl/.exec(
-      html,
-    )![1]!;
-    expect(top).toContain('data-testid="home-changed"');
-    expect(top).toContain(
-      '<small id="b-home-changed" data-tone="warn">Its folder has moved or changed.</small>',
-    );
-    expect(confirms(top)).toBe(1);
-    const after = settings(changed(false), owner, "claude:work");
-    expect(after).toMatch(/<h3 id="b-section-title"[^>]*>Claude Code\u00a0·\u00a0Work<\/h3>/);
-    expect(after).not.toContain('data-testid="home-changed"');
-    expect(confirms(after)).toBe(0);
+  it("leaves a chat's failure card as it was: the engine doesn't say which subscription failed", () => {
+    const line =
+      "Work's folder has moved or changed, so this didn't run. Confirm it under Providers.";
+    const run = {
+      ...newRun("run-1", { state: "running", origin: "local", bound: true }, NOW),
+      state: "failed",
+      outcomeKnown: true,
+      endedAt: NOW + 300,
+      error: { message: line, kind: "other" },
+    } as Run;
+    const transcript = {
+      ...emptyActivity,
+      sessionKey: "agent:juniper:task",
+      status: "ready",
+      items: [],
+      runs: [run],
+      outbox: [],
+      error: null,
+      hasMore: false,
+    } as unknown as Transcript;
+    const card = (state: ClawtrateState) =>
+      draw(
+        state,
+        createElement(RunEnding, {
+          run,
+          bot: BOTS[1]!,
+          transcript,
+          taskKey: "agent:juniper:task",
+          connection: state.connection,
+        } as never),
+      );
+    // Juniper runs on Work, whose folder the record says moved.
+    const html = card(changed(true));
+    expect(html).toContain("The reason is under Details.");
+    expect(html).not.toContain("Confirm it under Providers.");
+    expect(html).toBe(card(changed(false)));
   });
 });

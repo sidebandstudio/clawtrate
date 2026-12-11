@@ -158,6 +158,52 @@ async function keepCommands(page: Page, held = false) {
     };
   }, held);
 }
+/** Every bridge command from here on kept, each answered only when `refuseHeld` says. */
+async function holdCommands(page: Page) {
+  await page.evaluate(() => {
+    const fixture = (
+      window as unknown as {
+        clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+      }
+    ).clawtrateFixture;
+    const kept = window as unknown as {
+      commands: { type: string }[];
+      held: ((error: Error) => void)[];
+    };
+    kept.commands = [];
+    kept.held = [];
+    fixture.invoke = (command) => {
+      kept.commands.push(command);
+      return new Promise((_, reject) => kept.held.push(reject));
+    };
+  });
+}
+/** Refuses the held command at `index` with the engine's `sentence`. */
+const refuseHeld = (page: Page, index: number, sentence: string) =>
+  page.evaluate(
+    ([index, sentence]) =>
+      (window as unknown as { held: ((error: Error) => void)[] }).held[index as number]!(
+        new Error(sentence as string),
+      ),
+    [index, sentence] as const,
+  );
+/** Work's and Side project's folders as the record says them, moved or not. */
+const markChanged = (page: Page, ids: string[]) =>
+  page.evaluate((ids) => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+    };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      accounts: {
+        ...state.accounts,
+        accounts: state.accounts.accounts.map((each) => {
+          const { homeChanged: _, ...rest } = each;
+          return ids.includes(each.id) ? { ...rest, homeChanged: true as const } : rest;
+        }),
+      },
+    }));
+  }, ids);
 /** Every bridge command from here on refused with the engine's `sentence`. */
 async function refuseCommands(page: Page, sentence: string) {
   await page.evaluate((sentence) => {
@@ -423,41 +469,50 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expectGreyRefusal(page8, "That path leads to another folder now.");
     });
 
-    test("a chat's moved-folder line opens Providers on that subscription", async ({ page }) => {
-      await openFixture(page, `scene=not-run-no-account&access=admin&${OTTO_DISK}`);
-      await expect(page.getByTestId("turn-error")).toBeVisible();
-      await providers(page, false, false, true);
-      const line =
-        "Work's folder has moved or changed, so this didn't run. Confirm it under Providers.";
-      await page.evaluate((line) => {
-        const { clawtrateFixture } = window as unknown as {
-          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
-        };
-        clawtrateFixture.setState((state) => ({
-          ...state,
-          accounts: {
-            ...state.accounts,
-            bindings: state.accounts.bindings.map((each) =>
-              each.botId === "otto" ? { ...each, account: "claude:work" } : each,
-            ),
-          },
-          transcripts: Object.fromEntries(
-            Object.entries(state.transcripts).map(([key, transcript]) => [
-              key,
-              {
-                ...transcript,
-                runs: transcript.runs.map((run) =>
-                  run.error ? { ...run, error: { message: line, kind: "other" } } : run,
-                ),
-              },
-            ]),
-          ),
-        }));
-      }, line);
-      await page.getByTestId("home-changed-line").click();
-      const settings = page.getByRole("dialog", { name: "Settings" });
-      await expect(settings.locator("#b-section-title")).toHaveText("Claude Code · Work");
-      await expect(settings.getByTestId("home-changed")).toBeVisible();
+    test("two Confirms pending: each stays off until its own answer", async ({ page }) => {
+      const settings = await openProviders(page, false, false, true);
+      await markChanged(page, ["claude:work", "codex:side"]);
+      await holdCommands(page);
+      const work = settings.locator(
+        'li:has([data-account="claude:work"]) [data-bs="confirm-home"]',
+      );
+      const side = settings.locator('li:has([data-account="codex:side"]) [data-bs="confirm-home"]');
+      await work.click();
+      await side.click();
+      await expect(work).toBeDisabled();
+      await expect(side).toBeDisabled();
+      expect(await commands(page)).toEqual([
+        { type: "confirmAccountHome", profileId: "claude:work" },
+        { type: "confirmAccountHome", profileId: "codex:side" },
+      ]);
+    });
+
+    test("a late refusal shows on its own page only, and goes once the record clears", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page, false, false, true);
+      await settings.locator('[data-account="claude:work"]').click();
+      const page8 = settings.getByTestId("subscription");
+      await holdCommands(page);
+      await page8.getByTestId("home-changed").getByRole("button", { name: "Confirm" }).click();
+      // Moved on to another page before the engine answers.
+      await settings.getByRole("button", { name: "Back to Providers" }).click();
+      await settings.locator('[data-account="codex:side"]').click();
+      await expect(settings.locator("#b-section-title")).toHaveText("Codex · Side project");
+      await refuseHeld(page, 0, "That path leads to another folder now.");
+      await expect(page8.getByRole("alert")).toHaveCount(0);
+      await expect(settings.locator("#b-section-title")).toHaveText("Codex · Side project");
+
+      await settings.getByRole("button", { name: "Back to Providers" }).click();
+      await settings.locator('[data-account="claude:work"]').click();
+      await expectGreyRefusal(page8, "That path leads to another folder now.");
+      // Confirmed elsewhere: the record clears, and the refusal with it.
+      await markChanged(page, []);
+      await expect(page8.getByTestId("home-changed")).toHaveCount(0);
+      await expect(page8.getByRole("alert")).toHaveCount(0);
+      await markChanged(page, ["claude:work"]);
+      await expect(page8.getByTestId("home-changed")).toBeVisible();
+      await expect(page8.getByRole("alert")).toHaveCount(0);
     });
 
     test("one with no bot on it asks once, then is removed in one write; an agent's own is never", async ({

@@ -4,7 +4,6 @@
 // actions are the action cards' (./actions); its approvals, questions and
 // messages between bots are the cards' own (./cards).
 
-import { requestProvidersPage } from "./bots/providers-page.ts";
 import { requestAgentsPage } from "./setup/agents-page.ts";
 import { AGENT_FACTS, FIRST_RUN_WORDS as FR } from "./setup/first-run-words.ts";
 import { GetHelpButton, useOpenHelp } from "./GetHelp.tsx";
@@ -393,15 +392,6 @@ export function RunEnding({
       </div>
     );
   }
-  // On the engine, a turn its subscription's moved or changed folder stopped, as the record says:
-  // the engine's own line, which opens that subscription under Providers.
-  const binding =
-    connection?.engine === true && run.error?.kind === "other"
-      ? accounts.bindings.find((each) => each.botId === bot.id)
-      : undefined;
-  const homeChanged = binding
-    ? accounts.accounts.find((each) => each.id === binding.account && each.homeChanged)
-    : undefined;
   // A message the gateway couldn't run: why, and the ways forward (#663).
   const error = turnErrorOf(run, ending, transcript, taskKey, bot.name, connection ?? undefined);
   // A turn the engine's agent wouldn't run on its model, effort or speed: the engine's words, once.
@@ -582,20 +572,7 @@ export function RunEnding({
       >
         <CloseIcon />
       </button>
-      {homeChanged && run.error?.message ? (
-        <p className="turn-error-reason">
-          <button
-            type="button"
-            className="link-button"
-            data-testid="home-changed-line"
-            onClick={() => requestProvidersPage(homeChanged.id)}
-          >
-            {run.error.message}
-          </button>
-        </p>
-      ) : (
-        <p className="turn-error-reason">{reason}</p>
-      )}
+      <p className="turn-error-reason">{reason}</p>
       {repeated && !computerUseOff && (
         <p className="turn-error-reason">
           This happened on the previous attempt too. Sending again is unlikely to help.
