@@ -2,7 +2,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { readOpenClawHome, summarize } from "../src/index.ts";
-import { agentDatabase, message, write, writeChat } from "./make-home.ts";
+import { agentDatabase, database, message, write, writeChat } from "./make-home.ts";
+import { STATE_TABLES } from "./openclaw-tables.ts";
 
 /** A home with `agents` as the settings' `agents` and a workspace for each of `workspaces`. */
 function home(agents: unknown, workspaces: string[]): string {
@@ -109,6 +110,47 @@ describe("the bots OpenClaw shows", () => {
     expect(result.skipped).toContainEqual(
       expect.objectContaining({ what: "bot workspace", bot: "main" }),
     );
+  });
+
+  /** One routine that names no bot: a turn, or a kind of job that doesn't come over. */
+  const routineIn = (dir: string, payload: { kind: string; [field: string]: unknown }) => {
+    const db = database(join(dir, "state/openclaw.sqlite"), STATE_TABLES, 42);
+    db.prepare(
+      "INSERT INTO config_machine_state VALUES ('cron.defaultStoreKey', '\"default\"', 1)",
+    ).run();
+    db.prepare(
+      `INSERT INTO cron_jobs (store_key, job_id, owner_agent_id, name, enabled, agent_id, payload_kind, job_json, sort_order, updated_at)
+       VALUES ('default', 'j-1', NULL, 'Brief', 1, NULL, ?, ?, 0, 1)`,
+    ).run(
+      payload.kind,
+      JSON.stringify({
+        id: "j-1",
+        name: "Brief",
+        schedule: { kind: "cron", expr: "0 8 * * *" },
+        payload,
+      }),
+    );
+    db.close();
+  };
+
+  it("brings the gateway's own bot over with a routine that names no bot, which runs on it", () => {
+    for (const payload of [
+      { kind: "agentTurn", message: "Morning brief" },
+      { kind: "systemEvent", text: "nudge" },
+    ]) {
+      const dir = fleet();
+      routineIn(dir, payload);
+      const result = readOpenClawHome(dir);
+      expect(
+        result.bots.map((bot) => bot.id),
+        payload.kind,
+      ).toEqual(["main", "clawtrate-main-bot", "otto", "marlow", "pip"]);
+      const summary = summarize(result);
+      // The routine is main's, and nothing belongs to no bot.
+      expect(summary.noBot, payload.kind).toEqual({ schedules: 0, scheduleKinds: 0 });
+      const main = summary.each.find((each) => each.id === "main");
+      expect(main?.schedules + (main?.left.scheduleKinds ?? 0), payload.kind).toBe(1);
+    }
   });
 
   it("brings `main` alone from a home with no roster", () => {

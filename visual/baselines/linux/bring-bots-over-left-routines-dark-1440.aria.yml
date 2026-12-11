@@ -71,11 +71,6 @@
       - text: "2"
     - listitem:
       - paragraph: Routines that can't run here yet
+      - paragraph: Clawtrate can't run their schedule yet. They stay in OpenClaw.
       - text: "2"
-    - listitem:
-      - paragraph: Morning brief on Otto
-      - paragraph: Its kind of schedule isn't supported yet. It stays in OpenClaw.
-    - listitem:
-      - paragraph: Heartbeat on Otto
-      - paragraph: Its kind of schedule isn't supported yet. It stays in OpenClaw.
 - status

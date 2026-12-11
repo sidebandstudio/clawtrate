@@ -32,14 +32,7 @@ interface Result {
   status: "running" | "done" | "failed" | "stopped";
   startedAt: number;
   /** `made` when that run made the bot, absent when it only filled one already here. */
-  bots: {
-    source: string;
-    botId: string | null;
-    made?: true;
-    came: Counts;
-    left: Counts;
-    routinesNotRun?: string[];
-  }[];
+  bots: { source: string; botId: string | null; made?: true; came: Counts; left: Counts }[];
 }
 interface Listed {
   botId: string;
@@ -128,7 +121,7 @@ export const IMPORT_COMMANDS = {
       status: result.status,
       // A bot the run made but that isn't ready (`left` has its `bot<Status>`) isn't here to open,
       // though the engine gives its id for Undo.
-      bots: result.bots.map(({ source, botId: given, came, left, routinesNotRun }) => {
+      bots: result.bots.map(({ source, botId: given, came, left }) => {
         const botId = Object.keys(left).some((code) => /^bot[A-Z]/.test(code)) ? null : given;
         return {
           source,
@@ -136,7 +129,6 @@ export const IMPORT_COMMANDS = {
           came,
           left,
           paused: botId === null ? 0 : (paused.get(botId) ?? 0),
-          ...(routinesNotRun === undefined ? {} : { routinesNotRun }),
         };
       }),
     };

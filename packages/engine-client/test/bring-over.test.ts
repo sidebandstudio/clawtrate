@@ -52,7 +52,7 @@ async function broughtOver() {
 }
 
 describe("bringing bots over through the client", () => {
-  it("arrives with the creature it was listed with, and names the routines that can't run here", async () => {
+  it("arrives with the creature it was listed with", async () => {
     const { me, preview, result } = await broughtOver();
     const ids = result.bots.map((bot) => bot.botId);
     const arrived = await until(me.client, (state) => {
@@ -70,10 +70,6 @@ describe("bringing bots over through the client", () => {
     expect(arrived.map((bot) => choiceFromPicture(bot!.avatarUrl))).toEqual([
       defaultAvatar("main"),
       defaultAvatar("research"),
-    ]);
-    expect(result.bots.map((bot) => bot.routinesNotRun)).toEqual([
-      ["Nudge", "Backup", "Tidy", "On mail", "Tail"],
-      undefined,
     ]);
   });
 

@@ -172,18 +172,18 @@ const newerGroup = (product: ImportProduct) => ({
   update: true as const,
 });
 
-/** Routines read fine whose kind of schedule doesn't run here: a row each, under this group. */
-const ROUTINES_GROUP = {
+/**
+ * Routines read fine whose kind of schedule doesn't run here: one row, its line by its count, just
+ * before "Couldn't be read".
+ */
+const routinesGroup = (product: ImportProduct, count: number) => ({
   title: "Routines that can't run here yet",
-  line: null,
-  codes: ["scheduleKinds"],
-  routines: true as const,
-};
-
-/** One routine that stayed behind under `ROUTINES_GROUP`, and its line. */
-export const routineNotRun = (routine: string, bot: string): string => `${routine} on ${bot}`;
-export const routineNotRunLine = (product: ImportProduct): string =>
-  `Its kind of schedule isn't supported yet. It stays in ${PRODUCT_NAMES[product]}.`;
+  line:
+    count === 1
+      ? `Clawtrate can't run its schedule yet. It stays in ${PRODUCT_NAMES[product]}.`
+      : `Clawtrate can't run their schedule yet. They stay in ${PRODUCT_NAMES[product]}.`,
+  count,
+});
 
 /** The group every other code goes under, `unreadableChats` among them. */
 const unreadGroup = (product: ImportProduct) => ({
@@ -198,9 +198,9 @@ const KEPT = new Set(["filesKept", "schedulesRemoved"]);
 export function leftGroups(left: Readonly<Record<string, number>>, product: ImportProduct) {
   const newer = newerGroup(product);
   // As drawn, the newer version's group goes after pictures and files inside messages.
-  // Routines that can't run here go last, right before "Couldn't be read".
-  const drawn = [...LEFT_GROUPS.slice(0, 2), newer, ...LEFT_GROUPS.slice(2), ROUTINES_GROUP];
-  const named = new Set(drawn.flatMap((group) => group.codes));
+  const drawn = [...LEFT_GROUPS.slice(0, 2), newer, ...LEFT_GROUPS.slice(2)];
+  const routines = ["scheduleKinds"];
+  const named = new Set([...drawn.flatMap((group) => group.codes), ...routines]);
   const sum = (codes: (code: string) => boolean) =>
     Object.entries(left).reduce((total, [code, n]) => (codes(code) ? total + n : total), 0);
   const groups = [
@@ -209,12 +209,12 @@ export function leftGroups(left: Readonly<Record<string, number>>, product: Impo
       line: group.line,
       count: sum((code) => group.codes.includes(code)),
       ...("update" in group ? { update: true as const } : {}),
-      ...("routines" in group ? { routines: true as const } : {}),
     })),
-    {
-      ...unreadGroup(product),
-      count: sum((code) => !named.has(code) && !KEPT.has(code)),
-    },
+    routinesGroup(
+      product,
+      sum((code) => routines.includes(code)),
+    ),
+    { ...unreadGroup(product), count: sum((code) => !named.has(code) && !KEPT.has(code)) },
   ].filter((group) => group.count > 0);
   return { groups, total: groups.reduce((total, group) => total + group.count, 0) };
 }

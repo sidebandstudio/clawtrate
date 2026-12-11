@@ -611,7 +611,7 @@ describe("a bot's creature", () => {
     model: null,
     isDefault: false,
   };
-  const run = (routinesNotRun?: string[], left: Record<string, number> = {}): BringRun => ({
+  const run = (left: Record<string, number> = {}): BringRun => ({
     home: HOME,
     product: "openclaw",
     bots: [{ ...OTTO, agent: "codex" }],
@@ -630,7 +630,6 @@ describe("a bot's creature", () => {
             came: { chats: 112 },
             left,
             paused: 0,
-            ...(routinesNotRun ? { routinesNotRun } : {}),
           },
         ],
       },
@@ -662,15 +661,8 @@ describe("a bot's creature", () => {
 });
 
 describe("routines that can't run here yet", () => {
-  it("is their own group before \"Couldn't be read\", a row each with the bot's name", () => {
-    expect(
-      leftGroups({ scheduleKinds: 2, unreadableChats: 1 }, "openclaw").groups.map((g) => g.title),
-    ).toEqual(["Routines that can't run here yet", "Couldn't be read"]);
-    // A routine kind left behind never reads "Couldn't be read".
-    expect(leftGroups({ scheduleKinds: 1 }, "openclaw").groups).toEqual([
-      expect.objectContaining({ title: "Routines that can't run here yet", count: 1 }),
-    ]);
-    const html = text(
+  const sheetWith = (left: Record<string, number>) =>
+    text(
       sheet({
         left: true,
         run: {
@@ -686,24 +678,25 @@ describe("routines that can't run here yet", () => {
             {
               id: "i1",
               status: "done",
-              bots: [
-                {
-                  source: OTTO.source,
-                  botId: "otto",
-                  came: {},
-                  left: { scheduleKinds: 2 },
-                  paused: 0,
-                  routinesNotRun: ["Morning brief", "Heartbeat"],
-                },
-              ],
+              bots: [{ source: OTTO.source, botId: "otto", came: {}, left, paused: 0 }],
             },
           ],
         },
       }),
     );
-    expect(html).toContain(
-      "\nRoutines that can't run here yet\n2\nMorning brief on Otto\nIts kind of schedule isn't supported yet. It stays in OpenClaw.\nHeartbeat on Otto\nIts kind of schedule isn't supported yet. It stays in OpenClaw.\n",
+
+  it('is one row with its line and count, before "Couldn\'t be read"', () => {
+    expect(
+      leftGroups({ scheduleKinds: 2, unreadableChats: 1 }, "openclaw").groups.map((g) => g.title),
+    ).toEqual(["Routines that can't run here yet", "Couldn't be read"]);
+    expect(sheetWith({ scheduleKinds: 2 })).toContain(
+      "\nRoutines that can't run here yet\nClawtrate can't run their schedule yet. They stay in OpenClaw.\n2\n",
     );
-    expect(html).not.toContain("Couldn't be read");
+    const one = sheetWith({ scheduleKinds: 1 });
+    expect(one).toContain(
+      "\nRoutines that can't run here yet\nClawtrate can't run its schedule yet. It stays in OpenClaw.\n1\n",
+    );
+    // A routine kind left behind never reads "Couldn't be read".
+    expect(one).not.toContain("Couldn't be read");
   });
 });

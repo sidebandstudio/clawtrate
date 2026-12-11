@@ -11,7 +11,7 @@ import {
   type EngineImport,
   type ImportBotPreview,
 } from "@clawtrate/core";
-import { Fragment, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { Avatar, Creature } from "../Avatar.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
@@ -35,15 +35,7 @@ import {
   useFound,
   type ChosenNote,
 } from "./run.ts";
-import {
-  BRING_WORDS as W,
-  countsWords,
-  foundWords,
-  homeName,
-  leftGroups,
-  routineNotRun,
-  routineNotRunLine,
-} from "./words.ts";
+import { BRING_WORDS as W, countsWords, foundWords, homeName, leftGroups } from "./words.ts";
 import "../setup/first-run.css";
 import "./bring.css";
 
@@ -506,41 +498,24 @@ function Landed({
  */
 function Left({ run, onUpdates }: { run: BringRun; onUpdates: (() => void) | undefined }) {
   const left: Record<string, number> = {};
-  const results = run.results.flatMap((each) => each.bots);
-  for (const bot of results)
+  for (const bot of run.results.flatMap((each) => each.bots))
     for (const [code, n] of Object.entries(bot.left)) left[code] = (left[code] ?? 0) + n;
-  // Each routine that can't run here, by name, on the bot it was for.
-  const routines = results.flatMap((result) => {
-    const bot = run.bots.find((each) => each.source === result.source)?.name ?? "";
-    return (result.routinesNotRun ?? []).map((routine) => routineNotRun(routine, bot));
-  });
   return (
     <ul className="fr-card">
       {leftGroups(left, run.product).groups.map((group) => (
-        <Fragment key={group.title}>
-          <li className="fr-row bring-row" data-testid="bring-left">
-            <div className="fr-grow">
-              <p className="fr-name">{group.title}</p>
-              {group.line && <p className="fr-line">{group.line}</p>}
-            </div>
-            {"update" in group && onUpdates ? (
-              <button type="button" className="button" data-size="sm" onClick={onUpdates}>
-                {W.checkForUpdates}
-              </button>
-            ) : (
-              <span className="bring-num">{group.count}</span>
-            )}
-          </li>
-          {"routines" in group &&
-            routines.map((routine, at) => (
-              <li key={at} className="fr-row bring-row" data-testid="bring-left-routine">
-                <div className="fr-grow">
-                  <p className="fr-name">{routine}</p>
-                  <p className="fr-line">{routineNotRunLine(run.product)}</p>
-                </div>
-              </li>
-            ))}
-        </Fragment>
+        <li key={group.title} className="fr-row bring-row" data-testid="bring-left">
+          <div className="fr-grow">
+            <p className="fr-name">{group.title}</p>
+            {group.line && <p className="fr-line">{group.line}</p>}
+          </div>
+          {"update" in group && onUpdates ? (
+            <button type="button" className="button" data-size="sm" onClick={onUpdates}>
+              {W.checkForUpdates}
+            </button>
+          ) : (
+            <span className="bring-num">{group.count}</span>
+          )}
+        </li>
       ))}
     </ul>
   );

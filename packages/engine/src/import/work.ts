@@ -897,11 +897,6 @@ export function importEffectHandlers(options: {
               add(result.left, reason, count);
             for (const [reason, count] of Object.entries(schedules.left))
               add(result.left, reason, count);
-            const notRun = home.skipped
-              .filter((each) => each.left === "scheduleKinds" && each.name !== undefined)
-              .filter((each) => (each.bot ?? home.defaultBot) === bot.id)
-              .map((each) => nameFrom(each.name as string) || "Routine");
-            if (notRun.length > 0) result.routinesNotRun = notRun;
           }
           progress.bots.done += 1;
           report();

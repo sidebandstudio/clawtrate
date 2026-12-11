@@ -341,11 +341,6 @@ describe("bringing bots over", () => {
     expect(readdirSync(join(e.botsRoot, pebble, "skills/brew"))).toEqual(["SKILL.md"]);
     expect(row.bots[0]?.left).toMatchObject({ skillSecretFiles: 1, messagePictures: 1 });
     expect(row.bots[1]?.left).toMatchObject({ pictureAddress: 1 });
-    // The routines whose kind of schedule doesn't run here, by name, on the bot they were for.
-    expect(row.bots.map((bot) => bot.routinesNotRun)).toEqual([
-      ["Nudge", "Backup", "Tidy", "On mail", "Tail"],
-      undefined,
-    ]);
 
     // The chats: the main chat in the bot's main task, its messages in order and a line after
     // them, a tool call and its result as one item; the other chat a finished task.

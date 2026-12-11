@@ -96,8 +96,6 @@ export interface ImportedBot {
   made?: true;
   came: Counts;
   left: Counts;
-  /** The routines of `scheduleKinds` by name: their kind of schedule doesn't run here. */
-  routinesNotRun?: string[];
 }
 
 export interface ImportRow {

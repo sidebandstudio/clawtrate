@@ -709,8 +709,6 @@ export type ImportResult = {
     came: ImportCounts;
     left: ImportCounts;
     paused: number;
-    /** The routines left behind as `scheduleKinds`, by name: their kind doesn't run here. */
-    routinesNotRun?: string[];
   }[];
 };
 
