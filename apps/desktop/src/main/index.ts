@@ -829,6 +829,7 @@ async function startOnEngine(): Promise<boolean> {
   console.warn(`[engine agents] ${typeof agents === "string" ? agents : `only:${agents.only}`}`);
   const start = () => {
     engineProcess = startDesktopEngine({
+      version: app.getVersion(),
       // An automated launch's own data folder, never a person's (`engineHome`).
       home: engineHome(SETUP.kind, STARTUP.userData, () => app.getPath("userData")),
       agents,
@@ -890,6 +891,7 @@ async function startGateway(): Promise<boolean> {
     runtime = await startHostRuntime({
       kind: "desktop",
       displayName: "Clawtrate Desktop",
+      version: app.getVersion(),
       packaged: app.isPackaged,
       dataDir: privateDataDir(),
       // This device's credentials in the Keychain: a person's app on macOS, or a launch check's.
@@ -991,6 +993,8 @@ async function main(): Promise<void> {
         window.webContents.send("clawtrate:update:changed", snapshot);
     },
   });
+  const { runningTrack } = updates.get();
+  if (runningTrack) info.runningTrack = runningTrack;
   app.on("will-quit", () => updates.quitting());
   app.on("quit", () => updates.shutdown());
   ipcMain.handle("clawtrate:update:restart", (_event, id: unknown) => updates.restart(id));
