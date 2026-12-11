@@ -5,10 +5,11 @@ import { defineTool, refuse } from "./tool.ts";
 export const makeBot = defineTool({
   name: "make_bot",
   description:
-    "Makes a new bot with the job you give it: it runs on your own agent, subscription, model, " +
-    "effort, speed and permissions, and has its own main conversation. Use it only when the " +
-    "person has asked you for a new bot and has given or agreed what its job is. It works only " +
-    "in your main conversation, in answer to the person's own message, once a turn; a bot made " +
+    "Makes a new bot with the job you give it: it runs on your own agent, model, effort, speed " +
+    "and permissions, on the subscription the person chose for new bots or else your own, and " +
+    "has its own main conversation. Use it only when the person has asked you for a new bot " +
+    "and has given or agreed what its job is. It works only in your main conversation, in " +
+    "answer to the person's own message, once a turn; a bot made " +
     `by bots goes at most ${MAX_MADE_CHAIN} deep. The task shows a line saying you made it, and ` +
     "the person can undo it until someone uses the new bot. Returns the new bot's name and id " +
     "once it is made, or why it was refused.",

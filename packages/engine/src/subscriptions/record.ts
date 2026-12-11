@@ -8,6 +8,7 @@ import { isAbsolute, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { shownList } from "../agents/models.ts";
 import { AGENTS, type BotAgent } from "../bots/bot.ts";
+import { readMeta, writeMeta } from "../schema.ts";
 import type { Command, Decider, Decision, Payload, Projector } from "../types.ts";
 import type { LimitWindow, ShellSubscription, SubscriptionLimits } from "../wire/frames.ts";
 
@@ -22,7 +23,7 @@ export const SUBSCRIPTION_NAME_MAX_CHARS = 60;
 export function homeChangedLine(name: string, turn = false): string {
   const named = cleanText(name, SUBSCRIPTION_NAME_MAX_CHARS);
   const what = turn ? ", so this didn't run" : "";
-  return `${named}'s folder has moved or changed${what}. Confirm it under Accounts.`;
+  return `${named}'s folder has moved or changed${what}. Confirm it under Providers.`;
 }
 
 export interface Subscription {
@@ -56,6 +57,11 @@ export interface SubscriptionView {
   /** Defaults first, then the rest, oldest first. */
   subscriptions(): Subscription[];
   subscriptionState(id: string): SubscriptionState | undefined;
+  /**
+   * The subscription the person chose for the agent's new bots (`subscription.default.set`); null
+   * while they chose none, when a person's new bot starts on the agent's default.
+   */
+  newBotSubscription(agent: BotAgent): string | null;
 }
 
 type Row = Record<string, unknown>;
@@ -79,6 +85,12 @@ const toSubscription = (row: Row): Subscription => ({
   homeChanged: Number(row.home_changed ?? 0) === 1,
   isDefault: false,
 });
+
+/** The meta key that keeps the subscription the agent's new bots start on, when one is chosen. */
+const startsHereKey = (agent: string): string => `subscription_default:${agent}`;
+
+const newBotSubscription = (db: DatabaseSync, agent: BotAgent): string | null =>
+  readMeta(db, startsHereKey(agent)) ?? null;
 
 function listSubscriptions(db: DatabaseSync): Subscription[] {
   const rows = db.prepare("SELECT * FROM subscriptions ORDER BY created_at, id").all();
@@ -105,12 +117,14 @@ export function subscriptionView(db: DatabaseSync): SubscriptionView {
         modelsSeen: row.models_seen_json == null ? null : String(row.models_seen_json),
       };
     },
+    newBotSubscription: (agent) => newBotSubscription(db, agent),
   };
 }
 
 /**
  * Every subscription as the shell shows it at `at`: a usage limit whose reset has passed is not
- * shown, and a default one's models are its agent's row's, not repeated here.
+ * shown, and a default one's models are its agent's row's, not repeated here. The one each agent's
+ * new bots start on has `startsHere`.
  */
 export function shellSubscriptions(db: DatabaseSync, at: number): ShellSubscription[] {
   const states = new Map(
@@ -119,6 +133,7 @@ export function shellSubscriptions(db: DatabaseSync, at: number): ShellSubscript
       .all()
       .map((row) => [String(row.subscription_id), row]),
   );
+  const startsHere = new Set(AGENTS.map((agent) => newBotSubscription(db, agent) ?? agent));
   return listSubscriptions(db).map(({ id, agent, name, home, homeChanged, isDefault }) => {
     const state = states.get(id);
     const seen =
@@ -132,6 +147,7 @@ export function shellSubscriptions(db: DatabaseSync, at: number): ShellSubscript
       ...(home === null ? {} : { home }),
       isDefault,
       homeChanged,
+      ...(startsHere.has(id) ? { startsHere: true as const } : {}),
       limits:
         seen === null
           ? null
@@ -381,17 +397,60 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
         return { events: [{ kind: "subscription.home.confirmed", payload }], effects: [] };
       }),
 
-    /** Refused while a bot not yet deleted for good runs on it, a removed one included. */
+    /**
+     * Refused while a bot not yet deleted for good runs on it, a removed one included, unless
+     * `moveBotsTo` names another subscription of its agent: then every such bot moves there in
+     * the same commit, as `bot.update` moves one, and it is removed. When its agent's new bots
+     * started on it, they start on the agent's default again.
+     */
     "subscription.remove": (state, command) =>
       decide(() => {
         const found = ownSubscription(state, command);
+        const { moveBotsTo } = command.payload;
         const bots = state.bots().filter((bot) => bot.subscription === found.id);
-        if (bots.length > 0) {
-          const names = bots.map((bot) => bot.name).join(", ");
-          throw new Refusal(`These bots run on it: ${names}. Move them first.`);
-        }
         const payload = { subscriptionId: found.id };
-        return { events: [{ kind: "subscription.removed", payload }], effects: [] };
+        const removed = { kind: "subscription.removed", payload };
+        if (moveBotsTo == null) {
+          if (bots.length > 0) {
+            const names = bots.map((bot) => bot.name).join(", ");
+            throw new Refusal(`These bots run on it: ${names}. Move them first.`);
+          }
+          return { events: [removed], effects: [] };
+        }
+        const to = typeof moveBotsTo === "string" ? state.subscription(moveBotsTo) : undefined;
+        if (to === undefined) {
+          throw new Refusal("The subscription to move its bots to does not exist.");
+        }
+        if (to.id === found.id) {
+          throw new Refusal("Its bots can't move to the subscription being removed.");
+        }
+        if (to.agent !== found.agent) {
+          throw new Refusal("Its bots can move only to another subscription of the same agent.");
+        }
+        const moved = bots.map((bot) => ({
+          kind: "bot.subscribed",
+          payload: { botId: bot.id, subscription: to.id },
+        }));
+        return { events: [...moved, removed], effects: [] };
+      }),
+
+    /**
+     * The subscription the agent's new bots start on when a person makes one naming none: any of
+     * that agent's, its default included, which puts back the start before any was chosen.
+     */
+    "subscription.default.set": (state, command) =>
+      decide(() => {
+        const { agent, subscription } = command.payload;
+        if (!AGENTS.includes(agent as BotAgent)) {
+          throw new Refusal(`The agent is one of ${AGENTS.join(", ")}.`);
+        }
+        const found =
+          typeof subscription === "string" ? state.subscription(subscription) : undefined;
+        if (found === undefined) throw new Refusal("That subscription does not exist.");
+        if (found.agent !== agent) throw new Refusal("That subscription is another agent's.");
+        if ((state.newBotSubscription(agent as BotAgent) ?? agent) === found.id) return NOTHING;
+        const payload = { agent, subscriptionId: found.id };
+        return { events: [{ kind: "subscription.default.set", payload }], effects: [] };
       }),
 
     /**
@@ -520,8 +579,23 @@ export const SUBSCRIPTION_PROJECTORS: Record<string, Projector> = {
   },
   "subscription.removed"(db, event) {
     const id = idOf(event.payload);
+    const row = db.prepare("SELECT agent FROM subscriptions WHERE id = ?").get(id);
+    // The agent's new bots, which started on it, start on its default again.
+    if (row !== undefined) {
+      db.prepare("DELETE FROM meta WHERE key = ? AND value = ?").run(
+        startsHereKey(String(row.agent)),
+        id,
+      );
+    }
     db.prepare("DELETE FROM subscription_state WHERE subscription_id = ?").run(id);
     db.prepare("DELETE FROM subscriptions WHERE id = ?").run(id);
+  },
+  /** Its default is kept as none chosen. */
+  "subscription.default.set"(db, event) {
+    const agent = String(event.payload.agent);
+    const id = idOf(event.payload);
+    if (id === agent) db.prepare("DELETE FROM meta WHERE key = ?").run(startsHereKey(agent));
+    else writeMeta(db, startsHereKey(agent), id);
   },
   "subscription.limits.seen"(db, event) {
     db.prepare(
