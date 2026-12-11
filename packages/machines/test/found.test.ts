@@ -126,6 +126,33 @@ describe("foundMachines", () => {
     ]);
   });
 
+  it("keeps apart names that share a HostName on different ports; no Port is 22", async () => {
+    const settings = `Host vm1\n  HostName localhost\n  Port 2222\nHost vm2\n  HostName localhost\n  Port 2223\nHost vm1-again\n  HostName localhost\n  Port 2222\nHost box\n  HostName 192.168.1.20\nHost box-22\n  HostName 192.168.1.20\n  Port 22\n`;
+    expect((await found(settings)).map(({ name, names }) => ({ name, names }))).toEqual([
+      { name: "vm1", names: ["vm1", "vm1-again", "localhost"] },
+      { name: "vm2", names: ["vm2", "localhost"] },
+      { name: "box", names: ["box", "box-22", "192.168.1.20"] },
+    ]);
+    // Another port on a tailnet device is not the device: nothing of its is carried over.
+    const status = peers({ "nodekey:p": on("garden", "100.70.0.9") }, TAILNET);
+    expect(await found(`Host garden-vm\n  HostName 100.70.0.9\n  Port 2222\n`, status)).toEqual([
+      {
+        name: "garden",
+        names: ["garden", `garden.${TAILNET}`, "100.70.0.9"],
+        from: ["tailscale"],
+        windows: false,
+        online: true,
+      },
+      {
+        name: "garden-vm",
+        names: ["garden-vm", "100.70.0.9"],
+        from: ["ssh"],
+        windows: false,
+        online: null,
+      },
+    ]);
+  });
+
   it("gives a short name and its .ts.net name one row, with or without Tailscale's word", async () => {
     const settings = `Host attic\nHost attic.${TAILNET}\nHost loft\n  HostName attic.${TAILNET}\n`;
     const names = ["attic", `attic.${TAILNET}`, "loft"];
