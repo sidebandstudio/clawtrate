@@ -596,6 +596,10 @@ That each program loads a skill from its working folder's place, follows a link 
 
 A message a bot's own act leaves in its task carries a `line` an app ties its Undo to, never its words: `bot-made` when it made a bot (`undone` once `bot.make.undo` removed it, with `bot.make.undone`), and `bot-renamed` `{ botId, renameId, from, to, undone }` when it renamed itself with `rename_bot`, marked `undone` in the write that puts the name back when `bot.rename.undo` names that `renameId`, with the event `bot.rename.undone` `{ renameId, messageId }` on the line's task. A person's `bot.rename` leaves no line, and a rename's message from before the line has none.
 
+### A bot deleted for good
+
+`bot.purge` moves the removed bot's folder, which can hold the person's own files, into their Trash under the bot's id (`‹id› 2` and on when that name is taken, as Finder names them): on macOS into `~/.Trash` with one rename, on Linux into the freedesktop Trash at `$XDG_DATA_HOME/Trash` (`~/.local/share/Trash` by default) with its `.trashinfo`, only when its `files/` and `info/` are already there; on another system, with no Trash, or when the move fails, it deletes the folder, and `bot.purged` carries `folder`, `trash` or `deleted`, to say which (`bots/trash.ts`).
+
 ### Check-ins
 
 A person sees check-ins as routines: every line and refusal of the engine's about one that a person can read says routine (such as `The routine "<name>" was missed at <when>.`), while the code's names, commands, events and the bot's `schedule_check_in` tool keep check-in.
