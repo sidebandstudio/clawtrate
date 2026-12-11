@@ -30,7 +30,7 @@ import { engineClient, type PhoneClient } from "./engine.ts";
 import { engineCodes, forgetEngine, type EngineJoin } from "./engine-join.ts";
 import { DEVICE_SESSION_ENDED, ENGINE_ATTACHMENTS } from "@clawtrate/engine-client";
 import { ENGINE_CODE } from "./host/secrets.ts";
-import { computerOf, engineUrl, savedEngineUrl } from "./engine-link.ts";
+import { engineUrl, machineOf, savedEngineUrl } from "./engine-link.ts";
 import type { EngineSession } from "./host/engine-session.ts";
 import { manageGateways, type Gateways } from "./gateways.ts";
 import { createInlinePictures } from "./inline-pictures.ts";
@@ -340,7 +340,7 @@ function createRuntime(
     ...(engine &&
       joined && {
         engineSession: {
-          computer: computerOf(joined.host),
+          computer: machineOf(joined.host),
           host: joined.host,
           name: joined.name,
           forget: () =>
