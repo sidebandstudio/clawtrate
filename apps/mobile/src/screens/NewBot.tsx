@@ -8,6 +8,7 @@ import {
 import { useEffect, useRef, useState, type ComponentRef } from "react";
 import {
   AccessibilityInfo,
+  Keyboard,
   Modal,
   Pressable,
   ScrollView,
@@ -67,6 +68,28 @@ import { FONTS, stacked, useTheme } from "../theme/index.ts";
 const announce = (text: string) =>
   AccessibilityInfo.announceForAccessibilityWithOptions(text, { queue: true });
 
+/**
+ * The focused job field, scrolled into the part of `view` the keyboard leaves, as a chat's answer
+ * field is (Chat.tsx, `revealField`). `scrollY`: where `view` is scrolled to now.
+ */
+function reveal(
+  field: ComponentRef<typeof TextInput> | null,
+  view: ComponentRef<typeof ScrollView> | null,
+  scrollY: number,
+) {
+  if (!field?.isFocused() || !view) return;
+  view.measureInWindow((_vx, viewY, _vw, viewHeight) =>
+    field.measureInWindow((_x, y, _w, height) => {
+      if (viewHeight <= 0) return;
+      const gap = 12;
+      const above = y - (viewY + gap);
+      const below = y + height + gap - (viewY + viewHeight);
+      const shift = above < 0 ? above : Math.max(0, below);
+      if (shift !== 0) view.scrollTo({ y: Math.max(0, scrollY + shift), animated: true });
+    }),
+  );
+}
+
 export function NewBotSheet({
   state,
   draftState,
@@ -123,6 +146,20 @@ function NewBot({
   const name = draft.name.trim() || "New bot";
   const svg = useRef<Svg>(null);
   const jobField = useRef<ComponentRef<typeof TextInput>>(null);
+  const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
+  const scrollY = useRef(0);
+  const revealJob = () => reveal(jobField.current, scroller.current, scrollY.current);
+  // At the largest text sizes the keyboard leaves little room: the job field stays in it.
+  useEffect(() => {
+    const shown = Keyboard.addListener("keyboardDidShow", () =>
+      reveal(jobField.current, scroller.current, scrollY.current),
+    );
+    return () => shown.remove();
+  }, []);
+  // Each step's scroll starts at its top.
+  useEffect(() => {
+    scrollY.current = 0;
+  }, [draft.step]);
   const pending = useRef(false);
   const handledCreation = useRef(false);
   const active = useRef(false);
@@ -315,7 +352,7 @@ function NewBot({
     return (
       <Pressable
         key={id}
-        testID={id === GATEWAY_CHOICE ? "new-bot-gateway-choice" : undefined}
+        testID={id === GATEWAY_CHOICE ? "new-bot-gateway-choice" : "new-bot-account"}
         accessibilityRole="radio"
         accessibilityLabel={[title, accountId, detail].filter(Boolean).join(", ")}
         accessibilityState={{ checked, disabled }}
@@ -380,7 +417,12 @@ function NewBot({
           </ClockRow>
           <ScrollView
             key={draft.step}
+            ref={scroller}
             keyboardShouldPersistTaps="handled"
+            onScroll={(event) => {
+              scrollY.current = event.nativeEvent.contentOffset.y;
+            }}
+            scrollEventThrottle={16}
             contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 16, gap: 12 }}
           >
             {(onAccount || !wide || keyboard === 0) && (
@@ -523,6 +565,8 @@ function NewBot({
                     label={JOB_PROMPT}
                     value={draft.job}
                     onChange={(job) => setDraft({ job })}
+                    onFocus={revealJob}
+                    onContentSizeChange={revealJob}
                   />
                   {jobMissing && !hasJob && (
                     <Txt testID="new-bot-job-error" color="danger" accessibilityRole="alert">
@@ -534,7 +578,14 @@ function NewBot({
               </ClockRow>
             )}
           </ScrollView>
-          <View style={{ padding: 16, gap: 8 }}>
+          {/* At the largest text sizes the foot takes at most 35% of the sheet and scrolls, so
+              what is above it stays in reach, as a chat's read-only foot does. */}
+          <ScrollView
+            testID="new-bot-foot"
+            style={{ flexGrow: 0, maxHeight: "35%" }}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ padding: 16, gap: 8 }}
+          >
             {!onAccount ? (
               <ClockRow clear={wide}>
                 <Button
@@ -618,7 +669,7 @@ function NewBot({
                   )}
               </>
             )}
-          </View>
+          </ScrollView>
         </KeyboardPadding>
       </ScreenFrame>
     </Modal>

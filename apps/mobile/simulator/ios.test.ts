@@ -11882,6 +11882,50 @@ describe("the iOS app", () => {
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
         launch({ fresh: true, engine: true });
+        // At the largest size: the job field above the keyboard, and the accounts clear of Create.
+        textSize("accessibility-extra-extra-extra-large");
+        await steps("engine-new-bot-job-ax5", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: "new-bot-open" }, 60_000),
+          tap({ id: "new-bot-open" }),
+          typeInto("new-bot-name", name),
+          // The name's Return goes on to the job field, as a person does.
+          { pressKey: "Enter" },
+          { inputText: job },
+          see({ id: "new-bot-job", text: lit(job) }),
+        ]);
+        await shoot("engine-new-bot-job-ax5", "dark");
+        const typing = await layout();
+        const [field] = typing.get("new-bot-job")!;
+        // Under the header, above the foot that sits on the keyboard.
+        expect(field!.y1).toBeGreaterThanOrEqual(typing.get("new-bot-close")![0]!.y2);
+        expect(field!.y2).toBeLessThanOrEqual(typing.get("new-bot-foot")![0]!.y1);
+        await steps("engine-new-bot-account-ax5", [
+          // The job field's Done puts the keyboard away.
+          { pressKey: "Enter" },
+          tap({ id: "new-bot-next" }),
+          waitFor({ id: "new-bot-back" }, 60_000),
+        ]);
+        await shoot("engine-new-bot-account-ax5", "dark");
+        // The foot keeps to its share of the sheet, and the accounts scroll into reach above it.
+        const picking = await layout();
+        const [foot] = picking.get("new-bot-foot")!;
+        expect(foot!.y2 - foot!.y1).toBeLessThanOrEqual(picking.get("new-bot")![0]!.y2 * 0.36);
+        const codex = { id: "new-bot-account", text: ".*Codex.*" };
+        await steps("engine-new-bot-account-chosen-ax5", [
+          scrollTo(codex, "DOWN", LARGEST_TEXT_SCROLL_MS),
+          tap(codex),
+        ]);
+        await shoot("engine-new-bot-account-chosen-ax5", "dark");
+        const chosen = await layout();
+        const [row] = chosen.get("new-bot-account")!.filter((box) => /Codex/.test(box.text));
+        expect(row!.y2).toBeLessThanOrEqual(chosen.get("new-bot-foot")![0]!.y1);
+        await steps("engine-new-bot-ax5-close", [
+          tap({ id: "new-bot-back" }),
+          tap({ id: "new-bot-close" }),
+          waitGone({ id: "new-bot" }, 20_000),
+        ]);
+        textSize("large");
         await steps("engine-new-bot", [
           waitFor({ id: "home" }, 120_000),
           waitFor({ id: "new-bot-open" }, 60_000),
@@ -11922,6 +11966,11 @@ describe("the iOS app", () => {
           notSee({ text: `(?s).*${lit("What you're for")}.*` }),
         ]);
         await shoot("engine-new-bot-setup-ask-ax5", "dark");
+        // The composer's + sits on its one line, not under it.
+        const composer = await layout();
+        const [plus] = composer.get("attach")!;
+        const [line] = composer.get("composer-field")!;
+        expect(Math.abs((plus!.y1 + plus!.y2) / 2 - (line!.y1 + line!.y2) / 2)).toBeLessThan(8);
       } finally {
         textSize("large");
         simctlOnce(["ui", env.device, "appearance", "light"]);
@@ -12653,6 +12702,10 @@ describe("the iOS app", () => {
             ),
           ]);
           await shoot(`engine-machines-connecting-${tag}`, "dark");
+          // The app's name is one line at every size, never broken inside the word: shorter than
+          // two lines of the title at its largest (3 times its 1.4 line).
+          const [brand] = (await layout()).get("brand-title")!;
+          expect(brand!.y2 - brand!.y1).toBeLessThan(SIZE_TOKENS["text-title"] * 1.4 * 3 * 1.5);
           await release();
           await steps(`engine-machines-cant-reach-${tag}`, [
             waitFor(
@@ -12701,6 +12754,8 @@ describe("the iOS app", () => {
           await steps(`engine-machines-machine-${tag}`, [
             tap({ id: "machine-open" }),
             waitFor({ id: "gateway-details-heading", text: lit(computer) }, 20_000),
+            // Close stays beside the title at every size.
+            see({ id: "settings-close" }),
             scrollTo({ id: "forget-computer", text: lit(MACHINE_WORDS.forget(computer)) }, "DOWN"),
           ]);
           await shoot(`engine-machines-machine-${tag}`, "dark");
