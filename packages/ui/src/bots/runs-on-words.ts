@@ -15,6 +15,13 @@ export const RUNS_ON_WORDS = {
   plan: "Plan",
   botsOn: "Bots on it",
   remove: "Remove",
+  removeAsk: "Remove…",
+  removeTitle: (name: string) => `Remove ${name}?`,
+  signInAgain: "Adding it back means signing in again.",
+  startsHere: "New bots start here",
+  /** "Juniper moves to Claude Code · Personal.", "Juniper and Otto move to …" */
+  movesTo: (bots: readonly string[], to: string) =>
+    `${namesInLine(bots)} ${bots.length === 1 ? "moves" : "move"} to ${to}.`,
   done: "Done",
   noSubscriptions: "No subscriptions yet.",
   nameEmpty: "Give it a name.",
@@ -26,6 +33,14 @@ export function botNames(names: readonly string[]): string {
   if (names.length === 0) return "None yet";
   if (names.length <= 3) return names.join(", ");
   return `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`;
+}
+
+/** In a sentence: "Juniper and Otto", "Juniper, Otto and Pip", "Juniper, Otto, Pip and 2 more". */
+export function namesInLine(names: readonly string[]): string {
+  const shown = names.length <= 3 ? [...names] : [...names.slice(0, 3), `${names.length - 3} more`];
+  return shown.length <= 1
+    ? (shown[0] ?? "")
+    : `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}`;
 }
 
 /** Why a name can't be kept, in the app's own words; null for one that can. */
@@ -66,10 +81,13 @@ export const ownName = (account: GatewayAccount): string | null =>
 export const agentName = (account: GatewayAccount): string =>
   ENGINE_AGENT_NAMES[account.provider] ?? account.provider;
 
-/** "Claude Code · Work"; the agent alone when it has no name of its own. */
+/**
+ * "Claude Code · Work"; the agent alone when it has no name of its own. No-break spaces around the
+ * "·", so a sentence never breaks a name there.
+ */
 export function subscriptionName(account: GatewayAccount): string {
   const own = ownName(account);
-  return own === null ? agentName(account) : `${agentName(account)} · ${own}`;
+  return own === null ? agentName(account) : `${agentName(account)}\u00a0·\u00a0${own}`;
 }
 
 /** The agent's own signed out: its bots wait. Only the agent's own is looked at by itself. */
@@ -91,6 +109,19 @@ export function openLabel(parts: ReadonlyArray<string | null | undefined>): stri
 /** "3 bots", "No bots yet". */
 export const botsWord = (count: number): string =>
   count === 0 ? "No bots yet" : count === 1 ? "1 bot" : `${count} bots`;
+
+/**
+ * Where `account`'s bots move when it is removed: the one its agent's new bots start on, or, when
+ * that is this one, its agent's own, where new bots start once it is gone.
+ */
+export function movesTo(
+  account: GatewayAccount,
+  accounts: readonly GatewayAccount[],
+): GatewayAccount | undefined {
+  const starts = accounts.find((each) => each.provider === account.provider && each.startsHere);
+  if (starts !== undefined && starts.id !== account.id) return starts;
+  return accounts.find((each) => each.provider === account.provider && isAgentsOwn(each));
+}
 
 /** The bots the bindings put on `account`. */
 export const botsOn = (account: GatewayAccount, bindings: readonly BotBinding[]): string[] =>

@@ -762,8 +762,13 @@ export type BridgeCommand =
       signInId?: string;
     }
   | { type: "setAccountLabel"; profileId: string; label: string }
-  /** `stamp` is where the confirmation was opened: another gateway can have the same profile id. */
-  | { type: "disconnectAccount"; profileId: string; stamp: GatewayStamp }
+  /**
+   * `stamp` is where the confirmation was opened: another gateway can have the same profile id.
+   * `moveBotsTo`, on the engine: the account of the same agent its bots move to as it is removed.
+   */
+  | { type: "disconnectAccount"; profileId: string; stamp: GatewayStamp; moveBotsTo?: string }
+  /** On the engine: new bots of the account's agent start on it. */
+  | { type: "setNewBotsStart"; profileId: string }
   /** New bot: its name and picture, and the account it runs on (null: the gateway chooses). */
   | {
       type: "createBot";
@@ -1380,6 +1385,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   saveApiKey: { profileId: string | null };
   setAccountLabel: void;
   disconnectAccount: void;
+  setNewBotsStart: void;
   createBot: CreatedBot;
   dismissBotCreation: void;
   sendSetupMessage: { messageId: string; sent?: false };
@@ -2849,7 +2855,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "disconnectAccount",
         profileId: profileId(command.profileId),
         stamp: gatewayStampOf(command.stamp),
+        ...(command.moveBotsTo === undefined ? {} : { moveBotsTo: profileId(command.moveBotsTo) }),
       };
+    case "setNewBotsStart":
+      return { type: "setNewBotsStart", profileId: profileId(command.profileId) };
     case "createBot":
       return {
         type: "createBot",
@@ -4372,6 +4381,9 @@ class ViewerSession implements BridgeSession {
         return client.setAccountLabel(command.profileId, command.label);
       case "disconnectAccount":
         return client.disconnectAccount(command.profileId, command.stamp);
+      case "setNewBotsStart":
+        // Only the engine keeps where new bots start.
+        throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
       case "createBot":
         return client.createBot(
           {

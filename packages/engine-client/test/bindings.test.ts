@@ -160,3 +160,69 @@ describe("a subscription renamed and removed from Settings › Providers", () =>
     expect(me.client.state.accounts.accounts.map((each) => each.id)).not.toContain(work);
   });
 });
+
+describe("where new bots start, and a removal that moves its bots", () => {
+  const kinds = (me: Peer, kind: string) =>
+    me.sockets.flatMap((socket) => socket.sent.filter((frame) => frame.kind === kind));
+  const startsHere = (state: ClawtrateState) =>
+    state.accounts.accounts.filter((each) => each.startsHere).map((each) => each.id);
+
+  it("marks the agent's own until another is chosen, chosen in one write", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const work = await workAccount(me);
+    expect(startsHere(me.client.state)).toEqual(["codex:codex", "claude:claude"]);
+    await me.apply({ type: "setNewBotsStart", profileId: work });
+    await until(me.client, (state) => startsHere(state).includes(work));
+    expect(startsHere(me.client.state)).toEqual(["claude:claude", work]);
+    expect(kinds(me, "subscription.default.set")).toEqual([
+      expect.objectContaining({ payload: { agent: "codex", subscription: work.slice(6) } }),
+    ]);
+  });
+
+  it("moves its bots and removes it in one write, new bots back on the agent's own", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const work = await workAccount(me);
+    await me.apply({ type: "setNewBotsStart", profileId: work });
+    const botId = await bot(me);
+    await bindingWhen(me, botId, (binding) => binding.account === work);
+    await me.apply({
+      type: "disconnectAccount",
+      profileId: work,
+      stamp: stamp(me.client),
+      moveBotsTo: "codex:codex",
+    });
+    await bindingWhen(me, botId, (binding) => binding.account === "codex:codex");
+    await until(me.client, (state) => !state.accounts.accounts.some((each) => each.id === work));
+    expect(startsHere(me.client.state)).toEqual(["codex:codex", "claude:claude"]);
+    expect(kinds(me, "subscription.remove")).toEqual([
+      expect.objectContaining({
+        payload: { subscriptionId: work.slice(6), moveBotsTo: "codex" },
+      }),
+    ]);
+    expect(kinds(me, "bot.update")).toEqual([]);
+  });
+
+  it("passes on the engine's refusal", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const work = await workAccount(me);
+    await expect(
+      me.apply({
+        type: "disconnectAccount",
+        profileId: work,
+        stamp: stamp(me.client),
+        moveBotsTo: "claude:claude",
+      }),
+    ).rejects.toThrow("Its bots can move only to another subscription of the same agent.");
+    await expect(
+      me.apply({
+        type: "disconnectAccount",
+        profileId: work,
+        stamp: stamp(me.client),
+        moveBotsTo: work,
+      }),
+    ).rejects.toThrow("Its bots can't move to the subscription being removed.");
+  });
+});

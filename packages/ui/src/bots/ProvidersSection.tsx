@@ -1,6 +1,7 @@
 // Settings › Providers on the engine: every subscription the bots can run on, with its plan and how
-// many bots are on it, amber when it is signed out; and one subscription's page, where a named one
-// is renamed and, with no bot on it, removed. With none, first run's page is a press away.
+// many bots are on it, amber when it is signed out, and the one new bots start on; and one
+// subscription's page, where new bots are started on it and a named one is renamed and removed, its
+// bots moved in the same write. With none, first run's page is a press away.
 
 import type { AccountsState, Bot, ConnectionState, GatewayAccount } from "@clawtrate/core";
 import { useRef, useState, type ReactNode } from "react";
@@ -13,11 +14,13 @@ import { FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { LookAgain } from "./AccountChoices.tsx";
 import type { SectionView } from "./AccountsSection.tsx";
+import { Confirm } from "./Dialog.tsx";
 import {
   botNames,
   botsOn,
   botsWord,
   isAgentsOwn,
+  movesTo,
   nameProblem,
   openLabel,
   ownName,
@@ -55,11 +58,13 @@ export function useProvidersSection({
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState(false);
   const admin = connection.canAdmin;
-  // Another section shown: back to the list, with nothing being edited.
-  if (!open && (shown !== null || editing)) {
+  // Another section shown: back to the list, with nothing being edited or asked.
+  if (!open && (shown !== null || editing || asking)) {
     setShown(null);
     setEditing(false);
+    setAsking(false);
     setError(null);
   }
 
@@ -68,6 +73,7 @@ export function useProvidersSection({
     const opener = next === null && shown !== null ? `[data-account="${CSS.escape(shown)}"]` : null;
     setShown(next);
     setEditing(false);
+    setAsking(false);
     setError(null);
     requestAnimationFrame(() =>
       (
@@ -154,6 +160,13 @@ export function useProvidersSection({
         setBusy(false);
       }
     };
+    // Its bots move where new bots start, named before the press, in the same write as the removal.
+    const to = on.length === 0 ? undefined : movesTo(account, accounts.accounts);
+    const failed = (failure: unknown) => {
+      const message = failure instanceof Error ? failure.message : String(failure);
+      setError(message);
+      announce(message);
+    };
     const remove = async () => {
       const shownOn = accounts.readOn ?? shownStamp(connection);
       setBusy(true);
@@ -162,12 +175,23 @@ export function useProvidersSection({
           type: "disconnectAccount",
           profileId: account.id,
           stamp: await screenStamp(bridge, shownOn),
+          ...(to === undefined ? {} : { moveBotsTo: to.id }),
         });
         go(null);
       } catch (failure) {
-        const message = failure instanceof Error ? failure.message : String(failure);
-        setError(message);
-        announce(message);
+        setAsking(false);
+        failed(failure);
+      } finally {
+        setBusy(false);
+      }
+    };
+    const startHere = async () => {
+      setBusy(true);
+      setError(null);
+      try {
+        await bridge.invoke({ type: "setNewBotsStart", profileId: account.id });
+      } catch (failure) {
+        failed(failure);
       } finally {
         setBusy(false);
       }
@@ -247,33 +271,85 @@ export function useProvidersSection({
           </dl>
         )}
         {error && (
-          <p className="b-field-error" id="b-subscription-error" role="alert">
+          // Only a race reaches here: the engine's sentence, grey.
+          <p className="b-hint" id="b-subscription-error" role="alert">
             {error}
           </p>
         )}
         <dl className="facts settings-card">
+          {/* On, it stays on: new bots start elsewhere once another is chosen. */}
+          <div className="b-row">
+            <dt id="b-starts-here-label">{W.startsHere}</dt>
+            <dd>
+              <button
+                type="button"
+                className="b-switch"
+                role="switch"
+                aria-checked={account.startsHere === true}
+                aria-labelledby="b-starts-here-label"
+                data-bs="starts-here"
+                disabled={!admin || busy || account.startsHere === true}
+                onClick={() => void startHere()}
+              />
+            </dd>
+          </div>
           <div>
             <dt>{W.botsOn}</dt>
             <dd className="b-wrap-value">{botNames(on)}</dd>
           </div>
         </dl>
-        {/* The engine removes one only with no bot on it, and never an agent's own. */}
-        {named && admin && on.length === 0 && (
-          <div className="b-actions">
-            <button
-              type="button"
-              className="button"
-              data-tone="danger"
-              data-bs="remove-subscription"
-              disabled={busy}
-              onClick={() => void remove()}
-            >
-              {W.remove}
-            </button>
-          </div>
+        {/* Never an agent's own. With bots on it, the row names where they move. */}
+        {named &&
+          admin &&
+          (to === undefined ? (
+            <div className="b-actions b-subscription-remove">{removeButton()}</div>
+          ) : (
+            <div className="facts settings-card">
+              <div className="settings-card-row">
+                <span className="settings-card-text">
+                  <small id="b-subscription-moves" className="b-subscription-moves">
+                    {W.movesTo(on, subscriptionName(to))}
+                  </small>
+                </span>
+                {removeButton("b-subscription-moves")}
+              </div>
+            </div>
+          ))}
+        {asking && (
+          <Confirm
+            title={W.removeTitle(subscriptionName(account))}
+            text={
+              to === undefined
+                ? W.signInAgain
+                : `${W.movesTo(on, subscriptionName(to))} ${W.signInAgain}`
+            }
+            action={W.remove}
+            busy={busy}
+            onAction={() => void remove()}
+            onCancel={() => setAsking(false)}
+          />
         )}
       </div>
     );
+    // Removing deletes the sign-in folder Clawtrate made for it: asked once, then one write.
+    function removeButton(describedBy?: string) {
+      return (
+        <button
+          type="button"
+          className="button"
+          data-tone="danger"
+          data-bs="remove-subscription"
+          aria-describedby={describedBy}
+          disabled={busy}
+          onClick={() => {
+            setError(null);
+            setAsking(true);
+          }}
+        >
+          {W.removeAsk}
+        </button>
+      );
+    }
     return {
       title: subscriptionName(account),
       back: (
@@ -293,7 +369,10 @@ export function useProvidersSection({
   }
 }
 
-/** A subscription's row: its name, then its plan and how many bots are on it, or signed out. */
+/**
+ * A subscription's row: its name, then its plan, how many bots are on it and whether new bots start
+ * here, or signed out.
+ */
 function ProviderRow({
   account,
   bots,
@@ -314,7 +393,11 @@ function ProviderRow({
     : out
       ? signedOutLine(bots)
       : // Its plan, unless that is already its name or it has none, then its bots.
-        [planWord(account) !== ownName(account) ? planWord(account) : null, botsWord(bots)]
+        [
+          planWord(account) !== ownName(account) ? planWord(account) : null,
+          botsWord(bots),
+          account.startsHere ? W.startsHere : null,
+        ]
           .filter(Boolean)
           .join(" · ");
   return (
