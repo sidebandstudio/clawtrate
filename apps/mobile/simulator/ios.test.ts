@@ -3970,14 +3970,17 @@ describe("the iOS app", () => {
       // Each connection the app made was its engine socket: one request, upgraded at once, that
       // names no credential and carries no cookie or Authorization. The picture was read on that
       // socket, whose hello alone carries this device's credential (`packages/engine-client`).
+      // Only booleans are asserted: a head is never printed, since one that fails could hold
+      // the credential, raw or encoded.
       expect(link.heads.length).toBeGreaterThan(0);
-      for (const head of link.heads) {
-        // Compared, never printed.
-        expect(head.includes(engine.credential)).toBe(false);
-        expect(head).toMatch(/^GET \/ws HTTP\/1\.1\r\n/);
-        expect(head).toMatch(/\r\nupgrade:[ \t]*websocket\b/i);
-        expect(head).not.toMatch(/\r\n(?:cookie|authorization):/i);
-      }
+      link.heads.forEach((head, n) => {
+        const at = `connection ${n + 1}'s request`;
+        expect(head.includes(engine.credential), `${at} names the credential`).toBe(false);
+        expect(/^GET \/ws HTTP\/1\.1\r\n/.test(head), `${at} is a GET of /ws`).toBe(true);
+        expect(/\r\nupgrade:[ \t]*websocket\b/i.test(head), `${at} upgrades`).toBe(true);
+        const sends = /\r\n(?:cookie|authorization):/i.test(head);
+        expect(sends, `${at} carries a cookie or Authorization`).toBe(false);
+      });
 
       // A tap opens it larger, and Close brings the chat back. On CI a tap now and then didn't
       // open it, with the picture loaded and wholly on screen (#1106), so the check taps again
