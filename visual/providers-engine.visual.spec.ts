@@ -442,6 +442,13 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const confirm = settings.locator('[data-bs="confirm-home"]');
       await expect(confirm).toHaveCount(1);
       await expect(confirm).toHaveText("Confirm");
+
+      // 12px from its pill to the divider under it: its row ends there.
+      const under = await confirm.evaluate(
+        (pill) =>
+          pill.closest("li")!.getBoundingClientRect().bottom - pill.getBoundingClientRect().bottom,
+      );
+      expect(under).toBe(12);
       await picture(page, `providers-home-changed-dark-${size.name}.png`);
 
       await keepCommands(page, true);
