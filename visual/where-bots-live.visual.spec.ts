@@ -577,14 +577,12 @@ test.describe("Where your bots live, after an OpenClaw gateway", () => {
     test("on a host not found: named by it, and Use goes to Add a machine with it", async ({
       page,
     }) => {
-      await open(page, FOUND, "dark", { at: "host", host: "fd7a:115c:a1e0::9" });
-      await expect(firstRow(page)).toHaveAttribute("data-machine", "fd7a:115c:a1e0::9");
-      await expect(mainButtons(page)).toHaveText(["Use fd7a:115c:a1e0::9"]);
+      await open(page, FOUND, "dark", { at: "host", host: "2001:db8::9" });
+      await expect(firstRow(page)).toHaveAttribute("data-machine", "2001:db8::9");
+      await expect(mainButtons(page)).toHaveText(["Use 2001:db8::9"]);
       await picture(page, "where-bots-live-gateway-unmatched-dark-1440.png");
       await mainButtons(page).click();
-      await expect(page.getByTestId("add-machine").getByRole("textbox")).toHaveValue(
-        "fd7a:115c:a1e0::9",
-      );
+      await expect(page.getByTestId("add-machine").getByRole("textbox")).toHaveValue("2001:db8::9");
       expect(await calls(page)).toEqual([{ type: "machinesFound" }]);
     });
   });

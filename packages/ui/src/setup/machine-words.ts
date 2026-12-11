@@ -30,7 +30,7 @@ export const MACHINE_WORDS = {
   gatewayTitle: "Clawtrate now runs your bots itself",
   gatewayLead: "Bring your bots over with their chats. Your OpenClaw stays as it is.",
   gatewayInfo: (version: string, until: string) =>
-    `Clawtrate no longer connects to an OpenClaw gateway. It runs your bots itself, with the Claude Code or Codex you have. Bringing bots over only reads OpenClaw, so your gateway and its bots keep running there until you stop them. To keep using the old way for now, Clawtrate ${version} stays available until ${until}.`,
+    `Clawtrate no longer connects to an OpenClaw gateway. It runs your bots itself, with the Claude Code or Codex you have. Bringing bots over only reads OpenClaw, so your gateway and its bots keep running there until you stop them. Clawtrate ${version} still connects to an OpenClaw gateway, and stays available until ${until}.`,
   gatewayDownload: (version: string) => `Download ${version}`,
   /** The row of the machine the gateway ran on, first. */
   gatewayHere: "Your OpenClaw gateway is here. Ready now.",

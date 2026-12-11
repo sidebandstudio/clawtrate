@@ -72,9 +72,10 @@ describe("the way back", () => {
   it('ends the welcome\'s "i" with its sentence and Download ‹version›', () => {
     const { html, title } = list({ at: "here" });
     expect(title).toBe("Clawtrate now runs your bots itself");
+    expect(html).not.toContain("the old way");
     expect(html).toContain("Bring your bots over with their chats. Your OpenClaw stays as it is.");
     expect(html).toContain(
-      `Clawtrate ${WAY_BACK_VERSION} stays available until ${wayBackUntil()}.`,
+      `Clawtrate ${WAY_BACK_VERSION} still connects to an OpenClaw gateway, and stays available until ${wayBackUntil()}.`,
     );
     expect(html).toContain(
       `<a class="fr-link" href="${wayBackLink()}" target="_blank" rel="noreferrer noopener">Download ${WAY_BACK_VERSION}</a>`,
@@ -86,7 +87,7 @@ describe("the gateway's machine", () => {
   it("is matched by its name, or its address's first label", () => {
     expect(gatewayMachine("devbox.tailnet.example", FOUND)?.name).toBe("devbox");
     expect(gatewayMachine("Studio", FOUND)?.name).toBe("studio");
-    expect(gatewayMachine("fd7a:115c:a1e0::7", FOUND)).toBeNull();
+    expect(gatewayMachine("2001:db8::7", FOUND)).toBeNull();
     expect(gatewayMachine("homelab.local", FOUND)).toBeNull();
   });
 
@@ -105,15 +106,14 @@ describe("the gateway's machine", () => {
   });
 
   it("not found: still first, named by the address's host", () => {
-    const { rows } = list({ at: "host", host: "fd7a:115c:a1e0::7" });
-    expect(rows[0]).toBe(
-      "fd7a:115c:a1e0::7 Your OpenClaw gateway is here. [Use fd7a:115c:a1e0::7]",
-    );
+    const { rows } = list({ at: "host", host: "2001:db8::7" });
+    expect(rows[0]).toBe("2001:db8::7 Your OpenClaw gateway is here. [Use 2001:db8::7]");
   });
 
-  it("on Windows: its row as it is, and This Mac first", () => {
+  it("on Windows: its row as it is, and This Mac first, the one main button", () => {
     const { rows } = list({ at: "host", host: "gamebox" });
-    expect(rows[0]).toBe("This Mac Ready now. Bots work while this Mac is on. Use this Mac");
+    expect(rows[0]).toBe("This Mac Ready now. Bots work while this Mac is on. [Use this Mac]");
+    expect(rows.join("\n").match(/\[/g)).toHaveLength(1);
     expect(rows).toContain("gamebox Clawtrate can't run bots on Windows yet.");
     expect(rows.join("\n")).not.toContain("gateway is here");
   });

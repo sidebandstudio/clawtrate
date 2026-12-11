@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 
 const touched: string[] = [];
+/** The paths whose bytes were read. */
+const reads: string[] = [];
 vi.mock("node:fs", async (original) => {
   const real = await original<typeof fs>();
   const watched =
@@ -17,7 +19,11 @@ vi.mock("node:fs", async (original) => {
   return {
     ...real,
     existsSync: watched(real.existsSync),
-    readFileSync: watched(real.readFileSync as never),
+    lstatSync: watched(real.lstatSync as never),
+    readFileSync: watched(((path: fs.PathLike, ...rest: never[]) => {
+      reads.push(String(path));
+      return (real.readFileSync as (...args: unknown[]) => unknown)(path, ...rest);
+    }) as never),
     writeFileSync: watched(real.writeFileSync as never),
   };
 });
@@ -37,6 +43,7 @@ function dataFolder(connection?: Record<string, unknown>, files: string[] = []):
 
 afterEach(() => {
   touched.length = 0;
+  reads.length = 0;
 });
 
 describe("the first launch of an install that connected to a gateway", () => {
@@ -64,12 +71,12 @@ describe("the first launch of an install that connected to a gateway", () => {
     expect(
       readGatewayBefore(dataFolder({ url: "wss://studio.tailnet.example", token: null })),
     ).toEqual({ at: "host", host: "studio.tailnet.example" });
-    expect(
-      readGatewayBefore(dataFolder({ url: "ws://[fd7a:115c:a1e0::7]:18789", token: null })),
-    ).toEqual({
-      at: "host",
-      host: "fd7a:115c:a1e0::7",
-    });
+    expect(readGatewayBefore(dataFolder({ url: "ws://[2001:db8::7]:18789", token: null }))).toEqual(
+      {
+        at: "host",
+        host: "2001:db8::7",
+      },
+    );
   });
 
   it("is the same for a connection disconnected on purpose", () => {
@@ -85,9 +92,9 @@ describe("the first launch of an install that connected to a gateway", () => {
     markGatewayWelcomeSeen(dir);
     expect(touched.length).toBeGreaterThan(0);
     expect(touched.filter((path) => path.includes("credentials"))).toEqual([]);
-    expect(touched.filter((path) => path.startsWith(join(dir, "gateway", "/")))).toEqual([
-      join(dir, "gateway", "state.json"),
-    ]);
+    expect([
+      ...new Set(touched.filter((path) => path.startsWith(join(dir, "gateway", "/")))),
+    ]).toEqual([join(dir, "gateway", "state.json")]);
   });
 
   it("is shown once", () => {
@@ -96,5 +103,45 @@ describe("the first launch of an install that connected to a gateway", () => {
     markGatewayWelcomeSeen(dir);
     expect(readGatewayBefore(dir)).toBeNull();
     expect(fs.readdirSync(join(dir, "gateway")).sort()).toEqual(["credentials.bin", "state.json"]);
+  });
+
+  it("doesn't read settings past the size cap", () => {
+    const dir = tempDir("gateway-before-");
+    fs.mkdirSync(join(dir, "gateway"));
+    const connection = JSON.stringify({ url: "ws://127.0.0.1:18789", token: null });
+    fs.writeFileSync(
+      join(dir, "gateway", "state.json"),
+      JSON.stringify({ connection, padding: "x".repeat(1024 * 1024) }),
+    );
+    reads.length = 0;
+    expect(readGatewayBefore(dir)).toBeNull();
+    expect(reads).toEqual([]);
+  });
+
+  it("follows no link, for the settings or for the mark", () => {
+    const real = dataFolder({ url: "ws://127.0.0.1:18789", token: null });
+    const linked = tempDir("gateway-before-");
+    fs.mkdirSync(join(linked, "gateway"));
+    fs.symlinkSync(join(real, "gateway", "state.json"), join(linked, "gateway", "state.json"));
+    expect(readGatewayBefore(linked)).toBeNull();
+
+    const marked = dataFolder({ url: "ws://127.0.0.1:18789", token: null });
+    fs.symlinkSync(join(marked, "nowhere.json"), join(marked, "gateway-welcome-seen.json"));
+    expect(readGatewayBefore(marked)).toBeNull();
+  });
+
+  it("keeps no saved token: only where the gateway ran comes back", () => {
+    const saved = { url: "wss://studio.tailnet.example", token: "made-up-token-4e1d", route: "" };
+    const found = readGatewayBefore(dataFolder(saved));
+    expect(found).toEqual({ at: "host", host: "studio.tailnet.example" });
+    expect(JSON.stringify(found)).not.toContain("made-up-token-4e1d");
+  });
+
+  it("doesn't count an empty route as local connect", () => {
+    const url = "wss://studio.tailnet.example";
+    expect(readGatewayBefore(dataFolder({ url, token: null, route: "" }))).toEqual({
+      at: "host",
+      host: "studio.tailnet.example",
+    });
   });
 });

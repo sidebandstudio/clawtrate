@@ -27,7 +27,8 @@ import "./first-run.css";
 
 /**
  * The machine found whose name is a gateway's host: the host itself, or its first label (a
- * Tailscale name for its full address). An IP address matches only itself.
+ * Tailscale name for its full address). An IP address matches only itself. The host comes
+ * unbracketed, as the desktop host reads it: an IPv6 address is bare.
  */
 export function gatewayMachine(host: string, found: readonly FoundMachine[]): FoundMachine | null {
   const full = host.toLowerCase();
@@ -132,7 +133,7 @@ export function ShowRuns({ step, open: opened = false }: { step: string; open?: 
  * Panel 1: the machines found, this computer, and another machine. Nothing is picked, except for
  * an install that connected to an OpenClaw gateway (`before`): the gateway's machine comes first,
  * ready to press. One that isn't found goes to Add a machine with its name filled in; one running
- * Windows stays as it is, and this computer comes first.
+ * Windows stays as it is, and this computer comes first, ready to press.
  */
 export function MachinesList({
   here,
@@ -168,7 +169,7 @@ export function MachinesList({
           <p className="fr-name">{W.here(here)}</p>
           <p className="fr-line">{before?.at === "here" ? W.gatewayHere : W.hereLine(here)}</p>
         </div>
-        <Button primary={before?.at === "here"} onClick={onThisMac}>
+        <Button primary={hereFirst} onClick={onThisMac}>
           {W.choose(here)}
         </Button>
       </div>
