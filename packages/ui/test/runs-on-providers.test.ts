@@ -1,7 +1,8 @@
 // On the engine, a bot's Runs on row, the sheet that moves it, and Settings › Providers, drawn from
 // the shell as the engine's client folds it: each subscription by its agent and its name or plan,
-// the tightest limit and its reset, amber when signed out or nearly used up, and nothing drawn for
-// what the engine does not say (who new bots start on, the account's address, Add, Sign in, Usage).
+// the tightest limit and its reset, amber when signed out or nearly used up, the one new bots start
+// on as the record marks it, where a removed one's bots move, and nothing drawn for what the engine
+// does not say (the account's address, Add, Sign in, Usage).
 import {
   initialState,
   type Bot,
@@ -24,8 +25,10 @@ import {
   botNames,
   botsWord,
   limitLine,
+  movesTo,
   nameProblem,
   resetWords,
+  RUNS_ON_WORDS,
   signedOutLine,
   subscriptionGroups,
   subscriptionName,
@@ -77,12 +80,13 @@ const shellBot = (id: string, name: string, agent: string, subscription: string)
   failure: null,
   nameBy: null,
 });
-const sub = (id: string, agent: string, name: string, limits: unknown) => ({
+const sub = (id: string, agent: string, name: string, limits: unknown, startsHere = false) => ({
   id,
   agent,
   name,
   isDefault: id === agent,
   homeChanged: false,
+  ...(startsHere ? { startsHere: true } : {}),
   limits,
   out: null,
   models: [],
@@ -92,7 +96,8 @@ const sub = (id: string, agent: string, name: string, limits: unknown) => ({
 
 /**
  * Otto on Claude Code's own (Max, 62% left), Juniper on an added Claude Code "Work" (Team, 94%
- * left), Marlow on Codex's own, signed out, and an added Codex "Side" nearly used up.
+ * left), Marlow on Codex's own, signed out, and an added Codex "Side" nearly used up. New bots start
+ * on Claude Code's own, none chosen, and on Codex's "Side".
  */
 const SHELL = {
   sequence: 1,
@@ -103,24 +108,36 @@ const SHELL = {
     shellBot("marlow", "Marlow", "codex", "codex"),
   ],
   subscriptions: [
-    sub("claude", "claude", "Default", {
-      windows: [
-        { id: "five_hour", usedPercent: 38, resetsAt: at(134 * MIN) },
-        { id: "seven_day", usedPercent: 29, resetsAt: at(3 * 24 * 60 * MIN) },
-      ],
-      seenAt: 1,
-    }),
+    sub(
+      "claude",
+      "claude",
+      "Default",
+      {
+        windows: [
+          { id: "five_hour", usedPercent: 38, resetsAt: at(134 * MIN) },
+          { id: "seven_day", usedPercent: 29, resetsAt: at(3 * 24 * 60 * MIN) },
+        ],
+        seenAt: 1,
+      },
+      true,
+    ),
     sub("codex", "codex", "Default", null),
     sub("work", "claude", "Work", {
       windows: [{ id: "five_hour", usedPercent: 6 }],
       plan: "team",
       seenAt: 1,
     }),
-    sub("side", "codex", "Side", {
-      windows: [{ id: "primary", usedPercent: 88, resetsAt: at(38 * MIN), windowMinutes: 300 }],
-      plan: "plus",
-      seenAt: 1,
-    }),
+    sub(
+      "side",
+      "codex",
+      "Side",
+      {
+        windows: [{ id: "primary", usedPercent: 88, resetsAt: at(38 * MIN), windowMinutes: 300 }],
+        plan: "plus",
+        seenAt: 1,
+      },
+      true,
+    ),
   ],
   agents: [
     { agent: "claude", state: "ready", plan: "max" },
@@ -371,10 +388,10 @@ describe("Settings › Providers", () => {
     const list = /data-testid="providers"[\s\S]*?<\/ul>/.exec(html)![0];
     const rows = [...list.matchAll(/aria-label="([^"]+)"/g)].map((m) => m[1]);
     expect(rows).toEqual([
-      "Claude Code · Max, 1 bot. Open.",
+      "Claude Code · Max, 1 bot · New bots start here. Open.",
       "Claude Code · Work, Team · 1 bot. Open.",
       "Codex, Signed out. Its bot waits. Open.",
-      "Codex · Side, Plus · No bots yet. Open.",
+      "Codex · Side, Plus · No bots yet · New bots start here. Open.",
     ]);
     expect(list).toContain('<span data-tone="warn">Signed out. Its bot waits.</span>');
   });
@@ -398,7 +415,7 @@ describe("Settings › Providers", () => {
         onClose: () => {},
       }),
     );
-    expect(html).toContain('aria-label="Claude Code, 1 bot. Open."');
+    expect(html).toContain('aria-label="Claude Code, 1 bot · New bots start here. Open."');
   });
 
   it("with no subscriptions: one grey line, and first run's page a press away", () => {
@@ -428,7 +445,6 @@ describe("Settings › Providers", () => {
   it("draws nothing the engine doesn't give yet", () => {
     const html = settings();
     for (const missing of [
-      "New bots start here",
       "See usage",
       "Add a subscription",
       "Sign in",
@@ -436,5 +452,67 @@ describe("Settings › Providers", () => {
       "Default model",
     ])
       expect(html, missing).not.toContain(missing);
+  });
+});
+
+describe("where new bots start, and where a removed one's bots move", () => {
+  it("marks the row the record marks, and follows the record when it moves", () => {
+    const state = folded();
+    expect(
+      state.accounts.accounts.filter((each) => each.startsHere).map((each) => each.id),
+    ).toEqual(["claude:claude", "codex:side"]);
+    const moved = state.accounts.accounts.map((each) =>
+      each.provider !== "claude"
+        ? each
+        : { ...each, startsHere: each.id === "claude:work" ? (true as const) : undefined },
+    );
+    const accounts = { ...state.accounts, accounts: moved };
+    const html = draw(
+      { ...state, accounts },
+      createElement(Settings, {
+        connection,
+        info,
+        accounts,
+        checkIns: undefined,
+        bots: BOTS,
+        waitingMessages: "",
+        initialSection: "accounts",
+        updateReading: {} as never,
+        onClose: () => {},
+      }),
+    );
+    expect(html).toContain('aria-label="Claude Code · Max, 1 bot. Open."');
+    expect(html).toContain(
+      'aria-label="Claude Code · Work, Team · 1 bot · New bots start here. Open."',
+    );
+  });
+
+  it("moves them to the one new bots start on, named in its words", () => {
+    const state = folded();
+    const work = byId(state, "claude:work");
+    const to = movesTo(work, state.accounts.accounts)!;
+    expect(to.id).toBe("claude:claude");
+    expect(RUNS_ON_WORDS.movesTo(["Juniper"], subscriptionName(to))).toBe(
+      "Juniper moves to Claude Code · Max.",
+    );
+    expect(RUNS_ON_WORDS.movesTo(["Juniper", "Otto"], subscriptionName(to))).toBe(
+      "Juniper, Otto move to Claude Code · Max.",
+    );
+  });
+
+  it("moves them to the agent's own when it is the one new bots start on", () => {
+    const state = folded();
+    expect(movesTo(byId(state, "codex:side"), state.accounts.accounts)?.id).toBe("codex:codex");
+    // Another chosen for Claude Code: Work's bots move there, not to the agent's own.
+    const chosen = state.accounts.accounts.map((each) =>
+      each.provider !== "claude"
+        ? each
+        : each.id === "claude:work"
+          ? { ...each, startsHere: true as const }
+          : { ...each, startsHere: undefined },
+    );
+    expect(movesTo(byId(state, "claude:work"), chosen)?.id).toBe("claude:claude");
+    const other = { ...byId(state, "claude:work"), id: "claude:other", label: "Other" };
+    expect(movesTo(other, [...chosen, other])?.id).toBe("claude:work");
   });
 });

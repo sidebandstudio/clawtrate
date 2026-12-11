@@ -1,14 +1,16 @@
 - status
 - dialog "Settings":
-  - region "Claude Code · Work":
+  - region "Codex · Side project":
     - button "Close settings"
     - button "Back to Providers"
-    - heading "Claude Code · Work" [level=3]
-    - button "Name Work"
-    - term: Plan
-    - definition: Team
+    - heading "Codex · Side project" [level=3]
+    - button "Name Side project"
+    - term: New bots start here
+    - definition:
+      - switch "New bots start here"
     - term: Bots on it
-    - definition: Marlow
+    - definition: None yet
+    - button "Remove"
   - status
 - region "Conversation":
   - button "Back to bots"
