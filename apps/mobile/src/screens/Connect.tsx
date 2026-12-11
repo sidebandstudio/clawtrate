@@ -1215,7 +1215,7 @@ function StepGlyph({ state }: { state: "done" | "current" | "pending" }) {
         borderWidth: state === "pending" ? 1.6 : 0,
         borderColor: c["text-faint"],
         backgroundColor:
-          state === "done" ? c["accent-line"] : state === "current" ? c.warn : "transparent",
+          state === "done" ? c["accent-line"] : state === "current" ? c.text : "transparent",
       }}
     />
   );
@@ -1224,16 +1224,19 @@ function StepGlyph({ state }: { state: "done" | "current" | "pending" }) {
 function Steps({
   connection,
   loadingBots,
+  failed,
   pairingText,
 }: {
   connection: ConnectionState;
   loadingBots: boolean;
+  /** The screen shows a failure: no step is under way. */
+  failed?: boolean;
   pairingText?: string;
 }) {
   const { redact } = useRuntime();
   return (
     <View accessibilityLabel={W.setupLabel} testID="setup-steps" style={{ gap: S["space-3"] }}>
-      {setupSteps(connection, loadingBots).map((step, index) => (
+      {setupSteps(connection, loadingBots, failed).map((step, index) => (
         <View
           key={index}
           testID={`setup-step-${index}`}
@@ -1281,7 +1284,7 @@ export function Setup({
   return (
     <Column testID="setup">
       <Brand />
-      {!blocked && <Steps connection={connection} loadingBots={loadingBots} />}
+      {!blocked && <Steps connection={connection} loadingBots={loadingBots} failed={showFailure} />}
       {showFailure && (
         <Failure
           {...(codeProblem || onNewCode

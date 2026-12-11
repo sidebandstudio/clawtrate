@@ -102,6 +102,33 @@ describe("iPhone gateway settings", () => {
     ).toBe("Can't reach Print studio");
   });
 
+  it("F-003: once the screen shows a failure, no step is under way and the one that was goes back to its name", () => {
+    const connection = {
+      ...initialState.connection,
+      gatewayUrl: "wss://gateway.example.test",
+      status: "error" as const,
+    };
+    expect(setupSteps(connection, false, true)).toEqual([
+      { state: "pending", label: "Connect to gateway.example.test" },
+      { state: "pending", label: "Pair this device" },
+      { state: "pending", label: "Load bots" },
+    ]);
+    expect(setupSteps({ ...connection, status: "connected" }, true, true)).toEqual([
+      { state: "done", label: "Connected to gateway.example.test" },
+      { state: "done", label: "This device is paired" },
+      { state: "pending", label: "Load bots" },
+    ]);
+    // A connection that hasn't failed still says what is under way.
+    expect(setupSteps({ ...connection, status: "connecting" }, false)[0]).toEqual({
+      state: "current",
+      label: "Connecting to gateway.example.test",
+    });
+    expect(setupSteps({ ...connection, status: "connected" }, true)[2]).toEqual({
+      state: "current",
+      label: "Loading bots",
+    });
+  });
+
   it("shows a saved pairing only when the connection has confirmed one", () => {
     const closed = {
       ...initialState.connection,

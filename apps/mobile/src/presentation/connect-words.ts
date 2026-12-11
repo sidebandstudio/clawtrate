@@ -270,22 +270,30 @@ export type SetupStep = {
 
 /**
  * Setting up a gateway, one step at a time: connecting, pairing this device,
- * loading its bots (F-003). The app opens as soon as the bots have loaded.
+ * loading its bots (F-003). The app opens as soon as the bots have loaded. Once
+ * the screen shows a failure nothing is under way, so the step that was goes
+ * back to its name.
  */
-export function setupSteps(connection: ConnectionState, loadingBots: boolean): SetupStep[] {
+export function setupSteps(
+  connection: ConnectionState,
+  loadingBots: boolean,
+  failed = false,
+): SetupStep[] {
   const gateway = pairingGateway(connection);
   const pairing = connection.status === "pairing";
   const reached = pairing || loadingBots;
   return [
     reached
       ? { state: "done", label: `Connected to ${gateway}` }
-      : { state: "current", label: `Connecting to ${gateway}` },
+      : failed
+        ? { state: "pending", label: `Connect to ${gateway}` }
+        : { state: "current", label: `Connecting to ${gateway}` },
     loadingBots || (connection.paired && !pairing)
       ? { state: "done", label: "This device is paired" }
-      : pairing
+      : pairing && !failed
         ? { state: "current", label: null, waiting: true }
         : { state: "pending", label: "Pair this device" },
-    loadingBots
+    loadingBots && !failed
       ? { state: "current", label: "Loading bots" }
       : { state: "pending", label: "Load bots" },
   ];
