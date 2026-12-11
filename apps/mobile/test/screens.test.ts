@@ -758,11 +758,11 @@ describe("the iPhone chat's rows", () => {
 
   it("#2284: says nothing of earlier messages the chat can still read: they come as the reader nears the top", () => {
     const more = { ...transcript(items), hasMore: true };
-    expect(chatRows(task(KEY), more, "Otto", NOW, LIVE).some((row) => row.kind === "note")).toBe(
-      false,
-    );
+    expect(
+      chatRows(task(KEY, NOW), more, "Otto", NOW, LIVE).some((row) => row.kind === "note"),
+    ).toBe(false);
     for (const kept of [{ earlierLimit: true as const }, { startsInRun: true as const }])
-      expect(chatRows(task(KEY), { ...more, ...kept }, "Otto", NOW, LIVE)[0]).toMatchObject({
+      expect(chatRows(task(KEY, NOW), { ...more, ...kept }, "Otto", NOW, LIVE)[0]).toMatchObject({
         kind: "note",
         id: "earlier",
       });
