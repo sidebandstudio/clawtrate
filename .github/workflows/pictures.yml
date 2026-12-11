@@ -4,6 +4,8 @@ name: Pictures
 # request makes one set for the commit it was labelled on: the spec files the pull request
 # changed and those that take a shot whose text record it added or changed
 # (visual/linux/picture-specs.mjs), in the Linux image with CLAWTRATE_VISUAL_PICTURES=capture.
+# Past 40 such spec files, more than one run can finish, it takes only the spec files the pull
+# request changed and those with a new scene.
 # The label is taken off when the run ends, so a later push makes none until it is asked for
 # again. A run by hand names its spec files. Nothing is compared or committed, and this is never
 # a required check.
@@ -38,8 +40,10 @@ jobs:
         run: |
           if [ -n "$PR" ]; then
             gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" \
-              --jq '.[] | select(.status != "removed") | .filename' > "$RUNNER_TEMP/changed"
-            node visual/linux/picture-specs.mjs < "$RUNNER_TEMP/changed" > "$RUNNER_TEMP/specs"
+              --jq '.[] | select(.status != "removed") | "\(.status)\t\(.filename)"' > "$RUNNER_TEMP/files"
+            cut -f2 "$RUNNER_TEMP/files" > "$RUNNER_TEMP/changed"
+            node visual/linux/picture-specs.mjs < "$RUNNER_TEMP/files" > "$RUNNER_TEMP/specs" \
+              2>> "$GITHUB_STEP_SUMMARY"
           else
             if ! printf '%s' "$SPECS" | grep -Eq '^[A-Za-z0-9 _./-]+$'; then
               echo "::error::specs may hold only letters, digits, spaces and _ . / -"
@@ -75,13 +79,17 @@ jobs:
           mapfile -t specs < "$RUNNER_TEMP/specs"
           status=0
           bash visual/linux/run.sh --retries=0 --reporter=list,github "${specs[@]}" || status=$?
-          # A record the pull request changed whose shot no spec above took.
+          # A record the pull request changed whose shot no spec above took: the first 30 by name.
+          missing=0
           while IFS= read -r path; do
             name=${path#visual/baselines/*/}
             [ "$name" != "$path" ] && [ "${name%.aria.yml}" != "$name" ] || continue
-            [ -e "test-results/visual/pictures/${name%.aria.yml}.png" ] ||
+            [ -e "test-results/visual/pictures/${name%.aria.yml}.png" ] && continue
+            missing=$((missing + 1))
+            [ "$missing" -gt 30 ] ||
               echo "- no picture of \`${name%.aria.yml}\`" >> "$GITHUB_STEP_SUMMARY"
           done < "$RUNNER_TEMP/changed"
+          [ "$missing" -le 30 ] || echo "- and $((missing - 30)) more" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
       - if: always()
         uses: actions/upload-artifact@v7
