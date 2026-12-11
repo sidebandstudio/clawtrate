@@ -9,10 +9,12 @@ import { COPIED_MS, CopyFace, useCopied } from "../src/copied.tsx";
 import { Code } from "../src/setup/FirstRun.tsx";
 
 const copied: string[] = [];
+/** What the next copies give back, in turn; then each copies. */
+const results = vi.hoisted((): string[] => []);
 vi.mock("../src/clipboard.ts", () => ({
   copyText: (text: string) => {
     copied.push(text);
-    return Promise.resolve("copied");
+    return Promise.resolve(results.shift() ?? "copied");
   },
 }));
 
@@ -173,6 +175,60 @@ describe("a command's Copy", () => {
     expect(status()).toBe("");
     press();
     await vi.advanceTimersByTimeAsync(0);
-    expect(status()).toBe("Copied command");
+    expect(status()).toBe("Copied command\u00a0");
+  });
+
+  const commandBlock = () => {
+    let tree: ReactNode = null;
+    harness.run(() => {
+      tree = CommandBlock({ command: "clawtrate-engine pair", label: "Copy command" });
+    });
+    return {
+      press: () =>
+        (
+          find(tree, (element) => element.type === "button")!.props as { onClick: () => void }
+        ).onClick(),
+      status: () =>
+        (
+          find(tree, (element) => (element.props as { role?: string }).role === "status")!
+            .props as { children: string }
+        ).children,
+      checked: () =>
+        (find(tree, (element) => element.type === CopyFace)!.props as { copied: boolean }).copied,
+    };
+  };
+
+  it("says each of three copies inside 1.5 seconds, its words changed each time", async () => {
+    vi.useFakeTimers();
+    const block = commandBlock();
+    const said: string[] = [];
+    for (const at of [0, 500, 1000]) {
+      if (at > 0) await vi.advanceTimersByTimeAsync(500);
+      block.press();
+      await vi.advanceTimersByTimeAsync(0);
+      said.push(block.status());
+    }
+    expect(said.map((words) => words.trim())).toEqual([
+      "Copied command",
+      "Copied command",
+      "Copied command",
+    ]);
+    // A live region says words again only when they change.
+    expect(said[1]).not.toBe(said[0]);
+    expect(said[2]).not.toBe(said[1]);
+  });
+
+  it("says at once that a refused copy left the command selected, even right after one that copied", async () => {
+    vi.useFakeTimers();
+    const block = commandBlock();
+    block.press();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(block.status()).toBe("Copied command");
+    await vi.advanceTimersByTimeAsync(500);
+    results.push("manual");
+    block.press();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(block.status()).toBe("The command is selected. Copy it with your keyboard.");
+    expect(block.checked()).toBe(false);
   });
 });

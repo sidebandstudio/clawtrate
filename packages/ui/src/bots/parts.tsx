@@ -125,9 +125,8 @@ export function CommandBlock({
   label: string;
   onCopied?: () => void;
 }) {
-  // The status line says "Copied" while the check shows, so a second copy is said again.
   const [manual, setManual] = useState(false);
-  const { copied, copy: copyNow } = useCopied();
+  const { copied, press, copy: copyNow } = useCopied();
   const codeRef = useRef<HTMLElement>(null);
   const copy = async () => {
     const result = await copyNow(command);
@@ -162,8 +161,10 @@ export function CommandBlock({
         </button>
       </div>
       <p className="visually-hidden" role="status">
+        {/* Said again on every copy: words that didn't change wouldn't be, so each other copy's
+            end in a no-break space, which nothing reads. */}
         {copied
-          ? "Copied command"
+          ? `Copied command${press % 2 === 0 ? "\u00a0" : ""}`
           : manual
             ? "The command is selected. Copy it with your keyboard."
             : ""}
