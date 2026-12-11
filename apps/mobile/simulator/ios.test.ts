@@ -12418,7 +12418,8 @@ describe("the iOS app", () => {
           );
           await shoot(`engine-join-review-${tag}`, "dark");
           // The picture can take minutes on a hosted runner and a code lasts five from when it is
-          // made: back to the paste page, and join with a code made just now.
+          // made: back to the paste page, and join with a code made just now. Connect is tapped in
+          // the same flow that types it, since starting a flow can take minutes too (#2261).
           const joined = await engineLink(engine.url, engine.credential);
           await withSetupCode(`engine-join-fresh-${tag}`, joined, () =>
             steps(`engine-join-fresh-${tag}`, [
@@ -12427,11 +12428,11 @@ describe("the iOS app", () => {
               tap({ id: "setup-code-back" }),
               waitFor({ id: "setup-code-field" }),
               ...enter(tag, joined),
+              scrollTo({ id: "connect-setup-code" }, "DOWN"),
+              tap({ id: "connect-setup-code" }),
             ]),
           );
           await steps(`engine-join-home-${tag}`, [
-            scrollTo({ id: "connect-setup-code" }, "DOWN"),
-            tap({ id: "connect-setup-code" }),
             waitFor({ id: "home" }, 120_000),
             waitFor({ id: `bot-${ada}` }, 60_000),
           ]);

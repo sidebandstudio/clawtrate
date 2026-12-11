@@ -2668,21 +2668,26 @@ describe("stopping a release while it builds", () => {
 });
 
 describe("the beta's release notes", () => {
-  it("say how OpenClaw is set up or found, then what comes after connecting, each its own paragraph before the digests", () => {
+  it("say where to install it, then the digests, and nothing about setting up or connecting to a gateway", () => {
     const notes = releaseNotes("0.2.0-beta.1", "0123456789abcdef", [
       { name: "Clawtrate-0.2.0-beta.1-mac-arm64.zip", sha256: "a".repeat(64) },
     ]);
     const lines = notes.split("\n");
-    const start = lines.indexOf("SHA-256:") - 4;
-    expect(lines.slice(start, start + 5)).toEqual([
-      'If OpenClaw is not on your Mac, choose "Set up OpenClaw here" and confirm once when asked. Clawtrate downloads and installs OpenClaw for your account, starts it, and connects in two to four minutes with nothing to type. If OpenClaw is already running on your Mac, Clawtrate finds it and connects with one click. For OpenClaw on another computer, enter that gateway\'s address and token under "Advanced".',
-      "",
-      'Once connected, "Connect an account" opens if needed so you can pick a provider and sign in. Choose an account if you have several, then keep or change the suggested bot name. "Create bot" sends one real request through your account to test it before opening the first conversation.',
+    const start = lines.indexOf("SHA-256:") - 3;
+    expect(lines.slice(start, start + 4)).toEqual([
+      "Install it from https://clawtrate.dev, or choose Check for Updates in a beta already installed.",
+      "Apple silicon takes the arm64 zip and Intel Macs the x64 zip. Both are signed with a Developer ID and notarized by Apple.",
       "",
       "SHA-256:",
     ]);
     expect(lines[start - 1]).toBe("");
-    expect(notes).not.toContain("doesn't connect to it by itself");
+    for (const gone of [
+      "Set up OpenClaw here",
+      "Connect an account",
+      "gateway",
+      "doesn't connect to it by itself",
+    ])
+      expect(notes).not.toContain(gone);
   });
 });
 
