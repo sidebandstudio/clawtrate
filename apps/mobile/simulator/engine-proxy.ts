@@ -1,6 +1,8 @@
-// A loopback proxy to the check's engine, which a check cuts (every socket closed, nothing
-// listening) and restores at the same port. The engine lets in only its own address, so each
-// request's head names the engine's address, in its Host and Origin, instead of the proxy's.
+// A loopback proxy to the check's engine socket, which a check cuts (every socket closed, nothing
+// listening) and restores at the same port. It passes WebSockets only: each connection's one
+// request is the socket's upgrade, whose head names the engine's address, in its Host and Origin,
+// instead of the proxy's, since the engine lets in only its own; after it come frames. A connection
+// that asks for anything else is closed unanswered.
 import { createServer, Socket, type Server } from "node:net";
 
 export class EngineProxy {
@@ -51,7 +53,7 @@ export class EngineProxy {
         });
       }
       upstream.connect(this.#target, "127.0.0.1");
-      // The request's head goes upstream naming the engine's address, then the rest as it comes.
+      // The upgrade's head goes upstream naming the engine's address, then the frames as they come.
       let held = Buffer.alloc(0);
       const rename = (chunk: Buffer) => {
         held = Buffer.concat([held, chunk]);
@@ -61,6 +63,11 @@ export class EngineProxy {
         const at = end < 0 ? held.length : end;
         const sent = held.subarray(0, at).toString("latin1");
         this.heads.push(sent);
+        if (!/\r\nupgrade:[ \t]*websocket[ \t]*\r\n/i.test(`${sent}\r\n`)) {
+          client.destroy();
+          upstream.destroy();
+          return;
+        }
         const head = sent.replaceAll(`127.0.0.1:${this.port}`, `127.0.0.1:${this.#target}`);
         upstream.write(Buffer.concat([Buffer.from(head, "latin1"), held.subarray(at)]));
         client.pipe(upstream);
