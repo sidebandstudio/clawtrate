@@ -28,6 +28,9 @@ import {
 
 export { GATEWAY_CHOICE } from "./words.ts";
 
+/** A line said among others, joined by commas: without its own full stop. */
+const sayAlong = (line: string | undefined) => line?.replace(/\.$/, "");
+
 export function AccountTitle({
   account,
   accounts,
@@ -196,7 +199,7 @@ export function AccountChoices({
               const state = unready(account);
               const name = (
                 account.title !== undefined
-                  ? [account.title, account.detail, state]
+                  ? [account.title, sayAlong(account.detail), state]
                   : [accountName(account, accounts), line.kind, line.state?.word, line.users]
               )
                 .filter(Boolean)
@@ -342,7 +345,7 @@ export function AccountRow({
   const own = account.title !== undefined;
   const spoken = (
     own
-      ? [account.title, account.detail, state.word]
+      ? [account.title, sayAlong(account.detail), state.word]
       : [name, line.kind, line.state?.word, line.users]
   )
     .filter(Boolean)

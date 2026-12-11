@@ -146,6 +146,11 @@ describe("accounts' words on the engine", () => {
       "Not on this Mac",
       "Not signed in",
     ]);
+    // The line under a program that isn't there doesn't place it on this Mac.
+    expect(accounts.accounts.map((each) => each.detail)).toEqual([
+      "Through Codex.",
+      "Through Claude Code on this Mac.",
+    ]);
     // Neither is offered to the first bot.
     expect(firstBotModel(accounts, null)).toBeNull();
     // New bot names the agents as the client does.
