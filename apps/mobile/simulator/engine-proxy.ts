@@ -8,7 +8,11 @@ export class EngineProxy {
   readonly #sockets = new Set<Socket>();
   readonly #target: number;
   port = 0;
-  /** Each connection's request head, as the app sent it, in the order they came. */
+  /**
+   * Each connection's first request head, as the app sent it, in the order they came. Only that
+   * head is read and renamed: enough while every connection is an upgrade to the engine's socket,
+   * which has no second request (F-557's check asserts it of each head here).
+   */
   readonly heads: string[] = [];
 
   constructor(target: number) {
