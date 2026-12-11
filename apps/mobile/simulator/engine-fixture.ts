@@ -2,7 +2,7 @@
 // instead of a development gateway. The real engine in a home of its own, its bots' agent
 // scripted, and an owner's secret made for this run alone.
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { WebSocket } from "ws";
@@ -14,6 +14,7 @@ import {
   type AgentModel,
   type AgentSession,
   type OpenSessionInput,
+  type ScriptStep,
   type ToolServer,
 } from "../../../packages/agents/src/index.ts";
 import { isTerminal, type BridgeSession, type ClawtrateState } from "@clawtrate/core";
@@ -70,6 +71,14 @@ export const ENGINE_DRAFTER = "Drafts replies about the garden for other places.
 /** A reply with a draft for X in it, marked as the guide teaches (`drafts.ts`). */
 export const ENGINE_DRAFT_REPLY =
   "Here's one for the thread.\n\nDraft reply for X\n\nIn reply to Ivy Marsh (@ivy)\n\n> Raised beds aren't worth the wood. Change my mind.\n\nMine warm up a week sooner in spring, and the weeds gave up first.\n\nEnd draft\n\nWant it shorter?";
+
+/**
+ * The job of a bot whose every reply is a Markdown file in its folder, the one its message names
+ * (`notes.md`, say), after `ENGINE_READ_STEPS`.
+ */
+export const ENGINE_READER = "Reads its notes back, word for word.";
+/** The commands each of its turns shows it ran, before it answers. */
+export const ENGINE_READ_STEPS = ["cat AGENTS.md", "ls"];
 
 /** A task's second message that has its bot hand over `HANDED`, a picture and a file. */
 export const ENGINE_HAND_OVER = "Send me the chart and the notes";
@@ -169,6 +178,7 @@ class LookedAgent extends ScriptedAgent {
     const own = input?.instructions.split("The other bots here:")[0] ?? "";
     if (own.includes(ENGINE_TALKER)) return this.#talker.openSession(input);
     if (own.includes(ENGINE_DRAFTER)) return this.#drafter.openSession(input);
+    if (input !== undefined && own.includes(ENGINE_READER)) return reader(input);
     const session = await super.openSession(input);
     const server = input?.toolServer;
     if (input === undefined || server === undefined) return session;
@@ -200,6 +210,26 @@ class LookedAgent extends ScriptedAgent {
     };
     return session;
   }
+}
+
+/** A reader's session: each turn's script is made as the turn starts, from the file it names. */
+async function reader(input: OpenSessionInput): Promise<AgentSession> {
+  const turns: ScriptStep[][] = [];
+  const session = await new ScriptedAgent({ turns }).openSession(input);
+  const start = session.startTurn.bind(session);
+  session.startTurn = (turn) => {
+    const name = /[\w-]+\.md\b/.exec(turn.text)?.[0] ?? "notes.md";
+    const steps = ENGINE_READ_STEPS.map((title, i): ScriptStep => ({
+      type: "work",
+      id: `read-${turns.length}-${i}`,
+      kind: "command",
+      title,
+      status: "completed",
+    }));
+    turns.push([...steps, { type: "say", pieces: [readFileSync(join(input.cwd, name), "utf8")] }]);
+    return start(turn);
+  };
+  return session;
 }
 
 const WAIT_MS = 15 * 60_000;
@@ -410,6 +440,27 @@ export function engineCommand(
   payload: Record<string, unknown>,
 ) {
   return asOwner(url, credential, (client) => client.command(name, payload));
+}
+
+/** Writes a new file in the bot's own folder, as the owner does on the computer. */
+export function engineFile(
+  url: string,
+  credential: string,
+  botId: string,
+  name: string,
+  text: string,
+) {
+  return asOwner(url, credential, (client) =>
+    client.call("bot.file.write", { botId, name, text, hash: null }),
+  );
+}
+
+/** Sends the task a message as its owner. */
+export function engineSend(url: string, credential: string, key: string, text: string) {
+  return asOwner(url, credential, async (_client, session) => {
+    await session.apply({ type: "openSession", key });
+    await session.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
+  });
 }
 
 /**
