@@ -816,4 +816,45 @@ describe("the engine's connection screens", () => {
     expect(dropped[0]!.label).toMatch(/^Connect to /);
     expect(dropped.map((step) => step.fill)).not.toContain(c.warn);
   });
+
+  it("F-003: a typed address nobody answers keeps its step under way while it dials again, and says what happened", async () => {
+    const gateway = {
+      gateways: {
+        store: { subscribe: () => () => {}, entries: () => [] },
+        subscribe: () => () => {},
+        status: () => ({ busy: false, problem: null }),
+      },
+      client: { state: initialState },
+    } as unknown as Partial<Runtime>;
+    const unanswered = {
+      code: "UNREACHABLE",
+      message: `Nothing answered at ${tailnet}.`,
+      hint: "Check that the gateway is running and that the address is right.",
+    };
+    const draws = (status: ConnectionState["status"]) =>
+      draw(
+        createElement(Setup, {
+          connection: { ...connection, status, error: unanswered, retryAt: null },
+          discovery: initialState.discovery,
+          onAnother: () => {},
+        }),
+        gateway,
+      );
+    const first = (renderer: ReactTestRenderer) =>
+      renderer.root.findByProps({ testID: "setup-step-0" }).props as {
+        accessibilityLabel: string;
+        accessibilityState: { selected: boolean };
+      };
+    const dialling = await draws("connecting");
+    expect(first(dialling)).toMatchObject({
+      accessibilityLabel: `Connecting to ${tailnet}, trying again now`,
+      accessibilityState: { selected: true },
+    });
+    expect(texts(dialling).join(" ")).toContain(`Nothing answered at ${tailnet}.`);
+    const stopped = await draws("error");
+    expect(first(stopped)).toMatchObject({
+      accessibilityLabel: `Connect to ${tailnet}`,
+      accessibilityState: { selected: false },
+    });
+  });
 });

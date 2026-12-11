@@ -271,12 +271,14 @@ export type SetupStep = {
 /**
  * Setting up a gateway, one step at a time: connecting, pairing this device,
  * loading its bots (F-003). The app opens as soon as the bots have loaded. Once
- * the screen shows a failure nothing is under way, so the step that was goes
- * back to its name.
+ * the attempt has stopped (`failed`) nothing is under way, so the step that was
+ * goes back to its name. An attempt nobody answered is still under way while the
+ * connection dials again by itself, and its step says when.
  */
 export function setupSteps(
   connection: ConnectionState,
   loadingBots: boolean,
+  now: number,
   failed = false,
 ): SetupStep[] {
   const gateway = pairingGateway(connection);
@@ -287,7 +289,13 @@ export function setupSteps(
       ? { state: "done", label: `Connected to ${gateway}` }
       : failed
         ? { state: "pending", label: `Connect to ${gateway}` }
-        : { state: "current", label: `Connecting to ${gateway}` },
+        : {
+            state: "current",
+            label:
+              connection.error === null
+                ? `Connecting to ${gateway}`
+                : `Connecting to ${gateway}, trying again${countdownWords(connection.retryAt, now)}`,
+          },
     loadingBots || (connection.paired && !pairing)
       ? { state: "done", label: "This device is paired" }
       : pairing && !failed
