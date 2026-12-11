@@ -227,8 +227,8 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
     expect(JSON.parse(pullRequest!)).toEqual(["pr"]);
     expect(JSON.parse(otherwise!)).toEqual([...numbered, "duo"]);
     expect(PR_CHECKS.length).toBeGreaterThan(0);
-    // The pull request's job within an hour; every other within three.
-    expect(simulator["timeout-minutes"]).toBe("${{ matrix.job == 'pr' && 90 || 180 }}");
+    // The pull request's job within two hours; every other within three.
+    expect(simulator["timeout-minutes"]).toBe("${{ matrix.job == 'pr' && 120 || 180 }}");
   });
 
   it("installs no OpenClaw for a pull request, whose checks start no development gateway", () => {

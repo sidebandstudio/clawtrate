@@ -160,7 +160,7 @@ describe("the iOS job lists", () => {
     expect(job).toContain(
       `(github.event_name == 'pull_request' && '["pr"]' || '[${numbered}, "duo"]')`,
     );
-    expect(job).toContain("timeout-minutes: ${{ matrix.job == 'pr' && 90 || 180 }}");
+    expect(job).toContain("timeout-minutes: ${{ matrix.job == 'pr' && 120 || 180 }}");
     expect(job).toContain("CLAWTRATE_IOS_DEVICE_TYPE=iPhone Duo");
     expect(job).toContain("CLAWTRATE_IOS_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-1");
     expect(job).toContain("fail-fast: false");
@@ -219,7 +219,7 @@ describe("the pull-request set", () => {
   it("holds at most 4 checks", () => {
     expect(
       PR_CHECKS.length,
-      "Swap a check into PR_CHECKS for another, never add one on: a pull request's iOS job builds and runs these checks within 90 minutes on GitHub's runner",
+      "Swap a check into PR_CHECKS for another, never add one on: a pull request's iOS job builds and runs these checks within 120 minutes on GitHub's runner",
     ).toBeLessThanOrEqual(4);
   });
 

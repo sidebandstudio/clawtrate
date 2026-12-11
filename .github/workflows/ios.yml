@@ -2,7 +2,7 @@ name: iOS
 
 # What runs when:
 # - A pull request runs one Simulator job, "pr": the few engine checks jobs.ts's PR_CHECKS names,
-#   within 90 minutes. They start no development gateway, so the job installs no OpenClaw. It runs
+#   within 120 minutes. They start no development gateway, so the job installs no OpenClaw. It runs
 #   when a pull request changes the iPhone app, this workflow, the engine packages the phone runs
 #   on, or a file the checks import from elsewhere (test/ci-ios-gate.test.ts checks that list).
 # - The 09:00 nightly, the 06:00 nightly and a run started by hand run every check: six numbered
@@ -131,9 +131,10 @@ jobs:
       matrix:
         job: ${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '["pr"]' || '[1, 2, 3, 4, 5, 6, "duo"]')) }}
     # A numbered job: about 1.25 times the longest seen on GitHub's runner, 143 minutes on a loaded
-    # one. The pull request's job: about 1.3 times the 69 minutes its three checks need on a slow
-    # runner (build 12, boot 8, checks 45); past 90 its set gets shorter.
-    timeout-minutes: ${{ matrix.job == 'pr' && 90 || 180 }}
+    # one. The pull request's job: about 1.25 times the 95 minutes it needs on GitHub's runner
+    # (set-up, build and boot 23; Home lists 15 and hidden controls 15, measured in run 48681703609;
+    # the join check's 26 flows about 43); past 120 its set gets shorter.
+    timeout-minutes: ${{ matrix.job == 'pr' && 120 || 180 }}
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       CLAWTRATE_IOS_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-27-0
