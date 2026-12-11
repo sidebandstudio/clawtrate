@@ -186,6 +186,7 @@ import {
   chatReplyIdentity,
   chatRows,
   runningWords,
+  wantsEarlier,
 } from "../transcript.ts";
 import { withRunActivity, type ConversationRow } from "../presentation/run-activity.ts";
 import {
@@ -278,6 +279,9 @@ function redactRow(
 
 /** Within this distance of the end, new content is followed. */
 const NEAR_END = 96;
+
+/** Within this distance of the top, the page before what is shown is read: the desktop's. */
+const EARLIER_AT = 400;
 
 /** The title's key among the rows whose places are kept. */
 const TASK_LINE = "task-line";
@@ -962,6 +966,31 @@ export function Chat({
   const place = useRef<ReadingPlace | null>(null);
   const scrollY = useRef(0);
   const returning = useRef<Returning>(null);
+  // The page before what is shown, read as the reader nears the top, one read at a time. By itself,
+  // with no scroll, only once for each first message: a read that brought nothing isn't repeated.
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const askingEarlier = useRef(false);
+  const askedEarlierFor = useRef<string | null>(null);
+  // An item's id ends in its place in the history, which rows added above change.
+  const identity = (id: string | undefined) => id?.replace(/:\d+$/, "") ?? "";
+  const firstItem = identity(transcript?.items[0]?.id);
+  const lastItem = identity(transcript?.items.at(-1)?.id);
+  // The first and last messages and the loading line as last laid out: rows added above, or the
+  // line, keep the reader as far from the end as they were.
+  const shownEnds = useRef({ first: "", last: "", loading: false });
+  const askEarlier = (byItself: boolean) => {
+    if (askingEarlier.current || !transcript || !wantsEarlier(transcript)) return;
+    if (byItself && askedEarlierFor.current === firstItem) return;
+    askedEarlierFor.current = firstItem;
+    askingEarlier.current = true;
+    setLoadingEarlier(true);
+    void send({ type: "loadEarlier", key: task.key })
+      .catch(() => {})
+      .finally(() => {
+        askingEarlier.current = false;
+        setLoadingEarlier(false);
+      });
+  };
   const [visibleBotFiles, setVisibleBotFiles] = useState<ReadonlySet<string>>(() => new Set());
   // The messages with files that have been on screen: their pictures are read.
   const [onScreen, setOnScreen] = useState<ReadonlySet<string>>(() => new Set());
@@ -1542,6 +1571,16 @@ export function Chat({
             {tryAgain("refresh-try-again")}
           </View>
         )}
+        {loadingEarlier && (
+          <Txt
+            testID="earlier-loading"
+            size={S["text-sm"]}
+            color="text-faint"
+            style={{ paddingHorizontal: 14, textAlign: "center" }}
+          >
+            {W.loadingEarlier}
+          </Txt>
+        )}
         {rows.map((row, index) => {
           const parentId = (row.kind === "user" || row.kind === "bot") && row.messageId;
           const count = parentId ? (actions.threads.get(parentId)?.count ?? 0) : 0;
@@ -1917,6 +1956,7 @@ export function Chat({
             if (end || heading.current) followedAt.current = contentOffset.y;
             setAtEnd(end);
             scrollY.current = contentOffset.y;
+            if (contentOffset.y < EARLIER_AT) askEarlier(false);
             place.current = keptPlace(
               returning.current,
               place.current,
@@ -1980,6 +2020,16 @@ export function Chat({
           }}
           onContentSizeChange={(contentWidth, height) => {
             setContentHeight(height);
+            const ends = shownEnds.current;
+            shownEnds.current = { first: firstItem, last: lastItem, loading: loadingEarlier };
+            const fromEnd = extent.current.content - scrollY.current;
+            const keptAt =
+              !showingInfo &&
+              !following.current &&
+              ends.last === lastItem &&
+              (ends.first !== firstItem || ends.loading !== loadingEarlier)
+                ? Math.max(0, height - fromEnd)
+                : null;
             const grew = height > extent.current.content;
             extent.current = { ...extent.current, content: height, contentWidth };
             // A held event isn't followed, so content that comes in below it shows
@@ -2027,8 +2077,17 @@ export function Chat({
                 );
               });
             }
+            if (keptAt !== null && keptAt !== scrollY.current) {
+              scroller.current?.scrollTo({ y: keptAt, animated: false });
+              scrollY.current = keptAt;
+            }
             settle();
             bringTarget();
+            // A top already in view, or one the end it follows will show, asks with no scroll.
+            const top = following.current
+              ? Math.max(0, height - extent.current.view)
+              : scrollY.current;
+            if (!showingInfo && top < EARLIER_AT) askEarlier(true);
           }}
         >
           <View

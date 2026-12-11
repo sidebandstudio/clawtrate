@@ -28,6 +28,7 @@ async function openHost(page: Page, dir: string, stops: (() => Promise<unknown>)
   const local = (await startHostRuntime({
     kind: "web",
     displayName: "Clawtrate Web",
+    version: "0.2.0",
     engine: { home: join(dir, "here"), agents: lookingAgents(), env: {} },
   })) as EngineHostRuntime;
   stops.push(() => local.stop());

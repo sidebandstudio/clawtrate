@@ -24,7 +24,7 @@ import { MAX_MEMORY_BYTES, type MemoryDocument, type MemoryList } from "./memory
 import type { TaskNameOutcome } from "./task-names.ts";
 import type { BotVoiceAnswer } from "./voice.ts";
 import type { BotGuidesAnswer } from "./guides.ts";
-import type { DesktopUpdates } from "./desktop-updates.ts";
+import type { DesktopUpdates, UpdateTrack } from "./desktop-updates.ts";
 import type { ChatLinkDelivery } from "./chat-link.ts";
 import type { LinkedThread } from "./thread-link.ts";
 import type { DesktopNotifications } from "./notifications.ts";
@@ -1558,6 +1558,11 @@ export type HostInfo = {
   gatewayBefore?: GatewayBefore;
   /** The host runs on Clawtrate's engine, from its start: no gateway, address or token is asked. */
   engine?: true;
+  /**
+   * The update track this build runs on, as the desktop host's update service read it at start.
+   * Here so a Beta numbered with three numbers says Beta before, or without, an update reading.
+   */
+  runningTrack?: UpdateTrack;
 };
 
 /** Where an install's OpenClaw gateway ran: this computer, or the host its saved address names. */

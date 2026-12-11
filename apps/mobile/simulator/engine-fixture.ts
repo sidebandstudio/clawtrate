@@ -26,6 +26,12 @@ import {
 } from "../../../packages/engine-client/src/index.ts";
 import { startEngine } from "../../../packages/engine/src/index.ts";
 import { pairLink } from "../../../packages/engine/src/serve.ts";
+import {
+  ATTACH_NOTE,
+  ATTACH_PDF_PATH,
+  ATTACH_TEXT_PATH,
+  reviewsDraftPdf,
+} from "../../../tools/dev-gateway/src/scripted-files.ts";
 
 /** The name the test engine gives its computer, as the phone shows it. */
 export const ENGINE_COMPUTER = "Garden Mac";
@@ -81,6 +87,24 @@ export const ENGINE_NOTER = "Notes down what it is told.";
 export const ENGINE_READER = "Reads its notes back, word for word.";
 /** The commands each of its turns shows it ran, before it answers. */
 export const ENGINE_READ_STEPS = ["cat AGENTS.md", "ls"];
+/**
+ * The job of a bot each of whose turns makes `ENGINE_CHANGED` in its folder, saying
+ * `ENGINE_CHANGED_TEXT`, shows the change, then answers `ENGINE_REPLY`.
+ */
+export const ENGINE_CHANGER = "Clears out old caches and notes what it cleared.";
+export const ENGINE_CHANGED = "changes/2026-transcode-cache.md";
+export const ENGINE_CHANGED_TEXT = "Cleared transcode cache\n";
+/**
+ * The job of a bot whose every reply is `ENGINE_FILED`, after which it writes in its own folder and
+ * hands over each of `FILED` that the message's last line names by its path (`engineHandOver`).
+ */
+export const ENGINE_FILER = "Hands over the files it is asked for.";
+export const ENGINE_FILED = "Here are the files you asked for.";
+/** What a filer writes, by its path in its folder: a two-page PDF and a short note. */
+export const FILED: Readonly<Record<string, string>> = {
+  [ATTACH_PDF_PATH]: reviewsDraftPdf(),
+  [ATTACH_TEXT_PATH]: ATTACH_NOTE,
+};
 
 /** A task's second message that has its bot hand over `HANDED`, a picture and a file. */
 export const ENGINE_HAND_OVER = "Send me the chart and the notes";
@@ -114,6 +138,88 @@ export const OFFERED: readonly AgentCommand[] = [
   { name: "weeding", kind: "skill", description: "Pull the weeds." },
   { name: "review", kind: "command", description: "Review the changes" },
 ];
+
+/** A command the bot's agent ran, and what it printed. */
+const ran = (id: string, command: string, output: string): ScriptStep => ({
+  type: "work",
+  id,
+  kind: "command",
+  title: command,
+  detail: output,
+  status: "completed",
+});
+const say = (text: string): ScriptStep => ({ type: "say", pieces: [text] });
+/** What reading the bot's instructions printed. */
+export const ENGINE_INSTRUCTIONS = "# Agents\n\nLook after the garden, one bed at a time.";
+/** The job of a bot whose agent lists its folder and reads its instructions, then says so. */
+export const ENGINE_WORKER = "Shows its work in the garden.";
+export const ENGINE_WORKED =
+  "I listed my folder and read my instructions. Both steps are shown above.";
+/** The job of a bot whose agent reads its instructions, then says so. */
+export const ENGINE_LOOKER = "Reads up before it digs.";
+export const ENGINE_LOOKED = "I read my instructions.";
+/** The job of a bot whose agent reads its instructions, then asks `ENGINE_BED` and waits. */
+export const ENGINE_WORK_ASKER = "Reads up, then asks which bed comes first.";
+export const ENGINE_BED = "Which bed should I water first?";
+/** The job of a bot whose agent asks to run `ENGINE_TO_APPROVE` and waits for the approval. */
+export const ENGINE_APPROVER = "Asks before it clears anything away.";
+export const ENGINE_TO_APPROVE = "rm -rf build";
+
+/** Each job's turns, for a bot whose own job it is. */
+const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map([
+  [
+    ENGINE_WORKER,
+    [
+      [
+        ran("listed", "ls", "AGENTS.md\nSOUL.md\nskills"),
+        ran("read", "cat AGENTS.md", ENGINE_INSTRUCTIONS),
+        say(ENGINE_WORKED),
+      ],
+    ],
+  ],
+  [ENGINE_LOOKER, [[ran("read", "cat AGENTS.md", ENGINE_INSTRUCTIONS), say(ENGINE_LOOKED)]]],
+  [
+    ENGINE_WORK_ASKER,
+    [
+      [
+        ran("read", "cat AGENTS.md", ENGINE_INSTRUCTIONS),
+        {
+          type: "ask",
+          id: "bed",
+          kind: "question",
+          prompt: ENGINE_BED,
+          options: [
+            { id: "beans", label: "The beans" },
+            { id: "roses", label: "The roses" },
+          ],
+        },
+        say("Watering that one first."),
+      ],
+    ],
+  ],
+  [
+    ENGINE_APPROVER,
+    [
+      [
+        { type: "work", id: "clear", kind: "command", title: ENGINE_TO_APPROVE },
+        {
+          type: "ask",
+          id: "clear",
+          kind: "approval",
+          prompt: `Run ${ENGINE_TO_APPROVE}?`,
+          options: [
+            { id: "accept", label: "Allow" },
+            { id: "decline", label: "Deny" },
+          ],
+        },
+        say("Cleared."),
+      ],
+    ],
+  ],
+]);
+
+/** The job of a bot whose agent reads its instructions, then won't run on the bot's model. */
+export const ENGINE_REFUSER = "Reads up, then stops short of the planting.";
 
 /** A question the agent asks, with the routes it offers. */
 export const ENGINE_ROUTE = "Which route should I plan for Saturday?";
@@ -210,8 +316,9 @@ async function makeAndRename(server: ToolServer) {
 /**
  * A scripted agent whose program a look finds signed in, with its models. A session of a bot with
  * the talker's job runs the talker's script instead, and one with the drafter's job the drafter's:
- * its own job, not another bot's the engine names to it, and an asker's that asker's. A turn asked
- * for `ENGINE_HAND_OVER` hands its files over while its pause holds it, then goes on to its end. One asked for
+ * its own job, not another bot's the engine names to it, and an asker's that asker's. One with a
+ * job in `SCRIPTS` runs that job's. A turn asked for `ENGINE_HAND_OVER` hands its files over while
+ * its pause holds it, then goes on to its end. One asked for
  * `ENGINE_SET_UP_SKILLS` leaves the bot its skills (`leaveSkills`) and offers `OFFERED`.
  */
 class LookedAgent extends ScriptedAgent {
@@ -220,6 +327,14 @@ class LookedAgent extends ScriptedAgent {
       [
         { type: "say", pieces: [ENGINE_LONG_REPLY] },
         { type: "commands", commands: ENGINE_SKILLS },
+      ],
+    ],
+  });
+  readonly #refuser = new ScriptedAgent({
+    turns: [
+      [
+        { type: "work", id: "read", kind: "command", title: "cat AGENTS.md", status: "completed" },
+        { type: "end", outcome: "failed", failure: { kind: "model_refused" } },
       ],
     ],
   });
@@ -242,10 +357,15 @@ class LookedAgent extends ScriptedAgent {
     const own = input?.instructions.split("The other bots here:")[0] ?? "";
     if (own.includes(ENGINE_TALKER)) return this.#talker.openSession(input);
     if (own.includes(ENGINE_DRAFTER)) return this.#drafter.openSession(input);
+    if (input !== undefined && own.includes(ENGINE_CHANGER)) return changer(input);
+    if (own.includes(ENGINE_REFUSER)) return this.#refuser.openSession(input);
     if (input !== undefined && own.includes(ENGINE_NOTER)) return noter(input);
     if (input !== undefined && own.includes(ENGINE_READER)) return reader(input);
+    if (input !== undefined && own.includes(ENGINE_FILER)) return filer(input);
     if (own.includes(ENGINE_ASKER)) return this.#asker.openSession(input);
     if (own.includes(ENGINE_LONG_ASKER)) return this.#longAsker.openSession(input);
+    const script = [...SCRIPTS].find(([job]) => own.includes(job));
+    if (script) return new ScriptedAgent({ turns: script[1] }).openSession(input);
     const session = await super.openSession(input);
     const server = input?.toolServer;
     if (input === undefined || server === undefined) return session;
@@ -296,6 +416,30 @@ async function noter(input: OpenSessionInput): Promise<AgentSession> {
   return session;
 }
 
+/** A changer's session: each turn makes its file in the bot's folder and shows it made it. */
+async function changer(input: OpenSessionInput): Promise<AgentSession> {
+  const turns: ScriptStep[][] = [];
+  const session = await new ScriptedAgent({ turns }).openSession(input);
+  const start = session.startTurn.bind(session);
+  session.startTurn = (turn) => {
+    mkdirSync(dirname(join(input.cwd, ENGINE_CHANGED)), { recursive: true });
+    writeFileSync(join(input.cwd, ENGINE_CHANGED), ENGINE_CHANGED_TEXT);
+    turns.push([
+      {
+        type: "work",
+        id: `cache-${turns.length}`,
+        kind: "file_change",
+        title: ENGINE_CHANGED,
+        status: "completed",
+        changes: [{ path: ENGINE_CHANGED, kind: "made" }],
+      },
+      { type: "say", pieces: [ENGINE_REPLY] },
+    ]);
+    return start(turn);
+  };
+  return session;
+}
+
 /** A reader's session: each turn's script is made as the turn starts, from the file it names. */
 async function reader(input: OpenSessionInput): Promise<AgentSession> {
   const turns: ScriptStep[][] = [];
@@ -315,6 +459,45 @@ async function reader(input: OpenSessionInput): Promise<AgentSession> {
       { type: "say", pieces: [readFileSync(join(input.cwd, "memory", name), "utf8")] },
     ]);
     return start(turn);
+  };
+  return session;
+}
+
+/**
+ * A filer's session: each turn says `ENGINE_FILED`, then, while its pause holds it, writes in its
+ * folder and hands over with the engine's `send_file` each of `FILED` the message's last line names,
+ * and goes on to its end. The owner can write only a bot's own text files, so the bot writes these.
+ */
+async function filer(input: OpenSessionInput): Promise<AgentSession> {
+  const turns: ScriptStep[][] = [];
+  const session = await new ScriptedAgent({ clock, turns }).openSession(input);
+  const server = input.toolServer;
+  const start = session.startTurn.bind(session);
+  session.startTurn = async (turn) => {
+    turns.push([
+      { type: "say", pieces: [ENGINE_FILED] },
+      { type: "pause", ms: WAIT_MS },
+    ]);
+    const before = pauses.length;
+    await start(turn);
+    const wake = pauses.length > before ? pauses[pauses.length - 1] : undefined;
+    if (wake === undefined) return;
+    const paths =
+      turn.text
+        .trim()
+        .split("\n")
+        .pop()
+        ?.match(/[\w-]+(?:\/[\w-]+)*\.\w+/g) ?? [];
+    void (async () => {
+      if (server === undefined) throw new Error("The session has no tool server.");
+      for (const path of paths.filter((each) => each in FILED)) {
+        mkdirSync(dirname(join(input.cwd, path)), { recursive: true });
+        writeFileSync(join(input.cwd, path), FILED[path]!);
+        await callTool(server, "send_file", { path });
+      }
+    })()
+      .catch((error: unknown) => console.error(`The hand-over failed: ${String(error)}`))
+      .finally(wake);
   };
   return session;
 }
@@ -554,6 +737,80 @@ export function engineSend(url: string, credential: string, key: string, text: s
 }
 
 /**
+ * Sends the task a message with `files`, as the owner's own client: another device than the
+ * phone's. Each file is put in the task first, as a client puts a person's file.
+ */
+export function engineSendFiles(
+  url: string,
+  credential: string,
+  key: string,
+  text: string,
+  files: readonly { name: string; type: string; bytes: Uint8Array }[],
+) {
+  return asOwner(url, credential, async (client) => {
+    const ids: string[] = [];
+    for (const { name, type, bytes } of files) {
+      const begun = await client.call("file.put.begin", {
+        taskId: key,
+        name,
+        size: bytes.byteLength,
+        type,
+      });
+      const { uploadId } = begun as { uploadId: string };
+      const piece = Buffer.from(bytes).toString("base64");
+      await client.call("file.put.piece", { uploadId, offset: 0, bytes: piece });
+      const ended = (await client.call("file.put.end", { uploadId })) as { fileId: string };
+      ids.push(ended.fileId);
+    }
+    await client.command("message.send", { taskId: key, text, files: ids });
+  });
+}
+
+/**
+ * Asks a filer's task (`ENGINE_FILER`) for the files at `paths` in its bot's folder, as the owner,
+ * once its last turn has ended, and resolves once the bot handed each over and the turn ended.
+ */
+export function engineHandOver(
+  url: string,
+  credential: string,
+  key: string,
+  paths: readonly string[],
+) {
+  return asOwner(url, credential, async (client, session) => {
+    await session.apply({ type: "openSession", key });
+    const runs = (state: ClawtrateState) => state.transcripts[key]?.runs ?? [];
+    const handed = (state: ClawtrateState) =>
+      (state.transcripts[key]?.items ?? []).reduce(
+        (count, item) => count + (item.files?.length ?? 0) + (item.pictures?.length ?? 0),
+        0,
+      );
+    const ended = (state: ClawtrateState) => runs(state).every((run) => isTerminal(run.state));
+    const before = await settled(
+      client,
+      "the task's last turn to end",
+      (state) =>
+        state.transcripts[key]?.status === "ready" &&
+        ended(state) && { files: handed(state), turns: runs(state).length },
+    );
+    await session.apply({
+      type: "sendMessage",
+      key,
+      text: `Send ${paths.join(" and ")}`,
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await settled(
+      client,
+      "the handed-over files",
+      (state) =>
+        handed(state) >= before.files + paths.length &&
+        runs(state).length > before.turns &&
+        ended(state),
+    );
+  });
+}
+
+/**
  * Starts a task for the bot with its first message, as the owner, and resolves with its key. A
  * `label` is its title; without one the engine names it.
  */
@@ -567,6 +824,25 @@ export function engineTask(
   return asOwner(url, credential, async (_client, session) => {
     const { key } = await session.apply({ type: "createTask", botId, text, label });
     return key;
+  });
+}
+
+/**
+ * Sends a noter's task "Note 1" to "Note `count`", one at a time, each once the one before is noted:
+ * past the engine's first page (`FOLLOW_PAGE`, 100 messages) once `count` is over 50.
+ */
+export function engineNotes(url: string, credential: string, key: string, count: number) {
+  return asOwner(url, credential, async (client, session) => {
+    await session.apply({ type: "openSession", key });
+    for (let n = 1; n <= count; n++) {
+      const text = `Note ${n}`;
+      await session.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
+      await settled(client, `"Noted: ${text}"`, (state) =>
+        state.transcripts[key]?.items.some((item) =>
+          item.blocks.some((block) => block.kind === "text" && block.text === `Noted: ${text}`),
+        ),
+      );
+    }
   });
 }
 
@@ -776,6 +1052,25 @@ export function engineSent(url: string, credential: string, key: string) {
         files: (item.attachments ?? []).map((file) => file.fileName),
         links: (item.links ?? []).map((link) => link.key),
       }));
+  });
+}
+
+/** Leaves the bot nothing open, as its owner does: skips its open questions and stops its turns. */
+export function engineLeave(url: string, credential: string, botId: string) {
+  return asOwner(url, credential, async (client, session) => {
+    await settled(client, "the bot's tasks", (state) => state.tasksByBot[botId]);
+    for (const { key } of client.state.tasksByBot[botId] ?? []) {
+      await session.apply({ type: "openSession", key });
+      await settled(
+        client,
+        "the task's history",
+        (state) => state.transcripts[key]?.status === "ready",
+      );
+      for (const { turnId, id, status, kind } of client.record(key)?.requests ?? [])
+        if (status === "open" && kind === "question")
+          await client.command("request.skip", { turnId, requestId: id });
+    }
+    await stopTurns(client, session, botId);
   });
 }
 
