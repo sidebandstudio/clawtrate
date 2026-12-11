@@ -35,7 +35,7 @@ const STEP_STATUS: Record<string, Step["status"]> = {
  * a command is its command line, a file change its path, a search its query. Any other is drawn
  * as the call its title names.
  */
-function callOf(item: WorkItem): { toolName: string | null; args: Record<string, unknown> } {
+export function callOf(item: WorkItem): { toolName: string | null; args: Record<string, unknown> } {
   switch (item.kind) {
     case "command":
       return { toolName: "exec", args: { command: item.title } };

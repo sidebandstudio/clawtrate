@@ -2,6 +2,7 @@
 // output, answered in the shapes a gateway's answers have. Each write held to a stamp is held to it.
 import { MAX_FILE_HITS, type FileSearch, type StepRead } from "@clawtrate/core";
 import type { WorkItem } from "@clawtrate/engine/wire";
+import { callOf } from "../fold/runs.ts";
 import type { Handlers } from "../session.ts";
 import { heldTo } from "./bots.ts";
 
@@ -49,7 +50,13 @@ export const EXTRA_COMMANDS = {
       turnId: held.turnId,
       itemId,
     })) as { item: WorkItem; cut: boolean };
-    const call = { kind: item.kind, title: item.title };
+    // Raw reads a call's arguments under `arguments`: the ones its line was drawn from.
+    const { args } = callOf(item);
+    const call = {
+      kind: item.kind,
+      title: item.title,
+      ...(Object.keys(args).length > 0 ? { arguments: args } : {}),
+    };
     return {
       status: "available",
       raw: { source: "history", runId: item.turnId, call, result: item.detail ?? null },

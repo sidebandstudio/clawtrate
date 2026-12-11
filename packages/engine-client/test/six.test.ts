@@ -122,6 +122,16 @@ describe("a search of a bot's folder, on the engine", () => {
   });
 });
 
+describe("a command's place, on the engine", () => {
+  it("is the engine's computer: its transcript says where commands ran (#2374)", async () => {
+    const { me, key } = await task();
+    await until(me.client, (state) => state.transcripts[key]?.runs[0]);
+    const { connection, transcripts } = me.client.state;
+    expect(connection.computer).toBeTruthy();
+    expect(transcripts[key]?.runsOn).toBe(connection.computer);
+  });
+});
+
 describe("a step's raw output, on the engine", () => {
   it("is the step's whole call and result as the engine kept it", async () => {
     const work: ScriptStep[] = [
@@ -143,7 +153,7 @@ describe("a step's raw output, on the engine", () => {
       raw: {
         source: "history",
         runId: item.turnId,
-        call: { kind: "command", title: "ls -la" },
+        call: { kind: "command", title: "ls -la", arguments: { command: "ls -la" } },
         result: "a.txt\nb.txt",
       },
     });
