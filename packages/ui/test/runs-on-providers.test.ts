@@ -4,13 +4,17 @@
 // on as the record marks it, where a removed one's bots move, and nothing drawn for what the engine
 // does not say (the account's address, Add, Sign in, Usage).
 import {
+  emptyActivity,
   initialState,
+  newRun,
   type Bot,
   type ClawtrateBridge,
   type ClawtrateState,
   type ConnectionState,
   type GatewayAccount,
   type HostInfo,
+  type Run,
+  type Transcript,
 } from "@clawtrate/core";
 import type * as React from "react";
 import { createElement, type ReactElement } from "react";
@@ -34,6 +38,7 @@ import {
   subscriptionGroups,
   subscriptionName,
 } from "../src/bots/runs-on-words.ts";
+import { RunEnding } from "../src/LiveTurn.tsx";
 import { Settings } from "../src/Settings.tsx";
 import { BotSettingsWithUsage } from "../src/usage/BotUsage.tsx";
 
@@ -539,5 +544,101 @@ describe("where new bots start, and where a removed one's bots move", () => {
     expect(movesTo(byId(state, "claude:work"), chosen)?.id).toBe("claude:claude");
     const other = { ...byId(state, "claude:work"), id: "claude:other", label: "Other" };
     expect(movesTo(other, [...chosen, other])?.id).toBe("claude:work");
+  });
+});
+
+describe("a subscription whose folder moved or changed", () => {
+  const owner = { ...connection, scopes: ["read", "operate", "manage", "owner"] };
+  /** The state with Work's folder changed, as the shell says, or not. */
+  const changed = (homeChanged: boolean): ClawtrateState => {
+    const shell = {
+      ...SHELL,
+      subscriptions: SHELL.subscriptions.map((each) =>
+        each.id === "work" ? { ...each, homeChanged } : each,
+      ),
+    };
+    const start = { ...initialState, connection: owner, bots: BOTS };
+    const read = { gatewayId: "gw", target: 1, connectedAt: 9 };
+    return foldAccounts(start, shell, read, NOW);
+  };
+  const settings = (state: ClawtrateState, on: ConnectionState = owner) =>
+    draw(
+      state,
+      createElement(Settings, {
+        connection: on,
+        info,
+        accounts: state.accounts,
+        checkIns: undefined,
+        bots: BOTS,
+        waitingMessages: "",
+        initialSection: "accounts",
+        updateReading: {} as never,
+        onClose: () => {},
+      }),
+    );
+  const confirms = (html: string) => html.match(/data-bs="confirm-home"/g)?.length ?? 0;
+
+  it("folds the record's homeChanged onto that account alone", () => {
+    const state = changed(true);
+    expect(
+      state.accounts.accounts.filter((each) => each.homeChanged).map((each) => each.id),
+    ).toEqual(["claude:work"]);
+    expect(changed(false).accounts.accounts.some((each) => each.homeChanged)).toBe(false);
+  });
+
+  it("says so in its row, amber, with one Confirm, only where the record says so", () => {
+    const html = settings(changed(true));
+    expect(html).toContain(
+      'aria-label="Claude Code\u00a0·\u00a0Work, Its folder has moved or changed. Open."',
+    );
+    expect(html).toContain('<span data-tone="warn">Its folder has moved or changed.</span>');
+    expect(confirms(html)).toBe(1);
+    const unchanged = settings(changed(false));
+    expect(unchanged).not.toContain("Its folder has moved or changed.");
+    expect(confirms(unchanged)).toBe(0);
+  });
+
+  it("offers Confirm only to the owner's own app", () => {
+    const html = settings(changed(true), connection);
+    expect(html).toContain("Its folder has moved or changed.");
+    expect(confirms(html)).toBe(0);
+  });
+
+  it("leaves a chat's failure card as it was: the engine doesn't say which subscription failed", () => {
+    const line =
+      "Work's folder has moved or changed, so this didn't run. Confirm it under Providers.";
+    const run = {
+      ...newRun("run-1", { state: "running", origin: "local", bound: true }, NOW),
+      state: "failed",
+      outcomeKnown: true,
+      endedAt: NOW + 300,
+      error: { message: line, kind: "other" },
+    } as Run;
+    const transcript = {
+      ...emptyActivity,
+      sessionKey: "agent:juniper:task",
+      status: "ready",
+      items: [],
+      runs: [run],
+      outbox: [],
+      error: null,
+      hasMore: false,
+    } as unknown as Transcript;
+    const card = (state: ClawtrateState) =>
+      draw(
+        state,
+        createElement(RunEnding, {
+          run,
+          bot: BOTS[1]!,
+          transcript,
+          taskKey: "agent:juniper:task",
+          connection: state.connection,
+        } as never),
+      );
+    // Juniper runs on Work, whose folder the record says moved.
+    const html = card(changed(true));
+    expect(html).toContain("The reason is under Details.");
+    expect(html).not.toContain("Confirm it under Providers.");
+    expect(html).toBe(card(changed(false)));
   });
 });

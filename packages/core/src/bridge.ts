@@ -769,6 +769,8 @@ export type BridgeCommand =
   | { type: "disconnectAccount"; profileId: string; stamp: GatewayStamp; moveBotsTo?: string }
   /** On the engine: new bots of the account's agent start on it. */
   | { type: "setNewBotsStart"; profileId: string }
+  /** On the engine, the owner's own app: the account's moved or changed folder is still theirs. */
+  | { type: "confirmAccountHome"; profileId: string }
   /** New bot: its name and picture, and the account it runs on (null: the gateway chooses). */
   | {
       type: "createBot";
@@ -1386,6 +1388,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setAccountLabel: void;
   disconnectAccount: void;
   setNewBotsStart: void;
+  confirmAccountHome: void;
   createBot: CreatedBot;
   dismissBotCreation: void;
   sendSetupMessage: { messageId: string; sent?: false };
@@ -2859,6 +2862,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "setNewBotsStart":
       return { type: "setNewBotsStart", profileId: profileId(command.profileId) };
+    case "confirmAccountHome":
+      return { type: "confirmAccountHome", profileId: profileId(command.profileId) };
     case "createBot":
       return {
         type: "createBot",
@@ -4382,7 +4387,8 @@ class ViewerSession implements BridgeSession {
       case "disconnectAccount":
         return client.disconnectAccount(command.profileId, command.stamp);
       case "setNewBotsStart":
-        // Only the engine keeps where new bots start.
+      case "confirmAccountHome":
+        // Only the engine keeps where new bots start, and its subscriptions' folders.
         throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
       case "createBot":
         return client.createBot(
