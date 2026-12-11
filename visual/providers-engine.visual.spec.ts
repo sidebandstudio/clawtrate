@@ -16,12 +16,13 @@ const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
  * Otto on Claude Code's own (Max, 62% left), Marlow on an added Claude Code "Work" (Team, 94%
  * left), Pip on Codex's own (Plus, 12% left); an added Codex "Side project" with no bot. New
  * bots start on Claude Code's own.
- * `signedOut`: Codex's own is signed out. `none`: no subscription at all. An added one carries
- * the engine's longest name, as the engine's client folds it.
+ * `signedOut`: Codex's own is signed out. `none`: no subscription at all. `changed`: Work's folder
+ * has moved or changed, on the owner's own app. An added one carries the engine's longest name, as
+ * the engine's client folds it.
  */
-async function providers(page: Page, signedOut = false, none = false) {
-  const shown = { signedOut, none, nameMax: SUBSCRIPTION_NAME_MAX_CHARS };
-  await page.evaluate(({ signedOut, none, nameMax }) => {
+async function providers(page: Page, signedOut = false, none = false, changed = false) {
+  const shown = { signedOut, none, changed, nameMax: SUBSCRIPTION_NAME_MAX_CHARS };
+  await page.evaluate(({ signedOut, none, changed, nameMax }) => {
     const { clawtrateFixture } = window as unknown as {
       clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
     };
@@ -43,7 +44,12 @@ async function providers(page: Page, signedOut = false, none = false) {
       : [
           account("claude:claude", { plan: "max", startsHere: true }),
           account("codex:codex", { plan: "plus", status: signedOut ? "missing" : "ok" }),
-          account("claude:work", { label: "Work", plan: "team", nameMax }),
+          account("claude:work", {
+            label: "Work",
+            plan: "team",
+            nameMax,
+            ...(changed ? { homeChanged: true as const } : {}),
+          }),
           account("codex:side", { label: "Side project", nameMax }),
         ];
     const now = Date.now();
@@ -86,7 +92,12 @@ async function providers(page: Page, signedOut = false, none = false) {
       });
       return {
         ...state,
-        connection: { ...state.connection, engine: true, computer: "this Mac" },
+        connection: {
+          ...state.connection,
+          engine: true,
+          computer: "this Mac",
+          ...(changed ? { scopes: ["read", "operate", "manage", "owner"] } : {}),
+        },
         accounts: {
           ...state.accounts,
           status: "ready",
@@ -128,9 +139,12 @@ async function providers(page: Page, signedOut = false, none = false) {
   }, shown);
 }
 
-/** Every bridge command from here on, kept on the page; each answered as the fixture would. */
-async function keepCommands(page: Page) {
-  await page.evaluate(() => {
+/**
+ * Every bridge command from here on, kept on the page; each answered as the fixture would, or with
+ * `held`, never.
+ */
+async function keepCommands(page: Page, held = false) {
+  await page.evaluate((held) => {
     const fixture = (
       window as unknown as {
         clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
@@ -138,10 +152,11 @@ async function keepCommands(page: Page) {
     ).clawtrateFixture;
     const kept = window as unknown as { commands: { type: string }[] };
     kept.commands = [];
-    fixture.invoke = async (command) => {
+    fixture.invoke = (command) => {
       kept.commands.push(command);
+      return held ? new Promise(() => {}) : Promise.resolve();
     };
-  });
+  }, held);
 }
 /** Every bridge command from here on refused with the engine's `sentence`. */
 async function refuseCommands(page: Page, sentence: string) {
@@ -163,9 +178,9 @@ async function expectGreyRefusal(page8: Locator, sentence: string) {
 const commands = (page: Page) =>
   page.evaluate(() => (window as unknown as { commands: Record<string, unknown>[] }).commands);
 
-async function openProviders(page: Page, signedOut = false, none = false) {
+async function openProviders(page: Page, signedOut = false, none = false, changed = false) {
   await openFixture(page, ADMIN);
-  await providers(page, signedOut, none);
+  await providers(page, signedOut, none, changed);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings
@@ -366,6 +381,83 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           moveBotsTo: "claude:claude",
         }),
       ]);
+    });
+
+    test("a moved folder: amber in its row, with one Confirm, off while it's sent", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page, false, false, true);
+      const row = settings.locator('[data-account="claude:work"]');
+      await expect(row).toHaveText("Claude Code · WorkIts folder has moved or changed.");
+      await expect(row.getByText("Its folder has moved or changed.")).toHaveAttribute(
+        "data-tone",
+        "warn",
+      );
+      const confirm = settings.locator('[data-bs="confirm-home"]');
+      await expect(confirm).toHaveCount(1);
+      await expect(confirm).toHaveText("Confirm");
+      await picture(page, `providers-home-changed-dark-${size.name}.png`);
+
+      await keepCommands(page, true);
+      await confirm.click();
+      await expect(confirm).toBeDisabled();
+      expect(await commands(page)).toEqual([
+        { type: "confirmAccountHome", profileId: "claude:work" },
+      ]);
+    });
+
+    test("a moved folder: the line on top of its page; a refusal shown grey", async ({ page }) => {
+      const settings = await openProviders(page, false, false, true);
+      await settings.locator('[data-account="claude:work"]').click();
+      const page8 = settings.getByTestId("subscription");
+      const top = page8.getByTestId("home-changed");
+      await expect(page8.locator(":scope > *").first()).toHaveAttribute(
+        "data-testid",
+        "home-changed",
+      );
+      await expect(top).toHaveText("Its folder has moved or changed.Confirm");
+      await picture(page, `providers-home-changed-page-dark-${size.name}.png`);
+
+      await refuseCommands(page, "That path leads to another folder now.");
+      await top.getByRole("button", { name: "Confirm" }).click();
+      await expectGreyRefusal(page8, "That path leads to another folder now.");
+    });
+
+    test("a chat's moved-folder line opens Providers on that subscription", async ({ page }) => {
+      await openFixture(page, `scene=not-run-no-account&access=admin&${OTTO_DISK}`);
+      await expect(page.getByTestId("turn-error")).toBeVisible();
+      await providers(page, false, false, true);
+      const line =
+        "Work's folder has moved or changed, so this didn't run. Confirm it under Providers.";
+      await page.evaluate((line) => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            bindings: state.accounts.bindings.map((each) =>
+              each.botId === "otto" ? { ...each, account: "claude:work" } : each,
+            ),
+          },
+          transcripts: Object.fromEntries(
+            Object.entries(state.transcripts).map(([key, transcript]) => [
+              key,
+              {
+                ...transcript,
+                runs: transcript.runs.map((run) =>
+                  run.error ? { ...run, error: { message: line, kind: "other" } } : run,
+                ),
+              },
+            ]),
+          ),
+        }));
+      }, line);
+      await page.getByTestId("home-changed-line").click();
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await expect(settings.locator("#b-section-title")).toHaveText("Claude Code · Work");
+      await expect(settings.getByTestId("home-changed")).toBeVisible();
     });
 
     test("one with no bot on it asks once, then is removed in one write; an agent's own is never", async ({

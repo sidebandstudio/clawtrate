@@ -226,3 +226,21 @@ describe("where new bots start, and a removal that moves its bots", () => {
     ).rejects.toThrow("Its bots can't move to the subscription being removed.");
   });
 });
+
+describe("a subscription's folder confirmed from Settings › Providers", () => {
+  const kinds = (me: Peer, kind: string) =>
+    me.sockets.flatMap((socket) => socket.sent.filter((frame) => frame.kind === kind));
+
+  it("sends one subscription.home.confirm, and passes on the engine's refusal", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const work = await workAccount(me);
+    await me.apply({ type: "confirmAccountHome", profileId: work });
+    expect(kinds(me, "subscription.home.confirm")).toEqual([
+      expect.objectContaining({ payload: { subscriptionId: work.slice(6) } }),
+    ]);
+    await expect(
+      me.apply({ type: "confirmAccountHome", profileId: "codex:codex" }),
+    ).rejects.toThrow("The default subscription cannot be changed.");
+  });
+});
