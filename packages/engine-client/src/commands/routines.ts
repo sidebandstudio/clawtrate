@@ -139,6 +139,7 @@ export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
     lastError: failed ? (last.failureMessage ?? null) : checkIn.lastError,
     ...(state === undefined ? {} : { lastTurn: state }),
     ...(checkIn.madeBy === "bot" ? { madeBy: "bot" as const } : {}),
+    ...(checkIn.pausedReason === "imported" ? { pausedReason: "imported" as const } : {}),
     ...(checkIn.importedFrom === undefined ? {} : { importedFrom: checkIn.importedFrom }),
     runningAt: null,
     deleteAfterRun: false,

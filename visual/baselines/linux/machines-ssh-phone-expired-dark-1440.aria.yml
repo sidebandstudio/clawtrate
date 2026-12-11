@@ -15,6 +15,7 @@
     - heading "homelab Your bots" [level=3]
     - text: Connected · over SSH
     - button "What your bots run on"
+    - button "Bring your bots over None found on homelab yet"
     - heading "Phones and other apps" [level=4]
     - text: Connect a phone Makes a setup code for homelab.
     - button "Make a code"

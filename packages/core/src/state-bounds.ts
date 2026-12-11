@@ -253,6 +253,7 @@ import type {
   ReadStamp,
   DiscoveryState,
   EngineAgent,
+  EngineImport,
   EngineLine,
   MessageReaction,
   PairingRequest,
@@ -839,6 +840,11 @@ const skillNote = object<SkillNote>()({
 });
 // The engine cuts a line's name to 100 characters and its path to 200.
 const engineLine = union<EngineLine, "kind">("kind")({
+  "fresh-start": object<Extract<EngineLine, { kind: "fresh-start" }>>()({
+    kind: ENUM,
+    product: ENUM,
+    at: NUMBER,
+  }),
   "skill-left": object<Extract<EngineLine, { kind: "skill-left" }>>()({
     kind: ENUM,
     reason: ENUM,
@@ -1950,6 +1956,7 @@ const routine = object<Routine>()({
   lastError: text(MAX_ROUTINE_RUN_TEXT_CHARS),
   lastTurn: ENUM,
   madeBy: ENUM,
+  pausedReason: ENUM,
   importedFrom: ENUM,
   runningAt: NUMBER,
   deleteAfterRun: FLAG,
@@ -2074,6 +2081,13 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       lastSignIn: ENUM,
     }),
   ),
+  engineImport: object<EngineImport>()({
+    id: ID,
+    product: ENUM,
+    bots: object<EngineImport["bots"]>()({ done: NUMBER, total: NUMBER }),
+    chats: object<EngineImport["chats"]>()({ done: NUMBER, total: NUMBER }),
+    messages: object<EngineImport["messages"]>()({ done: NUMBER }),
+  }),
   showChannelChats: FLAG,
   voiceChanges: NUMBER,
   showOtherToolSessions: FLAG,

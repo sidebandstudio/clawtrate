@@ -2385,3 +2385,25 @@ button.reaction {
 [data-motion="reduce"] .looked-at-pictures {
   animation: none;
 }
+
+/* Where a conversation brought over ends: a rule across, then two quiet centred lines. */
+.fresh-start {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  margin: 16px 0 4px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  text-align: center;
+  font-size: var(--text-sm);
+}
+
+.fresh-start > span {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.fresh-start > small {
+  font-size: inherit;
+  color: var(--text-faint);
+}

@@ -18,6 +18,7 @@ import { ConnectPhoneButton, phoneOffered } from "../ConnectPhone.tsx";
 import { PhoneCodeSheet, PHONE_SHEET_WORDS, type ShownPhoneCode } from "../PhoneCodeSheet.tsx";
 import { joinedWith, ThisMacPhoneCards, ThisMacSharing, wifiOffered } from "../ThisMacPhone.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
+import { BringOverRow } from "../import/BringBotsOver.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { notAvailableWords } from "../NotAvailable.tsx";
 import {
@@ -458,6 +459,7 @@ export function MachinePage({
           {machine.current && hereState}
         </div>
         {live && <AgentsRow onClose={onClose} agents={engineAgents?.length ?? 0} />}
+        {live && <BringOverRow name={here} onClose={onClose} />}
       </div>
     ) : machine.state === "trying" && other ? (
       <CantReachCard other={other} />
@@ -469,6 +471,7 @@ export function MachinePage({
           <State tone="ok">{W.connected(W.how[machine.how!])}</State>
         </div>
         <AgentsRow onClose={onClose} agents={engineAgents?.length ?? 0} />
+        <BringOverRow name={machine.name} onClose={onClose} />
       </div>
     ) : machine.kind === "ssh" && machine.state === null ? (
       // Plain words: nothing is known of its connection while the app isn't working with it.
