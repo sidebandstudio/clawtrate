@@ -1817,15 +1817,24 @@ export function defaultApprovalInstructions(url: string, requestId: string): App
   // to approve the browser. So the command stays, for where the page can't be used. Without a
   // request id (a setup connection keeps none), the gateway's pending-devices list.
   const where = `On the computer running OpenClaw, open ${pageAddress(url)}, go to Settings › Devices and approve this device. If that page asks to approve the browser first, or that computer has no browser,`;
+  // The same line Connect a phone gives (`tailscale.ts`): a command reaches the default profile.
+  const profile =
+    "Add --profile <name> after openclaw if the gateway doesn't use the default profile.";
   if (requestId === "")
-    return { command: "openclaw devices list", note: `${where} find it with this there instead.` };
+    return {
+      command: "openclaw devices list",
+      note: `${where} find it with this there instead. ${profile}`,
+    };
   return {
     command: `openclaw devices approve ${requestId}`,
-    note: `${where} run this there instead.`,
+    note: `${where} run this there instead. ${profile}`,
   };
 }
 
-/** OpenClaw's page on the gateway's own computer: the port is known only from a `ws://` address. */
+/**
+ * OpenClaw's page on the gateway's own computer. A `ws://` address with a port names it; any other
+ * (a `wss://` one goes through a proxy) gives OpenClaw's default port, 18789 (`docs/gateway/index.md`).
+ */
 function pageAddress(url: string): string {
   try {
     const parsed = new URL(url);
@@ -1833,7 +1842,7 @@ function pageAddress(url: string): string {
   } catch {
     // An address that doesn't parse names no port.
   }
-  return "OpenClaw's page (http://127.0.0.1 and the gateway's port)";
+  return "http://127.0.0.1:18789 (or the gateway's own port, if it was set to another)";
 }
 
 export class GatewayNotAllowedError extends Error {
