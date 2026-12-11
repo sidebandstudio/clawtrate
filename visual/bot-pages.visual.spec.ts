@@ -196,20 +196,19 @@ test.describe("bot pages behaviour", () => {
     expect(copied.replace(/\r\n/g, "\n")).toBe(ROUTE_SCRIPT.replace(/\n$/, ""));
   });
 
-  test("a reply's block past three lines is numbered; its Copy shows on focus", async ({
+  test("a reply's block is named by its language, never numbered; Copy shows a check", async ({
     page,
   }) => {
     await open(page);
     const block = page.getByTestId("reply-code");
     await block.scrollIntoViewIfNeeded();
-    // Four lines: numbered, past three.
-    await expect(block.locator(".ln")).toHaveCount(4);
+    await expect(block.locator(".reply-code-name")).toHaveText("Python");
+    await expect(block.locator(".ln")).toHaveCount(0);
     const copy = block.getByRole("button", { name: "Copy the code" });
-    await expect(copy).toHaveCSS("opacity", "0");
-    await copy.focus();
     await expect(copy).toHaveCSS("opacity", "1");
     await copy.click();
     await expect(page.getByTestId("announcer")).toHaveText("Copied");
+    await expect(copy.locator(".copy-face-check")).toBeVisible();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
       "for leg in legs(STOPS, parts=3):",
     );

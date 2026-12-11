@@ -195,14 +195,16 @@
       - group: Source
     - paragraph: "The services it touches:"
     - paragraph: This kind of diagram isn't drawn here, so its source is shown.
-    - code: classDiagram Registry <|-- HomeServer
-    - button "Copy the code"
-    - status
+    - group "Mermaid":
+      - button "Copy the code"
+      - code: classDiagram Registry <|-- HomeServer
+      - status
     - paragraph: "A draft that was never finished:"
     - paragraph: This diagram couldn't be read at line 3, so its source is shown.
-    - code: "sequenceDiagram CI->>R: Push CI=>H: Deploy"
-    - button "Copy the code"
-    - status
+    - group "Mermaid":
+      - button "Copy the code"
+      - code: "sequenceDiagram CI->>R: Push CI=>H: Deploy"
+      - status
   - status
 - status
 - dialog "Sequence diagram between Build server, Registry and Home server":

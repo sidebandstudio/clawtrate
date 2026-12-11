@@ -18,7 +18,8 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { copyText, selectContents } from "../clipboard.ts";
+import { selectContents } from "../clipboard.ts";
+import { CopyFace, useCopied } from "../copied.tsx";
 import { clockTime, machineName, stampTime } from "../format.ts";
 import { BackIcon, CopyIcon, DownloadIcon } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
@@ -302,12 +303,13 @@ export function Reader({
   // A Markdown file's clean form for Copy, built off the page's thread once it is open.
   const copyForm = useCopyForm(isMarkdown(name) ? (shown?.text ?? null) : null);
 
+  const { copied, copy: copyNow } = useCopied();
   const copy = async () => {
     if (!shown?.text) return;
     // A Markdown file in Preview: its clean form beside its text, so a paste keeps its form, when
     // it is ready; the press never waits for it.
     const html = isMarkdown(name) && current === "preview" ? copyForm(shown.text) : null;
-    const result = await copyText(shown.text, html);
+    const result = await copyNow(shown.text, html);
     if (result === "copied") {
       setActionNote(null);
       announce(`Copied ${name}`);
@@ -368,7 +370,9 @@ export function Reader({
             title="Copy"
             onClick={() => void copy()}
           >
-            <CopyIcon />
+            <CopyFace copied={copied}>
+              <CopyIcon />
+            </CopyFace>
           </button>
         )}
       </div>
