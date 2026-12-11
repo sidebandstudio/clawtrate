@@ -492,7 +492,7 @@ export function Home({
             Sample bots. Nothing here is real.
           </Txt>
           <Button
-            label="Connect your gateway"
+            label="Connect to your computer"
             small
             onPress={sample.leave}
             testID="leave-sample-bots"

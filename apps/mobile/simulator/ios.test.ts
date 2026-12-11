@@ -9632,7 +9632,7 @@ describe("the iOS app", () => {
         tap(entry),
         waitFor({ id: "home" }),
         see(lit("Sample bots. Nothing here is real.")),
-        see({ id: "leave-sample-bots", text: "Connect your gateway" }),
+        see({ id: "leave-sample-bots", text: "Connect to your computer" }),
         see({ id: "bot-otto" }),
         see({ id: "bot-marlow" }),
         see({ id: "bot-pip" }),
@@ -9661,10 +9661,8 @@ describe("the iOS app", () => {
       await take("chat");
       if (pictures && !duo) {
         textSize("accessibility-extra-extra-extra-large");
-        await steps("sample-chat-ax5", [
-          still,
-          scrollTo({ text: lit(SAMPLE_REPLY) }, "DOWN", LARGEST_TEXT_SCROLL_MS),
-        ]);
+        // The reply is taller than the screen at this size: the chat opens on its end.
+        await steps("sample-chat-ax5", [still]);
         await shoot("sample-chat-iphone-ax5", "dark");
         textSize("large");
         await steps("sample-chat-large", [still]);
@@ -9719,7 +9717,7 @@ describe("the iOS app", () => {
       // As on the engine, Usage reads only the limits, which the sample doesn't have.
       await steps("sample-usage", [
         tap({ id: "usage-open" }),
-        waitFor(lit("This gateway doesn't report provider limits.")),
+        waitFor(lit("No limits reported on your machine.")),
         notSee(lit("This gateway doesn't report usage.")),
       ]);
       launch({ devGateway: gateway });
@@ -9817,10 +9815,10 @@ describe("the iOS app", () => {
         [
           ...openSettings,
           see({ id: "gateway-details-open", text: "Sample bots" }),
-          see({ id: "settings-leave-sample-bots", text: "Connect your gateway" }),
+          see({ id: "settings-leave-sample-bots", text: "Connect to your computer" }),
         ],
         async (posture) => {
-          await centerSettings(/^Connect your gateway$/)(posture);
+          await centerSettings(/^Connect to your computer$/)(posture);
           await alignSettingsHeader(/^Sample bots$/)();
         },
       );

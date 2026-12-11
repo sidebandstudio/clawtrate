@@ -507,9 +507,11 @@ export function Settings({
       >
         <SettingsGroup {...(!engine && { title: W.gateway })}>
           <SettingsRow
-            label={machine === undefined ? redact(settingsGatewayName(connection)) : M.machines}
+            label={
+              machine === undefined || sample ? redact(settingsGatewayName(connection)) : M.machines
+            }
             rowRef={gatewayRow}
-            {...(machine !== undefined
+            {...(machine !== undefined && !sample
               ? {
                   line: M.line(machine, connection.status === "connected"),
                   lineID: "settings-machine-line",
@@ -523,7 +525,7 @@ export function Settings({
             onPress={sample ? undefined : () => openPage(engine ? "gateways" : "gateway")}
             strong
           />
-          {!engine && (sample || actions.disconnect || actions.forget) && (
+          {(sample || (!engine && (actions.disconnect || actions.forget))) && (
             <View
               testID="settings-gateway-actions"
               style={{
@@ -536,7 +538,7 @@ export function Settings({
             >
               {sample ? (
                 <Button
-                  label="Connect your gateway"
+                  label="Connect to your computer"
                   testID="settings-leave-sample-bots"
                   onPress={sample.leave}
                   variant="primary"

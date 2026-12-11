@@ -181,7 +181,7 @@ describe("sample bots", () => {
     const { client, session } = sample;
     expect(client).not.toBeInstanceOf(ClawtrateClient);
     const { connection } = client.state;
-    expect(connection).toMatchObject({ engine: true, computer: "Sample bots", scopes: ["read"] });
+    expect(connection).toMatchObject({ engine: true, scopes: ["read"] });
     expect(engineReadOnly(connection)).toBe(true);
     expect(client.store.get()).toBe(client.state);
     // The session answers what the screens send, as the engine's does.

@@ -177,7 +177,6 @@ export function sampleState(now: number, visit: number, rowProof = false): Clawt
       // As the engine welcomes a session that may only read (`welcomed` in the engine's client).
       scopes: ["read"],
       engine: true,
-      computer: SAMPLE_NAME,
       target: visit,
       connectedAt: now,
     },
