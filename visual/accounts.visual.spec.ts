@@ -754,6 +754,29 @@ for (const size of SIZES) {
 
 test.describe("1440 dark", () => {
   test.use(contextFor(SIZES[0]!, "dark"));
+  test("F-052: a slow create says it's still creating and a failed one to try again, keeping what was typed", async ({
+    page,
+  }) => {
+    for (const [create, words] of [
+      ["slow", "Still creating. What you entered is kept."],
+      ["failed", "Could not create the bot. Please try again."],
+    ] as const) {
+      await openFixture(page, `${ADMIN}&create=${create}`);
+      await accountStep(page);
+      await page.getByRole("radio", { name: /^OpenAI · Work/ }).click();
+      await page.getByTestId("create").click();
+      await expect(newBot(page).getByText(words, { exact: true })).toBeVisible();
+      await expect(newBot(page)).toBeVisible();
+      if (create === "failed") {
+        await newBot(page).getByRole("button", { name: "Back" }).click();
+        await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("Viral");
+        await expect(page.getByRole("textbox", { name: "What is it for?" })).toHaveValue(
+          "Keeps my notes in order.",
+        );
+      }
+    }
+  });
+
   test("F-679: a bot's Claude tile switches it to Claude Code's sign-in, and Done leaves it there", async ({
     page,
   }) => {
