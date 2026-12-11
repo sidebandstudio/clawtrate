@@ -225,28 +225,34 @@ function createRuntime(
       );
   // Once the session ended, or is being let go of here, nothing more of it is dialled or kept.
   let ended = false;
-  // A session the engine ended goes from the Keychain at once: no launch dials with it again.
-  const sessionEnded = () => {
-    if (ended || client.state.connection.error?.code !== DEVICE_SESSION_ENDED) return;
-    ended = true;
-    dials?.(0);
-    void ios.engineSessions.forget().catch(() => {});
-  };
   /** This runtime's client goes, after `drop`; a session it joined is revoked where it can be. */
   const letGo = async (drop: () => Promise<void>) => {
     ended = true;
     if (engine && dials && joined)
-      // One that failed let go of nothing: the session's own end still clears it then, even an
-      // end that came while it was pending (#2242).
-      return forgetEngine(engine, joined.id, drop, dials).catch((error: unknown) => {
-        ended = false;
-        sessionEnded();
-        throw error;
+      return forgetEngine(engine, joined.id, drop, dials).catch(async (error: unknown) => {
+        // One that failed let go of nothing: the session's own end still clears it then.
+        if (client.state.connection.error?.code !== DEVICE_SESSION_ENDED) {
+          ended = false;
+          throw error;
+        }
+        // The engine ended it while `drop` was pending, a change the store's listener skipped: no
+        // revoke is owed and nothing more is dialled, and `drop` once more says what was let go
+        // of (#2242).
+        dials(0);
+        await drop();
+        engine.stop();
       });
     await drop();
     client.stop();
   };
-  if (engine && joined) client.store.subscribe(sessionEnded);
+  // A session the engine ended goes from the Keychain at once: no launch dials with it again.
+  if (engine && dials && joined)
+    client.store.subscribe(() => {
+      if (ended || client.state.connection.error?.code !== DEVICE_SESSION_ENDED) return;
+      ended = true;
+      dials(0);
+      void ios.engineSessions.forget().catch(() => {});
+    });
   // A code read on either moves the app onto the engine session it is redeemed for.
   const join: EngineJoin = {
     open: host.createWebSocket,

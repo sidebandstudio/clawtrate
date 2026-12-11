@@ -459,34 +459,50 @@ describe("joining an engine by its link", () => {
     }
   });
 
-  it("lets go of a session the engine ended while a Forget the Keychain then refused was pending (#2242)", async () => {
-    const { setup, joined } = codes();
-    expect(await redeem(setup, await newLink())).toBe("paired");
-    host.session = joined[0]!;
-    const { startRuntime } = await import("../src/runtime.ts");
-    const runtime = startRuntime();
-    let refuse!: (error: Error) => void;
-    host.forgetHeld = new Promise((_, reject) => (refuse = reject));
-    try {
-      await whenState(runtime.client.store, (state) => state.connection.status === "connected");
-      const forgetting = runtime.engineSession!.forget();
-      await asOwner((owner) => owner.call("device.revoke", { deviceId: joined[0]!.id }));
-      await whenState(
-        runtime.client.store,
-        (state) => state.connection.error?.code === DEVICE_SESSION_ENDED,
-      );
-      expect(host.session).toEqual(joined[0]);
-      refuse(new Error("The Keychain refused the delete."));
-      await expect(forgetting).rejects.toThrow("The Keychain refused");
-      await vi.waitFor(() => expect(host.session).toBeNull());
-    } finally {
-      host.forgetHeld = undefined;
-      runtime.client.stop();
-      host.session = null;
-      host.opened = [];
-      vi.resetModules();
-    }
-  });
+  it.each([
+    ["deletes it on the second try and leaves for a gateway", false],
+    ["keeps it, as its failure says, when the Keychain refuses again", true],
+  ])(
+    "Forget, refused once while the engine ended the session, %s (#2242)",
+    async (_, refusesAgain) => {
+      const { setup, joined } = codes();
+      expect(await redeem(setup, await newLink())).toBe("paired");
+      host.session = joined[0]!;
+      const { startRuntime, shownRuntime } = await import("../src/runtime.ts");
+      const runtime = startRuntime();
+      let refuse!: (error: Error) => void;
+      host.forgetHeld = new Promise((_, reject) => (refuse = reject));
+      host.forgetFails = refusesAgain;
+      try {
+        await whenState(runtime.client.store, (state) => state.connection.status === "connected");
+        const forgetting = runtime.engineSession!.forget();
+        await asOwner((owner) => owner.call("device.revoke", { deviceId: joined[0]!.id }));
+        await whenState(
+          runtime.client.store,
+          (state) => state.connection.error?.code === DEVICE_SESSION_ENDED,
+        );
+        expect(host.session).toEqual(joined[0]);
+        refuse(new Error("The Keychain refused the delete."));
+        if (refusesAgain) {
+          await expect(forgetting).rejects.toThrow("The Keychain refused");
+          expect(host.session).toEqual(joined[0]);
+          expect(shownRuntime.get()).toBe(runtime);
+        } else {
+          await forgetting;
+          expect(host.session).toBeNull();
+          expect(shownRuntime.get().engine).toBeUndefined();
+          shownRuntime.get().client.stop();
+        }
+      } finally {
+        host.forgetHeld = undefined;
+        host.forgetFails = false;
+        runtime.client.stop();
+        host.session = null;
+        host.opened = [];
+        vi.resetModules();
+      }
+    },
+  );
 
   it("revokes a session Forget let go of even when showing the next screen throws (#2242)", async () => {
     const { setup, joined } = codes();

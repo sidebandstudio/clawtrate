@@ -498,10 +498,11 @@ describe("joining an engine, on screen", () => {
   });
 
   it("says a refused Forget left the computer saved, and Forget tries again (#2242)", async () => {
+    let forgotten!: () => void;
     const forget = vi
       .fn<() => Promise<void>>()
       .mockRejectedValueOnce(new Error("The Keychain refused the delete."))
-      .mockResolvedValueOnce();
+      .mockImplementationOnce(() => new Promise((resolve) => (forgotten = resolve)));
     const renderer = await draw(createElement(ForgetComputer, { computer: "Garden Mac" }), {
       engine: true,
       engineSession: {
@@ -527,5 +528,9 @@ describe("joining an engine, on screen", () => {
     await press(renderer, "forget-computer");
     await act(async () => sheets.shown[1]!.chosen(0));
     expect(forget).toHaveBeenCalledTimes(2);
+    // The line goes while Forget tries again, and stays gone once it has forgotten.
+    expect(failure()).toEqual([]);
+    await act(async () => forgotten());
+    expect(failure()).toEqual([]);
   });
 });
