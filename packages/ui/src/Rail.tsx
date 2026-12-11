@@ -2694,7 +2694,7 @@ export function Rail({
       </div>
       {menu?.kind === "gateway" && (
         <Menu
-          label={engineAt ? "Computer and settings" : "Gateway"}
+          label={engineAt ? "Machine and settings" : "Gateway"}
           className="gateway-menu"
           entries={gatewayEntries}
           onClose={closeMenu}

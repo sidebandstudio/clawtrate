@@ -285,6 +285,7 @@ describe("an SSH machine's phone", () => {
     const html = drawn(
       createElement(PhoneCodeSheet, {
         code: machineCode(made, "homelab"),
+        machine: "homelab",
         joined: null,
         onNewCode() {},
         onRemove: async () => "removed" as const,
@@ -300,6 +301,7 @@ describe("an SSH machine's phone", () => {
       drawn(
         createElement(PhoneCodeSheet, {
           code: machineCode(made, "homelab"),
+          machine: "homelab",
           joined: joinedWith(connection.joined, made.codeId),
           onNewCode() {},
           onRemove: async () => "removed" as const,
@@ -307,7 +309,10 @@ describe("an SSH machine's phone", () => {
         }),
         connection,
       );
-    expect(sheet(onBox({ joined: iPhone }))).toContain("iPhone is connected");
+    const joined = sheet(onBox({ joined: iPhone }));
+    expect(joined).toContain("iPhone is connected");
+    // The phone joins the machine's engine, so panel 2 names the machine.
+    expect(joined).toContain("It can do everything in Clawtrate on homelab.");
     const other = sheet(onBox({ joined: { ...iPhone, codeId: "code-elsewhere" } }));
     expect(other).not.toContain("is connected");
     expect(other).toContain("Scan this with Clawtrate on your iPhone");

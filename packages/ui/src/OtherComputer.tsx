@@ -30,19 +30,19 @@ const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** The words of the design, with this computer said as the rail says it ("this Mac", "this PC"). */
 export const OTHER_WORDS = {
-  wayIn: "Bots on another computer?",
+  wayIn: "Bots on another machine?",
   wayInLine: (here: string) => `Use ${here} to work with them.`,
   /** The way in once one is remembered and the app is back on this computer. */
   remembered: (name: string) => `Bots on ${name}`,
   connect: "Connect",
-  title: "Connect to another computer",
-  lede: "Paste the setup code from the computer your bots run on.",
+  title: "Connect to another machine",
+  lede: "Paste the setup code from the machine your bots run on.",
   field: "Setup code",
   paste: "Paste",
   leadsTo: (host: string) => `It leads to ${host}, over an encrypted connection.`,
   leadsHere: (host: string, here: string) => `It leads to ${host}, on ${here}.`,
   where: "Where do I get one?",
-  openThere: "Clawtrate is open on that computer",
+  openThere: "Clawtrate is open on that machine",
   openThereLine: "There: Settings, Machines, Connect a phone, then Copy code.",
   noWindow: "It runs there with no window",
   phones: "Phones and other apps",
@@ -67,8 +67,8 @@ export const OTHER_WORDS = {
   pasteCode: "Paste a setup code",
   problems: {
     invalid: "That isn't a setup code Clawtrate can use.",
-    expired: "This code has expired. Make a new one on that computer.",
-    used: "This code couldn't be used. It may have been used already. Make a new one on that computer.",
+    expired: "This code has expired. Make a new one on that machine.",
+    used: "This code couldn't be used. It may have been used already. Make a new one on that machine.",
     phone: "Clawtrate couldn't make a code.",
   },
   unreachable: (name: string, here: string) => `Could not reach ${name} from ${here}.`,

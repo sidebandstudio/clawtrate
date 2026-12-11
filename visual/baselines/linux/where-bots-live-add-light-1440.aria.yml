@@ -17,7 +17,7 @@
   - button "Show work panel"
   - heading "Set up your first bot" [level=1]
   - button "Get started"
-  - text: Bots on another computer? Use this Mac to work with them.
+  - text: Bots on another machine? Use this Mac to work with them.
   - button "Connect"
   - status
 - dialog "Welcome to Clawtrate":
@@ -42,7 +42,7 @@
       - paragraph: gamebox
       - paragraph: Clawtrate can't run bots on Windows yet.
     - listitem:
-      - button "Another machine A server or computer you reach over SSH, or a setup code"
+      - button "Another machine A server or another computer, over SSH or with a setup code"
   - button "Skip for now"
   - button "Start" [disabled]
 - dialog "Add a machine":

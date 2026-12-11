@@ -411,6 +411,7 @@ function MachinePhone({ name }: { name: string }) {
         >
           <PhoneCodeSheet
             code={machineCode(code, name)}
+            machine={name}
             joined={joinedWith(connection.joined, code.codeId)}
             making={asking}
             // The code stays on screen while the new one is made.
