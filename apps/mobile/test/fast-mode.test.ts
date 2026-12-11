@@ -261,12 +261,12 @@ it("F-043: a refusal restores the gateway value and gives the reason", async () 
   ]);
 });
 
-it("a press that raced a change to a model with no fast mode says so in the switch's place", async () => {
+it("#2264: a press that raced a change to a model with no fast mode says so in the switch's place, and where a model is chosen", async () => {
   const { send } = await botView(true);
   send.mockRejectedValueOnce(new Error(NO_FAST_MODE));
   await act(async () => host("bot-fast-mode").props.onValueChange(true));
   expect(hosts("bot-fast-mode")).toHaveLength(0);
   expect(host("bot-fast-mode-refused").children).toEqual([
-    "Garden Large doesn't offer fast mode. To use fast mode, choose a model that offers it.",
+    "Garden Large doesn't offer fast mode. In Clawtrate on your computer, choose a model that offers fast mode.",
   ]);
 });

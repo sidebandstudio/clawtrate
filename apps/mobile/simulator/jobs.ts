@@ -37,7 +37,6 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-562:", // 2, on one run
     "on iPhone, Search opens", // new, not timed yet, in the job's pairing after F-562
     "F-243:", // the long-message case split from F-063 F-065
-    "F-063 F-065:", // 26 (17 to 42), waits ten minutes after its first message for a stamp
     "F-020 F-323:", // 16 (9 to 20)
     "F-002:", // new, not timed yet
     "F-044 F-045:", // pairs with write and runs one turn
@@ -231,6 +230,8 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-665:", // runs on an engine, with no gateway
   "on the engine: F-015 F-017 F-019:", // runs on an engine, with no gateway
   "on the engine: F-673:", // runs on an engine, with no gateway
+  "on the engine: F-063 F-065:", // runs on an engine, with no gateway
+  "on the engine: on iPhone, long names:", // runs on an engine, with no gateway
   "on the engine: F-112 F-113 F-292 F-302 F-303:", // runs on an engine, with no gateway
   "on the engine: F-668:", // runs on an engine, with no gateway
 ];

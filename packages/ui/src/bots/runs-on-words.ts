@@ -19,6 +19,8 @@ export const RUNS_ON_WORDS = {
   removeTitle: (name: string) => `Remove ${name}?`,
   signInAgain: "Adding it back means signing in again.",
   startsHere: "New bots start here",
+  homeChanged: "Its folder has moved or changed.",
+  confirm: "Confirm",
   /** "Juniper moves to Claude Code · Personal.", "Juniper and Otto move to …" */
   movesTo: (bots: readonly string[], to: string) =>
     `${namesInLine(bots)} ${bots.length === 1 ? "moves" : "move"} to ${to}.`,

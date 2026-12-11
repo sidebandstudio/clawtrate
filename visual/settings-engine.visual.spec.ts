@@ -210,6 +210,16 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       });
       await expect(settings.getByText("Couldn't check Codex.")).toBeVisible();
       await expect(settings.getByRole("button", { name: "Check again" })).toBeVisible();
+
+      // 12px from its pill to the divider under it: its row ends there.
+      const under = await settings
+        .getByRole("button", { name: "Check again" })
+        .evaluate(
+          (pill) =>
+            pill.closest("li")!.getBoundingClientRect().bottom -
+            pill.getBoundingClientRect().bottom,
+        );
+      expect(under).toBe(12);
       await picture(page, `settings-engine-unchecked-dark-${size.name}.png`);
     });
 
