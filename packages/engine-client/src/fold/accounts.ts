@@ -10,12 +10,13 @@ import {
   type GatewayAccount,
   type ReadStamp,
 } from "@clawtrate/core";
-import type {
-  BotAgent,
-  Shell,
-  ShellBot,
-  ShellModel,
-  ShellSubscription,
+import {
+  SUBSCRIPTION_NAME_MAX_CHARS,
+  type BotAgent,
+  type Shell,
+  type ShellBot,
+  type ShellModel,
+  type ShellSubscription,
 } from "@clawtrate/engine/wire";
 import { shownBots } from "./shell.ts";
 
@@ -99,6 +100,7 @@ function accountOf(
     title: subscription.isDefault ? PLAN_TITLES[agent](max) : subscription.name,
     detail: `Through ${AGENT_NAMES[agent]} on ${computer}.`,
     ...(plan === undefined ? {} : { plan }),
+    ...(subscription.isDefault ? {} : { nameMax: SUBSCRIPTION_NAME_MAX_CHARS }),
   };
 }
 

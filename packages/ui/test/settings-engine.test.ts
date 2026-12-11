@@ -233,7 +233,7 @@ describe("Settings on the engine", () => {
     expect(groups(html)).toEqual([]);
     // Each subscription by its agent and its own name: the agent alone with no plan reported.
     expect(html).toContain('<span class="b-choice-name">Codex</span>');
-    expect(html).toContain('aria-label="Codex. Open."');
+    expect(html).toContain('aria-label="Codex, No bots yet. Open."');
 
     // With no subscriptions: no empty card.
     const none = draw("accounts", true, []);

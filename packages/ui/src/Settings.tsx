@@ -1319,7 +1319,15 @@ export function Settings({
     toNav,
     openBot: onOpenBot,
   });
-  const providersView = useProvidersSection({ accounts, bots, connection, announce, toNav });
+  const providersView = useProvidersSection({
+    accounts,
+    bots,
+    connection,
+    announce,
+    toNav,
+    shown: section === "accounts",
+    onClose,
+  });
   const showGatewayBot = useClawtrateState().showGatewayBot === true;
   const openClawPages = useOpenClawPages({
     accounts,

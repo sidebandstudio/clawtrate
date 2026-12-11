@@ -614,6 +614,9 @@ export interface SubscriptionLimits {
   seenAt: number;
 }
 
+/** The longest name a subscription takes, one line. */
+export const SUBSCRIPTION_NAME_MAX_CHARS = 60;
+
 /**
  * What the shell carries of a subscription: an agent's program with a home of its own, or, with
  * `isDefault`, on its own default home.

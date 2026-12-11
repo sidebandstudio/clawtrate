@@ -86,7 +86,7 @@
     - definition:
       - 'button "What it''s for: Looks after the home server and tells me when something needs me.. Change"': Looks after the home server and tells me when something needs me.
     - heading "Model" [level=3]
-    - button "Runs on, Claude Code · Max, 62% left, resets in 2 h 14 min. Open.": Runs on 62% left, resets in 2 h 14 min Claude Code · Max
+    - button "Runs on, Claude Code · Max, 62% left, resets in 2 h 14 min. Open.": Runs on Claude Code · Max 62% left, resets in 2 h 14 min
     - dialog "Otto runs on":
       - banner:
         - heading "Otto runs on" [level=2]

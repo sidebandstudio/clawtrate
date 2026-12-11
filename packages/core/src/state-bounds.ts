@@ -1588,6 +1588,7 @@ const account = object<GatewayAccount>()({
   title: NAME,
   detail: NAME,
   plan: ID,
+  nameMax: NUMBER,
 });
 const signInMethod = object<SignInMethod>()({
   id: ID,

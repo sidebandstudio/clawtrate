@@ -17,11 +17,14 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
 import { foldUsage } from "../../engine-client/src/fold/usage.ts";
+import { SUBSCRIPTION_NAME_MAX_CHARS } from "../../engine/src/subscriptions/record.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { RunsOnSheet } from "../src/bots/RunsOnSubscription.tsx";
 import {
+  botNames,
   botsWord,
   limitLine,
+  nameProblem,
   resetWords,
   signedOutLine,
   subscriptionGroups,
@@ -224,12 +227,36 @@ describe("a subscription's words", () => {
   });
 
   it("counts bots and says a signed-out one's bots wait", () => {
-    expect([0, 1, 3].map(botsWord)).toEqual([null, "1 bot", "3 bots"]);
+    expect([0, 1, 3].map(botsWord)).toEqual(["No bots yet", "1 bot", "3 bots"]);
     expect([0, 1, 2].map(signedOutLine)).toEqual([
       "Signed out.",
       "Signed out. Its bot waits.",
       "Signed out. Its bots wait.",
     ]);
+  });
+
+  it("names the bots on it: three at most, then how many more; none yet", () => {
+    expect(botNames([])).toBe("None yet");
+    expect(botNames(["Marlow"])).toBe("Marlow");
+    expect(botNames(["Marlow", "Otto"])).toBe("Marlow, Otto");
+    expect(botNames(["Marlow", "Otto", "Pip"])).toBe("Marlow, Otto, Pip");
+    expect(botNames(["Marlow", "Otto", "Pip", "Juniper", "Scout"])).toBe(
+      "Marlow, Otto, Pip and 2 more",
+    );
+  });
+
+  it("refuses a name in its own words, up to the engine's own limit, which an added one carries", () => {
+    const state = folded();
+    const work = byId(state, "claude:work");
+    expect(work.nameMax).toBe(SUBSCRIPTION_NAME_MAX_CHARS);
+    // An agent's own is never renamed: it carries no limit.
+    expect(byId(state, "claude:claude").nameMax).toBeUndefined();
+    expect(nameProblem("   ", work.nameMax)).toBe("Give it a name.");
+    expect(nameProblem("x".repeat(SUBSCRIPTION_NAME_MAX_CHARS + 1), work.nameMax)).toBe(
+      `Up to ${SUBSCRIPTION_NAME_MAX_CHARS} characters.`,
+    );
+    expect(nameProblem(` ${"x".repeat(SUBSCRIPTION_NAME_MAX_CHARS)} `, work.nameMax)).toBeNull();
+    expect(nameProblem("Studio", work.nameMax)).toBeNull();
   });
 
   it("leaves out an agent's own whose program isn't on the computer", () => {
@@ -251,15 +278,22 @@ describe("a bot's Runs on row", () => {
     expect(row).toContain(
       'aria-label="Runs on, Claude Code · Max, 62% left, resets in 2 h 14 min. Open."',
     );
-    expect(row).toContain("<span>Runs on</span><small>62% left, resets in 2 h 14 min</small>");
-    expect(row).toContain("<span>Claude Code · Max</span>");
+    // In this order, so a narrow panel stacks them: "Runs on", what it runs on, then the limit.
+    const shown = row.replace(/<span class="agent-tile[^"]*"[^>]*>.*?<\/span>/, "");
+    expect(shown).toContain(
+      '<span class="b-open-body b-runs-on"><span class="b-row-main"><span>Runs on</span></span>' +
+        '<span class="b-open-value"><span>Claude Code · Max</span></span>' +
+        '<small class="b-runs-on-line">62% left, resets in 2 h 14 min</small></span>',
+    );
     expect(html).not.toContain('data-bs="account"');
     expect(html).not.toContain(">Account<");
   });
 
   it("is amber when the subscription is signed out", () => {
     const html = tab(folded(), BOTS[2]!);
-    expect(html).toContain('<small data-tone="warn">Signed out. Its bot waits.</small>');
+    expect(html).toContain(
+      '<small class="b-runs-on-line" data-tone="warn">Signed out. Its bot waits.</small>',
+    );
     expect(html).toContain('aria-label="Runs on, Codex, Signed out. Its bot waits. Open."');
   });
 });
@@ -340,9 +374,55 @@ describe("Settings › Providers", () => {
       "Claude Code · Max, 1 bot. Open.",
       "Claude Code · Work, Team · 1 bot. Open.",
       "Codex, Signed out. Its bot waits. Open.",
-      "Codex · Side, Plus. Open.",
+      "Codex · Side, Plus · No bots yet. Open.",
     ]);
     expect(list).toContain('<span data-tone="warn">Signed out. Its bot waits.</span>');
+  });
+
+  it("names an agent's own login with no plan by its agent, its line just its bots", () => {
+    const state = folded();
+    const noPlan = state.accounts.accounts.map((each) =>
+      each.id === "claude:claude" ? { ...each, plan: undefined } : each,
+    ) as GatewayAccount[];
+    const html = draw(
+      { ...state, accounts: { ...state.accounts, accounts: noPlan } },
+      createElement(Settings, {
+        connection,
+        info,
+        accounts: { ...state.accounts, accounts: noPlan },
+        checkIns: undefined,
+        bots: BOTS,
+        waitingMessages: "",
+        initialSection: "accounts",
+        updateReading: {} as never,
+        onClose: () => {},
+      }),
+    );
+    expect(html).toContain('aria-label="Claude Code, 1 bot. Open."');
+  });
+
+  it("with no subscriptions: one grey line, and first run's page a press away", () => {
+    const state = folded();
+    const none = { ...state.accounts, accounts: [] };
+    const html = draw(
+      { ...state, accounts: none },
+      createElement(Settings, {
+        connection,
+        info,
+        accounts: none,
+        checkIns: undefined,
+        bots: BOTS,
+        waitingMessages: "",
+        initialSection: "accounts",
+        updateReading: {} as never,
+        onClose: () => {},
+      }),
+    );
+    expect(html).toContain(
+      '<p class="b-hint" data-testid="no-subscriptions">No subscriptions yet.</p>',
+    );
+    expect(html).toMatch(/data-page="agents"[\s\S]*?What your bots run on/);
+    expect(html).not.toContain('data-testid="providers"');
   });
 
   it("draws nothing the engine doesn't give yet", () => {

@@ -12,7 +12,7 @@
       - listitem:
         - button "Codex · Plus, Signed out. Its bot waits. Open.": Codex · Plus Signed out. Its bot waits.
       - listitem:
-        - button "Codex · Side project. Open.": Codex · Side project
+        - button "Codex · Side project, No bots yet. Open.": Codex · Side project No bots yet
   - status
 - region "Conversation":
   - button "Back to bots"

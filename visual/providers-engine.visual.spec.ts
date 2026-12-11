@@ -5,6 +5,7 @@
 // (packages/engine-client/src/fold).
 import { test, type Page } from "@playwright/test";
 import type { BotBinding, ClawtrateState, GatewayAccount } from "../packages/core/src/index.ts";
+import { SUBSCRIPTION_NAME_MAX_CHARS } from "../packages/engine/src/wire/frames.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
 
 const PANE = `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings`;
@@ -13,10 +14,12 @@ const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
 /**
  * Otto on Claude Code's own (Max, 62% left), Marlow on an added Claude Code "Work" (Team, 94%
  * left), Pip on Codex's own (Plus, 12% left); an added Codex "Side project" with no bot.
- * `signedOut`: Codex's own is signed out.
+ * `signedOut`: Codex's own is signed out. `none`: no subscription at all. An added one carries
+ * the engine's longest name, as the engine's client folds it.
  */
-async function providers(page: Page, signedOut = false) {
-  await page.evaluate((signedOut) => {
+async function providers(page: Page, signedOut = false, none = false) {
+  const shown = { signedOut, none, nameMax: SUBSCRIPTION_NAME_MAX_CHARS };
+  await page.evaluate(({ signedOut, none, nameMax }) => {
     const { clawtrateFixture } = window as unknown as {
       clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
     };
@@ -33,12 +36,14 @@ async function providers(page: Page, signedOut = false) {
       logoutSupported: false,
       ...more,
     });
-    const accounts = [
-      account("claude:claude", { plan: "max" }),
-      account("codex:codex", { plan: "plus", status: signedOut ? "missing" : "ok" }),
-      account("claude:work", { label: "Work", plan: "team" }),
-      account("codex:side", { label: "Side project" }),
-    ];
+    const accounts = none
+      ? []
+      : [
+          account("claude:claude", { plan: "max" }),
+          account("codex:codex", { plan: "plus", status: signedOut ? "missing" : "ok" }),
+          account("claude:work", { label: "Work", plan: "team", nameMax }),
+          account("codex:side", { label: "Side project", nameMax }),
+        ];
     const now = Date.now();
     const limit = (usedPercent: number, minutes: number | null) => ({
       label: "5-hour",
@@ -118,7 +123,7 @@ async function providers(page: Page, signedOut = false) {
         },
       };
     });
-  }, signedOut);
+  }, shown);
 }
 
 /** Every bridge command from here on, kept on the page; each answered as the fixture would. */
@@ -139,9 +144,9 @@ async function keepCommands(page: Page) {
 const commands = (page: Page) =>
   page.evaluate(() => (window as unknown as { commands: Record<string, unknown>[] }).commands);
 
-async function openProviders(page: Page, signedOut = false) {
+async function openProviders(page: Page, signedOut = false, none = false) {
   await openFixture(page, ADMIN);
-  await providers(page, signedOut);
+  await providers(page, signedOut, none);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings
@@ -166,6 +171,14 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "Runs on, Claude Code · Max, 62% left, resets in 2 h 14 min. Open.",
       );
       await expect(row.locator('.agent-tile[data-logo="claude-code"] svg')).toBeVisible();
+      // "Runs on", then what it runs on, then the limit last, top to bottom.
+      const top = (selector: string) =>
+        row.locator(selector).evaluate((each) => each.getBoundingClientRect().top);
+      const title = await top(".b-row-main");
+      const value = await top(".b-open-value");
+      const limit = await top(".b-runs-on-line");
+      expect(value).toBeGreaterThanOrEqual(title);
+      expect(limit).toBeGreaterThan(value);
       await picture(page, `providers-runs-on-dark-${size.name}.png`);
     });
 
@@ -214,7 +227,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "Claude Code · Max1 bot",
         "Claude Code · WorkTeam · 1 bot",
         "Codex · Plus1 bot",
-        "Codex · Side project",
+        "Codex · Side projectNo bots yet",
       ]);
       for (const gone of ["New bots start here", "See usage", "Add a subscription", "Sign in"])
         await expect(settings.getByText(gone)).toHaveCount(0);
@@ -240,14 +253,21 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const page8 = settings.getByTestId("subscription");
       await expect(page8.locator('[data-bs="rename"]')).toContainText("Work");
       await expect(page8.getByText("Team")).toBeVisible();
-      await expect(page8.getByText("Marlow")).toBeVisible();
+      await expect(page8.locator("dd").filter({ hasText: "Marlow" })).toHaveText("Marlow");
       // A bot is on it: the engine doesn't remove it, and moves no bot for it yet.
       await expect(page8.locator('[data-bs="remove-subscription"]')).toHaveCount(0);
       await picture(page, `providers-subscription-dark-${size.name}.png`);
 
       await keepCommands(page);
       await page8.locator('[data-bs="rename"]').click();
-      await page8.getByRole("textbox", { name: "Name" }).fill("Studio");
+      const field = page8.getByRole("textbox", { name: "Name" });
+      // Bounded to the engine's own limit; emptied, our own words, and Done off.
+      await expect(field).toHaveAttribute("maxlength", String(SUBSCRIPTION_NAME_MAX_CHARS));
+      await field.fill("");
+      await expect(page8.getByText("Give it a name.")).toBeVisible();
+      await expect(page8.getByRole("button", { name: "Done" })).toBeDisabled();
+      await field.fill("Studio");
+      await expect(page8.getByText("Give it a name.")).toHaveCount(0);
       await page8.getByRole("button", { name: "Done" }).click();
       await expect(page8.getByRole("textbox", { name: "Name" })).toHaveCount(0);
       expect(await commands(page)).toEqual([
@@ -264,6 +284,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(settings.locator('[data-bs="remove-subscription"]')).toHaveCount(0);
       await settings.getByRole("button", { name: "Back to Providers" }).click();
       await settings.locator('[data-account="codex:side"]').click();
+      await expect(settings.getByTestId("subscription").locator("dd")).toHaveText("None yet");
       await keepCommands(page);
       await settings.locator('[data-bs="remove-subscription"]').click();
       await expect(settings.locator("#b-section-title")).toHaveText("Providers");
@@ -273,3 +294,35 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
   });
 }
+
+test.describe("Providers beside the other sections, on the engine, at 1440", () => {
+  test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
+
+  // Beside the sections' list, so another can be chosen while a subscription's page is open.
+  test("another section shown closes a subscription's page and its edit box", async ({ page }) => {
+    const settings = await openProviders(page);
+    await settings.locator('[data-account="claude:work"]').click();
+    await settings.locator('[data-bs="rename"]').click();
+    await expect(settings.getByRole("textbox", { name: "Name" })).toBeVisible();
+    await settings
+      .getByRole("button", { name: /^General/ })
+      .first()
+      .click();
+    await settings
+      .getByRole("button", { name: /^Providers/ })
+      .first()
+      .click();
+    await expect(settings.locator("#b-section-title")).toHaveText("Providers");
+    await expect(settings.getByTestId("providers")).toBeVisible();
+    await expect(settings.getByRole("textbox", { name: "Name" })).toHaveCount(0);
+  });
+
+  test("one grey line, and first run's page a press away", async ({ page }) => {
+    const settings = await openProviders(page, false, true);
+    await expect(settings.getByTestId("no-subscriptions")).toHaveText("No subscriptions yet.");
+    await expect(settings.getByTestId("providers")).toHaveCount(0);
+    const agents = settings.locator('[data-page="agents"]');
+    await expect(agents).toHaveText("What your bots run on");
+    await picture(page, "providers-none-dark-1440.png");
+  });
+});

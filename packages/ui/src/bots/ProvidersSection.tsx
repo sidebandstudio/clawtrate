@@ -1,6 +1,6 @@
 // Settings › Providers on the engine: every subscription the bots can run on, with its plan and how
 // many bots are on it, amber when it is signed out; and one subscription's page, where a named one
-// is renamed and, with no bot on it, removed.
+// is renamed and, with no bot on it, removed. With none, first run's page is a press away.
 
 import type { AccountsState, Bot, ConnectionState, GatewayAccount } from "@clawtrate/core";
 import { useRef, useState, type ReactNode } from "react";
@@ -8,13 +8,17 @@ import { AgentLogo } from "../AgentLogo.tsx";
 import { engineAgentLogo } from "../agent-logos.ts";
 import { useBridge } from "../bridge.tsx";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
+import { requestAgentsPage } from "../setup/agents-page.ts";
+import { FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { LookAgain } from "./AccountChoices.tsx";
 import type { SectionView } from "./AccountsSection.tsx";
 import {
+  botNames,
   botsOn,
   botsWord,
   isAgentsOwn,
+  nameProblem,
   openLabel,
   ownName,
   planWord,
@@ -32,12 +36,18 @@ export function useProvidersSection({
   connection,
   announce,
   toNav,
+  shown: open,
+  onClose,
 }: {
   accounts: AccountsState;
   bots: readonly Bot[];
   connection: ConnectionState;
   announce: (text: string) => void;
   toNav: ReactNode;
+  /** The section is on screen: once it isn't, its page and its edit box close. */
+  shown: boolean;
+  /** Closes Settings, for first run's page. */
+  onClose: () => void;
 }): SectionView {
   const bridge = useBridge();
   const [shown, setShown] = useState<string | null>(null);
@@ -46,6 +56,12 @@ export function useProvidersSection({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const admin = connection.canAdmin;
+  // Another section shown: back to the list, with nothing being edited.
+  if (!open && (shown !== null || editing)) {
+    setShown(null);
+    setEditing(false);
+    setError(null);
+  }
 
   // Opening a page puts focus on its heading; back to the list, on the row that opened it.
   const go = (next: string | null) => {
@@ -74,19 +90,45 @@ export function useProvidersSection({
           <div className="skeleton" style={{ height: 58, width: "100%" }} />
           <div className="skeleton" style={{ height: 58, width: "100%" }} />
         </div>
+      ) : rows.length > 0 ? (
+        <ul className="b-choices settings-account-rows settings-card" data-testid="providers">
+          {rows.map((each) => (
+            <ProviderRow
+              key={each.id}
+              account={each}
+              bots={botsOn(each, accounts.bindings).length}
+              onOpen={() => go(each.id)}
+            />
+          ))}
+        </ul>
       ) : (
-        rows.length > 0 && (
-          <ul className="b-choices settings-account-rows settings-card" data-testid="providers">
-            {rows.map((each) => (
-              <ProviderRow
-                key={each.id}
-                account={each}
-                bots={botsOn(each, accounts.bindings).length}
-                onOpen={() => go(each.id)}
-              />
-            ))}
-          </ul>
-        )
+        // None at all: first run's page, with each agent's Set up or Sign in, is the way on.
+        <>
+          <p className="b-hint" data-testid="no-subscriptions">
+            {W.noSubscriptions}
+          </p>
+          {admin && (
+            <dl className="facts settings-card">
+              <div>
+                <button
+                  type="button"
+                  className="b-open settings-card-row"
+                  data-page="agents"
+                  onClick={() => {
+                    if (requestAgentsPage()) onClose();
+                  }}
+                >
+                  <span className="settings-card-text">
+                    <span className="settings-card-title">{FIRST_RUN_WORDS.again}</span>
+                  </span>
+                  <span className="settings-card-open" aria-hidden="true">
+                    <ChevronIcon />
+                  </span>
+                </button>
+              </div>
+            </dl>
+          )}
+        </>
       )}
     </div>
   );
@@ -98,16 +140,16 @@ export function useProvidersSection({
     const on = botsOn(account, accounts.bindings).map(
       (id) => bots.find((bot) => bot.id === id)?.name ?? id,
     );
+    // Why the name typed can't be kept, in our own words; Done is off while it shows.
+    const problem = editing ? nameProblem(name, account.nameMax) : null;
     const rename = async () => {
+      if (problem !== null) return;
       setBusy(true);
       try {
         await bridge.invoke({ type: "setAccountLabel", profileId: account.id, label: name.trim() });
         setEditing(false);
-        setError(null);
-      } catch (failure) {
-        const message = failure instanceof Error ? failure.message : String(failure);
-        setError(message);
-        announce(message);
+      } catch {
+        // The engine's sentence is not shown: the field stays open with what was typed.
       } finally {
         setBusy(false);
       }
@@ -139,20 +181,17 @@ export function useProvidersSection({
             <input
               className="input"
               value={name}
+              maxLength={account.nameMax}
               aria-label={W.name}
-              aria-invalid={error ? true : undefined}
-              aria-describedby={error ? "b-subscription-error" : undefined}
+              aria-invalid={problem ? true : undefined}
+              aria-describedby={problem ? "b-subscription-name-line" : undefined}
               autoFocus
-              onChange={(event) => {
-                setName(event.target.value);
-                setError(null);
-              }}
+              onChange={(event) => setName(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === "Enter") void rename();
                 if (event.key === "Escape") {
                   event.preventDefault();
                   setEditing(false);
-                  setError(null);
                 }
               }}
             />
@@ -161,12 +200,17 @@ export function useProvidersSection({
               className="button"
               data-variant="primary"
               data-size="sm"
-              disabled={busy}
+              disabled={busy || problem !== null}
               onClick={() => void rename()}
             >
               {W.done}
             </button>
           </dd>
+          {problem && (
+            <small className="b-edit-line" id="b-subscription-name-line">
+              {problem}
+            </small>
+          )}
         </div>
       ) : (
         <div>
@@ -207,14 +251,12 @@ export function useProvidersSection({
             {error}
           </p>
         )}
-        {on.length > 0 && (
-          <dl className="facts settings-card">
-            <div>
-              <dt>{W.botsOn}</dt>
-              <dd className="b-wrap-value">{on.join(", ")}</dd>
-            </div>
-          </dl>
-        )}
+        <dl className="facts settings-card">
+          <div>
+            <dt>{W.botsOn}</dt>
+            <dd className="b-wrap-value">{botNames(on)}</dd>
+          </div>
+        </dl>
         {/* The engine removes one only with no bot on it, and never an agent's own. */}
         {named && admin && on.length === 0 && (
           <div className="b-actions">
@@ -271,7 +313,7 @@ function ProviderRow({
     ? stateWord(account, 0, true).word
     : out
       ? signedOutLine(bots)
-      : // Its plan, unless that is already its name, then its bots.
+      : // Its plan, unless that is already its name or it has none, then its bots.
         [planWord(account) !== ownName(account) ? planWord(account) : null, botsWord(bots)]
           .filter(Boolean)
           .join(" · ");

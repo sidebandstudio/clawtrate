@@ -14,7 +14,7 @@
     - heading "Providers" [level=3]
     - list:
       - listitem:
-        - button "Codex. Open.": Codex
+        - button "Codex, No bots yet. Open.": Codex No bots yet
   - status
 - navigation "Bots":
   - button "Routines"

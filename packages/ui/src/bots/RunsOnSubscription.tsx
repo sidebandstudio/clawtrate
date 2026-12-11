@@ -63,16 +63,21 @@ export function SubscriptionRow({
         aria-label={openLabel([W.row, name, line?.text])}
         onClick={onOpen}
       >
-        <span className="b-open-body">
+        {/* "Runs on", then what it runs on (beside it, or under it when narrow), then the limit. */}
+        <span className="b-open-body b-runs-on">
           <span className="b-row-main">
             <span>{W.row}</span>
-            {line && <small data-tone={line.warn ? "warn" : undefined}>{line.text}</small>}
           </span>
           {name && (
             <span className="b-open-value">
               {logo && <AgentLogo logo={logo} className="b-value-logo" />}
               <span>{name}</span>
             </span>
+          )}
+          {line && (
+            <small className="b-runs-on-line" data-tone={line.warn ? "warn" : undefined}>
+              {line.text}
+            </small>
           )}
         </span>
         <ChevronIcon />

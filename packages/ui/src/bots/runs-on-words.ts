@@ -16,7 +16,25 @@ export const RUNS_ON_WORDS = {
   botsOn: "Bots on it",
   remove: "Remove",
   done: "Done",
+  noSubscriptions: "No subscriptions yet.",
+  nameEmpty: "Give it a name.",
+  nameLong: (max: number) => `Up to ${max} characters.`,
 } as const;
+
+/** "Marlow, Otto"; past three, "Marlow, Otto, Pip and 2 more"; "None yet" for none. */
+export function botNames(names: readonly string[]): string {
+  if (names.length === 0) return "None yet";
+  if (names.length <= 3) return names.join(", ");
+  return `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`;
+}
+
+/** Why a name can't be kept, in the app's own words; null for one that can. */
+export function nameProblem(name: string, max: number | undefined): string | null {
+  const kept = name.trim();
+  if (kept === "") return RUNS_ON_WORDS.nameEmpty;
+  if (max !== undefined && kept.length > max) return RUNS_ON_WORDS.nameLong(max);
+  return null;
+}
 
 /** The plans' short names an agent reports, as a person reads them; any other is not shown. */
 const PLAN_WORDS: Readonly<Record<string, string>> = {
@@ -70,9 +88,9 @@ export function openLabel(parts: ReadonlyArray<string | null | undefined>): stri
   return `${said}${said.endsWith(".") ? "" : "."} Open.`;
 }
 
-/** "3 bots"; null for none. */
-export const botsWord = (count: number): string | null =>
-  count === 0 ? null : count === 1 ? "1 bot" : `${count} bots`;
+/** "3 bots", "No bots yet". */
+export const botsWord = (count: number): string =>
+  count === 0 ? "No bots yet" : count === 1 ? "1 bot" : `${count} bots`;
 
 /** The bots the bindings put on `account`. */
 export const botsOn = (account: GatewayAccount, bindings: readonly BotBinding[]): string[] =>
