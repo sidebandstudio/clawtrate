@@ -576,6 +576,18 @@ export type Ends = {
   modelChanges?: readonly ModelChange[];
 };
 
+/**
+ * Whether the page before what is shown can be read and kept: the chat reads it as the reader nears
+ * the top, as the desktop does.
+ */
+export const wantsEarlier = (
+  transcript: Pick<Transcript, "status" | "hasMore" | "startsInRun" | "earlierLimit">,
+): boolean =>
+  transcript.status === "ready" &&
+  transcript.hasMore &&
+  transcript.startsInRun !== true &&
+  transcript.earlierLimit !== true;
+
 export function chatRows(
   task: Task,
   transcript: Transcript,
@@ -610,7 +622,9 @@ export function chatRows(
           : row,
       ),
     );
-  if (transcript.hasMore)
+  // Earlier messages the chat can read come as the reader nears the top: the line is only for those
+  // it keeps no more of, or a run whose start wasn't read.
+  if (transcript.startsInRun || transcript.earlierLimit)
     rows.push({ kind: "note", id: "earlier", text: CONVERSATION_WORDS.earlier });
   const ctx = readingContextOf(transcript);
   const index = stepIndex(transcript.runs);
