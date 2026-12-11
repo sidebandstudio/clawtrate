@@ -8885,12 +8885,14 @@ describe("the iOS app", () => {
         await viewport("profile-detail-body", "profile-detail", "profile-document", 16, true);
         await take("profile-detail");
         await steps("frame-profile-back", [tap({ id: "back", text: "Back to profile" })]);
-        if (pictures)
+        if (pictures) {
           await open("profile-files", [
             scrollTo({ id: "profile-files" }, "UP", SETTINGS_SCROLL_MS),
             tap({ id: "profile-files" }),
             waitFor({ id: "bot-files" }),
           ]);
+          await steps("frame-profile-files-back", [tap({ id: "back", text: "Back to profile" })]);
+        }
         await open("routines", [
           tap({ id: "back" }),
           waitFor(tasksPage),
