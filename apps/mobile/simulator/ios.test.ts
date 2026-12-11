@@ -12565,10 +12565,8 @@ describe("the iOS app", () => {
           await shoot(`engine-join-refused-${tag}`, "dark");
           await steps(`engine-join-forget-${tag}`, [
             scrollTo({ id: "setup-code-back" }, "UP"),
-            // At the largest size a hosted runner's tap here once landed while the page still
-            // glided and took nothing: the page settles first, and a tap that didn't take is made
-            // again.
-            still,
+            // At the largest size a hosted runner's tap here once took nothing, after the screen
+            // had settled: a tap that didn't take is made again.
             ...tapUntilShown(
               { id: "setup-code-back" },
               { id: "engine-session-ended" },
