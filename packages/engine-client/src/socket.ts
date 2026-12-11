@@ -72,6 +72,9 @@ const CHECKS: Record<string, (frame: Members) => boolean> = {
     arrays(f, ["messages", "turns", "items", "requests"]),
   "task.live": (f) => strings(f, ["taskId", "turnId", "messageId", "text"]),
   "device.paired": (f) => strings(f, ["codeId", "deviceId", "name"]) && numbers(f, ["pairedAt"]),
+  "bot.purged": (f) =>
+    strings(f, ["botId"]) &&
+    (f.folder === undefined || f.folder === "trash" || f.folder === "deleted"),
   pong: () => true,
 };
 
