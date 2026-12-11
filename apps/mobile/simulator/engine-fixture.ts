@@ -26,6 +26,12 @@ import {
 } from "../../../packages/engine-client/src/index.ts";
 import { startEngine } from "../../../packages/engine/src/index.ts";
 import { pairLink } from "../../../packages/engine/src/serve.ts";
+import {
+  ATTACH_NOTE,
+  ATTACH_PDF_PATH,
+  ATTACH_TEXT_PATH,
+  reviewsDraftPdf,
+} from "../../../tools/dev-gateway/src/scripted-files.ts";
 
 /** The name the test engine gives its computer, as the phone shows it. */
 export const ENGINE_COMPUTER = "Garden Mac";
@@ -82,11 +88,16 @@ export const ENGINE_READER = "Reads its notes back, word for word.";
 /** The commands each of its turns shows it ran, before it answers. */
 export const ENGINE_READ_STEPS = ["cat AGENTS.md", "ls"];
 /**
- * The job of a bot whose every reply is `ENGINE_FILED`, after which it hands over each file of its
- * folder that the message's last line names by its path (`engineHandOver`).
+ * The job of a bot whose every reply is `ENGINE_FILED`, after which it writes in its own folder and
+ * hands over each of `FILED` that the message's last line names by its path (`engineHandOver`).
  */
 export const ENGINE_FILER = "Hands over the files it is asked for.";
 export const ENGINE_FILED = "Here are the files you asked for.";
+/** What a filer writes, by its path in its folder: a two-page PDF and a short note. */
+export const FILED: Readonly<Record<string, string>> = {
+  [ATTACH_PDF_PATH]: reviewsDraftPdf(),
+  [ATTACH_TEXT_PATH]: ATTACH_NOTE,
+};
 
 /** A task's second message that has its bot hand over `HANDED`, a picture and a file. */
 export const ENGINE_HAND_OVER = "Send me the chart and the notes";
@@ -283,8 +294,9 @@ async function reader(input: OpenSessionInput): Promise<AgentSession> {
 }
 
 /**
- * A filer's session: each turn says `ENGINE_FILED`, then, while its pause holds it, hands over with
- * the engine's `send_file` each path the message's last line names, and goes on to its end.
+ * A filer's session: each turn says `ENGINE_FILED`, then, while its pause holds it, writes in its
+ * folder and hands over with the engine's `send_file` each of `FILED` the message's last line names,
+ * and goes on to its end. The owner can write only a bot's own text files, so the bot writes these.
  */
 async function filer(input: OpenSessionInput): Promise<AgentSession> {
   const turns: ScriptStep[][] = [];
@@ -308,7 +320,11 @@ async function filer(input: OpenSessionInput): Promise<AgentSession> {
         ?.match(/[\w-]+(?:\/[\w-]+)*\.\w+/g) ?? [];
     void (async () => {
       if (server === undefined) throw new Error("The session has no tool server.");
-      for (const path of paths) await callTool(server, "send_file", { path });
+      for (const path of paths.filter((each) => each in FILED)) {
+        mkdirSync(dirname(join(input.cwd, path)), { recursive: true });
+        writeFileSync(join(input.cwd, path), FILED[path]!);
+        await callTool(server, "send_file", { path });
+      }
     })()
       .catch((error: unknown) => console.error(`The hand-over failed: ${String(error)}`))
       .finally(wake);

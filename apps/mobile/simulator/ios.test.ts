@@ -97,7 +97,6 @@ import { DETAIL_TOGGLE_SLOP, STRIP_HEIGHT } from "../src/presentation/strip.ts";
 import { SENT_PICTURE_LINES, sentPictureAlt } from "../src/presentation/sent-files.ts";
 import { BOT_FILE_WORDS } from "../src/presentation/bot-files.ts";
 import {
-  ATTACH_NOTE,
   ATTACH_PDF_PATH,
   ATTACH_TEXT_PATH,
   reviewsDraftPdf,
@@ -5068,11 +5067,8 @@ describe("the iOS app", () => {
     async ({ annotate }) => {
       const engine = env.engine;
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
-      // The check writes a two-page PDF and a text note in Teasel's own folder, and Teasel hands
-      // both over.
+      // Teasel writes a two-page PDF and a text note in its own folder and hands both over.
       const [teasel] = await engineBots(engine.url, engine.credential, ["Teasel"], ENGINE_FILER);
-      await engineFile(engine.url, engine.credential, teasel!, ATTACH_PDF_PATH, reviewsDraftPdf());
-      await engineFile(engine.url, engine.credential, teasel!, ATTACH_TEXT_PATH, ATTACH_NOTE);
       const key = await engineTask(engine.url, engine.credential, teasel!, "File check");
       await engineHandOver(engine.url, engine.credential, key, [ATTACH_PDF_PATH, ATTACH_TEXT_PATH]);
       // A line the PDF holds, and nothing else the app keeps: where the shared file is.
@@ -5216,9 +5212,7 @@ describe("the iOS app", () => {
       const engine = env.engine;
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
       const [bryony] = await engineBots(engine.url, engine.credential, ["Bryony"], ENGINE_FILER);
-      // The PDF and note in Bryony's own folder, which Bryony hands over while the chat is open.
-      await engineFile(engine.url, engine.credential, bryony!, ATTACH_PDF_PATH, reviewsDraftPdf());
-      await engineFile(engine.url, engine.credential, bryony!, ATTACH_TEXT_PATH, ATTACH_NOTE);
+      // Bryony writes the PDF and note in its own folder and hands them over while the chat is open.
       const key = await engineTask(engine.url, engine.credential, bryony!, "Preview check");
       const pdf = { id: "bot-file-info", text: "reviews-draft\\.pdf.*" };
       const close = { id: "document-preview-close" };
