@@ -91,7 +91,11 @@ import { CONVERSATION_WORDS } from "../src/presentation/conversation-words.ts";
 import { DETAIL_TOGGLE_SLOP, STRIP_HEIGHT } from "../src/presentation/strip.ts";
 import { SENT_PICTURE_LINES, sentPictureAlt } from "../src/presentation/sent-files.ts";
 import { BOT_FILE_WORDS } from "../src/presentation/bot-files.ts";
-import { ATTACH_TEXT, reviewsDraftPdf } from "../../../tools/dev-gateway/src/scripted-files.ts";
+import {
+  ATTACH_PDF_PATH,
+  ATTACH_TEXT_PATH,
+  reviewsDraftPdf,
+} from "../../../tools/dev-gateway/src/scripted-files.ts";
 import { JOB_ROW, MADE_SETUP_ASK } from "../../../packages/ui/src/bots/setup-ask.ts";
 import { DESKTOP_WORDS, desktopAccountLabel } from "../../../packages/ui/src/work/desktop-words.ts";
 import { rowTime } from "../../../packages/ui/src/format.ts";
@@ -249,6 +253,7 @@ import {
 } from "./harness.ts";
 import { f020Runs, loadOrTryAgain, startHeld, triedAgain, type HeldRun } from "./held-runs.ts";
 import { PAIRING, startsOnItsOwn } from "./jobs.ts";
+import { MODEL_REFUSED_LINE } from "../../../packages/engine/src/turns/runner.ts";
 import { serveScriptedDesktop } from "./desktop-fixture.ts";
 import { EngineProxy } from "./engine-proxy.ts";
 import {
@@ -256,11 +261,14 @@ import {
   ENGINE_COMPUTER,
   ENGINE_DRAFTER,
   ENGINE_DRAFT_REPLY,
+  ENGINE_FILED,
+  ENGINE_FILER,
   ENGINE_NOTER,
   ENGINE_READER,
   ENGINE_LONG_ASKER,
   ENGINE_LONG_END,
   ENGINE_LONG_REPLY,
+  ENGINE_REFUSER,
   ENGINE_REPLY,
   ENGINE_ROUTE,
   ENGINE_TALKER,
@@ -271,6 +279,7 @@ import {
   engineCommand,
   engineFile,
   engineHandedFiles,
+  engineHandOver,
   engineInstruction,
   engineLink,
   engineMadeLines,
@@ -4768,68 +4777,33 @@ describe("the iOS app", () => {
     }
   });
 
-  async function attachReviewFiles(key: string) {
-    // The gateway writes attachment blocks after the reply. Check when each file is in history.
-    await gatewayCall("chat.send", {
-      sessionKey: key,
-      message: "#attach",
-      idempotencyKey: `attach-${key}`,
-    });
-    await until(
-      "the review PDF and note on the bot's reply in history",
-      async () => {
-        const { messages } = await gatewayCall<{
-          messages: {
-            role: string;
-            content?: { type: string; attachment?: { label?: string; artifactId?: string } }[];
-          }[];
-        }>("chat.history", { sessionKey: key, limit: 20 });
-        return messages.some(({ role, content }) => {
-          if (role !== "assistant" || !Array.isArray(content)) return false;
-          const names = content.flatMap(({ type, attachment }) =>
-            type === "attachment" && attachment?.artifactId ? [attachment.label] : [],
-          );
-          return names.includes("reviews-draft.pdf") && names.includes("reviews.txt");
-        });
-      },
-      300_000,
-    );
-  }
-
-  it("F-115: on iPhone, a file a bot attaches shows under its message with its name and size, and Save opens the share sheet for it at once, from a file of the app's own that is gone once the sheet closes", async ({
-    annotate,
-  }) => {
-    // The scripted bot writes a two-page PDF and a text note and hands both over (`#attach`).
-    const own = await gatewayTask("pip", "File check");
-    let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
-    // A line the PDF holds, and nothing else the app keeps: where the shared file is.
-    const inPdf = "Lake loop review";
-    try {
-      await attachReviewFiles(own.key);
-      // Files load only from a protected address, as a person's pictures do (F-557).
-      front = await protectedFront(Number(new URL(env.gateway).port));
-      launch({ fresh: true, devGateway: front.url });
-      await steps("file-connect", [
-        waitFor({ id: "welcome" }),
-        tap({ id: "connect-a-gateway" }),
-        ...typeAddress(front.url, env.token),
-        waitFor({ id: "pairing" }, 90_000),
-      ]);
-      devGateway("approve");
+  it(
+    "on the engine: F-115: on iPhone, a file a bot attaches shows under its message with its name and size, and Save opens the share sheet for it at once, from a file of the app's own that is gone once the sheet closes",
+    { tags: ["engine"] },
+    async ({ annotate }) => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      // Teasel writes a two-page PDF and a text note in its own folder and hands both over.
+      const [teasel] = await engineBots(engine.url, engine.credential, ["Teasel"], ENGINE_FILER);
+      const key = await engineTask(engine.url, engine.credential, teasel!, "File check");
+      await engineHandOver(engine.url, engine.credential, key, [ATTACH_PDF_PATH, ATTACH_TEXT_PATH]);
+      // A line the PDF holds, and nothing else the app keeps: where the shared file is.
+      const inPdf = "Lake loop review";
+      launch({ fresh: true, engine: true });
       const pdf = { id: "bot-file-info", text: lit("reviews-draft.pdf, 1 KB") };
       const save = { id: "bot-file-save", text: lit("Save reviews-draft.pdf") };
       await steps("file-row", [
-        waitFor({ id: "bot-pip" }, 120_000),
-        ...openBotTasks("pip"),
-        waitFor({ id: `task-${lit(own.key)}` }, 60_000),
-        tap({ id: `task-${lit(own.key)}` }),
-        waitFor(lit(ATTACH_TEXT), 60_000),
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${teasel}` }, 60_000),
+        ...openBotTasks(teasel!),
+        waitFor({ id: `task-${lit(key)}` }, 60_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor(lit(ENGINE_FILED), 60_000),
         scrollTo({ id: "bot-file-info", text: lit("reviews.txt, 1 KB") }, "DOWN"),
         see(pdf),
         see({ id: "bot-file-info", text: lit("reviews.txt, 1 KB") }),
         see(save),
         see({ id: "bot-file-save", text: lit("Save reviews.txt") }),
-        notSee("MEDIA:"),
         notSee({ id: "bot-file-note" }),
       ]);
       await shoot("bot-files-ready");
@@ -4862,13 +4836,6 @@ describe("the iOS app", () => {
       const [folder, ...others] = sharedFolders();
       expect(others).toEqual([]);
       expect(folder).toBeDefined();
-      const asked = front.requests.filter((request) => request.url.startsWith("/api/chat/media"));
-      // The visible PDF can already have been read for its thumbnail.
-      expect(asked.length).toBeGreaterThan(0);
-      for (const request of asked) {
-        expect(request.method).toBe("GET");
-        expect(request.cookie).toBeUndefined();
-      }
 
       // A person closes the sheet with a tap outside it, at a point with no control under it,
       // near the top beside the title. On iOS 27 that tap also reaches the screen under the
@@ -4951,53 +4918,37 @@ describe("the iOS app", () => {
       ]);
       await until("the second shared file deleted", async () => !sharedFolders().includes(again!));
       expect(containerHits([inPdf])).toEqual([0]);
-    } finally {
-      await front?.close();
-      await gatewayCall("sessions.delete", { key: own.key, deleteTranscript: true }).catch(
-        () => {},
-      );
-    }
-  });
+    },
+  );
 
-  it("F-115: on iPhone, tapping a PDF: chat and Task details open the reader with file information, and Close returns to its opener", async ({
-    annotate,
-  }) => {
-    const own = await gatewayTask("pip", "Preview check");
-    const front = await protectedFront(Number(new URL(env.gateway).port));
-    const pdf = { id: "bot-file-info", text: "reviews-draft\\.pdf.*" };
-    const close = { id: "document-preview-close" };
-    const info = { id: "document-preview-info" };
-    try {
-      launch({ fresh: true, devGateway: front.url });
-      await steps("preview-connect", [
-        waitFor({ id: "welcome" }),
-        tap({ id: "connect-a-gateway" }),
-        ...typeAddress(front.url, env.token),
-        waitFor({ id: "pairing" }, 90_000),
-      ]);
-      devGateway("approve");
+  it(
+    "on the engine: F-115: on iPhone, tapping a PDF: chat and Task details open the reader with file information, and Close returns to its opener",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const [bryony] = await engineBots(engine.url, engine.credential, ["Bryony"], ENGINE_FILER);
+      // Bryony writes the PDF and note in its own folder and hands them over while the chat is open.
+      const key = await engineTask(engine.url, engine.credential, bryony!, "Preview check");
+      const pdf = { id: "bot-file-info", text: "reviews-draft\\.pdf.*" };
+      const close = { id: "document-preview-close" };
+      const info = { id: "document-preview-info" };
+      launch({ fresh: true, engine: true });
       await steps("preview-open-chat", [
-        waitFor({ id: "bot-pip" }, 120_000),
-        // Just after pairing, a tap on a slow runner can land while Home is still settling and
-        // not open the bot (#1437), so it is tapped again while its conversation hasn't come.
-        ...tapUntilShown({ id: "bot-pip" }, { id: "chat-more" }, "open Pip", {
-          ms: 20_000,
-        }),
-        ...chatTasks(),
-        waitFor({ id: `task-${lit(own.key)}` }, 60_000),
-        tap({ id: `task-${lit(own.key)}` }),
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${bryony}` }, 60_000),
+        ...openBotTasks(bryony!),
+        waitFor({ id: `task-${lit(key)}` }, 60_000),
+        tap({ id: `task-${lit(key)}` }),
         waitFor({ id: "composer-field" }, 60_000),
-        waitFor({ id: "chat-empty" }),
+        waitFor(lit(ENGINE_FILED), 60_000),
         notSee({ id: "bot-file-info" }),
       ]);
-      await attachReviewFiles(own.key);
-      await annotate(
-        "Both attachment records are in gateway history. The phone has kept the chat open.",
-      );
+      await engineHandOver(engine.url, engine.credential, key, [ATTACH_PDF_PATH, ATTACH_TEXT_PATH]);
+      // Handed over while the chat stays open.
       await steps("preview-live-files", [
-        see(lit(ATTACH_TEXT)),
-        see(pdf),
-        see({ id: "bot-file-info", text: "reviews\\.txt.*" }),
+        waitFor(pdf, 60_000),
+        waitFor({ id: "bot-file-info", text: "reviews\\.txt.*" }, 60_000),
       ]);
       await steps("preview-pdf", [
         tap(pdf),
@@ -5047,13 +4998,8 @@ describe("the iOS app", () => {
         async () => containerHits([reviewsDraftPdf()])[0] === 0,
       );
       await shoot("handed-over-files");
-    } finally {
-      await front.close();
-      await gatewayCall("sessions.delete", { key: own.key, deleteTranscript: true }).catch(
-        () => {},
-      );
-    }
-  });
+    },
+  );
 
   it("F-035: on iPhone, choosing a creature part or colour moves its ring and changes the large New bot picture", async () => {
     const front = await protectedFront(Number(new URL(env.gateway).port));
@@ -8085,65 +8031,6 @@ describe("the iOS app", () => {
       see({ text: lit(interrupted) }),
       notSee({ id: "streaming-reply" }),
     ]);
-  });
-
-  it("F-090 F-102: on iPhone, a turn that fails ends in its card, the triangle, the bot couldn't finish it and the gateway's reason beside the run's closed activity line; Dismiss folds the card to its line, which opens it again", async () => {
-    const { key } = await gatewayTask("otto", "Endings check");
-    try {
-      // One file read, then the model request fails (the scripted model's `#model-error`).
-      await gatewayCall("chat.send", {
-        sessionKey: key,
-        message: "#read #model-error",
-        idempotencyKey: `ios-endings-${Date.now().toString(36)}`,
-      });
-      await until(
-        "the check's run to end",
-        async () => {
-          const row = (await sessions()).find((each) => each.key === key);
-          return row && !row.hasActiveRun && row.status !== "running" ? row : null;
-        },
-        180_000,
-      );
-      const gatewayReason = lit("LLM request rejected: The scripted model was asked to fail.");
-      const details = { id: "turn-error-details", text: gatewayReason };
-      const toggle = { id: "turn-error-raw-toggle", text: "Details" };
-      const latest = { id: "jump-to-latest" };
-      await steps("endings-card", [
-        ...openBotTasks("otto"),
-        waitFor({ id: `task-${lit(key)}` }, 60_000),
-        tap({ id: `task-${lit(key)}` }),
-        scrollTo({ id: "run-line" }, "DOWN", 120_000),
-        still,
-        see({ id: "turn-error-title", text: "Otto couldn't finish (this|an earlier) turn" }),
-        see({ id: "turn-error-reason", text: lit("The model's provider refused the request.") }),
-        notSee({ text: ".*LLM request rejected.*" }),
-        notSee({ id: "turn-error-details" }),
-        see({ id: "run-line", text: "Failed.* · 1 action.*" }),
-        notSee({ id: "action-line" }),
-      ]);
-      await shootPostures("turn-error");
-      await steps("endings-details", [
-        tap(toggle),
-        waitFor(details),
-        still,
-        { runFlow: { when: { visible: latest }, commands: [tap(latest), waitGone(latest)] } },
-      ]);
-      await shootPostures("turn-error-details");
-      await steps("endings-dismiss", [
-        tap(toggle),
-        tap({ id: "turn-error-dismiss" }),
-        waitFor({ id: "turn-error-line" }, 10_000),
-        notSee({ id: "turn-error" }),
-        tap({ id: "turn-error-line" }),
-        waitFor({ id: "turn-error" }, 10_000),
-        tap({ id: "back" }),
-        waitFor({ id: `task-${lit(key)}` }, 20_000),
-        ...backToBots(),
-        waitFor({ id: "home" }, 20_000),
-      ]);
-    } finally {
-      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
-    }
   });
 
   it("F-647: on iPhone, Try again shows the message once while its reply is on the way and once in history", async () => {
@@ -11361,7 +11248,8 @@ describe("the iOS app", () => {
           ["longer", " Then"],
           ["longest", " one more."],
         ] as const) {
-          await steps(`engine-new-bot-job-ax5-${at}`, [{ inputText: more }]);
+          // Measured once the reveal's scroll has settled, as a person sees it.
+          await steps(`engine-new-bot-job-ax5-${at}`, [{ inputText: more }, still]);
           const grown = await layout();
           const [tall] = grown.get("new-bot-job")!;
           expect(tall!.y2, `the job's last line, ${at}`).toBeLessThanOrEqual(
@@ -11380,6 +11268,8 @@ describe("the iOS app", () => {
           { pressKey: "Enter" },
           tap({ id: "new-bot-next" }),
           waitFor({ id: "new-bot-back" }, 60_000),
+          // The page's own sentence says to choose; the foot's note to choose is left out here.
+          notSee(lit("Choose an account.")),
         ]);
         await shoot("engine-new-bot-account-ax5", "dark");
         // The foot keeps to its share of the sheet, and the accounts scroll into reach above it.
@@ -12404,6 +12294,16 @@ describe("the iOS app", () => {
             scrollTo({ id: "forget-computer", text: lit(MACHINE_WORDS.forget(computer)) }, "DOWN"),
           ]);
           await shoot(`engine-machines-machine-${tag}`, "dark");
+          if (tag === "ax5") {
+            // The name takes two lines here: Back and Close sit level with its first, not between.
+            const page = await layout();
+            const [title] = page.get("gateway-details-heading")!;
+            for (const id of ["settings-close", "gateway-details-back"]) {
+              const [button] = page.get(id)!;
+              expect(button!.y1, id).toBeGreaterThanOrEqual(title!.y1);
+              expect((button!.y1 + button!.y2) / 2, id).toBeLessThan((title!.y1 + title!.y2) / 2);
+            }
+          }
           await steps(`engine-machines-forget-${tag}`, [
             tap({ id: "forget-computer" }),
             waitFor(lit(MACHINE_WORDS.forgetMessage(computer)), 20_000),
@@ -12419,6 +12319,44 @@ describe("the iOS app", () => {
         textSize("large");
         simctlOnce(["ui", env.device, "appearance", "light"]);
       }
+    },
+  );
+
+  it(
+    "on the engine: F-090 F-102: on iPhone, a turn that fails ends in its card, the triangle, the bot couldn't finish it and the engine's reason beside the run's closed activity line; Dismiss folds the card to its line, which opens it again",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      // Its agent reads, then won't run on the bot's model: the turn fails.
+      const [bramble] = await engineBots(url, credential, ["Bramble"], ENGINE_REFUSER);
+      const key = await engineTask(url, credential, bramble!, "Plan the beds", "Endings check");
+      launch({ fresh: true, engine: true });
+      await steps("engine-endings-card", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${bramble}` }, 60_000),
+        ...openBotTasks(bramble!),
+        waitFor({ id: `task-${key}` }, 60_000),
+        tap({ id: `task-${key}` }),
+        scrollTo({ id: "run-line" }, "DOWN", 120_000),
+        still,
+        see({ id: "turn-error-title", text: "Bramble couldn't finish (this|an earlier) turn" }),
+        see({ id: "turn-error-reason", text: lit(MODEL_REFUSED_LINE) }),
+        // The engine keeps the turn's sentence alone: no Details and no Raw.
+        notSee({ id: "turn-error-raw-toggle" }),
+        notSee({ id: "turn-error-details" }),
+        see({ id: "run-line", text: "Failed.* · 1 action.*" }),
+        notSee({ id: "action-line" }),
+      ]);
+      await shootPostures("engine-turn-error");
+      await steps("engine-endings-dismiss", [
+        tap({ id: "turn-error-dismiss" }),
+        waitFor({ id: "turn-error-line" }, 10_000),
+        notSee({ id: "turn-error" }),
+        tap({ id: "turn-error-line" }),
+        waitFor({ id: "turn-error" }, 10_000),
+      ]);
     },
   );
 

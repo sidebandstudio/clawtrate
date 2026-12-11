@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { runPiped, standIns } from "./install-stand-ins.ts";
 
 const script = readFileSync(new URL("../site/install.sh", import.meta.url), "utf8");
 const page = readFileSync(new URL("../site/index.html", import.meta.url), "utf8");
@@ -67,4 +68,36 @@ describe("install.sh piped into sh", () => {
     }
     // One run of sh for each line of the script.
   }, 60_000);
+});
+
+// Betas have three numbers from 0.2.0 on; the dated ones before them still install.
+describe.skipIf(process.platform !== "darwin")("install.sh and the beta's version", () => {
+  it.each(["0.2.0", "0.2.10", "0.1.1-beta.20261211.5"])("installs %s", async (version) => {
+    const s = await standIns(version);
+    try {
+      const run = await runPiped("/bin/sh", s.env);
+      expect(run.stderr).toBe("");
+      expect(run.stdout).toContain(`Latest beta: Clawtrate ${version} for `);
+      expect(run.stdout).toContain(
+        `Installed Clawtrate ${version} in ${s.applications}/Clawtrate.app.`,
+      );
+      expect(run.status).toBe(0);
+    } finally {
+      await s.close();
+    }
+  });
+
+  it.each(["0.2", "0.2.01", "0.2.0-beta.1", "0.2.0-beta.20260230.1"])(
+    "refuses a feed naming %s",
+    async (version) => {
+      const s = await standIns(version);
+      try {
+        const run = await runPiped("/bin/sh", s.env);
+        expect(run.status).not.toBe(0);
+        expect(existsSync(join(s.applications, "Clawtrate.app"))).toBe(false);
+      } finally {
+        await s.close();
+      }
+    },
+  );
 });

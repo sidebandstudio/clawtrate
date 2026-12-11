@@ -39,6 +39,33 @@ const failed = {
 
 it.each([
   ["the expected version", "1.2.0", "1.2.0", { verdict: "proceed" }],
+  // #438: previous a dated beta, candidate 0.2.0; then previous 0.2.0, candidate 0.2.1.
+  ["the first three-numbered beta, as expected", "0.2.0", "0.2.0", { verdict: "proceed" }],
+  ["the next three-numbered beta, as expected", "0.2.1", "0.2.1", { verdict: "proceed" }],
+  [
+    "a three-numbered beta published while a run checks 0.2.0",
+    "0.2.1",
+    "0.2.0",
+    { verdict: "inconclusive", reason: "offered 0.2.1, expected 0.2.0" },
+  ],
+  [
+    "0.2.10 while 0.2.9 is expected (numeric, not text, order)",
+    "0.2.10",
+    "0.2.9",
+    { verdict: "inconclusive", reason: "offered 0.2.10, expected 0.2.9" },
+  ],
+  [
+    "the dated beta installed first, when 0.2.0 is expected",
+    "0.1.1-beta.20261211.5",
+    "0.2.0",
+    { verdict: "failed", reason: "offered 0.1.1-beta.20261211.5, expected 0.2.0" },
+  ],
+  [
+    "0.2.0 again, when 0.2.1 is expected",
+    "0.2.0",
+    "0.2.1",
+    { verdict: "failed", reason: "offered 0.2.0, expected 0.2.1" },
+  ],
   ["any version when none is expected", "1.2.0", undefined, { verdict: "proceed" }],
   [
     "a newer version than expected (published mid-run)",

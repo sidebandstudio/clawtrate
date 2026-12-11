@@ -40,7 +40,7 @@ import { checkInParams } from "./check-ins.ts";
 import { releaseRoutineReads, routineParams } from "./routines.ts";
 import { usageParams } from "./usage.ts";
 import { settingsParam } from "./gateway-settings.ts";
-import { fixtureUpdates } from "./updates.ts";
+import { FIXTURE_SHORT_BETA, fixtureUpdates } from "./updates.ts";
 import { machineParams } from "./machines.ts";
 import { botCopyParams } from "./bot-copy.ts";
 import { botDeleteParams } from "./bot-delete.ts";
@@ -132,6 +132,9 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   desktopPictures: params.get("pictures") === "desktop",
 });
 if (params.has("hold")) bridge.hold();
+// A Beta build numbered with three numbers runs that number, as its host says.
+if (params.get("buildTrack") === "nightly" && params.get("short") === "1")
+  bridge.info = { ...bridge.info, version: FIXTURE_SHORT_BETA };
 // System notifications as the desktop host has them (`notify=on`, `system-off`, `bot-off`,
 // `quiet`, `task-on`, `task-off`, `failing`).
 const notifications = fixtureNotifications(params.get("notify"), () => {
