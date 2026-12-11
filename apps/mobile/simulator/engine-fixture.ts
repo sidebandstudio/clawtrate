@@ -231,10 +231,13 @@ class LookedAgent extends ScriptedAgent {
     ],
   });
 
-  /** Each turn waits until a check lets it go on, or it is stopped. */
+  /**
+   * Each turn waits until a check lets it go on, or it is stopped, for at most an hour: longer than
+   * a check holds one on a hosted runner, which is about four times slower than here.
+   */
   readonly #holder = new ScriptedAgent({
     clock: { sleep: (ms) => clock.sleep(ms) },
-    turns: Array.from({ length: 20 }, () => [{ type: "pause", ms: WAIT_MS }] as const),
+    turns: Array.from({ length: 20 }, () => [{ type: "pause", ms: 60 * 60_000 }] as const),
   });
 
   async look(): Promise<AgentLook> {
