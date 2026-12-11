@@ -147,20 +147,6 @@ export function botLabel(
   );
 }
 
-/** The rows under an unfolded bot: the first six, always including the current task. */
-export function visibleTasks<T extends { key: string }>(
-  tasks: T[],
-  currentKey: string | null,
-  showAll: boolean,
-  cap: number = TASK_CAP,
-): T[] {
-  if (showAll || tasks.length <= cap) return tasks;
-  const top = tasks.slice(0, cap);
-  const current = tasks.find((task) => task.key === currentKey);
-  if (current && !top.includes(current)) top[cap - 1] = current;
-  return top;
-}
-
 /**
  * A bot's row's accessible name, from all of its conversations: the state and unread of every one,
  * its main conversation included, and the count of the tasks listed under it, which leaves the

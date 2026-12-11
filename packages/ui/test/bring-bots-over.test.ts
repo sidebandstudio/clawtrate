@@ -20,9 +20,11 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { EngineLine } from "../src/EngineLine.tsx";
 import { engineLineWords } from "../src/engine-lines.ts";
+import { CHOSEN_REFUSED } from "../../engine/src/import/record.ts";
 import { BringBotsOver, BringNotice, BringOverRow } from "../src/import/BringBotsOver.tsx";
 import {
   creatureOf,
+  ENGINE_CHOSEN_REFUSED,
   noticeOf,
   runsOn,
   type BringOver,
@@ -100,6 +102,7 @@ function sheet(options: {
   run?: BringRun;
   removed?: string;
   folder?: boolean;
+  typed?: boolean;
   folderNote?: "refused" | "empty";
   updates?: boolean;
   bots?: Bot[];
@@ -119,6 +122,7 @@ function sheet(options: {
           : { at: "sources", ...(options.removed ? { removed: options.removed } : {}) },
       onAgain: () => {},
       ...(options.folder ? { onChooseFolder: async () => null } : {}),
+      ...(options.typed ? { onTypeFolder: async () => null } : {}),
       ...(options.folderNote ? { folderNote: options.folderNote } : {}),
       ...(options.updates ? { onUpdates: () => {} } : {}),
       onOpen: () => {},
@@ -190,6 +194,10 @@ describe("the sources found", () => {
   it("names the machine its engine is on", () => {
     expect(text(sheet({}))).toContain("\n4 bots on this Mac\n");
     expect(text(sheet({ where: "homelab" }))).toContain("\n4 bots on homelab\n");
+  });
+
+  it("knows a chosen folder's refusal by the engine's own sentence, so any other error is a failed check", () => {
+    expect(ENGINE_CHOSEN_REFUSED).toBe(CHOSEN_REFUSED);
   });
 });
 
@@ -569,6 +577,18 @@ describe("the desk's round 3", () => {
       expect(sheet({ found: home(why) })).not.toContain("bring-warn");
       expect(row.includes("data-long-stop")).toBe(why !== undefined);
     }
+  });
+
+  it("on a machine, the folder's path is typed: one sentence, a field named for the machine and Look in folder, no Choose folder", () => {
+    const html = sheet({ typed: true, where: "homelab", folderNote: "refused" });
+    expect(text(html)).toContain(
+      "\nA folder Clawtrate didn't find\nType the full path of an OpenClaw or Hermes folder kept somewhere unusual on homelab.\n",
+    );
+    expect(html).toMatch(/<input type="text" aria-label="Folder path on homelab"/);
+    expect(html).toMatch(/<button type="submit"[^>]* disabled="">Look in folder<\/button>/);
+    // An answer is for the path it was given: with nothing typed here, none is under the field.
+    expect(html).not.toContain("bring-folder-note");
+    expect(text(html)).not.toContain("Choose folder");
   });
 
   it("a refused folder says so in grey under Choose folder, the same for every refusal", () => {
