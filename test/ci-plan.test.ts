@@ -69,13 +69,15 @@ describe("the plan", () => {
     ).toEqual({ ...UNIT_ONLY, code: true });
   });
 
-  it("runs the engine's suite, its package and Windows for the engine's packages alone", () => {
+  it("runs the engine's suite, its package, Windows and macOS for the engine's packages alone", () => {
     const engineOnly = {
       ...UNIT_ONLY,
       code: true,
       "e2e-engine": true,
       engine: true,
       windows: true,
+      // pnpm package:mac bundles the engine.
+      macos: true,
     };
     expect(
       pr([
@@ -233,14 +235,14 @@ describe("ci.yml", () => {
     expect(workflow.jobs.e2e).toBeUndefined();
     const runs = (job: string) => workflow.jobs[job]!.steps.map((step) => step.run);
     expect(runs("e2e-engine")).toContain("pnpm e2e:engine");
-    expect(runs("test")).toContain("pnpm test --shard=${{ matrix.shard }}/4");
+    expect(runs("test")).toContain("pnpm test --shard=${{ matrix.shard }}/8");
     expect(Object.keys(workflow.on).sort()).toEqual([
       "merge_group",
       "pull_request",
       "push",
       "workflow_dispatch",
     ]);
-    expect(workflow.on.push).toEqual({ branches: ["main"] });
+    expect(workflow.on.push).toEqual({ branches: ["main", "clawtrate-engine-v2"] });
   });
 });
 
