@@ -3874,22 +3874,11 @@ describe("the iOS app", () => {
         );
     }
   });
-  it("on iPhone, long names: a long bot name, a long pinned name and a long task title are whole in each row's and tile's accessible name, and at the largest text size each takes more than one line, breaking only at a space", async () => {
-    // Each long name has one word longer than a line at the largest size: it ends in "…" there.
-    const LONG_BOT = "Otto, the caretaker of Mediaboxbackupsandcertificates and more";
+  it("on iPhone, long names: a long pinned name is whole in its tile's accessible name, and at the largest text size takes more than one line, breaking only at a space", async () => {
+    // The long name has one word longer than a line at the largest size: it ends in "…" there.
     const LONG_PIN = "Pip, the planner of weekend trips, errands and dinners";
-    const LONG_TITLE = "Disk almost full on Mediaboxbackupdrivefillinguptoo, and the backups";
-    const LONG_ROUTINE = "Morning check of Certificatesbackupsandmediabox and more";
-    const DISK = "agent:otto:disk-space";
-    const BACKUP = "agent:otto:backup-check";
-    // Short names in the same places, each one line at any size: the controls.
-    const names: Record<string, string> = {
-      otto: LONG_BOT,
-      pip: LONG_PIN,
-      [MAIN_BOT]: "Jo",
-      marlow: "Mo",
-    };
-    const titles: Record<string, string> = { [DISK]: LONG_TITLE, [BACKUP]: "Log" };
+    // A short name in the same place, one line at any size: the control.
+    const names: Record<string, string> = { pip: LONG_PIN, marlow: "Mo" };
     const proxy = await relay(env.gateway, {
       // Pip and Marlow are pinned, as the gateway would keep it for its user.
       fromPhone: (frame) =>
@@ -3905,21 +3894,14 @@ describe("the iOS app", () => {
             }
           : null,
       fromGateway: (frame, method) => {
-        if (!frame.ok || !frame.payload) return;
-        if (method === "agents.list")
-          for (const agent of (frame.payload.agents ?? []) as Array<{
-            id: string;
-            identity?: { name?: string };
-          }>)
-            if (agent.identity && names[agent.id]) agent.identity.name = names[agent.id]!;
-        if (method === "sessions.subscribe" || method === "sessions.list") {
-          const list = (method === "sessions.list" ? frame.payload : frame.payload.list) as
-            { sessions?: Array<{ key: string; label?: string }> } | undefined;
-          for (const row of list?.sessions ?? []) if (titles[row.key]) row.label = titles[row.key]!;
-        }
+        if (!frame.ok || !frame.payload || method !== "agents.list") return;
+        for (const agent of (frame.payload.agents ?? []) as Array<{
+          id: string;
+          identity?: { name?: string };
+        }>)
+          if (agent.identity && names[agent.id]) agent.identity.name = names[agent.id]!;
       },
     });
-    let routine: { id: string } | undefined;
     /** Each element's height, and that it holds the whole string. */
     const heightOf = async (id: string, whole: string) => {
       const view = (await layout()).get(id)?.[0];
@@ -3927,10 +3909,6 @@ describe("the iOS app", () => {
       return view!.y2 - view!.y1;
     };
     try {
-      routine = await gatewayCall<{ id: string }>(
-        "cron.add",
-        scriptedRoutine(LONG_ROUTINE, "otto"),
-      );
       launch({ fresh: true, devGateway: proxy.url });
       await steps("long-connect", [
         waitFor({ id: "welcome" }),
@@ -3939,108 +3917,28 @@ describe("the iOS app", () => {
         waitFor({ id: "pairing" }, 90_000),
       ]);
       devGateway("approve");
-      await steps("long-home", [
-        waitFor({ id: "pin-pip" }, 120_000),
-        scrollTo({ id: "bot-otto" }, "DOWN"),
-      ]);
-      // At the usual size the accessible names are whole, whatever the rows show.
-      const home = await layout();
-      expect(home.get("bot-otto")?.[0]?.text.startsWith(`${LONG_BOT}, `)).toBe(true);
-      expect(home.get("pin-pip")?.[0]?.text.startsWith(`${LONG_PIN}, `)).toBe(true);
-      await steps("long-tasks", [
-        ...openBotTasks("otto"),
-        waitFor({ id: "bot-tasks-otto" }, 20_000),
-        waitFor({ id: `task-${lit(DISK)}` }),
-      ]);
-      const tasks = await layout();
-      expect(tasks.get(`task-${DISK}`)?.[0]?.text.startsWith(LONG_TITLE)).toBe(true);
-      await shoot("long-tasks");
-
+      await steps("long-home", [waitFor({ id: "pin-pip" }, 120_000)]);
+      // At the usual size the accessible name is whole, whatever the tile shows.
+      expect((await layout()).get("pin-pip")?.[0]?.text.startsWith(`${LONG_PIN}, `)).toBe(true);
       textSize("accessibility-extra-extra-extra-large");
-      // At the largest size each long text wraps: taller than two lines of its control.
-      await steps("long-tasks-largest", [
-        // The time is a line of its own under the title: the title alone in view can leave it below
-        // the fold (#1238). The title in view in part is enough to read it.
-        scrollTo({ id: `task-time-${lit(DISK)}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
-      ]);
-      let reads = 0;
-      let seen = "";
-      const what = () => `the task rows at the largest size: read ${reads} times, last ${seen}`;
-      await until(what, async () => {
-        const at = await layout();
-        reads += 1;
-        seen = whereAre(at, `task-title-${DISK}`, `task-time-${DISK}`);
-        const title = at.get(`task-title-${DISK}`)?.[0];
-        const time = at.get(`task-time-${DISK}`)?.[0];
-        return title && time && time.y1 >= title.y2 - 1 ? true : null;
-      });
-      const title = await heightOf(`task-title-${DISK}`, LONG_TITLE);
-      await steps("long-control-title", [
-        scrollTo({ id: `task-title-${lit(BACKUP)}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
-      ]);
-      expect(title).toBeGreaterThan(1.8 * (await heightOf(`task-title-${BACKUP}`, "Log")));
-      await shoot("long-tasks-largest");
-      const routineRow = { id: `routine-${lit(routine.id)}` };
-      await steps("long-routine-largest", [
-        // Routines is in the list's header, above the tasks.
-        scrollTo({ id: "bot-routines" }, "UP", LARGEST_TEXT_SCROLL_MS),
-        tap({ id: "bot-routines" }),
-        waitFor({ id: "routines-title" }),
-        // The row is below the scheduler's note. The header, with the long name, reaches past the
-        // middle of the screen, where a scroll would start, so the swipes start under it.
-        {
-          repeat: {
-            times: 12,
-            while: { notVisible: routineRow },
-            commands: [{ swipe: { start: "50%,90%", end: "50%,62%", duration: 450 } }, still],
-          },
-        },
-      ]);
-      const routines = await layout();
-      const routineBox = routines.get(`routine-${routine.id}`)?.[0];
-      expect(routineBox?.text.startsWith(LONG_ROUTINE)).toBe(true);
-      await shoot("routines-long-largest");
-      await steps("long-routine-back", [tap({ id: "back" }), waitFor({ id: "bot-tasks-otto" })]);
-      await steps("long-read-only-largest", [
-        tap({ id: "back" }),
-        waitFor({ id: "chat-more" }),
-        see({ id: "title-pill", text: lit(LONG_BOT) }),
-        { swipe: { from: { id: "read-only-scroll" }, direction: "UP", duration: 400 } },
-        still,
-        see({ id: "read-only-ask", text: "Request access" }),
-        ...chatTasks(),
-        waitFor({ id: "bot-tasks-otto" }),
-      ]);
       await steps("long-home-largest", [
-        ...backToBots(),
-        waitFor({ id: "home" }, 20_000),
         // The long pinned name can be taller than the screen: its short neighbour brings the
         // row of tiles into view, and the layout reads both.
         scrollTo({ id: "pin-name-marlow" }, "UP", LARGEST_TEXT_SCROLL_MS),
       ]);
+      // Wait for the tiles to take the new size.
+      await until("the pinned names at the largest size", async () => {
+        const at = await layout();
+        const long = at.get("pin-name-pip")?.[0];
+        const short = at.get("pin-name-marlow")?.[0];
+        return long && short && long.y2 - long.y1 > 1.8 * (short.y2 - short.y1) ? true : null;
+      });
       const pin = await heightOf("pin-name-pip", LONG_PIN);
       expect(pin).toBeGreaterThan(1.8 * (await heightOf("pin-name-marlow", "Mo")));
-      // The long name may be taller than the screen: in view in part is enough to read it.
-      await steps("long-row-largest", [
-        {
-          scrollUntilVisible: {
-            element: { id: "bot-name-otto" },
-            direction: "DOWN",
-            timeout: LARGEST_TEXT_SCROLL_MS,
-            visibilityPercentage: 10,
-          },
-        },
-      ]);
-      const name = await heightOf("bot-name-otto", LONG_BOT);
-      await steps("long-control-row", [
-        scrollTo({ id: `bot-name-${MAIN_BOT}` }, "UP", LARGEST_TEXT_SCROLL_MS),
-      ]);
-      expect(name).toBeGreaterThan(1.8 * (await heightOf(`bot-name-${MAIN_BOT}`, "Jo")));
       await shoot("home-long-largest");
     } finally {
       textSize("large");
       await proxy.close();
-      if (routine) await gatewayCall("cron.remove", { id: routine.id }).catch(() => {});
     }
   });
 
@@ -11538,6 +11436,136 @@ describe("the iOS app", () => {
         waitFor({ id: "turn-user", text: "(?s).*A draft I typed\\..*End draft.*" }),
         notSee({ id: "draft-card" }),
       ]);
+    },
+  );
+
+  it(
+    "on the engine: on iPhone, long names: a long bot name, a long task title and a long routine name are whole in each row's accessible name, and at the largest text size each takes more than one line, breaking only at a space",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      // Each long name has one word longer than a line at the largest size: it ends in "…" there.
+      const LONG_BOT = "Otto, the caretaker of Mediaboxbackupsandcertificates and more";
+      const LONG_TITLE = "Disk almost full on Mediaboxbackupdrivefillinguptoo, and the backups";
+      const LONG_ROUTINE = "Morning check of Certificatesbackupsandmediabox and more";
+      // Short names in the same places, each one line at any size: the controls.
+      const [otto, jo] = await engineBots(url, credential, [LONG_BOT, "Jo"]);
+      const disk = await engineTask(
+        url,
+        credential,
+        otto!,
+        "What is eating the space?",
+        LONG_TITLE,
+      );
+      const backup = await engineTask(url, credential, otto!, "Did the backup run?", "Log");
+      const { made } = await engineCommand(url, credential, "checkin.create", {
+        botId: otto,
+        name: LONG_ROUTINE,
+        text: "Check the certificates and the backups.",
+        schedule: { kind: "once", at: Date.now() + 30 * 24 * 3_600_000 },
+        target: "new-task",
+      });
+      const routine = made[0]!;
+      onTestFinished(async () => {
+        await engineCommand(url, credential, "checkin.remove", { checkInId: routine });
+      });
+      /** Each element's height, and that it holds the whole string. */
+      const heightOf = async (id: string, whole: string) => {
+        const view = (await layout()).get(id)?.[0];
+        expect(view?.text).toBe(whole);
+        return view!.y2 - view!.y1;
+      };
+      launch({ fresh: true, engine: true });
+      try {
+        await steps("engine-long-home", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `bot-${otto}` }, 60_000),
+          scrollTo({ id: `bot-${otto}` }, "DOWN"),
+        ]);
+        // At the usual size the accessible names are whole, whatever the rows show.
+        const home = await layout();
+        expect(home.get(`bot-${otto}`)?.[0]?.text.startsWith(`${LONG_BOT}, `)).toBe(true);
+        await steps("engine-long-tasks", [
+          ...openBotTasks(otto!),
+          waitFor({ id: `bot-tasks-${otto}` }, 20_000),
+          waitFor({ id: `task-${disk}` }),
+        ]);
+        const tasks = await layout();
+        expect(tasks.get(`task-${disk}`)?.[0]?.text.startsWith(LONG_TITLE)).toBe(true);
+        await shoot("engine-long-tasks");
+
+        textSize("accessibility-extra-extra-extra-large");
+        // At the largest size each long text wraps: taller than two lines of its control.
+        await steps("engine-long-tasks-largest", [
+          // The time is a line of its own under the title: the title alone in view can leave it
+          // below the fold (#1238). The title in view in part is enough to read it.
+          scrollTo({ id: `task-time-${disk}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+        ]);
+        let reads = 0;
+        let seen = "";
+        const what = () => `the task rows at the largest size: read ${reads} times, last ${seen}`;
+        await until(what, async () => {
+          const at = await layout();
+          reads += 1;
+          seen = whereAre(at, `task-title-${disk}`, `task-time-${disk}`);
+          const title = at.get(`task-title-${disk}`)?.[0];
+          const time = at.get(`task-time-${disk}`)?.[0];
+          return title && time && time.y1 >= title.y2 - 1 ? true : null;
+        });
+        const title = await heightOf(`task-title-${disk}`, LONG_TITLE);
+        await steps("engine-long-control-title", [
+          scrollTo({ id: `task-title-${backup}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+        ]);
+        expect(title).toBeGreaterThan(1.8 * (await heightOf(`task-title-${backup}`, "Log")));
+        await shoot("engine-long-tasks-largest");
+        const routineRow = { id: `routine-${routine}` };
+        await steps("engine-long-routine-largest", [
+          // Routines is in the list's header, above the tasks.
+          scrollTo({ id: "bot-routines" }, "UP", LARGEST_TEXT_SCROLL_MS),
+          tap({ id: "bot-routines" }),
+          waitFor({ id: "routines-title" }),
+          // The header, with the long name, reaches past the middle of the screen, where a scroll
+          // would start, so the swipes start under it.
+          {
+            repeat: {
+              times: 12,
+              while: { notVisible: routineRow },
+              commands: [{ swipe: { start: "50%,90%", end: "50%,62%", duration: 450 } }, still],
+            },
+          },
+        ]);
+        const routines = await layout();
+        expect(routines.get(`routine-${routine}`)?.[0]?.text.startsWith(LONG_ROUTINE)).toBe(true);
+        await shoot("engine-routines-long-largest");
+        await steps("engine-long-back-largest", [
+          tap({ id: "back" }),
+          waitFor({ id: `bot-tasks-${otto}` }),
+          tap({ id: "back" }),
+          waitFor({ id: "chat-more" }),
+          see({ id: "title-pill", text: lit(LONG_BOT) }),
+          tap({ id: "back", text: "Back to bots" }),
+          waitFor({ id: "home" }, 20_000),
+          // The long name may be taller than the screen: in view in part is enough to read it.
+          {
+            scrollUntilVisible: {
+              element: { id: `bot-name-${otto}` },
+              direction: "DOWN",
+              timeout: LARGEST_TEXT_SCROLL_MS,
+              visibilityPercentage: 10,
+            },
+          },
+        ]);
+        const name = await heightOf(`bot-name-${otto}`, LONG_BOT);
+        await steps("engine-long-control-row", [
+          scrollTo({ id: `bot-name-${jo}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+        ]);
+        expect(name).toBeGreaterThan(1.8 * (await heightOf(`bot-name-${jo}`, "Jo")));
+        await shoot("engine-home-long-largest");
+      } finally {
+        textSize("large");
+      }
     },
   );
 
