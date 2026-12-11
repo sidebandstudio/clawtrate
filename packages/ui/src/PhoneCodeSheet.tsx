@@ -50,7 +50,8 @@ export const PHONE_SHEET_WORDS = {
   making: "Making a code…",
   expired: "This code has expired.",
   joined: (name: string) => `${name} is connected`,
-  joinedLine: "It can do everything in Clawtrate on this computer.",
+  /** `machine`: the machine the code was made for, "this Mac" for this Mac. */
+  joinedLine: (machine: string) => `It can do everything in Clawtrate on ${machine}.`,
   notYours: "If that wasn't your phone, remove it.",
   remove: "Remove",
   done: "Done",
@@ -128,6 +129,7 @@ function CopyCode({ link }: { link: string }) {
  */
 export function PhoneCodeSheet({
   code,
+  machine,
   joined,
   making = false,
   onNewCode,
@@ -135,6 +137,8 @@ export function PhoneCodeSheet({
   onClose,
 }: {
   code: ShownPhoneCode;
+  /** The machine the code was made for, as panel 2 names it. */
+  machine: string;
   joined: JoinedPhone | null;
   making?: boolean;
   onNewCode: () => void;
@@ -198,6 +202,7 @@ export function PhoneCodeSheet({
         <>
           <JoinedPanel
             phone={joined}
+            machine={machine}
             removal={removal}
             onRemove={() => {
               // Asked first once; after a failure, Try again removes at once.
@@ -228,11 +233,13 @@ export function PhoneCodeSheet({
  */
 export function JoinedPanel({
   phone,
+  machine,
   removal,
   onRemove,
   onDone,
 }: {
   phone: JoinedPhone;
+  machine: string;
   removal: "removing" | "failed" | null;
   onRemove: () => void;
   onDone: () => void;
@@ -244,7 +251,7 @@ export function JoinedPanel({
           <CheckIcon />
         </span>
         <p className="phone-sheet-scan">{W.joined(phone.name)}</p>
-        <p className="phone-sheet-line">{W.joinedLine}</p>
+        <p className="phone-sheet-line">{W.joinedLine(machine)}</p>
       </div>
       {removal === "failed" ? (
         <p className="phone-stop" role="alert" data-testid="phone-remove-failed">

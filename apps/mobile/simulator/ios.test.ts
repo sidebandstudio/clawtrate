@@ -82,6 +82,7 @@ import {
   CLEARTEXT_WORDS,
   CONNECT_WORDS,
   ENGINE_CODE_WORDS,
+  ENGINE_CONNECT_WORDS,
   pairingLede,
   PRODUCT_NAME,
   scopeWords,
@@ -104,7 +105,7 @@ import { rowTime } from "../../../packages/ui/src/format.ts";
 import { costValue, deviceTimeZone, full } from "../../../packages/ui/src/usage/words.ts";
 import { reactionName } from "../../../packages/ui/src/message-words.ts";
 import { DETAIL_SHOWN_CHARS, detailText } from "../../../packages/ui/src/strip-detail.ts";
-import { addressWords, SETTINGS_WORDS } from "../src/presentation/gateway-state.ts";
+import { addressWords, MACHINE_WORDS, SETTINGS_WORDS } from "../src/presentation/gateway-state.ts";
 import { WebSocket, WebSocketServer } from "ws";
 import { decodePng, encodePng } from "../../../tools/brand/src/png.ts";
 import { checkPicture, pictureInHistory } from "./bot-pictures.ts";
@@ -11893,6 +11894,11 @@ describe("the iOS app", () => {
           // Its look is on this page too: the starter creature is kept.
           tap({ id: "new-bot-next" }),
           waitFor({ id: "new-bot-create", text: "Create and set up" }, 60_000),
+          // The engine has no gateway to choose an account.
+          notSee({ id: "new-bot-gateway-choice" }),
+        ]);
+        await shoot("engine-new-bot-account-default", "dark");
+        await steps("engine-new-bot-create", [
           tap(".*Codex.*"),
           tap({ id: "new-bot-create", text: "Create and set up" }),
           waitGone({ id: "new-bot" }, 120_000),
@@ -12534,20 +12540,19 @@ describe("the iOS app", () => {
           ]);
           await steps(`engine-join-settings-${tag}`, [
             ...openSettings,
-            see({ text: SETTINGS_WORDS.computer }),
-            see({ id: "gateway-details-open", text: `.*${lit(computer)}.*` }),
-            scrollTo({ id: "forget-computer", text: lit(ENGINE_CODE_WORDS.forget) }, "DOWN"),
-            see({ id: "disconnect" }),
+            see({ id: "settings-machine-line", text: lit(MACHINE_WORDS.line(computer, true)) }),
+            notSee({ id: "disconnect" }),
             notSee({ id: "forget" }),
           ]);
           if (tag === "default") await shoot("engine-settings-computer", "dark");
-          // The page behind the row, in the computer's own words.
+          // Machines, then the machine's own page, named for it.
           await steps(`engine-join-settings-page-${tag}`, [
-            scrollTo({ id: "gateway-details-open" }, "UP"),
             tap({ id: "gateway-details-open" }),
+            waitFor({ id: "machine-open", text: `.*${lit(computer)}.*` }, 20_000),
+            tap({ id: "machine-open" }),
             waitFor({ id: "gateway-details" }, 20_000),
-            see({ id: "gateway-details-heading", text: lit(SETTINGS_WORDS.computer) }),
-            see({ id: "gateways-open", text: `.*${lit(SETTINGS_WORDS.computers)}.*` }),
+            see({ id: "gateway-details-heading", text: lit(computer) }),
+            notSee({ id: "gateways-open" }),
           ]);
           await shoot(`engine-settings-computer-page-${tag}`, "dark");
           await steps(`engine-join-settings-facts-${tag}`, [
@@ -12555,7 +12560,7 @@ describe("the iOS app", () => {
             scrollTo({ id: "gateway-version-label", text: lit(SETTINGS_WORDS.version) }, "DOWN"),
             scrollTo({ id: "gateway-device", text: "iPhone 17" }, "DOWN"),
             scrollTo({ id: "engine-access", text: "Everything" }, "DOWN"),
-            scrollTo({ id: "forget-computer", text: lit(ENGINE_CODE_WORDS.forget) }, "DOWN"),
+            scrollTo({ id: "forget-computer", text: lit(MACHINE_WORDS.forget(computer)) }, "DOWN"),
             notSee({ id: "granted-scopes" }),
           ]);
           // Removed on the computer: the phone says so and dials no more.
@@ -12639,6 +12644,128 @@ describe("the iOS app", () => {
             waitFor({ id: "welcome" }, 120_000),
             notSee({ id: "engine-session-ended" }),
             notSee({ id: "home" }),
+          ]);
+        }
+      } finally {
+        textSize("large");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
+    "on the engine: connecting, can't reach and Machines: the phone names its machine while it connects and while it can't reach it, Use another machine opens a code's screen and keeps it, Try now reconnects, and Settings › Machines lists it with Forget's confirm",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const [ada] = await engineBots(engine.url, engine.credential, ["Ada"]);
+      const computer = ENGINE_COMPUTER;
+      // Joined through a proxy of the check's own: cut, the machine can't be reached.
+      const proxy = new Proxy(Number(new URL(engine.url).port));
+      await proxy.start();
+      onTestFinished(() => proxy.stop());
+      const through = new URL(engine.url);
+      through.port = String(proxy.port);
+      // Named by its code until the engine says its name. `silent` never answers: connecting.
+      const named = through.hostname;
+      const silent = createServer();
+      onTestFinished(() => void silent.close());
+      const release = () => {
+        silent.closeAllConnections();
+        return new Promise((resolve) => silent.close(resolve));
+      };
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        for (const size of ["large", "accessibility-extra-extra-extra-large"] as const) {
+          const tag = size === "large" ? "default" : "ax5";
+          textSize(size);
+          launch({ fresh: true, engine: "joined" });
+          const link = await engineLink(engine.url, engine.credential, through.host);
+          await withSetupCode(`engine-machines-join-${tag}`, link, () =>
+            steps(`engine-machines-join-${tag}`, [
+              waitFor({ id: "welcome" }, 120_000),
+              scrollTo({ id: "paste-setup-code" }, "DOWN"),
+              tap({ id: "paste-setup-code" }),
+              typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
+              { pressKey: "Enter" },
+              waitFor({ id: "setup-code-review" }),
+              scrollTo({ id: "connect-setup-code" }, "DOWN"),
+              tap({ id: "connect-setup-code" }),
+              waitFor({ id: `bot-${ada}` }, 120_000),
+            ]),
+          );
+          await proxy.cut();
+          await new Promise<void>((resolve) => silent.listen(proxy.port, "127.0.0.1", resolve));
+          launch({ engine: "joined" });
+          await steps(`engine-machines-connecting-${tag}`, [
+            waitFor(lit(ENGINE_CONNECT_WORDS.connecting(named)), 120_000),
+            scrollTo(
+              { id: "use-another-machine", text: lit(ENGINE_CONNECT_WORDS.useAnother) },
+              "DOWN",
+            ),
+          ]);
+          await shoot(`engine-machines-connecting-${tag}`, "dark");
+          await release();
+          await steps(`engine-machines-cant-reach-${tag}`, [
+            waitFor(
+              { id: "cant-reach-title", text: lit(ENGINE_CONNECT_WORDS.cantReach(named)) },
+              120_000,
+            ),
+            scrollTo(
+              { id: "cant-reach-check", text: lit(ENGINE_CONNECT_WORDS.check(named, false)) },
+              "DOWN",
+            ),
+            scrollTo({ id: "use-another-machine" }, "DOWN"),
+          ]);
+          await shoot(`engine-machines-cant-reach-${tag}`, "dark");
+          // Another machine's code: its screen, and Back to this one, which nothing forgot.
+          await steps(`engine-machines-another-${tag}`, [
+            tap({ id: "use-another-machine" }),
+            waitFor({ id: "add-gateway-choices" }, 20_000),
+            see(lit(ENGINE_CONNECT_WORDS.anotherTitle)),
+            scrollTo({ text: lit(SETUP_CODE_WORDS.hint) }, "DOWN"),
+          ]);
+          await shoot(`engine-machines-another-${tag}`, "dark");
+          await proxy.restore();
+          await steps(`engine-machines-try-now-${tag}`, [
+            scrollTo({ id: "add-gateway-back" }, "UP"),
+            tap({ id: "add-gateway-back" }),
+            // The phone may have dialled again by itself first.
+            {
+              runFlow: {
+                when: { visible: { id: "try-now" } },
+                commands: [tap({ id: "try-now" })],
+              },
+            },
+            waitFor({ id: `bot-${ada}` }, 120_000),
+          ]);
+          await steps(`engine-machines-settings-${tag}`, [
+            ...openSettings,
+            see({ id: "settings-machine-line", text: lit(MACHINE_WORDS.line(computer, true)) }),
+          ]);
+          await shoot(`engine-machines-settings-${tag}`, "dark");
+          await steps(`engine-machines-list-${tag}`, [
+            tap({ id: "gateway-details-open" }),
+            waitFor({ id: "machine-open", text: `.*${lit(computer)}.*On your Wi-Fi.*` }, 20_000),
+            notSee({ id: "add-gateway" }),
+          ]);
+          await shoot(`engine-machines-list-${tag}`, "dark");
+          await steps(`engine-machines-machine-${tag}`, [
+            tap({ id: "machine-open" }),
+            waitFor({ id: "gateway-details-heading", text: lit(computer) }, 20_000),
+            scrollTo({ id: "forget-computer", text: lit(MACHINE_WORDS.forget(computer)) }, "DOWN"),
+          ]);
+          await shoot(`engine-machines-machine-${tag}`, "dark");
+          await steps(`engine-machines-forget-${tag}`, [
+            tap({ id: "forget-computer" }),
+            waitFor(lit(MACHINE_WORDS.forgetMessage(computer)), 20_000),
+            see(lit(MACHINE_WORDS.forgetTitle(computer))),
+          ]);
+          await shoot(`engine-machines-forget-${tag}`, "dark");
+          await steps(`engine-machines-kept-${tag}`, [
+            tap("Cancel"),
+            see({ id: "forget-computer" }),
           ]);
         }
       } finally {

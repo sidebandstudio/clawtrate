@@ -10,6 +10,7 @@ import { useBridge } from "./bridge.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
 import { ChevronIcon } from "./icons.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
+import { machineName } from "./format.ts";
 import { isTailscaleHost } from "./OtherComputer.tsx";
 import {
   PhoneCodeSheet,
@@ -328,6 +329,7 @@ export function ThisMacPhoneSheet({
       {code ? (
         <PhoneCodeSheet
           code={code}
+          machine={machineName(connection)}
           joined={joined}
           making={making}
           // The code stays on screen while the new one is made.

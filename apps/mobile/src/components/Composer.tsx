@@ -86,8 +86,10 @@ import {
   fieldMaxHeight,
   refusalWords,
   sendWait,
+  waitWords,
   type SendWait,
 } from "../presentation/composer.ts";
+import { engineMachine } from "../../../../packages/ui/src/format.ts";
 import { ATTACH_WORDS } from "../presentation/attachments.ts";
 import { scrubbedRow, shownRows } from "../presentation/composer-menus.ts";
 import { NOTICE_WORDS, stopNotices, type Notice } from "../presentation/endings.ts";
@@ -214,7 +216,7 @@ export function Composer({
   /** The connection: whose gateway its draft belongs to (`Drafts.place`), and what it may send. */
   connection: Pick<
     ConnectionState,
-    "gatewayId" | "target" | "sendLimits" | "hello" | "status" | "canWrite"
+    "gatewayId" | "target" | "sendLimits" | "hello" | "status" | "canWrite" | "engine" | "computer"
   >;
   /** The gateway the screen was opened on (`useOpenedOn`): the one its messages go to. */
   opened: GatewayStamp;
@@ -328,7 +330,7 @@ export function Composer({
     autoFocus
       ? (transcript?.outbox ?? []).map((m) => [
           m.id,
-          spokenState(m, connected, null, false, answersHere)!,
+          spokenState(m, connected, null, false, answersHere, engineMachine(connection))!,
         ])
       : [],
   );
@@ -340,6 +342,7 @@ export function Composer({
         said,
         historyRead,
         answersHere,
+        engineMachine(connection),
       );
       if (now !== null && now !== said) say(now);
       if (now === null || now === OUTBOX_WORDS.sent) told.current!.delete(id);
@@ -479,7 +482,7 @@ export function Composer({
     if (!taskKey || asking.current || AppState.currentState !== "active") return;
     const state = client.store.get();
     const waits = sendWait(opened, state);
-    if (waits) return setNotice({ title: W.stopNow, reason: W[waits] });
+    if (waits) return setNotice({ title: W.stopNow, reason: waitWords(waits, state.connection) });
     if (!canWrite(state.connection))
       return setNotice({ title: W.stopNow, reason: TASK_ACTION_WORDS.connectionChanged });
     asking.current = true;
@@ -504,7 +507,7 @@ export function Composer({
   /** Send, as it says now, or as `as` says: an idle sheet's Send is a Send. */
   const commandRefusal = tasksRefusal(chip ? [chip] : [], taskKeys.length, text, slashRows);
   const sendReason = skill.pendingChip
-    ? "Waiting for the gateway to confirm the skill change."
+    ? `Waiting for ${engineMachine(connection) ?? "the gateway"} to confirm the skill change.`
     : (commandRefusal ?? attach.view.sendReason);
   const submit = (as: SendAs = pressedAs) => {
     if (!hasContent || sending.current || sendReason !== null) return;
@@ -562,7 +565,7 @@ export function Composer({
       }
       const waits = sendWait(opened, client.store.get());
       if (waits) {
-        setNotice({ title, reason: W[waits] });
+        setNotice({ title, reason: waitWords(waits, connection) });
         return false;
       }
       return (
@@ -625,7 +628,7 @@ export function Composer({
           // Files take a moment to read: they go only if core says Send still goes now, to the
           // gateway it was pressed on, whether or not this chat is still on screen.
           const waits = sendWait(pressedOn, client.store.get());
-          if (waits !== null) throw new Error(W[waits]);
+          if (waits !== null) throw new Error(waitWords(waits, connection));
           // As it was pressed, or not at all: a run that started or ended meanwhile asks again.
           const how = sendsAs(as, client.store.get().transcripts[taskKey]);
           if (!how) throw new Error(W.changed);
@@ -719,7 +722,8 @@ export function Composer({
    */
   const startNewTask = async () => {
     if (!hasContent || sending.current || skill.pendingChip || attach.count > 0) return;
-    if (wait !== null) return setNotice({ title: M.notStarted, reason: W[wait] });
+    if (wait !== null)
+      return setNotice({ title: M.notStarted, reason: waitWords(wait, connection) });
     sending.current = true;
     setClosed(true);
     setNotice(null);
@@ -889,7 +893,7 @@ export function Composer({
       {asked && wait && (
         <View testID="composer-waits" style={{ gap: S["space-2"] }}>
           <Txt size={S["text-sm"]} color="text-muted">
-            {W[wait]}
+            {waitWords(wait, connection)}
           </Txt>
           {wait === "naming" && (
             <Button

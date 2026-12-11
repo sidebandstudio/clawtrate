@@ -18,7 +18,12 @@ import { HOLD_MS } from "../components/TaskActions.tsx";
 import { Button, PageTitle, RoundButton, Txt } from "../components/ui.tsx";
 import { useFoldedVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { GATEWAY_LIMIT, MAX_GATEWAYS } from "../host/gateways.ts";
-import { addressWords, GATEWAY_APPEARANCE, gatewayState } from "../presentation/gateway-state.ts";
+import {
+  addressWords,
+  GATEWAY_APPEARANCE,
+  gatewayState,
+  MACHINE_WORDS,
+} from "../presentation/gateway-state.ts";
 import { barBack } from "../presentation/vertical-bar.ts";
 import { useRuntime } from "../runtime.ts";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
@@ -38,13 +43,13 @@ const PROBLEMS = {
 };
 
 export function GatewayFeedback({ removal = false }: { removal?: boolean }) {
-  const { gateways } = useRuntime();
+  const { gateways, engine } = useRuntime();
   const { problem, busy, removed } = useGatewayStatus();
   if (problem)
     return (
       <View style={{ gap: S["space-2"] }}>
         <Txt accessibilityRole="alert" color="danger">
-          {PROBLEMS[problem]}
+          {engine && problem === "load" ? MACHINE_WORDS.loadFailed : PROBLEMS[problem]}
         </Txt>
         <Button label="Try again" large disabled={busy} onPress={() => void gateways.retry()} />
       </View>

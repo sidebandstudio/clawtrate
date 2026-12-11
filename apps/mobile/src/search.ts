@@ -19,6 +19,7 @@ import {
   type EachBot,
   type MessagesState,
 } from "../../../packages/ui/src/search/rules.ts";
+import { engineMachine } from "../../../packages/ui/src/format.ts";
 
 /** The phone's scopes (search.md §11), less those it has nothing to open for (decisions.md). */
 export type Scope = "all" | "messages" | "bots";
@@ -109,7 +110,7 @@ export function createSearch({ ask, read }: SearchDeps) {
     await lane;
     while (covered && gen === state.generation) await untilVisible();
     if (gen !== state.generation || !sameConnection(on, read().connection)) return;
-    const asked = withDeadline(ask(q, null));
+    const asked = withDeadline(ask(q, null), engineMachine(read().connection));
     lane = asked.then(
       () => {},
       () => {},
@@ -176,7 +177,7 @@ export function createSearch({ ask, read }: SearchDeps) {
     if (gen !== state.generation || !sameConnection(on, read().connection)) return;
     botState(gen, botId, { state: "pending" }, on);
     try {
-      const reply = await withDeadline(ask(q, botId));
+      const reply = await withDeadline(ask(q, botId), engineMachine(read().connection));
       botState(gen, botId, { state: "done", reply }, on);
     } catch (error) {
       botState(gen, botId, { state: "failed", error: reason(error) }, on);

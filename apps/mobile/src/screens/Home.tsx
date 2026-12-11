@@ -38,6 +38,7 @@ import { homeModel, type BotRow } from "../lists.ts";
 import { BOT_ACTION_WORDS, hiddenToggleWords, movesAt } from "../presentation/bot-actions.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
+import { engineMachine } from "../../../../packages/ui/src/format.ts";
 
 type BotItem = { row: BotRow; onOpen: () => void; held: HeldRow; animate: boolean };
 
@@ -344,7 +345,7 @@ export function Home({
     }
   };
   // No bots: loading, a failed read (never "No bots" then), or a gateway that has none.
-  const note = listNote(state.bots.length, state.discovery);
+  const note = listNote(state.bots.length, state.discovery, engineMachine(state.connection));
   const newBot = !!onNewBot && canWrite(state.connection);
   const entries: Entry[] = [];
   const addMain = (row: BotRow, group: BotRow[], pinned: boolean) =>

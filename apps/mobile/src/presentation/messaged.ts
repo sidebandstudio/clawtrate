@@ -47,7 +47,7 @@ import {
   senderOf,
   sentVerb,
 } from "../../../../packages/ui/src/cards/model.ts";
-import { CUT_WORDS, type CutRef } from "../../../../packages/ui/src/message-words.ts";
+import { cutWords, type CutRef } from "../../../../packages/ui/src/message-words.ts";
 import type { RawContent } from "../../../../packages/ui/src/cards/raw.ts";
 import { viewKeys } from "../../../../packages/ui/src/actions/view-state.ts";
 import { scrubText, type ShownRaw } from "./action-details.ts";
@@ -63,6 +63,7 @@ export const MESSAGED_WORDS = {
   copyRaw: "Copy raw",
   /** What the open card says when the call's record has no text. */
   noText: "The gateway's record of this call has no message text.",
+  noTextHere: "This call's record has no message text.",
 } as const;
 
 /**
@@ -341,15 +342,19 @@ export function incomingMessageOf(
 /** Recover only the incoming row's words, using the same join as interSessionMessages. */
 export async function wholeIncomingText(
   shown: IncomingMessageRef,
-  reads: { read(itemId: string): Promise<TranscriptItem | null> },
+  reads: {
+    read(itemId: string): Promise<TranscriptItem | null>;
+    readonly engine?: boolean | undefined;
+  },
 ): Promise<string> {
+  const words = cutWords(reads.engine);
   const item = await reads.read(shown.cut.itemId);
   const blocks = item ? incomingBlocks(item, shown.cut.itemId) : [];
   const text = blocks.map((block) => block.text).join("");
-  if (blocks.length === 0) throw new Error(CUT_WORDS.gone);
-  if (blocks.some((block) => block.clipped)) throw new Error(CUT_WORDS.gatewayCut);
+  if (blocks.length === 0) throw new Error(words.gone);
+  if (blocks.some((block) => block.clipped)) throw new Error(words.gatewayCut);
   if (!text.startsWith(shown.text) && !(shown.cut.clipped && shown.text === OVERSIZED_PLACEHOLDER))
-    throw new Error(CUT_WORDS.gone);
+    throw new Error(words.gone);
   return text;
 }
 

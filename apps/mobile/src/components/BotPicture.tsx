@@ -84,7 +84,7 @@ function VisiblePicture({
   onSize: (size: Size) => void;
   style: ReturnType<typeof pictureFrame>;
 }) {
-  const { client, send, redact, previews, inlinePictures } = useRuntime();
+  const { client, send, redact, previews, inlinePictures, engine } = useRuntime();
   const [result, setResult] = useState<Read | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [decoded, setDecoded] = useState(false);
@@ -111,7 +111,11 @@ function VisiblePicture({
         );
       };
       if (!current())
-        return { error: "The gateway connection couldn't be confirmed. Open the task again." };
+        return {
+          error: engine
+            ? "The connection couldn't be confirmed. Open the task again."
+            : "The gateway connection couldn't be confirmed. Open the task again.",
+        };
       const key = JSON.stringify([stamp.gatewayId, target, connectedAt, taskKey, artifactId]);
       const cached = inlinePictures.get(key);
       if (cached) return { key, ...cached };

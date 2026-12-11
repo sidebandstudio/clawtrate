@@ -31,11 +31,13 @@ import { approvalView, resolvedView } from "../src/cards/model.ts";
 import { rawPlace } from "../src/cards/raw-format.ts";
 import { settlingRaw } from "../src/cards/raw.ts";
 import { ConnectScreen } from "../src/ConnectScreen.tsx";
-import { atStart, machineName } from "../src/format.ts";
+import { atStart, engineMachine, machineName } from "../src/format.ts";
 import { endingOf, notRunWords, turnErrorOf, type RunEnding } from "../src/live.ts";
 import { RunEnding as RunEndingCard } from "../src/LiveTurn.tsx";
 import { CUT_WORDS, cutWords, wholeMessageText } from "../src/message-words.ts";
 import { problems, type Draft } from "../src/routines/draft.ts";
+import { FIRST_RUN_WORDS } from "../src/setup/first-run-words.ts";
+import { MACHINE_WORDS } from "../src/setup/machine-words.ts";
 import { triggerWords, zoneWords } from "../src/routines/schedule.ts";
 import { nextRunZoneWords, omittedWords } from "../src/routines/words.ts";
 import { Deadline, SEARCH_WORDS, searchStatus } from "../src/search/rules.ts";
@@ -176,6 +178,44 @@ describe("each changed line, on the engine and on a gateway", () => {
       "This Mac couldn't clear its task records.",
       "What is left has to be handled on this Mac.",
     ]);
+    // Deleted for good, the notice says where the folder went: the engine's answer to Delete,
+    // as its client makes it, with `folder` from the engine's `bot.purged`.
+    const forGood = (folder?: "trash" | "deleted"): BotDeleteOutcome => ({
+      kind: "answered",
+      deleteFiles: true,
+      removedBindings: 0,
+      removed: [],
+      removedOmitted: 0,
+      missingOmitted: 0,
+      failed: [],
+      failedOmitted: 0,
+      purgeFailed: false,
+      ...(folder !== undefined && { folder }),
+      listed: false,
+    });
+    const notice = (outcome: BotDeleteOutcome, on: string) => {
+      const view = resultView("Otto", outcome, on)!;
+      return [view.title, ...view.lines.map((line) => line.text)];
+    };
+    expect(notice(forGood("trash"), "this Mac")).toEqual([
+      "Otto is deleted",
+      "Its folder is in the Trash on this Mac.",
+    ]);
+    expect(notice(forGood("deleted"), "this Mac")).toEqual(["Otto is deleted, with its folder"]);
+    expect(notice(forGood(), "this Mac")).toEqual(["Otto is deleted"]);
+    // On another machine, the Trash is that machine's: the one the dialog's connection is on.
+    const studio = engineMachine({ engine: true, computer: "studio" })!;
+    expect(notice(forGood("trash"), studio)).toEqual([
+      "Otto is deleted",
+      "Its folder is in the Trash on studio.",
+    ]);
+    // A gateway's answer keeps its words.
+    expect(
+      resultView("Otto", { ...answered, purgeFailed: false } as BotDeleteOutcome)!.lines,
+    ).toEqual([
+      { text: "The gateway no longer lists Otto." },
+      { text: "The gateway didn't report moving any folder." },
+    ]);
     const unconfirmedDelete = {
       kind: "unconfirmed",
       message: "lost",
@@ -184,6 +224,18 @@ describe("each changed line, on the engine and on a gateway", () => {
     } as BotDeleteOutcome;
     expect(resultView("Otto", unconfirmedDelete, "this Mac")!.title).toBe(
       "This Mac didn't confirm the delete",
+    );
+  });
+
+  it("first run names the machine the bots run on, and a computer is what a machine can be", () => {
+    expect(MACHINE_WORDS.anotherLine).toBe(
+      "A server or another computer, over SSH or with a setup code",
+    );
+    expect(FIRST_RUN_WORDS.unreachable("Claude Code", "this Mac")).toBe(
+      "This Mac won't let Clawtrate reach Claude Code's sign-in.",
+    );
+    expect(FIRST_RUN_WORDS.unreachable("Codex", "studio")).toBe(
+      "studio won't let Clawtrate reach Codex's sign-in.",
     );
   });
 

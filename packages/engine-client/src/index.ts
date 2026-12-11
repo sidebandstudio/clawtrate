@@ -31,4 +31,4 @@ export {
   type EngineLink,
 } from "./link.ts";
 export type { EngineSocket } from "./socket.ts";
-export type { DeviceCode, DevicePaired } from "@clawtrate/engine/wire";
+export type { BotPurged, DeviceCode, DevicePaired } from "@clawtrate/engine/wire";

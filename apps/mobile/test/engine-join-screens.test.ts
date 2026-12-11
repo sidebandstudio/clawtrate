@@ -1,14 +1,25 @@
 // The joining screens on an engine, drawn as keyboard-appearance.test.ts draws the setup screens:
 // the welcome's title and hint, an engine code's review without a time, its problems in their own
-// words on the same page, the ended session's two buttons, and Forget's one confirm.
+// words on the same page, the ended session's two buttons, and Forget's one confirm; then the rest.
 
 import { createElement, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initialState } from "@clawtrate/core";
+import { initialState, type ClawtrateState, type ConnectionState } from "@clawtrate/core";
 import { KeyboardPadding } from "../src/components/KeyboardPadding.tsx";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
-import { SessionEnded, SetupCodeEntry, Welcome } from "../src/screens/Connect.tsx";
+import {
+  Address,
+  EngineConnection,
+  ForgetComputer,
+  Protocol,
+  SessionEnded,
+  Setup,
+  SetupCodeEntry,
+  Welcome,
+} from "../src/screens/Connect.tsx";
+import { GatewaysPage } from "../src/screens/Gateways.tsx";
+import { engineConnectView } from "../src/navigation.ts";
 import { ENGINE_CODE_WORDS, SETUP_CODE_WORDS } from "../src/presentation/connect-words.ts";
 import { accessWords, engineVersionWords } from "../src/presentation/gateway-state.ts";
 import { parseEngineLink } from "../src/engine-link.ts";
@@ -23,11 +34,23 @@ const sheets = vi.hoisted(() => ({
 }));
 /** Who listens for the keyboard to move. */
 const keyboard = vi.hoisted(() => new Map<string, (event: object) => void>());
+/** Each move Animated is asked for: to where, over how long, on which curve. */
+const timings = vi.hoisted(() => [] as object[]);
 
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
+  const native = (await import("./swipe-back-native.ts")).swipeBackNative();
   return {
-    ...(await import("./swipe-back-native.ts")).swipeBackNative(),
+    ...native,
+    Animated: {
+      ...native.Animated,
+      timing: (...move: Parameters<typeof native.Animated.timing>) => {
+        timings.push(move[1]);
+        return native.Animated.timing(...move);
+      },
+    },
+    // A curve named by its points, so a check can tell the keyboard's from an even speed.
+    Easing: { ...native.Easing, bezier: (...points: number[]) => ({ bezier: points }) },
     View: "View",
     Text: "Text",
     ScrollView: "ScrollView",
@@ -216,7 +239,7 @@ describe("joining an engine, on screen", () => {
       expect.arrayContaining([
         "Your agents, orchestrated.",
         "Connect to your computer",
-        "Make a setup code in Clawtrate on your computer, under Connect a phone.",
+        "Make a code in Clawtrate on your computer: Settings, Machines, Connect a phone.",
         "Made-up bots to look around with. Nothing to connect.",
       ]),
     );
@@ -236,9 +259,14 @@ describe("joining an engine, on screen", () => {
       ]),
     );
     expect(texts(adding)).not.toContain("Connect to your computer");
+    const same = adding.root.findByType(Welcome).props as Parameters<typeof Welcome>[0];
+    const another = await draw(createElement(Welcome, same), { engine: true });
+    expect(texts(another)).toContain("Connect to another machine");
+    expect(texts(another)).toContain(SETUP_CODE_WORDS.hint);
+    expect(ids(another)).toEqual(["add-gateway-back", "scan-setup-code", "paste-setup-code"]);
   });
 
-  it("lifts the paste page's form with the keyboard, on the keyboard's own curve (#2060)", async () => {
+  it("lifts the paste page's form with the keyboard, on the keyboard's own curve, and follows a frame change while it stays up (#2060, #2209)", async () => {
     const renderer = await draw(
       createElement(SetupCodeEntry, {
         source: "paste",
@@ -259,6 +287,7 @@ describe("joining an engine, on screen", () => {
       box.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 844 } } }),
     );
     const up = { screenX: 0, screenY: 508, width: 390, height: 336 };
+    timings.length = 0;
     await act(async () =>
       keyboard.get("keyboardWillShow")!({
         endCoordinates: up,
@@ -267,6 +296,15 @@ describe("joining an engine, on screen", () => {
       }),
     );
     expect(bottom().value).toBe(336);
+    // A hardware keyboard leaves only the bar above it, with a frame change and no hide.
+    await act(async () =>
+      keyboard.get("keyboardWillChangeFrame")!({
+        endCoordinates: { ...up, screenY: 789, height: 55 },
+        duration: 250,
+        easing: "keyboard",
+      }),
+    );
+    expect(bottom().value).toBe(55);
     await act(async () =>
       keyboard.get("keyboardWillHide")!({
         endCoordinates: { ...up, screenY: 844 },
@@ -275,6 +313,15 @@ describe("joining an engine, on screen", () => {
       }),
     );
     expect(bottom().value).toBe(0);
+    const rising = { bezier: [0.3, 0.95, 0.3, 0.95] };
+    const falling = { bezier: [0.3, 0.55, 0.1, 1] };
+    expect(timings).toEqual(
+      [
+        [336, rising],
+        [55, falling],
+        [0, falling],
+      ].map(([toValue, easing]) => ({ toValue, duration: 250, easing, useNativeDriver: false })),
+    );
   });
 
   it("offers Advanced on the paste page on a gateway only", async () => {
@@ -495,5 +542,156 @@ describe("joining an engine, on screen", () => {
     await press(renderer, "forget-computer");
     await act(async () => sheets.shown[1]!.chosen(0));
     expect(forget).toHaveBeenCalledOnce();
+  });
+});
+
+describe("the engine's connection screens", () => {
+  const tailnet = ["garden", "example", "ts", "net"].join(".");
+  const forget = vi.fn(async () => {});
+  const send = vi.fn(async () => {});
+  const engine = {
+    engine: true as const,
+    send,
+    engineSession: { forget } as unknown as Runtime["engineSession"],
+  } as Partial<Runtime>;
+  const at = (status: ConnectionState["status"]) =>
+    ({ ...initialState, connection: { ...initialState.connection, status } }) as ClawtrateState;
+  const mismatch = { code: "PROTOCOL_MISMATCH", message: "Another protocol.", hint: null };
+  const connection = {
+    ...initialState.connection,
+    status: "error" as const,
+    gatewayUrl: `wss://${tailnet}/ws`,
+    serverVersion: "0.4.0",
+  };
+  afterEach(() => vi.clearAllMocks());
+
+  it("connects, then can't reach until it connects (a redial or Try now keeps the card), and different versions on a protocol refusal", () => {
+    expect(engineConnectView(at("connecting"), null, false)).toBe("connecting");
+    expect(engineConnectView(at("connected"), null, true)).toBe("connecting");
+    expect(engineConnectView(at("reconnecting"), null, false)).toBe("cant-reach");
+    expect(engineConnectView(at("connecting"), null, true)).toBe("cant-reach");
+    expect(engineConnectView(at("reconnecting"), mismatch, false)).toBe("versions");
+  });
+
+  const screen = (props: object) =>
+    draw(
+      createElement(EngineConnection, {
+        name: "Garden Mac",
+        connection,
+        cantReach: false,
+        ...props,
+      }),
+      engine,
+    );
+
+  it("names the machine while connecting, with a quiet Use another machine that forgets nothing, and none without a code to join by", async () => {
+    const onAnother = vi.fn();
+    const renderer = await screen({ onAnother });
+    expect([texts(renderer)[2], labels(renderer)]).toEqual([
+      "Connecting to Garden Mac…",
+      ["Use another machine"],
+    ]);
+    await press(renderer, "use-another-machine");
+    expect(onAnother).toHaveBeenCalledOnce();
+    expect(forget).not.toHaveBeenCalled();
+    expect(labels(await screen({ name: "your machine" }))).toEqual([]);
+  });
+
+  it("can't reach: Clawtrate keeps trying, what to check by the route, and Try now dials at once", async () => {
+    const card = (gatewayUrl: string, status = "reconnecting") =>
+      screen({ connection: { ...connection, gatewayUrl, status }, cantReach: true });
+    const tailscale = await card(`wss://${tailnet}/ws`);
+    expect(texts(tailscale).slice(2)).toEqual([
+      "Can't reach Garden Mac",
+      "Clawtrate keeps trying. Your bots keep running there.",
+      "Check that Garden Mac is on and connected to Tailscale.",
+      "Try now",
+    ]);
+    await press(tailscale, "try-now");
+    expect(send).toHaveBeenCalledWith({ type: "retry" });
+    const wifi = await card(`wss://${dotted(192, 0, 2, 7)}:4410/ws`, "connecting");
+    expect(texts(wifi)).toContain("Check that your phone is on the same Wi-Fi as Garden Mac.");
+    expect(buttons(wifi)[0]!.props.disabled).toBe(true);
+  });
+
+  it("says this iPhone and the machine are on different versions, with Try again, Use another machine and its version", async () => {
+    const renderer = await draw(
+      createElement(Protocol, {
+        connection,
+        error: mismatch,
+        machine: "Garden Mac",
+        onAnother: () => {},
+      }),
+      engine,
+    );
+    expect(texts(renderer)).toEqual([
+      "This iPhone and Garden Mac are on different versions",
+      "Update Clawtrate on both, then press Try again.",
+      "Try again",
+      "Use another machine",
+      `${tailnet} · Clawtrate 0.4.0 on Garden Mac · iPhone 0.1.0`,
+    ]);
+    await press(renderer, "protocol-retry");
+    expect(send).toHaveBeenCalledWith({ type: "retry" });
+  });
+
+  it("forgets the machine from its page after one confirm, in the Mac's words, revoking this phone's session", async () => {
+    const renderer = await draw(
+      createElement(ForgetComputer, { computer: "Garden Mac", destructive: true }),
+      engine,
+    );
+    expect(labels(renderer)).toEqual(["Forget Garden Mac"]);
+    await press(renderer, "forget-computer");
+    expect(sheets.shown[0]!.options).toEqual(
+      expect.objectContaining({
+        title: "Forget Garden Mac?",
+        message:
+          "This iPhone disconnects from Garden Mac. Your bots keep running there. To connect again, scan a new code from Clawtrate on your computer.",
+        options: ["Forget", "Cancel"],
+        destructiveButtonIndex: 0,
+      }),
+    );
+    await act(async () => sheets.shown[0]!.chosen(1));
+    expect(forget).not.toHaveBeenCalled();
+    await press(renderer, "forget-computer");
+    await act(async () => sheets.shown[1]!.chosen(0));
+    expect(forget).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a gateway's Use another gateway, Choose another gateway and address page as before", async () => {
+    const [nothing, idle] = [[], { busy: false, problem: null }];
+    const none = { subscribe: () => () => {}, entries: () => nothing };
+    const status = () => idle;
+    const gateway = {
+      gateways: { store: none, subscribe: none.subscribe, status },
+      client: { state: initialState },
+    } as unknown as Partial<Runtime>;
+    const discovery = initialState.discovery;
+    const setup = await draw(
+      createElement(Setup, {
+        connection: { ...connection, status: "connecting" },
+        discovery,
+        onAnother: () => {},
+      }),
+      gateway,
+    );
+    expect(labels(setup)).toEqual(["Use another gateway"]);
+    const protocol = await draw(
+      createElement(Protocol, { connection, error: mismatch, onAnother: () => {} }),
+      gateway,
+    );
+    expect([texts(protocol)[0], labels(protocol)]).toEqual([
+      "This gateway speaks another protocol",
+      ["Retry", "Choose another gateway"],
+    ]);
+    const address = await draw(createElement(Address, { connection, onBack: () => {} }), gateway);
+    expect(texts(address)).toEqual(
+      expect.arrayContaining(["Connect to your gateway", "Connect a gateway"]),
+    );
+    const list = await draw(
+      createElement(GatewaysPage, { connection, onBack() {}, onSwitch() {}, onAdd() {} }),
+      gateway,
+    );
+    expect(labels(list)).toContain("Add gateway");
   });
 });

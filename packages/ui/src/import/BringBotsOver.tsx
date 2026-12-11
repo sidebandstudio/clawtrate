@@ -211,10 +211,7 @@ const LONG_STOP = 64;
 export function FolderNote({ note }: { note: ChosenNote | null }) {
   if (note === null) return null;
   return (
-    <p
-      className={note === "refused" ? "fr-line bring-warn" : "fr-line"}
-      data-testid="bring-folder-note"
-    >
+    <p className="fr-line bring-folder-note" data-testid="bring-folder-note">
       {note === "refused" ? W.folderRefused : W.folderEmpty}
     </p>
   );
