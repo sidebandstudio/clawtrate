@@ -38,10 +38,12 @@ import {
   SKILL_MAX_BYTES,
   SOUL_MAX_BYTES,
   type EffectHandler,
+  type EffectReport,
   type EngineRecord,
   type Shell,
   type ShellBot,
   type StoredEvent,
+  type TrashPlace,
 } from "../../src/index.ts";
 import { checkInstructions } from "../../src/bots/index.ts";
 import type * as Scopes from "../../src/wire/scopes.ts";
@@ -90,19 +92,26 @@ function filesUnder(folder: string): Record<string, string> {
   return files;
 }
 
-/** A record, its worker over a bots folder, a server and an owner following the shell. */
-async function engine(extraHandlers: Record<string, EffectHandler> = {}) {
+/**
+ * A record, its worker over a bots folder, a server and an owner following the shell. A bot
+ * deleted for good goes to `trash`, a test's own, or is deleted.
+ */
+async function engine(extraHandlers: Record<string, EffectHandler> = {}, trash?: TrashPlace) {
   const path = recordPath();
   const record = testRecord(path);
   const root = tempDir("bots-");
   const calls: string[] = [];
+  /** The reports of the file work, in order. */
+  const reports: EffectReport[] = [];
   const handlers = Object.fromEntries(
-    Object.entries(botEffectHandlers(record, root)).map(
+    Object.entries(botEffectHandlers(record, root, undefined, trash)).map(
       ([kind, handle]): [string, EffectHandler] => [
         kind,
-        (effect) => {
+        async (effect) => {
           calls.push(kind);
-          return handle(effect);
+          const report = await handle(effect);
+          if (report !== undefined) reports.push(report);
+          return report;
         },
       ],
     ),
@@ -132,6 +141,7 @@ async function engine(extraHandlers: Record<string, EffectHandler> = {}) {
     record,
     root,
     calls,
+    reports,
     shells,
     command: (kind: string, payload: Frame) => ask({ t: "command", id: `c-${++n}`, kind, payload }),
     read: (kind: string, payload: Frame) => ask({ t: "read", id: `r-${++n}`, kind, payload }),
@@ -2032,5 +2042,51 @@ describe("a copy of a bot", () => {
     await second.startWorker({ handlers: botEffectHandlers(second, root) }).drain();
     expect(status(second)).toBe("ready");
     expect(readFileSync(join(root, "copy", "skills/plan/SKILL.md"), "utf8")).toBe("Plans.");
+  });
+});
+
+describe("a bot deleted for good", () => {
+  /** Removes and purges `notes`, and gives what its report and `bot.purged` said of its folder. */
+  const purge = async (e: Awaited<ReturnType<typeof engine>>) => {
+    const purged: StoredEvent[] = [];
+    e.record.subscribe((event) => {
+      if (event.kind === "bot.purged") purged.push(event);
+    });
+    await e.command("bot.remove", { botId: "notes" });
+    await e.settle("notes");
+    await e.command("bot.purge", { botId: "notes" });
+    expect(await e.settle("notes")).toBeUndefined();
+    const report = e.reports.at(-1);
+    expect(report).toMatchObject({ kind: "bot.settle", payload: { work: "purge", ok: true } });
+    expect(purged).toHaveLength(1);
+    return { report: report?.payload.folder, event: purged[0]?.payload };
+  };
+
+  it("goes to the person's Trash, under its id, and says so in its report and its event", async () => {
+    const home = tempDir("home-");
+    mkdirSync(join(home, ".Trash"));
+    const e = await engine({}, { platform: "darwin", home, env: {} });
+    await e.ready();
+    writeFileSync(join(e.root, "notes", "mine.md"), "Mine.");
+    expect(await purge(e)).toEqual({
+      report: "trash",
+      event: { botId: "notes", folder: "trash" },
+    });
+    expect(readFileSync(join(home, ".Trash", "notes", "mine.md"), "utf8")).toBe("Mine.");
+    expect(readdirSync(join(e.root, ".removed"))).toEqual([]);
+  });
+
+  it("is deleted, and says so, with no Trash named or none in the home", async () => {
+    const home = tempDir("home-");
+    for (const trash of [undefined, { platform: "darwin" as const, home, env: {} }]) {
+      const e = await engine({}, trash);
+      await e.ready();
+      expect(await purge(e)).toEqual({
+        report: "deleted",
+        event: { botId: "notes", folder: "deleted" },
+      });
+      expect(readdirSync(join(e.root, ".removed"))).toEqual([]);
+    }
+    expect(readdirSync(home)).toEqual([]);
   });
 });

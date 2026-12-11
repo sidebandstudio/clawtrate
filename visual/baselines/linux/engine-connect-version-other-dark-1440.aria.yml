@@ -1,0 +1,7 @@
+- status
+- main:
+  - heading "Clawtrate" [level=1]
+  - region "studio runs another version":
+    - heading "studio runs another version" [level=2]
+    - paragraph: Update Clawtrate there, then press Try again.
+    - button "Try again"

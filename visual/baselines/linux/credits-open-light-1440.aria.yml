@@ -22,12 +22,12 @@
           - link "OpenClaw":
             - /url: https://github.com/openclaw/openclaw
           - text: MIT
-          - paragraph: The OpenClaw Foundation builds the agent gateway Clawtrate connects to, the official gateway client and protocol packages, and the macOS computer-use and view-only RFB code ported into Clawtrate. Clawtrate is an independent project and is not affiliated with OpenClaw.
+          - paragraph: The OpenClaw Foundation builds OpenClaw. Clawtrate brings bots over from it, and includes its gateway client and protocol packages and the macOS computer-use and view-only RFB code ported into Clawtrate. Clawtrate is an independent project and is not affiliated with OpenClaw.
         - listitem:
           - link "T3 Code":
             - /url: https://github.com/pingdotgg/t3code
           - text: MIT
-          - paragraph: T3 Tools Inc. builds T3 Code, which Clawtrate integrates with optionally through the gateway, and authored the DPoP register-proof code, thread title regeneration rules, and T3 Code card mark ported into Clawtrate.
+          - paragraph: T3 Tools Inc. builds T3 Code, and authored the DPoP register-proof code, thread title regeneration rules, and T3 Code card mark ported into Clawtrate.
     - region "Viewers, parsers, and cryptography":
       - heading "Viewers, parsers, and cryptography" [level=4]
       - list:
@@ -35,7 +35,7 @@
           - link "noVNC":
             - /url: https://github.com/novnc/noVNC
           - text: MPL-2.0
-          - paragraph: The noVNC authors build the VNC viewer used to watch and control a gateway's computer on desktop and iPhone, including its bundled DES cipher attributions (AT&T Laboratories Cambridge, Widget Workshop / Dave Zimmerman, Jef Poskanzer) and pako (Vitaly Puzrin, MIT).
+          - paragraph: The noVNC authors build the VNC viewer used to watch and control a computer from the desktop and iPhone apps, including its bundled DES cipher attributions (AT&T Laboratories Cambridge, Widget Workshop / Dave Zimmerman, Jef Poskanzer) and pako (Vitaly Puzrin, MIT).
         - listitem:
           - link "pdf.js":
             - /url: https://github.com/mozilla/pdf.js

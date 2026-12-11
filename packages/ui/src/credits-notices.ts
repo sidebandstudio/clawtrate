@@ -30,14 +30,14 @@ export const CREDITS_SECTIONS: readonly CreditGroup[] = [
         url: "https://github.com/openclaw/openclaw",
         license: "MIT",
         credit:
-          "The OpenClaw Foundation builds the agent gateway Clawtrate connects to, the official gateway client and protocol packages, and the macOS computer-use and view-only RFB code ported into Clawtrate. Clawtrate is an independent project and is not affiliated with OpenClaw.",
+          "The OpenClaw Foundation builds OpenClaw. Clawtrate brings bots over from it, and includes its gateway client and protocol packages and the macOS computer-use and view-only RFB code ported into Clawtrate. Clawtrate is an independent project and is not affiliated with OpenClaw.",
       },
       {
         name: "T3 Code",
         url: "https://github.com/pingdotgg/t3code",
         license: "MIT",
         credit:
-          "T3 Tools Inc. builds T3 Code, which Clawtrate integrates with optionally through the gateway, and authored the DPoP register-proof code, thread title regeneration rules, and T3 Code card mark ported into Clawtrate.",
+          "T3 Tools Inc. builds T3 Code, and authored the DPoP register-proof code, thread title regeneration rules, and T3 Code card mark ported into Clawtrate.",
       },
     ],
   },
@@ -49,7 +49,7 @@ export const CREDITS_SECTIONS: readonly CreditGroup[] = [
         url: "https://github.com/novnc/noVNC",
         license: "MPL-2.0",
         credit:
-          "The noVNC authors build the VNC viewer used to watch and control a gateway's computer on desktop and iPhone, including its bundled DES cipher attributions (AT&T Laboratories Cambridge, Widget Workshop / Dave Zimmerman, Jef Poskanzer) and pako (Vitaly Puzrin, MIT).",
+          "The noVNC authors build the VNC viewer used to watch and control a computer from the desktop and iPhone apps, including its bundled DES cipher attributions (AT&T Laboratories Cambridge, Widget Workshop / Dave Zimmerman, Jef Poskanzer) and pako (Vitaly Puzrin, MIT).",
       },
       {
         name: "pdf.js",

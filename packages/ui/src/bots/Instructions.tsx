@@ -21,7 +21,8 @@ import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
 import { botListStamp, editStamp, sameShown, type ShownStamp } from "../stamp.ts";
 import { AdminBar, GrantedBar, Note, useGranted } from "./parts.tsx";
-import { clock } from "./words.ts";
+import { clock, ENGINE_AGENT_NAMES } from "./words.ts";
+import { atStart, engineMachine } from "../format.ts";
 
 /** What each file is called on screen: what it is, never its file name (that is in the "i" alone). */
 export const FILE_TITLE: Record<InstructionFile, string> = {
@@ -38,8 +39,14 @@ export const instructionsSummary = (reads: readonly InstructionRead[]) =>
   reads.map((read) => `${FILE_TITLE[read.name]}, ${linesWord(read)}`).join(" · ");
 
 /** What the page's "i" says. */
-export const instructionsAbout = (bot: string) =>
-  `What ${bot} was told: how it works (AGENTS.md) and its personality (SOUL.md), as the gateway has them. The gateway decides when it loads these files and how much of them it includes. Memory is separate, under Memory.`;
+export const instructionsAbout = (
+  bot: string,
+  /** On the engine, the agent the bot runs on: it reads the files, not a gateway. */
+  agent?: string,
+) =>
+  agent === undefined
+    ? `What ${bot} was told: how it works (AGENTS.md) and its personality (SOUL.md), as the gateway has them. The gateway decides when it loads these files and how much of them it includes. Memory is separate, under Memory.`
+    : `What ${bot} was told: how it works (AGENTS.md) and its personality (SOUL.md). ${agent} decides when it reads these files and how much of them it uses. Memory is separate, under Memory.`;
 
 /** A file's draft: the text typed, and the read it was typed over. */
 type Draft = { text: string; base: InstructionRead };
@@ -152,6 +159,11 @@ export function BotInstructions({
   const title = useRef<HTMLHeadingElement>(null);
   const state = useClawtrateState();
   const online = connection.status === "connected";
+  // On the engine, the machine the bot lives on and the agent it runs on, named where the gateway was.
+  const on = engineMachine(connection);
+  const provider = state.accounts.bindings.find((each) => each.botId === botId)?.provider;
+  const agent =
+    on === undefined ? undefined : ((provider && ENGINE_AGENT_NAMES[provider]) ?? "Its agent");
   // Where the page was read: the bot list's own read (below, which one). Every read and save goes
   // there only, and a save checks at its press that the bot list shown is still that read
   // (`editStamp`). With none, nothing is offered.
@@ -267,7 +279,7 @@ export function BotInstructions({
         ...current,
         [file]: { kind: "changed", now: result.file, again },
       }));
-      announce(`${FILE_TITLE[file]}: changed on the gateway`);
+      announce(`${FILE_TITLE[file]}: changed on ${on ?? "the gateway"}`);
       return false;
     }
     setOutcomes((current) => ({ ...current, [file]: { kind: "unknown", error: result.error } }));
@@ -391,13 +403,15 @@ export function BotInstructions({
         )}
         {outcome?.kind === "changed" && (
           <>
-            <p className="b-hint">{FILE_TITLE[read.name]}: changed on the gateway</p>
+            <p className="b-hint">
+              {FILE_TITLE[read.name]}: changed on {on ?? "the gateway"}
+            </p>
             <Note tone="warn" testId={`instructions-changed-${read.name}`}>
               <b>
-                {FILE_TITLE[read.name]} changed on the gateway{" "}
+                {FILE_TITLE[read.name]} changed on {on ?? "the gateway"}{" "}
                 {outcome.again ? "again." : "while you were editing."}
               </b>{" "}
-              Your text is kept here. The gateway now has:
+              Your text is kept here. {on === undefined ? "The gateway" : atStart(on)} now has:
               <pre className="instructions-text">{outcome.now.missing ? "" : outcome.now.text}</pre>
               <span className="b-actions">
                 <button
@@ -425,7 +439,7 @@ export function BotInstructions({
                     setOutcomes((current) => ({ ...current, [read.name]: undefined }));
                   }}
                 >
-                  Use the gateway's
+                  {on === undefined ? "Use the gateway's" : `Use ${on}'s`}
                 </button>
               </span>
             </Note>
@@ -453,7 +467,7 @@ export function BotInstructions({
         <InfoTip id="instructions-about" about={`${name}'s instructions`} />
       </div>
       <InfoCard id="instructions-about">
-        {instructionsAbout(name)}
+        {instructionsAbout(name, agent)}
         {needsAdmin ? ` Changing ${name}'s instructions needs admin access.` : ""}
       </InfoCard>
       {needsAdmin && !granted && (
@@ -464,7 +478,9 @@ export function BotInstructions({
         />
       )}
       {granted && <GrantedBar />}
-      {!online && <p className="b-hint">Connect to the gateway to read the instructions.</p>}
+      {!online && (
+        <p className="b-hint">Connect to {on ?? "the gateway"} to read the instructions.</p>
+      )}
       {online && !reads && !readError && <p role="status">Loading instructions…</p>}
       {readError && !reads && (
         <p role="alert">

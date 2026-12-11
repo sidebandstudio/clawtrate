@@ -4,7 +4,7 @@
 import {
   fromBase64,
   gatewayStamp,
-  GATEWAY_CHANGED_MESSAGE,
+  CHANGED_WHILE_CHOOSING,
   MAX_INSERT_CHARS,
   MAX_TRANSFER_BYTES,
   sameStamp,
@@ -232,7 +232,7 @@ export const WORK_FILE_COMMANDS = {
     const { botId, path, offset } = command;
     const marks = marksOf(viewer);
     const after = offset === 0 ? null : marks.get(pageKey(botId, path, offset));
-    if (after === undefined) throw new Error(GATEWAY_CHANGED_MESSAGE);
+    if (after === undefined) throw new Error(CHANGED_WHILE_CHOOSING);
     const hold = holdHere(client);
     // The engine's own entries (`bot.json`, `CLAUDE.md`, its skill links) are not a person's to
     // see; a page of only those is passed over, so each page moves on.

@@ -3,7 +3,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ChangedFile, ScriptStep } from "@clawtrate/agents";
-import { GATEWAY_CHANGED_MESSAGE, type ClawtrateState, type FileRead } from "@clawtrate/core";
+import { CHANGED_WHILE_CHOOSING, type ClawtrateState, type FileRead } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { createEngineSession } from "../src/index.ts";
 import { bot, engine, peer, until, type Peer } from "./engine.ts";
@@ -174,7 +174,7 @@ describe("the bot's own folder, on the engine", () => {
     const reads = workspaceReads(me).length;
     await expect(
       me.apply({ type: "listWorkspace", botId, path: "many", offset: 200 }),
-    ).rejects.toThrow(GATEWAY_CHANGED_MESSAGE);
+    ).rejects.toThrow(CHANGED_WHILE_CHOOSING);
     expect(workspaceReads(me)).toHaveLength(reads);
   });
 
@@ -198,7 +198,7 @@ describe("the bot's own folder, on the engine", () => {
     expect(slow.status).toBe("rejected");
     expect(waited).toMatchObject({
       status: "rejected",
-      reason: { message: GATEWAY_CHANGED_MESSAGE },
+      reason: { message: CHANGED_WHILE_CHOOSING },
     });
     await until(
       me.client,
@@ -217,7 +217,7 @@ describe("the bot's own folder, on the engine", () => {
 
     await expect(
       other.apply({ type: "listWorkspace", botId, path: "many", offset: 200 }),
-    ).rejects.toThrow(GATEWAY_CHANGED_MESSAGE);
+    ).rejects.toThrow(CHANGED_WHILE_CHOOSING);
     expect(workspaceReads(me)).toHaveLength(reads);
     const rest = await me.apply({ type: "listWorkspace", botId, path: "many", offset: 200 });
     expect(rest.entries.map((entry) => entry.name)).toEqual(["f-200.txt"]);

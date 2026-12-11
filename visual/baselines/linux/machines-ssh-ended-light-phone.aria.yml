@@ -1,0 +1,24 @@
+- status
+- dialog "Settings":
+  - region "homelab Your bots":
+    - button "Close settings"
+    - button "Back to Machines"
+    - heading "homelab Your bots" [level=3]
+    - text: This Mac is no longer connected to homelab It was removed there, or went unused for 30 days.
+    - button "Connect again"
+    - button "Details"
+    - button "Remove Clawtrate from homelab…"
+  - status
+- navigation "Bots":
+  - text: Clawtrate
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list
+  - status
+  - text: This Mac is no longer connected to homelab It was removed there, or went unused for 30 days.
+  - button "Connect again"
+  - button "homelab, not connected."
+  - button "Settings"
+- status

@@ -22,7 +22,13 @@ describe("what a real engine is started with", () => {
     // Made up: nothing is read from it.
     const env = { PATH: "/made/up/bin", HOME: "/made/up/person", EMPTY: undefined };
     const options = realEngineOptions(env);
-    expect(Object.keys(options).toSorted()).toEqual(["agents", "computer", "env", "importFrom"]);
+    expect(Object.keys(options).toSorted()).toEqual([
+      "agents",
+      "computer",
+      "env",
+      "importFrom",
+      "trash",
+    ]);
     expect([...options.agents.keys()].toSorted()).toEqual([...AGENTS].toSorted());
     for (const [kind, adapter] of options.agents) expect(adapter.kind).toBe(kind);
     // The installers' folders come after the PATH's own; nothing lets it install or sign in.
@@ -35,6 +41,12 @@ describe("what a real engine is started with", () => {
     });
     expect(options.importFrom.env).toEqual(env);
     expect(options.importFrom.env).not.toBe(env);
+    // The person's Trash is in the same home, on this system.
+    expect(options.trash).toEqual({
+      platform: process.platform,
+      home: options.importFrom.home,
+      env,
+    });
     const again = realEngineOptions(env);
     for (const kind of AGENTS) expect(again.agents.get(kind)).not.toBe(options.agents.get(kind));
   });

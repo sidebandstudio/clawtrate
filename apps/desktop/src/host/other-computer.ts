@@ -132,7 +132,8 @@ export type OtherComputerRuntime = EngineHostRuntime & {
   connect(text: string): Promise<OtherComputerAnswer>;
   use(computer: "this" | "other"): Promise<void>;
   forget(): Promise<void>;
-  phoneCode(): Promise<OtherComputerPhoneCode>;
+  /** `retry`: on a machine reached over SSH, keep its engine running first; nothing here. */
+  phoneCode(retry?: boolean): Promise<OtherComputerPhoneCode>;
 };
 
 export async function withOtherComputer(

@@ -20,6 +20,11 @@ export type LeftReason =
   | "unreadableChats"
   /** Chat stores, a bot's database or chat list, that could not be opened. */
   | "unreadableStores"
+  /**
+   * A bot's database a newer OpenClaw wrote, refused because a table or column the reader reads
+   * is gone: a newer Clawtrate may read it. Not also counted under `unreadableStores`.
+   */
+  | "storesFromNewer"
   /** Schedules of a kind that does not come over. */
   | "scheduleKinds"
   /** Workspace files that are links, symbolic or hard. */
@@ -159,6 +164,12 @@ export type OpenClawBot = {
   active?: boolean;
   /** Names the bot had before (Hermes's `previous_names`). */
   previousNames?: string[];
+  /**
+   * The model the settings name for the bot, as written: OpenClaw's entry `model` (or its
+   * `primary`), else `agents.defaults.model`; Hermes's profile `config.yaml` `model` (or its
+   * `default`). None when they name none.
+   */
+  model?: string;
   files: OpenClawFile[];
   skills: OpenClawSkill[];
   chats: OpenClawChat[];
@@ -186,6 +197,12 @@ export type HermesHomeCandidate = {
   /** The profile `HERMES_HOME` names: Hermes runs it whatever `active_profile` says. */
   profile?: string;
 };
+
+/**
+ * Why a home can't be read, for the list of homes: its folder can't be listed (`folder`), or its
+ * settings can't be read (`settings`: not JSON5 or YAML, too large, or not a plain file).
+ */
+export type UnreadableHome = "folder" | "settings";
 
 /** How much a read found and what stayed behind, as numbers. */
 export type HomeSummary = {

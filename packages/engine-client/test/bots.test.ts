@@ -99,6 +99,10 @@ describe("a bot's files on the engine", () => {
       listed: true,
       name: "Ada",
       confirm: { text: "Ada", by: "name" },
+      // Always the bot's own folder with its creation time: the delete dialog's lines for no
+      // creation record or an unknown folder are never drawn on the engine.
+      folder: "own",
+      createdAt: expect.any(Number),
     });
     expect(canRemoveFolder(shown)).toBe(true);
     const remove = {

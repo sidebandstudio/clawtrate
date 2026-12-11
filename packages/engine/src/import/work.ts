@@ -5,20 +5,23 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, readdirSync, constants } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { cleanText } from "@clawtrate/agents";
 import {
-  canReadHermesHome,
-  canReadOpenClawHome,
+  chosenHomeKind,
   findHermesHomes,
   findOpenClawHomes,
   readHermesHome,
   readOpenClawHome,
   storeKey,
   summarize,
+  whyCantReadHermesHome,
+  whyCantReadOpenClawHome,
   type OpenClawBot,
   type OpenClawChat,
   type OpenClawHome,
   type OpenClawMessage,
   type OpenClawSchedule,
+  type UnreadableHome,
 } from "@clawtrate/import";
 import { checkLabel, checkPicture, PICTURE_MAX_BYTES } from "../bots/bot.ts";
 import { BotError, codeOf, hashText } from "../bots/files.ts";
@@ -35,6 +38,7 @@ import { MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/schedule
 import { titleFrom } from "../tasks/commands.ts";
 import type { DirectRequest } from "../bots/work.ts";
 import type { EngineRecord } from "../record.ts";
+import { MODEL_TEXT_MAX_CHARS } from "../wire/frames.ts";
 import type { CommitResult, Decider, Payload } from "../types.ts";
 import {
   EngineClosingError,
@@ -43,6 +47,8 @@ import {
   type EffectReport,
 } from "../worker.ts";
 import {
+  CHOSEN_REFUSED,
+  isChosenPath,
   newEntries,
   type Carry,
   type ChatEntry,
@@ -83,13 +89,15 @@ interface FoundHome {
   dir: string;
   /** The Hermes profile `HERMES_HOME` names. */
   profile?: string;
+  /** In a folder the person chose, not where the engine looks. */
+  chosen?: true;
 }
 
 const hash = (text: string): string => createHash("sha256").update(text).digest("hex");
+const idOf = (product: Product, dir: string) => `${product}-${hash(dir).slice(0, 16)}`;
 
 function findHomes(from: ImportFrom): FoundHome[] {
   const env = { ...from.env };
-  const idOf = (product: Product, dir: string) => `${product}-${hash(dir).slice(0, 16)}`;
   return [
     ...findOpenClawHomes({ home: from.home, env }).map(({ dir }) => ({
       id: idOf("openclaw", dir),
@@ -108,12 +116,28 @@ function findHomes(from: ImportFrom): FoundHome[] {
 }
 
 /**
+ * The home in the folder the person chose, or undefined when its path or the folder fails a check
+ * (`isChosenPath`, `chosenHomeKind`), or it is the engine's own folder or inside it (`keepOut`: the
+ * engine's home and its bots' folders, where a bot could write a home's settings). Nothing in it
+ * is read, and it is not kept.
+ */
+function chosenHome(path: unknown, keepOut: readonly string[]): FoundHome | undefined {
+  if (!isChosenPath(path)) return undefined;
+  const product = chosenHomeKind(path, keepOut);
+  return product === undefined
+    ? undefined
+    : { id: idOf(product, path), product, dir: path, chosen: true };
+}
+
+/**
  * The home read for a preview or an import. A chat archive is checked against its hash only when
  * its chat is read, so a preview reads no archive.
  */
 function readHome(found: FoundHome, from: ImportFrom): OpenClawHome {
   if (found.product === "openclaw") {
-    const workspaceDir = from.env.OPENCLAW_WORKSPACE_DIR;
+    // The environment's workspace is the running OpenClaw's: a chosen home, such as a backup,
+    // keeps its own `workspace`.
+    const workspaceDir = found.chosen ? undefined : from.env.OPENCLAW_WORKSPACE_DIR;
     return readOpenClawHome(found.dir, {
       home: from.home,
       checkArchives: false,
@@ -126,9 +150,32 @@ function readHome(found: FoundHome, from: ImportFrom): OpenClawHome {
   );
 }
 
-/** Whether a home can be read, for the list of homes: its settings and databases opened, nothing else. */
-const canRead = (found: FoundHome): boolean =>
-  found.product === "openclaw" ? canReadOpenClawHome(found.dir) : canReadHermesHome(found.dir);
+/**
+ * Why a home can't be read, for the list of homes, or undefined when it can: its folder listed and
+ * its settings read, nothing else.
+ */
+const whyCantRead = (found: FoundHome): UnreadableHome | undefined =>
+  found.product === "openclaw"
+    ? whyCantReadOpenClawHome(found.dir)
+    : whyCantReadHermesHome(found.dir);
+
+/** A home as `import.homes` lists it. */
+function listed(found: FoundHome) {
+  const why = whyCantRead(found);
+  return {
+    id: found.id,
+    product: found.product,
+    name: basename(found.dir),
+    readable: why === undefined,
+    ...(why === undefined ? {} : { why }),
+  };
+}
+
+/** The model a bot's settings name, cleaned as a model's text is; none when nothing is left. */
+const modelOf = (bot: OpenClawBot): string | undefined => {
+  const model = bot.model === undefined ? "" : cleanText(bot.model, MODEL_TEXT_MAX_CHARS);
+  return model === "" ? undefined : model;
+};
 
 const botSource = (product: Product, home: OpenClawHome, bot: OpenClawBot): string =>
   `${product}:${home.id}:${bot.id}`;
@@ -233,6 +280,21 @@ function schedulesOf(
 
 const NOT_AVAILABLE = "Importing is not available.";
 
+/**
+ * The home `payload` names by its `home` id: a found one, or with `path` the one in that chosen
+ * folder; "refused" when the chosen folder fails a check.
+ */
+function lookup(
+  from: ImportFrom,
+  payload: Payload,
+  keepOut: readonly string[],
+): FoundHome | "refused" | undefined {
+  if (payload.path === undefined) return findHomes(from).find((found) => found.id === payload.home);
+  const chosen = chosenHome(payload.path, keepOut);
+  if (chosen === undefined) return "refused";
+  return chosen.id === payload.home ? chosen : undefined;
+}
+
 /** For an engine given nowhere to look: the import's reads and commands, each refused. */
 export const IMPORT_UNAVAILABLE: {
   readers: Record<string, DirectRequest>;
@@ -253,23 +315,28 @@ export const IMPORT_UNAVAILABLE: {
 export function importReaders(options: {
   record: EngineRecord;
   importFrom: ImportFrom;
+  /** The engine's own home, never taken as a chosen home, nor anything inside it. */
+  engineHome: string;
+  /** The bots' folders, never taken as a chosen home either. */
+  botsRoot: string;
 }): Record<string, DirectRequest> {
-  const { record, importFrom } = options;
-  const lookup = (payload: Payload) =>
-    findHomes(importFrom).find((found) => found.id === payload.home);
+  const { record, importFrom, engineHome, botsRoot } = options;
+  const keepOut = [engineHome, botsRoot];
   return {
-    "import.homes"() {
-      const homes = findHomes(importFrom).map((found) => ({
-        id: found.id,
-        product: found.product,
-        name: basename(found.dir),
-        readable: canRead(found),
-      }));
-      return { value: { homes } };
+    /** The homes found; with `path`, only the home in that folder, or the chosen folder's refusal. */
+    "import.homes"(payload) {
+      if (payload.path !== undefined) {
+        const chosen = chosenHome(payload.path, keepOut);
+        return chosen === undefined
+          ? { refused: CHOSEN_REFUSED }
+          : { value: { homes: [listed(chosen)] } };
+      }
+      return { value: { homes: findHomes(importFrom).map(listed) } };
     },
 
     "import.preview"(payload) {
-      const found = lookup(payload);
+      const found = lookup(importFrom, payload, keepOut);
+      if (found === "refused") return { refused: CHOSEN_REFUSED };
       if (found === undefined) return { refused: "No such home." };
       const after = payload.after ?? 0;
       if (!Number.isSafeInteger(after) || (after as number) < 0) return { refused: "Bad page." };
@@ -320,9 +387,11 @@ export function importReaders(options: {
             ).length,
           };
         });
+        const model = modelOf(bot);
         return {
           source,
           name: bot.name,
+          ...(model === undefined ? {} : { model }),
           picture,
           files,
           skills,
@@ -453,21 +522,16 @@ export function importEffectHandlers(options: {
   record: EngineRecord;
   botsRoot: string;
   importFrom: ImportFrom;
+  /** The engine's own home, as `importReaders` takes it. */
+  engineHome: string;
   now?: () => number;
 }): Record<string, EffectHandler> {
-  const { record, botsRoot, importFrom, now = Date.now } = options;
+  const { record, botsRoot, importFrom, engineHome, now = Date.now } = options;
+  const keepOut = [engineHome, botsRoot];
 
   return {
     async "import.run"(effect): Promise<EffectReport | undefined> {
-      const {
-        importId,
-        home: homeId,
-        agent,
-      } = effect.payload as {
-        importId: string;
-        home: string;
-        agent: string;
-      };
+      const { importId, agent } = effect.payload as { importId: string; agent: string };
       const chosen = new Set(effect.payload.bots as string[]);
       const progress: ImportProgress = {
         bots: { done: 0, total: 0 },
@@ -504,7 +568,10 @@ export function importEffectHandlers(options: {
         new Promise<BotRow | undefined>((resolve) => {
           const look = () => {
             const row = record.view((state) => state.bot(botId));
-            if (row?.status === "creating") return false;
+            // One being made, or with its file work not settled (a removal or a restore being
+            // written), is waited for; one gone is not.
+            const waiting = record.view((state) => state.botWorkWaiting(botId));
+            if (row !== undefined && (row.status === "creating" || waiting)) return false;
             resolve(row);
             return true;
           };
@@ -755,7 +822,10 @@ export function importEffectHandlers(options: {
         schedules: ReturnType<typeof schedulesOf>,
         product: Product,
       ) => {
-        let botId = record.view((state) => state.botOfSource(source));
+        const holder = () => record.view((state) => state.botOfSource(source));
+        let botId = holder();
+        // A bot still being removed or put back is waited for: one that left has freed its source.
+        if (botId !== undefined && (await settled(botId))?.status !== "ready") botId = holder();
         if (botId === undefined) {
           const made = commit("import.bot", `bot:${hash(source)}`, {
             source,
@@ -766,11 +836,14 @@ export function importEffectHandlers(options: {
           });
           botId = made.receipt.made[0];
           if (botId === undefined) return add(result.left, "botsRefused");
+          // Made by this run, so its Undo removes it; a bot found here is left out of that.
+          if (made.events.some((event) => event.kind === "import.bot")) result.made = true;
         }
         const row = await settled(botId);
+        // Given even when it is not ready, so a bot this run made can still be undone.
+        result.botId = botId;
         if (row?.status !== "ready")
           return add(result.left, `bot${upper(row?.status ?? "missing")}`);
-        result.botId = botId;
         await copyFiles(bot, botId, result);
         await copySkills(bot, botId, result);
         copySchedules(schedules.made, botId, result);
@@ -789,8 +862,8 @@ export function importEffectHandlers(options: {
       const row = record.view((state) => state.runningImport());
       if (row?.id !== importId) return undefined;
       if (row.stopRequested) return end("stopped");
-      const found = findHomes(importFrom).find((each) => each.id === homeId);
-      if (found === undefined) return end("failed", "homeNotFound");
+      const found = lookup(importFrom, effect.payload, keepOut);
+      if (found === undefined || found === "refused") return end("failed", "homeNotFound");
       let home: OpenClawHome;
       try {
         home = readHome(found, importFrom);

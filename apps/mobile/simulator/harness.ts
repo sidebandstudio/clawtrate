@@ -1101,15 +1101,14 @@ let launchedAt = Date.now();
  * environment (`SIMCTL_CHILD_`), never in its arguments, which any process can
  * read. With `engine: "joined"` the app gets neither: it is on the engine only by the
  * session it joined with a code. `fresh` first resets the device's Keychain: the
- * app starts with no gateway and a new key. `engineUrl` is the address the app dials for the
- * engine instead of its own: a check's proxy to it.
+ * app starts with no gateway and a new key.
  */
 export function launch(
   options: {
     fresh?: boolean;
     switcherProbePort?: number;
     args?: string[];
-  } & ({ devGateway: string } | { engine: true | "joined"; engineUrl?: string }),
+  } & ({ devGateway: string } | { engine: true | "joined" }),
 ) {
   quit();
   if (options.fresh) simctl("keychain", env.device, "reset");
@@ -1120,8 +1119,7 @@ export function launch(
   launchEnv = engine
     ? {
         ...process.env,
-        SIMCTL_CHILD_CLAWTRATE_ENGINE_URL:
-          ("engineUrl" in options && options.engineUrl) || engine.url,
+        SIMCTL_CHILD_CLAWTRATE_ENGINE_URL: engine.url,
         SIMCTL_CHILD_CLAWTRATE_ENGINE_CREDENTIAL: engine.credential,
       }
     : undefined;
@@ -2689,14 +2687,8 @@ export class Proxy {
   /** The connections not closed yet, which a `cut` closes as the proxy's own. */
   private readonly live = new Set<ProxiedConnection>();
   private readonly target: number;
-  /**
-   * The address each request's head names upstream, in its `Host` and `Origin`, instead of the
-   * proxy's: an engine lets in only its own.
-   */
-  private readonly host: string | undefined;
-  constructor(target: number, options: { sameHost?: boolean } = {}) {
+  constructor(target: number) {
     this.target = target;
-    if (options.sameHost) this.host = `127.0.0.1:${target}`;
   }
 
   async start(): Promise<string> {
@@ -2772,27 +2764,7 @@ export class Proxy {
           upstream.destroy();
         });
       }
-      const host = this.host;
-      if (host === undefined) client.pipe(upstream);
-      else {
-        // The request's head goes upstream naming the target's address, then the rest as it comes.
-        let held = Buffer.alloc(0);
-        const rename = (chunk: Buffer) => {
-          held = Buffer.concat([held, chunk]);
-          const end = held.indexOf("\r\n\r\n");
-          if (end < 0 && held.length < 16_384) return;
-          client.off("data", rename);
-          const at = end < 0 ? held.length : end;
-          const head = held
-            .subarray(0, at)
-            .toString("latin1")
-            .replaceAll(`127.0.0.1:${this.port}`, host);
-          upstream.write(Buffer.concat([Buffer.from(head, "latin1"), held.subarray(at)]));
-          client.pipe(upstream);
-        };
-        client.on("data", rename);
-      }
-      upstream.pipe(client);
+      client.pipe(upstream).pipe(client);
     });
     this.server = server;
     return new Promise<void>((resolve, reject) => {

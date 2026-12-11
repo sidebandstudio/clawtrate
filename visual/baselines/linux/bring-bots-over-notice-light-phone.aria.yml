@@ -1,0 +1,13 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "main, no task selected. Show details.": main
+  - button "Show work panel"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - status
+- status:
+  - paragraph: 4 bots are here from OpenClaw. 174 things stayed behind.
+  - button "Show"
+  - button "Close"
+- status

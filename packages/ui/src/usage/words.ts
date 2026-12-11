@@ -100,11 +100,15 @@ export function limitNoteWords(
 
 export const LIMITS_LOADING = "Reading the providers' limits…";
 export const LIMITS_ERROR = "Couldn't read the providers' limits from the gateway.";
+/** On the engine, the machine its limits are read from named. */
+export const limitsErrorOn = (on: string) => `Couldn't read the limits from ${on}.`;
 export const limitsNone = (updatedAt: number | null) =>
   `No limits reported${updatedAt === null ? "" : `, ${asOf(updatedAt)}`}.`;
 export const silentLimit = (provider: string, error: string | null) =>
   `${provider}: no limits reported${error ? ` (${error})` : ""}.`;
 export const USAGE_COUNTING = "Some of the gateway's records are still being counted.";
+/** The same on the engine, with no gateway. */
+export const ENGINE_USAGE_COUNTING = "Some records are still being counted.";
 export const USAGE_LOADING = "Loading usage";
 export const botUsageLoading = (name: string) => `Loading ${name}'s usage`;
 export const botUsageError = (name: string) => `Couldn't load ${name}'s usage`;

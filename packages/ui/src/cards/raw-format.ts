@@ -27,6 +27,16 @@ export const RAW_WORDS = {
   notCopiedSelected: "Couldn't copy. The text is selected.",
 } as const;
 
+/** Raw's region, loading and failed words: on the engine, the machine named (`on`). */
+export const rawPlace = (on?: string) =>
+  on === undefined
+    ? { region: RAW_WORDS.region, loading: RAW_WORDS.loading, failed: RAW_WORDS.failed }
+    : {
+        region: `What ${on} sent`,
+        loading: `Loading what ${on} sent…`,
+        failed: `Couldn't load what ${on} sent.`,
+      };
+
 /** What a copy says once the clipboard took it: "Copied arguments", or its note for a cut text. */
 export const copiedWords = (what: string, note?: string) =>
   note ? `Copied ${note}` : `Copied ${what}`;

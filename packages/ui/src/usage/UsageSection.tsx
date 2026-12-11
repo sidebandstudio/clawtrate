@@ -33,6 +33,7 @@ import {
   full,
   kindWord,
   LIMITS_ERROR,
+  limitsErrorOn,
   LIMITS_LOADING,
   limitsNone,
   limitWords,
@@ -51,6 +52,7 @@ import {
   zoneWords,
   deviceTimeZone,
 } from "./words.ts";
+import { machineName } from "../format.ts";
 import "./usage.css";
 
 /**
@@ -153,7 +155,11 @@ function Limits() {
           style={{ marginTop: 0 }}
           data-testid={limits?.status === "error" ? "limits-error" : undefined}
         >
-          {limits?.status === "error" ? LIMITS_ERROR : LIMITS_LOADING}
+          {limits?.status !== "error"
+            ? LIMITS_LOADING
+            : state.connection.engine
+              ? limitsErrorOn(machineName(state.connection))
+              : LIMITS_ERROR}
         </p>
       </>
     );

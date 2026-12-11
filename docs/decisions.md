@@ -386,7 +386,7 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - Unrouted approvals: 16 approval cards
   - Task creations: 8 creations
   - Accounts: 64 accounts, 32 sign-in methods, 64 key providers, 128 models and 64 providers' cut counts, the config's model list, 32 bots' bindings, one sign-in, one creation, one write
-  - Routines: 200 routines from `cron.list`, each instruction at most 4,096, and the last one removed; runs and conversations are not kept
+  - Routines: 200 routines from `cron.list`, each instruction at most 65,536, and the last one removed; runs and conversations are not kept
   - Usage: 16 warning budgets and their counts, 16 providers' limits × 8 windows
   - OpenClaw's settings: 20 edits waiting for one Save and restart, each with its value, its baseline, what another device wrote since and the gateway's refusal, and the last write's 20 settings with what they read back as and the revision its answer named (`gateway-settings.ts`)
   - Check-ins: 32 bots' IDs, jobs and settings, the default (33 bots, a prompt), scheduler and save; prompts of at most 4,000
