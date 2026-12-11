@@ -1,12 +1,16 @@
   private var privacyCover: UIView?
 
-  override func sceneWillResignActive(_ scene: UIScene) {
-    showPrivacyCover()
-    super.sceneWillResignActive(scene)
-  }
+  // iOS writes the app switcher's snapshot to the app's container as the scene leaves the front, so
+  // only a screen that shows a setup code or another computer's screen is covered then. The rest
+  // stays in view, there and behind Control Center (#2185). The names are the React Native
+  // testIDs of those screens (Connect.tsx's setup code pages, TaskComputer.tsx's picture).
+  private static let privateViews: Set<String> = [
+    "setup-code-scan", "setup-code-paste", "setup-code-review",
+    "phone-computer-picture", "phone-computer-thumbnail",
+  ]
 
   override func sceneDidEnterBackground(_ scene: UIScene) {
-    showPrivacyCover()
+    if let window, Self.showsPrivate(window, in: window) { showPrivacyCover() }
     super.sceneDidEnterBackground(scene)
   }
 
@@ -18,6 +22,16 @@
   override func sceneDidDisconnect(_ scene: UIScene) {
     removePrivacyCover()
     super.sceneDidDisconnect(scene)
+  }
+
+  private static func showsPrivate(_ view: UIView, in window: UIWindow) -> Bool {
+    if view.isHidden || view.alpha < 0.01 { return false }
+    if let id = view.accessibilityIdentifier, privateViews.contains(id),
+      view.convert(view.bounds, to: window).intersects(window.bounds)
+    {
+      return true
+    }
+    return view.subviews.contains { showsPrivate($0, in: window) }
   }
 
   private func showPrivacyCover() {
@@ -63,16 +77,3 @@
     privacyCover?.removeFromSuperview()
     privacyCover = nil
   }
-
-#if targetEnvironment(simulator)
-  override var initialProperties: [AnyHashable: Any]? {
-    let args = ProcessInfo.processInfo.arguments
-    guard let flag = args.firstIndex(of: "-ClawtrateSwitcherProbePort"),
-          args.indices.contains(flag + 1), let port = UInt16(args[flag + 1]), port > 0 else {
-      return super.initialProperties
-    }
-    var properties = super.initialProperties ?? [:]
-    properties["switcherProbePort"] = Int(port)
-    return properties
-  }
-#endif
