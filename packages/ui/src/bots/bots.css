@@ -1310,6 +1310,10 @@ select.input {
   color: var(--text-faint);
 }
 
+.b-row-main small[data-tone="warn"] {
+  color: var(--warn);
+}
+
 .facts dd small {
   display: block;
 }

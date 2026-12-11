@@ -1,0 +1,289 @@
+// Settings › Providers on the engine: every subscription the bots can run on, with its plan and how
+// many bots are on it, amber when it is signed out; and one subscription's page, where a named one
+// is renamed and, with no bot on it, removed.
+
+import type { AccountsState, Bot, ConnectionState, GatewayAccount } from "@clawtrate/core";
+import { useState, type ReactNode } from "react";
+import { AgentLogo } from "../AgentLogo.tsx";
+import { engineAgentLogo } from "../agent-logos.ts";
+import { useBridge } from "../bridge.tsx";
+import { BackIcon, ChevronIcon } from "../icons.tsx";
+import { screenStamp, shownStamp } from "../stamp.ts";
+import type { SectionView } from "./AccountsSection.tsx";
+import {
+  botsOn,
+  botsWord,
+  isAgentsOwn,
+  planWord,
+  RUNS_ON_WORDS as W,
+  signedOut,
+  signedOutLine,
+  subscriptionGroups,
+  subscriptionName,
+} from "./runs-on-words.ts";
+
+export function useProvidersSection({
+  accounts,
+  bots,
+  connection,
+  announce,
+  toNav,
+}: {
+  accounts: AccountsState;
+  bots: readonly Bot[];
+  connection: ConnectionState;
+  announce: (text: string) => void;
+  toNav: ReactNode;
+}): SectionView {
+  const bridge = useBridge();
+  const [shown, setShown] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const admin = connection.canAdmin;
+
+  // Opening a page puts focus on its heading; back to the list, on the row that opened it.
+  const go = (next: string | null) => {
+    const opener = next === null && shown !== null ? `[data-account="${CSS.escape(shown)}"]` : null;
+    setShown(next);
+    setEditing(false);
+    setError(null);
+    requestAnimationFrame(() =>
+      (
+        (opener ? document.querySelector<HTMLElement>(opener) : null) ??
+        document.querySelector<HTMLElement>("#b-section-title")
+      )?.focus(),
+    );
+  };
+
+  const account = shown === null ? undefined : accounts.accounts.find((each) => each.id === shown);
+  if (account) return subscriptionPage(account);
+
+  const rows = subscriptionGroups(accounts.accounts).flatMap((group) => group.accounts);
+  const loading = rows.length === 0 && (accounts.status === "loading" || accounts.status === "idle");
+  const body = (
+    <div className="settings-cards settings-accounts">
+      {loading ? (
+        <div aria-busy="true" aria-label="Loading" style={{ marginTop: 16 }}>
+          <div className="skeleton" style={{ height: 58, width: "100%" }} />
+          <div className="skeleton" style={{ height: 58, width: "100%" }} />
+        </div>
+      ) : (
+        rows.length > 0 && (
+          <ul className="b-choices settings-account-rows settings-card" data-testid="providers">
+            {rows.map((each) => (
+              <ProviderRow
+                key={each.id}
+                account={each}
+                bots={botsOn(each, accounts.bindings).length}
+                onOpen={() => go(each.id)}
+              />
+            ))}
+          </ul>
+        )
+      )}
+    </div>
+  );
+  return { title: W.section, back: toNav, body, foot: null };
+
+  function subscriptionPage(account: GatewayAccount): SectionView {
+    const named = !isAgentsOwn(account);
+    const plan = planWord(account);
+    const on = botsOn(account, accounts.bindings).map(
+      (id) => bots.find((bot) => bot.id === id)?.name ?? id,
+    );
+    const rename = async () => {
+      setBusy(true);
+      try {
+        await bridge.invoke({ type: "setAccountLabel", profileId: account.id, label: name.trim() });
+        setEditing(false);
+        setError(null);
+      } catch (failure) {
+        const message = failure instanceof Error ? failure.message : String(failure);
+        setError(message);
+        announce(message);
+      } finally {
+        setBusy(false);
+      }
+    };
+    const remove = async () => {
+      const shownOn = accounts.readOn ?? shownStamp(connection);
+      setBusy(true);
+      try {
+        await bridge.invoke({
+          type: "disconnectAccount",
+          profileId: account.id,
+          stamp: await screenStamp(bridge, shownOn),
+        });
+        go(null);
+      } catch (failure) {
+        const message = failure instanceof Error ? failure.message : String(failure);
+        setError(message);
+        announce(message);
+      } finally {
+        setBusy(false);
+      }
+    };
+    const nameRow =
+      named &&
+      (editing ? (
+        <div className="b-row b-edit-row">
+          <dt>{W.name}</dt>
+          <dd className="b-edit">
+            <input
+              className="input"
+              value={name}
+              aria-label={W.name}
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? "b-subscription-error" : undefined}
+              autoFocus
+              onChange={(event) => {
+                setName(event.target.value);
+                setError(null);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") void rename();
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  setEditing(false);
+                  setError(null);
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="button"
+              data-variant="primary"
+              data-size="sm"
+              disabled={busy}
+              onClick={() => void rename()}
+            >
+              {W.done}
+            </button>
+          </dd>
+        </div>
+      ) : (
+        <div>
+          <button
+            type="button"
+            className="b-open"
+            data-bs="rename"
+            disabled={!admin}
+            onClick={() => {
+              setName(account.label ?? "");
+              setError(null);
+              setEditing(true);
+            }}
+          >
+            <span>{W.name}</span>
+            <span className="b-open-value">
+              <span>{account.label}</span>
+            </span>
+            <ChevronIcon />
+          </button>
+        </div>
+      ));
+    const body = (
+      <div className="settings-cards" data-testid="subscription">
+        {(nameRow || plan) && (
+          <dl className="facts settings-card">
+            {nameRow}
+            {plan && (
+              <div>
+                <dt>{W.plan}</dt>
+                <dd>{plan}</dd>
+              </div>
+            )}
+          </dl>
+        )}
+        {error && (
+          <p className="b-field-error" id="b-subscription-error" role="alert">
+            {error}
+          </p>
+        )}
+        {on.length > 0 && (
+          <dl className="facts settings-card">
+            <div>
+              <dt>{W.botsOn}</dt>
+              <dd className="b-wrap-value">{on.join(", ")}</dd>
+            </div>
+          </dl>
+        )}
+        {/* The engine removes one only with no bot on it, and never an agent's own. */}
+        {named && admin && on.length === 0 && (
+          <div className="b-actions">
+            <button
+              type="button"
+              className="button"
+              data-tone="danger"
+              data-bs="remove-subscription"
+              disabled={busy}
+              onClick={() => void remove()}
+            >
+              {W.remove}
+            </button>
+          </div>
+        )}
+      </div>
+    );
+    return {
+      title: subscriptionName(account),
+      back: (
+        <button
+          type="button"
+          className="icon-button b-back"
+          data-variant="quiet"
+          aria-label={`Back to ${W.section}`}
+          onClick={() => go(null)}
+        >
+          <BackIcon />
+        </button>
+      ),
+      body,
+      foot: null,
+    };
+  }
+}
+
+/** A subscription's row: its name, then its plan and how many bots are on it, or signed out. */
+function ProviderRow({
+  account,
+  bots,
+  onOpen,
+}: {
+  account: GatewayAccount;
+  bots: number;
+  onOpen: () => void;
+}) {
+  const logo = engineAgentLogo(account.provider);
+  const name = subscriptionName(account);
+  const out = signedOut(account);
+  const line = out
+    ? signedOutLine(bots)
+    : [planWord(account), botsWord(bots)].filter(Boolean).join(" · ");
+  return (
+    <li>
+      <button
+        type="button"
+        className="b-choice"
+        data-account={account.id}
+        aria-label={`${[name, line].filter(Boolean).join(", ")}. Open.`}
+        onClick={onOpen}
+      >
+        {logo && <AgentLogo logo={logo} className="b-agent-logo" />}
+        <span className="b-choice-text">
+          <span className="b-choice-title">
+            <span className="b-choice-name">{name}</span>
+          </span>
+          {line && (
+            <span className="b-choice-sub">
+              {out ? <span data-tone="warn">{line}</span> : line}
+            </span>
+          )}
+        </span>
+        <ChevronIcon />
+      </button>
+    </li>
+  );
+}

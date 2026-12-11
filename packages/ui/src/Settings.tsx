@@ -33,6 +33,8 @@ import { BotGuidesPane } from "./BotGuides.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
 import { useAccountsSection, type SectionView } from "./bots/AccountsSection.tsx";
+import { useProvidersSection } from "./bots/ProvidersSection.tsx";
+import { RUNS_ON_WORDS } from "./bots/runs-on-words.ts";
 import { defaultModelName } from "./bots/ModelsSection.tsx";
 import { OPENCLAW_SETTINGS_NAME, useOpenClawPages } from "./bots/OpenClawSection.tsx";
 import { useCheckInsSection } from "./check-ins/CheckIns.tsx";
@@ -187,10 +189,10 @@ export const SETTINGS_SECTIONS: Array<[Section, string, string]> = [
 
 /**
  * A section's name as Settings shows it: on the engine, the section that stands in the Gateway's
- * place is the machines the bots live on, named Machines.
+ * place is the machines the bots live on, named Machines, and Accounts is Providers.
  */
 export const sectionNameOn = (engine: boolean, id: SettingsSection, name: string) =>
-  engine && id === "gateway" ? MACHINES_WORDS.name : name;
+  !engine ? name : id === "gateway" ? MACHINES_WORDS.name : id === "accounts" ? RUNS_ON_WORDS.section : name;
 
 /** A page one level down: the section whose row opens it, and its heading. */
 export type SettingsPage =
@@ -1311,6 +1313,7 @@ export function Settings({
     toNav,
     openBot: onOpenBot,
   });
+  const providersView = useProvidersSection({ accounts, bots, connection, announce, toNav });
   const showGatewayBot = useClawtrateState().showGatewayBot === true;
   const openClawPages = useOpenClawPages({
     accounts,
@@ -1693,11 +1696,11 @@ export function Settings({
     }
     switch (section) {
       case "accounts": {
+        if (engine) return providersView;
         const view = accountsSection.view!;
         // The list ends with the default model, for new bots; an account's own page has only
         // that account.
-        // The engine keeps no list of models: no default model to choose.
-        if (view.back !== toNav || engine) return view;
+        if (view.back !== toNav) return view;
         return {
           ...view,
           body: (
@@ -1803,7 +1806,8 @@ export function Settings({
           : { title: "Gateway", back: toNav, body: gatewayPane, foot: null };
     }
   };
-  const connecting = section === "accounts" && page === null && accountsSection.connect !== null;
+  const connecting =
+    !engine && section === "accounts" && page === null && accountsSection.connect !== null;
   const view = connecting ? null : sectionView();
   // One level down is a page; the list of a section, the level the section list opens.
   const depth = connecting || view?.back !== toNav ? 1 : 0;
