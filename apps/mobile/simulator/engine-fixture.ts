@@ -139,6 +139,85 @@ export const OFFERED: readonly AgentCommand[] = [
   { name: "review", kind: "command", description: "Review the changes" },
 ];
 
+/** A command the bot's agent ran, and what it printed. */
+const ran = (id: string, command: string, output: string): ScriptStep => ({
+  type: "work",
+  id,
+  kind: "command",
+  title: command,
+  detail: output,
+  status: "completed",
+});
+const say = (text: string): ScriptStep => ({ type: "say", pieces: [text] });
+/** What reading the bot's instructions printed. */
+export const ENGINE_INSTRUCTIONS = "# Agents\n\nLook after the garden, one bed at a time.";
+/** The job of a bot whose agent lists its folder and reads its instructions, then says so. */
+export const ENGINE_WORKER = "Shows its work in the garden.";
+export const ENGINE_WORKED =
+  "I listed my folder and read my instructions. Both steps are shown above.";
+/** The job of a bot whose agent reads its instructions, then says so. */
+export const ENGINE_LOOKER = "Reads up before it digs.";
+export const ENGINE_LOOKED = "I read my instructions.";
+/** The job of a bot whose agent reads its instructions, then asks `ENGINE_BED` and waits. */
+export const ENGINE_WORK_ASKER = "Reads up, then asks which bed comes first.";
+export const ENGINE_BED = "Which bed should I water first?";
+/** The job of a bot whose agent asks to run `ENGINE_TO_APPROVE` and waits for the approval. */
+export const ENGINE_APPROVER = "Asks before it clears anything away.";
+export const ENGINE_TO_APPROVE = "rm -rf build";
+
+/** Each job's turns, for a bot whose own job it is. */
+const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map([
+  [
+    ENGINE_WORKER,
+    [
+      [
+        ran("listed", "ls", "AGENTS.md\nSOUL.md\nskills"),
+        ran("read", "cat AGENTS.md", ENGINE_INSTRUCTIONS),
+        say(ENGINE_WORKED),
+      ],
+    ],
+  ],
+  [ENGINE_LOOKER, [[ran("read", "cat AGENTS.md", ENGINE_INSTRUCTIONS), say(ENGINE_LOOKED)]]],
+  [
+    ENGINE_WORK_ASKER,
+    [
+      [
+        ran("read", "cat AGENTS.md", ENGINE_INSTRUCTIONS),
+        {
+          type: "ask",
+          id: "bed",
+          kind: "question",
+          prompt: ENGINE_BED,
+          options: [
+            { id: "beans", label: "The beans" },
+            { id: "roses", label: "The roses" },
+          ],
+        },
+        say("Watering that one first."),
+      ],
+    ],
+  ],
+  [
+    ENGINE_APPROVER,
+    [
+      [
+        { type: "work", id: "clear", kind: "command", title: ENGINE_TO_APPROVE },
+        {
+          type: "ask",
+          id: "clear",
+          kind: "approval",
+          prompt: `Run ${ENGINE_TO_APPROVE}?`,
+          options: [
+            { id: "accept", label: "Allow" },
+            { id: "decline", label: "Deny" },
+          ],
+        },
+        say("Cleared."),
+      ],
+    ],
+  ],
+]);
+
 /** The job of a bot whose agent reads its instructions, then won't run on the bot's model. */
 export const ENGINE_REFUSER = "Reads up, then stops short of the planting.";
 
@@ -237,8 +316,9 @@ async function makeAndRename(server: ToolServer) {
 /**
  * A scripted agent whose program a look finds signed in, with its models. A session of a bot with
  * the talker's job runs the talker's script instead, and one with the drafter's job the drafter's:
- * its own job, not another bot's the engine names to it, and an asker's that asker's. A turn asked
- * for `ENGINE_HAND_OVER` hands its files over while its pause holds it, then goes on to its end. One asked for
+ * its own job, not another bot's the engine names to it, and an asker's that asker's. One with a
+ * job in `SCRIPTS` runs that job's. A turn asked for `ENGINE_HAND_OVER` hands its files over while
+ * its pause holds it, then goes on to its end. One asked for
  * `ENGINE_SET_UP_SKILLS` leaves the bot its skills (`leaveSkills`) and offers `OFFERED`.
  */
 class LookedAgent extends ScriptedAgent {
@@ -284,6 +364,8 @@ class LookedAgent extends ScriptedAgent {
     if (input !== undefined && own.includes(ENGINE_FILER)) return filer(input);
     if (own.includes(ENGINE_ASKER)) return this.#asker.openSession(input);
     if (own.includes(ENGINE_LONG_ASKER)) return this.#longAsker.openSession(input);
+    const script = [...SCRIPTS].find(([job]) => own.includes(job));
+    if (script) return new ScriptedAgent({ turns: script[1] }).openSession(input);
     const session = await super.openSession(input);
     const server = input?.toolServer;
     if (input === undefined || server === undefined) return session;
@@ -951,6 +1033,25 @@ export function engineSent(url: string, credential: string, key: string) {
         files: (item.attachments ?? []).map((file) => file.fileName),
         links: (item.links ?? []).map((link) => link.key),
       }));
+  });
+}
+
+/** Leaves the bot nothing open, as its owner does: skips its open questions and stops its turns. */
+export function engineLeave(url: string, credential: string, botId: string) {
+  return asOwner(url, credential, async (client, session) => {
+    await settled(client, "the bot's tasks", (state) => state.tasksByBot[botId]);
+    for (const { key } of client.state.tasksByBot[botId] ?? []) {
+      await session.apply({ type: "openSession", key });
+      await settled(
+        client,
+        "the task's history",
+        (state) => state.transcripts[key]?.status === "ready",
+      );
+      for (const { turnId, id, status, kind } of client.record(key)?.requests ?? [])
+        if (status === "open" && kind === "question")
+          await client.command("request.skip", { turnId, requestId: id });
+    }
+    await stopTurns(client, session, botId);
   });
 }
 
