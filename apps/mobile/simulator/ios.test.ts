@@ -11384,53 +11384,59 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-015 F-017 F-019: on iPhone, Home lists the Main Bot first, then other bots by latest activity with their avatar, name, label, preview and time",
+    "on the engine: F-015 F-017 F-019: on iPhone, Home lifts no bot, not one named Clawtrate Main Bot either, and lists the bots by latest activity with their avatar, name, label, preview and time",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
       const { url, credential } = engine;
-      const labels: Record<string, string> = { Clover: "Lawn", Basil: "Kitchen", Tansy: "Borders" };
+      const labels: Record<string, string> = {
+        "Clawtrate Main Bot": "Chores",
+        Clover: "Lawn",
+        Basil: "Kitchen",
+        Tansy: "Borders",
+      };
       const names = Object.keys(labels);
-      // Home lifts the Main Bot by its id, which the engine makes from a new bot's name.
-      const [main, ...ids] = await engineBots(url, credential, ["Clawtrate Main Bot", ...names]);
-      expect(main).toBe(MAIN_BOT);
+      // The engine makes a bot's id from its name: this one has the id a gateway's Main Bot has.
+      const ids = await engineBots(url, credential, names);
+      expect(ids[0]).toBe(MAIN_BOT);
       for (const [i, name] of names.entries())
         await engineCommand(url, credential, "bot.update", { botId: ids[i], label: labels[name] });
-      // The Main Bot's task is the oldest, and the others' are made in an order of their own.
-      await engineTask(url, credential, MAIN_BOT, "What needs doing this week?", "This week");
-      for (const i of [1, 2, 0])
+      // Its task is the oldest, and the others' are made in an order of their own.
+      for (const i of [0, 2, 3, 1])
         await engineTask(url, credential, ids[i]!, "Water the beds", `${names[i]}'s beds`);
       // Each task answered, so no row's time or line moves after it is read.
       const tasks = await until("each task's reply", async () => {
-        const all = await Promise.all(
-          [MAIN_BOT, ...ids].map((id) => engineTasks(url, credential, id!, 2)),
-        );
+        const all = await Promise.all(ids.map((id) => engineTasks(url, credential, id, 2)));
         return all.flat().every((task) => task.isMain || task.status === "done") ? all : null;
       });
       const newest = (list: readonly Task[]) =>
         [...list].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))[0]!;
       const order = names
-        .map((name, i) => ({ name, id: ids[i]!, label: labels[name]!, tasks: tasks[i + 1]! }))
+        .map((name, i) => ({ name, id: ids[i]!, label: labels[name]!, tasks: tasks[i]! }))
         .sort((a, b) => (newest(b.tasks).updatedAt ?? 0) - (newest(a.tasks).updatedAt ?? 0));
-      expect(order.map((bot) => bot.name)).toEqual(["Clover", "Tansy", "Basil"]);
+      expect(order.map((bot) => bot.name)).toEqual([
+        "Clover",
+        "Tansy",
+        "Basil",
+        "Clawtrate Main Bot",
+      ]);
       launch({ fresh: true, engine: true });
       await steps("engine-home-rows", [
         waitFor({ id: "home" }, 120_000),
-        waitFor({ id: `bot-${MAIN_BOT}`, text: "Clawtrate Main Bot, 1 task.*" }, 60_000),
         ...order.flatMap((bot) => [
-          waitFor({ id: `bot-${bot.id}`, text: `${lit(bot.name)}, 1 task.*` }),
+          waitFor({ id: `bot-${bot.id}`, text: `${lit(bot.name)}, 1 task.*` }, 60_000),
           notSee({ id: `bot-${bot.id}`, text: ".*, primary bot.*" }),
           see({ id: `bot-label-${bot.id}`, text: lit(bot.label) }),
           see({ id: `bot-preview-${bot.id}`, text: ".+" }),
           see({ id: `bot-time-${bot.id}`, text: ".+" }),
         ]),
-        see({ id: `bot-${MAIN_BOT}`, above: { id: `bot-${order[0]!.id}` } }),
-        // In order of their latest activity, newest first.
+        // In order of their latest activity, newest first, the one named Clawtrate Main Bot too.
         ...order
           .slice(1)
           .map((bot, i) => see({ id: `bot-${bot.id}`, below: { id: `bot-${order[i]!.id}` } })),
-        // The engine has no primary bot: no star.
+        // No bot is lifted above the list, and the engine has no primary bot: no star.
+        notSee({ id: "main-bot-face" }),
         notSee({ id: "primary-star" }),
       ]);
       // The app refreshes its display clock every 30 seconds: either side of midnight may show.

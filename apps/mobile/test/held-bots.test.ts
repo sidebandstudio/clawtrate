@@ -300,11 +300,12 @@ type Drawn = {
   profiles: string[];
 };
 
-/** Home, drawn from the client's state. */
+/** Home, drawn from the client's state; with `engine`, as a phone on the engine draws it. */
 async function draw(
   client: ClawtrateClient,
   arrangements: Arrangements = createArrangements(settings()),
   shape: WindowShape | null = null,
+  engine = false,
 ): Promise<Drawn> {
   const session = createBridgeSession(client);
   const commands: BridgeCommand[] = [];
@@ -324,7 +325,10 @@ async function draw(
   const newTasks: string[] = [];
   const profiles: string[] = [];
   function Live() {
-    const state = useSyncExternalStore(client.store.subscribe, client.store.get);
+    const live = useSyncExternalStore(client.store.subscribe, client.store.get);
+    const state = engine
+      ? { ...live, connection: { ...live.connection, engine: true as const } }
+      : live;
     return createElement(Home, {
       state,
       seen: {},
@@ -490,6 +494,15 @@ it("Home draws its main bot's creature on the centre line, and a row's as croppe
     one(drawn, id).find((node) => (node.type as unknown) === "Avatar").props;
   expect(face("main-bot-face")).toMatchObject({ size: 84, centred: true });
   expect(face("bot-otto").centred).toBeFalsy();
+});
+
+it("Home lifts the Main Bot on a gateway, and no bot on the engine, whatever its id", async () => {
+  const { client } = await phone({ extras: ["clawtrate-main-bot"] });
+  const gateway = await draw(client);
+  expect(has(gateway, "main-bot-face")).toBe(true);
+  const engine = await draw(client, undefined, null, true);
+  expect(has(engine, "main-bot-face")).toBe(false);
+  expect(has(engine, "bot-clawtrate-main-bot")).toBe(true);
 });
 
 describe("copying a main task from Home", () => {
