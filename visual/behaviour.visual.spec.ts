@@ -176,6 +176,69 @@ test.describe("the rail", () => {
     await expect(page.getByText("Ask Juniper anything, or to put work in a task.")).toHaveCount(0);
   });
 
+  test("F-676: a starter's job changed in Settings takes its line away at once", async ({
+    page,
+  }) => {
+    const scout = STARTER_BOTS.find((starter) => starter.id === "scout")!;
+    await openFixture(
+      page,
+      `scene=main&${OTTO_DISK}&access=admin&job=${encodeURIComponent(scout.job)}&panel=open&tab=settings`,
+      "light",
+    );
+    await bot(page, "Juniper").click();
+    const ask = page.getByText("Ask Juniper to research a question and cite its sources.", {
+      exact: true,
+    });
+    await expect(ask).toBeVisible();
+    await page
+      .getByTestId("bot-job")
+      .getByRole("button", { name: /^What it's for/ })
+      .click();
+    const field = page.getByRole("textbox", { name: "What Juniper is for" });
+    await field.fill("Plans my week.");
+    await field.press("Enter");
+    await expect(page.getByTestId("bot-job")).toContainText("Plans my week.");
+    await expect(ask).toHaveCount(0);
+    await expect(page.getByText("Ask Juniper anything, or to put work in a task.")).toBeVisible();
+  });
+
+  test("F-676: a starter's job is read again on the next connection after its reads failed", async ({
+    page,
+  }) => {
+    const scout = STARTER_BOTS.find((starter) => starter.id === "scout")!;
+    // Every read fails until the conversation and its job line have each given up.
+    await openFixture(
+      page,
+      `scene=main&${OTTO_DISK}&job=${encodeURIComponent(scout.job)}&jobfail=10`,
+      "light",
+    );
+    await bot(page, "Juniper").click();
+    const reads = () =>
+      page.evaluate(
+        () =>
+          (
+            window as unknown as { clawtrateFixture: { sent: { type: string }[] } }
+          ).clawtrateFixture.sent.filter((command) => command.type === "readBotJob").length,
+      );
+    await expect.poll(reads, { timeout: 15_000 }).toBe(10);
+    await expect(page.getByText("Ask Juniper anything, or to put work in a task.")).toBeVisible();
+    await page.evaluate(() =>
+      (
+        window as unknown as {
+          clawtrateFixture: {
+            setState(change: (state: { connection: object }) => object): void;
+          };
+        }
+      ).clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, connectedAt: Date.now() + 1 },
+      })),
+    );
+    await expect(
+      page.getByText("Ask Juniper to research a question and cite its sources.", { exact: true }),
+    ).toBeVisible();
+  });
+
   test("arrow keys move through the rail, Right unfolds and Left folds", async ({ page }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
     await bot(page, "Juniper").focus();
