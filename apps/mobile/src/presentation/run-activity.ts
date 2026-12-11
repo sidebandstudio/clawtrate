@@ -283,7 +283,19 @@ export function withRunActivity(
 
   for (const run of transcript.runs) {
     const needsApproval = approvalRuns.has(run.id);
-    const target = blocks.get(run.id) ?? (needsApproval ? block(run.id, rows.length) : undefined);
+    // A run that only thought has no run line, and on the engine no row of history holds its
+    // thought: the thought the stream reported opens at the run's place, before its reply.
+    const thought =
+      showThinking &&
+      run.origin !== "history" &&
+      run.steps.some((step) => step.kind === "reasoning" && step.output?.text.trim());
+    const target =
+      blocks.get(run.id) ??
+      (needsApproval
+        ? block(run.id, rows.length)
+        : thought
+          ? block(run.id, place(run, rows.length))
+          : undefined);
     if (!target) continue;
     const start = place(run, target.at);
     if (run === active || run.origin !== "history") {

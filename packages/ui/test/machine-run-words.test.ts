@@ -64,6 +64,24 @@ describe("a run's results on the page", () => {
     expect(shown).not.toContain(FREE);
   });
 
+  it("names the machine and the port another program holds there, with Try again", () => {
+    const shown = page(
+      stopped({ keepRunning: { state: "port-in-use", port: 4790, said: FREE } as never }),
+    );
+    expect(shown).toContain("Something else on homelab is using port 4790.");
+    expect(shown).toContain(
+      "Clawtrate needs that port there. Close what's using it, then press Try again.",
+    );
+    expect(shown).toContain(W.tryAgain);
+    expect(shown).not.toContain(FREE);
+    expect(shown).not.toContain(W.couldntSetUp("homelab"));
+    expect(W.portInUse("this Mac", 4790)).toBe("Something else on this Mac is using port 4790.");
+    // A port the package didn't give: no number is made up.
+    expect(page(stopped({ keepRunning: { state: "port-in-use" } as never }))).toContain(
+      W.couldntSetUp("homelab"),
+    );
+  });
+
   it("says it couldn't set the machine up, for a state the table has no line for", () => {
     const shown = page(stopped({ connect: { state: "surprise", at: FREE } as never }));
     expect(shown).toContain("Couldn't set up homelab. Press Try again.");
