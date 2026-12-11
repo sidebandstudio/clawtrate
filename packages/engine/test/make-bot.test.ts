@@ -429,6 +429,25 @@ describe("make_bot", () => {
     await e.finish();
   });
 
+  it("makes its bot on the subscription the person chose for new bots, ahead of its own", async () => {
+    const e = await engine();
+    const added = e.commit("subscription.add", {
+      agent: "codex",
+      name: "Work",
+      home: tempDir("w-"),
+    });
+    const subscription = (added.events[0]?.payload.subscription as { id: string }).id;
+    e.commit("subscription.default.set", { agent: "codex", subscription });
+    const main = e.mainOf("ada");
+    await e.say(main);
+    expect((await e.call(main, "make_bot", { name: "Scout", job: "Finds flights." })).error).toBe(
+      false,
+    );
+    expect(e.bot("scout")?.subscription).toBe(subscription);
+    expect(e.bot("ada")?.subscription).toBe("codex");
+    await e.finish();
+  });
+
   it("may make a bot in a turn that the person's answer to its question started", async () => {
     const e = await engine();
     const main = e.mainOf("ada");

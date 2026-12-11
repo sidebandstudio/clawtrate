@@ -1,7 +1,46 @@
+- banner: Clawtrate
 - status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
+      - list "Otto's tasks":
+        - listitem:
+          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+        - listitem:
+          - button "Disk almost full on the media box"
+        - listitem:
+          - button "Weekly backup check, unread": Weekly backup check
+        - listitem:
+          - button "Certificate renewal warning"
+        - listitem:
+          - button "Router firmware"
+        - listitem:
+          - button "Printer offline again"
+        - listitem:
+          - button "Show all 14"
+        - listitem:
+          - button "New task"
+        - listitem:
+          - button "Archived"
+    - listitem:
+      - button "Juniper, 3 tasks, unread, research": Juniper research
+    - listitem:
+      - button "Marlow, editing": Marlow editing
+    - listitem:
+      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
 - region "Conversation":
-  - button "Back to bots"
-  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
   - button "Hide work panel" [pressed]
   - region "Transcript":
     - heading "Disk almost full on the media box" [level=1]
@@ -58,7 +97,6 @@
       - code: transcode-cache.old
       - text: "instead of deleting it. To undo:"
     - code: mv /var/lib/transcode-cache.old /var/lib/transcode-cache
-    - button "Copy the text"
     - paragraph:
       - text: I will remove it in a week unless you say otherwise. The size check (
       - code: du
@@ -69,8 +107,8 @@
   - textbox "Message Otto"
   - button "Send" [disabled]
   - status
-- button "Close work panel"
-- dialog "Work":
+- complementary "Work":
+  - separator "Work pane width"
   - button "Close work panel"
   - button "Change Otto's picture"
   - heading "Otto" [level=2]:
@@ -81,15 +119,38 @@
     - tab "Files"
     - tab "Settings" [selected]
   - tabpanel "Settings":
-    - button "Back to settings"
-    - heading "Account" [level=3]
-    - term: Account
-    - definition: Your ChatGPT plan
-    - term: Kind
-    - definition: Subscription
-    - term: State
-    - definition: Connected
-    - paragraph: Through Codex on this Mac.
-    - button "Change account"
+    - heading "About" [level=3]
+    - button "Instructions How it works, 4 lines · Personality, 1 line"
+    - term: What it's for
+    - definition:
+      - 'button "What it''s for: Looks after the home server and tells me when something needs me.. Change"': Looks after the home server and tells me when something needs me.
+    - heading "Model" [level=3]
+    - button "Runs on, Claude Code · Max, 62% left, resets in 2 h 14 min. Open.": Runs on Claude Code · Max 62% left, resets in 2 h 14 min
+    - dialog "Otto runs on":
+      - heading "Otto runs on" [level=2]
+      - button "Close"
+      - radiogroup "Claude Code":
+        - heading "Claude Code" [level=4]
+        - list:
+          - listitem:
+            - radio "Max 62% left, resets in 2 h 14 min" [checked]
+          - listitem:
+            - radio "Work Team · 94% left"
+      - radiogroup "Codex":
+        - heading "Codex" [level=4]
+        - list:
+          - listitem:
+            - radio "Plus 12% left, resets in 38 min"
+          - listitem:
+            - radio "Side project"
+      - paragraph: Otto moves from its next task. A task that's running finishes where it started.
+    - 'button "Model: Claude Code''s default"': Model Claude Code's default
+    - text: Ask before changes Otto asks you before it changes anything or runs a command that changes something.
+    - switch "Ask before changes"
+    - button "Memory"
+    - heading "Manage" [level=3]
+    - button "Duplicate…"
+    - button "Export…"
+    - button "Delete bot…"
   - status: Otto is no longer locked
 - status

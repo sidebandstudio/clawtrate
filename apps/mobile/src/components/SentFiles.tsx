@@ -16,7 +16,7 @@ import {
   fileSize,
   pictureLogLine,
   pictureRatio,
-  SENT_PICTURE_LINES,
+  sentPictureLine,
   sentPictureAlt,
   type SentPictureShown,
 } from "../presentation/sent-files.ts";
@@ -25,6 +25,7 @@ import { S, useTheme, type Theme } from "../theme/index.ts";
 import { shownStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { CloseIcon, FileIcon } from "./icons.tsx";
 import { Button, Txt } from "./ui.tsx";
+import { useMachine } from "../machine.ts";
 
 /** A picture's frame, the desktop's: 70% of the row and at most 280 points wide, in its proportions. */
 export const pictureFrame = (c: Theme["c"], ratio: number): ViewStyle => ({
@@ -184,6 +185,7 @@ function SentPicture({
   onScreen: boolean;
 }) {
   const { send, client } = useRuntime();
+  const machine = useMachine();
   const { c } = useTheme();
   const [shown, setShown] = useState<SentPictureShown>(
     messageKey ? { status: "loading" } : { status: "cannot-load" },
@@ -262,7 +264,7 @@ function SentPicture({
   return (
     <FileLine
       file={file}
-      line={SENT_PICTURE_LINES[shown.status]}
+      line={sentPictureLine(shown.status, machine)}
       testID="sent-picture"
       onRetry={
         shown.status === "failed"

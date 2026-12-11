@@ -1,47 +1,23 @@
-- banner: Clawtrate
 - status
-- navigation "Bots":
-  - button "Routines"
-  - 'button "Sort bots: Recent activity"'
-  - button "Search"
-  - button "New"
-  - list:
-    - listitem:
-      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
-      - list "Otto's tasks":
-        - listitem:
-          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
-        - listitem:
-          - button "Disk almost full on the media box"
-        - listitem:
-          - button "Weekly backup check, unread": Weekly backup check
-        - listitem:
-          - button "Certificate renewal warning"
-        - listitem:
-          - button "Router firmware"
-        - listitem:
-          - button "Printer offline again"
-        - listitem:
-          - button "Show all 14"
-        - listitem:
-          - button "New task"
-        - listitem:
-          - button "Archived"
-    - listitem:
-      - button "Juniper, 3 tasks, unread, research": Juniper research
-    - listitem:
-      - button "Marlow, editing": Marlow editing
-    - listitem:
-      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
-    - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+- dialog "Settings":
+  - region "Providers":
+    - button "Close settings"
+    - button "Back to settings"
+    - heading "Providers" [level=3]
+    - list:
+      - listitem:
+        - button "Claude Code · Max, 1 bot. Open.": Claude Code · Max 1 bot
+      - listitem:
+        - button "Claude Code · Work, Team · 1 bot. Open.": Claude Code · Work Team · 1 bot
+      - listitem:
+        - button "Codex · Plus, 1 bot. Open.": Codex · Plus 1 bot
+      - listitem:
+        - button "Codex · Side project, No bots yet. Open.": Codex · Side project No bots yet
   - status
-  - button "This Mac, running."
-  - button "Settings"
-- separator "Sidebar width"
 - region "Conversation":
-  - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
-  - button "Hide work panel" [pressed]
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Show work panel"
   - region "Transcript":
     - heading "Disk almost full on the media box" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
@@ -108,27 +84,4 @@
   - textbox "Message Otto"
   - button "Send" [disabled]
   - status
-- complementary "Work":
-  - separator "Work pane width"
-  - button "Close work panel"
-  - button "Change Otto's picture"
-  - heading "Otto" [level=2]:
-    - button "Otto. Rename": Otto
-  - button "Change Otto's label, home server operations": home server operations
-  - tablist "Work":
-    - tab "Details"
-    - tab "Files"
-    - tab "Settings" [selected]
-  - tabpanel "Settings":
-    - button "Back to settings"
-    - heading "Account" [level=3]
-    - term: Account
-    - definition: Your ChatGPT plan
-    - term: Kind
-    - definition: Subscription
-    - term: State
-    - definition: Connected
-    - paragraph: Through Codex on this Mac.
-    - button "Change account"
-  - status: Otto is no longer locked
 - status

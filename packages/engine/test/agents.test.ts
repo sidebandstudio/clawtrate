@@ -858,7 +858,7 @@ describe("the look at the agents' programs", () => {
       work.id,
     );
     const calls = claude.state.calls.length;
-    const refused = { refused: "Work's folder has moved or changed. Confirm it under Accounts." };
+    const refused = { refused: "Work's folder has moved or changed. Confirm it under Providers." };
     expect(refused.refused).toBe(homeChangedLine("Work"));
     expect(await call("agents.look", { subscription: work.id })).toEqual(refused);
     expect(await call("agent.sign-in", { subscription: work.id })).toEqual(refused);

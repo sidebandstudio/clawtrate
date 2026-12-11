@@ -1,8 +1,69 @@
+- banner: Clawtrate
 - status
+- dialog "Settings":
+  - navigation "Settings":
+    - heading "Settings" [level=2]
+    - button "Providers"
+    - button "General"
+    - button "Usage"
+    - button "Machines"
+    - button "Updates"
+    - paragraph: Clawtrate 0.1.0
+  - region "Providers":
+    - button "Close settings"
+    - heading "Providers" [level=3]
+    - list:
+      - listitem:
+        - button "Claude Code · Max, 1 bot. Open.": Claude Code · Max 1 bot
+      - listitem:
+        - button "Claude Code · Work, Team · 1 bot. Open.": Claude Code · Work Team · 1 bot
+      - listitem:
+        - button "Codex · Plus, Signed out. Its bot waits. Open.": Codex · Plus Signed out. Its bot waits.
+      - listitem:
+        - button "Codex · Side project, No bots yet. Open.": Codex · Side project No bots yet
+  - status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
+      - list "Otto's tasks":
+        - listitem:
+          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+        - listitem:
+          - button "Disk almost full on the media box"
+        - listitem:
+          - button "Weekly backup check, unread": Weekly backup check
+        - listitem:
+          - button "Certificate renewal warning"
+        - listitem:
+          - button "Router firmware"
+        - listitem:
+          - button "Printer offline again"
+        - listitem:
+          - button "Show all 14"
+        - listitem:
+          - button "New task"
+        - listitem:
+          - button "Archived"
+    - listitem:
+      - button "Juniper, 3 tasks, unread, research": Juniper research
+    - listitem:
+      - button "Marlow, editing": Marlow editing
+    - listitem:
+      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
 - region "Conversation":
-  - button "Back to bots"
-  - button "Otto, Disk almost full on the media box. Show details.": Otto
-  - button "Hide work panel" [pressed]
+  - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
+  - button "Show work panel"
   - region "Transcript":
     - heading "Disk almost full on the media box" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
@@ -58,7 +119,6 @@
       - code: transcode-cache.old
       - text: "instead of deleting it. To undo:"
     - code: mv /var/lib/transcode-cache.old /var/lib/transcode-cache
-    - button "Copy the text"
     - paragraph:
       - text: I will remove it in a week unless you say otherwise. The size check (
       - code: du
@@ -69,32 +129,4 @@
   - textbox "Message Otto"
   - button "Send" [disabled]
   - status
-- button "Close work panel"
-- dialog "Work":
-  - button "Close work panel"
-  - button "Change Otto's picture"
-  - heading "Otto" [level=2]:
-    - button "Otto. Rename": Otto
-  - button "Change Otto's label, home server operations": home server operations
-  - tablist "Work":
-    - tab "Details"
-    - tab "Files"
-    - tab "Settings" [selected]
-  - tabpanel "Settings":
-    - button "Back to account"
-    - heading "Change account" [level=3]
-    - paragraph: Choose the account Otto runs on.
-    - radiogroup "Accounts for Otto":
-      - heading "Subscriptions" [level=4]
-      - list:
-        - listitem:
-          - radio "Your ChatGPT plan, Through Codex on this Mac.": Your ChatGPT plan Through Codex on this Mac.
-        - listitem:
-          - radio "Work, Through Codex on this Mac." [checked]: Work Through Codex on this Mac.
-        - listitem:
-          - radio "Your Claude plan, Through Claude Code on this Mac., Not on this Mac" [disabled]: Your Claude plan Through Claude Code on this Mac. Not on this Mac
-    - paragraph: A run in progress finishes on your ChatGPT plan. The next run uses Work.
-    - button "Save"
-    - button "Cancel"
-  - status: Otto is no longer locked
 - status

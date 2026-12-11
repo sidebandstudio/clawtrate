@@ -606,8 +606,21 @@ export function createBot(
   });
 }
 
+/**
+ * A person's new bot that names no subscription, as the command carries it: on the one its agent's
+ * new bots start on, when the person chose one. An import's bot is not one: it starts on its
+ * agent's default.
+ */
+function startingOn(state: StateView, command: Command): Command {
+  const { agent, subscription } = command.payload;
+  if (subscription != null || !AGENTS.includes(agent as BotAgent)) return command;
+  const chosen = state.newBotSubscription(agent as BotAgent);
+  if (chosen === null) return command;
+  return { ...command, payload: { ...command.payload, subscription: chosen } };
+}
+
 export const BOT_DECIDERS: Record<string, Decider> = {
-  "bot.create": (state, command, newId) => createBot(state, command, newId),
+  "bot.create": (state, command, newId) => createBot(state, startingOn(state, command), newId),
 
   /**
    * A new bot from a ready one, named `name`: its label, settings and subscription as they are now, and
