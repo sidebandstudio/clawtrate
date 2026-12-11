@@ -318,7 +318,7 @@ describe("an SSH machine's phone", () => {
 
 describe("this computer with no name", () => {
   it("is this Mac on a Mac, and this computer elsewhere", () => {
-    const unnamed = { ...base, computer: undefined } as ConnectionState;
+    const { computer: _named, ...unnamed } = base;
     expect(machinesOf(unnamed, [], "darwin")[0]!.name).toBe("this Mac");
     expect(machinesOf(unnamed, [], "linux")[0]!.name).toBe("this computer");
     expect(machinesOf(unnamed, [])[0]!.name).toBe("this computer");

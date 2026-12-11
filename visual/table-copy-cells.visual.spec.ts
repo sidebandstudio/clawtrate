@@ -210,7 +210,10 @@ for (const size of [WIDE, PHONE, NARROW]) {
       await openWriting(page);
       await show(page, "trail-log.csv");
       await cell(page, 1, 1).click();
-      await cell(page, 2, 2).click({ modifiers: ["Shift"] });
+      // By keys, from the cell: at 320 the range's bar can sit over the next row, so a press there
+      // would land elsewhere.
+      await page.keyboard.press("Shift+ArrowDown");
+      await page.keyboard.press("Shift+ArrowRight");
       await ask(page).click();
       await show(page, "trail-log.csv");
       await cell(page, 7, 1).click();
