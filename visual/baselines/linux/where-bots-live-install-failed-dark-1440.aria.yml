@@ -21,6 +21,7 @@
   - button "Connect"
   - status
 - dialog "Couldn't install Clawtrate on homelab.":
+  - button "Back"
   - list:
     - listitem:
       - heading "Couldn't install Clawtrate on homelab." [level=2]

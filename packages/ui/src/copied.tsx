@@ -10,29 +10,31 @@ export const COPIED_MS = 1500;
 
 /**
  * A Copy's check: `copied` for `COPIED_MS` after `mark()`, and again from the start on another
- * press. `copy` copies as `copyText` does and marks a copy that landed.
+ * press. `copy` copies as `copyText` does and marks a copy that landed; one that didn't ends the
+ * check of a copy before it, which no longer holds. `press` counts the copies marked.
  */
 export function useCopied(): {
   copied: boolean;
+  press: number;
   mark: () => void;
   copy: (text: string, html?: string | null) => Promise<CopyResult>;
 } {
   // Each press its own number, so a second press inside the 1.5 seconds starts the time again.
-  const [press, setPress] = useState(0);
-  const [ended, setEnded] = useState(0);
+  const [clock, setClock] = useState({ press: 0, ended: 0 });
+  const { press } = clock;
   useEffect(() => {
     if (press === 0) return;
-    const timer = setTimeout(() => setEnded(press), COPIED_MS);
+    const timer = setTimeout(() => setClock((was) => ({ ...was, ended: press })), COPIED_MS);
     return () => clearTimeout(timer);
   }, [press]);
-  const copied = press !== ended;
-  const mark = () => setPress((count) => count + 1);
+  const mark = () => setClock((was) => ({ ...was, press: was.press + 1 }));
   const copy = async (text: string, html?: string | null) => {
     const result = await copyText(text, html);
     if (result === "copied") mark();
+    else setClock((was) => ({ ...was, ended: was.press }));
     return result;
   };
-  return { copied, mark, copy };
+  return { copied: press !== clock.ended, press, mark, copy };
 }
 
 /**

@@ -21,6 +21,7 @@
   - button "Connect"
   - status
 - dialog "Clawtrate is on homelab but won't start again by itself after a restart.":
+  - button "Back"
   - list:
     - listitem:
       - heading "Clawtrate is on homelab but won't start again by itself after a restart." [level=2]

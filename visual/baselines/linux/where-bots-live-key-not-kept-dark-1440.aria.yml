@@ -21,6 +21,7 @@
   - button "Connect"
   - status
 - dialog "Can't check homelab's key About Can't check homelab's key":
+  - button "Back"
   - list:
     - listitem:
       - heading "Can't check homelab's key About Can't check homelab's key" [level=2]:
