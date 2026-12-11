@@ -125,7 +125,8 @@ export function CommandBlock({
   label: string;
   onCopied?: () => void;
 }) {
-  const [state, setState] = useState<"idle" | "copied" | "manual">("idle");
+  // The status line says "Copied" while the check shows, so a second copy is said again.
+  const [manual, setManual] = useState(false);
   const { copied, copy: copyNow } = useCopied();
   const codeRef = useRef<HTMLElement>(null);
   const copy = async () => {
@@ -137,7 +138,7 @@ export function CommandBlock({
       selection?.removeAllRanges();
       selection?.addRange(range);
     }
-    setState(result);
+    setManual(result === "manual");
     onCopied?.();
   };
   return (
@@ -161,9 +162,9 @@ export function CommandBlock({
         </button>
       </div>
       <p className="visually-hidden" role="status">
-        {state === "copied"
+        {copied
           ? "Copied command"
-          : state === "manual"
+          : manual
             ? "The command is selected. Copy it with your keyboard."
             : ""}
       </p>

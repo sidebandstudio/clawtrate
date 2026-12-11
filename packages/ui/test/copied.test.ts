@@ -1,9 +1,10 @@
 // Every Copy in the app shows a check for 1.5 seconds after a press that copied, then goes back
-// (`copied.tsx`), first run's too. The hook's own clock, drawn by a small stand-in for React's: a
+// (`copied.tsx`), first run's and a command's too. The hook's own clock, drawn by a small stand-in for React's: a
 // state and an effect, re-run on each change, so the check can be read against fake time.
 
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { CommandBlock } from "../src/bots/parts.tsx";
 import { COPIED_MS, CopyFace, useCopied } from "../src/copied.tsx";
 import { Code } from "../src/setup/FirstRun.tsx";
 
@@ -70,6 +71,7 @@ vi.mock("react", async (original) => ({
   useState: (initial: unknown) => harness.useState(initial),
   useEffect: (effect: () => void | (() => void), list: unknown[]) =>
     harness.useEffect(effect, list),
+  useRef: (initial: unknown) => ({ current: initial }),
 }));
 
 describe("every Copy", () => {
@@ -142,5 +144,35 @@ describe("first run's Copy", () => {
     expect(checked()).toBe(true);
     await vi.advanceTimersByTimeAsync(1);
     expect(checked()).toBe(false);
+  });
+});
+
+describe("a command's Copy", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("says Copied on its status line only while the check shows, so a second copy is said again", async () => {
+    vi.useFakeTimers();
+    let tree: ReactNode = null;
+    harness.run(() => {
+      tree = CommandBlock({ command: "clawtrate-engine pair", label: "Copy command" });
+    });
+    const press = () =>
+      (
+        find(tree, (element) => element.type === "button")!.props as { onClick: () => void }
+      ).onClick();
+    const status = () =>
+      (
+        find(tree, (element) => (element.props as { role?: string }).role === "status")!.props as {
+          children: string;
+        }
+      ).children;
+    press();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(status()).toBe("Copied command");
+    await vi.advanceTimersByTimeAsync(COPIED_MS);
+    expect(status()).toBe("");
+    press();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(status()).toBe("Copied command");
   });
 });
