@@ -277,11 +277,13 @@ const ASKER_TURNS: readonly (readonly [ScriptStep, string])[] = [
 
 /**
  * The job of a bot whose first turn asks `ENGINE_ROUTE` with the engine's own question tool, stops
- * waiting for the answer, says `ENGINE_LATE_WAIT` and ends; its next turn says `ENGINE_LATE_REPLY`.
+ * waiting for the answer, says `ENGINE_LATE_WAIT` and ends; its next turn, the answer's, says
+ * `engineLateReply` of the answer it was given.
  */
 export const ENGINE_LATE_ASKER = "Plans the routes, and asks when it has to.";
 export const ENGINE_LATE_WAIT = "I'll wait for your answer before I plan the route.";
-export const ENGINE_LATE_REPLY = "Got it. Planning that now.";
+/** What the late asker replies to the answer it was given. */
+export const engineLateReply = (answer: string) => `Planning ${answer} now.`;
 
 /** The job of a bot whose first turn writes `ENGINE_ITINERARY`, and whose next asks the trip's name. */
 export const ENGINE_LONG_ASKER = "Writes out the trips day by day, then asks their names.";
@@ -402,16 +404,38 @@ function holding(session: AgentSession, cwd: string): AgentSession {
 }
 
 /**
- * Has each turn that pauses ask `ENGINE_ROUTE` with the engine's `ask_question` while its pause holds
- * it, as the turn's agent; the call stops waiting after a while, and the pause then ends.
+ * The late asker's turns, as its agent: the first asks `ENGINE_ROUTE` with the engine's
+ * `ask_question` while its pause holds it, and stops waiting once the engine holds the question;
+ * the answer's turn says `engineLateReply` of the answer. Each pause then ends.
  */
 function askingLate(session: AgentSession, server: ToolServer): AgentSession {
+  const listeners = new Set<(event: AgentEvent) => void>();
+  const subscribe = session.subscribe.bind(session);
+  session.subscribe = (listener) => {
+    listeners.add(listener);
+    const stop = subscribe(listener);
+    return () => {
+      listeners.delete(listener);
+      stop();
+    };
+  };
   const start = session.startTurn.bind(session);
   session.startTurn = async (turn) => {
     const before = pauses.length;
     await start(turn);
     const wake = pauses.length > before ? pauses[pauses.length - 1] : undefined;
     if (wake === undefined) return;
+    // The engine sends a late answer as `Answer to "<question>": <answer>`.
+    const answer = /^Answer to ".*": (.+)$/s.exec(turn.text)?.[1];
+    if (answer !== undefined) {
+      const reply = {
+        turnId: turn.turnId,
+        id: `${turn.turnId}:reply`,
+        text: engineLateReply(answer),
+      };
+      for (const listener of listeners) listener({ type: "message", ...reply, streaming: false });
+      return wake();
+    }
     const call = new AbortController();
     const asked = fetch(server.url, {
       method: "POST",
@@ -431,11 +455,12 @@ function askingLate(session: AgentSession, server: ToolServer): AgentSession {
         },
       }),
     }).catch(() => {});
-    // Long enough for the engine to open the question, which then stays open.
-    setTimeout(() => {
-      call.abort();
-      void asked.finally(wake);
-    }, 5_000).unref();
+    void questionOpen(turn.turnId)
+      .catch((error: unknown) => console.error(`The late question didn't open: ${String(error)}`))
+      .finally(() => {
+        call.abort();
+        void asked.finally(wake);
+      });
   };
   return session;
 }
@@ -479,7 +504,8 @@ class LookedAgent extends ScriptedAgent {
         { type: "say", pieces: [ENGINE_LATE_WAIT] },
         { type: "pause", ms: WAIT_MS },
       ],
-      [{ type: "say", pieces: [ENGINE_LATE_REPLY] }],
+      // Its reply, which says the answer, comes from `askingLate` while this pause holds it.
+      [{ type: "pause", ms: WAIT_MS }],
     ],
   });
   readonly #drafter = new ScriptedAgent({
@@ -692,6 +718,7 @@ export async function serveEngine() {
       env: {},
       computer: { host: ENGINE_COMPUTER, os: "macOS 27.0", arch: "arm64" },
     });
+    served = { url: `ws://127.0.0.1:${engine.port}/ws`, credential };
     return {
       url: `ws://127.0.0.1:${engine.port}/ws`,
       credential,
@@ -742,6 +769,30 @@ async function asOwner<T>(
     session.dispose();
     client.stop();
   }
+}
+
+/** The engine `serveEngine` serves, once it has started: what a scripted turn reads it through. */
+let served: { url: string; credential: string } | undefined;
+
+/** Resolves once the engine holds an open request of the turn, as its owner sees it. */
+function questionOpen(turnId: string) {
+  if (served === undefined) return Promise.reject(new Error("No engine is served."));
+  const { url, credential } = served;
+  return asOwner(url, credential, (client, session) => {
+    const opened = new Set<string>();
+    return settled(client, "the turn's question", (state) => {
+      for (const task of Object.values(state.tasksByBot).flat())
+        if (WORKING.includes(task.status) && !opened.has(task.key)) {
+          opened.add(task.key);
+          void session.apply({ type: "openSession", key: task.key }).catch(() => {});
+        }
+      return [...opened].some((key) =>
+        client
+          .record(key)
+          ?.requests.some((each) => each.turnId === turnId && each.status === "open"),
+      );
+    });
+  });
 }
 
 /** A task's status while its bot works on it. */
@@ -870,11 +921,17 @@ export function engineFile(
   );
 }
 
-/** Sends the task a message as its owner. */
-export function engineSend(url: string, credential: string, key: string, text: string) {
+/** Sends the task a message as its owner, as Enter (`auto`) or Queue after this turn (`queue`) sends it. */
+export function engineSend(
+  url: string,
+  credential: string,
+  key: string,
+  text: string,
+  mode: "auto" | "queue" = "auto",
+) {
   return asOwner(url, credential, async (_client, session) => {
     await session.apply({ type: "openSession", key });
-    await session.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
+    await session.apply({ type: "sendMessage", key, text, mode, attachmentIds: [] });
   });
 }
 

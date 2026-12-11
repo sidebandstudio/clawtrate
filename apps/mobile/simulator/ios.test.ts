@@ -272,6 +272,7 @@ import {
   engineHandedFiles,
   engineHandOver,
   engineInstruction,
+  engineLateReply,
   engineLink,
   engineMadeLines,
   ENGINE_MADE,
@@ -313,7 +314,6 @@ import {
   ENGINE_WORKER,
   engineLeave,
   ENGINE_LATE_ASKER,
-  ENGINE_LATE_REPLY,
   engineQuestionOpen,
 } from "./engine-fixture.ts";
 import { linkOnSimulator, opensInSafari, SAFARI } from "./link-tap.ts";
@@ -12045,7 +12045,8 @@ describe("the iOS app", () => {
       const [flint] = await engineBots(url, credential, ["Flint"], ENGINE_LONG_ASKER);
       // Its first turn writes a long itinerary; the next asks the trip's name and waits.
       const key = await engineTask(url, credential, flint!, "Plan the trip", "Trip questions");
-      await engineSend(url, credential, key, "And what should we call it?");
+      // Queued after the itinerary's turn, never steered into it.
+      await engineSend(url, credential, key, "And what should we call it?", "queue");
       onTestFinished(() => engineSkipQuestions(url, credential, key));
       launch({ fresh: true, engine: true });
       await steps("engine-ax5-open-question-task", [
@@ -12555,7 +12556,7 @@ describe("the iOS app", () => {
         waitFor(folded, 120_000),
         notSee(card),
         toEnd,
-        waitFor({ text: lit(ENGINE_LATE_REPLY) }, 120_000),
+        waitFor({ text: lit(engineLateReply("Lake loop")) }, 120_000),
       ]);
       expect((await engineSent(url, credential, key)).map((sent) => sent.text)).toEqual([
         "Plan Saturday",
