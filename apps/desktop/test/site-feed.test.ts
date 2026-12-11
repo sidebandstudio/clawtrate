@@ -126,11 +126,32 @@ describe("which release the site takes", () => {
       row("0.1.1-beta.20261122.2", {
         assets: row("0.1.1-beta.20261122.2").assets.filter((asset) => !asset.name.includes("x64")),
       }),
-      row("0.1.1"),
+      // Three numbers on a release that is not a prerelease: not a beta.
+      row("0.1.1", { prerelease: false }),
       { ...row("0.1.2-beta.20261123.1"), tag_name: "0.1.2-beta.20261123.1" },
     ];
     expect(newestBeta(rows)?.tag_name).toBe("v0.1.1-beta.20261120.10");
     expect(newestBeta([row("0.1.1-beta.20261121.1", { draft: true })])).toBeNull();
+  });
+
+  it("takes a three-numbered prerelease as a beta, newer than every dated one, by number", () => {
+    const dated = [row("0.1.1-beta.20261211.5"), row("0.1.1-beta.99991231.9")];
+    expect(newestBeta([...dated, row("0.2.0")])?.tag_name).toBe("v0.2.0");
+    expect(newestBeta([...dated, row("0.2.9"), row("0.2.10"), row("0.2.1")])?.tag_name).toBe(
+      "v0.2.10",
+    );
+    // A withdrawn or unfinished 0.2.x leaves the newest one still published.
+    expect(
+      newestBeta([
+        ...dated,
+        row("0.2.0"),
+        row("0.2.1", { draft: true }),
+        row("0.2.2", { assets: [] }),
+      ])?.tag_name,
+    ).toBe("v0.2.0");
+    expect(newestBeta([...dated, row("0.2.0", { prerelease: false })])?.tag_name).toBe(
+      "v0.1.1-beta.99991231.9",
+    );
   });
 });
 
@@ -204,15 +225,18 @@ describe("what a beta's release page says it adds", () => {
       row("0.1.1-beta.20261120.9", { body: "No list here." }),
       listed("0.1.1-beta.20261120.11", "A draft", { draft: true }),
       listed("0.1.1-beta.20261120.12", "Not a beta", { prerelease: false }),
-      listed("0.1.1", "A Stable build"),
       listed("0.1.1-beta.20261120.1", "First"),
+      // Three numbers: a beta when it is a prerelease, newer than every dated one.
+      listed("0.2.0", "Three numbers"),
+      listed("0.2.1", "Not a prerelease", { prerelease: false }),
     ];
     expect(betaNotes(rows)).toEqual([
+      { version: "0.2.0", items: ["Three numbers"] },
       { version: "0.1.1-beta.20261120.10", items: ["Tenth"] },
       { version: "0.1.1-beta.20261120.2", items: ["Second"] },
       { version: "0.1.1-beta.20261120.1", items: ["First"] },
     ]);
-    expect(betaNotes(rows, 1)).toEqual([{ version: "0.1.1-beta.20261120.10", items: ["Tenth"] }]);
+    expect(betaNotes(rows, 1)).toEqual([{ version: "0.2.0", items: ["Three numbers"] }]);
     // Five at most unless asked otherwise, and a tag that is no beta's is left out.
     const many = Array.from({ length: 7 }, (_, index) =>
       listed(`0.1.1-beta.20261121.${index + 1}`, `Change ${index + 1}`),
@@ -271,6 +295,17 @@ describe("what the site checks before it serves a beta's files", () => {
       feed: good.feed,
       latest: good.latest,
     });
+  });
+
+  it("accepts a three-numbered beta's, whose feed stays on the Beta track", () => {
+    for (const three of ["0.2.0", "0.2.10"]) {
+      const each = files(three);
+      expect(each.tag).toBe(`v${three}`);
+      expect(checkBetaFiles(each.tag, each.feed, each.latest).feed).toBe(each.feed);
+      expect(() =>
+        checkBetaFiles(each.tag, each.feed.replace('"nightly"', '"stable"'), each.latest),
+      ).toThrow();
+    }
   });
 
   it.each([
@@ -342,7 +377,7 @@ describe("writing the site's feed", () => {
       [`${releaseFolder(tag)}feed.json`]: feed,
       [`${releaseFolder(tag)}latest-mac.json`]: latest,
     });
-    expect(await writeSiteFeed(site, get, "made-up-token")).toBe(tag);
+    expect(await writeSiteFeed(site, get, "made-up-token", undefined, null)).toBe(tag);
     for (const folder of ["updates/channel/beta", "updates/beta"]) {
       expect(readFileSync(join(site, folder, "feed.json"), "utf8")).toBe(feed);
       expect(readFileSync(join(site, folder, "latest-mac.json"), "utf8")).toBe(latest);
@@ -358,7 +393,7 @@ describe("writing the site's feed", () => {
 
   it("writes nothing when no beta is published, as after the first one is withdrawn", async () => {
     const { get } = github([row("0.1.1-beta.20261120.1", { draft: true })], {});
-    expect(await writeSiteFeed(site, get, "made-up-token")).toBeNull();
+    expect(await writeSiteFeed(site, get, "made-up-token", undefined, null)).toBeNull();
     expect(existsSync(join(site, "updates"))).toBe(false);
   });
 
@@ -370,7 +405,9 @@ describe("writing the site's feed", () => {
       [`${releaseFolder(tag)}feed.json`]: feed,
       [`${releaseFolder(tag)}latest-mac.json`]: other,
     });
-    await expect(writeSiteFeed(site, get, "made-up-token")).rejects.toThrow("does not match");
+    await expect(writeSiteFeed(site, get, "made-up-token", undefined, null)).rejects.toThrow(
+      "does not match",
+    );
     expect(existsSync(join(site, "updates"))).toBe(false);
   });
 
@@ -409,7 +446,7 @@ describe("writing the site's feed", () => {
       [url]: exe,
     });
     // Refused for the Windows entry, not for a digest, a size or a name.
-    await expect(writeSiteFeed(site, get, "made-up-token")).rejects.toThrow(
+    await expect(writeSiteFeed(site, get, "made-up-token", undefined, null)).rejects.toThrow(
       `The feed of ${tag} names mac-arm64,mac-x64,win-x64.`,
     );
     // Refused on the two JSON files alone: neither zip nor the installer is downloaded.
@@ -440,7 +477,7 @@ describe("writing the site's feed", () => {
       [`${releaseFolder(tag)}feed.json`]: feed,
       [`${releaseFolder(tag)}latest-mac.json`]: latest,
     });
-    await expect(writeSiteFeed(site, get, "made-up-token")).rejects.toThrow(
+    await expect(writeSiteFeed(site, get, "made-up-token", undefined, null)).rejects.toThrow(
       "is not the file its feed and latest-mac.json name",
     );
     expect(existsSync(join(site, "updates"))).toBe(false);
@@ -485,7 +522,7 @@ describe("writing the site's feed", () => {
     bodies[`${releaseFolder(tag)}feed.json`] = feed;
     bodies[`${releaseFolder(tag)}latest-mac.json`] = latest;
     const { get } = github([beta], bodies);
-    await expect(writeSiteFeed(site, get, "made-up-token")).rejects.toThrow(
+    await expect(writeSiteFeed(site, get, "made-up-token", undefined, null)).rejects.toThrow(
       `Clawtrate-${version}-mac-x64.zip on ${tag} is not the file its feed and latest-mac.json name.`,
     );
     expect(existsSync(join(site, "updates"))).toBe(false);
@@ -506,7 +543,7 @@ describe("writing the site's feed", () => {
       [`${releaseFolder(tag)}latest-mac.json`]: latest,
       [zip]: other,
     });
-    await expect(writeSiteFeed(site, get, "made-up-token")).rejects.toThrow(
+    await expect(writeSiteFeed(site, get, "made-up-token", undefined, null)).rejects.toThrow(
       `Clawtrate-${version}-mac-x64.zip on ${tag} is not the file its feed and latest-mac.json name.`,
     );
     expect(existsSync(join(site, "updates"))).toBe(false);
@@ -532,7 +569,7 @@ describe("writing the site's feed", () => {
           [`${releaseFolder(tag)}latest-mac.json`]: latest,
         },
       );
-      await expect(writeSiteFeed(site, get, "made-up-token")).rejects.toThrow(
+      await expect(writeSiteFeed(site, get, "made-up-token", undefined, null)).rejects.toThrow(
         `${name} on ${tag} is not the file GitHub's digest names.`,
       );
       expect(existsSync(join(site, "updates"))).toBe(false);
@@ -551,7 +588,7 @@ describe("writing the site's feed", () => {
 
     it("follows the one redirect to GitHub's asset host", async () => {
       const { get, asked } = github([row(version)], { ...bodies, [asset]: ZIP }, { [zip]: asset });
-      expect(await writeSiteFeed(site, get, "made-up-token")).toBe(tag);
+      expect(await writeSiteFeed(site, get, "made-up-token", undefined, null)).toBe(tag);
       expect(asked).toContain(asset);
     });
 
@@ -568,7 +605,9 @@ describe("writing the site's feed", () => {
       ],
     ])("refuses, writing nothing, %s", async (_name, redirects, message) => {
       const { get } = github([row(version)], { ...bodies, [`${asset}/again`]: ZIP }, redirects);
-      await expect(writeSiteFeed(site, get, "made-up-token")).rejects.toThrow(message);
+      await expect(writeSiteFeed(site, get, "made-up-token", undefined, null)).rejects.toThrow(
+        message,
+      );
       expect(existsSync(join(site, "updates"))).toBe(false);
     });
   });
@@ -579,7 +618,7 @@ describe("writing the site's feed", () => {
       mkdirSync(join(site, folder), { recursive: true });
       writeFileSync(join(site, folder, "feed.json"), "an old feed");
       const { get } = github([], {});
-      await expect(writeSiteFeed(site, get, "made-up-token")).rejects.toThrow(
+      await expect(writeSiteFeed(site, get, "made-up-token", undefined, null)).rejects.toThrow(
         `${folder}/ is a generated Beta feed's folder`,
       );
     },
@@ -633,11 +672,11 @@ describe("assembling the site", () => {
   };
 
   it("refuses, deploying nothing, when there is no site source", async () => {
-    await expect(assembleSite(source, output, none, undefined)).rejects.toThrow(
+    await expect(assembleSite(source, output, none, undefined, null)).rejects.toThrow(
       "index.html does not exist: there is no site to deploy.",
     );
     mkdirSync(source);
-    await expect(assembleSite(source, output, none, undefined)).rejects.toThrow(
+    await expect(assembleSite(source, output, none, undefined, null)).rejects.toThrow(
       "there is no site to deploy",
     );
     expect(existsSync(output)).toBe(false);
@@ -648,7 +687,7 @@ describe("assembling the site", () => {
     async (folder) => {
       fixture();
       mkdirSync(join(source, folder), { recursive: true });
-      await expect(assembleSite(source, output, oneBeta, undefined)).rejects.toThrow(
+      await expect(assembleSite(source, output, oneBeta, undefined, null)).rejects.toThrow(
         `${folder}/ is reserved for a generated Beta feed.`,
       );
       expect(existsSync(output)).toBe(false);
@@ -660,7 +699,7 @@ describe("assembling the site", () => {
     async (missing) => {
       fixture();
       rmSync(join(source, missing));
-      await expect(assembleSite(source, output, oneBeta, undefined)).rejects.toThrow(
+      await expect(assembleSite(source, output, oneBeta, undefined, null)).rejects.toThrow(
         `${missing} does not exist: there is no site to deploy.`,
       );
       expect(existsSync(output)).toBe(false);
@@ -671,14 +710,16 @@ describe("assembling the site", () => {
     fixture();
     mkdirSync(output);
     writeFileSync(join(output, "removed.html"), "old page");
-    await expect(assembleSite(source, output, oneBeta, undefined)).rejects.toThrow("not empty");
+    await expect(assembleSite(source, output, oneBeta, undefined, null)).rejects.toThrow(
+      "not empty",
+    );
     expect(readFileSync(join(output, "removed.html"), "utf8")).toBe("old page");
     expect(existsSync(join(output, "index.html"))).toBe(false);
   });
 
   it("fills the download page from the beta it serves, and copies the rest", async () => {
     fixture();
-    expect((await assembleSite(source, output, oneBeta, undefined)).tag).toBe(tag);
+    expect((await assembleSite(source, output, oneBeta, undefined, null)).tag).toBe(tag);
     const page = readFileSync(join(output, "download/mac/index.html"), "utf8");
     const zip = (key: string) => `${releaseFolder(tag)}Clawtrate-${version}-${key}.zip`;
     expect(page).toContain(`<p>Beta ${version}</p>`);
@@ -715,7 +756,7 @@ describe("assembling the site", () => {
         );
       return oneBeta(url, headers);
     };
-    expect((await assembleSite(source, output, listed, undefined)).tag).toBe(tag);
+    expect((await assembleSite(source, output, listed, undefined, null)).tag).toBe(tag);
     const page = readFileSync(join(output, "download/mac/index.html"), "utf8");
     expect(page).toContain(
       `<h3>${version} <span class="whats-new-current">This beta</span></h3>` +
@@ -755,6 +796,7 @@ describe("assembling the site", () => {
           "What's new:\n\n- A change in between (#2)\n- A\u200bhidden mark (#3)\n",
       }),
       undefined,
+      null,
     );
     const text = readFileSync(join(output, "updates/beta/whats-new.json"), "utf8");
     expect(JSON.parse(text)).toEqual({
@@ -771,7 +813,7 @@ describe("assembling the site", () => {
 
   it("F-554: writes whats-new.json with no builds when no page lists anything, and the feed's files exactly as before", async () => {
     fixture();
-    await assembleSite(source, output, oneBeta, undefined);
+    await assembleSite(source, output, oneBeta, undefined, null);
     expect(JSON.parse(readFileSync(join(output, "updates/beta/whats-new.json"), "utf8"))).toEqual({
       format: 1,
       builds: [],
@@ -817,6 +859,7 @@ describe("assembling the site", () => {
       output,
       withBodies({ [version]: "What's new:\n\n- Document __CLAWTRATE_BETA_VERSION__ (#3)\n" }),
       undefined,
+      null,
     );
     const text = readFileSync(join(output, "updates/beta/whats-new.json"), "utf8");
     expect(text).not.toMatch(/__CLAWTRATE_/);
@@ -845,7 +888,7 @@ describe("assembling the site", () => {
         );
       return oneBeta(url, headers);
     };
-    expect((await assembleSite(source, output, awkward, undefined)).tag).toBe(tag);
+    expect((await assembleSite(source, output, awkward, undefined, null)).tag).toBe(tag);
     const page = readFileSync(join(output, "download/mac/index.html"), "utf8");
     // In a replacement string these would be read as patterns, and the token as one left unfilled.
     expect(page).toContain("<li>Costs $&amp; and $` and $&#39; and $$ and $1</li>");
@@ -862,14 +905,14 @@ describe("assembling the site", () => {
       join(source, "download/mac/index.html"),
       "<p>__CLAWTRATE_BETA_VERSION__ __CLAWTRATE_NOT_A_TOKEN__</p>__CLAWTRATE_WHATS_NEW__",
     );
-    await expect(assembleSite(source, output, oneBeta, undefined)).rejects.toThrow(
+    await expect(assembleSite(source, output, oneBeta, undefined, null)).rejects.toThrow(
       "still holds __CLAWTRATE_NOT_A_TOKEN__",
     );
   });
 
   it("refuses when no beta is published, since the download page cannot be filled", async () => {
     fixture();
-    await expect(assembleSite(source, output, none, undefined)).rejects.toThrow(
+    await expect(assembleSite(source, output, none, undefined, null)).rejects.toThrow(
       "No published beta: the download page cannot be filled, so nothing deploys.",
     );
   });
@@ -880,21 +923,21 @@ describe("assembling the site", () => {
   ])("refuses while %s holds a token the assembly does not fill", async (file, extra) => {
     fixture();
     writeFileSync(join(source, file), `${readFileSync(join(source, file), "utf8")}\n${extra}`);
-    await expect(assembleSite(source, output, oneBeta, undefined)).rejects.toThrow(
+    await expect(assembleSite(source, output, oneBeta, undefined, null)).rejects.toThrow(
       `${file} still holds __CLAWTRATE_`,
     );
   });
 
   it("refuses while install.sh pins the placeholder team", async () => {
     fixture("APPLE_CLAWTRATE_TEAM_ID");
-    await expect(assembleSite(source, output, oneBeta, undefined)).rejects.toThrow(
+    await expect(assembleSite(source, output, oneBeta, undefined, null)).rejects.toThrow(
       "install.sh still pins the placeholder APPLE_CLAWTRATE_TEAM_ID, so nothing deploys.",
     );
   });
 
   it("refuses while install.sh pins another team than the beta's", async () => {
     fixture("OTHERTEAM1");
-    await expect(assembleSite(source, output, oneBeta, undefined)).rejects.toThrow(
+    await expect(assembleSite(source, output, oneBeta, undefined, null)).rejects.toThrow(
       `install.sh pins team OTHERTEAM1, but ${tag} is signed by TEAMID1234, so nothing deploys.`,
     );
   });
@@ -903,18 +946,18 @@ describe("assembling the site", () => {
     fixture();
     const outputs = join(root, "github-output");
     writeFileSync(outputs, "earlier=1\n");
-    expect(await main([source, output], { GITHUB_OUTPUT: outputs }, oneBeta)).toBe(0);
+    expect(await main([source, output], { GITHUB_OUTPUT: outputs }, oneBeta, null)).toBe(0);
     expect(readFileSync(outputs, "utf8")).toBe(`earlier=1\ntag=${tag}\npinned=\nengine=\n`);
   });
 
   it("leaves the output as it was when it refuses, so a rerun into it works", async () => {
     fixture("OTHERTEAM1");
-    await expect(assembleSite(source, output, oneBeta, undefined)).rejects.toThrow(
+    await expect(assembleSite(source, output, oneBeta, undefined, null)).rejects.toThrow(
       "install.sh pins team OTHERTEAM1",
     );
     expect(existsSync(output)).toBe(false);
     fixture();
-    expect((await assembleSite(source, output, oneBeta, undefined)).tag).toBe(tag);
+    expect((await assembleSite(source, output, oneBeta, undefined, null)).tag).toBe(tag);
     expect(readFileSync(join(output, "updates/beta/feed.json"), "utf8")).toBe(files(version).feed);
   });
 
@@ -927,7 +970,7 @@ describe("assembling the site", () => {
       join(source, "install.sh"),
       change(readFileSync(join(source, "install.sh"), "utf8")),
     );
-    await expect(assembleSite(source, output, oneBeta, undefined)).rejects.toThrow(
+    await expect(assembleSite(source, output, oneBeta, undefined, null)).rejects.toThrow(
       "install.sh must pin CLAWTRATE_TEAM_ID exactly once, so nothing deploys.",
     );
   });
@@ -1018,8 +1061,8 @@ describe("F-559: the two Beta feed folders", () => {
     expect(LEGACY_BETA_FEED_URL).toBe("https://clawtrate.dev/updates/beta/feed.json");
     const script = readFileSync(join(import.meta.dirname, "../../../site/install.sh"), "utf8");
     expect(script).toContain(`\nFEED_URL="${BETA_LATEST_MAC_URL}"\n`);
-    // Off until betas move to three numbers.
-    expect(LEGACY_BETA_PIN).toBeNull();
+    // Set when betas moved to three numbers: the last dated beta, which reads the new folder.
+    expect(LEGACY_BETA_PIN).toBe("0.1.1-beta.20261211.6");
   });
 
   it("until the switch, both folders hold the same bytes, made from one read of the releases", async () => {
@@ -1070,6 +1113,58 @@ describe("F-559: the two Beta feed folders", () => {
     expect(await check(LEGACY_BETA_FOLDER, NEWEST)).toEqual({ kind: "up-to-date", latest: PINNED });
     expect(await check(BETA_FOLDER, PINNED)).toMatchObject({ kind: "available", version: NEWEST });
     expect(await check(BETA_FOLDER, OLD)).toMatchObject({ kind: "available", version: NEWEST });
+  });
+
+  it("#438: with the real pin, the legacy folder serves the last dated beta, and everything else the newest 0.2.x", async () => {
+    const pin = LEGACY_BETA_PIN!;
+    const versions = [OLD, pin, "0.2.0", "0.2.9", "0.2.10"];
+    const own = (version: string) => files(version, version === OLD ? undefined : BETA_FEED_URL);
+    const get: Get = async (url) => {
+      if (url.startsWith("https://api.github.com/"))
+        return new Response(
+          JSON.stringify(
+            versions.map((version) =>
+              row(
+                version,
+                { body: `What's new:\n\n- In ${version}\n` },
+                { feed: own(version).feed },
+              ),
+            ),
+          ),
+        );
+      for (const version of versions) {
+        const { tag, feed, latest } = own(version);
+        if (url === `${releaseFolder(tag)}feed.json`) return new Response(feed);
+        if (url === `${releaseFolder(tag)}latest-mac.json`) return new Response(latest);
+      }
+      if (url.endsWith(".zip")) return new Response(ZIP);
+      return new Response("", { status: 404 });
+    };
+    const outputs = join(root, "github-output");
+    // No pin passed: the one beta-files.ts sets.
+    expect(await main([source, output], { GITHUB_OUTPUT: outputs }, get)).toBe(0);
+    expect(readFileSync(outputs, "utf8")).toBe(`tag=v0.2.10\npinned=v${pin}\nengine=\n`);
+    expect(read(LEGACY_BETA_FOLDER, "feed.json")).toBe(own(pin).feed);
+    expect(read(LEGACY_BETA_FOLDER, "latest-mac.json")).toBe(own(pin).latest);
+    // The new folder, the download page and the install script's latest-mac.json: 0.2.10.
+    expect(read(BETA_FOLDER, "feed.json")).toBe(own("0.2.10").feed);
+    expect(JSON.parse(read(BETA_FOLDER, "feed.json")).track).toBe("nightly");
+    expect(read(BETA_FOLDER, "latest-mac.json")).toBe(own("0.2.10").latest);
+    expect(JSON.parse(read(BETA_FOLDER, "latest-mac.json")).arm64.version).toBe("0.2.10");
+    expect(read("download/mac", "index.html")).toBe("<p>0.2.10</p>");
+    const listed = (folder: string) =>
+      parseWhatsNew(read(folder, "whats-new.json"))!.map((build) => build.version);
+    expect(listed(LEGACY_BETA_FOLDER)).toEqual([pin, OLD]);
+    expect(listed(BETA_FOLDER)).toEqual(["0.2.10", "0.2.9", "0.2.0", pin, OLD]);
+    // A copy from before the new folder reaches the pinned beta, and from there the newest 0.2.x.
+    expect(await check(LEGACY_BETA_FOLDER, OLD)).toMatchObject({ kind: "available", version: pin });
+    expect(await check(LEGACY_BETA_FOLDER, "0.2.0")).toEqual({ kind: "up-to-date", latest: pin });
+    expect(await check(BETA_FOLDER, pin)).toMatchObject({ kind: "available", version: "0.2.10" });
+    expect(await check(BETA_FOLDER, "0.2.9")).toMatchObject({
+      kind: "available",
+      version: "0.2.10",
+    });
+    expect(await check(BETA_FOLDER, "0.2.10")).toEqual({ kind: "up-to-date", latest: "0.2.10" });
   });
 
   const pinned = (change: (row: ReleaseRow) => ReleaseRow | null) => (each: ReleaseRow) =>

@@ -5,7 +5,7 @@
 
 import { GITHUB_RELEASE_ASSETS } from "../src/main/update/address.ts";
 import { parseFeed, type FileKey } from "../src/main/update/feed.ts";
-import { parseVersion, versionTrack } from "../src/main/update/version.ts";
+import { parseVersion } from "../src/main/update/version.ts";
 import { artifactName } from "./feed.ts";
 
 export const REPOSITORY = "sidebandstudio/clawtrate";
@@ -25,11 +25,11 @@ export const BETA_LATEST_MAC_URL = `https://clawtrate.dev/${BETA_FOLDER}/latest-
 export const LEGACY_BETA_FEED_URL = `https://clawtrate.dev/${LEGACY_BETA_FOLDER}/feed.json`;
 /**
  * The beta the legacy folder serves instead of the newest one, or null to
- * serve the newest there too. It is set once, when betas move to three
+ * serve the newest there too. It was set once, when betas moved to three
  * numbers, to the last dated beta, which reads the new folder. That release
  * is never withdrawn.
  */
-export const LEGACY_BETA_PIN: string | null = null;
+export const LEGACY_BETA_PIN: string | null = "0.1.1-beta.20261211.6";
 export const FEED_NAME = "feed.json";
 export const LATEST_MAC_NAME = "latest-mac.json";
 
@@ -47,10 +47,21 @@ export interface LatestMac {
 export const TEAM_ID = /^[A-Z0-9]{10}$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
+/**
+ * A beta's tag, `v<version>`. A beta is numbered `0.2.0`, `0.2.1` and on, or,
+ * before that, with the dated form `0.1.1-beta.YYYYMMDD.N`. Three numbers don't
+ * name a track, so what makes a three-numbered release a beta is the release
+ * itself: a GitHub prerelease with this tag (docs/decisions.md, "Moving betas to
+ * three numbers").
+ */
 export function betaTag(version: string): string {
-  const parsed = parseVersion(version);
-  if (!parsed || versionTrack(parsed) !== "nightly") throw new Error(`${version} is not a beta.`);
+  if (!parseVersion(version)) throw new Error(`${version} is not a beta.`);
   return `v${version}`;
+}
+
+/** Whether a version has the dated form every beta had before `0.2.0`. */
+export function isDated(version: string): boolean {
+  return parseVersion(version)?.length === 5;
 }
 
 /** The release download folder of a tag, which the feed's files are in. */

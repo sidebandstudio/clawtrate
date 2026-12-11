@@ -44,7 +44,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { UPDATE_KEYS } from "../../../packages/engine/src/update-keys.ts";
 import { GITHUB_RELEASE_ASSETS, releaseAssetRedirect } from "../src/main/update/address.ts";
-import { isNewer, parseVersion, versionTrack } from "../src/main/update/version.ts";
+import { isNewer, parseVersion } from "../src/main/update/version.ts";
 import {
   isTitle,
   MAX_WHATS_NEW_ITEMS,
@@ -88,14 +88,23 @@ export interface ReleaseRow {
 /** One request, returning a redirect rather than following it. */
 export type Get = (url: string, headers: Record<string, string>) => Promise<Response>;
 
-/** The newest release that is published, a beta by its tag, and carries all four files. */
+/**
+ * A published beta's version: a published prerelease tagged `v<version>`, in
+ * the three numbers betas have from `0.2.0` on or the dated form before them.
+ * Three numbers don't name Beta, so the release does (betaTag, beta-files.ts).
+ */
+function publishedBeta(row: ReleaseRow) {
+  if (row.draft || !row.prerelease || !row.tag_name.startsWith("v")) return null;
+  return parseVersion(row.tag_name.slice(1));
+}
+
+/** The newest release that is a published beta and carries all four files. */
 export function newestBeta(rows: readonly ReleaseRow[]): ReleaseRow | null {
   let best: { row: ReleaseRow; version: NonNullable<ReturnType<typeof parseVersion>> } | null =
     null;
   for (const row of rows) {
-    if (row.draft || !row.prerelease || !row.tag_name.startsWith("v")) continue;
-    const version = parseVersion(row.tag_name.slice(1));
-    if (!version || versionTrack(version) !== "nightly") continue;
+    const version = publishedBeta(row);
+    if (!version) continue;
     const names = row.assets.map((asset) => asset.name);
     const needed = [
       FEED_NAME,
@@ -277,9 +286,8 @@ export function betaNotes(
   limit = WHATS_NEW_BETAS,
 ): Array<{ version: string; items: string[] }> {
   const betas = rows.flatMap((row) => {
-    if (row.draft || !row.prerelease || !row.tag_name.startsWith("v")) return [];
-    const version = parseVersion(row.tag_name.slice(1));
-    if (!version || versionTrack(version) !== "nightly") return [];
+    const version = publishedBeta(row);
+    if (!version) return [];
     const items = whatsNew(row.body);
     return items.length ? [{ version, text: row.tag_name.slice(1), items }] : [];
   });
@@ -458,9 +466,8 @@ export function newestEngine(rows: readonly ReleaseRow[]): ReleaseRow | null {
   let best: { row: ReleaseRow; version: NonNullable<ReturnType<typeof parseVersion>> } | null =
     null;
   for (const row of rows) {
-    if (row.draft || !row.prerelease || !row.tag_name.startsWith("v")) continue;
-    const version = parseVersion(row.tag_name.slice(1));
-    if (!version || versionTrack(version) !== "nightly") continue;
+    const version = publishedBeta(row);
+    if (!version) continue;
     const names = row.assets.map((asset) => asset.name);
     if (!engineNames(row.tag_name.slice(1)).every((name) => names.includes(name))) continue;
     if (!best || isNewer(version, best.version)) best = { row, version };
