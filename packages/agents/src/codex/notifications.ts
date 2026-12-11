@@ -1,0 +1,150 @@
+// What Codex's notifications mean for the running turn.
+
+import type { AgentEvent, NoticeEvent } from "../adapter.ts";
+import { workItem } from "./items.ts";
+import type { AccountRateLimitsUpdatedNotification } from "./protocol/v2/AccountRateLimitsUpdatedNotification.ts";
+import type { AgentMessageDeltaNotification } from "./protocol/v2/AgentMessageDeltaNotification.ts";
+import type { ErrorNotification } from "./protocol/v2/ErrorNotification.ts";
+import type { FileUpdateChange } from "./protocol/v2/FileUpdateChange.ts";
+import type { ItemCompletedNotification } from "./protocol/v2/ItemCompletedNotification.ts";
+import type { RateLimitSnapshot } from "./protocol/v2/RateLimitSnapshot.ts";
+import type { ServerRequestResolvedNotification } from "./protocol/v2/ServerRequestResolvedNotification.ts";
+import type { ThreadItem } from "./protocol/v2/ThreadItem.ts";
+import type { TurnCompletedNotification } from "./protocol/v2/TurnCompletedNotification.ts";
+import type { TurnError } from "./protocol/v2/TurnError.ts";
+import type { TurnStatus } from "./protocol/v2/TurnStatus.ts";
+import type { RpcId } from "./rpc.ts";
+import type { Turn } from "./turn.ts";
+
+export interface NotificationEffect {
+  readonly events?: readonly AgentEvent[];
+  /** What Codex said of itself, with a turn or without. */
+  readonly notices?: readonly AgentEvent[];
+  /** Codex said the turn started. */
+  readonly started?: boolean;
+  readonly ended?: { readonly status: TurnStatus; readonly error: TurnError | null };
+  readonly limits?: RateLimitSnapshot;
+  /** A request of Codex's that no longer waits for an answer. */
+  readonly resolvedRequest?: RpcId;
+}
+
+export function notificationEffect(
+  method: string,
+  params: unknown,
+  at: {
+    readonly threadId: string | null;
+    readonly turn: Turn | null;
+    /** Codex's ids of the turns that have ended; their late frames belong to no turn. */
+    readonly endedTurns: ReadonlySet<string>;
+    readonly hide: (text: string) => string;
+  },
+): NotificationEffect | null {
+  if (method === "account/rateLimits/updated") {
+    return { limits: (params as AccountRateLimitsUpdatedNotification).rateLimits };
+  }
+  if (method === "serverRequest/resolved") {
+    return { resolvedRequest: (params as ServerRequestResolvedNotification).requestId };
+  }
+  if (method === "warning" || method === "mcpServer/startupStatus/updated") {
+    const notice = noticeOf(method, params, at);
+    return notice === undefined ? null : { notices: [{ type: "notice", notice }] };
+  }
+  const { turn } = at;
+  if (!turn || (params as { threadId?: unknown }).threadId !== at.threadId) return null;
+  // Codex's id for the turn comes from turn/start's answer or turn/started, never from a frame
+  // that only names a turn: a late frame of the turn before would name that one.
+  const ours = (codexTurnId: string) => turn.codexId === codexTurnId;
+  switch (method) {
+    case "turn/started": {
+      const { id } = (params as TurnCompletedNotification).turn;
+      if (turn.codexId === null && !at.endedTurns.has(id)) turn.learn(id);
+      if (!ours(id)) return null;
+      turn.started = true;
+      return { started: true };
+    }
+    case "turn/completed": {
+      const { turn: done } = params as TurnCompletedNotification;
+      return ours(done.id) ? { ended: { status: done.status, error: done.error } } : null;
+    }
+    case "error": {
+      const { turnId, error, willRetry } = params as ErrorNotification;
+      if (ours(turnId) && !willRetry) turn.lastError = error;
+      return null;
+    }
+    case "item/started":
+    case "item/completed": {
+      const { item, turnId } = params as ItemCompletedNotification;
+      // A change's paths are kept whenever it is seen, even before the turn's id is known, so the
+      // request that follows it finds them.
+      if (item.type === "fileChange") turn.changes.set(item.id, changedPaths(item.changes));
+      if (!ours(turnId)) return null;
+      return { events: itemEvents(turn, item, method === "item/completed", at.hide) };
+    }
+    case "item/agentMessage/delta": {
+      const { itemId, turnId, delta } = params as AgentMessageDeltaNotification;
+      if (!ours(turnId)) return null;
+      const text = (turn.messages.get(itemId) ?? "") + delta;
+      turn.messages.set(itemId, text);
+      return { events: [{ type: "message", turnId: turn.id, id: itemId, text, streaming: true }] };
+    }
+    default:
+      return null;
+  }
+}
+
+/** The paths a file change names, moves' new paths included. */
+const changedPaths = (changes: readonly FileUpdateChange[]): string[] =>
+  changes.flatMap(({ path, kind }) =>
+    kind.type === "update" && kind.move_path !== null ? [path, kind.move_path] : [path],
+  );
+
+function itemEvents(
+  turn: Turn,
+  item: ThreadItem,
+  completed: boolean,
+  hide: (text: string) => string,
+): AgentEvent[] {
+  if (item.type === "agentMessage") {
+    const text = completed ? item.text : (turn.messages.get(item.id) ?? item.text);
+    if (completed) turn.messages.delete(item.id);
+    else turn.messages.set(item.id, text);
+    return [{ type: "message", turnId: turn.id, id: item.id, text, streaming: !completed }];
+  }
+  const view = workItem(item, completed, hide);
+  return view ? [{ type: "work_item", turnId: turn.id, id: item.id, ...view }] : [];
+}
+
+/**
+ * How Codex's warning begins when a feature still under development is on. The adapter turns one
+ * on in every conversation (`features.concurrent_reasoning_summaries` in `conversation.ts`), so
+ * Codex says it at every session's start: about a setting the person did not choose, asking them
+ * to change their own config file. It is dropped.
+ */
+export const OWN_SETTING_WARNING = "Under-development features enabled";
+
+/**
+ * A warning's words, or the name of a tool server Codex says failed to start; undefined for any
+ * other status and for another conversation's. The vendored protocol has neither type: a warning is
+ * read as `{ message }`, a status as `{ threadId?, name, status, error? }`.
+ */
+function noticeOf(
+  method: string,
+  params: unknown,
+  at: { readonly threadId: string | null; readonly hide: (text: string) => string },
+): NoticeEvent["notice"] | undefined {
+  if (typeof params !== "object" || params === null) return undefined;
+  const { threadId, message, name, status } = params as Record<string, unknown>;
+  if (typeof threadId === "string" && at.threadId !== null && threadId !== at.threadId) {
+    return undefined;
+  }
+  if (method === "warning") {
+    return typeof message === "string" &&
+      message.trim() !== "" &&
+      !message.startsWith(OWN_SETTING_WARNING)
+      ? { kind: "warning", text: at.hide(message) }
+      : undefined;
+  }
+  return status === "failed" && typeof name === "string" && name !== ""
+    ? { kind: "tool_server_failed", name: at.hide(name) }
+    : undefined;
+}

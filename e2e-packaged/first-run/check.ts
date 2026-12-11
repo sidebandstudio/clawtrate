@@ -19,6 +19,7 @@ import { join, relative, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { INSTALL_OPENCLAW_VERSION } from "../../packages/core/src/setup.ts";
+import { ON_ENGINE } from "../../apps/desktop/src/engine/mode.ts";
 import { appEnv } from "../desktop-driver.ts";
 import { ACCOUNT_SAVE_PATIENCE_MS, RESULT_RESERVE_MS, WALK_BUDGET_MS } from "./patience.ts";
 import { SCRIPTED_REPLY, scriptedProvider, successfulScriptedRequests } from "./provider.ts";
@@ -46,7 +47,7 @@ import {
   REQUIRED_SCOPES,
 } from "./screens.ts";
 import { observeMac } from "./system-observation.ts";
-import { forbiddenKind, STEPS, type Element } from "./verdict.ts";
+import { ENGINE_STEPS, forbiddenKind, STEPS, type Element, type Step } from "./verdict.ts";
 import { shownWhole, thisMacPhase } from "./this-mac.ts";
 
 // `out` is uploaded and gets only the sanitized result, the pictures of recognised screens and
@@ -120,7 +121,8 @@ class Stop extends Error {
   }
 }
 
-const stepResults: RawStep[] = STEPS.map((step) => ({
+// The app on its own engine is walked only to its first screen; the gateway's set-up isn't taken.
+const stepResults: RawStep[] = (ON_ENGINE ? ENGINE_STEPS : STEPS).map((step) => ({
   step,
   status: "not-reached",
   seconds: 0,
@@ -270,7 +272,7 @@ function refuseForbidden(elements: Element[]) {
 
 async function sample(atStep = false) {
   try {
-    return await system.sample(active.step as (typeof STEPS)[number], child?.pid, atStep);
+    return await system.sample(active.step as Step, child?.pid, atStep);
   } catch (error) {
     throw new Stop("system-observation-failed", show(error));
   }
@@ -376,7 +378,7 @@ async function readElements(): Promise<Element[] | null> {
   try {
     const [snapshot, systemWindows] = await Promise.all([
       ax("read"),
-      system.sample(active.step as (typeof STEPS)[number], child?.pid, false, { retry: false }),
+      system.sample(active.step as Step, child?.pid, false, { retry: false }),
     ]);
     return [...systemWindows, ...parse(snapshot)];
   } catch {
@@ -652,6 +654,55 @@ async function observeAccountSheet(savedAt: number): Promise<NonNullable<typeof 
   }
 }
 
+/** The engine's own process: a Node utility process of the app's, started by its main process. */
+function engineProcessRuns(): boolean {
+  const out = execFileSync("/bin/ps", ["-axww", "-o", "ppid=,command="], { encoding: "utf8" });
+  return out
+    .split("\n")
+    .some(
+      (line) =>
+        Number(line.trim().split(/\s+/)[0]) === child?.pid &&
+        /\s--utility-sub-type=node\.mojom\.NodeService(\s|$)/.test(line),
+    );
+}
+
+/**
+ * On a clean Mac the packaged app opens on its own engine: the bots, or first run's page of what
+ * the bots run on or its welcome when there are none, and never the screens of connecting a
+ * gateway. The engine runs in a process of its own and said nothing went wrong: it started inside
+ * the app, with its record and the login shell's PATH, or the window would not have opened.
+ */
+async function opensOnEngine(): Promise<Outcome> {
+  launch();
+  const bots = () =>
+    latest.some(({ role, text }) => role === "AXLandmarkNavigation" && text === "Bots");
+  const connectScreen = () =>
+    hasText(/^(?:Clawtrate didn't find OpenClaw here|Where does OpenClaw run\?)$/);
+  await waitFor(
+    "engine-workspace",
+    () => {
+      if (connectScreen())
+        throw new Stop("connect-screen-on-engine", "The app opened on a connect screen.", {
+          waitingFor: "engine-workspace",
+          lastHeading: heading(),
+        });
+      return (
+        bots() || firstBotWelcome() || hasText(/^(?:What your bots run on|Welcome to Clawtrate)$/)
+      );
+    },
+    60,
+  );
+  await ax("focus");
+  const output = readFileSync(appOutput, "utf8");
+  if (!engineProcessRuns() || /^\[engine\] /m.test(output))
+    throw new Stop("engine-not-running", "The app's engine isn't running.");
+  connectedAt = performance.now();
+  return "opened-on-engine";
+}
+
+/** Ends the walk after its steps on the engine; nothing failed. */
+class WalkEnded extends Error {}
+
 /** The open conversation's Conversation region: its composer and its Transcript's turns. */
 const readConversation = async () =>
   conversationView(await ax("conversation"), SCRIPTED_REPLY, FIRST_MESSAGE);
@@ -663,6 +714,10 @@ try {
     await system.confirmAudit();
     return "clean";
   });
+  if (ON_ENGINE) {
+    await step(1, opensOnEngine);
+    throw new WalkEnded();
+  }
   await step(1, async () => {
     launch();
     const notFound = () => hasText(/^Clawtrate didn't find OpenClaw here$/);
@@ -897,6 +952,7 @@ try {
   const at = (moment: number | null) => (moment === null ? null : seconds(moment));
   const result: RawResult = {
     mode,
+    onEngine: ON_ENGINE,
     testedCommit: process.env.FIRST_RUN_TESTED_COMMIT ?? null,
     pullRequestHead: process.env.FIRST_RUN_PULL_REQUEST_HEAD || null,
     releaseVersion: process.env.FIRST_RUN_RELEASE_VERSION || null,
@@ -946,7 +1002,8 @@ try {
     writeFileSync(join(out, "result.json"), JSON.stringify(checked, null, 2) + "\n");
     // The this-Mac job's last phase, once the walk itself passed (this-mac.ts): its steps and
     // fixed check names, in a file of their own.
-    if (verdict === "passed" && process.env.FIRST_RUN_THIS_MAC === "1") {
+    // On the engine the app sets up no gateway, which the phase gives this Mac to: not taken.
+    if (verdict === "passed" && process.env.FIRST_RUN_THIS_MAC === "1" && !ON_ENGINE) {
       const phase = await thisMacPhase({
         appPid: child!.pid!,
         appPath: app,

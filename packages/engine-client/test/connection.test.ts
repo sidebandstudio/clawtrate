@@ -1,0 +1,250 @@
+// The connection: catching up after a drop, a command sent again with its id, and refusals.
+import type { ClawtrateState } from "@clawtrate/core";
+import { describe, expect, it } from "vitest";
+import { OutcomeUnknownError, RETRY_FIRST_MS, RETRY_MAX_MS } from "../src/index.ts";
+import { bot, connected, engine, peer, until, type Peer } from "./engine.ts";
+
+const texts = (me: Peer, key: string) =>
+  me.client.state.transcripts[key]?.items.map((item) => [item.id, item.blocks[0]]) ?? [];
+
+describe("the connection to the engine", () => {
+  it("reconnects after a drop, catches up once, and a command cut off is sent again with its id", async () => {
+    const { address } = await engine([
+      [{ type: "say", pieces: ["One."] }],
+      [{ type: "say", pieces: ["Two."] }],
+      [{ type: "say", pieces: ["Three."] }],
+    ]);
+    const me = await peer(address);
+    const other = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, text: "First", label: null });
+    await until(me.client, (state) => state.transcripts[key]?.items.length === 2);
+
+    // While this client is away, another sends to the task and its turn ends.
+    me.sockets.at(-1)!.socket.terminate();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    await connected(other.client);
+    await other.apply({ type: "openSession", key });
+    await other.apply({
+      type: "sendMessage",
+      key,
+      text: "Second",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await until(other.client, (state) => state.transcripts[key]?.items.length === 4);
+    me.clock.advance(RETRY_FIRST_MS);
+    await until(me.client, (state) => state.transcripts[key]?.items.length === 4);
+    expect(texts(me, key)).toEqual(texts(other, key));
+
+    // A message whose answer the drop cut off goes again under the same id, and lands once.
+    me.cut.after = (frame) => frame.kind === "message.send";
+    const sending = me.apply({
+      type: "sendMessage",
+      key,
+      text: "Third",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    me.clock.advance(2 * RETRY_FIRST_MS);
+    const { messageId } = await sending;
+    await until(me.client, (state) => state.transcripts[key]?.items.length === 6);
+    const ids = me.sockets
+      .slice(-2)
+      .map(({ sent }) => sent.find((frame) => frame.kind === "message.send")?.id);
+    expect(ids[0]).toBeDefined();
+    expect(ids[1]).toBe(ids[0]);
+    const thirds = me.client.state.transcripts[key]!.items.filter(
+      (item) => item.blocks[0]?.kind === "text" && item.blocks[0].text === "Third",
+    );
+    expect(thirds.map((item) => item.id)).toEqual([messageId]);
+  });
+
+  it("starts again from nothing on another engine at the same address, and sends it nothing meant for the old one", async () => {
+    const old = await engine([[{ type: "say", pieces: ["Hi."] }]]);
+    const me = await peer(old.address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, text: "Hi", label: null });
+    await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "completed");
+
+    await old.close();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    const sending = me.apply({
+      type: "sendMessage",
+      key,
+      text: "Still?",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    const fresh = await engine([], { port: old.port });
+    me.clock.advance(RETRY_FIRST_MS);
+    await expect(sending).rejects.toBeInstanceOf(OutcomeUnknownError);
+    const gone = await until(
+      me.client,
+      (state) => state.transcripts[key]?.status === "error" && state.transcripts[key],
+    );
+    expect(gone.items).toEqual([]);
+    expect(me.client.state.connection.gatewayId).toBe(fresh.engineId);
+    expect(me.client.state.bots).toEqual([]);
+    expect(me.sockets.at(-1)!.sent.some((frame) => frame.t === "command")).toBe(false);
+  });
+
+  it("keeps what it holds when the same engine starts again, and sends what waited by its id", async () => {
+    const first = await engine([
+      [{ type: "say", pieces: ["Hi."] }],
+      [{ type: "say", pieces: ["Again."] }],
+    ]);
+    const me = await peer(first.address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, text: "Hi", label: null });
+    const held = await until(
+      me.client,
+      (state) => state.transcripts[key]?.runs[0]?.state === "completed" && state.transcripts[key],
+    );
+
+    await first.close();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    const sending = me.apply({
+      type: "sendMessage",
+      key,
+      text: "More",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await engine([[{ type: "say", pieces: ["Again."] }]], { home: first.home, port: first.port });
+    me.clock.advance(RETRY_FIRST_MS);
+    const { messageId } = await sending;
+    const now = await until(
+      me.client,
+      (state) =>
+        state.transcripts[key]?.items.some((item) => item.id === messageId) &&
+        state.transcripts[key],
+    );
+    expect(now.items.slice(0, held.items.length)).toEqual(held.items);
+    expect(me.client.state.connection.gatewayId).toBe(first.engineId);
+  });
+
+  it("dials nothing after a drop when its host reconnects it, and reconnects by itself otherwise", async () => {
+    const first = await engine([]);
+    const own = await peer(first.address);
+    const held = await peer(first.address, { reconnect: false });
+    await connected(own.client);
+    await connected(held.client);
+
+    await first.close();
+    await until(own.client, (state) => state.connection.status === "reconnecting");
+    const dropped = await until(
+      held.client,
+      (state) => state.connection.status === "reconnecting" && state.connection,
+    );
+    expect(dropped.retryAt).toBeNull();
+    await engine([], { home: first.home, port: first.port });
+    own.clock.advance(RETRY_MAX_MS);
+    held.clock.advance(RETRY_MAX_MS);
+    await connected(own.client);
+    expect(own.sockets).toHaveLength(2);
+    expect(held.sockets).toHaveLength(1);
+    expect(held.client.state.connection.status).toBe("reconnecting");
+
+    // Until the host connects it again.
+    await held.client.connect({ url: first.address });
+    await connected(held.client);
+    expect(held.sockets).toHaveLength(2);
+  });
+
+  it("sends what waited once more when its host connects it again, to the same engine at a new address", async () => {
+    const first = await engine([
+      [{ type: "say", pieces: ["One."] }],
+      [{ type: "say", pieces: ["Two."] }],
+      [{ type: "say", pieces: ["Three."] }],
+    ]);
+    const me = await peer(first.address, { reconnect: false });
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, text: "One", label: null });
+    await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "completed");
+
+    // One message goes out and the socket drops before its result; another is typed meanwhile.
+    me.cut.after = (frame) => frame.kind === "message.send";
+    const cutOff = me.apply({
+      type: "sendMessage",
+      key,
+      text: "Two",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    const typed = me.apply({
+      type: "sendMessage",
+      key,
+      text: "Three",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await first.close();
+    const again = await engine(
+      [[{ type: "say", pieces: ["Two."] }], [{ type: "say", pieces: ["Three."] }]],
+      { home: first.home },
+    );
+    expect(again.address).not.toBe(first.address);
+
+    await me.client.connect({ url: again.address });
+    const [two, three] = await Promise.all([cutOff, typed]);
+    const sent = (state: ClawtrateState) =>
+      state.transcripts[key]?.items.filter((item) => item.role === "user").map((item) => item.id);
+    await until(me.client, (state) => sent(state)?.length === 3);
+    expect(sent(me.client.state)).toEqual([expect.any(String), two.messageId, three.messageId]);
+    // The cut-off one went again under its id, once: the engine took it once.
+    const sends = (at: number) =>
+      me.sockets[at]!.sent.filter((frame) => frame.kind === "message.send").map(
+        (frame) => frame.id,
+      );
+    const cutId = sends(0).at(-1);
+    expect(me.sockets).toHaveLength(2);
+    expect(sends(1).filter((id) => id === cutId)).toHaveLength(1);
+  });
+
+  it("ends a refused credential or protocol in the connection's error, and does not try again", async () => {
+    const { address } = await engine([]);
+    const wrongKey = await peer(address, { credential: "not-the-owners-secret-at-all-0123" });
+    const wrongProtocol = await peer(address, {
+      rewrite: (frame) => {
+        if (frame.t === "hello") frame.protocol = 99;
+      },
+    });
+    for (const [me, code] of [
+      [wrongKey, "AUTH_TOKEN_MISMATCH"],
+      [wrongProtocol, "PROTOCOL_MISMATCH"],
+    ] as const) {
+      const error = await until(me.client, (state) => state.connection.error);
+      expect(error.code).toBe(code);
+      expect(me.client.state.connection.status).toBe("error");
+      me.clock.advance(60_000);
+      await me.sockets[0]!.closed;
+      expect(me.sockets).toHaveLength(1);
+      expect(me.client.state.connection.status).toBe("error");
+    }
+  });
+
+  it("names the connection by the engine's computer, and by nothing on another address until its welcome", async () => {
+    const named = await engine([], {
+      computer: { host: " Ada's Mac ", os: "macOS 26.1", arch: "arm64" },
+    });
+    const unnamed = await engine([]);
+    const me = await peer(named.address);
+    await connected(me.client);
+    expect(me.client.state.connection.gatewayName).toBe("Ada's Mac");
+
+    const connecting = me.client.connect({ url: unnamed.address });
+    expect(me.client.state.connection.gatewayName).toBeNull();
+    await connecting;
+    await until(me.client, (state) => state.connection.gatewayId === unnamed.engineId);
+    expect(me.client.state.connection.gatewayName).toBeNull();
+
+    void me.client.connect({ url: named.address });
+    expect(me.client.state.connection.gatewayName).toBeNull();
+    const name = await until(me.client, (state) => state.connection.gatewayName);
+    expect(name).toBe("Ada's Mac");
+    expect(me.client.state.connection.computer).toBe("this Mac");
+  });
+});

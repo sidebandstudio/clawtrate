@@ -36,8 +36,12 @@ import type { Task } from "./types.ts";
 
 /** One row of a composer menu. */
 export type MenuRow = {
-  /** `skill` is the bot's; `your-skill` and `team-skill` are from the gateway's skill library. */
-  kind: "your-skill" | "team-skill" | "skill" | "command" | "bot" | "routine" | "thread";
+  /**
+   * `skill` is the bot's; `your-skill` and `team-skill` are from the gateway's skill library. On the
+   * engine, `file` is a file of the bot's folder: its name, the folder it is in as `description`,
+   * and its path there as `insert`.
+   */
+  kind: "your-skill" | "team-skill" | "skill" | "command" | "bot" | "routine" | "thread" | "file";
   /** What the row shows: a library skill's slug, which is not what runs it. */
   name: string;
   description: string | null;
@@ -47,6 +51,11 @@ export type MenuRow = {
   aliases?: readonly string[];
   /** The person's own library skill the task doesn't have yet: choosing it attaches it first. */
   attach?: { skillId: string; revision: string };
+  /**
+   * On the engine, whose a "/" row is: `bot` for a skill in the bot's own folder, `agent` for the
+   * agent program's skill or command. Absent on a gateway.
+   */
+  source?: "bot" | "agent";
 };
 
 /** The most rows one menu answer carries, and the longest description, so it fits one frame. */
@@ -64,7 +73,7 @@ export function matchesMenuQuery(row: MenuRow, query: string): boolean {
   return (
     !needle ||
     row.name.toLowerCase().includes(needle) ||
-    (row.kind !== "thread" && row.insert.toLowerCase().includes(needle))
+    (row.kind !== "thread" && row.kind !== "file" && row.insert.toLowerCase().includes(needle))
   );
 }
 

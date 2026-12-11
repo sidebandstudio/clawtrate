@@ -150,13 +150,24 @@ export function botTime(tasks: Task[], summary: BotSummary, now: number): string
   return tasks.some((task) => task.status === "running") ? "now" : rowTime(summary.latestAt, now);
 }
 
-/** A bot's line two: what it waits for, else its latest task's line, else why there is none. */
+/**
+ * A bot's line two: what it waits for, else its latest task's line, else why there is none. The
+ * bot's main conversation is titled with the bot's name, so while nothing is said in it it gives
+ * no line: the newest other task gives it, else there is none. The row never reads its name twice.
+ */
 export function botPreview(tasks: Task[], summary: BotSummary, loading: boolean): string {
   const latest = summary.latest;
-  return (
-    waitingWords(tasks) ??
-    (latest ? (latest.preview ?? latest.title) : loading ? TASK_WORDS.loading : TASK_WORDS.none)
-  );
+  const waiting = waitingWords(tasks);
+  if (waiting) return waiting;
+  if (latest?.isMain && latest.preview === null) {
+    const shown = summarize(
+      tasks.filter((task) => !(task.isMain && task.preview === null)),
+      {},
+      null,
+    ).latest;
+    return shown ? (shown.preview ?? shown.title) : "";
+  }
+  return latest ? (latest.preview ?? latest.title) : loading ? TASK_WORDS.loading : TASK_WORDS.none;
 }
 
 /** A task row's time: "now" while it runs, else its latest activity. */
@@ -215,15 +226,25 @@ export function noTasksBody(botName: string): string {
 export function listNote(
   bots: number,
   discovery: { status: string; error: string | null },
+  /** On the engine, its machine's name. */
+  on?: string,
 ): { title: string; body: string; state: "loading" | "failed" | "empty" } | null {
   if (bots > 0) return null;
+  const W = LIST_WORDS;
   if (discovery.status === "loading")
-    return { title: LIST_WORDS.loadingTitle, body: LIST_WORDS.loadingBody, state: "loading" };
+    return {
+      title: W.loadingTitle,
+      body: on === undefined ? W.loadingBody : `Loading the bots on ${on}.`,
+      state: "loading",
+    };
   if (discovery.status === "error")
     return {
-      title: LIST_WORDS.failedTitle,
-      body: discovery.error ?? LIST_WORDS.failedBody,
+      title: W.failedTitle,
+      body:
+        discovery.error ??
+        (on === undefined ? W.failedBody : `Couldn't load the bots and tasks on ${on}.`),
       state: "failed",
     };
-  return { title: LIST_WORDS.emptyTitle, body: LIST_WORDS.emptyBody, state: "empty" };
+  const empty = on === undefined ? W.emptyBody : `No bots on ${on} yet.`;
+  return { title: W.emptyTitle, body: empty, state: "empty" };
 }

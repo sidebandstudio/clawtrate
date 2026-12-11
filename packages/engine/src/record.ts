@@ -1,0 +1,364 @@
+import { randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import { DECIDERS } from "./commands.ts";
+import { enqueueEffect } from "./effects.ts";
+import * as log from "./log.ts";
+import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./schema.ts";
+import { markClientUse } from "./bots/make.ts";
+import { listBotRows, toShellBot } from "./bots/record.ts";
+import { deviceRows, type DeviceRows } from "./devices/rows.ts";
+import { shellImport } from "./import/record.ts";
+import { withCheckIns } from "./checkins/state.ts";
+import { readSettings } from "./settings.ts";
+import { shellSubscriptions } from "./subscriptions/record.ts";
+import { READERS } from "./reads.ts";
+import { PROJECTORS, stateView } from "./state.ts";
+import { shellTasks } from "./tasks/state.ts";
+import type {
+  Command,
+  CommitResult,
+  Decider,
+  FollowCursor,
+  FollowResult,
+  Message,
+  NewEvent,
+  Payload,
+  Projector,
+  Reader,
+  Receipt,
+  Shell,
+  Snapshot,
+  StateView,
+  StoredEvent,
+} from "./types.ts";
+import { createWorker, type Worker, type WorkerOptions } from "./worker.ts";
+
+export interface RecordOptions {
+  /** Added to the built-in deciders, by command kind. */
+  deciders?: Record<string, Decider>;
+  /** Added to the built-in projectors, by event kind. */
+  projectors?: Record<string, Projector>;
+  /** Makes event, effect and decider ids. */
+  newId?: () => string;
+}
+
+export type EventListener = (event: StoredEvent) => void;
+
+/** Opens the record at `path`, creating it when it is not there. */
+export function openRecord(path: string, options: RecordOptions = {}): EngineRecord {
+  return new EngineRecord(openDatabase(path), options);
+}
+
+/** The meta key of the port kept between starts. */
+const PORT = "port";
+/** The meta keys of whether the local network is on ("1") and of its port, kept once it had one. */
+const LAN_ON = "lan_on";
+const LAN_PORT = "lan_port";
+
+const toReceipt = (row: Record<string, unknown>): Receipt => ({
+  commandId: String(row.command_id),
+  kind: String(row.kind),
+  acceptedAt: Number(row.accepted_at),
+  resultSequence: Number(row.result_sequence),
+  status: row.status === "refused" ? "refused" : "accepted",
+  error: row.error === null ? null : String(row.error),
+  made: JSON.parse(String(row.made_json)) as string[],
+  refusedFor: row.refused_for == null ? null : String(row.refused_for),
+});
+
+export class EngineRecord {
+  /** Made when the record was created and kept with it. */
+  readonly engineId: string;
+  readonly #db: DatabaseSync;
+  readonly #deciders: Record<string, Decider>;
+  readonly #projectors: Record<string, Projector>;
+  readonly #newId: () => string;
+  readonly #listeners = new Set<EventListener>();
+  readonly #wakers = new Set<() => void>();
+  readonly #outbox: StoredEvent[] = [];
+  #delivering = false;
+  #worker: Worker | undefined;
+
+  constructor(db: DatabaseSync, options: RecordOptions) {
+    this.#db = db;
+    this.#deciders = { ...DECIDERS, ...options.deciders };
+    this.#projectors = { ...PROJECTORS, ...options.projectors };
+    this.#newId = options.newId ?? randomUUID;
+    this.engineId = readMeta(db, ENGINE_ID) ?? "";
+  }
+
+  /**
+   * Decides the command and, in one transaction, writes its receipt, its events, the state rows
+   * they change and its effects. A command id already decided writes nothing and returns the
+   * earlier result. Subscribers hear the events after the commit.
+   */
+  commit(command: Command): CommitResult {
+    return this.#commit(command, () => {});
+  }
+
+  /** Which of `commandIds` were decided already, read in one query a few hundred at a time. */
+  decided(commandIds: readonly string[]): Set<string> {
+    const found = new Set<string>();
+    for (let from = 0; from < commandIds.length; from += 500) {
+      const ids = commandIds.slice(from, from + 500);
+      const rows = this.#db
+        .prepare(
+          `SELECT command_id FROM receipts WHERE command_id IN (${ids.map(() => "?").join(",")})`,
+        )
+        .all(...ids);
+      for (const row of rows) found.add(String(row.command_id));
+    }
+    return found;
+  }
+
+  eventsAfter(sequence: number, options: { taskId?: string } = {}): StoredEvent[] {
+    return log.eventsAfter(this.#db, sequence, options);
+  }
+
+  /** The task whole, or with only its newest `limit` messages. */
+  snapshot(taskId: string, limit?: number): Snapshot {
+    return transaction(this.#db, () => log.snapshot(this.#db, taskId, limit), "DEFERRED");
+  }
+
+  /**
+   * What a bot reads of a task: the newest `limit` messages its agent's program was given, before
+   * the message `before` when named, and whether there are earlier ones. Undefined when `before`
+   * is not a message of the task.
+   */
+  givenMessages(
+    taskId: string,
+    limit: number,
+    before?: string,
+  ): { messages: Message[]; earlier: boolean } | undefined {
+    const db = this.#db;
+    return transaction(
+      db,
+      () => {
+        const from =
+          before === undefined
+            ? undefined
+            : db
+                .prepare("SELECT ordinal FROM messages WHERE id = ? AND task_id = ?")
+                .get(before, taskId);
+        if (before !== undefined && from === undefined) return undefined;
+        const at = from === undefined ? {} : { before: Number(from.ordinal) };
+        const { messages, earlier } = log.page(db, taskId, { limit, ...at, given: true });
+        return { messages, earlier };
+      },
+      "DEFERRED",
+    );
+  }
+
+  /** `at`, the time now, leaves out a usage limit whose reset has passed. */
+  shell(at = Date.now()): Shell {
+    return transaction(
+      this.#db,
+      () => ({
+        sequence: log.headSequence(this.#db),
+        tasks: shellTasks(this.#db),
+        bots: withCheckIns(this.#db, listBotRows(this.#db).map(toShellBot)),
+        ...shellImport(this.#db),
+        subscriptions: shellSubscriptions(this.#db, at),
+        settings: readSettings(this.#db),
+      }),
+      "DEFERRED",
+    );
+  }
+
+  /** The reads the record answers itself, one a read kind. */
+  readers(): Record<string, (payload: Payload) => ReturnType<Reader>> {
+    return Object.fromEntries(
+      Object.entries(READERS).map(([kind, reader]) => [
+        kind,
+        (payload: Payload) => transaction(this.#db, () => reader(this.#db, payload), "DEFERRED"),
+      ]),
+    );
+  }
+
+  /** The device sessions and the sharing switch, which no command or event touches. */
+  deviceRows(): DeviceRows {
+    return deviceRows(this.#db);
+  }
+
+  /** The port the engine keeps between starts, once a device or a tunnel points at it. */
+  rememberedPort(): number | undefined {
+    const port = Number(readMeta(this.#db, PORT));
+    return Number.isInteger(port) && port > 0 && port <= 65_535 ? port : undefined;
+  }
+
+  rememberPort(port: number): void {
+    if (this.rememberedPort() !== port) writeMeta(this.#db, PORT, port);
+  }
+
+  /** Nothing points at the engine's port any more: the next start picks one as before. */
+  forgetPort(): void {
+    this.#db.prepare("DELETE FROM meta WHERE key = ?").run(PORT);
+  }
+
+  /** Whether the engine listens on the local network, and the port it keeps there, never moved. */
+  lanKept(): { on: boolean; port: number | undefined } {
+    const port = Number(readMeta(this.#db, LAN_PORT));
+    const valid = Number.isInteger(port) && port > 0 && port <= 65_535;
+    return { on: readMeta(this.#db, LAN_ON) === "1", port: valid ? port : undefined };
+  }
+
+  /** Keeps whether the local network is on, and its port when one is given. */
+  keepLan(on: boolean, port?: number): void {
+    transaction(this.#db, () => {
+      writeMeta(this.#db, LAN_ON, on ? "1" : "0");
+      if (port !== undefined) writeMeta(this.#db, LAN_PORT, port);
+    });
+  }
+
+  /** Reads the state as a decider sees it, in one read. */
+  view<T>(read: (state: StateView) => T): T {
+    return transaction(this.#db, () => read(stateView(this.#db)), "DEFERRED");
+  }
+
+  follow(cursor: FollowCursor): FollowResult {
+    return transaction(this.#db, () => log.follow(this.#db, cursor), "DEFERRED");
+  }
+
+  /** Calls `listener` with each committed event, in sequence order, one at a time. */
+  subscribe(listener: EventListener): () => void {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  /** Deletes events older than a day that every state row reflects; receipts stay. */
+  prune(now: number): number {
+    return transaction(this.#db, () => log.prune(this.#db, now));
+  }
+
+  /** Starts the one worker that runs this record's effects. */
+  startWorker(options: WorkerOptions): Worker {
+    if (this.#worker !== undefined) throw new Error("This record already has a worker.");
+    this.#worker = createWorker(
+      {
+        db: this.#db,
+        commitInside: (command, alsoInside) => this.#commit(command, alsoInside),
+        onQueued: (wake) => {
+          this.#wakers.add(wake);
+          return () => this.#wakers.delete(wake);
+        },
+      },
+      options,
+    );
+    return this.#worker;
+  }
+
+  /** Stops the worker, without waiting for a handler in flight, then closes the database. */
+  close(): void {
+    void this.#worker?.stop();
+    if (this.#db.isOpen) this.#db.close();
+  }
+
+  #commit(command: Command, alsoInside: (result: CommitResult) => void): CommitResult {
+    const { result, queued } = transaction(this.#db, () => {
+      const written = this.#write(command);
+      alsoInside(written.result);
+      return written;
+    });
+    if (result.committed) this.#announce(result.events);
+    if (queued) for (const wake of [...this.#wakers]) wake();
+    return result;
+  }
+
+  #write(command: Command): { result: CommitResult; queued: boolean } {
+    const db = this.#db;
+    const reserved = db
+      .prepare(
+        `INSERT INTO receipts (command_id, kind, accepted_at, result_sequence, status)
+         VALUES (?, ?, ?, 0, 'accepted') ON CONFLICT (command_id) DO NOTHING`,
+      )
+      .run(command.id, command.kind, command.at);
+    if (reserved.changes === 0) {
+      const receipt = this.#receipt(command.id);
+      const events = log.eventsOfCommand(db, command.id);
+      return { result: { committed: false, receipt, events }, queued: false };
+    }
+    const decide = this.#deciders[command.kind];
+    if (decide === undefined) throw new Error(`No decider for ${command.kind}`);
+    // The ids the decider made are kept on the receipt, so a repeat can answer with them after pruning.
+    const made: string[] = [];
+    const decision = decide(stateView(db), command, () => {
+      const id = this.#newId();
+      made.push(id);
+      return id;
+    });
+    const settle = db.prepare(
+      `UPDATE receipts SET status = ?, error = ?, result_sequence = ?, made_json = ?,
+         refused_for = ? WHERE command_id = ?`,
+    );
+    if ("refused" in decision) {
+      const { refused, refusedFor = null } = decision;
+      settle.run("refused", refused, log.headSequence(db), "[]", refusedFor, command.id);
+      return {
+        result: { committed: true, receipt: this.#receipt(command.id), events: [] },
+        queued: false,
+      };
+    }
+    made.unshift(...(decision.made ?? []));
+    const events = decision.events.map((event) => this.#append(command, event));
+    markClientUse(db, command, events);
+    for (const effect of decision.effects) {
+      enqueueEffect(db, this.#newId(), command.id, effect, command.at);
+    }
+    settle.run("accepted", null, log.headSequence(db), JSON.stringify(made), null, command.id);
+    return {
+      result: { committed: true, receipt: this.#receipt(command.id), events },
+      queued: decision.effects.length > 0,
+    };
+  }
+
+  #append(command: Command, event: NewEvent): StoredEvent {
+    const project = this.#projectors[event.kind];
+    if (project === undefined) throw new Error(`No projector for ${event.kind}`);
+    const row = this.#db
+      .prepare(
+        `INSERT INTO events (event_id, command_id, task_id, kind, occurred_at, payload_json)
+         VALUES (?, ?, ?, ?, ?, ?) RETURNING *`,
+      )
+      .get(
+        this.#newId(),
+        command.id,
+        event.taskId ?? null,
+        event.kind,
+        command.at,
+        JSON.stringify(event.payload),
+      );
+    if (row === undefined) throw new Error("The event was not stored.");
+    const stored = log.toEvent(row);
+    project(this.#db, stored);
+    return stored;
+  }
+
+  #receipt(commandId: string): Receipt {
+    const row = this.#db.prepare("SELECT * FROM receipts WHERE command_id = ?").get(commandId);
+    if (row === undefined) throw new Error(`No receipt for ${commandId}`);
+    return toReceipt(row);
+  }
+
+  /** Delivers in sequence order, one at a time, even when a listener commits in turn. */
+  #announce(events: StoredEvent[]): void {
+    this.#outbox.push(...events);
+    if (this.#delivering) return;
+    this.#delivering = true;
+    try {
+      for (let event = this.#outbox.shift(); event; event = this.#outbox.shift()) {
+        for (const listener of [...this.#listeners]) {
+          try {
+            listener(event);
+          } catch (error) {
+            // The commit stands; a listener's failure is reported, not returned as the commit's.
+            queueMicrotask(() => {
+              throw error;
+            });
+          }
+        }
+      }
+    } finally {
+      this.#delivering = false;
+    }
+  }
+}

@@ -1,5 +1,6 @@
 import {
   activeRun,
+  FAST_MODE_COST,
   fastModeFailure,
   isFast,
   offersFastMode,
@@ -15,13 +16,13 @@ import {
 } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, TextInput, View } from "react-native";
-import { levelWord, providerName } from "../../../../packages/ui/src/bots/words.ts";
+import { levelWord, providerName, todayNote } from "../../../../packages/ui/src/bots/words.ts";
 import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
 import {
   liveRead,
   modelChangeWords,
   rowAfter,
-  UNCONFIRMED,
+  unconfirmed,
 } from "../../../../packages/ui/src/task-model.ts";
 import { FastModeRow } from "../components/FastModeRow.tsx";
 import { Button, Choice, Txt } from "../components/ui.tsx";
@@ -29,17 +30,24 @@ import { refusalWords } from "../presentation/composer.ts";
 import {
   chosenModelPatch,
   modelGroups,
-  OWN_MODEL,
+  modelName,
+  modelRef,
+  ownModelWords,
   rememberModelChange,
   taskModelHere,
 } from "../presentation/task-model.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
+import { engineMachine } from "../../../../packages/ui/src/format.ts";
 
 const TOO_OLD = "This gateway is too old to change a chat's model.";
 const FILTER_AT = 12;
 
 type CatalogRead = TaskModels | { status: "error"; reason: string };
+
+/** Under every fast switch, the task's too: where its speed comes from, then what it costs. */
+const withCost = (line: string | null): string =>
+  line ? `${line}. ${FAST_MODE_COST}` : FAST_MODE_COST;
 
 export function TaskModel({
   task,
@@ -61,6 +69,9 @@ export function TaskModel({
   const { client, send, redact, redactExcerpt = redact } = runtime;
   const { key, botId, sessionId } = task;
   const { connectedAt } = connection;
+  // On the engine a model goes by the name its agent's list gives it, never its id (desk rule 16).
+  const engine = connection.engine === true;
+  const nameOf = (ref: string) => modelName(client.store.get().accounts.models, ref);
   const [query, setQuery] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [catalog, setCatalog] = useState<CatalogRead | null>(null);
@@ -135,7 +146,7 @@ export function TaskModel({
           receipt.patch,
           read,
         );
-        if (!confirmed) throw new Error(UNCONFIRMED);
+        if (!confirmed) throw new Error(unconfirmed(engineMachine(client.store.get().connection)));
         const after = client.store.get().transcripts[key]?.runs ?? [];
         const text = modelChangeWords(
           receipt.patch,
@@ -152,7 +163,16 @@ export function TaskModel({
             { queue: true },
           );
       } else {
-        rememberModelChange(runtime, target, opened, receipt);
+        const effort = patch.thinkingLevel !== undefined ? patch.thinkingLevel : task.effort;
+        const text = engine
+          ? modelChangeWords(
+              patch.model ? { ...patch, model: nameOf(patch.model) } : patch,
+              redact(bot.name),
+              receipt.previousEffort,
+              effort ?? null,
+            )
+          : undefined;
+        rememberModelChange(runtime, target, opened, receipt, text);
         if (!shown.current || !here()) return;
         AccessibilityInfo.announceForAccessibilityWithOptions(
           patch.model !== undefined ? "Model saved" : "Effort saved",
@@ -242,7 +262,9 @@ export function TaskModel({
       <View accessibilityRole="radiogroup" accessibilityLabel="Model" style={{ gap: S["space-2"] }}>
         {selected && !current && (
           <Choice
-            label={redactExcerpt(selected.model)}
+            label={redactExcerpt(
+              engine ? nameOf(`${selected.provider}/${selected.model}`) : selected.model,
+            )}
             selected
             disabled
             onPress={() => {}}
@@ -254,26 +276,43 @@ export function TaskModel({
         )}
         {[...groups].map(([provider, models]) => (
           <View key={provider} style={{ gap: S["space-2"] }}>
-            <Txt accessibilityRole="header" weight="medium">
-              {providerName(redact(provider))}
-            </Txt>
+            {/* On the engine every model is the bot's agent's: its default row names it. */}
+            {!engine && (
+              <Txt accessibilityRole="header" weight="medium">
+                {providerName(redact(provider))}
+              </Txt>
+            )}
             {models.map((model) => (
               <Choice
                 key={model.id}
-                label={redact(model.id)}
+                label={redact(engine ? (model.name ?? model.id) : model.id)}
+                // The agent's default says what it runs today.
+                detail={engine && model.today ? todayNote(redact(model.today)) : undefined}
                 selected={model === current}
                 disabled={disabled || !model.available}
                 unavailable={!model.available}
                 testID="task-model-choice"
-                onPress={() => void choose(chosenModelPatch(model, task.effort))}
+                onPress={() =>
+                  void choose(
+                    // On the engine the model alone; its bot's is the bot's choice again.
+                    engine
+                      ? {
+                          model: modelRef(model) === task.inheritedModel ? null : modelRef(model),
+                        }
+                      : chosenModelPatch(model, task.effort),
+                  )
+                }
               />
             ))}
           </View>
         ))}
       </View>
-      <Txt accessibilityRole="header" size={S["text-lg"]} weight="strong">
-        Effort
-      </Txt>
+      {/* On the engine a model that reports no effort shows none. */}
+      {(!engine || (current?.available && current.levels.length > 0)) && (
+        <Txt accessibilityRole="header" size={S["text-lg"]} weight="strong">
+          Effort
+        </Txt>
+      )}
       {current?.available && current.levels.length > 0 ? (
         <View
           accessibilityRole="radiogroup"
@@ -292,16 +331,18 @@ export function TaskModel({
           ))}
         </View>
       ) : (
-        <Txt color="text-muted">{levelWord(null)}</Txt>
+        !engine && <Txt color="text-muted">{levelWord(null)}</Txt>
       )}
       {task.fast && offersFastMode(current) && (
         <FastModeRow
           id="task-fast-mode"
           on={saving?.patch.fastMode ?? isFast(task.fast.mode)}
-          line={taskFastLine(
-            task.fast,
-            redact(bot.name),
-            binding.status === "ready" ? binding.value : null,
+          line={withCost(
+            taskFastLine(
+              task.fast,
+              redact(bot.name),
+              binding.status === "ready" ? binding.value : null,
+            ),
           )}
           disabled={disabled || sessionId === null || liveFastRow === null}
           failure={fastFailure}
@@ -310,7 +351,7 @@ export function TaskModel({
       )}
       <Button
         testID="task-model-inherit"
-        label={OWN_MODEL}
+        label={ownModelWords(redact(bot.name))}
         style={{ minHeight: TOUCH.taskRow }}
         disabled={disabled || (!task.modelOverride && !task.effort)}
         onPress={() => void choose({ model: null, thinkingLevel: null })}

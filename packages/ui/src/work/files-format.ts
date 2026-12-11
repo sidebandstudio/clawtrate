@@ -48,6 +48,17 @@ export function shownFolder(path: string, workspacePath: string | null = null): 
   return within === null ? null : folderOf(within);
 }
 
+/** On the engine: the one sentence for a file it can't show here. */
+export function engineLimitSentence(name: string, limit: FileLimit): string {
+  return limit.code === "text-too-large"
+    ? `${sized(name, limit.size)}Files up to ${formatSize(limit.limit)} are shown here.`
+    : `${name} isn't text or a picture, so it can't be shown here.`;
+}
+
+/** On the engine: a changed file outside the bot's folder, which is never read. */
+export const outsideSentence = (name: string, bot: string) =>
+  `${name} is outside ${bot}'s workspace, so it isn't shown here.`;
+
 const what = (media: "audio" | "video") => (media === "audio" ? "recording" : "video");
 
 /** The one sentence that names the limit a file met (section 8). */

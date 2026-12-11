@@ -49,12 +49,13 @@ import {
   p12Bytes,
   p8Text,
   LOCKS_FOLDER,
-  prepare,
+  prepare as preparing,
   releaseStateFolder,
   publish,
   takeReleaseLock,
   readSecrets,
   readSignature,
+  releaseFiles,
   releaseNotes,
   run,
   SECRET_NAMES,
@@ -71,7 +72,15 @@ import {
   type Run,
   type RunResult,
   type Secrets,
+  type StartBuild,
 } from "../packaging/release-beta.ts";
+import {
+  enginePackageText,
+  engineFeedText,
+  standInEngine,
+  tarballBytes,
+  type Packed,
+} from "./fixtures/engine-stand-in.ts";
 import { signingPlan, signingProblems } from "../packaging/signing.ts";
 import { parseFeed } from "../src/main/update/feed.ts";
 import {
@@ -112,6 +121,23 @@ const IDENTITY = "0123456789ABCDEF0123456789ABCDEF01234567";
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const ok = (stdout = "", stderr = ""): RunResult => ({ status: 0, stdout, stderr });
 const fail = (stderr = "", stdout = ""): RunResult => ({ status: 1, stdout, stderr });
+
+/** What each engine packaging was given, and the release locks held as it started. */
+let packed: Array<Packed & { locks: string[] }> = [];
+beforeEach(() => {
+  packed = [];
+});
+/** `prepare`, packaging the engine through the stand-in (fixtures/engine-stand-in.ts). */
+const prepare = (runner: Run, now: Date, places?: Places, start?: StartBuild) =>
+  preparing(
+    runner,
+    now,
+    places,
+    start,
+    standInEngine(TEAM, (seen) =>
+      packed.push({ ...seen, locks: lockFiles(dirname(seen.session.folder)) }),
+    ),
+  );
 
 /** The vault answers as `fleet secret get` does: the value and a newline. */
 function vault(secrets: Partial<Secrets>): Run {
@@ -645,7 +671,7 @@ async function compiledAsar(feeds: string[], list: unknown = CARRIED_LIST): Prom
   await createPackage(join(dir, "app"), join(dir, "app.asar"));
   return join(dir, "app.asar");
 }
-const BUILT_ASAR = await compiledAsar([BETA_FEED_URL]);
+const BUILT_ASAR = await compiledAsar([BETA_FEED_URL, enginePackageText("0.1.1-beta.20261120.2")]);
 
 /** Puts `asar` and the carried tarball (`tarball`, or none when null) into `app`'s resources. */
 function carryInto(app: string, asar = BUILT_ASAR, tarball: Buffer | null = CARRIED_BYTES) {
@@ -660,6 +686,15 @@ const VERSION = "0.1.1-beta.20261120.2";
 const TAG = `v${VERSION}`;
 const NOW = new Date("2026-11-20T18:00:00Z");
 const ZIPS = [`Clawtrate-${VERSION}-mac-arm64.zip`, `Clawtrate-${VERSION}-mac-x64.zip`];
+/** The engine's files the release carries, as engine-package.ts names them. */
+const ENGINE_FILES = [
+  ...["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64"].map(
+    (target) => `clawtrate-engine-${VERSION}-${target}.tar.gz`,
+  ),
+  "engine-feed.json",
+  "engine-feed.json.sig",
+  "engine-SHA256SUMS",
+];
 const sha256 = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
 
 /** A run's own folders: the staging folder, the app and the temporary folder. */
@@ -753,13 +788,9 @@ describe("preparing a beta from start to finish, with stand-ins for every tool",
     const { runner, calls, seen } = tools(builds(place.appDir));
     await prepare(runner, NOW, place);
     const out = join(place.staging, VERSION);
-    expect(readdirSync(out).sort()).toEqual([
-      ...ZIPS,
-      "feed.json",
-      "latest-mac.json",
-      "notes.md",
-      "release.json",
-    ]);
+    expect(readdirSync(out).sort()).toEqual(
+      [...ZIPS, "feed.json", "latest-mac.json", ...ENGINE_FILES, "notes.md", "release.json"].sort(),
+    );
     // The signing folder is gone, and so is dist.
     expect(readdirSync(place.state).filter((name) => name !== LOCKS_FOLDER)).toEqual([]);
     expect(existsSync(join(place.appDir, "dist"))).toBe(false);
@@ -770,8 +801,8 @@ describe("preparing a beta from start to finish, with stand-ins for every tool",
     expect(basename(keychain)).toBe("release.keychain-db");
     expect(seen.env!.CSC_NAME).toBe(IDENTITY);
     // Neither raw credential file exists when the build starts.
-    // No credential: the run's pid and the search list it put back afterwards.
-    expect(seen.signingFiles).toEqual(["pid", "search-list.json"]);
+    // No credential: the run's pid, the search list it put back afterwards, and the engine.
+    expect(seen.signingFiles).toEqual(["engine", "pid", "search-list.json"]);
     // No process saw a secret in its arguments or environment.
     for (const call of calls) {
       const outside = JSON.stringify([call.args, call.env ?? {}]);
@@ -814,6 +845,86 @@ describe("preparing a beta from start to finish, with stand-ins for every tool",
       ...readdirSync(out).map((name) => readFileSync(join(out, name), "utf8")),
     ].join("\n");
     for (const secret of SECRET_TEXTS) expect(everything).not.toContain(secret);
+  });
+
+  it("packages the engine once, with the run's own lock and keychain, and builds the app to carry it", async () => {
+    const { runner, calls, seen } = tools(builds(place.appDir));
+    await prepare(runner, NOW, place);
+    expect(packed).toHaveLength(1);
+    const [engine] = packed;
+    const keychain = seen.env!.CSC_KEYCHAIN!;
+    // Under the run's one lock, with the keychain the app is signed with, made once.
+    expect(engine!.locks).toHaveLength(1);
+    expect(engine!.locks[0]).toMatch(new RegExp(`^release-${process.pid}-`));
+    expect(engine!.session.signing).toEqual({ keychain, identity: IDENTITY, teamId: TEAM });
+    expect(engine!.session.folder).toBe(dirname(keychain));
+    expect(engine!.runner).toBe(runner);
+    expect(engine!.version).toBe(VERSION);
+    const made = calls.filter(
+      (call) => call.command === SECURITY && call.input?.startsWith("create-keychain"),
+    );
+    expect(made).toHaveLength(1);
+    // In the private signing folder, so the build starts from an empty version folder.
+    expect(dirname(engine!.out)).toBe(dirname(keychain));
+    expect(seen.env).toMatchObject({
+      CLAWTRATE_ENGINE_VERSION: VERSION,
+      CLAWTRATE_ENGINE_TEAM_ID: TEAM,
+      CLAWTRATE_ENGINE_FEED: join(engine!.out, "engine-feed.json"),
+    });
+  });
+
+  it("stages the engine's files and lists them in release.json beside the Mac files", async () => {
+    await prepare(tools(builds(place.appDir)).runner, NOW, place);
+    const out = join(place.staging, VERSION);
+    const plan = JSON.parse(readFileSync(join(out, "release.json"), "utf8")) as {
+      files: Array<{ name: string; size: number; sha512: string; sha256: string }>;
+    };
+    expect(plan.files.map((file) => file.name)).toEqual([
+      ...ZIPS,
+      "feed.json",
+      "latest-mac.json",
+      ...ENGINE_FILES,
+    ]);
+    expect(readFileSync(join(out, "engine-feed.json"), "utf8")).toBe(engineFeedText(VERSION));
+    for (const file of plan.files.slice(4)) {
+      const bytes = readFileSync(join(out, file.name));
+      expect(file).toEqual({
+        name: file.name,
+        size: bytes.length,
+        sha512: createHash("sha512").update(bytes).digest("base64"),
+        sha256: sha256(bytes),
+      });
+    }
+    const linux = plan.files.find((file) => file.name === ENGINE_FILES[2])!;
+    expect(linux.sha256).toBe(sha256(tarballBytes("linux-x64")));
+    // The Mac files are as they were: the notes name the zips alone.
+    expect(readFileSync(join(out, "notes.md"), "utf8")).not.toContain("clawtrate-engine");
+  });
+
+  it("stages nothing from an app built without this release's engine package", async () => {
+    for (const asar of [
+      await compiledAsar([BETA_FEED_URL]),
+      await compiledAsar([BETA_FEED_URL, enginePackageText("0.1.1-beta.20261120.1")]),
+    ]) {
+      const { runner } = tools(builds(place.appDir), {}, asar);
+      const text = await stopped(() => prepare(runner, NOW, place));
+      expect(text).toMatch(/Clawtrate\.app is not built with this release's engine package\.$/);
+      expect(existsSync(join(place.staging, VERSION))).toBe(false);
+    }
+  });
+
+  it("builds nothing when the engine's feed is not this release's", async () => {
+    const { runner, calls } = tools(builds(place.appDir));
+    const other = standInEngine(TEAM);
+    const wrong: typeof other = async (run, version, out, session) => {
+      const made = await other(run, version, out, session);
+      writeFileSync(join(out, "engine-feed.json"), engineFeedText("0.1.1-beta.20261120.1"));
+      return made;
+    };
+    const text = await stopped(() => preparing(runner, NOW, place, undefined, wrong));
+    expect(text).toContain("The engine's feed is not this release's");
+    expect(calls.some((call) => call.command === process.execPath)).toBe(false);
+    expect(readdirSync(place.state).filter((name) => name !== LOCKS_FOLDER)).toEqual([]);
   });
 
   const unread = `is not built to read ${BETA_FEED_URL} alone.`;
@@ -1092,13 +1203,16 @@ describe("preparing a beta from start to finish, with stand-ins for every tool",
   it.each(["mac-arm64", "mac-x64"])(
     "stops before staging anything when the %s zip fails the ZIP check, and exits 1",
     async (key) => {
-      const { runner, calls } = tools(builds(place.appDir));
+      // As the release job runs it, on today's date: the beta of today, run 1, whose engine
+      // package its apps carry.
+      const today = `0.1.1-beta.${new Date().toISOString().slice(0, 10).replaceAll("-", "")}.1`;
+      const asar = await compiledAsar([BETA_FEED_URL, enginePackageText(today)]);
+      const { runner, calls } = tools(builds(place.appDir), {}, asar);
       const checking: Run = (command, args, options) =>
         basename(command) === "check-zip" && args[0]!.endsWith(`-${key}.zip`)
           ? (calls.push({ command, args }), fail("", "an archive comment\n"))
           : runner(command, args, options);
-      // As the release job runs it, on today's date.
-      expect(await main([], checking, "darwin", place)).toBe(1);
+      expect(await main([], checking, "darwin", place, standInEngine(TEAM))).toBe(1);
       expect(output.at(-1)).toMatch(
         new RegExp(
           `^Clawtrate-[0-9.]+-beta\\.[0-9.]+-${key}\\.zip would be refused by the Mac updater's ZIP check: an archive comment\\. Nothing was published\\.$`,
@@ -1310,7 +1424,7 @@ describe("what publishing accepts as the prepared release", () => {
     [
       "the Intel zip is missing",
       () => rmSync(join(dir, ZIPS[1]!)),
-      `must hold exactly ${[...ZIPS, "feed.json", "latest-mac.json", "notes.md", "release.json"].sort().join(", ")}`,
+      `must hold exactly ${[...ZIPS, "feed.json", "latest-mac.json", ...ENGINE_FILES, "notes.md", "release.json"].sort().join(", ")}`,
     ],
     [
       "the folder holds another file",
@@ -1335,6 +1449,16 @@ describe("what publishing accepts as the prepared release", () => {
       "a zip changed",
       () => writeFileSync(join(dir, ZIPS[1]!), "zip of something else"),
       `${ZIPS[1]} changed since it was prepared.`,
+    ],
+    [
+      "an engine tarball changed",
+      () => writeFileSync(join(dir, ENGINE_FILES[2]!), "another engine"),
+      `${ENGINE_FILES[2]} changed since it was prepared.`,
+    ],
+    [
+      "an engine tarball was replaced, its record with it",
+      () => edit(dir, ENGINE_FILES[2]!, () => "another engine"),
+      `The engine's feed does not name ${ENGINE_FILES[2]} as prepared.`,
     ],
     [
       "latest-mac.json names another team, recorded again",
@@ -1432,7 +1556,12 @@ describe("what publishing accepts as the prepared release", () => {
       sha256: sha256(text),
       sha512: createHash("sha512").update(text).digest("base64"),
     });
-    plan.files = [...zips, file("feed.json", feedText), file("latest-mac.json", latestText)];
+    plan.files = [
+      ...zips,
+      file("feed.json", feedText),
+      file("latest-mac.json", latestText),
+      ...plan.files.slice(4),
+    ];
     writeFileSync(join(dir, "release.json"), `${JSON.stringify(plan, null, 2)}\n`);
     // Consistent with itself: only the printed digest tells it apart.
     const forged = sha256(readFileSync(join(dir, "release.json")));
@@ -1541,7 +1670,7 @@ describe("publishing", () => {
     dir = join(place.staging, VERSION);
     record = sha256(readFileSync(join(dir, "release.json")));
     const files = Object.fromEntries(
-      [...ZIPS, "feed.json", "latest-mac.json"].map((name) => [
+      releaseFiles(VERSION).map((name) => [
         `${releaseFolder(TAG)}${name}`,
         () => new Response(readFileSync(join(dir, name))),
       ]),
@@ -1564,7 +1693,7 @@ describe("publishing", () => {
       "GitHub has no earlier beta: this is the first, so there is no signer to match.",
     );
     expect(output).toContain(
-      `The draft ${TAG} holds the 4 prepared files, by digest, and the checked notes.`,
+      `The draft ${TAG} holds the 11 prepared files, by digest, and the checked notes.`,
     );
     expect(output).toContain(`The Beta feed offers ${VERSION}.`);
     // The notes go as the checked text, not as a file read again later.
@@ -1626,7 +1755,7 @@ describe("publishing", () => {
   const serving = (pages: Record<string, () => Response>) =>
     site({
       ...Object.fromEntries(
-        [...ZIPS, "feed.json", "latest-mac.json"].map((name) => [
+        releaseFiles(VERSION).map((name) => [
           `${releaseFolder(TAG)}${name}`,
           () => new Response(readFileSync(join(dir, name))),
         ]),
@@ -1740,7 +1869,7 @@ describe("publishing", () => {
     const serve = (legacy: string) =>
       site({
         ...Object.fromEntries(
-          [...ZIPS, "feed.json", "latest-mac.json"].map((name) => [
+          releaseFiles(VERSION).map((name) => [
             `${releaseFolder(TAG)}${name}`,
             () => new Response(readFileSync(join(dir, name))),
           ]),
@@ -1954,7 +2083,7 @@ describe("publishing", () => {
       return result;
     };
     expect(await stopped(() => publish(dropping, VERSION, record, net, place.staging))).toContain(
-      `The draft holds ${[...ZIPS, "feed.json"].sort().join(", ")}, not`,
+      `The draft holds ${releaseFiles(VERSION).slice(0, -1).sort().join(", ")}, not`,
     );
     expect(published(hub.calls)).toBe(false);
   });
@@ -2482,6 +2611,7 @@ describe("stopping a release while it builds", () => {
       [
         `import { readFileSync, writeFileSync } from "node:fs";`,
         `import { prepare, startBuild, SECURITY } from ${JSON.stringify(join(import.meta.dirname, "../packaging/release-beta.ts"))};`,
+        `import { standInEngine } from ${JSON.stringify(join(import.meta.dirname, "fixtures/engine-stand-in.ts"))};`,
         `const secrets = JSON.parse(readFileSync(${JSON.stringify(secrets)}, "utf8"));`,
         `const ok = (stdout = "", stderr = "") => ({ status: 0, stdout, stderr });`,
         `const list = ${JSON.stringify(list)};`,
@@ -2495,7 +2625,7 @@ describe("stopping a release while it builds", () => {
         `  return ok();`,
         `};`,
         `const build = (_command, args, options) => startBuild(process.execPath, ["-e", ${JSON.stringify(sleeper)}, ${JSON.stringify(pids)}, options.env.CLAWTRATE_PACKAGE_OUTPUT, args[1]], options);`,
-        `await prepare(runner, new Date(${JSON.stringify(NOW.toISOString())}), ${JSON.stringify({ staging: place.staging, appDir: place.appDir, state: place.state })}, build);`,
+        `await prepare(runner, new Date(${JSON.stringify(NOW.toISOString())}), ${JSON.stringify({ staging: place.staging, appDir: place.appDir, state: place.state })}, build, standInEngine(${JSON.stringify(TEAM)}));`,
       ].join("\n"),
     );
     const release = spawn(process.execPath, [script], { stdio: "ignore" });

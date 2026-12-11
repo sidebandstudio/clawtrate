@@ -30,6 +30,7 @@ import {
   type RawContent,
 } from "./parts.tsx";
 import { settlingRaw } from "./raw.ts";
+import { engineMachine } from "../format.ts";
 
 /**
  * A resolved card's fold, kept by the approval's id. The live drawing and the
@@ -59,12 +60,14 @@ const EVENT_NAMES: Record<Approval["kind"], string> = {
   "system-agent": "openclaw.approval.requested",
 };
 
-function approvalRaw(card: Approval): RawContent {
+function approvalRaw(card: Approval, on?: string): RawContent {
   const record = card.raw as Record<string, unknown> | null;
   const label =
     record && typeof record === "object" && "presentation" in record
       ? "The approval snapshot, as the gateway sent it (approval.get)"
-      : `The request record, as the gateway sent it (${EVENT_NAMES[card.kind]} or ${LIST_NAMES[card.kind]})`;
+      : on === undefined
+        ? `The request record, as the gateway sent it (${EVENT_NAMES[card.kind]} or ${LIST_NAMES[card.kind]})`
+        : `The request record, as ${on} sent it`;
   const ids = [
     { label: "Approval", value: card.id },
     ...(card.toolCallId ? [{ label: "Tool call", value: card.toolCallId }] : []),
@@ -73,7 +76,7 @@ function approvalRaw(card: Approval): RawContent {
   ];
   const notes: string[] = [];
   if (record === null) notes.push("The request was too long for this app to keep as received.");
-  const settling = settlingRaw(card.status !== "pending", card.settledBy, card.sent);
+  const settling = settlingRaw(card.status !== "pending", card.settledBy, card.sent, on);
   notes.push(...settling.notes);
   return {
     state: "loaded",
@@ -192,7 +195,8 @@ function FullRequest({
 export function ApprovalCardView({ card, domId }: { card: Approval; domId: string }) {
   const env = useCardEnv();
   const run = env.runOf(card.runId);
-  const view = approvalView(card, env.bots, env.bot);
+  const on = engineMachine(env.connection);
+  const view = approvalView(card, env.bots, env.bot, on);
   const section = useRef<HTMLElement>(null);
   const resolvedLine = useRef<HTMLElement>(null);
   const focusInside = useRef(false);
@@ -228,7 +232,7 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
   };
 
   if (card.status !== "pending") {
-    const outcome = resolvedView(card, env.bots, env.bot, run);
+    const outcome = resolvedView(card, env.bots, env.bot, run, on);
     const when = card.resolvedAt ?? card.expiresAt;
     return (
       <details
@@ -262,7 +266,7 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
           </p>
           {outcome.saved && <p>{outcome.saved}</p>}
           <FullRequest view={view} card={card} whole={null} open />
-          <CardFoot disclosure={raw} raw={approvalRaw(card)} />
+          <CardFoot disclosure={raw} raw={approvalRaw(card, on)} />
         </div>
       </details>
     );
@@ -540,7 +544,7 @@ function PendingApproval({
           <p className="request-ended">
             You can read this request but not answer it from this device.
           </p>
-          {!env.connection.fullPairing && (
+          {!env.connection.fullPairing && !env.connection.engine && (
             <div className="request-actions">
               <button
                 type="button"
@@ -667,7 +671,7 @@ function PendingApproval({
         </>
       )}
       {expiryLine(card, now) && <p className="request-foot">{expiryLine(card, now)}</p>}
-      <CardFoot disclosure={raw} raw={approvalRaw(card)} />
+      <CardFoot disclosure={raw} raw={approvalRaw(card, engineMachine(env.connection))} />
     </section>
   );
 }

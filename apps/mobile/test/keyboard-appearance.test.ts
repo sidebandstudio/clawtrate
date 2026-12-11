@@ -48,8 +48,7 @@ vi.mock("react-native", async () => {
     TextInput: forwardRef<unknown, object>((props, ref) =>
       createElement("TextInput", { ...props, ref }),
     ),
-    KeyboardAvoidingView: "KeyboardAvoidingView",
-    Keyboard: { addListener: () => ({ remove: () => {} }) },
+    Keyboard: { addListener: () => ({ remove: () => {} }), metrics: () => undefined },
     Linking: { openURL: async () => {} },
     useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
     ActionSheetIOS: { showActionSheetWithOptions: () => {}, dismissActionSheet: () => {} },
@@ -642,7 +641,9 @@ describe("the keyboard and the app's appearance", () => {
     expect(redeem).not.toHaveBeenCalled();
     expect(onConnect).not.toHaveBeenCalled();
     expect(JSON.stringify(renderer.toJSON())).not.toContain(candidate);
-    expect(element("Text", "setup-code-address").children.join("")).toContain("gateway.example");
+    expect(element("Text", "setup-code-address").props.accessibilityLabel).toContain(
+      "gateway.example",
+    );
     expect(element("Text", "setup-code-expiry").children.join("")).toMatch(/^Expires at /);
     await act(async () =>
       element("Pressable", "connect-setup-code").props.onPress({ nativeEvent: {} }),

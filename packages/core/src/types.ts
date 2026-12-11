@@ -23,6 +23,9 @@ import type { TaskFast } from "./fast-mode.ts";
 import { initialUsage, type UsageState } from "./usage.ts";
 import type { GatewaySettingsState } from "./gateway-settings.ts";
 import type { T3CodeState } from "./t3-sign-in.ts";
+import type { OtherComputer } from "./other-computer.ts";
+import type { MachineState } from "./ssh-machines.ts";
+import type { LanState, PhoneJoined } from "./phone-wifi.ts";
 
 export type ConnectionStatus =
   /** No gateway configured yet. */
@@ -171,6 +174,21 @@ export type ConnectionState = {
    * before the first hello.
    */
   sendLimits: SendLimits | null;
+  /** The connection is to Clawtrate's own engine rather than a gateway. Present and true only then. */
+  engine?: true;
+  /**
+   * On the engine, the computer its bots run on, as the app says it: "this Mac" or "this PC" to
+   * the engine's owner, the computer's name to a paired app, "this computer" when not told.
+   */
+  computer?: string;
+  /** The desktop app on its engine: the other computer it remembers, when there is one. */
+  otherComputer?: OtherComputer;
+  /** The desktop app on its engine: the machine reached over SSH it keeps, and its latest run. */
+  machine?: MachineState;
+  /** On the engine, to its owner: the engine on the local network; absent where it can't listen. */
+  lan?: LanState;
+  /** On the engine, to its owner: the latest phone or app that joined with a code. */
+  joined?: PhoneJoined;
 };
 
 /**
@@ -240,6 +258,10 @@ export type Bot = {
    * bot remade under the same id has another.
    */
   createdAt?: number;
+  /** On the engine, the id of the bot's last rename while it can be undone (`bot.rename.undo`). */
+  renameId?: string;
+  /** On the engine, whether the bot asks before it changes anything ("ask") or never ("full"). */
+  permissions?: "full" | "ask";
   /** Paths of fields cut to their bound (an avatar too large to keep is dropped). */
   cut?: string[];
 };
@@ -327,6 +349,8 @@ export type Task = {
    * set up (`stillSettingUp`, #1314), while the row says that run is its latest and failed.
    */
   stillSettingUp?: string;
+  /** On the engine, a number that goes up whenever the task's list of changed files does. */
+  filesRev?: number;
   /** Paths of fields cut to their bound. */
   cut?: string[];
 };
@@ -469,6 +493,16 @@ export type SentAttachment = {
   sizeBytes: number | null;
 };
 
+/**
+ * A thread a person's message linked with a chip, on the engine: its task's key, its name as
+ * sent, and what has become of it as the engine served the message.
+ */
+export type SentThreadLink = {
+  key: string;
+  title: string;
+  state: "open" | "archived" | "gone" | "unlinked";
+};
+
 export type TranscriptItem = {
   /** Stable display key. */
   id: string;
@@ -482,6 +516,11 @@ export type TranscriptItem = {
   files?: ChatFile[];
   /** The files a person's message carried, in the order sent. Absent when none. */
   attachments?: SentAttachment[];
+  /**
+   * The threads a person's message linked with its chips, in the order sent; never read from its
+   * text. Only the engine sets it, and only when there are any.
+   */
+  links?: SentThreadLink[];
   /**
    * The gateway cut a row of this item to its display length
    * (`__openclaw.truncated`): present and true only then. Its text, here or
@@ -577,7 +616,157 @@ export type TranscriptItem = {
   sessionNoticeAfter?: number;
   /** Paths of fields cut to their bound; `readHistoryItem` reads the item whole, keeping nothing. */
   cut?: string[];
+  /**
+   * On the engine, a system line the screen draws from these fields, in its own words; the item
+   * has no blocks. Only the engine sets it, and only for a kind this build draws.
+   */
+  engineLine?: EngineLine;
 };
+
+/** An agent a bot can run on, as the engine names it. */
+export type EngineAgentKind = "claude" | "codex";
+
+/**
+ * An agent's program on the engine's computer, as the engine last looked at it: `looking` until a
+ * look ends, `unchecked` when none finished. What it can do there, and what it is doing.
+ */
+export type EngineAgent = {
+  agent: EngineAgentKind;
+  state: "looking" | "ready" | "not-signed-in" | "not-found" | "unchecked";
+  canInstall: boolean;
+  canSignIn: boolean;
+  /** The one line an install runs, as text to show. */
+  installCommand: string | null;
+  installing: boolean;
+  /** An install started earlier that never finished: the person runs `installCommand`. */
+  installUnfinished: boolean;
+  /** Signed out where this session can't reach the program's sign-in: it goes by code. */
+  signedOutBecause?: "unreachable";
+  /** The program's version, when the look learned it. */
+  version?: string;
+  signingIn: boolean;
+  /** How the last sign-in the engine started ended. */
+  lastSignIn: "finished" | "not-finished" | "code-refused" | "expired" | "failed" | null;
+};
+
+/** Where bots are brought over from. */
+export type ImportProduct = "openclaw" | "hermes";
+
+/** How far the engine's running import has come, as its shell carries it. */
+export type EngineImport = {
+  id: string;
+  product: ImportProduct;
+  bots: { done: number; total: number };
+  chats: { done: number; total: number };
+  messages: { done: number };
+};
+
+/**
+ * A home of another product the engine found on its computer (`import.homes`), `name` its folder's;
+ * one it can't read says `why`: its folder can't be listed, or its settings can't be read.
+ */
+export type ImportHome = {
+  id: string;
+  product: ImportProduct;
+  name: string;
+  readable: boolean;
+  why?: "folder" | "settings";
+};
+
+/** How many of something, by the engine's code: what came over, or what stayed behind and why. */
+export type ImportCounts = Record<string, number>;
+
+/**
+ * One bot of a home, as `import.preview` gives it: what it holds, what would stay behind, and
+ * whether it was brought over before (`before`), with what is `new` since.
+ */
+export type ImportBotPreview = {
+  source: string;
+  name: string;
+  /** The model it ran on there, when the engine names it. */
+  model?: string;
+  skills: number;
+  schedules: number;
+  chats: number;
+  left: ImportCounts;
+  before: boolean;
+  new?: { files: number; skills: number; chats: number; schedules: number };
+};
+
+/** A home's bots, every page of its preview. */
+export type ImportPreview = { product: ImportProduct; bots: ImportBotPreview[] };
+
+/**
+ * How an import ended (`import.result`), each bot with what came and what stayed, and `paused`:
+ * how many of its routines are paused because they came over (`pausedReason: "imported"`).
+ */
+export type ImportResult = {
+  id: string;
+  status: "running" | "done" | "failed" | "stopped";
+  bots: {
+    source: string;
+    botId: string | null;
+    came: ImportCounts;
+    left: ImportCounts;
+    paused: number;
+  }[];
+};
+
+/** How `installAgent` ended: the engine's own answer. */
+export type AgentInstallEnd =
+  | { result: "already" | "installed" }
+  | {
+      result: "failed";
+      reason:
+        | "timed-out"
+        | "installer-failed"
+        | "still-not-found"
+        | "busy"
+        | "unfinished"
+        | "not-supported"
+        | "download-failed"
+        | "cannot-start";
+    };
+
+/**
+ * How `signInAgent` started: the engine's own answer. An away one's address, and the device way's
+ * code, are for the screen that asked alone: never kept in the state, a log or an error.
+ */
+export type AgentSignInStart =
+  | { result: "started" | "already" }
+  | { result: "started"; way: "paste"; url: string; expiresAt: number }
+  | { result: "started"; way: "device"; url: string; code: string; expiresAt: number }
+  | { result: "failed"; reason: string };
+
+/**
+ * A line the engine wrote in a task: `skill-left`, something in a place of the bot's skills left as
+ * it was (`in-the-way` at a skill's name, or the `place` itself), with the path in the bot's
+ * folder; `skills-left`, how many more a turn left than it named; `bot-made`, the task's bot made
+ * the bot `botId`, given the job `job` (cut, `jobCut`), which `makeId` undoes; `bot-renamed`, the
+ * task's bot renamed itself, which `renameId` undoes. `undone` once the record says so.
+ */
+export type EngineLine =
+  /** `fresh-start`: what is above it was brought over from `product`; `at` is when. */
+  | { kind: "fresh-start"; product: ImportProduct; at: number }
+  | { kind: "skill-left"; reason: "in-the-way" | "place"; name: string | null; path: string }
+  | { kind: "skills-left"; count: number }
+  | {
+      kind: "bot-made";
+      botId: string;
+      name: string;
+      makeId: string;
+      job: string;
+      jobCut: boolean;
+      undone: boolean;
+    }
+  | {
+      kind: "bot-renamed";
+      botId: string;
+      renameId: string;
+      from: string;
+      to: string;
+      undone: boolean;
+    };
 
 /** A reply's reference to the message it answers, as the gateway stores it (F-067). */
 export type ReplyReference = {
@@ -742,6 +931,10 @@ export type ClawtrateState = {
    * aborts it (F-100). Clawtrate's own wall-clock limit, kept by the host; 50 by default.
    */
   turnLimitMinutes?: number;
+  /** On the engine, each agent's program on its computer, as the engine last looked at it. */
+  engineAgents?: EngineAgent[];
+  /** On the engine, the import running there, while one runs. */
+  engineImport?: EngineImport;
   /**
    * "Show external channel chats": whether `tasksByBot` lists chats that came in
    * through Discord, Telegram and other channels. Off by default, kept by the host.

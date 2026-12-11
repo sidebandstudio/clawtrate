@@ -17,6 +17,8 @@ import {
   type UsageReport,
 } from "@clawtrate/core";
 import { useEffect, useState, type ReactNode } from "react";
+import { AgentLogo } from "../AgentLogo.tsx";
+import { engineAgentLogo, type AgentLogoKey } from "../agent-logos.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { ChevronIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
@@ -31,6 +33,7 @@ import {
   full,
   kindWord,
   LIMITS_ERROR,
+  limitsErrorOn,
   LIMITS_LOADING,
   limitsNone,
   limitWords,
@@ -49,6 +52,7 @@ import {
   zoneWords,
   deviceTimeZone,
 } from "./words.ts";
+import { machineName } from "../format.ts";
 import "./usage.css";
 
 /**
@@ -59,15 +63,19 @@ function Limit({
   provider,
   window,
   updatedAt,
+  agent,
 }: {
   provider: string;
   window: LimitWindow;
   updatedAt: number | null;
+  agent: AgentLogoKey | null;
 }) {
   const words = limitWords(provider, window, updatedAt);
   return (
     <div className="c-limit" data-tone={words.tone} data-testid="limit">
-      <span className="c-limit-which settings-card-title">{words.heading}</span>
+      <span className="c-limit-which settings-card-title">
+        <Named agent={agent}>{words.heading}</Named>
+      </span>
       <span className="c-limit-share">
         <span className="c-limit-big">{words.percent}</span> used
       </span>
@@ -83,6 +91,18 @@ function Limit({
         <span style={{ width: `${words.width}%` }} />
       </div>
     </div>
+  );
+}
+
+/** A subscription's name, on the engine beside its agent's logo. */
+function Named({ agent, children }: { agent: AgentLogoKey | null; children: string }) {
+  return agent ? (
+    <span className="c-limit-named">
+      <AgentLogo logo={agent} className="b-value-logo" />
+      {children}
+    </span>
+  ) : (
+    children
   );
 }
 
@@ -114,21 +134,32 @@ function GroupHeading({
 function Limits() {
   const state = useClawtrateState();
   const limits = state.usage?.limits;
-  const note = {
-    id: "limits-note",
-    text: "The gateway doesn't say which of your accounts a limit is about, and a limit says nothing about what a run will do.",
-  };
+  // The engine reads each limit from its own subscription: the gateway's caveat isn't its.
+  const note = state.connection.engine
+    ? null
+    : {
+        id: "limits-note",
+        text: "The gateway doesn't say which of your accounts a limit is about, and a limit says nothing about what a run will do.",
+      };
+  const name = state.connection.engine ? "Limits" : "Provider limits";
+  // On the engine each subscription's row carries its agent's logo; a gateway's rows draw none.
+  const agentOf = (provider: string) =>
+    state.connection.engine ? engineAgentLogo(provider) : null;
   if (!limits || limits.status === "unknown" || limits.status === "error")
     return (
       <>
-        <GroupHeading name="Provider limits" info={note} />
+        <GroupHeading name={name} info={note} />
         <p
           className="b-hint"
           role="status"
           style={{ marginTop: 0 }}
           data-testid={limits?.status === "error" ? "limits-error" : undefined}
         >
-          {limits?.status === "error" ? LIMITS_ERROR : LIMITS_LOADING}
+          {limits?.status !== "error"
+            ? LIMITS_LOADING
+            : state.connection.engine
+              ? limitsErrorOn(machineName(state.connection))
+              : LIMITS_ERROR}
         </p>
       </>
     );
@@ -140,7 +171,7 @@ function Limits() {
   return (
     <>
       <GroupHeading
-        name="Provider limits"
+        name={name}
         when={limits.updatedAt === null || reporting.length === 0 ? null : asOf(limits.updatedAt)}
         info={note}
       />
@@ -172,12 +203,15 @@ function Limits() {
                   provider={provider.displayName}
                   window={window}
                   updatedAt={limits.updatedAt}
+                  agent={agentOf(provider.provider)}
                 />
               )),
             )}
             {silent.map((each) => (
               <div className="c-limit" key={each.provider} data-testid="limit-silent">
-                <span className="c-limit-which settings-card-title">{each.displayName}</span>
+                <span className="c-limit-which settings-card-title">
+                  <Named agent={agentOf(each.provider)}>{each.displayName}</Named>
+                </span>
                 <span className="c-limit-figures" title={each.error ?? undefined}>
                   {each.error ? `No limits reported: ${each.error}` : "No limits reported"}
                 </span>
@@ -562,6 +596,7 @@ function ByBotBars({
  */
 export function useUsageSection({
   bots,
+  connection,
   info,
   announce,
   toNav,
@@ -577,16 +612,21 @@ export function useUsageSection({
   const body = (
     <div className="c-usage settings-cards" data-testid="usage-section">
       <Limits />
-      <ByBot bots={bots} shown={shown} />
-      <h4 className="b-group">
-        Budgets
-        <InfoTip id="budgets-note" about="Budgets" />
-      </h4>
-      <InfoCard id="budgets-note">
-        A budget is a warning, shown only: nothing on the gateway stops a bot at it. Each counts in
-        your time unless it was set in another time zone.
-      </InfoCard>
-      <Budgets bots={bots} canSet={!info.readOnly} announce={announce} />
+      {/* The engine counts no usage and keeps no budgets: its subscriptions' limits alone. */}
+      {!connection.engine && (
+        <>
+          <ByBot bots={bots} shown={shown} />
+          <h4 className="b-group">
+            Budgets
+            <InfoTip id="budgets-note" about="Budgets" />
+          </h4>
+          <InfoCard id="budgets-note">
+            A budget is a warning, shown only: nothing on the gateway stops a bot at it. Each counts
+            in your time unless it was set in another time zone.
+          </InfoCard>
+          <Budgets bots={bots} canSet={!info.readOnly} announce={announce} />
+        </>
+      )}
     </div>
   );
   return { title: "Usage", back: toNav, body, foot: null };

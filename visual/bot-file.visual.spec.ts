@@ -47,7 +47,7 @@ async function openImport(page: Page, query: string) {
     .getByRole("button", { name: /Open the gateway menu\.$/ })
     .last()
     .click();
-  await page.getByRole("menuitem", { name: "Import a bot…" }).click();
+  await page.getByRole("menuitem", { name: "Import a bot file…" }).click();
   const dialog = page.getByTestId("import-bot");
   await expect(dialog.getByRole("heading", { name: "Import a bot" })).toBeVisible();
   return dialog;
@@ -222,7 +222,7 @@ test.describe("behaviour", () => {
       .getByRole("button", { name: /Open the gateway menu\.$/ })
       .last()
       .click();
-    const item = page.getByRole("menuitem", { name: "Import a bot…" });
+    const item = page.getByRole("menuitem", { name: "Import a bot file…" });
     await expect(item).toBeDisabled();
     await expect(item).toHaveAccessibleDescription("Importing a bot needs admin access.");
     await expect(page.getByTestId("import-bot")).toHaveCount(0);

@@ -14,7 +14,12 @@ import { scan, scanText } from "./owner-scan.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 /** The engine, and the hosts that hold its bridge. */
-const SCANNED = ["packages/core/src", "apps/desktop/src/web-host", "apps/desktop/src/main"];
+const SCANNED = [
+  "packages/core/src",
+  "apps/desktop/src/web-host",
+  "apps/desktop/src/main",
+  "apps/desktop/src/engine",
+];
 
 /** Collections kept outside the registry's fields: why each one is bounded. */
 const ALLOWED: Record<string, string> = {
@@ -354,10 +359,17 @@ const ALLOWED: Record<string, string> = {
   // Hosts.
   "apps/desktop/src/main/index.ts:main>sessions":
     "one bridge session per open window, removed when it closes",
+  "apps/desktop/src/main/index.ts:main>handedSaves":
+    "one save of a handed file at a time, keyed by its task and file, removed when that save ends",
   "apps/desktop/src/web-host/server.ts:<anonymous>>chunks":
     "one upload's body while it arrives, within its declared length, dropped at the deadline",
   "apps/desktop/src/web-host/server.ts:startWebHost>ownOrigins":
     "a private host's own origins, set once when it listens: at most three",
+  "apps/desktop/src/engine/scripted-agents.ts:openSession>turns":
+    "the engine mode's scripted agent: one session's scripts, one a turn it starts, gone with the session",
+  "apps/desktop/src/engine/login-path.ts:NAMES": "static, the four names read from a login shell",
+  "apps/desktop/src/engine/login-path.ts:DEBUG_TRAP_SHELLS": "static, five shell names",
+  "apps/desktop/src/engine/mode.ts:REAL_KINDS": "static, the two agent kinds a run may name",
   // The SSH transport of "Another computer".
   "apps/desktop/src/main/ssh/forward.ts:BACKOFF_MS": "static, five delays",
   "apps/desktop/src/main/update/feed.ts:FILE_KEYS": "static, the three artifacts a feed names",
@@ -380,6 +392,12 @@ const ALLOWED: Record<string, string> = {
     "one forward process's listener from its supervisor, gone with the process",
   "apps/desktop/src/main/ssh/transport.ts:startForward>exits":
     "one forward process's listener from its supervisor, gone with the process",
+  "apps/desktop/src/main/machines/transport.ts:settingsText>files":
+    "one call's settings files, at most 64, handed to the caller when it ends",
+  "apps/desktop/src/main/machines/transport.ts:settingsText>seen":
+    "one call's paths already read, at most 64, gone when it ends",
+  "apps/desktop/src/main/machines/transport.ts:<anonymous>>chunks":
+    "one program's output stream, at most its limit in bytes, gone when it ends",
   // The avatar spec (avatar.ts): constant part lists, geometry and keyframes, and one bounded cache.
   "packages/core/src/avatar.ts:BEFORE_PALETTE": "static, eight PNG chunk types",
   "packages/core/src/avatar.ts:BEFORE_DATA": "static, six PNG chunk types",

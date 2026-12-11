@@ -8,6 +8,7 @@
 // Messaged card opened, so Back finds it where it was, the card still open.
 
 import type { ConnectionError, ThreadLink } from "@clawtrate/core";
+import { DEVICE_SESSION_ENDED } from "@clawtrate/engine-client";
 import { canWrite } from "../../../packages/ui/src/access.ts";
 import { createSetupAsks } from "./setup-asks.ts";
 import { useCallback, useEffect, useMemo, useReducer, useState, useSyncExternalStore } from "react";
@@ -31,7 +32,16 @@ import { ConversationList } from "./screens/ConversationList.tsx";
 import { Routines } from "./screens/Routines.tsx";
 import { HISTORY_BACK } from "./presentation/routines.ts";
 import { Chat, NoChat } from "./screens/Chat.tsx";
-import { Address, Pairing, Protocol, Setup, SetupCodeEntry, Welcome } from "./screens/Connect.tsx";
+import {
+  Address,
+  EngineConnection,
+  Pairing,
+  Protocol,
+  SessionEnded,
+  Setup,
+  SetupCodeEntry,
+  Welcome,
+} from "./screens/Connect.tsx";
 import { Home } from "./screens/Home.tsx";
 import { NewBotSheet } from "./screens/NewBot.tsx";
 import { useNewBotDraft } from "./presentation/new-bot.ts";
@@ -54,6 +64,7 @@ import {
   chatUnderTaskList,
   connectView,
   conversationRoute,
+  engineConnectView,
   created,
   current,
   dropped,
@@ -74,6 +85,7 @@ import {
   type Route,
 } from "./navigation.ts";
 import { chatPane, panes } from "./presentation/panes.ts";
+import { MACHINE_WORDS, phoneMachine } from "./presentation/gateway-state.ts";
 import { SEARCH_SCREEN_WORDS } from "./presentation/search.ts";
 import { homeThreadList, keptAfterOpening, openHomeThread } from "./lists.ts";
 import { TASK_WORDS } from "./presentation/summary.ts";
@@ -82,7 +94,7 @@ import { usePhoneReads } from "./reads.ts";
 import {
   RuntimeContext,
   sampleRuntime,
-  startRuntime,
+  shownRuntime,
   useClawtrateState,
   useRuntime,
   type Runtime,
@@ -117,7 +129,7 @@ function Screens({
 }) {
   const state = useClawtrateState();
   const taskSync = useTaskSync(state);
-  const { client, gateways, reads, send, setupCodes, sample } = useRuntime();
+  const { client, gateways, reads, send, setupCodes, sample, engine, engineSession } = useRuntime();
   const entries = useSyncExternalStore(gateways.store.subscribe, gateways.store.entries);
   const gatewayStatus = useGatewayStatus();
   const [adding, setAdding] = useState(false);
@@ -179,6 +191,11 @@ function Screens({
 
   const kept = keptMismatch(state, mismatch);
   if (kept !== mismatch) setMismatch(kept);
+  // On the engine, once the machine couldn't be reached, the card stays until it connects.
+  const [unreached, setUnreached] = useState(false);
+  const engineView = engine ? engineConnectView(state, kept, unreached) : null;
+  if (engineView === "cant-reach" && !unreached) setUnreached(true);
+  if (unreached && state.connection.status === "connected") setUnreached(false);
 
   const leaveCode = useCallback(() => {
     setMismatch(null);
@@ -216,7 +233,10 @@ function Screens({
     [state, keptBot, client, selectTask, split, route],
   );
   const endCode = useCallback(() => {
-    void setupCodes?.cancel().then(leaveCode, () => {});
+    void setupCodes?.cancel().then(
+      (stay) => stay || leaveCode(),
+      () => {},
+    );
   }, [setupCodes, leaveCode]);
   useEffect(() => {
     if (!codeSource) return;
@@ -257,7 +277,10 @@ function Screens({
         }}
       >
         {gatewayStatus.busy ? (
-          <ActivityIndicator color={theme.c.text} accessibilityLabel="Loading saved gateways" />
+          <ActivityIndicator
+            color={theme.c.text}
+            accessibilityLabel={engine ? MACHINE_WORDS.loading : "Loading saved gateways"}
+          />
         ) : (
           <GatewayFeedback />
         )}
@@ -279,14 +302,17 @@ function Screens({
       </SwipeBack>
     );
 
-  if (adding || !inShell(state, kept)) {
+  // An ended engine session leaves the shell: nothing it holds can be reached again.
+  const ended = !!engineSession && connection.error?.code === DEVICE_SESSION_ENDED;
+  if (adding || ended || !inShell(state, kept)) {
     const codeAttempt = codeTarget !== null;
     const codeConnecting = codeAttempt && codeTarget !== connection.target;
     const leaveAdd = () => {
       leaveCode();
       setAdding(false);
       setAddressOpen(false);
-      setConnectGateways(true);
+      // On the engine there is no list of gateways: back to the machine in use.
+      if (!engine) setConnectGateways(true);
     };
     const submitted = () => {
       leaveCode();
@@ -337,6 +363,41 @@ function Screens({
     );
     const connectScreen = () => {
       if (codeAttempt && codeProblem) return showSetup();
+      // An ended session never reconnects by itself: a new code, or forgetting the computer.
+      if (ended && !codeSource)
+        return (
+          <SessionEnded
+            computer={connection.gatewayName ?? engineSession.computer}
+            onScan={() => setCodeSource("scan")}
+          />
+        );
+      // On the engine; another machine replaces this one only once its code connects.
+      if (engineView && !adding && !codeSource) {
+        const machine = phoneMachine(connection, engineSession);
+        const onAnother = setupCodes
+          ? () => {
+              leaveCode();
+              setAdding(true);
+            }
+          : undefined;
+        if (engineView === "versions")
+          return (
+            <Protocol
+              connection={connection}
+              error={kept!}
+              machine={machine}
+              onAnother={onAnother}
+            />
+          );
+        return (
+          <EngineConnection
+            name={machine}
+            connection={connection}
+            cantReach={engineView === "cant-reach"}
+            onAnother={onAnother}
+          />
+        );
+      }
       // Add gateway leaves the old connection in place until the person submits a new choice.
       const view =
         adding && !codeConnecting
@@ -1019,7 +1080,7 @@ function Screens({
 export function App() {
   // A sheet takes its motion as it appears: Reduce Motion is known by then.
   useEffect(keepSheetMotion, []);
-  const [runtime] = useState(startRuntime);
+  const runtime = useSyncExternalStore(shownRuntime.subscribe, shownRuntime.get);
   const [sample, setSample] = useState<Runtime | null>(null);
   const openSample = () => {
     if (runtime.gateways.status().busy || runtime.gateways.store.entries().length > 0) return;
@@ -1038,7 +1099,7 @@ export function App() {
           <WindowShapeProvider>
             <StatusAnnouncement.Provider value={announcement}>
               <Screens
-                key={sample ? "sample" : "gateway"}
+                key={sample ? "sample" : runtime.generation}
                 appearance={appearance}
                 openSample={openSample}
               />

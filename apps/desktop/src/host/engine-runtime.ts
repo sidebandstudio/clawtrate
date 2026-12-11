@@ -1,0 +1,183 @@
+// A host runtime on the engine: the engine started in this process, or one the host started in a
+// process of its own, and its client connected as the owner. Loaded only when a host asks
+// for the engine (`startHostRuntime`'s `engine` option).
+
+import {
+  AttachmentStore,
+  type BridgeCommand,
+  type BridgePolicy,
+  type BridgeSession,
+} from "@clawtrate/core";
+import { startEngine, type Engine } from "@clawtrate/engine";
+import {
+  createEngineClient,
+  createEngineSession,
+  ENGINE_ATTACHMENTS,
+  ENGINE_SEND_LIMITS,
+  handedForSave,
+  NotAvailable,
+  type EngineClient,
+} from "@clawtrate/engine-client";
+import { randomBytes, randomUUID } from "node:crypto";
+import { WebSocket } from "ws";
+import { APP_VERSION, type EngineHostRuntime, type EngineRuntimeOptions } from "./runtime.ts";
+
+/**
+ * What a window may not send: the one client holds the owner's secret and is every window's, so
+ * only the host chooses where it connects and when it lets go. `retry` stays for an engine in this
+ * process: it reconnects to the engine's own address.
+ */
+const HOST_ONLY: ReadonlySet<BridgeCommand["type"]> = new Set(["connect", "disconnect", "suspend"]);
+
+/**
+ * A window's session of `client`, which refuses what only the host chooses. `ownRetry`: the client
+ * reconnects by itself, so a window's retry dials; otherwise the host brings it back, and a
+ * window's retry asks the host to (`hostRetry`).
+ */
+export function windowSession(
+  client: EngineClient,
+  policy: BridgePolicy,
+  ownRetry: boolean,
+  /** Where the host brings the client back: a window's retry asks it. */
+  hostRetry?: () => void,
+): BridgeSession {
+  const session = createEngineSession(client, policy);
+  return {
+    ...session,
+    apply: (command) => {
+      if (HOST_ONLY.has(command.type)) return Promise.reject(new NotAvailable());
+      if (command.type !== "retry") return session.apply(command);
+      if (ownRetry) client.retry();
+      else hostRetry?.();
+      return Promise.resolve(undefined as never);
+    },
+  };
+}
+
+/**
+ * Resolves once the client is welcomed by the engine `engineId`; rejects when that engine refuses
+ * it, its socket closes first, or another engine answers.
+ */
+function welcomedBy(client: EngineClient, engineId: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const check = () => {
+      const { status, error, gatewayId } = client.state.connection;
+      if (status === "connecting") return;
+      stop();
+      if (status === "connected" && gatewayId === engineId) return resolve();
+      reject(
+        new Error(
+          status === "connected"
+            ? "Another engine answered."
+            : (error?.message ?? "The engine didn't let this host in."),
+        ),
+      );
+    };
+    const stop = client.store.subscribe(check);
+    check();
+  });
+}
+
+const engineUrl = (port: number) => `ws://127.0.0.1:${port}/ws`;
+
+export async function startEngineRuntime(
+  options: EngineRuntimeOptions,
+): Promise<EngineHostRuntime> {
+  const given = options.engine;
+  // An engine the host started in a process of its own: the client follows it only as the host says.
+  const attached = "port" in given ? given : null;
+  let engine: Engine | null = null;
+  let listening: { port: number; ownerSecret: string; engineId: string };
+  if (attached !== null) listening = attached;
+  else {
+    // The owner's secret lives only in this process: the engine and its client are both here.
+    const ownerSecret = randomBytes(32).toString("base64url");
+    const { home, agents, env, importFrom } = given as Exclude<typeof given, { port: number }>;
+    engine = await startEngine({
+      home,
+      ownerSecret,
+      agents,
+      env,
+      ...(importFrom === undefined ? {} : { importFrom }),
+    });
+    listening = { port: engine.port, ownerSecret, engineId: engine.engineId };
+  }
+  const client = createEngineClient({
+    credential: listening.ownerSecret,
+    open: (url) => new WebSocket(url),
+    // The host brings it back to an engine of its own process: it never dials the old address.
+    reconnect: attached === null,
+    // The composer checks a message against the limits its store below holds files to.
+    fileLimits: ENGINE_SEND_LIMITS,
+  });
+  // The latest phone or app that joined with a code, for Connect a phone's sheet: the engine says
+  // it by the code's id, never the code. Followed while the client is.
+  const unfollowJoined = client.onDevicePaired(({ codeId, deviceId, name }) =>
+    client.store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, joined: { codeId, deviceId, name } },
+    })),
+  );
+  /** Connects to `next` with its secret, and keeps the client there only if that engine answers. */
+  const attach = async (next: typeof listening) => {
+    await client.connect({ url: engineUrl(next.port), token: next.ownerSecret });
+    try {
+      await welcomedBy(client, next.engineId);
+    } catch (error) {
+      client.disconnect();
+      throw error;
+    }
+  };
+  /** Nothing dials until the host says where the engine listens; the screens say it reconnects. */
+  const detach = () => {
+    client.suspend();
+    client.store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, status: "reconnecting", retryAt: null },
+    }));
+  };
+  try {
+    await attach(listening);
+  } catch (error) {
+    unfollowJoined();
+    client.stop();
+    await engine?.close();
+    throw error;
+  }
+  if (attached !== null) {
+    // A drop of the client's socket, which leaves it waiting: the host says where to go back to.
+    let was = client.state.connection.status;
+    client.store.subscribe(({ connection: { status } }) => {
+      const drop = status === "reconnecting" && (was === "connected" || was === "connecting");
+      was = status;
+      if (drop) attached.dropped();
+    });
+  }
+  return {
+    client,
+    info: {
+      kind: options.kind,
+      version: APP_VERSION,
+      deviceName: options.displayName,
+      devGateway: null,
+      engine: true,
+    },
+    // The engine's file limits and words: the desktop window and the web host on the engine both
+    // hold their files here.
+    policy: {
+      devGateway: null,
+      attachments: new AttachmentStore({ newId: randomUUID, ...ENGINE_ATTACHMENTS }),
+    },
+    // The client reconnects to an engine of this process by itself; to one the host started, a
+    // window's retry asks the host.
+    session: (policy) => windowSession(client, policy, attached === null, attached?.retry),
+    handedFile: (stamp, taskId, fileId) => handedForSave(client, stamp, taskId, fileId),
+    reattach: attach,
+    detach,
+    async stop() {
+      unfollowJoined();
+      client.stop();
+      await engine?.close();
+    },
+  };
+}

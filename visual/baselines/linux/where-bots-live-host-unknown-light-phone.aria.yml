@@ -1,0 +1,19 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "main, no task selected. Show details.": main
+  - button "Show work panel"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - text: Bots on another machine? Use this Mac to work with them.
+  - button "Connect"
+  - status
+- dialog "homelab isn't one of your known SSH hosts yet.":
+  - list:
+    - listitem:
+      - heading "homelab isn't one of your known SSH hosts yet." [level=2]
+      - paragraph: Run this once in Terminal and accept it, then press Try again.
+      - code: ssh homelab
+      - button "Copy"
+      - button "Try again"
+- status

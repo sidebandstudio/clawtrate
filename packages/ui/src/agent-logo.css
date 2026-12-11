@@ -1,0 +1,17 @@
+/* An agent's logo on its tile, the same wherever it shows: the card's surface with an edge, and the
+   logo in its own colour or the text colour. A screen sets only the tile's size. */
+.agent-tile {
+  display: grid;
+  flex: none;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--bg-pane);
+  /* Its edge, where the card is as light as the tile. */
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--text);
+}
+
+.agent-tile svg {
+  width: 61%;
+  height: 61%;
+}

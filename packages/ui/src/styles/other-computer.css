@@ -1,0 +1,388 @@
+/* Bots on another computer: the way-in row, the sheet that pastes a setup link, the other
+   computer's cards in Settings, and the window while it can't be reached or let this one go. Its
+   cards are Settings' own (`settings-card`); only what they lack is here. */
+
+.other-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--bg-raised);
+  color: var(--text);
+}
+
+.other-mark svg {
+  width: 20px;
+  height: 20px;
+}
+
+/* A card outside Settings keeps Settings' inset. */
+.other-sheet .settings-card,
+.other-screen .settings-card,
+.empty-way-in .settings-card {
+  padding: 0 16px;
+}
+
+/* A row of a card's actions: the way back first, the other at the row's end. */
+.settings-card-row.other-actions {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding-top: 0;
+}
+
+.settings-card-row.other-actions > .button:only-child {
+  margin-left: auto;
+}
+
+/* A state in the button row stays on the left; the buttons keep together on the right. */
+.settings-card-row.other-actions > .other-state {
+  margin-right: auto;
+}
+
+.facts > div.other-actions + div,
+.facts > div + div.other-actions {
+  border-top: 0;
+}
+
+/* A title that is a whole sentence wraps rather than losing its end. */
+.settings-card-title.other-wrap {
+  white-space: normal;
+}
+
+.facts > div.other-code {
+  padding: 0 0 14px;
+  border-top: 0;
+}
+
+.other-code .command {
+  margin: 0;
+}
+
+.other-code + .form-error,
+.settings-card-row + .form-error {
+  margin: 0 0 14px;
+}
+
+/* The sheet: its title centred between an empty corner and Close, as the design draws it. */
+.other-sheet-head {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) 34px;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.other-sheet-head h2 {
+  grid-column: 2;
+  margin: 0;
+  text-align: center;
+}
+
+.other-sheet-head .icon-button {
+  grid-column: 3;
+}
+
+.other-sheet p {
+  margin-bottom: 14px;
+}
+
+.other-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 8px;
+  padding: 6px 6px 6px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--bg-inset);
+}
+
+.other-field input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  outline: none;
+}
+
+.other-field input:placeholder-shown {
+  font-family: inherit;
+  font-size: var(--text-md);
+}
+
+.other-field input::placeholder {
+  color: var(--text-faint);
+}
+
+.other-field:focus-within {
+  border-color: var(--ring, var(--accent-line));
+}
+
+.other-sheet p.other-fine {
+  font-size: var(--text-sm);
+  color: var(--text-faint);
+  overflow-wrap: anywhere;
+}
+
+.other-sheet .form-error {
+  margin: 0 0 14px;
+}
+
+.other-sheet .form-error:has(+ .other-fine) {
+  margin-bottom: 6px;
+}
+
+.other-where {
+  margin-top: 8px;
+  animation: other-in 160ms ease-out;
+}
+
+.other-where code {
+  font-family: var(--font-mono);
+  color: var(--text);
+}
+
+.other-sheet-foot {
+  margin-top: 16px;
+}
+
+.other-sheet .other-sheet-foot {
+  justify-content: space-between;
+}
+
+.other-sheet-foot > .button:only-child {
+  margin-left: auto;
+}
+
+/* Words that unfold more in place: no fill, a small chevron. */
+.other-where-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--text-md);
+  font-weight: var(--weight-strong);
+  cursor: pointer;
+}
+
+.other-where-toggle svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* The first run's quiet row, on a line of its own under Get started, which stays centred. */
+.empty-way-in {
+  display: grid;
+  flex-basis: 100%;
+  justify-items: center;
+  margin-top: var(--space-6);
+}
+
+.empty-way-in > * {
+  width: min(420px, calc(100vw - 32px));
+}
+
+/* Where a chat would be while the other computer's bots aren't there to show: one card, centred
+   in the main area; in one pane, in the rail's list area under its top. */
+.other-screen {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  min-width: 0;
+  padding: 16px;
+}
+
+.other-screen-card {
+  width: min(520px, 100%);
+  animation: other-in 160ms ease-out;
+}
+
+.rail:has(> .rail-cover) > .bot-list {
+  flex: 0 0 auto;
+}
+
+.rail-cover {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+}
+
+@keyframes other-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .other-where,
+  .other-screen-card {
+    animation: none;
+  }
+}
+
+/* Settings › Machines: cards a step apart. A machine's row opens its page from anywhere on it;
+   Switch sits above. */
+.mh-cards > .settings-card + .settings-card,
+.mh-cards > .settings-card + .settings-note + .settings-card {
+  margin-top: 12px;
+}
+
+.mh-row {
+  position: relative;
+}
+
+.mh-open {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mh-open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.mh-open:focus-visible {
+  outline: none;
+}
+
+.mh-open:focus-visible::after {
+  border-radius: var(--radius-sm);
+  outline: 2px solid var(--accent-line);
+}
+
+.mh-open > small {
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.mh-row > .button {
+  position: relative;
+  z-index: 1;
+}
+
+.mh-row > .mh-chev {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--text-faint);
+}
+
+.mh-tag {
+  margin-left: 6px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  /* A tint of the text, so it shows on a card and on the page in both themes. */
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-strong);
+  vertical-align: 1px;
+}
+
+/* A machine's page: its mark and name, tagged where the bots live. */
+.mh-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.mh-head > .other-mark {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+
+.mh-head-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mh-head > .mh-tag {
+  margin-left: 0;
+}
+
+/* Remove, at the end and set apart, as Delete bot… is. */
+.mh-remove {
+  margin: 16px 2px 0;
+}
+
+.mh-removed {
+  margin: 0 0 12px;
+  color: var(--text-muted);
+}
+
+.mh-removed .fr-code {
+  margin-top: 8px;
+}
+
+.mh-runs {
+  margin: -4px 0 12px;
+}
+
+/* Show what runs under a machine's phone: folded, its commands opening under it. */
+.b-settings .facts > div.mh-phone-runs {
+  display: block;
+  min-height: 0;
+  padding: 0 0 14px;
+  border-top: 0;
+}
+
+.mh-remove-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.mh-remove-head .icon-button {
+  flex: none;
+  margin: -4px -6px 0 0;
+}
+
+/* A failed removal's two buttons, full width, one under the other. */
+.mh-failed-actions {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.mh-failed-actions .button {
+  width: 100%;
+}
+
+.mh-only .button {
+  flex: 1;
+}
+
+.mh-only {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}

@@ -150,6 +150,63 @@ async function profile(avatarUrl: string | null = null, throughScreen = false) {
   };
 }
 
+/** A creature picture the engine has saved as the bot's file, and the profile drawn on it. */
+async function onEngine() {
+  const saved = pictureWithChoice(
+    `data:image/png;base64,${creaturePng}`,
+    firstChoice("lantern", "white"),
+  )!;
+  const ui = await profile(saved);
+  runtime.mockReturnValue({ ...runtime(), engine: true });
+  await ui.show(ui.bot);
+  return { ui, saved };
+}
+
+it("on the engine, Change picture opens on the saved creature and saves only over that picture", async () => {
+  const { ui, saved } = await onEngine();
+  expect(ui.host("profile-change-picture").props.accessibilityLabel).toBe(
+    "Change Meadow's picture",
+  );
+  expect(ui.host("profile-edit")).toBeTruthy();
+  await ui.press("profile-change-picture");
+  expect(ui.host("creature-lantern").props.accessibilityState.checked).toBe(true);
+  expect(ui.host("creature-white").props.accessibilityState.checked).toBe(true);
+  expect(ui.host("profile-edit-save").props.disabled).toBe(true);
+  await ui.press("creature-pink");
+  ui.send.mockResolvedValueOnce({ confirmed: true });
+  await ui.press("profile-edit-save");
+  expect(ui.send).toHaveBeenCalledTimes(1);
+  const [cmd] = ui.send.mock.lastCall!;
+  if (cmd.type !== "setBotPicture") throw new Error("Expected a picture save");
+  // The engine compares its file with the picture the editor opened on.
+  expect(cmd).toEqual({
+    type: "setBotPicture",
+    botId: ui.bot.id,
+    stamp: { gatewayId, target },
+    avatar: expect.any(String),
+    expected: pictureDigest(saved),
+    read: pictureDigest(saved),
+  });
+  expect(choiceFromPicture(cmd.avatar)).toMatchObject({ family: "lantern", color: "pink" });
+  expect(ui.text()).not.toContain("profile-edit-save");
+});
+
+it("on the engine, a picture that changed since the editor opened is never saved over", async () => {
+  const { ui } = await onEngine();
+  await ui.press("profile-change-picture");
+  await ui.press("creature-pink");
+  const other = pictureWithChoice(
+    `data:image/png;base64,${creaturePng}`,
+    firstChoice("shellfolk", "blue"),
+  )!;
+  ui.change({ bots: [{ ...ui.bot, avatarUrl: other }] });
+  await ui.press("profile-edit-save");
+  expect(ui.send).not.toHaveBeenCalled();
+  expect(ui.host("profile-edit-error").props.children).toBe(
+    "The picture changed. Open it again to edit the current picture.",
+  );
+});
+
 it.each(["same picture", "changed picture", "admin lost", "different gateway"] as const)(
   "F-037: a picture choice survives a profile reconnect and is checked before Save (%s)",
   async (outcome) => {

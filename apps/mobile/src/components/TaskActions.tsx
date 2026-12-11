@@ -21,7 +21,6 @@ import {
   type ArchivedList,
   type ArchivedTask,
   type Bot,
-  type ClawtrateClient,
   type ClawtrateState,
   type GatewayStamp,
   type Store,
@@ -41,7 +40,7 @@ import {
 } from "react-native";
 import { ClockRow, ScreenFrame } from "./ScreenFrame.tsx";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
-import { rowTime } from "../../../../packages/ui/src/format.ts";
+import { engineMachine, rowTime } from "../../../../packages/ui/src/format.ts";
 import {
   ARCHIVED_WORDS,
   deleteQuestion,
@@ -57,7 +56,7 @@ import {
 import { forgetDeletedTask } from "../deleted-task.ts";
 import { draftKey } from "../drafts.ts";
 import { useOpenedOn } from "../gateway-read.ts";
-import { COMPOSER_WORDS, elsewhere, refusalWords, sendWait } from "../presentation/composer.ts";
+import { elsewhere, refusalWords, sendWait, waitWords } from "../presentation/composer.ts";
 import {
   archivedSheet,
   archivedTaskActions,
@@ -83,6 +82,7 @@ import {
   type TaskSheet,
 } from "../presentation/task-actions.ts";
 import { useRuntime } from "../runtime.ts";
+import type { PhoneClient } from "../engine.ts";
 import { dismissSheet, showSheet as showSystemSheet } from "../system-sheet.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { useSheetAnimation } from "./motion.ts";
@@ -115,9 +115,9 @@ type NameRequest = {
 type NameRequests = ReadonlyMap<string, NameRequest>;
 
 // A list can close before an answer. Its result stays here until that list shows it.
-const namingByClient = new WeakMap<ClawtrateClient, Store<NameRequests>>();
+const namingByClient = new WeakMap<PhoneClient, Store<NameRequests>>();
 
-function taskNameRequests(client: ClawtrateClient): Store<NameRequests> {
+function taskNameRequests(client: PhoneClient): Store<NameRequests> {
   const existing = namingByClient.get(client);
   if (existing) return existing;
   const created = createStore<NameRequests>(new Map());
@@ -507,7 +507,7 @@ export function useTaskActions({
     listed: boolean,
   ) =>
     ask(
-      deleteQuestion(task.title, bot.name, held.active),
+      deleteQuestion(task.title, bot.name, held.active, engineMachine(state.connection)),
       at,
       held,
       "danger",
@@ -665,7 +665,7 @@ export function useTaskActions({
           // As Send does: while the list waits for its gateway, the words stay in the field; and
           // they stay while the list is behind, reads only, or the task is another now.
           const waits = sendWait(at, latest.current.state);
-          if (waits) return COMPOSER_WORDS[waits];
+          if (waits) return waitWords(waits, latest.current.state.connection);
           const why = changed(at, held);
           if (why) return why;
           setRenaming(null);

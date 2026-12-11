@@ -4,6 +4,7 @@ import {
   ClawtrateClient,
   createBridgeSession,
   gatewayStamp,
+  NO_FAST_MODE,
   halfWords,
   type BridgeCommand,
   type ClawtrateState,
@@ -718,12 +719,24 @@ it("F-040 F-211 F-242 F-361: renders partial reads, opens documents, refreshes a
       JSON.stringify(view!.toJSON(), (key, value: unknown) =>
         key === "refreshControl" ? undefined : value,
       );
+    // VoiceOver's Headings rotor stops at Model and Effort, as before they shared a row (#1947),
+    // while Effort loads as well as once it is read: two rows, each a heading (#2210).
+    const headings = () =>
+      view!.root
+        .findAll(
+          (node) =>
+            node.type === ("Text" as ReactTestInstance["type"]) &&
+            node.props.accessibilityRole === "header",
+        )
+        .map((node) => node.children.join(""));
     expect(tree()).toContain("Loading ");
     expect(tree()).toContain("demo/one");
+    expect(headings()).toEqual(expect.arrayContaining(["Model", "Effort"]));
     await act(async () =>
       first.resolve({ config: { agents: { defaults: { thinkingDefault: "medium" } } } }),
     );
     expect(tree()).toContain("Medium");
+    expect(headings()).toEqual(expect.arrayContaining(["Model", "Effort"]));
     expect(tree()).toContain("Couldn't load SOUL.md.");
     expect(tree()).not.toContain(token);
     gateway.handlers["agents.files.get"] = (params) => {
@@ -1116,3 +1129,286 @@ it.each([true, false])(
     }
   },
 );
+
+it("on the engine the profile has no Usage row, since one bot's usage is counts the engine doesn't keep", async () => {
+  const { client, open } = fixture();
+  let view: ReactTestRenderer | undefined;
+  try {
+    const stamp = await open();
+    const session = createBridgeSession(client);
+    const bot = client.state.bots[0]!;
+    const rows = async (engine: boolean) => {
+      runtime.mockReturnValue({
+        client,
+        send: (command: BridgeCommand) => session.apply(command),
+        redact: String,
+        redactExcerpt: String,
+        ...(engine && { engine: true }),
+      });
+      const element = createElement(
+        ThemeContext.Provider,
+        { value: themeFor("dark") },
+        createElement(BotProfile, {
+          bot,
+          state: client.state,
+          stamp,
+          reader: createProfileReader(),
+          visible: true,
+          left: 0,
+          preview: null,
+          onBack: vi.fn(),
+          onRoutines: vi.fn(),
+          onUsage: vi.fn(),
+          onFiles: vi.fn(),
+        }),
+      );
+      await act(async () => {
+        if (view) view.update(element);
+        else view = create(element);
+      });
+      return view!.root
+        .findAll((n) => typeof n.type === "string" && typeof n.props.testID === "string")
+        .map((n) => n.props.testID as string);
+    };
+    vi.spyOn(client, "refreshProfileBot").mockResolvedValue();
+    const engine = await rows(true);
+    expect(engine).not.toContain("profile-usage");
+    expect(engine).toContain("profile-routines");
+    expect(engine).toContain("profile-files");
+    expect(await rows(false)).toContain("profile-usage");
+  } finally {
+    if (view) await act(async () => view!.unmount());
+    client.stop();
+  }
+});
+
+it("F-043 #2074 #2243: a fast-mode press that raced a change to a model without it names that model through the profile's reload, never by its id, until a reconnect", async () => {
+  const { client, open } = fixture(true);
+  let view: ReactTestRenderer | undefined;
+  try {
+    const stamp = await open();
+    vi.spyOn(client, "refreshProfileBot").mockResolvedValue();
+    vi.spyOn(client, "readProfileSettings").mockResolvedValue({
+      model: { text: "demo/one", cut: false },
+      hasOwnModel: true,
+      fast: false,
+      gatewayFast: null,
+      effort: { text: "", cut: false },
+    });
+    // The new model's details come only once released: until then the profile knows its id alone.
+    const named = deferred<void>();
+    const readModel = vi.spyOn(client, "readProfileModel");
+    readModel.mockImplementation(async (_bot, _stamp, ref) => {
+      if (ref.model === "two") await named.promise;
+      return {
+        provider: "demo",
+        id: ref.model,
+        name: ref.model === "one" ? "Garden Large" : "Garden Small",
+        available: true,
+        levels: [],
+        defaultLevel: null,
+        supportsFast: ref.model === "one",
+      };
+    });
+    vi.spyOn(client, "readProfileInstruction").mockResolvedValue(null);
+    vi.spyOn(client, "readProfileSkills").mockResolvedValue({ rows: [], truncated: false });
+    const session = createBridgeSession(client);
+    // As the engine refuses it: another device's change of model has already reached the store.
+    const send = vi.fn(async (command: BridgeCommand) => {
+      if (command.type !== "setBotFastMode") return session.apply(command);
+      client.store.update((state) => ({
+        ...state,
+        bots: state.bots.map((bot) => (bot.id === botId ? { ...bot, model: "demo/two" } : bot)),
+      }));
+      throw new Error(NO_FAST_MODE);
+    });
+    runtime.mockReturnValue({ client, send, redact: String, redactExcerpt: String });
+    function Live() {
+      const state = useSyncExternalStore(client.store.subscribe, client.store.get);
+      return createElement(BotProfile, {
+        bot: state.bots[0]!,
+        state,
+        stamp,
+        left: 0,
+        reader: createProfileReader(),
+        visible: true,
+        preview: null,
+        onBack: vi.fn(),
+        onRoutines: vi.fn(),
+        onUsage: vi.fn(),
+        onFiles: vi.fn(),
+      });
+    }
+    await act(async () => {
+      view = create(
+        createElement(ThemeContext.Provider, { value: themeFor("dark") }, createElement(Live)),
+      );
+    });
+    const byId = (id: string) =>
+      view!.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+    await act(() => until(() => byId("bot-fast-mode").length > 0));
+    await act(async () => byId("bot-fast-mode")[0]!.props.onValueChange(true));
+    await act(() => until(() => byId("bot-fast-mode-refused").length > 0));
+    expect(byId("bot-fast-mode")).toHaveLength(0);
+    const refusal = () => byId("bot-fast-mode-refused")[0]?.props.children as string | undefined;
+    expect(refusal()).toBe(
+      "This model doesn't offer fast mode. To use fast mode, choose a model that offers it.",
+    );
+    await act(async () => named.resolve());
+    await act(() => until(() => refusal()?.startsWith("Garden Small") === true));
+    expect(refusal()).toBe(
+      "Garden Small doesn't offer fast mode. To use fast mode, choose a model that offers it.",
+    );
+    // A reconnect reads the profile again, and what it read before the refusal no longer holds.
+    await act(async () =>
+      client.store.update((state) => ({
+        ...state,
+        connection: { ...state.connection, connectedAt: state.connection.connectedAt! + 1 },
+      })),
+    );
+    const readsOfTwo = () => readModel.mock.calls.filter(([, , ref]) => ref.model === "two").length;
+    await act(() => until(() => readsOfTwo() > 1));
+    await act(() => until(() => view!.root.findAllByProps({ value: "Garden Small" }).length > 0));
+    expect(byId("bot-fast-mode-refused")).toHaveLength(0);
+  } finally {
+    await act(async () => view?.unmount());
+    client.stop();
+  }
+});
+
+it("on the engine, the profile names the model, shows no Effort it doesn't report, shows the bot's own skill with its text and the agent's with one line", async () => {
+  const { client, open } = fixture();
+  let view: ReactTestRenderer | undefined;
+  try {
+    const stamp = await open();
+    // What `engine-profile.ts` answers: the engine's model by its name, a skill with no state.
+    vi.spyOn(client, "refreshProfileBot").mockResolvedValue();
+    vi.spyOn(client, "readProfileSettings").mockResolvedValue({
+      model: { text: "codex/garden-small", cut: false },
+      hasOwnModel: true,
+      fast: false,
+      gatewayFast: null,
+      effort: { text: "", cut: false },
+    });
+    vi.spyOn(client, "readProfileModel").mockResolvedValue({
+      provider: "codex",
+      id: "garden-small",
+      name: "Garden Small",
+      available: true,
+      levels: [],
+      defaultLevel: null,
+      supportsFast: false,
+    });
+    vi.spyOn(client, "readProfileInstruction").mockResolvedValue({ text: "Water.", cut: false });
+    vi.spyOn(client, "readProfileSkills").mockResolvedValue({
+      rows: [
+        {
+          key: "prune",
+          name: { text: "prune", cut: false },
+          description: { text: "Cuts back what has overgrown.", cut: false },
+          enabled: null,
+          hasCard: true,
+          path: null,
+        },
+        {
+          key: "seed",
+          name: { text: "seed", cut: false },
+          description: { text: "Sows the next row.", cut: false },
+          enabled: null,
+          hasCard: false,
+          path: null,
+        },
+      ],
+      truncated: false,
+    });
+    const card = vi
+      .spyOn(client, "readProfileSkillCard")
+      .mockResolvedValue({ text: "Cut back to the second bud.", cut: false });
+    // The bot's agent, as the engine's accounts bind it.
+    client.store.update((state) => ({
+      ...state,
+      accounts: {
+        ...state.accounts,
+        bindings: [{ ...state.accounts.bindings[0]!, botId, provider: "claude" }],
+      },
+    }));
+    const file = vi.spyOn(client, "readProfileSkillFile");
+    const session = createBridgeSession(client);
+    runtime.mockReturnValue({
+      client,
+      send: session.apply.bind(session),
+      redact: String,
+      redactExcerpt: String,
+      engine: true,
+    });
+    function Live() {
+      const state = useSyncExternalStore(client.store.subscribe, client.store.get);
+      return createElement(BotProfile, {
+        bot: { ...state.bots[0]!, model: "garden-small" },
+        state,
+        stamp,
+        left: 0,
+        reader: createProfileReader(),
+        visible: true,
+        preview: null,
+        onBack: vi.fn(),
+        onRoutines: vi.fn(),
+        onUsage: vi.fn(),
+        onFiles: vi.fn(),
+      });
+    }
+    await act(async () => {
+      view = create(
+        createElement(ThemeContext.Provider, { value: themeFor("dark") }, createElement(Live)),
+      );
+    });
+    const tree = () =>
+      JSON.stringify(view!.toJSON(), (key, value: unknown) =>
+        key === "refreshControl" ? undefined : value,
+      );
+    await act(() => until(() => tree().includes("Garden Small")));
+    const value = view!.root.find(
+      (node) => typeof node.type === "string" && node.props.testID === "profile-model-value",
+    );
+    expect(value.props.children).toBe("Garden Small");
+    expect(tree()).not.toContain('"Effort"');
+    expect(tree()).not.toContain("bot-fast-mode");
+    const openSkill = (label: string) =>
+      act(async () =>
+        view!.root
+          .find(
+            (node) =>
+              node.type === ("Pressable" as ReactTestInstance["type"]) &&
+              node.props.accessibilityLabel === label,
+          )
+          .props.onPress({ nativeEvent: {} }),
+      );
+    const back = () =>
+      act(async () =>
+        view!.root
+          .find(
+            (node) =>
+              node.type === ("BackButton" as ReactTestInstance["type"]) &&
+              node.props.label === "Back to profile",
+          )
+          .props.onPress({ nativeEvent: {} }),
+      );
+    expect(tree()).not.toContain("Status unavailable");
+    // The bot's own: its name, description and text, read from the engine.
+    await openSkill("prune, Cuts back what has overgrown.");
+    await act(() => until(() => tree().includes("Cut back to the second bud.")));
+    expect(tree()).toContain("Use when…");
+    expect(card).toHaveBeenCalledExactlyOnceWith(botId, stamp, "prune");
+    await back();
+    // The agent's own: its name and description, and one grey line; nothing is read for it.
+    await openSkill("seed, Sows the next row.");
+    expect(tree()).toContain("Sows the next row.");
+    expect(tree()).toContain("One of Claude Code's own skills. Its text stays with Claude Code.");
+    expect(tree()).not.toContain("doesn't include instructions");
+    expect(card).toHaveBeenCalledOnce();
+    expect(file).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => view?.unmount());
+    client.stop();
+  }
+});

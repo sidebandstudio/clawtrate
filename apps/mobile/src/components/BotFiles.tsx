@@ -43,7 +43,7 @@ function BotFile({
   onScreen: boolean;
   fill: boolean;
 }) {
-  const { send, client, shareFile, previews, redact } = useRuntime();
+  const { send, client, shareFile, previews, redact, engine } = useRuntime();
   const { c } = useTheme();
   const [phase, setPhase] = useState<BotFilePhase>({ status: "ready" });
   // A row that has left the screen reads nothing more and opens no sheet. It is marked gone in
@@ -59,7 +59,7 @@ function BotFile({
   const [previewReading, setPreviewReading] = useState(false);
   const opener = useRef<ComponentRef<typeof Pressable>>(null);
   const [previewError, setPreviewError] = useState<{ note: string; retry: boolean } | null>(null);
-  const view = botFileView(file, phase, canLoad);
+  const view = botFileView(file, phase, canLoad, engine);
   const size = file.sizeBytes === null ? "" : fileSize(file.sizeBytes);
 
   const { artifactId, name } = file;

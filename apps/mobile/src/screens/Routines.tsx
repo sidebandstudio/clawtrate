@@ -44,8 +44,10 @@ import {
   toggleRoutine,
   type RoutineActionTarget,
 } from "../presentation/routines.ts";
+import { notAvailable } from "../not-available.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
+import { engineMachine } from "../../../../packages/ui/src/format.ts";
 
 function useRoutineRead<T>(
   key: string | null,
@@ -84,7 +86,7 @@ export function Routines({
 }) {
   const { c } = useTheme();
   const foldedBar = useFoldedVerticalBar(!covered);
-  const { client, send, redact, redactExcerpt } = useRuntime();
+  const { client, send, redact, redactExcerpt, engine } = useRuntime();
   const { connection, routines } = state;
   const scoped = routines.omitted > 0;
   const drawn = shownStamp(connection);
@@ -102,13 +104,24 @@ export function Routines({
   if (connection.connectedAt !== hello.at || routines.listedOn !== hello.listedOn)
     setHello({ at: connection.connectedAt, listedOn: routines.listedOn, stale });
   const listConnection = JSON.stringify([drawn, bot.id]);
+  // The engine lists no routines by itself: the page asks, and a refusal is its one quiet line.
+  const [engineList] = useKeyedRead(
+    engine && routines.status === "idle" ? listConnection : null,
+    () => send({ type: "refreshRoutines" }),
+  );
+  const notYet =
+    engineList.status === "error" ? notAvailable("Routines", engineList.error, true) : null;
   const [botRead, retryBot] = useRoutineRead(
     scoped && connection.status === "connected" && connection.gatewayId !== null && !stale
       ? JSON.stringify([listConnection, routines.revision])
       : null,
     () => {
       if (!sameRoutineConnection(drawn, client.store.get()))
-        return Promise.reject(new Error("The connection to the gateway changed."));
+        return Promise.reject(
+          new Error(
+            `The connection to ${engineMachine(client.store.get().connection) ?? "the gateway"} changed.`,
+          ),
+        );
       return send({ type: "readBotRoutines", botId: bot.id });
     },
     covered,
@@ -122,6 +135,7 @@ export function Routines({
     bot.id,
     botRead,
     keptList?.key === listConnection ? keptList.value : undefined,
+    engineMachine(connection),
   );
   const confirmed =
     connection.gatewayId !== null &&
@@ -198,10 +212,18 @@ export function Routines({
           <Retry
             text={list.error.text}
             reason={list.error.reason}
+            thing="Routines"
+            plural
             onPress={list.error.scoped ? retryBot : refresh}
           />
         )}
-        {content}
+        {notYet ? (
+          <Txt color="text-muted" testID="routines-not-yet">
+            {notYet}
+          </Txt>
+        ) : (
+          content
+        )}
       </ScrollView>
     </ScreenFrame>
   );
@@ -210,7 +232,7 @@ export function Routines({
       {list.loading && <Txt>Loading routines…</Txt>}
       {list.empty && <EmptyPane testID="routines-empty" {...ROUTINES_EMPTY} />}
       {list.rows.map((row, index) => {
-        const words = routineRow(row, now, redact, redactExcerpt);
+        const words = routineRow(row, now, redact, redactExcerpt, engineMachine(connection));
         const hasNextTime = words.status === null && row.nextRunAt !== null;
         return (
           <ClockRow key={row.id} clear={index === 0}>
@@ -299,10 +321,10 @@ function RoutineDetail({
   covered: boolean;
 }) {
   const { c } = useTheme();
-  const { client, send, redact, redactExcerpt } = useRuntime();
+  const { client, send, redact, redactExcerpt, engine } = useRuntime();
   const { id } = routine;
   const { connection } = state;
-  const words = routineRow(routine, now, redact, redactExcerpt);
+  const words = routineRow(routine, now, redact, redactExcerpt, engineMachine(connection));
   const target = listed && confirmed ? routineActionTarget(state, routine) : null;
   const drawn = shownStamp(connection);
   const [change, setChange] = useState<{
@@ -351,7 +373,11 @@ function RoutineDetail({
     connection.status === "connected" && listed && confirmed && !gone ? readKey : null,
     () => {
       if (!sameRoutineConnection(drawn, client.store.get()))
-        return Promise.reject(new Error("The connection to the gateway changed."));
+        return Promise.reject(
+          new Error(
+            `The connection to ${engineMachine(client.store.get().connection) ?? "the gateway"} changed.`,
+          ),
+        );
       return send({ type: "readRoutineRuns", id, offset: 0 });
     },
     covered,
@@ -463,7 +489,12 @@ function RoutineDetail({
         </Txt>
       )}
       {first.status === "error" && (
-        <Retry text="Couldn't load runs." reason={first.error} onPress={retry} />
+        <Retry
+          text="Couldn't load runs."
+          reason={first.error}
+          thing="Run history"
+          onPress={retry}
+        />
       )}
       {history && (
         <>
@@ -472,7 +503,8 @@ function RoutineDetail({
           )}
           {history.runs.map((run) => {
             const at = runTime(run.runAt, now, viewerZone());
-            const outcome = runOutcome(run);
+            // On the engine a run that sent its message says it started, not how the turn went.
+            const outcome = runOutcome(run, engine === true);
             const how = redactExcerpt(outcome.text);
             const key = runKey(run.jobId, run.runId, run.runAt);
             return (
@@ -491,7 +523,12 @@ function RoutineDetail({
             );
           })}
           {page?.error ? (
-            <Retry text="Couldn't load older runs." reason={page.error} onPress={loadOlder} />
+            <Retry
+              text="Couldn't load older runs."
+              reason={page.error}
+              thing="Run history"
+              onPress={loadOlder}
+            />
           ) : (
             !gone &&
             history.nextOffset !== null && (
@@ -656,13 +693,20 @@ function Row({
 function Retry({
   text,
   reason,
+  thing,
+  plural = false,
   onPress,
 }: {
   text: string;
   reason: string | null;
+  /** What the page calls what failed, for the engine's refusal (`not-available.ts`). */
+  thing: string;
+  plural?: boolean;
   onPress: () => void;
 }) {
   const { redact } = useRuntime();
+  const quiet = notAvailable(thing, reason, plural);
+  if (quiet) return <Txt color="text-muted">{quiet}</Txt>;
   return (
     <View style={{ gap: S["space-2"] }}>
       <Txt accessibilityRole="alert">{reason ? `${text} ${redact(reason)}` : text}</Txt>

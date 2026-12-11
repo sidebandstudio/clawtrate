@@ -148,6 +148,18 @@ export const CUT_WORDS = {
   live: "Only the start shows until the reply ends.",
 } as const;
 
+/** The same words on the engine, where there is no gateway to name. */
+export const ENGINE_CUT_WORDS = {
+  ...CUT_WORDS,
+  gone: "This message is no longer there.",
+  gatewayCut: "Only the start of this message came through.",
+  changed: "This conversation changed first. Try again.",
+} as const;
+
+/** The cut words for where the message was read: the engine's, or the gateway's. */
+export const cutWords = (engine: boolean | undefined) =>
+  engine === true ? ENGINE_CUT_WORDS : CUT_WORDS;
+
 /** A text as shown, without the note the gateway put after a text it cut, when it is there. */
 const withoutNote = (text: string, clipped: boolean | undefined) =>
   clipped && text.endsWith(GATEWAY_CUT_NOTE) ? text.slice(0, -GATEWAY_CUT_NOTE.length) : text;
@@ -209,20 +221,25 @@ export async function wholeMessageText(
     text: string;
     cut?: CutRef | undefined;
   },
-  reads: { read(itemId: string): Promise<TranscriptItem | null> } | null,
+  reads: {
+    read(itemId: string): Promise<TranscriptItem | null>;
+    /** Read from the engine: its own words. */
+    readonly engine?: boolean | undefined;
+  } | null,
 ): Promise<string> {
   const cut = message.cut;
   if (!cut) return message.text;
-  if (!reads) throw new Error(CUT_WORDS.gone);
+  const words = cutWords(reads?.engine);
+  if (!reads) throw new Error(words.gone);
   const item = await reads.read(cut.itemId);
-  if (item === null) throw new Error(CUT_WORDS.gone);
+  if (item === null) throw new Error(words.gone);
   const whole = wholeOf(item, {
     ...message,
     messageId: cut.messageId,
     clipped: cut.clipped,
     part: cut.part,
   });
-  if (whole === null) throw new Error(CUT_WORDS.gone);
-  if (whole.clipped) throw new Error(CUT_WORDS.gatewayCut);
+  if (whole === null) throw new Error(words.gone);
+  if (whole.clipped) throw new Error(words.gatewayCut);
   return whole.text;
 }

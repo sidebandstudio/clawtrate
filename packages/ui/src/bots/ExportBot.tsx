@@ -20,6 +20,8 @@ import {
   CHANGED_SINCE,
   CHOOSE_HEADING,
   EXPORT_INTRO,
+  ENGINE_EXPORT_INTRO,
+  engineChangedSince,
   EXPORT_WARNING,
   exportFacts,
   exportFileLine,
@@ -77,12 +79,15 @@ export function ExportBot({
   bot,
   accounts,
   version,
+  on,
   onClose,
 }: {
   bot: { id: string; name: string };
   accounts: GatewayAccount[];
   /** This app's version, for the file's `writtenBy`. */
   version: string;
+  /** On the engine, the machine the bot lives on. */
+  on?: string | undefined;
   onClose: () => void;
 }) {
   const bridge = useBridge();
@@ -198,7 +203,11 @@ export function ExportBot({
   let body: ReactNode;
   let foot: ReactNode;
   if (phase.at === "reading") {
-    body = <Wait>Reading {bot.name} from the gateway…</Wait>;
+    body = (
+      <Wait>
+        Reading {bot.name} from {on ?? "the gateway"}…
+      </Wait>
+    );
     foot = (
       <div className="b-actions b-delete-actions">
         <button type="button" className="button" data-variant="quiet" onClick={close}>
@@ -261,10 +270,13 @@ export function ExportBot({
     const facts = exportFacts(read, accounts, picture);
     body = (
       <>
-        <p className="b-hint b-export-intro">{EXPORT_INTRO}</p>
+        {/* Only the engine's read names a default: there, no gateway is named. */}
+        <p className="b-hint b-export-intro">
+          {read.defaultModel !== undefined ? ENGINE_EXPORT_INTRO : EXPORT_INTRO}
+        </p>
         {phase.at === "review" && phase.changed && (
           <Note tone="warn" testId="export-changed">
-            <p>{CHANGED_SINCE}</p>
+            <p>{read.defaultModel !== undefined ? engineChangedSince(read.name) : CHANGED_SINCE}</p>
           </Note>
         )}
         <h3 className="b-group">{HOLDS_HEADING}</h3>
@@ -322,7 +334,8 @@ export function ExportBot({
                       })
                     }
                   />
-                  <span>{exportFileLine(file, state)}</span>
+                  {/* Only the engine's read names a default: there, no gateway is named. */}
+                  <span>{exportFileLine(file, state, read.defaultModel !== undefined)}</span>
                 </label>{" "}
                 <InfoTip
                   id={`b-export-file-${file === "AGENTS.md" ? "agents" : "soul"}`}
@@ -361,7 +374,7 @@ export function ExportBot({
           disabled={busy}
           onClick={() => load({ key: shownBytesKey(read, [...chosen]) })}
         >
-          Reload from gateway
+          Reload from {on ?? "gateway"}
         </button>
         <button
           type="button"

@@ -1,8 +1,13 @@
 // The build fixes each track’s optional address, the build’s own release date and its commit.
 
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { TEAM_ID_PATTERN, VERSION_PATTERN } from "../../../packages/engine/src/version.ts";
 import { buildAddressProblem } from "../src/main/update/address.ts";
+import type { EnginePackage, EnginePackageFile } from "../src/main/engine-package.ts";
 
+import { REPOSITORY } from "./beta-files.ts";
+import { ENGINE_TARGETS } from "./engine-pins.ts";
 import { macSigningRequested, windowsSigningRequested } from "./signing.ts";
 
 export type Env = Record<string, string | undefined>;
@@ -26,6 +31,89 @@ export function updateDefines(env: Env, now: Date): Record<string, string> {
     __CLAWTRATE_RELEASE_DATE__: JSON.stringify(releaseDate(env, now)),
     __CLAWTRATE_COMMIT__: JSON.stringify(buildCommit(env)),
   };
+}
+
+/** The largest engine-feed.json the engine reads (packages/engine/src/update.ts, MAX_FEED_BYTES). */
+export const ENGINE_FEED_LIMIT = 16 * 1024;
+/**
+ * The largest tarball the engine's update and the app's install take (MAX_PACKAGE_BYTES there,
+ * PACKAGE_SIZE_LIMIT in packages/machines).
+ */
+export const ENGINE_PACKAGE_LIMIT = 256 * 1024 * 1024;
+
+/**
+ * The engine the app bundles, and the engine package its release ships beside it. The bundled
+ * engine's version and team are CLAWTRATE_ENGINE_VERSION and CLAWTRATE_ENGINE_TEAM_ID: with no
+ * version the engine says it runs from source, and with no team it checks none. The package is
+ * the staged engine-feed.json that CLAWTRATE_ENGINE_FEED names, as JSON text the main bundle
+ * carries whole (src/main/engine-package.ts), or null with none; a feed that is not this release's
+ * four tarballs stops the build.
+ */
+export function engineDefines(
+  env: Env,
+  read: (path: string) => string = (path) => readFileSync(path, "utf8"),
+): Record<string, string> {
+  const version = env.CLAWTRATE_ENGINE_VERSION?.trim() || undefined;
+  const team = env.CLAWTRATE_ENGINE_TEAM_ID?.trim() || "";
+  if (version !== undefined && !VERSION_PATTERN.test(version))
+    throw new Error(`CLAWTRATE_ENGINE_VERSION is not a version: ${JSON.stringify(version)}.`);
+  if (team && !TEAM_ID_PATTERN.test(team))
+    throw new Error(`CLAWTRATE_ENGINE_TEAM_ID is not a team identifier: ${JSON.stringify(team)}.`);
+  const feed = env.CLAWTRATE_ENGINE_FEED?.trim() || undefined;
+  const pkg = feed === undefined ? null : enginePackage(feed, read(feed), version);
+  return {
+    ...(version === undefined ? {} : { __CLAWTRATE_ENGINE_VERSION__: JSON.stringify(version) }),
+    __CLAWTRATE_ENGINE_TEAM_ID__: JSON.stringify(team),
+    __CLAWTRATE_ENGINE_PACKAGE__: pkg === null ? "null" : JSON.stringify(JSON.stringify(pkg)),
+  };
+}
+
+/**
+ * The package an engine feed describes: its version and, for each of the four targets, the
+ * tarball's address on that version's release, its size and its SHA-256. Throws naming the
+ * first thing that is not so, or a version other than the build's.
+ */
+export function enginePackage(
+  path: string,
+  text: string,
+  version: string | undefined,
+): EnginePackage {
+  const refuse = (why: string): never => {
+    throw new Error(`CLAWTRATE_ENGINE_FEED (${path}) ${why}.`);
+  };
+  let feed: { format?: unknown; version?: unknown; files?: unknown };
+  try {
+    feed = JSON.parse(text) as typeof feed;
+  } catch {
+    return refuse("is not JSON");
+  }
+  if (version === undefined) refuse("needs CLAWTRATE_ENGINE_VERSION");
+  if (feed.format !== 1) refuse("is not format 1");
+  if (feed.version !== version) refuse(`is not for version ${version}`);
+  const files = feed.files;
+  if (typeof files !== "object" || files === null || Array.isArray(files))
+    return refuse("lists no files");
+  const listed = Object.keys(files).sort();
+  if (listed.join() !== [...ENGINE_TARGETS].sort().join())
+    refuse(`must list exactly ${ENGINE_TARGETS.join(", ")}`);
+  const checked: Partial<Record<(typeof ENGINE_TARGETS)[number], EnginePackageFile>> = {};
+  for (const target of ENGINE_TARGETS) {
+    const file = (files as Record<string, { url?: unknown; size?: unknown; sha256?: unknown }>)[
+      target
+    ]!;
+    const url = `https://github.com/${REPOSITORY}/releases/download/v${version}/clawtrate-engine-${version}-${target}.tar.gz`;
+    if (file?.url !== url) refuse(`must give ${target}'s address as ${url}`);
+    if (
+      !Number.isSafeInteger(file.size) ||
+      (file.size as number) <= 0 ||
+      (file.size as number) > ENGINE_PACKAGE_LIMIT
+    )
+      refuse(`must give ${target}'s size as a whole number from 1 to ${ENGINE_PACKAGE_LIMIT}`);
+    if (typeof file.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(file.sha256))
+      refuse(`must give ${target}'s SHA-256 as 64 lower-case hex digits`);
+    checked[target] = { url, size: file.size as number, sha256: file.sha256 as string };
+  }
+  return { version: version!, files: checked as EnginePackage["files"] } satisfies EnginePackage;
 }
 
 /** The commit the build is made from, CLAWTRATE_COMMIT when it is a full one, for support. */

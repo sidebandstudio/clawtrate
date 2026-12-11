@@ -4,6 +4,8 @@
 // actions are the action cards' (./actions); its approvals, questions and
 // messages between bots are the cards' own (./cards).
 
+import { requestAgentsPage } from "./setup/agents-page.ts";
+import { AGENT_FACTS, FIRST_RUN_WORDS as FR } from "./setup/first-run-words.ts";
 import { GetHelpButton, useOpenHelp } from "./GetHelp.tsx";
 import {
   echoesRunError,
@@ -30,6 +32,7 @@ import {
   steersMayRun,
   stoppedWithLines,
   turnErrorOf,
+  type Resend,
 } from "./live.ts";
 import { requestBotSettings } from "./bots/settings-request.ts";
 import { WithDrafts } from "./cards/DraftCard.tsx";
@@ -209,7 +212,7 @@ export function RunEnding({
   const bridge = useBridge();
   const announce = useAnnounce();
   const openHelp = useOpenHelp();
-  const { bots, connection, computerUseUndo } = useClawtrateState();
+  const { bots, connection, computerUseUndo, accounts } = useClawtrateState();
   const [dismissed, setDismissed] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
@@ -325,9 +328,53 @@ export function RunEnding({
   }
   // A send the gateway refused already says so under your message.
   if (run.error?.kind === "not-started") return null;
+  // On the engine, a turn its agent couldn't run, not there or signed out: why, and the one way on,
+  // the first-run page at that agent's row.
+  const agent =
+    connection?.engine === true
+      ? accounts.bindings.find((each) => each.botId === bot.id)?.provider
+      : undefined;
+  const missing = run.error?.kind === "not-found";
+  if (
+    connection?.engine === true &&
+    (agent === "claude" || agent === "codex") &&
+    (missing || run.error?.kind === "not-signed-in")
+  ) {
+    const where = connection.computer ?? "this computer";
+    const name = AGENT_FACTS[agent].name;
+    return (
+      <div className="card fr-notice" data-testid="agent-missing" data-run={run.id}>
+        <p className="fr-name">{FR.cantAnswer(bot.name)}</p>
+        <p className="fr-line">{missing ? FR.notOn(name, where) : FR.notSignedInOn(name, where)}</p>
+        {connection.canAdmin && (
+          <div className="fr-acts">
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              data-variant="primary"
+              onClick={() => requestAgentsPage(agent)}
+            >
+              {missing ? FR.setUp : FR.signIn}
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
   // A message the gateway couldn't run: why, and the ways forward (#663).
-  const { notRun, repeated, cause, title, retry, resend, reason, details, resentAway } =
-    turnErrorOf(run, ending, transcript, taskKey, bot.name);
+  const error = turnErrorOf(run, ending, transcript, taskKey, bot.name, connection ?? undefined);
+  // A turn the engine's agent wouldn't run on its model, effort or speed: the engine's words, once.
+  const refused = connection?.engine === true && run.error?.kind === "model-refused";
+  const { notRun, repeated, cause, title, reason, details, resentAway, ...planned } = refused
+    ? { ...error, reason: run.error?.message ?? error.reason, details: null }
+    : error;
+  // On the engine, Try again sends the run's own message again, with its links and files, from
+  // what the engine holds: what this device still holds of it doesn't matter there.
+  const again = connection?.engine === true && run.anchorItemId ? run.anchorItemId : null;
+  const resend: Resend | null =
+    again === null ? planned.resend : { kind: "again", messageId: again };
+  const retry = again === null ? planned.retry : null;
   if (resentAway) return null;
   const computerUse = cause?.kind === "computer-use-timeout";
   const canAdmin =
@@ -343,7 +390,9 @@ export function RunEnding({
     !run.retryGatewayChanged &&
     (undoExpiresAt !== null ||
       (known ?? (run.computerUseReadback === "already-off" ? "off" : null)) === "off");
-  const repair = computerUse && repeated && !computerUseOff && !run.retryGatewayChanged;
+  // Turning Computer Use off is the gateway's setting: the engine has none to change.
+  const repair =
+    computerUse && repeated && !computerUseOff && !run.retryGatewayChanged && !connection?.engine;
   // Off with no Put back left (its receipt was lost, another writer turned it off, or its week
   // ended): a new change can turn it on again.
   const turnBackOn = computerUse && computerUseOff && !undo;
@@ -414,6 +463,12 @@ export function RunEnding({
     Boolean(openHelp) &&
     !run.retryGatewayChanged &&
     (ending.kind === "not-run" || ending.kind === "failed" || ending.kind === "gateway-timeout");
+  const helpButton = helpable && (
+    <GetHelpButton
+      subject={{ botId: bot.id, run: { key: taskKey, runId: run.id } }}
+      quiet={false}
+    />
+  );
   const tryFirst = !repeated && (cause?.kind === "other" || cause?.kind === "computer-use-timeout");
   const wayButton = (way: (typeof ways)[number]) => (
     <button
@@ -427,7 +482,8 @@ export function RunEnding({
     </button>
   );
   const requestId = run.requestId ?? null;
-  const raw = run.error?.raw;
+  // The engine keeps a failed turn's sentence, never its program's raw output: no Raw there.
+  const raw = connection?.engine === true ? undefined : run.error?.raw;
   const showDetails = Boolean(requestId || raw || details);
   const showRaw = (open: boolean) => {
     setRawOpen(open);
@@ -473,8 +529,15 @@ export function RunEnding({
         title="Dismiss this error"
         onClick={() => {
           toggle(true);
-          if (notRun && (retry?.kind === "retained" || retry?.kind === "again"))
-            void bridge.send({ type: "dismissNotRun", key: taskKey, runId: run.id });
+          // On the engine, a message that never ran is removed with its card.
+          if (notRun && (again !== null || retry?.kind === "retained" || retry?.kind === "again"))
+            void bridge.send({
+              type: "dismissNotRun",
+              key: taskKey,
+              runId: run.id,
+              // Held to the engine the card was drawn from, as its other writes are.
+              ...(again !== null ? { stamp: gatewayStamp(connection) } : {}),
+            });
         }}
       >
         <CloseIcon />
@@ -676,24 +739,21 @@ export function RunEnding({
               Turn it back on
             </button>
           )}
-          {requestId && (
-            <button
-              type="button"
-              className="button"
-              data-size="sm"
-              data-variant="quiet"
-              onClick={() => void copyRequest()}
-            >
-              Copy request ID
-            </button>
-          )}
+          {requestId && helpButton}
           {(helpable || showDetails) && (
             <span className="turn-error-actions-group">
-              {helpable && (
-                <GetHelpButton
-                  subject={{ botId: bot.id, run: { key: taskKey, runId: run.id } }}
-                  quiet={false}
-                />
+              {requestId ? (
+                <button
+                  type="button"
+                  className="button"
+                  data-size="sm"
+                  data-variant="quiet"
+                  onClick={() => void copyRequest()}
+                >
+                  Copy request ID
+                </button>
+              ) : (
+                helpButton
               )}
               {showDetails && (
                 <button

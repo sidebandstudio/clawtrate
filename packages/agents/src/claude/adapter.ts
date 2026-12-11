@@ -1,0 +1,197 @@
+// Claude Code, driven through Anthropic's Agent SDK on the person's own installed `claude`.
+
+import { randomUUID } from "node:crypto";
+import type {
+  AgentAdapter,
+  AgentCapabilities,
+  AgentLook,
+  AgentModel,
+  AgentSession,
+  LookInput,
+  NameTaskInput,
+  OpenSessionInput,
+  ProgramLaunch,
+  SignInInput,
+} from "../adapter.ts";
+import { COULD_NOT_LOOK } from "../adapter.ts";
+import type { Clock } from "../clock.ts";
+import { SYSTEM_CLOCK } from "../codex/rpc.ts";
+import { MODELS_READ_MS } from "../models.ts";
+import { nameOf, runProgram, spawnProgram, withDeadline, type StartProgram } from "../name.ts";
+import { readClaudeStatus } from "./status.ts";
+import {
+  CLAUDE_PERMISSION_MODES,
+  CLAUDE_SIGN_IN,
+  CLAUDE_SIGN_IN_AWAY,
+  claudeEnv,
+  claudeNameCall,
+  claudeNameOf,
+  findClaude,
+  hasManagedToolServers,
+  loadQuery,
+  modelsQueryOptions,
+  NO_SESSION_PERSISTENCE_REFUSED,
+  SIGN_IN_BROWSER,
+  type RunQuery,
+} from "./launch.ts";
+import { readClaudeModels } from "./models.ts";
+import { ClaudeSession } from "./session.ts";
+
+export interface ClaudeAdapterOptions {
+  /** Claude Code's program, when not the `claude` on the session's PATH. */
+  readonly claudePath?: string;
+  /** Stands in for the SDK's `query`; tests give a recording's. */
+  readonly run?: RunQuery;
+  /** Where a tool server Claude Code could not reach is reported, by name only. */
+  readonly log?: (line: string) => void;
+  /** Makes each user message's uuid; tests give a recording's. */
+  readonly newUuid?: () => string;
+  /** Starts the program a task's name is asked of, and a look's checks; tests give a stand-in. */
+  readonly startProgram?: StartProgram;
+  /** Where an administrator's tool-server file would be; tests give their own. */
+  readonly managedToolServersPath?: string;
+  /** Times the look's wait for the models and a session's changes; tests give their own. */
+  readonly clock?: Clock;
+  /** The system the look's checks run on; tests give their own. */
+  readonly platform?: NodeJS.Platform;
+}
+
+const CAPABILITIES: AgentCapabilities = {
+  canSteer: true,
+  canResumeAfterRestart: true,
+  permissionModes: CLAUDE_PERMISSION_MODES,
+  hasSpeedOption: true,
+};
+
+export class ClaudeAdapter implements AgentAdapter {
+  readonly kind = "claude";
+  readonly #options: ClaudeAdapterOptions;
+
+  constructor(options: ClaudeAdapterOptions = {}) {
+    this.#options = options;
+  }
+
+  capabilities(): AgentCapabilities {
+    return CAPABILITIES;
+  }
+
+  /** Fails when there is no `claude` to start. */
+  async openSession(input: OpenSessionInput): Promise<AgentSession> {
+    const executable = await findClaude(input.env, this.#options.claudePath);
+    const run = this.#options.run ?? (await loadQuery());
+    const log = this.#options.log ?? ((line: string) => console.warn(line));
+    const newUuid = this.#options.newUuid ?? randomUUID;
+    const clock = this.#options.clock ?? SYSTEM_CLOCK;
+    return new ClaudeSession(input, { executable, run, log, newUuid, clock });
+  }
+
+  /**
+   * `claude --version` and `claude auth status --json` of the `claude` a session would start, then,
+   * once signed in and when `readModels` says so, its models, from a query opened only to ask for
+   * them: a program the look would not otherwise start. Signed out on macOS, the keychain list too.
+   */
+  async look(input: LookInput): Promise<AgentLook> {
+    const executable = await findClaude(input.env, this.#options.claudePath).catch(() => undefined);
+    if (executable === undefined) return { found: false };
+    const start = this.#options.startProgram ?? spawnProgram;
+    const env = claudeEnv(input.env, input.home);
+    const status = await readClaudeStatus(
+      executable,
+      async (command, args, waitMs) => {
+        const call = { command, args, cwd: input.cwd, env, stdin: "" };
+        // A command with a wait of its own is ended at it, or when the look is.
+        const cut = new AbortController();
+        const stop = (): void => cut.abort();
+        input.signal.addEventListener("abort", stop, { once: true });
+        if (input.signal.aborted) stop();
+        if (waitMs !== undefined)
+          void (this.#options.clock ?? SYSTEM_CLOCK).sleep(waitMs).then(stop);
+        try {
+          const { code, stdout } = await runProgram(start, call, "Claude Code", cut.signal);
+          return { exitCode: code ?? -1, stdout };
+        } finally {
+          input.signal.removeEventListener("abort", stop);
+        }
+      },
+      this.#options.platform,
+    );
+    if (status.signedIn === null) return COULD_NOT_LOOK;
+    const seen = {
+      ...(status.version === undefined ? {} : { version: status.version }),
+      signedIn: status.signedIn,
+      ...(status.plan === undefined ? {} : { plan: status.plan }),
+    };
+    const wanted = input.readModels?.(seen) ?? true;
+    const models =
+      wanted && status.signedIn && !input.signal.aborted
+        ? await this.#models(input, executable)
+        : undefined;
+    return {
+      found: true,
+      signedIn: status.signedIn,
+      ...(status.signedOutBecause === undefined
+        ? {}
+        : { signedOutBecause: status.signedOutBecause }),
+      ...(status.plan === undefined ? {} : { plan: status.plan }),
+      ...(models === undefined ? {} : { models }),
+    };
+  }
+
+  /**
+   * The models a query of `executable` reports; none when it gives none, or none within
+   * `MODELS_READ_MS`, when its query is closed.
+   */
+  async #models(input: LookInput, executable: string): Promise<AgentModel[] | undefined> {
+    const limit = new AbortController();
+    const stop = () => limit.abort();
+    input.signal.addEventListener("abort", stop, { once: true });
+    void (this.#options.clock ?? SYSTEM_CLOCK).sleep(MODELS_READ_MS).then(stop);
+    try {
+      const run = this.#options.run ?? (await loadQuery());
+      const managed = await hasManagedToolServers(this.#options.managedToolServersPath);
+      const options = modelsQueryOptions(input, executable, managed);
+      return await readClaudeModels(run, options, limit.signal);
+    } catch {
+      return undefined;
+    } finally {
+      input.signal.removeEventListener("abort", stop);
+      stop();
+    }
+  }
+
+  /**
+   * `claude auth login` of the `claude` a session would start; with `away`, its subscription's
+   * sign-in with `BROWSER` a program that does nothing.
+   */
+  async signInLaunch(input: SignInInput): Promise<ProgramLaunch | undefined> {
+    const executable = await findClaude(input.env, this.#options.claudePath).catch(() => undefined);
+    if (executable === undefined) return undefined;
+    const env = claudeEnv(input.env, input.home);
+    if (input.away !== true)
+      return { command: executable, args: CLAUDE_SIGN_IN, cwd: input.cwd, env };
+    const away = { ...env, BROWSER: SIGN_IN_BROWSER };
+    return { command: executable, args: CLAUDE_SIGN_IN_AWAY, cwd: input.cwd, env: away };
+  }
+
+  /** Asks the `claude` a session would start, found the same way. */
+  async nameTask(input: NameTaskInput): Promise<string> {
+    const program = "Claude Code";
+    const start = this.#options.startProgram ?? spawnProgram;
+    return withDeadline(program, input, async (signal) => {
+      const executable = await findClaude(input.env, this.#options.claudePath);
+      const managedToolServers = await hasManagedToolServers(this.#options.managedToolServersPath);
+      const run = (saveless: boolean) =>
+        runProgram(
+          start,
+          claudeNameCall(input, executable, { managedToolServers, saveless }),
+          program,
+          signal,
+        );
+      let result = await run(true);
+      if (result.code !== 0 && result.stderr?.includes(NO_SESSION_PERSISTENCE_REFUSED) === true) {
+        result = await run(false);
+      }
+      return nameOf(result, program, claudeNameOf, input.maxChars);
+    });
+  }
+}

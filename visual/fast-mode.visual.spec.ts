@@ -2,6 +2,7 @@
 // from and the grey line a change leaves; and a bot's switch under its Model and Effort, with the
 // one line of what it costs. Dark, at desktop and phone width. Every name is invented.
 import { test } from "@playwright/test";
+import { FAST_MODE_COST } from "../packages/core/src/fast-mode.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
 const DETAILS = `scene=main&${OTTO_DISK}&panel=open&tab=details&access=write&taskmodel=set`;
@@ -15,10 +16,12 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
       await openFixture(page, DETAILS);
       const toggle = page.getByTestId("task-fast-mode-switch");
       await expect(toggle).toHaveAttribute("aria-checked", "false");
-      await expect(page.getByTestId("task-fast-mode-line")).toHaveCount(0);
+      await expect(page.getByTestId("task-fast-mode-line")).toHaveText(FAST_MODE_COST);
       await toggle.click();
       await expect(toggle).toHaveAttribute("aria-checked", "true");
-      await expect(page.getByTestId("task-fast-mode-line")).toHaveText("Set for this task");
+      await expect(page.getByTestId("task-fast-mode-line")).toHaveText(
+        `Set for this task. ${FAST_MODE_COST}`,
+      );
       const sent = await page.evaluate(() =>
         (
           window as unknown as {
@@ -45,7 +48,7 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
       const toggle = page.getByTestId("bot-fast-mode-switch");
       await expect(toggle).toHaveAttribute("aria-checked", "false");
       await expect(page.getByTestId("bot-fast-mode-line")).toHaveText(
-        "Fast mode is quicker and costs more: on a plan it uses your limit faster.",
+        "Quicker and costs more: it uses your limit faster, or you pay extra.",
       );
       await toggle.click();
       await expect(toggle).toHaveAttribute("aria-checked", "true");

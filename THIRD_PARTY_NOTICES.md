@@ -8,14 +8,25 @@ Code and assets brought into this repository from other projects, and the notice
 
 Source: https://github.com/openclaw/openclaw, versions 2026.10.6 and 2026.11.13. Licence: MIT.
 
-| File in this repository                                            | Ported from                                                                                                              |
-| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| `packages/core/src/desktop.ts`                                     | `src/gateway/desktop/rfb-view-only-filter.ts (v2026.10.6)`                                                               |
-| `packages/core/src/computer-node.ts`                               | `src/plugins/computer-use-registration.ts, ComputerScreenActionExecutor.swift, ScreenSnapshotService.swift (v2026.10.6)` |
-| `apps/desktop/packaging/mac/computer.swift`                        | `ScreenSnapshotService.swift, MacDesktopAvailabilityPlatform.swift, ComputerScreenActionExecutor.swift (v2026.10.6)`     |
-| `packages/core/test/task-actions.test.ts`                          | `dist/session-method-scopes-base-CuhU2F_D.mjs write-scope rules (v2026.10.6)`                                            |
-| `apps/desktop/test/fixtures/install-cli-6ea542f/install_node.sh`   | `scripts/install-cli.sh (install_node, v2026.11.13)`                                                                     |
-| `apps/desktop/test/fixtures/install-cli-6ea542f/prepare_tmpdir.sh` | `scripts/install-cli.sh (prepare_tmpdir, v2026.11.13)`                                                                   |
+| File in this repository                                            | Ported from                                                                                                                                                       |
+| ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/core/src/desktop.ts`                                     | `src/gateway/desktop/rfb-view-only-filter.ts (v2026.10.6)`                                                                                                        |
+| `packages/core/src/computer-node.ts`                               | `src/plugins/computer-use-registration.ts, ComputerScreenActionExecutor.swift, ScreenSnapshotService.swift (v2026.10.6)`                                          |
+| `apps/desktop/packaging/mac/computer.swift`                        | `ScreenSnapshotService.swift, MacDesktopAvailabilityPlatform.swift, ComputerScreenActionExecutor.swift (v2026.10.6)`                                              |
+| `packages/core/test/task-actions.test.ts`                          | `dist/session-method-scopes-base-CuhU2F_D.mjs write-scope rules (v2026.10.6)`                                                                                     |
+| `apps/desktop/test/fixtures/install-cli-6ea542f/install_node.sh`   | `scripts/install-cli.sh (install_node, v2026.11.13)`                                                                                                              |
+| `apps/desktop/test/fixtures/install-cli-6ea542f/prepare_tmpdir.sh` | `scripts/install-cli.sh (prepare_tmpdir, v2026.11.13)`                                                                                                            |
+| `packages/import/src/agent-id.ts`                                  | `packages/normalization-core/src/agent-id.ts (normalizeAgentId, commit 82cdef4)`                                                                                  |
+| `packages/import/src/transcript-tree.ts`                           | `src/config/sessions/transcript-tree.ts (active branch selection, commit 82cdef4)`                                                                                |
+| `packages/import/src/schedules.ts`                                 | `src/cron/schedule-identity.ts, src/cron/stagger.ts, src/cron/store/paths.ts (schedule kinds and the live store, commit 82cdef4)`                                 |
+| `packages/import/src/identity.ts`                                  | `src/agents/identity-file.ts (IDENTITY.md line parsing, commit 82cdef4)`                                                                                          |
+| `packages/import/src/cold-archive.ts`                              | `src/config/sessions/session-cold-storage-codec.ts, session-cold-storage-chunks.ts, paths.ts (cold archive layout, chunk list and record checks, commit 82cdef4)` |
+| `packages/import/src/chats.ts`                                     | `src/config/sessions/session-cold-storage-records.ts (where restored archive events go, commit 82cdef4)`                                                          |
+| `packages/import/src/session-key.ts`                               | `src/routing/session-key.ts, packages/session-url-contract/src/session-key.ts, src/config/sessions/paths.ts (chat keys and session ids, commit 82cdef4)`          |
+| `packages/import/src/file-chats.ts`                                | `src/config/sessions/paths.ts, legacy-store-inspection.ts, transcript-file-names.ts (older chat files, commit 82cdef4)`                                           |
+| `packages/import/test/openclaw-tables.ts`                          | `src/state/openclaw-state-schema.sql, src/state/openclaw-agent-schema.sql (table definitions, commit 82cdef4)`                                                    |
+| `packages/import/src/hermes/homes.ts`                              | `extensions/migrate-hermes/source.ts (where a Hermes home is, HERMES_HOME and the Windows folder, commit 82cdef4)`                                                |
+| `packages/import/src/hermes/home.ts`                               | `extensions/migrate-hermes/source.ts (which profile is active, commit 82cdef4)`                                                                                   |
 
 ```text
 MIT License
@@ -45,15 +56,33 @@ SOFTWARE.
 
 Source: https://github.com/pingdotgg/t3code, commit 18d1c4db and thread title logic. Licence: MIT.
 
-| File in this repository                               | Ported from                                                                                                                              |
-| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `packages/relay-protocol/src/register-proof.ts`       | `packages/shared/src/dpop.ts, infra/relay/src/auth/DpopProofs.ts (commit 18d1c4db)`                                                      |
-| `packages/relay-protocol/test/register-proof.test.ts` | `packages/shared/src/dpop.test.ts, infra/relay/src/auth/DpopProofs.verifyAndConsume.test.ts (commit 18d1c4db)`                           |
-| `packages/core/src/task-names.ts`                     | `ThreadTitleRegenerationService.ts, threadTitleContext.ts (Copyright 2025 T3 Tools Inc.)`                                                |
-| `packages/core/src/thread-link.ts`                    | `packages/shared/src/threadLinks.ts (a task's title as a link's text, commit e82da03f)`                                                  |
-| `packages/ui/src/ThreadLink.tsx`                      | `apps/web/src/components/chat/MarkdownThreadLink.tsx, apps/web/src/components/ThreadContextChip.tsx (a task as a chip, commit e82da03f)` |
-| `packages/ui/src/Composer.tsx`                        | `apps/web/src/components/chat/threadContextDrag.ts, threadContextDrop.logic.ts (a task dropped on the composer, commit e82da03f)`        |
-| `packages/core/src/composer-menus.ts`                 | `apps/web/src/components/ThreadLinkPicker.tsx (tasks in the mention list, commit e82da03f)`                                              |
+| File in this repository                                                                  | Ported from                                                                                                                                                                                                                                                       |
+| ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/relay-protocol/src/register-proof.ts`                                          | `packages/shared/src/dpop.ts, infra/relay/src/auth/DpopProofs.ts (commit 18d1c4db)`                                                                                                                                                                               |
+| `packages/relay-protocol/test/register-proof.test.ts`                                    | `packages/shared/src/dpop.test.ts, infra/relay/src/auth/DpopProofs.verifyAndConsume.test.ts (commit 18d1c4db)`                                                                                                                                                    |
+| `apps/desktop/src/engine/login-path.ts`                                                  | `packages/shared/src/shell.ts, apps/server/src/os-jank.ts (reading PATH from the login shell, commit c1c461d0)`                                                                                                                                                   |
+| `packages/core/src/task-names.ts`                                                        | `ThreadTitleRegenerationService.ts, threadTitleContext.ts (Copyright 2025 T3 Tools Inc.)`                                                                                                                                                                         |
+| `packages/core/src/thread-link.ts`                                                       | `packages/shared/src/threadLinks.ts (a task's title as a link's text, commit e82da03f)`                                                                                                                                                                           |
+| `packages/ui/src/ThreadLink.tsx`                                                         | `apps/web/src/components/chat/MarkdownThreadLink.tsx, apps/web/src/components/ThreadContextChip.tsx (a task as a chip, commit e82da03f)`                                                                                                                          |
+| `packages/ui/src/Composer.tsx`                                                           | `apps/web/src/components/chat/threadContextDrag.ts, threadContextDrop.logic.ts (a task dropped on the composer, commit e82da03f)`                                                                                                                                 |
+| `packages/core/src/composer-menus.ts`                                                    | `apps/web/src/components/ThreadLinkPicker.tsx (tasks in the mention list, commit e82da03f)`                                                                                                                                                                       |
+| `packages/agents/src/claude/launch.ts`                                                   | `apps/server/src/provider/ClaudeAuth.ts (claudeSignInUrl, the sign-in address a sign-in prints, commit c1c461d0)`                                                                                                                                                 |
+| `packages/agents/src/codex/account.ts`                                                   | `apps/server/src/provider/CodexCliAuth.ts (Codex's words when device code sign-in is off, commit c1c461d0)`                                                                                                                                                       |
+| `packages/engine/src/agents/installers.ts`                                               | `packages/shared/src/vendorCliInstall.ts, packages/provider-core/src/server/instanceEnvironment.ts (the installers' lines and folders, commit c1c461d0)`                                                                                                          |
+| `packages/agents/test/recordings/simple/codex_transcript.ndjson`                         | `apps/server/src/orchestration-v2/testkit/fixtures/simple/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)`                                                                                   |
+| `packages/agents/test/recordings/simple/claude_transcript.ndjson`                        | `apps/server/src/orchestration-v2/testkit/fixtures/simple/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)`                                                                                              |
+| `packages/agents/test/recordings/tool_call_read_only_on_request/codex_transcript.ndjson` | `apps/server/src/orchestration-v2/testkit/fixtures/tool_call_read_only_on_request/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)`                                                           |
+| `packages/agents/test/recordings/turn_interrupt/codex_transcript.ndjson`                 | `apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)`                                                                           |
+| `packages/agents/test/recordings/plan_questions/codex_transcript.ndjson`                 | `apps/server/src/orchestration-v2/testkit/fixtures/plan_questions/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)`                                                                           |
+| `packages/agents/test/recordings/provider_thread_resume/codex_transcript.ndjson`         | `apps/server/src/orchestration-v2/testkit/fixtures/provider_thread_resume/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders, its client name by this app's, and its one git origin, commit and branch cleared to null)`           |
+| `packages/agents/test/recordings/message_steering/codex_transcript.ndjson`               | `apps/server/src/orchestration-v2/testkit/fixtures/message_steering/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)`                                                                         |
+| `packages/agents/test/recordings/command_output_streaming/claude_transcript.ndjson`      | `apps/server/src/orchestration-v2/testkit/fixtures/command_output_streaming/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)`                                                                            |
+| `packages/agents/test/recordings/tool_call_denied_write/claude_transcript.ndjson`        | `apps/server/src/orchestration-v2/testkit/fixtures/tool_call_denied_write/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)`                                                                              |
+| `packages/agents/test/recordings/turn_interrupt_mid_tool/claude_transcript.ndjson`       | `apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt_mid_tool/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)`                                                                             |
+| `packages/agents/test/recordings/multi_turn_restart/claude_transcript.ndjson`            | `apps/server/src/orchestration-v2/testkit/fixtures/multi_turn_restart/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)`                                                                                  |
+| `packages/agents/test/recordings/message_steering/claude_transcript.ndjson`              | `apps/server/src/orchestration-v2/testkit/fixtures/message_steering/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped)`                                                                                    |
+| `packages/agents/test/recordings/usage_limit/claude_transcript.ndjson`                   | `apps/server/src/orchestration-v2/testkit/fixtures/usage_limit/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped; the name of the proxy it was recorded through replaced by a placeholder, in two places)` |
+| `packages/agents/test/recordings/claude_result_is_error/claude_transcript.ndjson`        | `apps/server/src/orchestration-v2/testkit/fixtures/claude_result_is_error/claude_transcript.ndjson (commit c1c461d0; its header's provider renamed and its recorder's name dropped; the id of the run it was transcribed from replaced by a placeholder)`         |
 
 ```text
 MIT License
@@ -120,6 +149,50 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+### cross-spawn
+
+Source: https://github.com/moxystudio/node-cross-spawn, v7.0.6. Licence: MIT.
+
+| File in this repository               | Ported from                                                                         |
+| ------------------------------------- | ----------------------------------------------------------------------------------- |
+| `packages/agents/src/codex/launch.ts` | `lib/util/escape.js, lib/parse.js (quoting a .cmd's arguments for cmd.exe, v7.0.6)` |
+
+```text
+MIT License
+
+Copyright (c) 2018 Made With MOXY Lda
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### OpenAI Codex app-server protocol types
+
+Source: https://github.com/openai/codex, tag rust-v0.171.0. Licence: Apache-2.0.
+
+| File in this repository              | Ported from                                                                                                                 |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `packages/agents/src/codex/protocol` | `codex-rs/app-server-protocol/schema/typescript (tag rust-v0.171.0, the files the Codex adapter uses and what they import)` |
+
+```text
+packages/agents/src/codex/protocol holds TypeScript types that Codex generates for its app-server protocol, copied unchanged from codex-rs/app-server-protocol/schema/typescript at tag rust-v0.171.0, with a first line naming the tag. Codex's LICENSE (Apache License 2.0) and NOTICE are copied beside them. They are types only: nothing of them is in a built app.
+```
+
 ### Cacophony test vectors
 
 Source: https://github.com/haskell-cryptography/cacophony, commit 8ee9d41e. Licence: Unlicense.
@@ -130,6 +203,56 @@ Source: https://github.com/haskell-cryptography/cacophony, commit 8ee9d41e. Lice
 
 packages/relay-protocol/test/vectors/cacophony-ik.json holds the Noise_IK_25519_ChaChaPoly_SHA256 vectors from vectors/cacophony.txt. Cacophony is released into the public domain under the Unlicense; no notice is required, and the source is named as a courtesy.
 
+### Hermes Agent
+
+Source: https://github.com/NousResearch/hermes-agent, commit 8f4d72f. Licence: MIT.
+
+| File in this repository                        | Ported from                                                                                                                                                                  |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/import/src/hermes/home.ts`           | `hermes_cli/profiles.py (the export allow-list, commit 8f4d72f)`                                                                                                             |
+| `packages/import/src/hermes/secrets.ts`        | `hermes_cli/profiles.py, hermes_cli/home_data_layout.py, hermes_cli/profiles_export_scrub.py, agent/file_safety.py (the credential stores and their copies, commit 8f4d72f)` |
+| `packages/import/src/hermes/settings.ts`       | `hermes_cli/profiles.py, agent/skill_utils.py (profile.yaml names, skills.disabled and external_dirs, commit 8f4d72f)`                                                       |
+| `packages/import/src/hermes/skills.ts`         | `agent/skill_utils.py (EXCLUDED_SKILL_DIRS, commit 8f4d72f)`                                                                                                                 |
+| `packages/import/src/hermes/schedules.ts`      | `cron/jobs.py (jobs.json shapes, schedule kinds, when a job is on, commit 8f4d72f)`                                                                                          |
+| `packages/import/src/hermes/chats.ts`          | `persistence/sqlite/conversation/_store/messages.py, timeline.py, compaction_display.py (content decoding, the rows shown and their order, commit 8f4d72f)`                  |
+| `packages/import/test/hermes/hermes-tables.ts` | `persistence/sqlite/_schema_ddl.py (table definitions, commit 8f4d72f)`                                                                                                      |
+
+```text
+MIT License
+
+Copyright (c) 2025 Nous Research
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### Rune Icons: server, laptop and plus
+
+Source: https://github.com/Runeicons/runeicons, commit 0da26cdcd739. Licence: Apache-2.0.
+
+| File in this repository                   | Ported from                                                                                                                |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `packages/ui/src/setup/machine-icons.tsx` | `public/normal/code/server.svg, public/normal/gadgets/laptop.svg, public/normal/indicators/plus.svg (commit 0da26cdcd739)` |
+
+```text
+packages/ui/src/setup/machine-icons.tsx draws three of Rune Icons' outline icons (public/normal/code/server.svg, public/normal/gadgets/laptop.svg and public/normal/indicators/plus.svg at commit 0da26cdcd739), their paths unchanged and their stroke scaled to the app's. Rune Icons publishes its icons under the Apache License 2.0 (its LICENSE, Part 1). Built with Rune Icons by the Rune Icons Team (https://runeicons.com).
+```
+
 ## Third-party logos
 
 | Source                                                                     | Marks                                                    | File in this repository                       | Licence                                                            |
@@ -138,6 +261,12 @@ packages/relay-protocol/test/vectors/cacophony-ik.json holds the Noise_IK_25519_
 | Lobe Icons (https://github.com/lobehub/lobe-icons)                         | OpenAI, xAI                                              | `packages/ui/src/bots/logos/ProviderLogo.tsx` | MIT                                                                |
 | GitHub Primer Octicons (https://primer.style/foundations/icons/copilot-24) | GitHub Copilot                                           | `packages/ui/src/bots/logos/ProviderLogo.tsx` | MIT                                                                |
 | Simple Icons (https://simpleicons.org)                                     | Claude, MiniMax, OpenRouter, OpenCode, Ollama, LM Studio | `packages/ui/src/bots/logos/ProviderLogo.tsx` | CC0 1.0 (MiniMax under MiniMax's own terms, simple-icons PR 13982) |
+| Claude Code logo, from Rune Icons (https://github.com/Runeicons/runeicons) | Claude Code                                              | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
+| Codex logo, from Rune Icons (https://github.com/Runeicons/runeicons)       | Codex                                                    | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
+| Hermes logo, from Rune Icons (https://github.com/Runeicons/runeicons)      | Hermes                                                   | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
+| Tailscale logo, from Rune Icons (https://github.com/Runeicons/runeicons)   | Tailscale                                                | `packages/ui/src/agent-logos.ts`              | CC0 1.0                                                            |
+| Anthropic logo, from Rune Icons (https://github.com/Runeicons/runeicons)   | Anthropic                                                | `packages/ui/src/agent-logos.ts`              | CC0 1.0                                                            |
+| OpenClaw logo (https://github.com/openclaw/openclaw)                       | OpenClaw                                                 | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
 
 ### T3 Code logo
 
@@ -229,8 +358,67 @@ Source: https://simpleicons.org (simple-icons 16.38.1 (icons/claude.svg, icons/m
 
 Simple Icons distributes its icon paths under CC0 1.0, except where an upstream mark carries its own terms (MiniMax, recorded in simple-icons PR 13982). Brand marks remain trademarks of their respective owners.
 
+### Claude Code logo, from Rune Icons
+
+Source: https://github.com/Runeicons/runeicons (public/brand-logos/claude-code.svg at 0da26cdcd739, licence as constants/brand-logos.ts lists it: MIT).
+
+Rune Icons lists this logo as published under MIT (constants/brand-logos.ts). It is not covered by Rune Icons' own licence, and it remains a mark of its owner, shown only to identify the program.
+
+### Codex logo, from Rune Icons
+
+Source: https://github.com/Runeicons/runeicons (public/brand-logos/codex-openai.svg at 0da26cdcd739, licence as constants/brand-logos.ts lists it: MIT).
+
+Rune Icons lists this logo as published under MIT (constants/brand-logos.ts). It is not covered by Rune Icons' own licence, and it remains a mark of its owner, shown only to identify the program.
+
+### Hermes logo, from Rune Icons
+
+Source: https://github.com/Runeicons/runeicons (public/brand-logos/nousresearch-hermes.svg at 0da26cdcd739, licence as constants/brand-logos.ts lists it: MIT).
+
+Rune Icons lists this logo as published under MIT (constants/brand-logos.ts). It is not covered by Rune Icons' own licence, and it remains a mark of its owner, shown only to identify the program.
+
+### Tailscale logo, from Rune Icons
+
+Source: https://github.com/Runeicons/runeicons (public/brand-logos/tailscale.svg at 0da26cdcd739, licence as constants/brand-logos.ts lists it: CC0-1.0).
+
+Rune Icons lists this logo as published under CC0 1.0 (constants/brand-logos.ts). It is not covered by Rune Icons' own licence, and it remains a mark of its owner, shown only to identify the program.
+
+### Anthropic logo, from Rune Icons
+
+Source: https://github.com/Runeicons/runeicons (public/brand-logos/anthropic.svg at 0da26cdcd739, licence as constants/brand-logos.ts lists it: CC0-1.0).
+
+Rune Icons lists this logo as published under CC0 1.0 (constants/brand-logos.ts). It is not covered by Rune Icons' own licence, and it remains a mark of its owner, shown only to identify the program.
+
+### OpenClaw logo
+
+Source: https://github.com/openclaw/openclaw (ui/public/favicon.svg at e44c89bdee5f, drawn at rest with its gradient as one colour).
+
+```text
+MIT License
+
+Copyright (c) 2026 OpenClaw Foundation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## Embedded fonts and shipped runtime libraries
 
 - **Desktop and web builds:** [`apps/desktop/src/renderer/public/third-party-notices.txt`](apps/desktop/src/renderer/public/third-party-notices.txt) carries the notices for Figtree and JetBrains Mono (SIL OFL 1.1), pdf.js (Apache-2.0), noVNC (MPL-2.0, including its bundled DES cipher and pako notices), highlight.js (BSD-3-Clause), ported code, third-party marks, and every bundled runtime npm package. Packaged Electron builds also include `LICENSE.electron.txt` and `LICENSES.chromium.html` beside the app binary.
+- **Engine packages:** [`packages/engine/third-party-notices.txt`](packages/engine/third-party-notices.txt) carries the notices for every runtime npm package bundled into the engine. Each engine package ships it as `LICENSES/THIRD-PARTY-NOTICES.txt`.
 - **iPhone builds:** [`apps/mobile/src/font-licenses.ts`](apps/mobile/src/font-licenses.ts) carries the full SIL OFL 1.1 texts for Figtree and JetBrains Mono, noVNC, React Native WebView, ported code, and bundled mobile runtime libraries, displayed under **Settings** → **Licenses**.
 - **Website:** [`site/fonts/OFL.txt`](site/fonts/OFL.txt) carries the SIL OFL 1.1 license for Figtree served on clawtrate.dev.

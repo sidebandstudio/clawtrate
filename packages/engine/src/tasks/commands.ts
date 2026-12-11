@@ -1,0 +1,182 @@
+import { graphemes } from "@clawtrate/agents";
+import { BotError } from "../bots/files.ts";
+import { checkFast, checkSetting } from "../bots/bot.ts";
+import { stopTurn } from "../turns/commands.ts";
+import { MAIN_TASK_STAYS } from "./main.ts";
+import type { Command, Decider, Decision, NewEffect, NewEvent, StateView, Task } from "../types.ts";
+
+/** A title made from a message is cut to this many characters. */
+export const TITLE_MAX_CHARS = 60;
+/** The title of a task whose first message has no words. */
+export const UNTITLED = "New task";
+
+export { graphemes };
+
+const isSpace = (grapheme: string | undefined): boolean =>
+  grapheme !== undefined && /^\s+$/u.test(grapheme);
+
+/**
+ * Cuts `text` to `max` characters, the mark included, between whole characters. At the last word
+ * boundary when that keeps at least half of `max`; in the word otherwise.
+ */
+export function cutAtWord(text: string, max: number): string {
+  const chars = graphemes(text);
+  if (chars.length <= max) return text;
+  let end = max - 1;
+  if (!isSpace(chars[end])) {
+    let space = end - 1;
+    while (space > 0 && !isSpace(chars[space])) space--;
+    if (space >= max / 2) end = space;
+  }
+  return `${chars.slice(0, end).join("").trimEnd()}…`;
+}
+
+/** A task's name from its first message: its first line with words, trimmed and cut. */
+export function titleFrom(text: string): string {
+  const line = text
+    .split("\n")
+    .map((each) => each.trim())
+    .find((each) => /[\p{L}\p{N}]/u.test(each));
+  return line === undefined ? UNTITLED : cutAtWord(line, TITLE_MAX_CHARS);
+}
+
+/** Named from the message being sent, when it has no name yet. */
+export function titleEvents(
+  task: Pick<Task, "id" | "titleSource"> | undefined,
+  text: string,
+): NewEvent[] {
+  if (task === undefined || task.titleSource !== null) return [];
+  const payload = { title: titleFrom(text), source: "first-message" };
+  return [{ kind: "task.titled", taskId: task.id, payload }];
+}
+
+const NOTHING: Decision = { events: [], effects: [] };
+
+const taskOf = (state: StateView, command: Command): Task | undefined => {
+  const taskId = command.payload.taskId;
+  return typeof taskId === "string" ? state.task(taskId) : undefined;
+};
+
+const flag = (command: Command, key: string): boolean | undefined => {
+  const value = command.payload[key];
+  return typeof value === "boolean" ? value : undefined;
+};
+
+/** Stops what the task has running or queued, each as `turn.stop` does. */
+function stopTurns(state: StateView, taskId: string): { events: NewEvent[]; effects: NewEffect[] } {
+  const events: NewEvent[] = [];
+  const effects: NewEffect[] = [];
+  for (const turn of state.activeTurns(taskId)) {
+    const stopped = stopTurn(turn);
+    events.push(...stopped.events);
+    effects.push(...stopped.effects);
+  }
+  return { events, effects };
+}
+
+/** What a person does to a task. Each is in the scope table. */
+export const TASK_DECIDERS: Record<string, Decider> = {
+  "task.rename"(state, command) {
+    const task = taskOf(state, command);
+    if (task === undefined) return { refused: "That task does not exist." };
+    const title = typeof command.payload.title === "string" ? command.payload.title.trim() : "";
+    if (title === "") return { refused: "A name needs text." };
+    const payload = { title, source: "person" };
+    return { events: [{ kind: "task.titled", taskId: task.id, payload }], effects: [] };
+  },
+
+  /** The bot's agent's name for it. The engine sends this; it is not in the scope table. */
+  "task.named"(state, command) {
+    const task = taskOf(state, command);
+    if (task === undefined) return { refused: "That task does not exist." };
+    const title = typeof command.payload.title === "string" ? command.payload.title.trim() : "";
+    if (title === "") return { refused: "A name needs text." };
+    // A name the person typed since the agent was asked wins.
+    if (flag(command, "overPerson") !== true && task.titleSource === "person") return NOTHING;
+    const payload = { title, source: "agent" };
+    return { events: [{ kind: "task.titled", taskId: task.id, payload }], effects: [] };
+  },
+
+  /**
+   * What the task's turns run on, from its next turn; a turn running keeps its own. Each field
+   * given is set, null putting the bot's back. Nothing is checked against the agent's list of
+   * models: the list can be old or empty, and the agent's program is the judge.
+   */
+  "task.model.set"(state, command) {
+    const task = taskOf(state, command);
+    if (task === undefined) return { refused: "That task does not exist." };
+    const { payload } = command;
+    const change: Record<string, string | boolean | null> = {};
+    try {
+      if ("model" in payload) change.model = checkSetting(payload.model, "model");
+      if ("effort" in payload) change.effort = checkSetting(payload.effort, "effort");
+      if ("fast" in payload) change.fast = payload.fast === null ? null : checkFast(payload.fast);
+    } catch (error) {
+      if (error instanceof BotError)
+        return { refused: "A model or an effort is one short line; fast is true or false." };
+      throw error;
+    }
+    if (Object.keys(change).length === 0) return { refused: "Name a model, an effort or fast." };
+    if (Object.entries(change).every(([key, value]) => task[key as keyof Task] === value)) {
+      return NOTHING;
+    }
+    return { events: [{ kind: "task.model.set", taskId: task.id, payload: change }], effects: [] };
+  },
+
+  "task.pin"(state, command) {
+    const task = taskOf(state, command);
+    if (task === undefined) return { refused: "That task does not exist." };
+    const pinned = flag(command, "pinned");
+    if (pinned === undefined) return { refused: "Say whether it is pinned." };
+    if (pinned === task.pinned) return NOTHING;
+    return { events: [{ kind: "task.pinned", taskId: task.id, payload: { pinned } }], effects: [] };
+  },
+
+  "task.mark"(state, command) {
+    const task = taskOf(state, command);
+    if (task === undefined) return { refused: "That task does not exist." };
+    const unread = flag(command, "unread");
+    if (unread === undefined) return { refused: "Say whether it is unread." };
+    if (unread === task.unread) return NOTHING;
+    if (unread && task.archivedAt !== null) return { refused: "That task is archived." };
+    return { events: [{ kind: "task.marked", taskId: task.id, payload: { unread } }], effects: [] };
+  },
+
+  "task.archive"(state, command) {
+    const task = taskOf(state, command);
+    if (task === undefined) return { refused: "That task does not exist." };
+    if (task.isMain) return { refused: MAIN_TASK_STAYS };
+    if (task.archivedAt !== null) return NOTHING;
+    const open = state.openRequests(task.id);
+    if (flag(command, "stop") !== true) {
+      if (state.activeTurns(task.id).length > 0)
+        return { refused: "That task has a turn running." };
+      if (open.length > 0) return { refused: "That task has a question open." };
+    }
+    // Its turns stop and what it asked is closed, so nothing waits on the person in a hidden task.
+    const stopped = stopTurns(state, task.id);
+    const closed = open.map((request): NewEvent => ({
+      kind: "request.closed",
+      taskId: task.id,
+      payload: { turnId: request.turnId, requestId: request.id },
+    }));
+    const archived: NewEvent = { kind: "task.archived", taskId: task.id, payload: {} };
+    return { events: [...stopped.events, ...closed, archived], effects: stopped.effects };
+  },
+
+  "task.restore"(state, command) {
+    const task = taskOf(state, command);
+    if (task === undefined) return { refused: "That task does not exist." };
+    if (task.archivedAt === null) return NOTHING;
+    return { events: [{ kind: "task.restored", taskId: task.id, payload: {} }], effects: [] };
+  },
+
+  "task.delete"(state, command) {
+    const task = taskOf(state, command);
+    if (task === undefined) return { refused: "That task does not exist." };
+    if (task.isMain) return { refused: MAIN_TASK_STAYS };
+    const { events, effects } = stopTurns(state, task.id);
+    const deleted: NewEvent = { kind: "task.deleted", taskId: task.id, payload: {} };
+    return { events: [...events, deleted], effects };
+  },
+};

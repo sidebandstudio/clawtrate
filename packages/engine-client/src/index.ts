@@ -1,0 +1,34 @@
+export {
+  createEngineClient,
+  type EngineClient,
+  type EngineClientOptions,
+  type PairedDevice,
+} from "./client.ts";
+export {
+  DEVICE_NAME_INVALID,
+  DEVICE_SESSION_ENDED,
+  ENGINE_SEND_LIMITS,
+  PAIR_CODE_REFUSED,
+} from "./fold/connection.ts";
+export { RETRY_FIRST_MS, RETRY_MAX_MS, type EngineClock } from "./clock.ts";
+export { EngineRefusal, NOT_CONNECTED, type Committed } from "./requests.ts";
+export { createEngineSession, ANSWERED, type Kind } from "./session.ts";
+export { NOT_AVAILABLE, NotAvailable, OutcomeUnknownError } from "./errors.ts";
+export { ACCOUNT_GONE, CHANGED_SINCE_READ } from "./commands/bots.ts";
+export { accountIdOf, AGENT_NAMES, DEFAULT_MODEL, defaultModelName } from "./fold/accounts.ts";
+export { ENGINE_ATTACHMENTS, fileTooLarge, NO_FILES } from "./commands/files.ts";
+export { handedForSave } from "./commands/handed.ts";
+export type { HostClient } from "./host.ts";
+export {
+  computerOf,
+  engineLink,
+  engineUrl,
+  isEngineLink,
+  isLoopback,
+  parseEngineLink,
+  PIN_PATTERN,
+  savedEngineUrl,
+  type EngineLink,
+} from "./link.ts";
+export type { EngineSocket } from "./socket.ts";
+export type { BotPurged, DeviceCode, DevicePaired } from "@clawtrate/engine/wire";

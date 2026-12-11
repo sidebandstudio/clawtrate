@@ -5,18 +5,24 @@ import {
   createBridgeSession,
   type BridgeSession,
   parseBridgeCommand,
+  crossedRefusal,
   type ClawtrateState,
+  type HandedSaveResult,
   type HostInfo,
   macOSSetsUp,
+  NOT_OPEN_IN_VIEW,
   PendingSaves,
   T3_USUAL_ADDRESS,
 } from "@clawtrate/core";
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   ipcMain,
   type IpcMainInvokeEvent,
+  Menu,
+  MessageChannelMain,
   Notification,
   type WebFrameMain,
   nativeImage,
@@ -25,8 +31,12 @@ import {
   session,
   shell,
   systemPreferences,
+  Tray,
+  utilityProcess,
   type WebContents,
 } from "electron";
+import { fileTooLarge, NotAvailable, type EngineSocket } from "@clawtrate/engine-client";
+import { MAX_SENT_FILE_BYTES } from "@clawtrate/engine/wire";
 import { execFile } from "node:child_process";
 import {
   chmodSync,
@@ -42,6 +52,7 @@ import {
   lstat,
   mkdir,
   mkdtemp,
+  open,
   readFile,
   realpath,
   rename,
@@ -49,7 +60,9 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
+import { hostname, userInfo } from "node:os";
 import { join } from "node:path";
+import { WebSocket } from "ws";
 import { pathToFileURL } from "node:url";
 import { STATE_FILE } from "@clawtrate/core/node";
 import { applyUnreadBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
@@ -66,8 +79,20 @@ import {
   systemNotifierFor,
 } from "./notifications.ts";
 import { OpenedPictures } from "./open-picture.ts";
+import { menuBarOf, staysOnLastClose, type MenuBar } from "./menu-bar.ts";
+import { MENU_BAR_IMAGE } from "./menu-bar-image.ts";
 import { answerPhoneCommand, isPhoneCommand } from "./phone-commands.ts";
 import { answerSetupCodeCommand, isSetupCodeCommand } from "./setup-code-commands.ts";
+import {
+  answerOtherComputerCommand,
+  isOtherComputerCommand,
+  pastedSetupLink,
+} from "./other-computer-commands.ts";
+import { answerMachineCommand, isMachineCommand } from "./machine-commands.ts";
+import { answerPhoneWifiCommand, isPhoneWifiCommand } from "./phone-wifi-commands.ts";
+import { phoneWifiHost, type OwnerEngine, type PhoneWifiHost } from "../host/phone-wifi.ts";
+import { ENGINE_PACKAGE } from "./engine-package.ts";
+import { machineTransport } from "./machines/transport.ts";
 import {
   answerClaudeCodeCommand,
   ClaudeCodeMoves,
@@ -98,7 +123,14 @@ import {
   findClaudeCode,
   runnableFile,
 } from "../setup/claude-code.ts";
-import { safeFileName, writeExactly, type SaveResult } from "./save.ts";
+import {
+  ALREADY_SAVING,
+  safeFileName,
+  untilStopped,
+  writeExactly,
+  writePieces,
+  type SaveResult,
+} from "./save.ts";
 import {
   keychainCheckName,
   keepAside,
@@ -117,8 +149,23 @@ import {
   startHostRuntime,
   type HostRuntime,
 } from "../host/runtime.ts";
+import { deviceNameOf, sealedComputerStore, withOtherComputer } from "../host/other-computer.ts";
+import { sealedMachineStore, withMachines, type MachinesRuntime } from "../host/machines.ts";
+import { engineAgents, engineHome, engineReachesHome, ON_ENGINE } from "../engine/mode.ts";
+import { markGatewayWelcomeSeen, readGatewayBefore } from "../host/gateway-before.ts";
+import {
+  startDesktopEngine,
+  startSayingWhy,
+  tryAgainOnTakenPort,
+  type DesktopEngine,
+} from "../engine/process.ts";
 import { computerHost, PILL_FADE, PILL_STOP, PILL_WINDOW } from "./computer.ts";
-import { messageBoxOptions, SetupController, type Confirmation } from "../setup/controller.ts";
+import {
+  messageBoxOptions,
+  SetupController,
+  type Confirmation,
+  type SetupControllerOptions,
+} from "../setup/controller.ts";
 import { catchT3Return } from "./t3-return.ts";
 import { codeSocket } from "../setup/code-socket.ts";
 import { computerPlace, Installer, installSupported } from "../setup/install.ts";
@@ -174,6 +221,15 @@ function openExternally(raw: string): void {
 }
 
 let runtime: HostRuntime | null = null;
+/** The engine's process and its client, from the moment it starts: what a quit stops. */
+let engineProcess: DesktopEngine | null = null;
+/**
+ * The engine, in a process of its own, another computer's or a machine's reached over SSH, and its
+ * client, once it listens.
+ */
+let engine: MachinesRuntime | null = null;
+/** A phone on the same Wi-Fi, on this computer's own engine, whichever computer's bots show. */
+let thisMacPhone: PhoneWifiHost | null = null;
 
 /** This Mac for the bot (`computer.ts`): the helper, the prompts and the pill; null off a Mac. */
 const thisMacHost = computerHost(
@@ -594,6 +650,8 @@ function createWindow(): BrowserWindow {
   win.on("closed", () => {
     if (window === win) window = null;
   });
+  // The Dock icon comes back with a window (`menu-bar.ts`).
+  if (process.platform === "darwin" && app.dock?.isVisible() === false) void app.dock.show();
   win.once("ready-to-show", () => {
     if (!process.env.CLAWTRATE_SCREENSHOT) win.show();
   });
@@ -689,16 +747,7 @@ async function saveHeld(
   contents.on("render-process-gone", drop);
   contents.on("did-start-navigation", navigated);
   try {
-    const owner = BrowserWindow.fromWebContents(contents);
-    const options = {
-      defaultPath: join(app.getPath("downloads"), name),
-      properties: ["createDirectory", "showOverwriteConfirmation"] as Array<
-        "createDirectory" | "showOverwriteConfirmation"
-      >,
-    };
-    const chosen = owner
-      ? await dialog.showSaveDialog(owner, options)
-      : await dialog.showSaveDialog(options);
+    const chosen = await askWhere(contents, name);
     const data = saves.get(ticket);
     if (chosen.canceled || !chosen.filePath || !data) return { status: "cancelled" };
     return await writeExactly(
@@ -714,6 +763,54 @@ async function saveHeld(
   }
 }
 
+/** The system's save dialog, for the window of `contents`, starting in Downloads with `name`. */
+function askWhere(contents: WebContents, name: string) {
+  const owner = BrowserWindow.fromWebContents(contents);
+  const options = {
+    defaultPath: join(app.getPath("downloads"), name),
+    properties: ["createDirectory", "showOverwriteConfirmation"] as Array<
+      "createDirectory" | "showOverwriteConfirmation"
+    >,
+  };
+  return owner ? dialog.showSaveDialog(owner, options) : dialog.showSaveDialog(options);
+}
+
+/**
+ * Show the save dialog for a file a bot handed over on the engine, and write it where the person
+ * chooses a piece at a time, as the engine serves it. The window or its page going stops it, as
+ * does the engine answering no more; then nothing of it is left and the target is as it was.
+ */
+async function saveHanded(
+  contents: WebContents,
+  name: string,
+  file: { size: number; pieces(): AsyncGenerator<Uint8Array> },
+): Promise<SaveResult> {
+  const gone = new AbortController();
+  const drop = () => gone.abort();
+  const navigated = (details: { isMainFrame: boolean; isSameDocument: boolean }) => {
+    if (details.isMainFrame && !details.isSameDocument) drop();
+  };
+  contents.once("destroyed", drop);
+  contents.on("render-process-gone", drop);
+  contents.on("did-start-navigation", navigated);
+  try {
+    const chosen = await askWhere(contents, name);
+    if (chosen.canceled || !chosen.filePath || gone.signal.aborted) return { status: "cancelled" };
+    const result = await writePieces(
+      { readFile, writeFile, rename, rm, stat, open },
+      chosen.filePath,
+      file.size,
+      untilStopped(file.pieces(), gone.signal),
+    );
+    // A page that went is answered as one whose dialog was closed: nothing is said there.
+    return gone.signal.aborted && result.status === "failed" ? { status: "cancelled" } : result;
+  } finally {
+    contents.removeListener("destroyed", drop);
+    contents.removeListener("render-process-gone", drop);
+    contents.removeListener("did-start-navigation", navigated);
+  }
+}
+
 /** The device key and tokens live here, readable by this user only. */
 function privateDataDir(): string {
   // Only a person's app takes its folder from the environment; every other run keeps its own.
@@ -724,13 +821,70 @@ function privateDataDir(): string {
   return dir;
 }
 
-async function main(): Promise<void> {
-  await app.whenReady();
-  lockDownSession();
-  if (process.platform === "darwin" && !app.isPackaged) {
-    app.dock?.setIcon(join(RESOURCES, "icon-mac.png"));
+/** The engine in its own process, in the app's own folder; false when the app is leaving. */
+async function startOnEngine(): Promise<boolean> {
+  // A person's own launch, their real agents; any other the scripted one, or the one kind a run names.
+  const agents = engineAgents(SETUP.kind, process.env);
+  // Which, in the app's log: never a path or a secret.
+  console.warn(`[engine agents] ${typeof agents === "string" ? agents : `only:${agents.only}`}`);
+  const start = () => {
+    engineProcess = startDesktopEngine({
+      // An automated launch's own data folder, never a person's (`engineHome`).
+      home: engineHome(SETUP.kind, STARTUP.userData, () => app.getPath("userData")),
+      agents,
+      // Imports from the person's home and installs and signs in there: a person's own launch alone.
+      reachesHome: engineReachesHome(SETUP.kind),
+      // The engine's entry, built beside the app's (electron.vite.config.ts).
+      fork: () =>
+        utilityProcess.fork(join(import.meta.dirname, "engine.js"), [], {
+          serviceName: "Clawtrate Engine",
+        }),
+      channel: () => new MessageChannelMain(),
+      // A restart that finds its port taken asks as the first start does; the other button quits.
+      portTaken: (port) => {
+        const again = tryAgainOnTakenPort(dialog, port);
+        if (!again) app.exit(1);
+        return again;
+      },
+    });
+    return engineProcess.started;
+  };
+  // A quit while it started stopped it: nothing to say.
+  const started = await startSayingWhy(start, dialog, () => quitting);
+  if (started === null) {
+    if (!quitting) app.exit(1);
+    return false;
   }
+  // Another computer's engine, paired by its setup link, or a machine's reached over SSH: each
+  // session sealed as this device's credentials are, else kept only while the app runs.
+  const box = usesSecureStorage(
+    SETUP,
+    process.platform,
+    KEYCHAIN_CHECK,
+    hasSwitch(MOCK_KEYCHAIN_SWITCH),
+  )
+    ? safeStorageBox(safeStorage, process.platform)
+    : null;
+  thisMacPhone = phoneWifiHost(started.client as unknown as OwnerEngine);
+  engine = await withMachines({
+    computers: await withOtherComputer({
+      local: started,
+      store: sealedComputerStore(join(app.getPath("userData"), "other-computer"), box),
+      open: (url) => new WebSocket(url) as unknown as EngineSocket,
+      deviceName: deviceNameOf(hostname()),
+    }),
+    // The person's own `ssh`, settings and agent; the home as the system has it.
+    transport: machineTransport({ env: process.env, home: userInfo().homedir }),
+    store: sealedMachineStore(join(app.getPath("userData"), "machine"), box),
+    // The engine package this build's release ships; a build given none answers `no-package`.
+    pkg: ENGINE_PACKAGE,
+    deviceName: deviceNameOf(hostname()),
+  });
+  return true;
+}
 
+/** The gateway's runtime, not used while the app runs on its engine; false when the app is leaving. */
+async function startGateway(): Promise<boolean> {
   const devInstance = STARTUP.devGateway ? selectInstance(undefined, process.env) : null;
   try {
     runtime = await startHostRuntime({
@@ -780,7 +934,7 @@ async function main(): Promise<void> {
     if (!recover) {
       dialog.showErrorBox(title, message);
       app.exit(1);
-      return;
+      return false;
     }
     // A damaged record or unreadable settings: start fresh, keeping those files, or quit.
     const choice = dialog.showMessageBoxSync({
@@ -805,14 +959,25 @@ async function main(): Promise<void> {
         );
         app.exit(1);
       }
-      return;
+      return false;
     }
     app.exit(1);
-    return;
+    return false;
   }
-  if ((await runtime.credentialStatus?.()) === "session")
+  return true;
+}
+
+async function main(): Promise<void> {
+  await app.whenReady();
+  lockDownSession();
+  if (process.platform === "darwin" && !app.isPackaged) {
+    app.dock?.setIcon(join(RESOURCES, "icon-mac.png"));
+  }
+
+  if (!(await (ON_ENGINE ? startOnEngine() : startGateway()))) return;
+  if ((await runtime?.credentialStatus?.()) === "session")
     void dialog.showMessageBox({ type: "warning", ...SESSION_ONLY });
-  const { client, info, policy } = runtime;
+  const { client, info, policy } = engine ?? runtime!;
   const userDir = app.getPath("userData");
   const updates = await startDesktopUpdates({
     version: app.getVersion(),
@@ -847,14 +1012,16 @@ async function main(): Promise<void> {
   // A Mac too old for setup gets no installer, and the card says why (#1156).
   const macOSTooOld = offered !== null && !macOSSetsUp(process.getSystemVersion());
   const installer = macOSTooOld ? null : offered;
-  const setup = new SetupController({
-    client,
+  // Setting OpenClaw up is a gateway's: none on the engine.
+  const onGateway = (options: Omit<SetupControllerOptions, "client">) =>
+    runtime && new SetupController({ client: runtime.client, ...options });
+  const setup = onGateway({
     installer,
     open: opener.open,
     stopPrograms: () => programs.stopAll(),
     confirm: confirmNatively,
     // A pasted setup code only where it can pair this device: its token kept in secure storage.
-    ...(runtime.takesSetupCodes === true ? { codeSocket } : {}),
+    ...(runtime?.takesSetupCodes === true ? { codeSocket } : {}),
     log: (line) => console.log(line),
     // The settings reader's parse worker is an entry of the main bundle (electron.vite.config.ts).
     ...(LOCAL_CONNECT
@@ -867,8 +1034,8 @@ async function main(): Promise<void> {
         }
       : {}),
   });
-  policy.setup = setup;
-  closeController = () => setup.close();
+  if (setup) policy.setup = setup;
+  closeController = async () => setup?.close();
   info.setup = {
     look: true,
     pair: true,
@@ -876,12 +1043,21 @@ async function main(): Promise<void> {
     local: !!LOCAL_CONNECT,
     install: installer !== null,
     ...(macOSTooOld ? { macOSTooOld } : {}),
-    code: runtime.takesSetupCodes === true,
+    code: runtime?.takesSetupCodes === true,
     phone: true,
   };
+  // An install that connected to an OpenClaw gateway: its first launch on the engine says so, on a
+  // person's own launch only, until its first run is skipped or its bots are brought over.
+  const gatewayBefore =
+    ON_ENGINE && SETUP.kind === "production" ? readGatewayBefore(userDir) : null;
+  if (gatewayBefore !== null) info.gatewayBefore = gatewayBefore;
+  ipcMain.handle("clawtrate:gatewayWelcomeSeen", (event) => {
+    if (!fromAppPage(event)) throw new Error("not the app's page");
+    if (gatewayBefore !== null) markGatewayWelcomeSeen(userDir);
+  });
   // With local connect, the look only reads files and proves a socket, so it runs before the
   // person is asked anything: a gateway found here is offered on the first screen.
-  if (LOCAL_CONNECT && client.state.connection.gatewayUrl === null) void setup.lookAtStart();
+  if (LOCAL_CONNECT && client.state.connection.gatewayUrl === null) void setup?.lookAtStart();
 
   ipcMain.handle("clawtrate:hello", (): { info: HostInfo; state: ClawtrateState } => ({
     info,
@@ -889,13 +1065,18 @@ async function main(): Promise<void> {
   }));
   // The moves onto Claude Code this host made, for their Undo (#1657).
   const claudeCodeMoves = new ClaudeCodeMoves();
+  /** For what only a gateway answers: on the engine, refused until the engine has it. */
+  const gateway = () => {
+    if (runtime === null || setup === null) throw new NotAvailable();
+    return { client: runtime.client, setup };
+  };
   // One bridge session per window, so a closed window releases its transcripts.
   const sessions = new Map<number, BridgeSession>();
   ipcMain.handle("clawtrate:command", async (event, raw: unknown) => {
     const contents = event.sender;
     let session = sessions.get(contents.id);
     if (!session) {
-      const created = createBridgeSession(client, policy);
+      const created = engine?.session(policy) ?? createBridgeSession(runtime!.client, policy);
       sessions.set(contents.id, created);
       contents.once("destroyed", () => {
         created.dispose();
@@ -907,17 +1088,25 @@ async function main(): Promise<void> {
     // A phone code is a credential: only the app's own page asks for one, follows it or removes
     // the device it let in, only while that page is still there, and every outcome is a value
     // with a kind, never a rejection (F-506).
-    if (isPhoneCommand(command))
-      return answerPhoneCommand(command, { client, setup }, stillAppPage(event));
+    if (isPhoneCommand(command)) return answerPhoneCommand(command, gateway(), stillAppPage(event));
+    // Another computer's setup link is a credential: the same guard, and only values come back.
+    if (isOtherComputerCommand(command))
+      return answerOtherComputerCommand(command, engine, stillAppPage(event));
+    // A machine reached over SSH: what runs there runs only for the app's own page.
+    if (isMachineCommand(command))
+      return answerMachineCommand(command, engine, stillAppPage(event));
+    // This computer on the same Wi-Fi, and Turn off sharing: the same guard, on its own engine.
+    if (isPhoneWifiCommand(command))
+      return answerPhoneWifiCommand(command, thisMacPhone, stillAppPage(event));
     // A pasted setup code is a credential too: the same guard, and only kinds come back (F-508).
     if (isSetupCodeCommand(command))
-      return answerSetupCodeCommand(command, setup, stillAppPage(event));
+      return answerSetupCodeCommand(command, gateway().setup, stillAppPage(event));
     // Claude Code on this Mac (#1657): asked, and a bot moved onto it or back, only here, only for
     // the app's own page and a gateway on this Mac; the moves kept here, for Undo.
     if (isClaudeCodeCommand(command))
       return answerClaudeCodeCommand(
         command,
-        { check: claudeCode, client, moves: claudeCodeMoves },
+        { check: claudeCode, client: gateway().client, moves: claudeCodeMoves },
         stillAppPage(event),
       );
     // Sign in to Claude Code (#1657): the same guard; the page sends only its stamp.
@@ -929,7 +1118,7 @@ async function main(): Promise<void> {
           find: claudeFind,
           looks: claudeLooks,
           start: startClaudeSignIn,
-          client,
+          client: gateway().client,
           watch: (listener) => client.store.subscribe(listener),
         },
         stillAppPage(event),
@@ -942,7 +1131,7 @@ async function main(): Promise<void> {
         {
           find: claudeFind,
           looks: claudeLooks,
-          client,
+          client: gateway().client,
           lockUsable: () => lockUsable(claudeInstallLock),
           fetch: () => fetchInstaller(),
           installer: claudeInstaller,
@@ -950,8 +1139,9 @@ async function main(): Promise<void> {
         },
         stillAppPage(event),
       );
-    // Only the command's plain-data answer crosses back to the renderer.
-    return session.apply(command);
+    // Only the command's plain-data answer crosses back to the renderer. A refusal that names its
+    // task crosses as a value, as IPC keeps only an error's words; any other error as it is.
+    return session.apply(command).catch(crossedRefusal);
   });
   // Files arrive as bytes, never as paths: a renderer cannot make this process read a file of its choosing.
   ipcMain.handle("clawtrate:attach", (_event, raw: unknown) => {
@@ -976,6 +1166,49 @@ async function main(): Promise<void> {
     const ticket = saves.hold(event.sender.id, data);
     return saveHeld(saves, ticket, event.sender, safeFileName(file?.name));
   });
+  // Saving a file a bot handed over, on the engine: the page names it by the engine's ids and the
+  // engine its row was drawn from, never by its bytes or a path. Only a file of a task the page has
+  // open, up to the engine's own limit, and one save of a file at a time.
+  const handedSaves = new Set<string>();
+  ipcMain.handle("clawtrate:saveHanded", async (event, raw: unknown): Promise<HandedSaveResult> => {
+    const file = raw as {
+      taskId?: unknown;
+      fileId?: unknown;
+      name?: unknown;
+      stamp?: { gatewayId?: unknown; target?: unknown } | null;
+    } | null;
+    const { taskId, fileId } = file ?? {};
+    if (engine === null) throw new NotAvailable();
+    if (typeof taskId !== "string" || typeof fileId !== "string") throw new Error("invalid file");
+    if (!sessions.get(event.sender.id)?.openTasks().has(taskId)) throw new Error(NOT_OPEN_IN_VIEW);
+    const stamp = {
+      gatewayId: typeof file?.stamp?.gatewayId === "string" ? file.stamp.gatewayId : null,
+      target: Number(file?.stamp?.target),
+    };
+    const name = safeFileName(file?.name);
+    // Refused before any dialog, as a value: IPC would put its own words before an error's.
+    const refused = (message: string): SaveResult => ({
+      status: "failed",
+      message,
+      target: "absent",
+    });
+    let handed: ReturnType<typeof engine.handedFile>;
+    try {
+      handed = engine.handedFile(stamp, taskId, fileId);
+    } catch (error) {
+      return refused(error instanceof Error ? error.message : String(error));
+    }
+    if (handed.size > MAX_SENT_FILE_BYTES) return refused(fileTooLarge(name));
+    const key = JSON.stringify([taskId, fileId]);
+    // Still being saved from an earlier press: nothing failed, and that save says how it ended.
+    if (handedSaves.has(key)) return { status: "busy", message: ALREADY_SAVING };
+    handedSaves.add(key);
+    try {
+      return await saveHanded(event.sender, name, handed);
+    } finally {
+      handedSaves.delete(key);
+    }
+  });
   // A picture of the conversation, opened in the system's default app for its type (#1385):
   // a PNG the page drew arrives, never a path; only a whole PNG is written, to a file of this
   // process's making in a folder of the app's own data, and opened. Gone at start and quit;
@@ -997,6 +1230,31 @@ async function main(): Promise<void> {
     (path) => shell.openPath(path),
   );
   app.on("will-quit", () => pictures.clear());
+  // Paste in Connect to another computer: only a setup link leaves the clipboard, only for the
+  // app's own page; the page itself can't read the clipboard.
+  ipcMain.handle("clawtrate:pasteSetupLink", async (event) => {
+    const still = stillAppPage(event);
+    if (!still()) return null;
+    const link = pastedSetupLink(await clipboard.readText());
+    return still() ? link : null;
+  });
+  // Choose folder in Bring your bots over: the system's folder picker, hidden folders shown, as
+  // homes are. Only the chosen path goes back; the engine checks it is a home of the person's.
+  ipcMain.handle("clawtrate:chooseFolder", async (event) => {
+    const still = stillAppPage(event);
+    if (!still()) return null;
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const options = {
+      defaultPath: app.getPath("home"),
+      properties: ["openDirectory", "showHiddenFiles"] as Array<
+        "openDirectory" | "showHiddenFiles"
+      >,
+    };
+    const chosen = owner
+      ? await dialog.showOpenDialog(owner, options)
+      : await dialog.showOpenDialog(options);
+    return still() && !chosen.canceled ? (chosen.filePaths[0] ?? null) : null;
+  });
   ipcMain.handle("clawtrate:openPicture", (event, raw: unknown) => {
     if (!fromAppPage(event)) throw new Error("not the app's page");
     return pictures.open(raw);
@@ -1044,7 +1302,7 @@ async function main(): Promise<void> {
     focused: () => !!window && !window.isDestroyed() && window.isFocused(),
     current: () => client.state,
     now: () => Date.now(),
-    settling: (key) => client.outcomePending(key),
+    settling: (key) => runtime?.client.outcomePending(key) ?? false,
     setTimer: (run, ms) => setTimeout(run, ms),
     clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
     changed(snapshot) {
@@ -1077,6 +1335,12 @@ async function main(): Promise<void> {
 
   started = true;
   window = createWindow();
+  // While bots live on this Mac, Clawtrate is in the menu bar, and goes from it on a switch.
+  if (engine) {
+    const { client: shown } = engine;
+    shown.store.subscribe(() => showMenuBar(menuBarOf(process.platform, shown.state)));
+    showMenuBar(menuBarOf(process.platform, shown.state));
+  }
   // Pictures opened before go once the window is asked for, so their removal never holds it up.
   pictures.clear();
   if (process.env.CLAWTRATE_SCREENSHOT)
@@ -1090,8 +1354,53 @@ async function main(): Promise<void> {
 }
 
 app.on("window-all-closed", () => {
-  if (process.platform !== "darwin" || process.env.CLAWTRATE_SCREENSHOT) app.quit();
+  // Bots on this Mac keep working with the window closed; only the Dock icon goes (`menu-bar.ts`).
+  const stays = staysOnLastClose(process.platform, engine?.client.state ?? null);
+  if (stays && !process.env.CLAWTRATE_SCREENSHOT) app.dock?.hide();
+  else app.quit();
 });
+
+/** The menu bar item, and what it last showed: it is drawn again only when that changes. */
+let tray: Tray | null = null;
+let trayShows = "null";
+
+function showMenuBar(bar: MenuBar | null): void {
+  const shows = JSON.stringify(bar);
+  if (shows === trayShows) return;
+  trayShows = shows;
+  if (bar === null) {
+    tray?.destroy();
+    tray = null;
+    return;
+  }
+  if (!tray) {
+    const image = nativeImage.createFromBuffer(Buffer.from(MENU_BAR_IMAGE[1], "base64"));
+    image.addRepresentation({ scaleFactor: 2, buffer: Buffer.from(MENU_BAR_IMAGE[2], "base64") });
+    image.setTemplateImage(true);
+    tray = new Tray(image);
+  }
+  tray.setTitle(bar.count, { fontType: "monospacedDigit" });
+  tray.setContextMenu(
+    Menu.buildFromTemplate(
+      bar.lines.map((line) =>
+        line.kind === "separator"
+          ? { type: "separator" }
+          : line.kind === "action"
+            ? { label: line.label, click: line.action === "open" ? openWindow : () => app.quit() }
+            : { label: line.label, enabled: false },
+      ),
+    ),
+  );
+}
+
+/** Open Clawtrate, from the menu bar: the window comes forward, or one opens. */
+function openWindow(): void {
+  if (quitting) return;
+  // The person chose it: the app comes in front of the one they were in.
+  app.focus({ steal: true });
+  if (!window) window = createWindow();
+  else bringForward();
+}
 
 /**
  * Setting OpenClaw up is closed first, so that no dialog's answer or queued step starts
@@ -1116,6 +1425,10 @@ const mayQuit = quitGate(
 let programsEnded = false;
 /** Set once this Mac's node has stopped and let go of what a bot held: quitting then goes ahead. */
 let thisMacClosed = false;
+/** Set once the engine has closed and its process has ended: quitting then goes ahead. */
+let engineStopped = false;
+/** The longest a quit waits for a machine's forward to close. */
+const MACHINES_CLOSE_MS = 5_000;
 app.on("before-quit", (event) => {
   quitting = true;
   if (!mayQuit(event)) return;
@@ -1154,6 +1467,23 @@ app.on("before-quit", (event) => {
     });
     return;
   }
+  // The engine stops with the app: asked first, its process ended only past the deadline. A
+  // machine's forward, an `ssh` of its own, closes before it, waited for at most 5 seconds (past
+  // the transport's own grace before it kills one).
+  if (!engineStopped && engineProcess) {
+    event.preventDefault();
+    const stopping = engineProcess;
+    void Promise.race([
+      Promise.resolve(engine?.close()).catch(() => {}),
+      new Promise<void>((done) => setTimeout(done, MACHINES_CLOSE_MS)),
+    ])
+      .then(() => stopping.stop())
+      .finally(() => {
+        engineStopped = true;
+        app.quit();
+      });
+    return;
+  }
   void closeSetup();
   void claudePrograms.stopAndWait();
   runtime?.client.stop();
@@ -1187,7 +1517,8 @@ if (app.requestSingleInstanceLock()) {
   app.on("second-instance", (_event, argv) => {
     if (quitting) return;
     const link = linkArgument(argv);
-    if (link === null) bringForward();
+    // With only the menu bar item up there is no window to bring forward: one opens.
+    if (link === null) openWindow();
     else openLink(link);
   });
   // Windows: the link the app was started with.

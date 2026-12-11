@@ -59,6 +59,8 @@ const recorded = vi.hoisted(() => ({
   programsStop: null as Promise<void> | null,
   /** How many times the app asked to quit. */
   quits: 0,
+  /** Whether the app starts on its engine, as it does; a test of the gateway's own start says no. */
+  onEngine: true,
 }));
 
 // The install's programs and setup's own, as they are, except where a test holds their end.
@@ -185,6 +187,8 @@ vi.mock("electron", () => {
       return app;
     },
     requestSingleInstanceLock: () => true,
+    // The app coming in front of the one the person was in: the window's own show and focus say it.
+    focus() {},
     quit() {
       recorded.quits += 1;
     },
@@ -205,7 +209,17 @@ vi.mock("electron", () => {
       handle: (channel: string, handler: Listener) => recorded.handlers.set(channel, handler),
       on() {},
     },
-    nativeImage: { createFromBitmap: () => ({}) },
+    nativeImage: {
+      createFromBitmap: () => ({}),
+      createFromBuffer: () => ({ addRepresentation() {}, setTemplateImage() {} }),
+    },
+    // The menu bar item, while bots live on this Mac.
+    Menu: { buildFromTemplate: () => ({}) },
+    Tray: class {
+      setTitle() {}
+      setContextMenu() {}
+      destroy() {}
+    },
     nativeTheme: { shouldUseDarkColors: false },
     session: {
       defaultSession: {
@@ -248,11 +262,33 @@ vi.mock("../src/host/runtime.ts", async () => {
                 store: { subscribe: () => () => {} },
                 stop() {},
                 setSetup() {},
+                // The engine's word that a code was redeemed, followed for Connect a phone.
+                onDevicePaired: () => () => {},
               }),
               info: {},
               policy: watched("policy", {}),
             }),
           ),
+  };
+});
+
+// The app on its engine, unless a test of the gateway's own start says otherwise.
+vi.mock("../src/engine/mode.ts", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  get ON_ENGINE() {
+    return recorded.onEngine;
+  },
+}));
+// The engine's process is not what this test is about either: its start is the runtime above, and
+// its stop is recorded.
+vi.mock("../src/engine/process.ts", async (importOriginal) => {
+  const { startHostRuntime } = await import("../src/host/runtime.ts");
+  return {
+    ...(await importOriginal<object>()),
+    startDesktopEngine: () => ({
+      started: (startHostRuntime as unknown as () => Promise<unknown>)(),
+      stop: async () => void recorded.runtimeUse.push("engine.stop"),
+    }),
   };
 });
 
@@ -269,6 +305,7 @@ beforeEach(() => {
   recorded.chromiumSwitches.length = 0;
   recorded.loads.length = 0;
   recorded.startError = null;
+  recorded.onEngine = true;
   recorded.relaunches.length = 0;
   recorded.installClose = null;
   recorded.programsLeft = 0;
@@ -587,6 +624,8 @@ describe("Clawtrate links at startup", () => {
         ["--f248-only", "C:/repo/apps/desktop"],
       ],
     ];
+    // Starting fresh is the gateway's own recovery: its start is walked here.
+    recorded.onEngine = false;
     for (const [name, args, packaged, kept] of cases) {
       recorded.calls.length = 0;
       recorded.events.clear();
@@ -749,10 +788,12 @@ describe("Clawtrate links and the window once the app quits", () => {
     expect(recorded.quits).toBe(0);
     end();
     await vi.waitFor(() => expect(recorded.quits).toBe(1));
-    // Electron asks again: that quit goes ahead, and the app's client stops.
+    // Electron asks again: the engine and its client stop, and then the quit goes ahead.
     recorded.runtimeUse.length = 0;
+    expect(quit(), "the quit waits for the engine").toBe(true);
+    await vi.waitFor(() => expect(recorded.quits).toBe(2));
+    expect(recorded.runtimeUse).toContain("engine.stop");
     expect(quit()).toBe(false);
-    expect(recorded.runtimeUse).toContain("client.stop");
     askForWindow();
     expect(recorded.calls).toEqual([]);
     expect(recorded.windows).toHaveLength(1);
@@ -778,7 +819,9 @@ describe("Clawtrate links and the window once the app quits", () => {
     end();
     await vi.waitFor(() => expect(recorded.quits).toBe(2));
     recorded.runtimeUse.length = 0;
-    expect(quit(), "then the quit goes ahead").toBe(false);
-    expect(recorded.runtimeUse).toContain("client.stop");
+    expect(quit(), "then the quit waits for the engine").toBe(true);
+    await vi.waitFor(() => expect(recorded.quits).toBe(3));
+    expect(recorded.runtimeUse).toContain("engine.stop");
+    expect(quit(), "then it goes ahead").toBe(false);
   });
 });

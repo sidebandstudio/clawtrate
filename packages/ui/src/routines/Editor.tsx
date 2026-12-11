@@ -44,6 +44,7 @@ import {
 } from "./draft.ts";
 import { useKeyedRead } from "./read.ts";
 import { scheduleWords, viewerZone, zoneCity } from "./schedule.ts";
+import { atStart, engineMachine } from "../format.ts";
 
 export type EditorTarget =
   { mode: "new"; botId: string | null } | { mode: "edit"; routine: Routine };
@@ -101,7 +102,7 @@ function whenWords(fields: RoutineFields): string {
 }
 
 /** The schedule's preview: what the gateway will do and the next three times (section 9). */
-function Preview({ draft, now }: { draft: Draft; now: number }) {
+function Preview({ draft, now, on }: { draft: Draft; now: number; on?: string | undefined }) {
   const tz = zoneOf(draft);
   const viewer = viewerZone();
   const schedule = scheduleOf(draft);
@@ -121,7 +122,7 @@ function Preview({ draft, now }: { draft: Draft; now: number }) {
     );
   const words = scheduleWords(schedule);
   const lead = words.written
-    ? `Runs as the gateway reads "${schedule.expr}"`
+    ? `Runs as ${on ?? "the gateway"} reads "${schedule.expr}"`
     : `Runs ${/^(Every|Weekdays|Weekends|Once)\b/u.test(words.text) ? words.text[0]!.toLowerCase() + words.text.slice(1) : `on ${words.text}`}${schedule.kind === "every" ? "" : `, ${zoneCity(tz)} time`}`;
   if (next.length === 0)
     return (
@@ -164,6 +165,12 @@ function Field({
   );
 }
 
+/** Where the engine runs a routine, as its target: a new task each run, or the same task. */
+const ENGINE_TARGETS: Array<[Draft["target"], string]> = [
+  ["isolated", "A new task each run"],
+  ["other", "The same task every time"],
+];
+
 /** The other version, with only the fields the person changed from their base put back. */
 function mineOver(
   theirs: Draft,
@@ -201,6 +208,11 @@ export function Editor({
   // The bots a new routine can be for: the ones the rail lists (F-562).
   const shown = listedBots(state);
   const admin = connection.status === "connected" && connection.canAdmin && !info.readOnly;
+  // On the engine a schedule is always in this device's zone.
+  const engine = connection.engine === true;
+  // On the engine, the machine the routine runs on, named where the gateway was.
+  const on = engineMachine(connection);
+  const who = on === undefined ? "The gateway" : atStart(on);
   const [now] = useState(() => Date.now());
   const [mode, setMode] = useState(target);
   const id = mode.mode === "edit" ? mode.routine.id : null;
@@ -220,8 +232,8 @@ export function Editor({
     initial ? fieldsOf(initial) : null,
   );
   const [accepted, setAccepted] = useState(initial);
-  const [draft, setDraft] = useState<Draft>(() =>
-    initial
+  const [draft, setDraft] = useState<Draft>(() => {
+    const opened = initial
       ? draftOf(initial, now)
       : newDraft(
           (target.mode === "new" && target.botId) ||
@@ -229,8 +241,9 @@ export function Editor({
             "main",
           store.routines,
           now,
-        ),
-  );
+        );
+    return engine ? { ...opened, tz: "auto" } : opened;
+  });
   // And always the bot the draft is for, whichever way the editor was opened.
   const offered = bots.filter((each) => shown.includes(each) || each.id === draft.botId);
   // The gateway treats a second add with the same key as an edit of the first, so a
@@ -254,7 +267,8 @@ export function Editor({
   const attempt = useRef(0);
   const bodyRef = useRef<HTMLDivElement>(null);
   const payload = accepted?.payload ?? "agentTurn";
-  const textLocked = payload !== "agentTurn" || accepted?.textCut === true;
+  // On the engine the editor takes the engine's own limit, so a text is never cut short of it.
+  const textLocked = payload !== "agentTurn" || (!engine && accepted?.textCut === true);
 
   // A save still out when the editor closes is no longer this editor's to report.
   useEffect(
@@ -277,7 +291,7 @@ export function Editor({
       onClose();
   }, [gateway, connection.gatewayId, onClose]);
 
-  const errors: Problems = checkedAt === null ? {} : problems(draft, checkedAt, textLocked);
+  const errors: Problems = checkedAt === null ? {} : problems(draft, checkedAt, textLocked, on);
   const bot = bots.find((each) => each.id === draft.botId);
   const botName = bot?.name ?? draft.botId;
   const deleted = id !== null && (gone || removed || (read.status === "ready" && !read.value));
@@ -332,7 +346,7 @@ export function Editor({
     if (asNew && mode.mode === "edit" && !accepted?.canRecreate) return;
     const submittedAt = Date.now();
     setCheckedAt(submittedAt);
-    const found = problems(draft, submittedAt, textLocked);
+    const found = problems(draft, submittedAt, textLocked, on);
     if (Object.keys(found).length > 0) {
       focusError(found);
       return;
@@ -466,7 +480,7 @@ export function Editor({
     notes.push(
       <Note tone="danger" key="refused" testId="editor-refused">
         <p role="alert">
-          <strong>The gateway didn&apos;t save this.</strong> {save.error}
+          <strong>{who} didn&apos;t save this.</strong> {save.error}
         </p>
       </Note>,
     );
@@ -479,13 +493,18 @@ export function Editor({
         <p role="alert">
           {save.reason === "offline" ? (
             <>
-              <strong>Not saved.</strong> Clawtrate isn&apos;t connected to the gateway, so nothing
-              was sent.
+              <strong>Not saved.</strong> Clawtrate isn&apos;t connected to {on ?? "the gateway"},
+              so nothing was sent.
             </>
           ) : save.reason === "changed" ? (
             <>
               <strong>Not saved.</strong> The connection changed since this was opened, so nothing
               was sent.
+            </>
+          ) : on !== undefined ? (
+            <>
+              <strong>Not saved.</strong> This changed while you were editing, so nothing was sent.
+              Try again.
             </>
           ) : (
             <>
@@ -508,21 +527,20 @@ export function Editor({
             </>
           ) : c.status === "unchanged" ? (
             <>
-              <strong>The gateway still has this routine as it was.</strong> The save may not have
-              arrived yet. Check again in a moment.
+              <strong>{who} still has this routine as it was.</strong> The save may not have arrived
+              yet. Check again in a moment.
             </>
           ) : c.status === "missing" ? (
             <>
-              <strong>The gateway has no routine from this form yet.</strong> The save may still
-              arrive. Saving again makes a new routine, so if the first save arrives too, there will
-              be two.
+              <strong>{who} has no routine from this form yet.</strong> The save may still arrive.
+              Saving again makes a new routine, so if the first save arrives too, there will be two.
             </>
           ) : (
             <>
               <strong>Not confirmed.</strong> {save.error} This may or may not have saved.{" "}
               {c.status === "failed"
                 ? `Couldn't check: ${c.error}`
-                : "Check what the gateway has before saving again."}
+                : `Check what ${on ?? "the gateway"} has before saving again.`}
             </>
           )}
         </p>
@@ -536,7 +554,7 @@ export function Editor({
               onClick={() => void check()}
             >
               {c.status === "checking"
-                ? "Checking what the gateway has…"
+                ? `Checking what ${on ?? "the gateway"} has…`
                 : c.status === "idle"
                   ? "Check now"
                   : "Check again"}
@@ -652,7 +670,7 @@ export function Editor({
     ),
   ];
   const allZones = Intl.supportedValuesOf("timeZone");
-  const tzField = draft.when !== "every" && !draft.cron.trim() && (
+  const tzField = !engine && draft.when !== "every" && !draft.cron.trim() && (
     <Field id="e-tz" label="Time zone" error={undefined}>
       <select
         className="b-select"
@@ -701,8 +719,9 @@ export function Editor({
           {words.written ? <code>{words.text}</code> : words.text}
           {draft.locked.tz && `, ${zoneCity(draft.locked.tz)}`}
           <br />
-          This schedule was set on the gateway. You can rename the routine and change its
-          instruction here; change its schedule on the gateway.
+          {engine
+            ? "This schedule can't be changed in this editor. You can rename the routine and change its instruction here. To run it at other times, make a new routine and delete this one."
+            : "This schedule was set on the gateway. You can rename the routine and change its instruction here; change its schedule on the gateway."}
         </div>
       </div>
     );
@@ -825,7 +844,7 @@ export function Editor({
           )}
         </div>
         {tzField}
-        {!errors.when && !errors.cron && <Preview draft={draft} now={checkedAt ?? now} />}
+        {!errors.when && !errors.cron && <Preview draft={draft} now={checkedAt ?? now} on={on} />}
       </>
     );
   }
@@ -852,17 +871,36 @@ export function Editor({
             />
           </Field>
         )}
-        <div className="r-field">
-          <span className="r-label">Runs in</span>
-          <p className="r-locked">
-            {draft.target === "isolated"
-              ? "A new conversation each time"
-              : draft.target === "main"
-                ? `${botName}'s main conversation`
-                : "The conversation it was made in"}
-          </p>
-        </div>
-        {(draft.delivery === "none" || draft.delivery === "announce") && (
+        {engine && mode.mode === "new" ? (
+          <Field id="e-target" label="Runs in" error={undefined}>
+            <select
+              className="b-select"
+              id="e-target"
+              value={draft.target}
+              onChange={(event) => set({ target: event.target.value as Draft["target"] })}
+            >
+              {ENGINE_TARGETS.map(([value, words]) => (
+                <option key={value} value={value}>
+                  {words}
+                </option>
+              ))}
+            </select>
+          </Field>
+        ) : (
+          <div className="r-field">
+            <span className="r-label">Runs in</span>
+            <p className="r-locked">
+              {engine
+                ? (ENGINE_TARGETS.find(([value]) => value === draft.target)?.[1] ?? null)
+                : draft.target === "isolated"
+                  ? "A new conversation each time"
+                  : draft.target === "main"
+                    ? `${botName}'s main conversation`
+                    : "The conversation it was made in"}
+            </p>
+          </div>
+        )}
+        {!engine && (draft.delivery === "none" || draft.delivery === "announce") && (
           <Field id="e-results" label="Results" error={undefined}>
             <select
               className="b-select"
@@ -914,7 +952,9 @@ export function Editor({
                   onChange={(event) =>
                     set({
                       botId: event.target.value,
-                      tz: usualZone(store.routines, event.target.value) ?? draft.tz,
+                      tz: engine
+                        ? "auto"
+                        : (usualZone(store.routines, event.target.value) ?? draft.tz),
                     })
                   }
                 >

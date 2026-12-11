@@ -78,6 +78,9 @@ export * from "./task-model.ts";
 export * from "./waiting.ts";
 export * from "./machines.ts";
 export * from "./phone-code.ts";
+export * from "./other-computer.ts";
+export * from "./phone-wifi.ts";
+export * from "./ssh-machines.ts";
 export * from "./device-approval.ts";
 export * from "./bot-copy.ts";
 export * from "./bot-file.ts";
@@ -112,6 +115,7 @@ export {
   MAX_FULL_READS,
   MAX_MESSAGE_CHARS,
   DISCOVERY_NOT_READY,
+  CHANGED_WHILE_CHOOSING,
   GATEWAY_CHANGED_MESSAGE,
   GATEWAY_SWITCH_WAITING,
   GatewayChangedError,

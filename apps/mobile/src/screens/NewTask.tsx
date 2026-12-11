@@ -12,8 +12,9 @@
 
 import type { Bot, ClawtrateState } from "@clawtrate/core";
 import { useState } from "react";
-import { KeyboardAvoidingView, ScrollView, View } from "react-native";
+import { ScrollView, View } from "react-native";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
+import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { Access } from "../components/Access.tsx";
 import { Avatar } from "../components/Avatar.tsx";
@@ -29,6 +30,7 @@ import { COMPOSER_WORDS, newTaskBody, refusalWords, sendWait } from "../presenta
 import { CONVERSATION_WORDS } from "../presentation/conversation-words.ts";
 import { creationRow } from "../presentation/outbox.ts";
 import { useRuntime } from "../runtime.ts";
+import { engineMachine } from "../../../../packages/ui/src/format.ts";
 import { S, useTheme } from "../theme/index.ts";
 
 export function NewTask({
@@ -92,7 +94,12 @@ export function NewTask({
             </Txt>
           </View>
           {creations.map((each) => {
-            const row = creationRow(each, connected, writes && wait === null);
+            const row = creationRow(
+              each,
+              connected,
+              writes && wait === null,
+              engineMachine(state.connection),
+            );
             return (
               <Outgoing
                 key={each.id}
@@ -134,7 +141,7 @@ export function NewTask({
           )}
         </ScrollView>
       </View>
-      <KeyboardAvoidingView behavior="padding">
+      <KeyboardPadding>
         {writes ? (
           <Composer
             bot={bot}
@@ -157,7 +164,7 @@ export function NewTask({
             style={{ marginHorizontal: S["space-4"], marginBottom: S["space-2"] }}
           />
         )}
-      </KeyboardAvoidingView>
+      </KeyboardPadding>
     </ScreenFrame>
   );
 }

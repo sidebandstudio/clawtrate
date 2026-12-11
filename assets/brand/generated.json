@@ -6,6 +6,7 @@
     "apps/desktop/resources/icon.icns",
     "apps/desktop/resources/icon.ico",
     "apps/desktop/resources/icon.png",
+    "apps/desktop/src/main/menu-bar-image.ts",
     "apps/desktop/src/renderer/public/apple-touch-icon.png",
     "apps/desktop/src/renderer/public/favicon-32.png",
     "apps/desktop/src/renderer/public/favicon.ico",

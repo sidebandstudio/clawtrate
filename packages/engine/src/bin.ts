@@ -1,0 +1,377 @@
+#!/usr/bin/env node
+// `clawtrate-engine --home <folder> --secret-fd <n>`: runs the engine for the app that starts it.
+// Standard output carries one line, `{"port":…,"engineId":…}`, once it listens; the engine closes
+// when its standard input ends or it is asked to stop.
+// `clawtrate-engine serve`, `pair`, `status`, `sharing off`, `tunnel on|off` and `lan on|off`: the engine with no
+// app (`serve.ts`). `clawtrate-engine service install`, `uninstall` and `status`: `serve` kept
+// running (`service.ts`). `clawtrate-engine update [--back]`: a packaged engine brought to the newest
+// release, or back to the one before (`update.ts`). `clawtrate-engine --version` (or `version`): the
+// engine's version, the wire's protocol and the record's schema, with `--json` as one JSON object.
+import { createReadStream } from "node:fs";
+import { homedir, userInfo } from "node:os";
+import { join } from "node:path";
+import type { Readable, Writable } from "node:stream";
+import { isatty } from "node:tty";
+import { parseArgs } from "node:util";
+import type { AgentAdapter } from "@clawtrate/agents";
+import { spawnSetUpProgram } from "./agents/setup.ts";
+import type { ImportFrom } from "./import/work.ts";
+import { askControl } from "./control.ts";
+import { SCHEMA_VERSION } from "./schema.ts";
+import { realEngineOptions } from "./real.ts";
+import { Refusal, refusalJson } from "./refusal.ts";
+import {
+  personCommandUnavailable,
+  runLanOff,
+  runLanOn,
+  runPair,
+  runServe,
+  runSharingOff,
+  runStatus,
+  runTunnelOff,
+  runTunnelOn,
+} from "./serve.ts";
+import { runBounded, runService, type ServiceStarter } from "./service.ts";
+import type { TrashPlace } from "./bots/trash.ts";
+import type { Computer } from "./situation.ts";
+import { tailscaleStarter } from "./tunnel/tunnel.ts";
+import { ciaoBonjour } from "./lan/ciao.ts";
+import { findOpenssl } from "./lan/key.ts";
+import type { LanSetUp } from "./lan/lan.ts";
+import { PortTakenError, startEngine, type Engine } from "./start.ts";
+import { runUpdate, UPDATE_FEED } from "./update.ts";
+import { UPDATE_KEYS } from "./update-keys.ts";
+import { DEFAULT_FEED, ENGINE_FEED, ENGINE_TEAM_ID, ENGINE_VERSION } from "./version.ts";
+import { ENGINE_PROTOCOL } from "./wire/frames.ts";
+
+/** The owner's secret is refused past this many bytes. */
+export const MAX_SECRET_BYTES = 1024;
+/** The exit code when the port the engine kept is held by another program; any other failure exits with 1. */
+export const PORT_TAKEN_EXIT = 3;
+
+export interface EngineArgs {
+  home: string;
+  /** Where the owner's secret is read from: never an argument, the environment or a file. */
+  secretFd: number;
+}
+
+export function parseEngineArgs(argv: readonly string[]): EngineArgs {
+  const { values } = parseArgs({
+    args: [...argv],
+    options: { home: { type: "string" }, "secret-fd": { type: "string" } },
+    strict: true,
+    allowPositionals: false,
+  });
+  const { home, "secret-fd": fd } = values;
+  if (home === undefined || home === "") throw new Error("--home <folder> is needed.");
+  if (fd === undefined || !/^\d{1,9}$/.test(fd)) throw new Error("--secret-fd <n> is needed.");
+  const secretFd = Number(fd);
+  // 0 to 2 are the engine's own: its standard input says when to stop.
+  if (secretFd < 3) throw new Error("--secret-fd must be 3 or more.");
+  return { home, secretFd };
+}
+
+/**
+ * Reads the owner's secret from `fd`, a pipe the parent passes, up to its first line break or its
+ * end, and closes it. A terminal is refused: the secret is never typed.
+ */
+export function readSecret(
+  fd: number,
+  isTerminal: (fd: number) => boolean = isatty,
+): Promise<string> {
+  if (isTerminal(fd)) {
+    return Promise.reject(new Error("The owner's secret comes from a pipe, never a terminal."));
+  }
+  return new Promise((resolve, reject) => {
+    const stream = createReadStream("", { fd, autoClose: true });
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let failure: Error | undefined;
+    const tooLong = () => new Error("The owner's secret is too long.");
+    const finish = (error?: Error): void => {
+      failure ??= error;
+      stream.destroy();
+    };
+    // Settled once the descriptor is closed.
+    stream.on("close", () => {
+      const secret = Buffer.concat(chunks).toString("utf8").replace(/\r$/, "");
+      if (failure === undefined && Buffer.byteLength(secret) > MAX_SECRET_BYTES)
+        failure = tooLong();
+      if (failure !== undefined) reject(failure);
+      else resolve(secret);
+    });
+    stream.on("data", (chunk: string | Buffer) => {
+      const bytes = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+      const end = bytes.indexOf(0x0a);
+      chunks.push(end === -1 ? bytes : bytes.subarray(0, end));
+      size += end === -1 ? bytes.length : end;
+      // Room for a line's "\r", taken off before the length counts.
+      if (size > MAX_SECRET_BYTES + 1) finish(tooLong());
+      else if (end !== -1) finish();
+    });
+    stream.on("end", () => finish());
+    stream.on("error", (error) => finish(error));
+  });
+}
+
+export interface RunEngineOptions {
+  argv: readonly string[];
+  agents: ReadonlyMap<string, AgentAdapter>;
+  env: Readonly<Record<string, string>>;
+  /** Where other products' homes are looked for; without it, importing is not available. */
+  importFrom?: ImportFrom;
+  stdin: Readable;
+  stdout: Writable;
+  computer?: Computer;
+  /** The notifications' sender; none sends nothing. */
+  pushUrl?: string;
+  /** What lets the engine listen on the local network once the owner's app turns it on. */
+  lan?: LanSetUp;
+  /** The person's Trash, where a bot deleted for good goes; without it, its folder is deleted. */
+  trash?: TrashPlace;
+}
+
+export interface RunningEngine {
+  engine: Engine;
+  /** Resolves once standard input has ended and the engine has closed. */
+  closed: Promise<void>;
+}
+
+/** Starts the engine as `argv` says, tells `stdout` where it listens, and closes it when `stdin` ends. */
+export async function runEngine(options: RunEngineOptions): Promise<RunningEngine> {
+  const { home, secretFd } = parseEngineArgs(options.argv);
+  const ownerSecret = await readSecret(secretFd);
+  const { agents, env, importFrom, stdin, computer, pushUrl, lan, trash } = options;
+  const engine = await startEngine({
+    home,
+    ownerSecret,
+    agents,
+    env,
+    ...(importFrom === undefined ? {} : { importFrom }),
+    ...(computer && { computer }),
+    ...(pushUrl === undefined ? {} : { pushUrl }),
+    ...(lan && { lan }),
+    ...(trash && { trash }),
+  });
+  const { port, engineId } = engine;
+  options.stdout.write(`${JSON.stringify({ port, engineId })}\n`);
+  const closed = new Promise<void>((resolve, reject) => {
+    const close = (): void => void engine.close().then(resolve, reject);
+    // An input that ended before the engine listened has nothing more to say.
+    if (stdin.readableEnded || stdin.destroyed) return close();
+    stdin.once("end", close).once("close", close).resume();
+  });
+  return { engine, closed };
+}
+
+/** The exit code for a failure: `PORT_TAKEN_EXIT` for a taken port, 1 for anything else. */
+export const exitCodeOf = (error: unknown): number =>
+  error instanceof PortTakenError ? PORT_TAKEN_EXIT : 1;
+
+const fail = (error: unknown): never => {
+  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+  process.exit(exitCodeOf(error));
+};
+
+/**
+ * `fail`, for a command run with `--json`: the refusal's fixed word as one JSON object on standard
+ * output, and nothing on standard error.
+ */
+const failFor =
+  (argv: readonly string[]) =>
+  (error: unknown): never => {
+    if (!argv.includes("--json")) return fail(error);
+    process.stdout.write(refusalJson(error));
+    process.exit(exitCodeOf(error));
+  };
+
+/**
+ * The local network, listened on and published only once a person turns it on; `openssl` is looked
+ * for, and run, only when a certificate must be made then.
+ */
+const realLan = (platform: NodeJS.Platform): LanSetUp => ({
+  openssl: () => findOpenssl(process.env.PATH ?? "", platform),
+  bonjour: ciaoBonjour(),
+  platform,
+});
+
+/** `serve`, `pair`, `status` or `sharing off`, run for the person at this computer. */
+async function personCommand(command: string, argv: readonly string[]): Promise<void> {
+  const { platform } = process;
+  const unavailable = personCommandUnavailable(command, platform);
+  const json =
+    command === "pair" || command === "status" || (command === "tunnel" && argv[0] === "on");
+  const fail = failFor(json ? argv : []);
+  if (unavailable !== undefined) return fail(new Refusal(unavailable, "platform"));
+  const personHome = homedir();
+  const { stdout } = process;
+  if (command === "serve") {
+    const stop = new AbortController();
+    process.once("SIGTERM", () => stop.abort());
+    process.once("SIGINT", () => stop.abort());
+    const real = realEngineOptions(process.env);
+    const { closed } = await runServe({
+      argv,
+      ...real,
+      // The person's own tunnel program, looked at and changed only when they ask.
+      tunnel: tailscaleStarter(real.env),
+      lan: realLan(platform),
+      personHome,
+      platform,
+      setUp: { start: spawnSetUpProgram, home: personHome },
+      stdout,
+      stop: stop.signal,
+      ...(process.geteuid === undefined ? {} : { euid: process.geteuid() }),
+    }).catch(fail);
+    await closed.catch(fail);
+  } else if (command === "pair") {
+    await runPair({ argv, personHome, platform, stdout }).catch(fail);
+  } else if (command === "status") {
+    process.exit(await runStatus({ argv, personHome, platform, stdout }).catch(fail));
+  } else if (command === "tunnel" && argv[0] === "on") {
+    await runTunnelOn({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
+  } else if (command === "lan" && argv[0] === "on") {
+    await runLanOn({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
+  } else if (command === "lan" && argv[0] === "off") {
+    await runLanOff({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
+  } else if (argv[0] !== "off") {
+    const which = command === "tunnel" || command === "lan" ? "on|off" : "off";
+    fail(new Refusal(`Use: clawtrate-engine ${command} ${which} [--home <folder>]`, "usage"));
+  } else if (command === "tunnel") {
+    await runTunnelOff({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
+  } else {
+    await runSharingOff({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
+  }
+  process.exit(0);
+}
+
+/** Where the service's unit is kept: `~/Library/LaunchAgents` on macOS, systemd's user folder else. */
+function unitFolderOf(platform: NodeJS.Platform, personHome: string): string {
+  const config = process.env.XDG_CONFIG_HOME?.startsWith("/")
+    ? process.env.XDG_CONFIG_HOME
+    : join(personHome, ".config");
+  return platform === "darwin"
+    ? join(personHome, "Library", "LaunchAgents")
+    : join(config, "systemd", "user");
+}
+
+/** The system's own service programs: run here alone, never in a test. */
+const systemStarter: ServiceStarter = (command, deadline) =>
+  runBounded(command, deadline === undefined ? {} : { deadline });
+
+/** `service install`, `uninstall` or `status`, with this computer's own folders and programs. */
+async function serviceCommand(argv: readonly string[]): Promise<void> {
+  const { platform, env } = process;
+  const personHome = homedir();
+  const fail = failFor(argv);
+  await runService({
+    argv,
+    platform,
+    personHome,
+    node: process.execPath,
+    entry: import.meta.filename,
+    version: ENGINE_VERSION,
+    path: env.PATH ?? "",
+    env,
+    unitFolder: unitFolderOf(platform, personHome),
+    uid: process.getuid?.() ?? -1,
+    euid: process.geteuid?.() ?? -1,
+    user: userInfo().username,
+    starter: systemStarter,
+    ask: (home) => askControl(home, { request: "status" }, platform),
+    stdout: process.stdout,
+  }).catch(fail);
+  process.exit(0);
+}
+
+/**
+ * `update [--back]`. The feed's address and its keys are the build's constants, and the fetch is
+ * Node's own: nothing in the arguments or the environment can name another.
+ */
+async function updateCommand(argv: readonly string[]): Promise<void> {
+  const { platform, arch } = process;
+  await runUpdate({
+    argv,
+    platform,
+    arch,
+    euid: process.geteuid?.() ?? -1,
+    node: process.execPath,
+    entry: import.meta.filename,
+    version: ENGINE_VERSION,
+    team: ENGINE_TEAM_ID,
+    feed: UPDATE_FEED,
+    keys: UPDATE_KEYS,
+    fetch: (url, init) => fetch(url, init),
+    run: runBounded,
+    service: {
+      unitFolder: unitFolderOf(platform, homedir()),
+      uid: process.getuid?.() ?? -1,
+      starter: systemStarter,
+    },
+    ask: (home) => askControl(home, { request: "status" }, platform),
+    stdout: process.stdout,
+  }).catch(failFor(argv));
+  process.exit(0);
+}
+
+/**
+ * What `--version` prints: one line a person reads, or with `json` one JSON object. Its `team` is
+ * the signing team `update` checks on macOS, or null for a build given none, which skips that check.
+ * A build given a feed other than the release's says it: `feed` in the object, and in the line.
+ */
+export function versionText(json: boolean, feed: string = ENGINE_FEED): string {
+  const otherFeed = feed === DEFAULT_FEED ? undefined : feed;
+  if (json) {
+    const team = ENGINE_TEAM_ID ?? null;
+    const said = {
+      version: ENGINE_VERSION,
+      protocol: ENGINE_PROTOCOL,
+      schema: SCHEMA_VERSION,
+      team,
+    };
+    return `${JSON.stringify(otherFeed === undefined ? said : { ...said, feed: otherFeed })}\n`;
+  }
+  const which =
+    ENGINE_VERSION === "source"
+      ? " run from source"
+      : ENGINE_VERSION === "unversioned"
+        ? ", an unversioned build"
+        : ` ${ENGINE_VERSION}`;
+  const updates = otherFeed === undefined ? "" : `, updates from ${otherFeed}`;
+  return `clawtrate-engine${which}, protocol ${ENGINE_PROTOCOL}, record schema ${SCHEMA_VERSION}${updates}\n`;
+}
+
+const PERSON_COMMANDS = new Set(["serve", "pair", "status", "sharing", "tunnel", "lan"]);
+
+async function main(): Promise<void> {
+  const [command, ...rest] = process.argv.slice(2);
+  if (command === "--version" || command === "version") {
+    if (rest.some((arg) => arg !== "--json")) {
+      failFor(rest)(new Refusal("Use: clawtrate-engine --version [--json]", "usage"));
+    }
+    process.stdout.write(versionText(rest.includes("--json")));
+    process.exit(0);
+  }
+  if (command !== undefined && PERSON_COMMANDS.has(command)) return personCommand(command, rest);
+  if (command === "service") return serviceCommand(rest);
+  if (command === "update") return updateCommand(rest);
+  const started: { running?: Promise<RunningEngine> } = {};
+  // First, so a stop asked for while the engine starts still closes what it started.
+  const stop = (): void =>
+    void started.running?.then(({ engine }) => engine.close()).then(() => process.exit(0), fail);
+  process.once("SIGTERM", stop);
+  process.once("SIGINT", stop);
+  const running = (started.running = runEngine({
+    argv: process.argv.slice(2),
+    ...realEngineOptions(process.env),
+    // As `serve` has it: the owner's app turns it on from its own socket.
+    lan: realLan(process.platform),
+    stdin: process.stdin,
+    stdout: process.stdout,
+  }));
+  const { closed } = await running.catch(fail);
+  await closed.catch(fail);
+  process.exit(0);
+}
+
+if (import.meta.main) await main();

@@ -33,6 +33,7 @@ import {
   sendName,
   shelfMessages,
   statusLineFor,
+  turnErrorOf,
 } from "../src/live.ts";
 
 const NOW = 1_800_000_000_000;
@@ -379,6 +380,20 @@ describe("how a run ends", () => {
         }),
       ),
     ).toEqual({ kind: "gateway-timeout", reason: "The run timed out." });
+  });
+
+  it("on the engine, a turn its limit stopped names no minutes and no gateway", () => {
+    const stopped = run({ state: "stopped", turnLimit: 10 });
+    const ending = { kind: "turn-limit", minutes: 10 } as const;
+    const engine = turnErrorOf(stopped, ending, transcript([stopped]), "task", "Otto", {
+      engine: true,
+    });
+    expect([engine.title, engine.reason]).toEqual([
+      "Otto's turn reached the time limit",
+      "Clawtrate stopped it at the turn time limit in Settings. Send a message to pick up where it left off.",
+    ]);
+    const gateway = turnErrorOf(stopped, ending, transcript([stopped]), "task", "Otto");
+    expect(gateway.title).toBe("Otto's turn reached its 10 minute limit");
   });
 
   it("F-102: a failed run carries the gateway's reason", () => {

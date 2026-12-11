@@ -1,0 +1,242 @@
+// An engine started in this process for one test, and clients that reach it through `ws`.
+import { join } from "node:path";
+import {
+  ScriptedAgent,
+  type AgentAdapter,
+  type ScriptedAgentOptions,
+  type ScriptStep,
+} from "@clawtrate/agents";
+import type {
+  BridgeCommand,
+  BridgeResultFor,
+  BridgeSession,
+  ClawtrateState,
+  SendLimits,
+} from "@clawtrate/core";
+import {
+  startEngine,
+  type AgentSetUp,
+  type Computer,
+  type ImportFrom,
+  type TrashPlace,
+} from "@clawtrate/engine";
+import { onTestFinished } from "vitest";
+import { WebSocket } from "ws";
+import { tempDir } from "../../../test/temp-dir.ts";
+import {
+  createEngineClient,
+  createEngineSession,
+  type EngineClient,
+  type EngineClock,
+  type EngineSocket,
+} from "../src/index.ts";
+
+export const SECRET = "owner-secret-8d2e-41a7-b9c3-0f6e-5a1d";
+
+/** A clock that moves only when the test says. */
+export function manualClock(): EngineClock & { advance(ms: number): void } {
+  let time = 1_000_000;
+  const timers = new Set<{ at: number; fn: () => void }>();
+  return {
+    now: () => time,
+    after(ms, fn) {
+      const timer = { at: time + ms, fn };
+      timers.add(timer);
+      return () => timers.delete(timer);
+    },
+    advance(ms) {
+      time += ms;
+      for (const timer of [...timers]) {
+        if (timer.at > time) continue;
+        timers.delete(timer);
+        timer.fn();
+      }
+    },
+  };
+}
+
+/**
+ * An engine whose bots' `codex` plays `turns`, one script a turn of each task. `home` and `port`
+ * start one again where another was: the same engine with the same home, another with a new one.
+ * `agent` gives the scripted agent more of its options, `look` how its program is found, and
+ * `computer` the computer the engine says it runs on. `agents`, `env` and `setUp` replace the one
+ * scripted `codex`, the agents' environment and the engine's installs and sign-ins. A bot deleted
+ * for good goes to `trash`, a test's own; without it, its folder is deleted.
+ */
+export async function engine(
+  turns: (readonly ScriptStep[])[],
+  options: {
+    home?: string;
+    port?: number;
+    agent?: Omit<ScriptedAgentOptions, "turns">;
+    look?: AgentAdapter["look"];
+    computer?: Computer;
+    agents?: ReadonlyMap<string, AgentAdapter>;
+    env?: Record<string, string>;
+    setUp?: AgentSetUp;
+    importFrom?: ImportFrom;
+    trash?: TrashPlace;
+  } = {},
+) {
+  const home = options.home ?? join(tempDir("engine-client-"), "home");
+  const agent = new ScriptedAgent({ ...options.agent, turns });
+  if (options.look !== undefined) Object.assign(agent, { look: options.look });
+  const clock = manualClock();
+  const started = await startEngine({
+    home,
+    ownerSecret: SECRET,
+    agents: options.agents ?? new Map([["codex", agent]]),
+    env: options.env ?? {},
+    ...(options.setUp === undefined ? {} : { setUp: options.setUp }),
+    ...(options.importFrom === undefined ? {} : { importFrom: options.importFrom }),
+    clock,
+    ...(options.port === undefined ? {} : { port: options.port }),
+    ...(options.computer === undefined ? {} : { computer: options.computer }),
+    ...(options.trash === undefined ? {} : { trash: options.trash }),
+  });
+  onTestFinished(() => started.close());
+  return { ...started, home, agent, clock, address: `ws://127.0.0.1:${started.port}/ws` };
+}
+
+export interface Peer {
+  client: EngineClient;
+  session: BridgeSession;
+  clock: ReturnType<typeof manualClock>;
+  /** Each socket the client opened, in order, the frames it sent, and when it closed. */
+  sockets: { socket: WebSocket; sent: Record<string, unknown>[]; closed: Promise<void> }[];
+  /** When `after` is set, the socket is cut right after the first frame it takes is sent. */
+  cut: { after: ((frame: Record<string, unknown>) => boolean) | null };
+  apply<C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>>;
+}
+
+type Handler = ((event: unknown) => void) | null;
+
+/**
+ * The socket as the client sees it, each event it receives handed over on a turn of the event
+ * loop of its own: nothing may count on two frames arriving together.
+ */
+function apart(
+  socket: WebSocket,
+  drop?: (frame: Record<string, unknown>) => boolean,
+): EngineSocket {
+  const handlers: Record<"onopen" | "onmessage" | "onclose" | "onerror", Handler> = {
+    onopen: null,
+    onmessage: null,
+    onclose: null,
+    onerror: null,
+  };
+  for (const name of Object.keys(handlers) as (keyof typeof handlers)[]) {
+    socket[name] = ((event: unknown) => {
+      if (name === "onmessage" && drop?.(JSON.parse(String((event as MessageEvent).data)))) return;
+      setImmediate(() => handlers[name]?.(event));
+    }) as never;
+  }
+  const shown = {
+    get readyState() {
+      return socket.readyState;
+    },
+    send: (data: string) => socket.send(data),
+    close: (code?: number) => socket.close(code),
+  };
+  for (const name of Object.keys(handlers) as (keyof typeof handlers)[]) {
+    Object.defineProperty(shown, name, {
+      get: () => handlers[name],
+      set: (handler: Handler) => (handlers[name] = handler),
+    });
+  }
+  return shown as unknown as EngineSocket;
+}
+
+/**
+ * A client connected to `address` with a session of its own; `rewrite` changes what it sends,
+ * `drop` says which frames it is sent never reach it, and `reconnect` is the client's own option.
+ */
+export async function peer(
+  address: string,
+  options: {
+    credential?: string;
+    rewrite?: (frame: Record<string, unknown>) => void;
+    drop?: (frame: Record<string, unknown>) => boolean;
+    reconnect?: boolean;
+    fileLimits?: SendLimits;
+  } = {},
+): Promise<Peer> {
+  const clock = manualClock();
+  const sockets: Peer["sockets"] = [];
+  const cut: Peer["cut"] = { after: null };
+  const client = createEngineClient({
+    credential: options.credential ?? SECRET,
+    clock,
+    ...(options.reconnect === undefined ? {} : { reconnect: options.reconnect }),
+    ...(options.fileLimits === undefined ? {} : { fileLimits: options.fileLimits }),
+    open(url) {
+      const socket = new WebSocket(url);
+      const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+      const opened = { socket, sent: [] as Record<string, unknown>[], closed };
+      sockets.push(opened);
+      const send = socket.send.bind(socket);
+      socket.send = ((data: string) => {
+        const frame = JSON.parse(data) as Record<string, unknown>;
+        options.rewrite?.(frame);
+        opened.sent.push(frame);
+        send(JSON.stringify(frame));
+        if (cut.after?.(frame)) {
+          cut.after = null;
+          socket.terminate();
+        }
+      }) as typeof socket.send;
+      return apart(socket, options.drop);
+    },
+  });
+  onTestFinished(() => client.stop());
+  const session = createEngineSession(client);
+  await client.connect({ url: address });
+  return { client, session, clock, sockets, cut, apply: (command) => session.apply(command) };
+}
+
+/** Resolves with what `pick` finds in the client's state, as soon as it finds it. */
+export function until<T>(
+  client: EngineClient,
+  pick: (state: ClawtrateState) => T | undefined | null | false,
+): Promise<T> {
+  return new Promise((resolve) => {
+    const check = () => {
+      const found = pick(client.state);
+      if (found === undefined || found === null || found === false) return;
+      stop();
+      resolve(found);
+    };
+    const stop = client.store.subscribe(check);
+    check();
+  });
+}
+
+export const connected = (client: EngineClient) =>
+  until(client, (state) => state.connection.status === "connected");
+
+/** Where the screens read on this connection. */
+export const stamp = (client: EngineClient) => ({
+  gatewayId: client.state.connection.gatewayId,
+  target: client.state.connection.target,
+});
+
+/** A ready bot on `codex`, made through the session. */
+export async function bot(
+  peer: Peer,
+  name = "Ada",
+  job = "Helps with the garden.",
+): Promise<string> {
+  await connected(peer.client);
+  const { botId } = await peer.apply({
+    type: "createBot",
+    name,
+    avatar: null,
+    account: null,
+    provider: "codex",
+    model: "",
+    effort: null,
+    job,
+    stamp: stamp(peer.client),
+  });
+  return botId;
+}

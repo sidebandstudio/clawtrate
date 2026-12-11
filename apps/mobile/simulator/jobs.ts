@@ -4,9 +4,11 @@
 // boots and seeds on its own, then runs its checks in the file's order. The lists balance the
 // checks by how long each took on GitHub's runner. Checks registered only on one device form
 // stay out of those lists. The Duo job selects its own checks.
-// VERSION_SENSITIVE marks the checks whose behaviour depends on the OpenClaw version.
+// VERSION_SENSITIVE marks the checks whose behaviour depends on the OpenClaw version. PR_CHECKS
+// is the short set a pull request runs in one job instead.
 //
 //   node apps/mobile/simulator/jobs.ts <job>            prints that job's Vitest --testNamePattern
+//   node apps/mobile/simulator/jobs.ts pr               prints the pull-request set's pattern
 //   node apps/mobile/simulator/jobs.ts check <start>    prints the pattern for the one check whose
 //                                                       title starts with <start>, or fails
 
@@ -26,11 +28,6 @@ export const JOBS: readonly (readonly string[])[] = [
   [
     "F-001 F-009 F-263:", // 18 (10 to 23)
     "F-002 F-003 F-009:", // 17 (12 to 22), waits for a pairing request to expire
-    "on iPhone, the app switcher shows Home",
-    "F-427:",
-    "F-646:",
-    "F-646 MENU:",
-    "on iPhone, a bot's Tasks list", // 5 (3 to 8)
     "on iPhone, a dropped connection", // 6 (3 to 14)
     "F-068 F-073 F-097 F-106:", // 16, on one run
     "F-647:", // pairs with write and resends after a pre-run failure
@@ -51,7 +48,6 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-059:", // reads the task back after two turns
   ],
   [
-    "on iPhone at the largest text size", // 12 (7 to 15), with the job's pairing
     "F-507: on iPhone, a device without a camera", // no-camera and paste field
     "F-507: setup sends no credential", // exercises the Simulator TLS and redirect policy
     "F-507 F-509:", // pastes a code and waits for approval
@@ -61,7 +57,6 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-230 F-389 F-390:",
     "F-526:",
     "F-658:",
-    "F-064:", // with the job's read-only pairing
     "on iPhone, Use another gateway lets go", // new, not timed yet, before Settings forgets it
     "F-131 F-232 F-233 F-235 F-237:", // new, with the job's read-only pairing
     "F-664:",
@@ -71,7 +66,6 @@ export const JOBS: readonly (readonly string[])[] = [
   [
     "on iPhone, a paired gateway that repeats", // 12 (8 to 16)
     "on iPhone, long names:", // 16 (11 to 24)
-    "F-017:", // 13 (10 to 21)
     "F-535:",
     "F-557:", // 12 (8 to 15)
     "F-115: on iPhone, a file a bot attaches", // 13 (8 to 16)
@@ -88,7 +82,6 @@ export const JOBS: readonly (readonly string[])[] = [
   [
     "F-520:", // pairs with write and checks both first runs
     "F-035:", // pairs with write to open New bot
-    "F-618:", // with the job's read-only pairing
     "F-022 F-056 F-277 F-278:", // new, not timed yet
     "F-648:",
     "F-112 F-113 F-114 F-292 F-302 F-303:", // new, not timed yet
@@ -113,12 +106,12 @@ export const JOBS: readonly (readonly string[])[] = [
 ];
 
 export const DUO_CHECKS = [
-  "F-622:",
+  "on the engine: F-622:",
   "F-622 F-665:",
-  "F-622 F-668:",
+  "on the engine: F-622 F-668:",
   "F-622 F-693:",
-  "F-666:",
-  "F-667:",
+  "on the engine: F-666:",
+  "on the engine: F-667:",
   "F-675:",
   "F-678:",
   "F-684:",
@@ -129,6 +122,28 @@ export const DUO_CHECKS = [
 
 export function duoPattern(): string {
   return `^${escape(SUITE)} > (?:${DUO_CHECKS.map(escape).join("|")})`;
+}
+
+/**
+ * The checks a pull request's run has, in one Simulator job: engine checks alone, so the job
+ * starts no development gateway. Together they join by a setup code, hide the controls the engine
+ * lacks, and send a chat message that gets its reply. Build and checks must stay under the job's
+ * 120 minutes on GitHub's runner, so a check is swapped in for another, never added on. Every check
+ * runs nightly in the numbered jobs.
+ */
+export const PR_CHECKS: readonly string[] = [
+  "on the engine: joins by a setup code:",
+  "on the engine: hidden controls:",
+  "on the engine: on iPhone, Home lists", // the engine's bots, a chat's reply, and Stop
+];
+
+/** The title every check on the engine starts with. */
+const ON_THE_ENGINE = "on the engine:";
+
+/** Vitest's --testNamePattern for the pull-request set. */
+export function prPattern(pr = PR_CHECKS): string {
+  if (pr.length === 0) throw new Error("PR_CHECKS names no checks");
+  return `^${escape(SUITE)} > (?:${pr.map(escape).join("|")})`;
 }
 
 /** The pairing check: it sets the app up itself and ends in the paired session. */
@@ -158,7 +173,6 @@ export const OWN_START: readonly string[] = [
   "on iPhone, a paired gateway that repeats",
   "on iPhone, a bot whose tasks the gateway failed",
   "on iPhone, long names:",
-  "F-017:",
   "F-557:", // pairs at a loopback address and at a protected one of its own
   "F-507: on iPhone, a device without a camera", // launches fresh to check camera fallback
   "F-507: setup sends no credential", // launches fresh to check TLS and redirects
@@ -198,6 +212,28 @@ export const OWN_START: readonly string[] = [
   "F-070 F-071:", // pairs with write at a protected address of its own
   "F-071:", // pairs with write to attach a library skill
   "F-061 F-096 F-281 F-282:", // pairs with write at a protected address of its own
+  "on the engine: on iPhone, Home lists", // runs on an engine, with no gateway
+  "on the engine: hidden controls:", // runs on an engine, with no gateway
+  "on the engine: joins by a setup code:", // runs on an engine, with no gateway
+  "on the engine: connecting, can't reach and Machines:", // runs on an engine, with no gateway
+  "on the engine: not available yet:", // runs on an engine, with no gateway
+  "on the engine: sends a file:", // runs on an engine, with no gateway
+  "on the engine: a bot's file and picture:", // runs on an engine, with no gateway
+  "on the engine: a bot's picture:", // runs on an engine, with no gateway
+  "on the engine: New bot's set-up ask:", // runs on an engine, with no gateway
+  "on the engine: the bot profile:", // runs on an engine, with no gateway
+  "on the engine: skill lines and marks:", // runs on an engine, with no gateway
+  "on the engine: F-666:", // runs on an engine, with no gateway
+  "on the engine: F-667:", // runs on an engine, with no gateway
+  "on the engine: F-064:", // runs on an engine, with no gateway
+  "on the engine: F-017:", // runs on an engine, with no gateway
+  "on the engine: on iPhone, the app switcher shows Home", // runs on an engine, with no gateway
+  "on the engine: F-427:", // runs on an engine, with no gateway
+  "on the engine: on iPhone, a bot's Tasks list", // runs on an engine, with no gateway
+  "on the engine: F-618:", // runs on an engine, with no gateway
+  "on the engine: F-646:", // runs on an engine, with no gateway
+  "on the engine: F-646 MENU:", // runs on an engine, with no gateway
+  "on the engine: on iPhone at the largest text size", // runs on an engine, with no gateway
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */
@@ -236,11 +272,6 @@ export const VERSION_SENSITIVE: readonly VersionSensitive[] = [
     check: "F-015 F-017 F-019 F-562:",
     versions: "2026.11.10 and later",
     why: "Home leaves out agents.list's defaultId, which 2026.11.10 answers from other code (main-bot-onboarding.md §14); #960 asks for this check on each version",
-  },
-  {
-    check: "F-017:",
-    versions: "2026.11.10 and later",
-    why: "its F-562 steps show agents.list's defaultId alone, then leave it out, as the check above does",
   },
   {
     check: "F-115: on iPhone, a file a bot attaches",
@@ -309,6 +340,34 @@ export function jobProblems(
     const job = (title: string) => jobOf.get(title) ?? jobs.length;
     if (job(a) !== job(b) || titles.indexOf(a) > titles.indexOf(b))
       problems.push(`"${later}" starts where "${earlier}" leaves the app: keep them in one job`);
+  }
+  return problems;
+}
+
+/**
+ * What is wrong with PR_CHECKS, given the titles of the checks on an iPhone: an entry that starts
+ * no check or several, one that isn't an engine check (an "on the engine:" title that sets the
+ * app up itself), or one for the Duo alone.
+ */
+export function prProblems(
+  titles: readonly string[],
+  pr = PR_CHECKS,
+  ownStart = OWN_START,
+  duo: readonly string[] = DUO_CHECKS,
+): string[] {
+  const problems: string[] = [];
+  if (pr.length === 0) problems.push("PR_CHECKS names no checks");
+  for (const entry of pr) {
+    if (duo.some((check) => entry.startsWith(check) || check.startsWith(entry)))
+      problems.push(`PR_CHECKS names "${entry}", which runs on the Duo alone`);
+    const found = titles.filter((title) => names(entry, title));
+    if (found.length === 0) problems.push(`PR_CHECKS names "${entry}", which starts no check`);
+    if (found.length > 1)
+      problems.push(`PR_CHECKS names "${entry}", which starts ${found.length} checks`);
+    const [title] = found;
+    if (found.length !== 1 || !title) continue;
+    if (!title.startsWith(ON_THE_ENGINE) || !startsOnItsOwn(title, ownStart))
+      problems.push(`PR_CHECKS names "${entry}", which is not a check on the engine`);
   }
   return problems;
 }
@@ -414,6 +473,7 @@ export function selectedTitles(args: readonly string[] = [], env = process.env):
 if (import.meta.main) {
   const [first, start] = process.argv.slice(2);
   if (first === "duo") console.log(duoPattern());
+  else if (first === "pr") console.log(prPattern());
   else if (first !== "check") console.log(jobPattern(Number(first)));
   else
     try {

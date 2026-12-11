@@ -1,0 +1,157 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import type { Scope } from "./protocol.ts";
+
+/**
+ * The scope each command kind needs from a client. A kind not here is refused, even when the
+ * record has a decider for it, so a new command is never open by accident.
+ */
+export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
+  "task.create": "operate",
+  "message.send": "operate",
+  "turn.stop": "operate",
+  "queued.cancel": "operate",
+  "queued.send-now": "operate",
+  "queued.take-back": "operate",
+  "message.delete": "operate",
+  "message.unlink": "operate",
+  "message.react": "operate",
+  "request.answer": "operate",
+  "request.skip": "operate",
+  "task.rename": "operate",
+  "task.pin": "operate",
+  "task.mark": "operate",
+  "task.archive": "operate",
+  "task.restore": "operate",
+  "task.delete": "operate",
+  "task.model.set": "operate",
+  "task.main.new": "operate",
+  "bot.create": "manage",
+  "bot.duplicate": "manage",
+  "bot.rename": "manage",
+  "bot.rename.undo": "manage",
+  "bot.make.undo": "manage",
+  "bot.update": "manage",
+  "bot.picture": "manage",
+  "bot.remove": "manage",
+  "bot.restore": "manage",
+  "bot.purge": "manage",
+  "import.start": "manage",
+  "import.stop": "manage",
+  "subscription.add": "manage",
+  "subscription.rename": "manage",
+  "subscription.remove": "manage",
+  // It lets a program run on a folder again: the owner's own press, never a paired device's.
+  "subscription.home.confirm": "owner",
+  "checkin.create": "manage",
+  "checkin.update": "manage",
+  "checkin.enable": "manage",
+  "checkin.disable": "manage",
+  "checkin.remove": "manage",
+  "checkin.run": "operate",
+  "settings.set": "manage",
+};
+
+/** The scope each read kind needs. A kind not here is refused, as for commands. */
+export const READ_SCOPES: Readonly<Record<string, Scope>> = {
+  "bot.files": "read",
+  "bot.file": "read",
+  "bot.picture": "read",
+  "tasks.archived": "read",
+  "messages.search": "read",
+  "task.history": "read",
+  // What the task's bot handed over with send_file, newest first: names, types and sizes.
+  "task.handed": "read",
+  // One step of a turn, with its detail as kept: what a snapshot carries of a newer one.
+  "task.item": "read",
+  // They read another product's folder on this computer.
+  "import.homes": "manage",
+  "import.preview": "manage",
+  "import.result": "manage",
+  "task.file": "read",
+  "checkins.list": "read",
+  "checkin.get": "read",
+  "checkin.runs": "read",
+  "devices.list": "manage",
+  // The list of what a task's agent made, changed or removed: names and what happened to each.
+  "task.files": "read",
+  // A file's bytes and the bot's folder: opening the bot's folder needs operate.
+  "task.files.file": "operate",
+  "bot.workspace": "operate",
+  "bot.workspace.file": "operate",
+  "bot.workspace.search": "operate",
+  // What the bot's agent offers to run by name: names and the program's words for them.
+  "bot.commands": "read",
+  // A skill of the bot's own folder: its instruction file.
+  "bot.skill": "read",
+};
+
+/**
+ * The scope each call kind needs: a request answered at once that changes something outside the
+ * record. A kind not here is refused, as for commands.
+ */
+export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
+  "bot.file.write": "manage",
+  "task.name.again": "operate",
+  // A person's file, a piece at a time, for a message to carry; and one put and not sent, removed.
+  "file.put.begin": "operate",
+  "file.put.piece": "operate",
+  "file.put.end": "operate",
+  "file.drop": "operate",
+  "agents.look": "read",
+  // It installs a program on the engine's computer; a paired app may.
+  "agent.install": "manage",
+  // They start and stop a program's own sign-in, which opens a browser on the engine's computer:
+  // only the owner's own app, never a paired device.
+  "agent.sign-in": "owner",
+  "agent.sign-in.stop": "owner",
+  // A sign-in for a person at another computer opens nothing here: a paired app may start it, and
+  // only its starter may send its code or stop it (the owner may stop it too). A call's scope is
+  // its kind's, never its payload's, so these are calls of their own.
+  "agent.sign-in.away": "manage",
+  "agent.sign-in.code": "manage",
+  "agent.sign-in.away.stop": "manage",
+  "device.code.create": "manage",
+  "device.revoke": "manage",
+  "device.rename": "manage",
+  // A device's own push address, set or cleared by that device's socket alone.
+  "device.push.set": "read",
+  "device.push.clear": "read",
+  // It turns every device out, and only the owner's own app can let one in again.
+  "sharing.off": "owner",
+  // They add or remove an entry in the tunnel program on the engine's computer.
+  "tunnel.on": "owner",
+  "tunnel.off": "owner",
+  "tunnel.look": "read",
+  // They open or close the engine's listener on the local network: the person at this computer
+  // alone, as for the tunnel, never a paired device away from it.
+  "lan.on": "owner",
+  "lan.off": "owner",
+};
+
+/** What following a stream needs. */
+export const FOLLOW_SCOPE: Scope = "read";
+
+const OWNER_SCOPES: readonly Scope[] = ["read", "operate", "manage", "owner"];
+
+export function commandScope(kind: string): Scope | undefined {
+  return Object.hasOwn(COMMAND_SCOPES, kind) ? COMMAND_SCOPES[kind] : undefined;
+}
+
+export function readScope(kind: string): Scope | undefined {
+  return Object.hasOwn(READ_SCOPES, kind) ? READ_SCOPES[kind] : undefined;
+}
+
+export function callScope(kind: string): Scope | undefined {
+  return Object.hasOwn(CALL_SCOPES, kind) ? CALL_SCOPES[kind] : undefined;
+}
+
+const digest = (text: string): Buffer => createHash("sha256").update(text).digest();
+
+/** The scopes the owner's secret gives, or undefined for any other credential. */
+export function credentialScopes(
+  credential: string,
+  ownerSecret: string,
+): readonly Scope[] | undefined {
+  // Digests have one length, so the comparison takes the same time whatever was sent.
+  return timingSafeEqual(digest(credential), digest(ownerSecret)) ? OWNER_SCOPES : undefined;
+}

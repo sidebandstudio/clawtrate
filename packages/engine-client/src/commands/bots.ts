@@ -1,0 +1,255 @@
+// A bot's settings and its own files, as the engine keeps them: its record (`bot.*` commands) and
+// its folder (`bot.files`, `bot.file`, `bot.file.write`).
+import {
+  cleanJob,
+  CHANGED_WHILE_CHOOSING,
+  JOB_CHANGED,
+  jobDigest,
+  NEEDS_A_JOB,
+  gatewayStamp,
+  sameStamp,
+  type GatewayStamp,
+  type InstructionFile,
+  type InstructionRead,
+  type MemoryFile,
+} from "@clawtrate/core";
+import { AGENTS, type BotAgent, type ShellBot } from "@clawtrate/engine/wire";
+import type { EngineClient } from "../client.ts";
+import { OutcomeUnknownError } from "../errors.ts";
+import { DEFAULT_MODEL } from "../fold/accounts.ts";
+import { EngineRefusal } from "../requests.ts";
+import type { Handlers } from "../session.ts";
+
+/** A write refused because the file changed since it was read, in the words screens look for. */
+export const CHANGED_SINCE_READ = "This file changed since it was read.";
+/** The engine's reason for that refusal. */
+const STALE = "stale";
+/** A bot's job is its `SOUL.md`, which ends with a line break. */
+const JOB = "SOUL.md";
+const jobOf = (text: string) => text.replace(/\n$/, "");
+
+type BotFile = { text: string; hash: string | null };
+type FileEntry = { name: string; size: number; hash: string | null };
+
+/** Nothing is sent to an engine other than the one the screen was read from. */
+export function heldTo(client: EngineClient, stamp: GatewayStamp): void {
+  if (!sameStamp(stamp, gatewayStamp(client.state.connection))) {
+    throw new Error(CHANGED_WHILE_CHOOSING);
+  }
+}
+
+export function agentOf(provider: string): BotAgent {
+  const agent = AGENTS.find((each) => each === provider);
+  if (agent === undefined) throw new Error(`Bots here run on ${AGENTS.join(" or ")}.`);
+  return agent;
+}
+
+/** No model named: the agent's own default. */
+const modelOf = (model: string): string | null =>
+  model === "" || model === DEFAULT_MODEL ? null : model;
+
+/** An account that is no longer listed, or is another agent's. */
+export const ACCOUNT_GONE = "That account isn't listed any more.";
+
+/**
+ * The agent, and the subscription an account names, as the accounts were last folded; no
+ * subscription for none, which is the agent's default.
+ */
+function runsOn(client: EngineClient, account: string | null, provider: string) {
+  const agent = agentOf(provider);
+  if (account === null) return { agent };
+  const found = client.state.accounts.accounts.find((each) => each.id === account);
+  if (found === undefined || found.provider !== agent) throw new Error(ACCOUNT_GONE);
+  return { agent, subscription: account.slice(agent.length + 1) };
+}
+
+/** A PNG, JPEG or WebP data URL's base64, as the engine takes a picture's bytes. */
+export function pictureOf(avatar: string | null): { bytes: string } | null {
+  const bytes = avatar?.match(/^data:image\/[a-z]+;base64,([A-Za-z0-9+/]+={0,2})$/)?.[1];
+  return bytes === undefined ? null : { bytes };
+}
+
+/**
+ * Resolves with the bot once the engine's shell shows `done` of it (undefined once it is gone).
+ * The connection ending first leaves what happened unknown.
+ */
+export function untilBot(
+  client: EngineClient,
+  botId: string,
+  done: (bot: ShellBot | undefined) => boolean,
+): Promise<ShellBot | undefined> {
+  return new Promise((resolve, reject) => {
+    const stop = () => {
+      unshell();
+      unstate();
+    };
+    const check = () => {
+      const { status } = client.state.connection;
+      if (status === "error" || status === "disconnected" || status === "idle") {
+        stop();
+        reject(new OutcomeUnknownError());
+      } else if (done(client.bot(botId))) {
+        stop();
+        resolve(client.bot(botId));
+      }
+    };
+    const unshell = client.onShell(check);
+    const unstate = client.store.subscribe(check);
+    check();
+  });
+}
+
+/** Resolves once the engine has made the bot, or rejects when it failed to. */
+export async function made(client: EngineClient, botId: string): Promise<void> {
+  const bot = await untilBot(client, botId, (now) => now?.status !== "creating");
+  if (bot?.status !== "ready") {
+    throw new Error(
+      bot === undefined ? "The bot was not made." : `The bot was not made (${bot.failure}).`,
+    );
+  }
+}
+
+export const readFile = (client: EngineClient, botId: string, name: string) =>
+  client.read("bot.file", { botId, name }) as Promise<BotFile>;
+
+/** Writes a file held to the hash it was read with; a stale write is refused with nothing written. */
+async function writeFile(
+  client: EngineClient,
+  botId: string,
+  name: string,
+  text: string,
+  hash: string | null,
+): Promise<"written" | "changed"> {
+  try {
+    await client.call("bot.file.write", { botId, name, text, hash });
+    return "written";
+  } catch (error) {
+    if (error instanceof EngineRefusal && error.reason === STALE) return "changed";
+    throw error;
+  }
+}
+
+async function instruction(client: EngineClient, botId: string, name: InstructionFile) {
+  const { text, hash } = await readFile(client, botId, name);
+  const read: InstructionRead = {
+    name,
+    missing: hash === null,
+    hash,
+    guide: "",
+    text,
+    tooLong: false,
+    lines: text === "" ? 0 : text.split("\n").length,
+    updatedAt: null,
+  };
+  return read;
+}
+
+/** A note in the bot's `memory/` folder, as a gateway lists them: the roots are read on their own. */
+const isNote = (name: string) => /^memory\/.+\.md$/i.test(name);
+
+export const BOT_COMMANDS = {
+  async createBot(command, { client }) {
+    heldTo(client, command.stamp);
+    const { made: ids } = await client.command("bot.create", {
+      name: command.name,
+      job: command.job ?? "",
+      ...runsOn(client, command.account, command.provider),
+      model: modelOf(command.model),
+      effort: command.effort,
+      picture: pictureOf(command.avatar),
+    });
+    const botId = ids[0]!;
+    await made(client, botId);
+    return { botId, missing: [] };
+  },
+  async renameBot(command, { client }) {
+    heldTo(client, command.stamp);
+    await client.command("bot.rename", { botId: command.botId, name: command.name });
+  },
+  async setBotModel(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, effort } = command;
+    await client.command("bot.update", { botId, model: modelOf(command.model), effort });
+  },
+  async setBotEffort(command, { client }) {
+    heldTo(client, command.stamp);
+    await client.command("bot.update", { botId: command.botId, effort: command.effort });
+  },
+  async setBotPermissions(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, permissions } = command;
+    const bot = client.bot(botId);
+    if (bot === undefined) throw new Error("This bot no longer exists.");
+    // Nothing changed: nothing is written.
+    if (bot.permissions === permissions) return;
+    await client.command("bot.update", { botId, permissions });
+  },
+  async changeBotAccount(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, effort } = command;
+    const on = runsOn(client, command.account, command.provider);
+    await client.command("bot.update", { botId, ...on, model: modelOf(command.model), effort });
+  },
+
+  async readBotInstructions(command, { client }) {
+    heldTo(client, command.stamp);
+    return [
+      await instruction(client, command.botId, "AGENTS.md"),
+      await instruction(client, command.botId, "SOUL.md"),
+    ];
+  },
+  async writeBotInstruction(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, name, content, expectedHash } = command;
+    const outcome = await writeFile(client, botId, name, content, expectedHash);
+    const file = await instruction(client, botId, name);
+    return outcome === "written" ? { outcome, file, at: Date.now() } : { outcome, file };
+  },
+
+  async listMemory(command, { client }) {
+    const { files } = (await client.read("bot.files", { botId: command.botId })) as {
+      files: FileEntry[];
+    };
+    const memory: MemoryFile[] = files
+      .filter((file) => isNote(file.name))
+      .map((file) => ({ path: file.name, hash: file.hash, modifiedAt: null }));
+    return { files: memory, notesError: null, truncated: false };
+  },
+  async readMemory(command, { client }) {
+    const { text, hash } = await readFile(client, command.botId, command.path);
+    return { path: command.path, hash, modifiedAt: null, content: text };
+  },
+  async writeMemory(command, { client }) {
+    heldTo(client, command.stamp);
+    if (command.content === null) throw new Error("A memory file can only be edited here.");
+    const { botId, path, content, expectedHash } = command;
+    if ((await writeFile(client, botId, path, content, expectedHash)) === "changed") {
+      throw new Error(CHANGED_SINCE_READ);
+    }
+  },
+
+  async readBotJob(command, { client }) {
+    const { text, hash } = await readFile(client, command.botId, JOB);
+    return {
+      job: hash === null ? null : jobOf(text),
+      stamp: gatewayStamp(client.state.connection),
+    };
+  },
+  async setBotJob(command, { client }) {
+    heldTo(client, command.stamp);
+    const job = cleanJob(command.job);
+    if (job === "") throw new Error(NEEDS_A_JOB);
+    const { text, hash } = await readFile(client, command.botId, JOB);
+    // `expected` is the digest of what the job's field opened with.
+    if (
+      command.expected !== undefined &&
+      jobDigest(hash === null ? null : jobOf(text)) !== command.expected
+    ) {
+      throw new Error(JOB_CHANGED);
+    }
+    if ((await writeFile(client, command.botId, JOB, `${job}\n`, hash)) === "changed") {
+      throw new Error(JOB_CHANGED);
+    }
+    return { job };
+  },
+} satisfies Handlers;

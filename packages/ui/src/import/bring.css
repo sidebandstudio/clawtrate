@@ -1,0 +1,220 @@
+/* Bring your bots over: a sheet of first run's cards (first-run.css), each bot's row with its tick,
+   its face, its counts and what it runs on. */
+
+.b-dialog[data-kind="confirm"]:has(.bring-sheet) {
+  width: min(520px, calc(100vw - 32px));
+}
+
+.bring-sheet {
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
+}
+
+/* Back sits in the first corner, the title centred between it and Close. */
+.bring-head .bring-back {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.bring-head h2:focus {
+  outline: none;
+}
+
+.bring-sheet p.bring-lede {
+  margin: 0 4px 14px;
+}
+
+.bring-row + .bring-row {
+  border-top: 1px solid var(--border);
+}
+
+.bring-sheet .fr-card {
+  margin: 0;
+}
+
+.bring-sheet .fr-grow > p {
+  margin: 0;
+}
+
+.bring-sheet p.fr-line {
+  margin-top: 2px;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+}
+
+/* What a chosen folder brought, refused or empty: grey, and set apart as Choose folder's answer. */
+p.fr-line.bring-folder-note {
+  margin-top: 6px;
+}
+
+/* At phone width, a stop's sentence past two lines puts its button under it, left-aligned. */
+@media (max-width: 520px) {
+  .bring-row[data-long-stop] {
+    flex-wrap: wrap;
+  }
+
+  .bring-row[data-long-stop] > .fr-grow {
+    flex-basis: calc(100% - 48px);
+  }
+
+  .bring-row[data-long-stop] > .button {
+    margin-left: 48px;
+  }
+}
+
+.bring-sheet p.bring-fine {
+  margin: 12px 4px 0;
+}
+
+.bring-colhead {
+  margin: 0;
+  padding: 0 20px 6px;
+  font-size: var(--text-xs, 12px);
+  text-align: right;
+  color: var(--text-faint);
+}
+
+.bring-tick {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.bring-face {
+  display: inline-grid;
+  flex: none;
+}
+
+.bring-avatar {
+  width: 36px;
+  height: 36px;
+}
+
+/* A bot that isn't going over, or hasn't its turn yet, steps back. */
+.bring-row[data-off] .bring-face,
+.bring-row[data-next] .bring-face {
+  opacity: 0.45;
+}
+
+.bring-row[data-off] .fr-name,
+.bring-row[data-next] .fr-name {
+  color: var(--text-muted);
+}
+
+/* As each bot lands, its creature pops in once. It still does under reduced motion: it is the
+   state changing, short, on transform and opacity alone. */
+.bring-face[data-landed] {
+  animation: bring-land 300ms var(--ease-out);
+}
+
+@keyframes bring-land {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+
+.bring-pick {
+  flex: none;
+  max-width: 40%;
+  padding: 6px 9px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-inset);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+
+.bring-word {
+  flex: none;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.bring-bar {
+  height: 5px;
+  margin-top: 7px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--bg-bubble);
+}
+
+.bring-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+  transition: width 300ms var(--ease-out);
+}
+
+.bring-num {
+  flex: none;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.bring-unfold {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 12px 4px 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.bring-unfold svg {
+  width: 12px;
+  height: 12px;
+}
+
+.bring-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 16px;
+}
+
+.bring-foot > .fr-line {
+  margin: 0;
+}
+
+/* The notice when a run ended with the sheet closed: one card at the window's foot. */
+.bring-notice {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  padding: 10px 10px 10px 16px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-pop);
+  transform: translateX(-50%);
+  animation: bring-notice-in 200ms var(--ease-out);
+}
+
+.bring-notice > p {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+}
+
+@keyframes bring-notice-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+}

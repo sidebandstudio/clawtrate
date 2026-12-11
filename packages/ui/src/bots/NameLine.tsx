@@ -7,7 +7,9 @@
 
 import {
   canUndoName,
+  gatewayStamp,
   type Bot,
+  type EngineLine,
   type NameLine as Line,
   type NameRecordChange,
   shownChanges,
@@ -16,6 +18,7 @@ import { useEffect, useRef, useState } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { useNow } from "../StatusLine.tsx";
 import { CloseIcon } from "../icons.tsx";
+import { canChangeBots, renameLineShows, UNDO_BACK_TO, UNDO_REFUSED } from "./line-words.ts";
 
 const SOURCE: Record<string, string> = {
   web: " after reading a web page",
@@ -44,7 +47,7 @@ export function undoneText(line: Pick<Line, "from" | "after" | "error">): string
 function useCanRename(): boolean {
   const { connection } = useClawtrateState();
   const { info } = useBridge();
-  return connection.status === "connected" && connection.canAdmin && !info.readOnly;
+  return canChangeBots(connection, info.readOnly);
 }
 
 /** What the line says, by what happened; `from` and `to` are plain text, shown isolated. */
@@ -267,6 +270,88 @@ export function NameLine({ bot, onAnnounce }: { bot: Bot; onAnnounce: (text: str
         </div>
       </section>
     </div>
+  );
+}
+
+/**
+ * On the engine, a bot's own rename, in place in its task, in the words above (the same as
+ * `engineLineWords` gives, its names isolated here). Undo is offered
+ * while the line isn't undone, the bot's last rename is this one, and this connection may change
+ * bots; "Back to <from>." once the record says it is undone, on every device. A refusal is said
+ * after the line, and Undo goes; a change that failed keeps it.
+ */
+export function OwnRenameLine({ line }: { line: Extract<EngineLine, { kind: "bot-renamed" }> }) {
+  const state = useClawtrateState();
+  const bridge = useBridge();
+  const canRename = useCanRename();
+  // What this view's Undo of this line came to: running, or refused in the engine's words.
+  const [pressed, setPressed] = useState<{ renameId: string; refused: string | null } | null>(null);
+  const {
+    undoing,
+    refused,
+    undo: undoable,
+  } = renameLineShows(
+    line,
+    pressed?.renameId === line.renameId ? pressed : null,
+    state.bots,
+    canRename,
+  );
+  const from = <bdi>{line.from}</bdi>;
+  const undo = () => {
+    setPressed({ renameId: line.renameId, refused: null });
+    bridge
+      .invoke({
+        type: "undoBotName",
+        botId: line.botId,
+        run: line.renameId,
+        from: line.from,
+        stamp: gatewayStamp(state.connection),
+      })
+      .then(
+        () => setPressed(null),
+        (error: unknown) =>
+          setPressed({
+            renameId: line.renameId,
+            refused: error instanceof Error ? error.message : String(error),
+          }),
+      );
+  };
+  return (
+    <section
+      className="c-composer-note name-line engine-note"
+      data-tone="neutral"
+      aria-label={`${line.to}'s name`}
+      data-testid="engine-line"
+    >
+      <p className="name-line-words" role="status">
+        {line.undone ? (
+          undoneText({ from: line.from, after: line.from, error: null })
+        ) : undoing ? (
+          <>Putting back {from}…</>
+        ) : (
+          <>
+            {from} renamed itself to <bdi className="name-line-name">{line.to}</bdi>.
+          </>
+        )}
+        {refused !== null && (
+          <span>
+            {` ${UNDO_REFUSED} `}
+            {refused}
+          </span>
+        )}
+      </p>
+      {undoable && (
+        <div className="name-line-actions">
+          <button type="button" className="button" data-size="sm" onClick={undo}>
+            {/* One run of text: the button lays out its children apart. */}
+            <span>
+              {UNDO_BACK_TO}
+              <bdi>{line.from}</bdi>
+            </span>
+          </button>
+        </div>
+      )}
+    </section>
   );
 }
 

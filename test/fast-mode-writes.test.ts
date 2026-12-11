@@ -30,8 +30,12 @@ describe("every place in Clawtrate that names fast mode", () => {
     "packages/ui/src/task-model.ts": "the grey line after the task's switch",
     "packages/ui/src/bots/FastModeSwitch.tsx": "the switches",
     "packages/ui/src/bots/BotSettings.tsx": "the bot's switch",
+    "packages/ui/src/bots/AskFirstSwitch.tsx":
+      "borrows the switch's look for Ask before changes; writes no speed",
     "apps/desktop/src/fixture/accounts.ts": "the pictures' bot switch, as the engine writes it",
     "apps/desktop/src/fixture/task-model.ts": "the pictures' task switch, as core writes it",
+    "apps/mobile/src/engine.ts":
+      "waits for the engine's list after the bot switch's save; writes none",
     "apps/mobile/src/components/FastModeRow.tsx": "the native switch and its label",
     "apps/mobile/src/components/ProfileFastMode.tsx": "the phone's bot switch",
     "apps/mobile/src/screens/BotProfile.tsx": "places the bot switch below Model and Effort",

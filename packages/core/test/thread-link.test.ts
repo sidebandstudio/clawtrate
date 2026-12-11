@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { parseBridgeCommand } from "../src/bridge.ts";
 import { threadMentionRows } from "../src/composer-menus.ts";
 import {
   MAX_THREAD_LINK_BYTES,
@@ -72,6 +73,32 @@ describe("thread links", () => {
     expect(threadLinkHref({ gateway: GATEWAY.slice(1), key: KEY })).toBeNull();
     expect(threadLinkHref({ gateway: GATEWAY, key: "x".repeat(MAX_THREAD_LINK_BYTES) })).toBeNull();
     expect(taskLinkMarkdown({ key: KEY, title: "Trip" }, null), "an unknown gateway").toBeNull();
+  });
+
+  it("writes and reads an engine's link, its id a lower-case UUID and its key a task's id", () => {
+    const engine = "3f2a9c1e-8b7d-4e6f-a5c4-1b2d3e4f5a6b";
+    const task = "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a";
+    const link = threadLinkHref({ gateway: engine, key: task });
+    expect(link).toBe(`clawtrate://thread/${engine}/${task}`);
+    expect(parseThreadLink(link!)).toEqual({ gateway: engine, key: task });
+    expect(parseThreadLinkMarkdown(`[Trip](${link})`)).toEqual({
+      link: { gateway: engine, key: task },
+      title: "Trip",
+    });
+    // A gateway's link reads as it always has.
+    expect(parseThreadLink(href(KEY))).toEqual({ gateway: GATEWAY, key: KEY });
+    for (const id of [
+      engine.toUpperCase(),
+      engine.replaceAll("-", ""),
+      `{${engine}}`,
+      engine.slice(1),
+      `${engine}0`,
+      "3f2a9c1e-8b7d-4e6f-a5c4-1b2d3e4f5a6g",
+      "3f2a9c1e8-b7d-4e6f-a5c4-1b2d3e4f5a6b",
+    ]) {
+      expect(threadLinkHref({ gateway: id, key: task }), id).toBeNull();
+      expect(parseThreadLink(`clawtrate://thread/${id}/${task}`), id).toBeNull();
+    }
   });
 
   it("reads anything not written exactly as a link writes it as plain text", () => {
@@ -180,6 +207,20 @@ describe("a thread link's chip", () => {
 });
 
 describe("a thread linked from the composer", () => {
+  it("names its chips' tasks on the send and the new task, and nothing else", () => {
+    const send = { type: "sendMessage", key: KEY, text: "Hi", mode: "auto", attachmentIds: [] };
+    expect(parseBridgeCommand(send)).toEqual(send);
+    expect(parseBridgeCommand({ ...send, linkKeys: [KEY] })).toEqual({ ...send, linkKeys: [KEY] });
+    const create = { type: "createTask", botId: "pip", text: "Hi", label: null };
+    expect(parseBridgeCommand({ ...create, linkKeys: [KEY] })).toEqual({
+      ...create,
+      linkKeys: [KEY],
+    });
+    for (const linkKeys of ["x", [1], [""], Array.from({ length: 201 }, () => KEY)]) {
+      expect(() => parseBridgeCommand({ ...send, linkKeys })).toThrow("invalid");
+    }
+  });
+
   const trip = { link: { gateway: GATEWAY, key: "agent:pip:trip notes" }, title: "Trip [draft]" };
   const written = `[Trip draft](clawtrate://thread/${GATEWAY}/agent:pip:trip%20notes)`;
 

@@ -1,0 +1,501 @@
+// Bots on another computer, over two real engines in this process with the scripted agent: this
+// Mac's, as the app runs it, and "the other computer's", reached on loopback by its setup link.
+import { ScriptedAgent } from "@clawtrate/agents";
+import {
+  createEngineClient,
+  createEngineSession,
+  engineLink,
+  DEVICE_SESSION_ENDED,
+  type EngineClient,
+  type EngineSocket,
+} from "@clawtrate/engine-client";
+import type { ClawtrateState } from "@clawtrate/core";
+import type { SecretBox } from "@clawtrate/core/node";
+import { startEngine } from "@clawtrate/engine";
+import { readFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { WebSocket } from "ws";
+import { tempDir } from "../../../test/temp-dir.ts";
+import {
+  answerOtherComputerCommand,
+  pastedSetupLink,
+} from "../src/main/other-computer-commands.ts";
+import {
+  deviceNameOf,
+  ENGINE_CODE_MS,
+  SEEN_CODES,
+  sealedComputerStore,
+  withOtherComputer,
+  type ComputerStore,
+  type OtherComputerRuntime,
+} from "../src/host/other-computer.ts";
+import { startHostRuntime } from "../src/host/runtime.ts";
+
+const SECRET = "owner-secret-6c1f-4a2b-9d0e-7b3a-11ce";
+const agents = () =>
+  new Map([["codex", new ScriptedAgent({ turns: [[{ type: "say", pieces: ["Hi"] }]] })]]);
+
+/** A stand-in for the system's secure storage: what it seals isn't the text. */
+const fakeBox = (): SecretBox => ({
+  available: async () => true,
+  encrypt: async (text) => Buffer.from(text, "utf8").map((byte) => byte ^ 0x5a),
+  decrypt: async (data) =>
+    Buffer.from(Buffer.from(data).map((byte) => byte ^ 0x5a)).toString("utf8"),
+});
+
+function until<T>(
+  store: { get(): ClawtrateState; subscribe(listener: () => void): () => void },
+  pick: (state: ClawtrateState) => T | undefined | false,
+) {
+  return new Promise<T>((resolve) => {
+    const check = () => {
+      const found = pick(store.get());
+      if (found === undefined || found === false) return;
+      stop();
+      resolve(found);
+    };
+    const stop = store.subscribe(check);
+    check();
+  });
+}
+
+const stampOf = ({ connection: { gatewayId, target } }: ClawtrateState) => ({ gatewayId, target });
+const botNames = (state: ClawtrateState) => state.bots.map((bot) => bot.name).sort();
+
+/** This Mac's engine, as the app runs it. */
+async function thisMac() {
+  const runtime = await startHostRuntime({
+    kind: "desktop",
+    displayName: "Clawtrate Desktop",
+    engine: { home: join(tempDir("this-mac-"), "home"), agents: agents(), env: {} },
+  });
+  onTestFinished(() => runtime.stop());
+  const session = runtime.session({});
+  await session.apply({
+    type: "createBot",
+    name: "Mia",
+    avatar: null,
+    account: null,
+    provider: "codex",
+    model: "",
+    effort: null,
+    job: "Keeps this Mac tidy.",
+    stamp: stampOf(runtime.client.state),
+  });
+  await until(runtime.client.store, (state) => state.bots.length === 1);
+  session.dispose();
+  return runtime;
+}
+
+/** The other computer's engine, and its owner's client there. */
+async function otherComputer(home = join(tempDir("other-"), "home"), port?: number) {
+  const engine = await startEngine({
+    home,
+    ownerSecret: SECRET,
+    agents: agents(),
+    env: {},
+    computer: { host: "studio", os: "macOS 26.1", arch: "arm64" },
+    ...(port === undefined ? {} : { port }),
+  });
+  onTestFinished(() => engine.close());
+  const owner = createEngineClient({
+    credential: SECRET,
+    open: (url) => new WebSocket(url) as unknown as EngineSocket,
+  });
+  onTestFinished(() => owner.stop());
+  void owner.connect({ url: `ws://127.0.0.1:${engine.port}/ws` });
+  await until(owner.store, (state) => state.connection.status === "connected");
+  const host = `127.0.0.1:${engine.port}`;
+  const link = async () => {
+    const { code } = (await owner.call("device.code.create", {})) as { code: string };
+    return engineLink(host, code);
+  };
+  const devices = async () =>
+    (await owner.read("devices.list", {})) as { id: string; name: string }[];
+  return { engine, owner, host, home, link, devices };
+}
+
+async function seedOther(owner: EngineClient) {
+  const session = createEngineSession(owner);
+  const { botId } = await session.apply({
+    type: "createBot",
+    name: "Ada",
+    avatar: null,
+    account: null,
+    provider: "codex",
+    model: "",
+    effort: null,
+    job: "Keeps the garden.",
+    stamp: stampOf(owner.state),
+  });
+  await until(owner.store, (state) => state.bots.length === 1);
+  await session.apply({ type: "createTask", botId, text: "Water the roses", label: null });
+  session.dispose();
+}
+
+/** The app's runtime over this Mac's, with the sockets it dialled. */
+async function app(
+  local: Awaited<ReturnType<typeof thisMac>>,
+  store: ComputerStore,
+  now?: () => number,
+) {
+  const dialled: string[] = [];
+  const runtime = await withOtherComputer({
+    local,
+    store,
+    open: (url) => {
+      dialled.push(url);
+      return new WebSocket(url) as unknown as EngineSocket;
+    },
+    deviceName: "Studio Mac",
+    ...(now ? { now } : {}),
+    revokeWaitMs: 2_000,
+  });
+  onTestFinished(() => runtime.client.stop());
+  return { runtime, dialled };
+}
+
+const connectedTo = (runtime: OtherComputerRuntime, name: string) =>
+  until(
+    runtime.client.store,
+    (state) =>
+      state.connection.status === "connected" &&
+      state.connection.otherComputer?.current === true &&
+      state.connection.otherComputer.name === name,
+  );
+
+describe("bots on another computer", () => {
+  it("pairs once by the link, then lists only that engine's bots and tasks; this Mac's come back unchanged", async () => {
+    const local = await thisMac();
+    const other = await otherComputer();
+    await seedOther(other.owner);
+    const { runtime } = await app(
+      local,
+      sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox()),
+    );
+    const session = runtime.session({});
+    expect(botNames(runtime.client.state)).toEqual(["Mia"]);
+
+    const link = await other.link();
+    expect(runtime.read(link)).toEqual({ kind: "read", host: other.host, here: true });
+    expect(await runtime.connect(link)).toEqual({ kind: "connected" });
+    await connectedTo(runtime, "studio");
+    await until(
+      runtime.client.store,
+      (state) => state.bots.length === 1 && state.bots[0]!.name === "Ada",
+    );
+    const shown = runtime.client.state;
+    expect(shown.connection.engine).toBe(true);
+    expect(shown.connection.computer).toBe("studio");
+    expect(shown.connection.otherComputer).toEqual({
+      name: "studio",
+      host: other.host,
+      current: true,
+      here: local.client.state.connection.computer,
+    });
+    await until(runtime.client.store, (state) =>
+      Object.values(state.tasksByBot)
+        .flat()
+        .some((task) => task.title === "Water the roses"),
+    );
+    // One device, by the name this Mac gave.
+    expect((await other.devices()).map((device) => device.name)).toEqual(["Studio Mac"]);
+    // A window's session works there: a bot made in it is the other engine's.
+    await session.apply({
+      type: "createBot",
+      name: "Bea",
+      avatar: null,
+      account: null,
+      provider: "codex",
+      model: "",
+      effort: null,
+      job: "Reads the post.",
+      stamp: stampOf(runtime.client.state),
+    });
+    await until(other.owner.store, (state) => state.bots.length === 2);
+
+    await runtime.use("this");
+    expect(botNames(runtime.client.state)).toEqual(["Mia"]);
+    expect(runtime.client.state.connection.otherComputer).toEqual({
+      name: "studio",
+      host: other.host,
+      current: false,
+      here: local.client.state.connection.computer,
+    });
+    expect(
+      Object.values(runtime.client.state.tasksByBot)
+        .flat()
+        .map((task) => task.title),
+    ).not.toContain("Water the roses");
+    // Nothing on either was changed by the switch: the other keeps its two, this Mac its one.
+    expect(botNames(local.client.state)).toEqual(["Mia"]);
+    expect(botNames(other.owner.state)).toEqual(["Ada", "Bea"]);
+    expect(await other.devices()).toHaveLength(1);
+
+    // And back, with the session it keeps: no new device.
+    await runtime.use("other");
+    await connectedTo(runtime, "studio");
+    await until(runtime.client.store, (state) => state.bots.length === 2);
+    expect(await other.devices()).toHaveLength(1);
+    session.dispose();
+  });
+
+  it("keeps the session sealed through a restart of the app", async () => {
+    const local = await thisMac();
+    const other = await otherComputer();
+    const path = join(tempDir("kept-"), "other");
+    const box = fakeBox();
+    const first = await app(local, sealedComputerStore(path, box));
+    expect(await first.runtime.connect(await other.link())).toEqual({ kind: "connected" });
+    await connectedTo(first.runtime, "studio");
+    const [device] = await other.devices();
+    // The file holds no token in plain text.
+    expect(readFileSync(path, "utf8")).not.toContain(device!.id);
+    first.runtime.client.stop();
+    await first.runtime.use("this").catch(() => {});
+
+    const again = await app(local, sealedComputerStore(path, box));
+    // Switched back to this Mac before the restart: it starts on this Mac, the other remembered.
+    expect(again.runtime.client.state.connection.otherComputer).toMatchObject({
+      name: "studio",
+      current: false,
+    });
+    expect(again.dialled).toEqual([]);
+    await again.runtime.use("other");
+    await connectedTo(again.runtime, "studio");
+
+    const third = await app(local, sealedComputerStore(path, box));
+    await connectedTo(third.runtime, "studio");
+    expect(third.dialled).toEqual([`ws://${other.host}/ws`]);
+    expect(await other.devices()).toHaveLength(1);
+  });
+
+  it("says it can't reach the other engine while it is down, and reconnects by itself once it is back", async () => {
+    const local = await thisMac();
+    const other = await otherComputer();
+    const { runtime } = await app(
+      local,
+      sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox()),
+    );
+    expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+    await connectedTo(runtime, "studio");
+    await other.owner.stop();
+    await other.engine.close();
+    await until(
+      runtime.client.store,
+      (state) =>
+        state.connection.status === "reconnecting" && state.connection.otherComputer?.current,
+    );
+    expect(runtime.client.state.connection.computer).toBe("studio");
+    const back = await otherComputer(other.home, other.engine.port);
+    expect(back.host).toBe(other.host);
+    await connectedTo(runtime, "studio");
+  });
+
+  it("says this Mac is no longer let in when the other engine revokes it, and the way back drops it", async () => {
+    const local = await thisMac();
+    const other = await otherComputer();
+    const store = sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox());
+    const { runtime } = await app(local, store);
+    expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+    await connectedTo(runtime, "studio");
+    const [device] = await other.devices();
+    await other.owner.call("device.revoke", { deviceId: device!.id });
+    await until(
+      runtime.client.store,
+      (state) => state.connection.error?.code === DEVICE_SESSION_ENDED,
+    );
+    expect(runtime.client.state.connection.otherComputer?.current).toBe(true);
+    await runtime.use("this");
+    expect(botNames(runtime.client.state)).toEqual(["Mia"]);
+    expect(runtime.client.state.connection.otherComputer).toBeUndefined();
+    expect(await store.load()).toBeNull();
+  });
+
+  it("forgets: revokes this Mac on the other engine, then drops the session here", async () => {
+    const local = await thisMac();
+    const other = await otherComputer();
+    const store = sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox());
+    const { runtime } = await app(local, store);
+    expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+    await connectedTo(runtime, "studio");
+    expect(await other.devices()).toHaveLength(1);
+    await runtime.forget();
+    expect(await other.devices()).toEqual([]);
+    expect(await store.load()).toBeNull();
+    expect(runtime.client.state.connection.otherComputer).toBeUndefined();
+    expect(botNames(runtime.client.state)).toEqual(["Mia"]);
+  });
+
+  it("checks the kept computer's host again at start, as a new link's", async () => {
+    const path = join(tempDir("kept-"), "other");
+    const box = fakeBox();
+    const device = { id: "d", token: "t" };
+    for (const [host, kept] of [
+      ["studio.example.net", true],
+      ["127.0.0.1:4410", true],
+      ["0x7f.1:4410", false],
+      ["2130706433:4410", false],
+      ["[::ffff:127.0.0.1]:4410", false],
+    ] as const) {
+      await writeFile(
+        path,
+        await box.encrypt(JSON.stringify({ host, device, name: null, current: true })),
+      );
+      expect(await sealedComputerStore(path, box).load(), host).toEqual(
+        kept ? { host, device, name: null, current: true } : null,
+      );
+    }
+  });
+
+  it("refuses a link that isn't one, or that would leave unencrypted, before anything dials", async () => {
+    const local = await thisMac();
+    const { runtime, dialled } = await app(
+      local,
+      sealedComputerStore(join(tempDir("kept-"), "other"), null),
+    );
+    const code = "ABCDEFGHIJKLMNOPQRST";
+    for (const text of [
+      "ws://studio.example.net:80/ws",
+      `clawtrate://pair?host=ws://studio.example.net:80&code=${code}`,
+      "clawtrate://pair?host=studio.example.net",
+      `clawtrate://pair?host=127.0.0.1&code=${code}`,
+      "eyJ1cmwiOiJ3c3M6Ly9nYXRld2F5In0",
+    ]) {
+      expect(runtime.read(text), text).toEqual({ kind: "invalid" });
+      expect(await runtime.connect(text), text).toEqual({ kind: "invalid" });
+    }
+    // Any other host is dialled encrypted.
+    expect(runtime.read(engineLink("studio.example.net", code))).toEqual({
+      kind: "read",
+      host: "studio.example.net",
+      here: false,
+    });
+    expect(dialled).toEqual([]);
+  });
+
+  it("tells a used code from an expired one, and an address that doesn't answer", async () => {
+    const local = await thisMac();
+    const other = await otherComputer();
+    let time = 1_000_000;
+    const { runtime } = await app(
+      local,
+      sealedComputerStore(join(tempDir("kept-"), "other"), null),
+      () => time,
+    );
+    const link = await other.link();
+    expect(await runtime.connect(link)).toEqual({ kind: "connected" });
+    await connectedTo(runtime, "studio");
+    // The same link again: the engine refuses it, and it was seen just now.
+    expect(await runtime.connect(link)).toEqual({ kind: "used" });
+    // A link held past its five minutes reads as expired.
+    const stale = await other.link();
+    expect(runtime.read(stale).kind).toBe("read");
+    await other.owner.call("device.revoke", { deviceId: (await other.devices())[0]!.id });
+    time += ENGINE_CODE_MS + 1;
+    // Used once elsewhere, then refused here past its time.
+    const elsewhere = await app(local, sealedComputerStore(join(tempDir("kept-"), "other"), null));
+    expect(await elsewhere.runtime.connect(stale)).toEqual({ kind: "connected" });
+    expect(await runtime.connect(stale)).toEqual({ kind: "expired" });
+
+    // It remembers only the latest few codes: one pushed out by later ones reads as used.
+    const pushedOut = await other.link();
+    runtime.read(pushedOut);
+    for (let more = 0; more < SEEN_CODES; more += 1)
+      runtime.read(engineLink(other.host, `${"A".repeat(19)}${"BCDEFGHIJK"[more]!}`));
+    time += ENGINE_CODE_MS + 1;
+    const another = await app(local, sealedComputerStore(join(tempDir("kept-"), "other"), null));
+    expect(await another.runtime.connect(pushedOut)).toEqual({ kind: "connected" });
+    expect(await runtime.connect(pushedOut)).toEqual({ kind: "used" });
+
+    const closed = await otherComputer();
+    const nowhere = await closed.link();
+    await closed.owner.stop();
+    await closed.engine.close();
+    expect(await runtime.connect(nowhere)).toEqual({ kind: "unreachable", name: "127.0.0.1" });
+  });
+
+  it("names the computer when a Connect can't go ahead", async () => {
+    const local = await thisMac();
+    const other = await otherComputer();
+    const { runtime } = await app(
+      local,
+      sealedComputerStore(join(tempDir("kept-"), "other"), null),
+    );
+    const [first, second] = [await other.link(), await other.link()];
+    // A second Connect while the first is under way.
+    const [one, two] = await Promise.all([runtime.connect(first), runtime.connect(second)]);
+    expect(one).toEqual({ kind: "connected" });
+    expect(two).toEqual({ kind: "failed", name: "127.0.0.1" });
+  });
+
+  it("makes a phone's code on the other engine", async () => {
+    const local = await thisMac();
+    const other = await otherComputer();
+    const { runtime } = await app(
+      local,
+      sealedComputerStore(join(tempDir("kept-"), "other"), null),
+    );
+    expect(await runtime.phoneCode()).toEqual({ kind: "failed" });
+    expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+    await connectedTo(runtime, "studio");
+    const made = await runtime.phoneCode();
+    if (made.kind !== "made") throw new Error("no code");
+    expect(made.link).toMatch(
+      new RegExp(`^clawtrate://pair\\?host=127\\.0\\.0\\.1%3A${other.engine.port}&code=`),
+    );
+    // A phone pairs with it there.
+    const phone = await app(
+      await thisMac(),
+      sealedComputerStore(join(tempDir("kept-"), "other"), null),
+    );
+    expect(await phone.runtime.connect(made.link)).toEqual({ kind: "connected" });
+    expect(await other.devices()).toHaveLength(2);
+  });
+
+  it("answers only the app's own page, and only with values; this Mac is named by its own name", async () => {
+    const local = await thisMac();
+    const { runtime } = await app(
+      local,
+      sealedComputerStore(join(tempDir("kept-"), "other"), null),
+    );
+    const text = engineLink("studio.example.net", "ABCDEFGHIJKLMNOPQRST");
+    const read = { type: "otherComputerRead", text } as const;
+    expect(await answerOtherComputerCommand(read, runtime, () => true)).toMatchObject({
+      kind: "read",
+    });
+    expect(await answerOtherComputerCommand(read, runtime, () => false)).toEqual({
+      kind: "invalid",
+    });
+    expect(await answerOtherComputerCommand(read, null, () => true)).toEqual({ kind: "invalid" });
+    // Text that isn't a link names no address: the machine it was meant for.
+    expect(
+      await answerOtherComputerCommand(
+        { type: "otherComputerConnect", text: "my password" },
+        null,
+        () => true,
+      ),
+    ).toEqual({ kind: "failed", name: "that machine" });
+    const connect = { type: "otherComputerConnect", text } as const;
+    expect(await answerOtherComputerCommand(connect, runtime, () => false)).toEqual({
+      kind: "failed",
+      name: "studio.example.net",
+    });
+    // Paste gets a setup link from the clipboard, written again, and nothing else: the host as
+    // written, the code in the engine's case.
+    expect(
+      pastedSetupLink(`  CLAWTRATE://pair?code=abcdefghijklmnopqrst&host=Studio.example.net `),
+    ).toBe("clawtrate://pair?host=Studio.example.net&code=ABCDEFGHIJKLMNOPQRST");
+    for (const other of [
+      "my password",
+      "ws://studio.example.net/ws",
+      "clawtrate://pair?host=x",
+      "",
+    ])
+      expect(pastedSetupLink(other), other).toBeNull();
+    expect(deviceNameOf("Studio-Mac.local")).toBe("Studio-Mac");
+    expect(deviceNameOf("\n")).toBe("Clawtrate Desktop");
+  });
+});

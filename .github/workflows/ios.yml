@@ -1,33 +1,32 @@
 name: iOS
 
-# A run holds six macOS runners for about an hour and a half, so pull requests run it only
-# when they change the iPhone app, this workflow, or what the Simulator checks use outside
-# them: the development gateway, which seeds the bots the checks look for, the two files the
-# checks import from elsewhere, and the app's plugin packer, which the gateway tool starts by
-# path. test/ci-ios-gate.test.ts checks that list against the checks' imports. Most desktop
-# pull requests change the shared code under packages/ that the app builds from, so that is
-# checked once a day on main. Use workflow_dispatch to run it on a branch sooner.
+# What runs when:
+# - A pull request runs one Simulator job, "pr": the few engine checks jobs.ts's PR_CHECKS names,
+#   within 120 minutes. They start no development gateway, so the job installs no OpenClaw. It runs
+#   when a pull request changes the iPhone app, this workflow, the engine packages the phone runs
+#   on, or a file the checks import from elsewhere (test/ci-ios-gate.test.ts checks that list).
+# - The 09:00 nightly, the 06:00 nightly and a run started by hand run every check: six numbered
+#   jobs and "duo", each within 180 minutes. A run by hand can name one check instead.
 #
-# Pull requests and the 09:00 nightly test the OpenClaw version docs/decisions.md pins. A second
-# nightly tests npm's newest OpenClaw, the version Update OpenClaw moves a person's gateway to,
-# and a run started by hand tests the version or dist-tag it names, the pinned one by default.
-# The checks start a development gateway, which runs only the versions
-# tools/dev-gateway/src/versions.ts lists (pinned.ts refuses the rest), so another version fails
-# when that gateway starts. On the newest-version nightly that failure is the signal that the
-# tool needs bringing up for a new OpenClaw, as with openclaw-latest.yml. Neither nightly gates
-# anything: each keeps its failures in an issue of its own.
+# The 09:00 nightly tests the OpenClaw version docs/decisions.md pins, the 06:00 one npm's newest
+# OpenClaw, the version Update OpenClaw moves a person's gateway to, and a run started by hand the
+# version or dist-tag it names, the pinned one by default. The checks start a development gateway,
+# which runs only the versions tools/dev-gateway/src/versions.ts lists (pinned.ts refuses the
+# rest), so another version fails when that gateway starts. On the newest-version nightly that
+# failure is the signal that the tool needs bringing up for a new OpenClaw, as with
+# openclaw-latest.yml. Neither nightly gates anything: each keeps its failures in an issue of its
+# own. Shared code under packages/ other than the engine's is checked by the nightlies on main.
 on:
   pull_request:
     paths:
       - ".github/workflows/ios.yml"
       - "apps/mobile/**"
-      - "tools/dev-gateway/**"
+      - "packages/engine*/**"
+      # Vitest loads the whole Simulator folder, whose files import these, for any check.
+      - "tools/dev-gateway/src/**"
       - "tools/brand/src/png.ts"
       - "apps/desktop/src/host/runtime.ts"
-      - "apps/desktop/packaging/carried-plugins.ts"
-      - "apps/desktop/packaging/plugin-npm.ts"
-      - "apps/desktop/src/main/carried-plugins.ts"
-      - "apps/desktop/src/main/update/version.ts"
+      - "apps/desktop/src/host/engine-runtime.ts"
   schedule:
     # The pinned OpenClaw. The resolve and report jobs tell this run from the one below by
     # github.event.schedule.
@@ -65,10 +64,11 @@ concurrency:
 
 jobs:
   # One OpenClaw version for every Simulator job of the run, even if a dist-tag moves while it
-  # runs. A pull request, the 09:00 nightly and a hand-started run that names none get the pinned
-  # version, the 06:00 nightly npm's newest, and a hand-started run the version or dist-tag it
-  # names. npm never reads the input as a spec: it must be, by exact match, one of the package's
-  # dist-tags or one of its published versions, so no range, alias, URL or file gets through.
+  # runs. A pull request's job installs none, so it resolves none. The 09:00 nightly and a
+  # hand-started run that names none get the pinned version, the 06:00 nightly npm's newest, and
+  # a hand-started run the version or dist-tag it names. npm never reads the input as a spec: it
+  # must be, by exact match, one of the package's dist-tags or one of its published versions, so
+  # no range, alias, URL or file gets through.
   # The check input is checked here too, before any macOS runner starts, and only this job's
   # output passes it on.
   resolve:
@@ -80,6 +80,7 @@ jobs:
       check: ${{ steps.check.outputs.check }}
     steps:
       - id: resolve
+        if: github.event_name != 'pull_request'
         env:
           SPEC: ${{ inputs.openclaw || (github.event.schedule == '0 6 * * *' && 'latest') || '2026.10.6' }}
         run: |
@@ -117,19 +118,23 @@ jobs:
   # job's checks; the last job also runs every check no list names. Each job builds, boots and
   # seeds on its own (about 30 minutes here) and then runs about an hour of checks. One job's
   # failure doesn't stop the others, so a run reports every job's result. A run started by hand
-  # that names a check runs one job, "check", instead. A pull request's run has the six numbered
-  # jobs; every other run (scheduled, or started by hand with no check) adds a seventh, "duo",
-  # which runs the iPhone Duo checks on that device. A pull request that changes the Duo's layout
-  # gets a run by hand naming its check before it merges.
+  # that names a check runs one job, "check", instead. A pull request's run has one job, "pr",
+  # with jobs.ts's PR_CHECKS. Every other run (scheduled, or started by hand with no check) has
+  # the six numbered jobs and a seventh, "duo", which runs the iPhone Duo checks on that device. A
+  # pull request that changes the Duo's layout gets a run by hand naming its check before it
+  # merges.
   simulator:
     needs: resolve
     runs-on: xcode-27
     strategy:
       fail-fast: false
       matrix:
-        job: ${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '[1, 2, 3, 4, 5, 6]' || '[1, 2, 3, 4, 5, 6, "duo"]')) }}
-    # About 1.25 times the longest job seen on GitHub's runner, 143 minutes on a loaded one.
-    timeout-minutes: 180
+        job: ${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '["pr"]' || '[1, 2, 3, 4, 5, 6, "duo"]')) }}
+    # A numbered job: about 1.25 times the longest seen on GitHub's runner, 143 minutes on a loaded
+    # one. The pull request's job: about 1.25 times the 95 minutes it needs on GitHub's runner
+    # (set-up, build and boot 23; Home lists 15 and hidden controls 15, measured in run 48681703609;
+    # the join check's 26 flows about 43); past 120 its set gets shorter.
+    timeout-minutes: ${{ matrix.job == 'pr' && 120 || 180 }}
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       CLAWTRATE_IOS_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-27-0
@@ -165,11 +170,14 @@ jobs:
             exit 1
           fi
           echo "pattern=$pattern" >> "$GITHUB_OUTPUT"
-      - env:
+      # The pull request's engine checks start no development gateway.
+      - if: matrix.job != 'pr'
+        env:
           OPENCLAW_UNDER_TEST: ${{ needs.resolve.outputs.version }}
         run: npm install --global "openclaw@$OPENCLAW_UNDER_TEST"
       # The development gateway runs this runner's copy, the version resolve chose.
-      - run: echo "OPENCLAW_BIN=$(npm prefix --global)/bin/openclaw" >> "$GITHUB_ENV"
+      - if: matrix.job != 'pr'
+        run: echo "OPENCLAW_BIN=$(npm prefix --global)/bin/openclaw" >> "$GITHUB_ENV"
       - name: Install Maestro
         working-directory: ${{ runner.temp }}
         run: |
@@ -182,6 +190,12 @@ jobs:
           echo "MAESTRO=$RUNNER_TEMP/maestro/bin/maestro" >> "$GITHUB_ENV"
           echo "JAVA_HOME=$JAVA_HOME_21_arm64" >> "$GITHUB_ENV"
       - run: pnpm mobile:build
+      # The device boots after the build, in a step of its own so its time shows. Booting it during
+      # the build made the build take 30 minutes instead of about 10 on this runner. check.ts uses
+      # this device, or removes it and boots another once more if this boot failed. A device left
+      # by an earlier run is cleaned up first, as the checks' own boot does.
+      - name: Boot the Simulator
+        run: node apps/mobile/scripts/check.ts --boot || echo "::warning::The boot failed; the checks boot once more."
       - env:
           ONE_CHECK: ${{ steps.one.outputs.pattern }}
           CLAWTRATE_IOS_SHOTS: ${{ inputs.shots && format('{0}/ios-shots', runner.temp) || '' }}

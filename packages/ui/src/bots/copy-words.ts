@@ -14,6 +14,7 @@ import {
   type GatewayAccount,
   type HostInfo,
 } from "@clawtrate/core";
+import { atStart } from "../format.ts";
 
 /** Whether this connection can duplicate: offline and below admin are said, never offered. */
 export type CopyOffer = "offline" | "needs-admin" | "ready";
@@ -28,9 +29,9 @@ export function copyOffer(
 }
 
 /** Why Duplicate… isn't offered, behind its "i"; null when it is. */
-export function copyUnavailable(name: string, offer: CopyOffer): string | null {
+export function copyUnavailable(name: string, offer: CopyOffer, on?: string): string | null {
   if (offer === "offline")
-    return `Not connected to the gateway. Duplicating ${name} needs the connection.`;
+    return `Not connected to ${on ?? "the gateway"}. Duplicating ${name} needs the connection.`;
   if (offer === "needs-admin") return `Duplicating ${name} needs admin access.`;
   return null;
 }
@@ -315,9 +316,21 @@ export const refusedLine = (message: string) => ({
 });
 
 /** A create whose answer didn't come: what the bot list read after it says. */
-export function unconfirmedLine(name: string, listed: boolean | null): string {
+export function unconfirmedLine(name: string, listed: boolean | null, on?: string): string {
   if (listed === null) return `Couldn't check whether ${name} was created.`;
+  const who = on === undefined ? "The gateway" : atStart(on);
   return listed
-    ? `Couldn't confirm creation. The gateway lists a bot called ${name}. Open it to review it.`
-    : `Couldn't confirm creation. The gateway doesn't list a bot called ${name}.`;
+    ? `Couldn't confirm creation. ${who} lists a bot called ${name}. Open it to review it.`
+    : `Couldn't confirm creation. ${who} doesn't list a bot called ${name}.`;
+}
+
+/** Why Duplicate's dialog no longer applies: another computer or gateway, or a new connection. */
+export function elsewhereLine(where: "gateway" | "connection", engine: boolean): string {
+  if (engine)
+    return where === "gateway"
+      ? "Clawtrate is now connected to another machine, so this no longer applies. Nothing more was sent."
+      : "The connection changed since this opened, so it no longer applies. Nothing more was sent.";
+  return where === "gateway"
+    ? "Clawtrate is now connected to another gateway, so this dialog no longer applies. Nothing more was sent."
+    : "The connection to the gateway changed since this dialog opened, so it no longer applies. Nothing more was sent.";
 }

@@ -17,8 +17,12 @@ import {
 } from "@clawtrate/core";
 import { ENSEMBLE, showEnsemble } from "../presentation/ensemble.ts";
 import {
+  breakableAddress,
   CLEARTEXT_WORDS,
+  codeProblemWords,
   CONNECT_WORDS as W,
+  ENGINE_CODE_WORDS as E,
+  ENGINE_CONNECT_WORDS as EC,
   countdownWords,
   failureTitle,
   footWords,
@@ -35,24 +39,18 @@ import {
   SLOGAN,
 } from "../presentation/connect-words.ts";
 import { gatewayTitle } from "../../../../packages/ui/src/format.ts";
-import { addressWords } from "../presentation/gateway-state.ts";
+import { addressWords, MACHINE_WORDS as M, overTailscale } from "../presentation/gateway-state.ts";
 import * as Clipboard from "expo-clipboard";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import {
-  AppState,
-  Image,
-  KeyboardAvoidingView,
-  ScrollView,
-  TextInput,
-  useWindowDimensions,
-  View,
-} from "react-native";
+import { AppState, Image, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
 
 import MARK from "../../assets/logo-mark.png";
 import { addressAttemptInProgress, addressSubmission } from "../address.ts";
 import { Creature } from "../components/Creature.tsx";
 import { BackIcon, EyeIcon } from "../components/icons.tsx";
+import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { SwipeBack } from "../components/SwipeBack.tsx";
+import { HEADER_FONT_SCALE_LIMIT } from "../components/Top.tsx";
 import { Button, Dot, RoundButton, Txt } from "../components/ui.tsx";
 import { savedConnectAddress } from "../host/gateways.ts";
 import { checkPairing } from "../gateway-actions.ts";
@@ -67,6 +65,7 @@ import {
 } from "../setup-code.ts";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { useRuntime } from "../runtime.ts";
+import { gatewayLoopback, isEngineLink, type EngineLink } from "../engine-link.ts";
 import {
   ClockRow,
   ScreenContent,
@@ -99,7 +98,7 @@ function Column({
       style={{ flex: 1, backgroundColor: c.bg }}
       onAccessibilityEscape={onAccessibilityEscape}
     >
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+      <KeyboardPadding style={{ flex: 1 }}>
         <ScrollView
           testID={testID}
           keyboardShouldPersistTaps="handled"
@@ -132,7 +131,7 @@ function Column({
           </ScreenContent>
           {ensemble && <Ensemble />}
         </ScrollView>
-      </KeyboardAvoidingView>
+      </KeyboardPadding>
     </ScreenFrame>
   );
 }
@@ -390,6 +389,164 @@ function errorFor(error: ConnectionError, url: string | null, redact: (text: str
   };
 }
 
+/** Forget the engine this phone joined, after one confirm: its session goes from this phone. */
+export function ForgetComputer({
+  computer,
+  destructive = false,
+  disabled = false,
+}: {
+  computer: string;
+  /** As the red button at the foot of the machine's page, named for it, as a gateway's Forget is there. */
+  destructive?: boolean;
+  disabled?: boolean;
+}) {
+  const { engineSession } = useRuntime();
+  const { scheme } = useTheme();
+  const [status, setStatus] = useState<"idle" | "forgetting" | "failed">("idle");
+  const sheet = useRef({});
+  useEffect(() => {
+    const owner = sheet.current;
+    return () => dismissSheet(owner);
+  }, []);
+  if (!engineSession) return null;
+  const forget = async () => {
+    setStatus("forgetting");
+    try {
+      // Once forgotten, the app is on a gateway and this button is gone.
+      await engineSession.forget();
+    } catch {
+      setStatus("failed");
+    }
+  };
+  const forgetting = status === "forgetting";
+  const confirm = () =>
+    showSheet(
+      sheet.current,
+      {
+        title: (destructive ? M.forgetTitle : E.forgetTitle)(computer),
+        message: destructive ? M.forgetMessage(computer) : E.forgetMessage,
+        options: [E.forgetChoice, "Cancel"],
+        destructiveButtonIndex: 0,
+        cancelButtonIndex: 1,
+        userInterfaceStyle: scheme,
+      },
+      (choice) => {
+        if (choice === 0) void forget();
+      },
+    );
+  const action = {
+    label: forgetting ? E.forgetting : destructive ? M.forget(computer) : E.forget,
+    busy: forgetting,
+    disabled: disabled || forgetting,
+    testID: "forget-computer",
+    onPress: confirm,
+  };
+  return (
+    <>
+      {status === "failed" && (
+        <Failure
+          testID="forget-error"
+          title={E.forgetFailed}
+          message={E.forgetAgain(computer, destructive ? M.forget(computer) : E.forget)}
+        />
+      )}
+      <Button
+        {...action}
+        variant={destructive ? "default" : "quiet"}
+        {...(destructive && { labelColor: "danger" as const })}
+        large={!destructive}
+      />
+    </>
+  );
+}
+
+function UseAnotherMachine({ onPress }: { onPress: () => void }) {
+  return (
+    <Button
+      label={EC.useAnother}
+      variant="quiet"
+      large
+      onPress={onPress}
+      testID="use-another-machine"
+    />
+  );
+}
+
+/** On the engine, before its bots show: connecting, or the Mac's panel 7 in the phone's parts. */
+export function EngineConnection({
+  name,
+  connection,
+  cantReach,
+  onAnother,
+}: {
+  name: string;
+  connection: ConnectionState;
+  cantReach: boolean;
+  onAnother?: (() => void) | undefined;
+}) {
+  const { send } = useRuntime();
+  const { c } = useTheme();
+  const card = { backgroundColor: c["bg-bubble"], borderRadius: 16, padding: S["space-4"] };
+  return (
+    <Column testID={cantReach ? "engine-cant-reach" : "engine-connecting"}>
+      <Brand />
+      {cantReach ? (
+        <View accessibilityRole="alert" style={{ ...card, gap: S["space-2"] }}>
+          <Txt testID="cant-reach-title" weight="medium">
+            {EC.cantReach(name)}
+          </Txt>
+          <Txt size={S["text-md"]}>{EC.cantReachLine}</Txt>
+          <Txt testID="cant-reach-check" size={S["text-sm"]} color="text-muted">
+            {EC.check(name, overTailscale(connection.gatewayUrl))}
+          </Txt>
+          <Button
+            label={EC.tryNow}
+            variant="primary"
+            small
+            busy={connection.status === "connecting"}
+            disabled={connection.status === "connecting"}
+            onPress={() => void send({ type: "retry" }).catch(() => {})}
+            testID="try-now"
+            style={{ alignSelf: "flex-start", marginTop: S["space-2"] }}
+          />
+        </View>
+      ) : (
+        <Txt accessibilityRole="header" weight="medium" style={{ textAlign: "center" }}>
+          {EC.connecting(name)}
+        </Txt>
+      )}
+      {onAnother && <UseAnotherMachine onPress={onAnother} />}
+    </Column>
+  );
+}
+
+/** The engine ended this phone's session: it is not dialled again until a new code is read. */
+export function SessionEnded({ computer, onScan }: { computer: string; onScan: () => void }) {
+  return (
+    <Column testID="engine-session-ended">
+      <Brand />
+      <Txt
+        accessibilityRole="header"
+        weight="medium"
+        style={{ textAlign: "center" }}
+        testID="engine-ended"
+      >
+        {E.ended(computer)}
+      </Txt>
+      <Txt
+        size={S["text-sm"]}
+        color="text-muted"
+        style={{ textAlign: "center" }}
+        testID="engine-ended-why"
+      >
+        {E.endedWhy}
+      </Txt>
+      <Button label={C.scan} variant="primary" large onPress={onScan} testID="engine-ended-scan" />
+      <ForgetComputer computer={computer} />
+    </Column>
+  );
+}
+
 export function Welcome({
   onConnect,
   onCode,
@@ -406,7 +563,7 @@ export function Welcome({
   connection: ConnectionState;
 }) {
   const { c } = useTheme();
-  const { send, redact } = useRuntime();
+  const { send, redact, engine } = useRuntime();
   // A gateway kept from an earlier install, or after Disconnect, is a choice, never a default.
   const saved = !onBack && connection.status === "disconnected" ? connection.gatewayUrl : null;
   const advanced = (
@@ -432,7 +589,7 @@ export function Welcome({
     >
       <Brand />
       <Txt accessibilityRole="header" weight="medium" style={{ textAlign: "center" }}>
-        {onBack ? "Add a gateway" : C.title}
+        {onBack ? (engine ? EC.anotherTitle : "Add a gateway") : C.title}
       </Txt>
       <Button
         label={C.scan}
@@ -443,9 +600,9 @@ export function Welcome({
       />
       <Button label={C.paste} large onPress={() => onCode("paste")} testID="paste-setup-code" />
       <Txt size={S["text-sm"]} color="text-muted" style={{ textAlign: "center" }}>
-        {C.hint}
+        {onBack && !engine ? C.gatewayHint : C.hint}
       </Txt>
-      {onBack && advanced}
+      {onBack && !engine && advanced}
       {saved && (
         <Button
           label={redact(W.reconnectTo(gatewayTitle(connection)))}
@@ -459,11 +616,11 @@ export function Welcome({
         <View style={{ gap: S["space-1"] }}>
           <Button label="Try sample bots" large onPress={onSample} testID="try-sample-bots" />
           <Txt size={S["text-sm"]} color="text-muted" style={{ textAlign: "center" }}>
-            Made-up bots to look around with. No gateway needed.
+            {C.sampleNote}
           </Txt>
         </View>
       )}
-      {!onBack && advanced}
+      {!onBack && !engine && advanced}
       <Foot>{`${PRODUCT_NAME} ${APP_VERSION}`}</Foot>
     </Column>
   );
@@ -536,8 +693,8 @@ function EndCodeAttempt({
     ending.current = true;
     setStatus("ending");
     try {
-      await setupCodes.cancel();
-      onEnded();
+      // A join whose code went stays, to say the code is used up (`engine-join.ts`).
+      if (!(await setupCodes.cancel())) onEnded();
     } catch {
       setStatus("failed");
     } finally {
@@ -624,8 +781,15 @@ function CameraScan({
 
 type CodePage =
   | { name: "scan" }
-  | { name: "paste"; note?: string; problem?: SetupCodeProblem }
-  | { name: "review"; url: string; expiresAtMs: number }
+  | {
+      name: "paste";
+      note?: string;
+      problem?: SetupCodeProblem;
+      engineHost?: string;
+      /** The refused code was an engine's link: only another code can follow, never Advanced. */
+      engineLink?: true;
+    }
+  | { name: "review"; url: string; expiresAtMs: number; engine?: EngineLink }
   | { name: "connecting" };
 
 export function SetupCodeEntry({
@@ -645,7 +809,7 @@ export function SetupCodeEntry({
   onFailure: (problem: SetupCodeProblem) => void;
   onSwipeCancel?: () => void;
 }) {
-  const { setupCodes } = useRuntime();
+  const { setupCodes, engine } = useRuntime();
   const { c } = useTheme();
   const [page, setPage] = useState<CodePage>(
     source === "scan" ? { name: "scan" } : { name: "paste" },
@@ -680,9 +844,17 @@ export function SetupCodeEntry({
     if ("problem" in found) {
       if (from === "scan") {
         setScanNotice(found.problem === "invalid" ? C.unreadable : C.problems[found.problem]);
-      } else showPage({ name: "paste", problem: found.problem });
+      } else
+        showPage({
+          name: "paste",
+          problem: found.problem,
+          // Told by the link's form, not the runtime's mode: before joining, it isn't on one.
+          ...(isEngineLink(candidate) && { engineLink: true }),
+        });
     } else if (selection.choose(found.review)) {
-      showPage({ name: "review", url: found.review.url, expiresAtMs: found.review.expiresAtMs });
+      const { url, expiresAtMs } = found.review;
+      const { engine } = found.review;
+      showPage({ name: "review", url, expiresAtMs, ...(engine && { engine }) });
     }
   };
   const scan = ({ count, value }: { count: number; value?: string }) => {
@@ -707,21 +879,27 @@ export function SetupCodeEntry({
     next();
   };
   const connect = async () => {
+    // An engine's code fails on this page, in its own words: there is no gateway setup to show.
+    const engineHost = page.name === "review" ? page.engine?.host : undefined;
     const found = selection.take(Date.now());
     if (!found) return;
     if ("problem" in found) {
-      showPage({ name: "paste", problem: found.problem });
+      showPage({ name: "paste", problem: found.problem, ...(engineHost && { engineHost }) });
       return;
     }
     showPage({ name: "connecting" });
-    onConnect();
+    if (!engineHost) onConnect();
     let problem: Awaited<ReturnType<typeof found.review.redeem>>;
     try {
       problem = await found.review.redeem();
     } catch {
       problem = "failed";
     }
-    if (problem === "paired") onPaired?.();
+    // Joined, the app is on the engine's session and this page is gone.
+    if (engineHost) {
+      if (problem && problem !== "paired" && mounted.current)
+        showPage({ name: "paste", problem, engineHost });
+    } else if (problem === "paired") onPaired?.();
     else if (problem) onFailure(problem);
   };
 
@@ -739,9 +917,18 @@ export function SetupCodeEntry({
     );
   }
 
-  const address = page.name === "review" ? new URL(page.url).host : null;
+  // An engine's host is drawn as its link was read; a gateway's as its address is parsed.
+  const address = page.name === "review" ? (page.engine?.host ?? new URL(page.url).host) : null;
+  const here =
+    page.name === "review" && address !== null
+      ? page.engine
+        ? page.engine.loopback
+        : gatewayLoopback(address)
+      : false;
   const back = page.name === "review" ? restart : () => leave(onBack);
   const paste = page.name === "paste";
+  const engineCode =
+    page.name === "paste" && (page.engineHost !== undefined || page.engineLink === true);
   const content = (
     <Column
       testID={`setup-code-${page.name}`}
@@ -761,9 +948,12 @@ export function SetupCodeEntry({
         accessibilityRole="header"
         weight="strong"
         size={S["text-title"]}
+        // As large as a header grows: larger, no part of an address fits on a line.
+        maxFontSizeMultiplier={HEADER_FONT_SCALE_LIMIT}
         style={paste && { textAlign: "center" }}
+        {...(address && { accessibilityLabel: C.connectTo(address) })}
       >
-        {address ? C.connectTo(address) : page.name === "scan" ? C.scan : C.paste}
+        {address ? C.connectTo(breakableAddress(address)) : page.name === "scan" ? C.scan : C.paste}
       </Txt>
       {page.name === "scan" && (
         <>
@@ -799,7 +989,7 @@ export function SetupCodeEntry({
           />
           {page.problem && (
             <Txt accessibilityRole="alert" testID="setup-code-problem">
-              {C.problems[page.problem]}
+              {codeProblemWords(page.problem, page.engineHost)}
             </Txt>
           )}
           <Button
@@ -810,23 +1000,44 @@ export function SetupCodeEntry({
             onPress={() => inspect("paste", value)}
             testID="review-setup-code"
           />
+          {/* A refused engine code is spent: only another code can follow. */}
           {page.problem && source === "scan" && (
-            <Button label={W.tryAgain} large onPress={restart} />
+            <Button
+              label={page.engineHost === undefined ? W.tryAgain : C.scan}
+              large
+              onPress={restart}
+            />
           )}
-          <Button label={C.advanced} variant="quiet" large onPress={() => leave(onAdvanced)} />
+          {!engine && !engineCode && (
+            <Button
+              label={C.advanced}
+              variant="quiet"
+              large
+              onPress={() => leave(onAdvanced)}
+              testID="setup-code-advanced"
+            />
+          )}
         </>
       )}
       {page.name === "review" && address && (
         <>
-          <Txt testID="setup-code-address">{C.address(address)}</Txt>
-          <Txt testID="setup-code-expiry" color="text-muted">
-            {C.expires(
-              new Date(page.expiresAtMs).toLocaleTimeString([], {
-                hour: "numeric",
-                minute: "2-digit",
-              }),
-            )}
+          <Txt
+            testID="setup-code-address"
+            accessibilityLabel={(here ? C.addressHere : C.address)(address)}
+          >
+            {(here ? C.addressHere : C.address)(breakableAddress(address))}
           </Txt>
+          {/* An engine's link says only where it leads: when its code was made, the phone can't tell. */}
+          {!page.engine && (
+            <Txt testID="setup-code-expiry" color="text-muted">
+              {C.expires(
+                new Date(page.expiresAtMs).toLocaleTimeString([], {
+                  hour: "numeric",
+                  minute: "2-digit",
+                }),
+              )}
+            </Txt>
+          )}
           <Button
             label={C.connect}
             variant="primary"
@@ -1273,13 +1484,16 @@ export function Protocol({
   onNewCode,
   onCodeBack,
   gatewayLink,
+  machine,
 }: {
   connection: ConnectionState;
   error: ConnectionError;
-  onAnother: () => void;
+  onAnother?: (() => void) | undefined;
   onNewCode?: (() => void) | undefined;
   onCodeBack?: (() => void) | undefined;
   gatewayLink?: ReactNode;
+  /** On the engine, the machine's name: this iPhone and it are on different versions. */
+  machine?: string;
 }) {
   const { send, redact } = useRuntime();
   const retrying = connection.status === "connecting" || connection.status === "reconnecting";
@@ -1288,7 +1502,7 @@ export function Protocol({
       <ClockRow style={{ gap: S["space-4"] }}>
         <Mark named />
         <Txt size={22} weight="strong" accessibilityRole="header" style={{ textAlign: "center" }}>
-          {W.protocolTitle}
+          {machine === undefined ? W.protocolTitle : EC.versions(machine)}
         </Txt>
       </ClockRow>
       <Txt
@@ -1297,13 +1511,14 @@ export function Protocol({
         color="text-muted"
         style={{ textAlign: "center" }}
       >
-        {redact(protocolLede(connection, error.protocol))}
+        {machine === undefined ? redact(protocolLede(connection, error.protocol)) : EC.versionsLine}
       </Txt>
       {onNewCode ? (
         <EndCodeAttempt onEnded={onNewCode} label={W.tryAgain} testID="protocol-retry" />
       ) : (
         <Button
-          label={retrying ? W.retrying : W.retry}
+          label={machine !== undefined ? W.tryAgain : retrying ? W.retrying : W.retry}
+          {...(machine !== undefined && { variant: "primary" as const })}
           large
           busy={retrying}
           onPress={() => {
@@ -1314,16 +1529,20 @@ export function Protocol({
       )}
       {onCodeBack ? (
         <EndCodeAttempt onEnded={onCodeBack} label="Back" testID="protocol-back" />
+      ) : machine !== undefined ? (
+        onAnother && <UseAnotherMachine onPress={onAnother} />
       ) : (
-        <UseAnotherGateway
-          gatewayUrl={connection.gatewayUrl}
-          label={W.chooseAnother}
-          onForgotten={onAnother}
-          testID="choose-another"
-        />
+        onAnother && (
+          <UseAnotherGateway
+            gatewayUrl={connection.gatewayUrl}
+            label={W.chooseAnother}
+            onForgotten={onAnother}
+            testID="choose-another"
+          />
+        )
       )}
       {gatewayLink}
-      <Foot>{redact(footWords("protocol", connection, HOST))}</Foot>
+      <Foot>{redact(footWords("protocol", connection, HOST, machine))}</Foot>
     </Column>
   );
 }

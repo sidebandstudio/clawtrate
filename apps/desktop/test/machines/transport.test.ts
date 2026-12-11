@@ -1,0 +1,437 @@
+// The SSH transport against stand-in programs (fake-programs.ts): the argument lists it starts
+// them with, its limits, and the person's settings files it reads. No real `ssh`, `ssh-keygen` or
+// `tailscale` runs, and the only `~/.ssh` read is the test's own.
+
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+
+import {
+  ANSWER_LIMIT_BYTES,
+  PEERS_LIMIT_BYTES,
+  SOCKET_PATH_LIMIT,
+  SSH_FORWARD_OPTIONS,
+  SSH_QUIET_OPTIONS,
+  SSH_RUN_OPTIONS,
+  SSH_SAFE_OPTIONS,
+} from "@clawtrate/machines";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+  SETTINGS_CUT_MARK,
+  SETTINGS_DEPTH_LIMIT,
+  SETTINGS_FILE_LIMIT_BYTES,
+  machineTransport,
+} from "../../src/main/machines/transport.ts";
+import { tempDir } from "../../../../test/temp-dir.ts";
+import { type Behaviour, fakes, installFake } from "./fake-programs.ts";
+
+const call = { timeoutMs: 10_000 };
+
+function setUp(said: { ssh?: Behaviour; tailscale?: Behaviour } = {}, names?: string[]) {
+  const fake = fakes(names);
+  const transport = machineTransport({ env: fake.env(said), home: fake.home, tailscaleApp: null });
+  return { fake, transport };
+}
+
+describe("run", () => {
+  it("starts ssh with the package's options, then --, the name and the command, with no shell", async () => {
+    const { fake, transport } = setUp({ ssh: { stdout: "out", stderr: "err", code: 7 } });
+    const command = `echo "$HOME"; touch 'a b' && $(id) | cat`;
+
+    const answer = await transport.run("you@box", command, { ...call, input: "the input" });
+
+    expect(answer).toEqual({ code: 7, stdout: "out", stderr: "err", timedOut: false, cut: false });
+    expect(fake.calls()).toEqual([
+      {
+        program: "ssh",
+        args: [
+          ...SSH_SAFE_OPTIONS,
+          ...SSH_QUIET_OPTIONS,
+          ...SSH_RUN_OPTIONS,
+          "--",
+          "you@box",
+          command,
+        ],
+        input: "the input",
+      },
+    ]);
+  });
+
+  it("runs nothing for a name that starts with -", async () => {
+    const { fake, transport } = setUp();
+    for (const answer of [
+      await transport.run("-oProxyCommand=x", "true", call),
+      await transport.resolve("-G", call),
+      await transport.forward("-x", 18789, call),
+    ]) {
+      expect(JSON.stringify(answer)).toContain('"code":null');
+    }
+    expect(fake.calls()).toEqual([]);
+  });
+
+  it("ends the process at the time limit and answers timedOut", async () => {
+    const { fake, transport } = setUp({ ssh: { hang: true } });
+    const answer = await transport.run("box", "true", { timeoutMs: 300 });
+    expect(answer).toMatchObject({ code: null, timedOut: true, cut: false });
+    expect(fake.ended()).toEqual(["ssh"]);
+  });
+
+  it("rejects on an abort, once the process has ended", async () => {
+    const { fake, transport } = setUp({ ssh: { hang: true } });
+    const stop = new AbortController();
+    const running = transport.run("box", "true", { timeoutMs: 10_000, signal: stop.signal });
+    setTimeout(() => stop.abort(new Error("stopped")), 300);
+    await expect(running).rejects.toThrow("stopped");
+    expect(fake.ended()).toEqual(["ssh"]);
+    await expect(transport.run("box", "true", { ...call, signal: stop.signal })).rejects.toThrow();
+  });
+
+  it("keeps 64 KiB of an output, ends the process and answers cut", async () => {
+    const { fake, transport } = setUp({ ssh: { flood: ANSWER_LIMIT_BYTES + 4096, hang: true } });
+    const answer = await transport.run("box", "true", call);
+    expect(answer).toMatchObject({ code: null, cut: true, timedOut: false });
+    expect(answer.stdout).toHaveLength(ANSWER_LIMIT_BYTES);
+    expect(fake.ended()).toEqual(["ssh"]);
+  });
+
+  it("answers code null for a program that isn't there", async () => {
+    const { transport } = setUp({}, []);
+    expect(await transport.run("box", "true", call)).toEqual({
+      code: null,
+      stdout: "",
+      stderr: "",
+      timedOut: false,
+      cut: false,
+    });
+  });
+
+  it("never writes what a program printed to the app's log", async () => {
+    const secret = "pairing-code-4f1c9a";
+    const { transport } = setUp({ ssh: { stdout: secret, stderr: secret } });
+    const written: string[] = [];
+    const spies = [
+      ...(["log", "info", "warn", "error", "debug"] as const).map((method) =>
+        vi
+          .spyOn(console, method)
+          .mockImplementation((...args) => void written.push(args.join(" "))),
+      ),
+      ...[process.stdout, process.stderr].map((stream) =>
+        vi
+          .spyOn(stream, "write")
+          .mockImplementation((chunk) => (written.push(String(chunk)), true)),
+      ),
+    ];
+    try {
+      expect((await transport.run("box", "pair", call)).stdout).toBe(secret);
+      await transport.resolve("box", call);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    expect(written.join("\n")).not.toContain(secret);
+  });
+});
+
+describe("resolve", () => {
+  it("is ssh -G -- <name>", async () => {
+    const { fake, transport } = setUp({ ssh: { stdout: "hostname box.example\n" } });
+    expect((await transport.resolve("box", call)).stdout).toBe("hostname box.example\n");
+    expect(fake.calls().map((c) => c.args)).toEqual([["-G", "--", "box"]]);
+  });
+});
+
+describe("known", () => {
+  it("runs ssh-keygen -F once a file, [host]:port off port 22, a missing file not found", async () => {
+    const { fake, transport } = setUp();
+    const ssh = join(fake.home, ".ssh");
+    mkdirSync(ssh);
+    writeFileSync(join(ssh, "known_hosts"), "other.example ssh-ed25519 AAAA\n");
+    writeFileSync(join(fake.dir, "global"), "[box.example]:2222 ssh-ed25519 AAAA\n");
+    const files = ["~/.ssh/known_hosts", "~/.ssh/known_hosts2", join(fake.dir, "global")];
+
+    expect(await transport.known("box.example", 2222, files, call)).toMatchObject({ code: 0 });
+    expect(fake.calls().map((c) => [c.program, ...c.args])).toEqual([
+      ["ssh-keygen", "-F", "[box.example]:2222", "-f", join(ssh, "known_hosts")],
+      ["ssh-keygen", "-F", "[box.example]:2222", "-f", join(ssh, "known_hosts2")],
+      ["ssh-keygen", "-F", "[box.example]:2222", "-f", join(fake.dir, "global")],
+    ]);
+
+    expect(await transport.known("box.example", 22, files, call)).toEqual({
+      code: 1,
+      stdout: "",
+      stderr: "",
+      timedOut: false,
+      cut: false,
+    });
+    expect(fake.calls().at(-1)?.args.slice(0, 2)).toEqual(["-F", "box.example"]);
+    expect(await transport.known("box.example", 22, ["~/.ssh/not-there"], call)).toMatchObject({
+      code: 1,
+    });
+  });
+});
+
+describe("forward", () => {
+  const forwardArgs = (socketPath: string) => [
+    ...SSH_SAFE_OPTIONS,
+    ...SSH_QUIET_OPTIONS,
+    ...SSH_FORWARD_OPTIONS,
+    "-L",
+    `${socketPath}:127.0.0.1:18789`,
+    "--",
+    "box",
+  ];
+  /** The folder of the socket the stand-in was told to make. */
+  const folderOf = (fake: ReturnType<typeof fakes>) => {
+    const args = fake.calls()[0]?.args ?? [];
+    return dirname(args[args.indexOf("-L") + 1]?.split(":")[0] ?? "");
+  };
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it("answers forwarded once ssh's socket is there, in a fresh 0700 folder, and close removes it", async () => {
+    // As `ssh` on a Mac: a word on stderr that is no failure, and exit 0 when it is ended.
+    const { fake, transport } = setUp({
+      ssh: {
+        listen: true,
+        stderr: "setsockopt TCP_NODELAY: Operation not supported on socket\n",
+        termCode: 0,
+      },
+    });
+    const held = await transport.forward("box", 18789, call);
+    if (held.state !== "forwarded") throw new Error(`not forwarded: ${JSON.stringify(held)}`);
+
+    const folder = dirname(held.socketPath);
+    expect(dirname(folder)).toBe(tmpdir());
+    expect(Buffer.byteLength(held.socketPath)).toBeLessThanOrEqual(SOCKET_PATH_LIMIT);
+    expect(fake.calls()[0]?.args).toEqual(forwardArgs(held.socketPath));
+    expect(fake.calls()[0]?.args).not.toContain("ClearAllForwardings=yes");
+    // When ssh started: the folder was already 0700, and nothing was at the socket's path.
+    expect(fake.forwards()).toEqual([{ mode: 0o700, free: true }]);
+    expect(lstatSync(held.socketPath).isSocket()).toBe(true);
+    expect(readdirSync(folder)).toEqual([basename(held.socketPath)]);
+    await expect(connects(held.socketPath)).resolves.toBe(true);
+
+    await held.close();
+    await held.close();
+    // The app's own close: code null, never read as a drop or a failure.
+    await expect(held.ended).resolves.toMatchObject({ code: null, timedOut: false, cut: false });
+    expect(fake.ended()).toEqual(["ssh"]);
+    expect(existsSync(folder)).toBe(false);
+  });
+
+  it("answers a drop with ssh's own code, and keeps the folder until close", async () => {
+    const { transport } = setUp({ ssh: { listen: true, exitAfterMs: 500 } });
+    const held = await transport.forward("box", 18789, call);
+    if (held.state !== "forwarded") throw new Error("not forwarded");
+    // A drop: ssh's own code, though `close` comes after.
+    await expect(held.ended).resolves.toMatchObject({ code: 0, timedOut: false, cut: false });
+    expect(existsSync(dirname(held.socketPath))).toBe(true);
+    await held.close();
+    await expect(held.ended).resolves.toMatchObject({ code: 0 });
+    expect(existsSync(dirname(held.socketPath))).toBe(false);
+  });
+
+  it("answers forward-failed and removes the folder when ssh exits at once", async () => {
+    const { fake, transport } = setUp({
+      ssh: { stderr: "Permission denied (publickey).\n", code: 255 },
+    });
+    expect(await transport.forward("box", 18789, call)).toEqual({
+      state: "forward-failed",
+      answer: {
+        code: 255,
+        stdout: "",
+        stderr: "Permission denied (publickey).\n",
+        timedOut: false,
+        cut: false,
+      },
+    });
+    expect(existsSync(folderOf(fake))).toBe(false);
+  });
+
+  it("never counts a plain file or someone else's socket, and removes the folder at the time limit", async () => {
+    const ownUid = process.getuid?.() ?? 0;
+    for (const [said, socketUid] of [
+      [{ plainFile: true }, ownUid],
+      [{ listen: true }, ownUid + 1],
+    ] as const) {
+      const { fake, transport } = setUp({ ssh: said });
+      // The first look is the temporary folder's, the app's own; every one after is the socket's.
+      vi.spyOn(process, "getuid").mockReturnValueOnce(ownUid).mockReturnValue(socketUid);
+      const failed = await transport.forward("box", 18789, { timeoutMs: 1500 });
+      vi.restoreAllMocks();
+      expect(failed).toMatchObject({ state: "forward-failed", answer: { timedOut: true } });
+      expect(fake.forwards()).toHaveLength(1);
+      expect(fake.ended()).toEqual(["ssh"]);
+      expect(existsSync(folderOf(fake))).toBe(false);
+    }
+  });
+
+  it("answers forward-failed, making nothing, when the path won't fit or the parent isn't private", async () => {
+    const root = tempDir("ctl-");
+    const long = join(root, "x".repeat(SOCKET_PATH_LIMIT));
+    const shared = join(root, "shared");
+    mkdirSync(long, { mode: 0o700 });
+    mkdirSync(shared, { mode: 0o700 });
+    chmodSync(shared, 0o777);
+    for (const parent of [long, shared]) {
+      const { fake, transport } = setUp({ ssh: { listen: true } });
+      vi.stubEnv("TMPDIR", parent);
+      expect(tmpdir()).toBe(parent);
+      expect(await transport.forward("box", 18789, call)).toMatchObject({
+        state: "forward-failed",
+        answer: { code: null },
+      });
+      expect(fake.calls()).toEqual([]);
+      expect(readdirSync(parent)).toEqual([]);
+    }
+  });
+
+  it("rejects at once on a signal already aborted, starting nothing", async () => {
+    const { fake, transport } = setUp({ ssh: { listen: true } });
+    const stop = new AbortController();
+    stop.abort(new Error("stopped"));
+    const before = readdirSync(tmpdir());
+    await expect(transport.forward("box", 18789, { ...call, signal: stop.signal })).rejects.toThrow(
+      "stopped",
+    );
+    await expect(transport.run("box", "true", { ...call, signal: stop.signal })).rejects.toThrow(
+      "stopped",
+    );
+    expect(fake.calls()).toEqual([]);
+    expect(readdirSync(tmpdir())).toEqual(before);
+  });
+
+  it("removes the folder on an abort before the socket is there", async () => {
+    const { fake, transport } = setUp({ ssh: { hang: true } });
+    const stop = new AbortController();
+    const holding = transport.forward("box", 18789, { ...call, signal: stop.signal });
+    setTimeout(() => stop.abort(new Error("stopped")), 300);
+    await expect(holding).rejects.toThrow("stopped");
+    expect(fake.ended()).toEqual(["ssh"]);
+    expect(existsSync(folderOf(fake))).toBe(false);
+  });
+});
+
+describe("settingsText", () => {
+  let fake: ReturnType<typeof fakes>;
+  const write = (path: string, text: string) => {
+    mkdirSync(join(path, ".."), { recursive: true });
+    writeFileSync(path, text);
+  };
+  const read = () =>
+    machineTransport({ env: fake.env(), home: fake.home, tailscaleApp: null }).settingsText(call);
+  afterEach(() => vi.restoreAllMocks());
+
+  it("is empty with no settings", async () => {
+    fake = fakes([]);
+    expect(await read()).toEqual([]);
+  });
+
+  it("follows Include as ssh does: relative, glob, nested, missing and a cycle", async () => {
+    fake = fakes([]);
+    const ssh = join(fake.home, ".ssh");
+    const elsewhere = join(fake.home, "elsewhere");
+    write(
+      join(ssh, "config"),
+      [
+        "Host first",
+        "Include conf.d/*",
+        `  include = "${join(elsewhere, "with space")}" ~/.ssh/not-there # a comment`,
+        "Match host x",
+        "  Include ~/last",
+      ].join("\n"),
+    );
+    write(join(ssh, "conf.d", "b"), "Host b\n");
+    write(join(ssh, "conf.d", "a"), "Include nested\n");
+    write(join(ssh, "conf.d", ".hidden"), "Host hidden\n");
+    write(join(ssh, "nested"), "Include config\nInclude conf.d/a\n");
+    write(join(elsewhere, "with space"), "Host spaced\n");
+    write(join(fake.home, "last"), "Host last\n");
+
+    expect((await read()).map((file) => file.path)).toEqual([
+      join(ssh, "config"),
+      join(ssh, "conf.d", "a"),
+      join(ssh, "nested"),
+      join(ssh, "conf.d", "b"),
+      join(elsewhere, "with space"),
+      join(fake.home, "last"),
+    ]);
+  });
+
+  it(`stops ${SETTINGS_DEPTH_LIMIT} deep`, async () => {
+    fake = fakes([]);
+    const ssh = join(fake.home, ".ssh");
+    write(join(ssh, "config"), "Include d1\n");
+    for (let depth = 1; depth <= 20; depth += 1)
+      write(join(ssh, `d${depth}`), `Include d${depth + 1}\n`);
+    const files = await read();
+    expect(files).toHaveLength(SETTINGS_DEPTH_LIMIT + 1);
+    expect(files.at(-1)?.path).toBe(join(ssh, `d${SETTINGS_DEPTH_LIMIT}`));
+  });
+
+  it("cuts a long file at a line's end and marks it", async () => {
+    fake = fakes([]);
+    const line = "Host a-rather-long-name-for-one-machine\n";
+    write(
+      join(fake.home, ".ssh", "config"),
+      line.repeat(Math.ceil((SETTINGS_FILE_LIMIT_BYTES * 2) / line.length)),
+    );
+    const [file] = await read();
+    expect(file?.text.endsWith(`\n${SETTINGS_CUT_MARK}`)).toBe(true);
+    expect(file?.text.length).toBeLessThanOrEqual(
+      SETTINGS_FILE_LIMIT_BYTES + SETTINGS_CUT_MARK.length,
+    );
+    expect(
+      file?.text
+        .replace(SETTINGS_CUT_MARK, "")
+        .split("\n")
+        .slice(0, -1)
+        .every((l) => l === line.trim()),
+    ).toBe(true);
+  });
+});
+
+describe("peersText", () => {
+  it("is tailscale status --json's text", async () => {
+    const { fake, transport } = setUp({ tailscale: { stdout: '{"Peer":{}}' } });
+    expect(await transport.peersText(call)).toBe('{"Peer":{}}');
+    expect(fake.calls()).toEqual([{ program: "tailscale", args: ["status", "--json"], input: "" }]);
+  });
+
+  it("is null past 1 MiB, on a failure, and when tailscale is missing", async () => {
+    expect(
+      await setUp({ tailscale: { flood: PEERS_LIMIT_BYTES + 1 } }).transport.peersText(call),
+    ).toBeNull();
+    expect(
+      await setUp({ tailscale: { flood: PEERS_LIMIT_BYTES } }).transport.peersText(call),
+    ).toHaveLength(PEERS_LIMIT_BYTES);
+    expect(
+      await setUp({ tailscale: { stdout: "{}", code: 1 } }).transport.peersText(call),
+    ).toBeNull();
+    expect(await setUp({}, ["ssh"]).transport.peersText(call)).toBeNull();
+  });
+
+  it("asks the app's own program when tailscale is not on the PATH", async () => {
+    const fake = fakes(["ssh"]);
+    const app = join(fake.dir, "..", "Tailscale");
+    installFake(app);
+    const transport = machineTransport({
+      env: fake.env({ tailscale: { stdout: "{}" } }),
+      home: fake.home,
+      tailscaleApp: app,
+    });
+    expect(await transport.peersText(call)).toBe("{}");
+  });
+});
+
+/** Whether the stand-in's socket at `path` takes a connection. */
+function connects(path: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connect({ path });
+    socket.once("connect", () => (socket.destroy(), resolve(true)));
+    socket.once("error", () => resolve(false));
+  });
+}

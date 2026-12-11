@@ -1,0 +1,603 @@
+// A machine reached over SSH, over a made-up transport in front of a real engine in this process,
+// next to this Mac's engine as the app runs it.
+import type { ClawtrateState, MachineRun } from "@clawtrate/core";
+import type { SecretBox } from "@clawtrate/core/node";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { WebSocket } from "ws";
+import type { EngineSocket } from "@clawtrate/engine-client";
+import { tempDir } from "../../../../test/temp-dir.ts";
+import { sealedMachineStore, withMachines, type MachineStore } from "../../src/host/machines.ts";
+import { withOtherComputer, sealedComputerStore } from "../../src/host/other-computer.ts";
+import { startHostRuntime } from "../../src/host/runtime.ts";
+import { answerMachineCommand } from "../../src/main/machine-commands.ts";
+import { answerOtherComputerCommand } from "../../src/main/other-computer-commands.ts";
+import {
+  createEngineClient,
+  engineLink,
+  parseEngineLink,
+  type PairedDevice,
+} from "@clawtrate/engine-client";
+import {
+  agents,
+  boxTransport,
+  engineBox,
+  PHONE_CODE,
+  PHONE_HOST,
+  PKG,
+  seedBox,
+  stampOf,
+  until,
+  type Say,
+} from "./engine-box.ts";
+
+/** A stand-in for the system's secure storage: what it seals isn't the text. */
+const fakeBox = (): SecretBox => ({
+  available: async () => true,
+  encrypt: async (text) => Buffer.from(text, "utf8").map((byte) => byte ^ 0x5a),
+  decrypt: async (data) =>
+    Buffer.from(Buffer.from(data).map((byte) => byte ^ 0x5a)).toString("utf8"),
+});
+
+const botNames = (state: ClawtrateState) => state.bots.map((bot) => bot.name).sort();
+
+/** This Mac's engine, as the app runs it, with one bot. */
+async function thisMac() {
+  const runtime = await startHostRuntime({
+    kind: "desktop",
+    displayName: "Clawtrate Desktop",
+    engine: { home: join(tempDir("mac-"), "home"), agents: agents(), env: {} },
+  });
+  onTestFinished(() => runtime.stop());
+  const session = runtime.session({});
+  await session.apply({
+    type: "createBot",
+    name: "Mia",
+    avatar: null,
+    account: null,
+    provider: "codex",
+    model: "",
+    effort: null,
+    job: "Keeps this Mac tidy.",
+    stamp: stampOf(runtime.client.state),
+  });
+  await until(runtime.client.store, (state) => state.bots.length === 1);
+  session.dispose();
+  return runtime;
+}
+
+/** The app's runtime: this Mac's, the other computer's over it, and the machine's over both. */
+async function app(
+  local: Awaited<ReturnType<typeof thisMac>>,
+  transport: ReturnType<typeof boxTransport>["transport"],
+  store: MachineStore,
+  retryFirstMs = 60_000,
+) {
+  const computers = await withOtherComputer({
+    local,
+    store: sealedComputerStore(join(tempDir("other-"), "other"), fakeBox()),
+    open: (url) => new WebSocket(url) as unknown as EngineSocket,
+    deviceName: "Studio Mac",
+  });
+  const runtime = await withMachines({
+    computers,
+    transport,
+    store,
+    pkg: PKG,
+    deviceName: "Studio Mac",
+    revokeWaitMs: 2_000,
+    retryFirstMs,
+  });
+  onTestFinished(() => runtime.close());
+  return runtime;
+}
+
+const runOf = (state: ClawtrateState) => state.connection.machine?.run ?? null;
+const ended = (runtime: Awaited<ReturnType<typeof app>>) =>
+  until(runtime.client.store, (state) => {
+    const run = runOf(state);
+    return run !== null && run.status !== "running" && run;
+  });
+const onMachine = (runtime: Awaited<ReturnType<typeof app>>) =>
+  until(
+    runtime.client.store,
+    (state) =>
+      state.connection.status === "connected" &&
+      state.connection.machine?.kept?.current === true &&
+      state,
+  );
+
+/** A machine to add, with a bot of its own, and the app beside it. */
+async function added(say: Say = {}, retryFirstMs?: number) {
+  const local = await thisMac();
+  const box = await engineBox();
+  await seedBox(box.owner);
+  const fake = boxTransport(box, say);
+  const path = join(tempDir("kept-"), "machine");
+  const runtime = await app(
+    local,
+    fake.transport,
+    sealedMachineStore(path, fakeBox()),
+    retryFirstMs,
+  );
+  return { local, box, fake, path, runtime };
+}
+
+/** The same, added through every step and in use. */
+async function inUse(say: Say = {}, retryFirstMs?: number) {
+  const made = await added(say, retryFirstMs);
+  made.runtime.add("box");
+  expect((await ended(made.runtime)).status).toBe("done");
+  await onMachine(made.runtime);
+  return made;
+}
+
+const keptOf = (runtime: Awaited<ReturnType<typeof app>>) =>
+  runtime.client.state.connection.machine?.kept ?? null;
+const forwardsOf = (fake: ReturnType<typeof boxTransport>) =>
+  fake.calls.filter((call) => call === "forward").length;
+const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+/** The package's answer for a removal that worked, as the fake machine gives it. */
+const REMOVED = { state: "removed", lingering: null, lingerOffCommand: null };
+
+describe("a machine reached over SSH", () => {
+  it("is added step by step, pairs once, and then the app lists only that engine's bots", async () => {
+    const { box, fake, runtime } = await added();
+    expect(botNames(runtime.client.state)).toEqual(["Mia"]);
+    const steps: string[] = [];
+    runtime.client.store.subscribe(() => {
+      const step = runOf(runtime.client.state)?.step;
+      if (step !== undefined && steps.at(-1) !== step) steps.push(step);
+    });
+
+    runtime.add("box");
+    const run = await ended(runtime);
+    expect(run.status).toBe("done");
+    expect(steps).toEqual(["connected", "installing", "keep-running", "connect"]);
+    expect(fake.calls).toEqual([
+      "true",
+      "look",
+      "install",
+      "service",
+      "tunnel-on",
+      "status",
+      "forward",
+      "pair",
+    ]);
+    // Each call's result as the package gave it.
+    expect(run.results.reach).toEqual({
+      state: "reached",
+      user: "sam",
+      hostName: "box.example",
+      port: 22,
+    });
+    expect(run.results.install).toEqual({ state: "installed", version: "1.4.0" });
+    expect(run.results.keepRunning).toEqual({
+      state: "running",
+      lingering: "on",
+      lingerCommand: null,
+      phone: null,
+    });
+    expect((await box.devices()).map((device) => device.name)).toEqual(["Studio Mac"]);
+
+    await until(runtime.client.store, (state) => botNames(state).join() === "Ada");
+    const { connection } = await onMachine(runtime);
+    expect(connection.engine).toBe(true);
+    expect(connection.computer).toBe("box");
+    expect(connection.otherComputer).toMatchObject({ name: "box", current: true });
+    expect(connection.machine?.kept).toEqual({
+      name: "box",
+      current: true,
+      revoked: false,
+      removal: null,
+    });
+    // What runs there, from the package, for the step asked.
+    expect(runtime.shown("connected")[0]).toMatch(/ssh .* box true$/);
+    expect(runtime.shown("installing")[0]).toContain("engine-linux-x64.tar.gz");
+  });
+
+  it("never puts the pairing code in the store, the log or any state a window sees", async () => {
+    const said: string[] = [];
+    for (const method of ["log", "info", "warn", "error", "debug"] as const)
+      vi.spyOn(console, method).mockImplementation((...args) => void said.push(args.join(" ")));
+    const local = await thisMac();
+    const box = await engineBox();
+    const fake = boxTransport(box);
+    const path = join(tempDir("kept-"), "machine");
+    const runtime = await app(local, fake.transport, sealedMachineStore(path, fakeBox()));
+    const states: string[] = [];
+    runtime.client.store.subscribe(() => states.push(JSON.stringify(runtime.client.state)));
+
+    runtime.add("box");
+    expect((await ended(runtime)).status).toBe("done");
+    // Connect again makes a code of its own, which this device, already let in, never uses.
+    runtime.connectAgain();
+    expect(runOf(runtime.client.state)).toMatchObject({ step: "connect", status: "running" });
+    expect((await ended(runtime)).status).toBe("done");
+    expect(fake.codes).toHaveLength(2);
+    const sealed = readFileSync(path);
+    const opened = await fakeBox().decrypt(sealed);
+    expect(Object.keys(JSON.parse(opened) as object).sort()).toEqual(["current", "device", "name"]);
+    for (const code of fake.codes) {
+      for (const text of [...states, JSON.stringify(runtime.client.state), opened, ...said])
+        expect(text).not.toContain(code);
+      expect(sealed.toString("latin1")).not.toContain(code);
+    }
+  });
+
+  it.each<[string, Say, keyof MachineRun["results"], string, object]>([
+    [
+      "an unknown host, with the line to run once",
+      { proof: { code: 255, stderr: "Host key verification failed.\n" }, known: false },
+      "reach",
+      "connected",
+      { state: "host-unknown", runOnce: "ssh box" },
+    ],
+    [
+      "a refused sign-in",
+      { proof: { code: 255, stderr: "Permission denied (publickey).\n" } },
+      "reach",
+      "connected",
+      { state: "sign-in-failed" },
+    ],
+    [
+      "a machine it can't reach",
+      {
+        proof: {
+          code: 255,
+          stderr: "ssh: connect to host box.example port 22: Connection refused\n",
+        },
+      },
+      "reach",
+      "connected",
+      { state: "unreachable" },
+    ],
+    ["a root user", { user: "root" }, "reach", "connected", { state: "root" }],
+    ["no download", { install: "no-download" }, "install", "installing", { state: "no-download" }],
+  ])("stops at %s, with the package's own words", async (_case, say, call, step, result) => {
+    const { runtime } = await added(say);
+    runtime.add("box");
+    const run = await ended(runtime);
+    expect(run).toMatchObject({ name: "box", step, status: "stopped" });
+    expect(run.results[call]).toEqual(result);
+    // The bridge shows nothing but the package's words: no `ssh` text came through.
+    expect(JSON.stringify(runtime.client.state.connection.machine)).not.toMatch(
+      /Permission|refused|verification/,
+    );
+  });
+
+  it("goes through on a Linux machine that stops at sign-out, with the one line to run there", async () => {
+    const { runtime } = await added({
+      service: { installed: true, running: true, lingering: "off" },
+    });
+    runtime.add("box");
+    const run = await ended(runtime);
+    expect(run.status).toBe("done");
+    expect(run.results.keepRunning).toEqual({
+      state: "running",
+      lingering: "off",
+      lingerCommand: "sudo loginctl enable-linger sam",
+      phone: null,
+    });
+  });
+
+  it("goes on to connect after a Mac with nobody signed in, and stops there when the engine isn't running", async () => {
+    const { runtime } = await added({ service: { refused: "no-session" }, stopped: true });
+    runtime.add("box");
+    const run = await ended(runtime);
+    expect(run).toMatchObject({ step: "connect", status: "stopped" });
+    expect(run.results.keepRunning).toEqual({ state: "no-session" });
+    expect(run.results.connect).toEqual({ state: "not-running" });
+  });
+
+  it("reconnects by itself when the forward drops, showing the machine not reached meanwhile", async () => {
+    const { box, fake, runtime } = await inUse({}, 20);
+    await fake.drop();
+    // The forward is closed, and the app keeps its frame: the machine, not reached.
+    await until(runtime.client.store, (state) => state.connection.status === "reconnecting");
+    expect(fake.calls).toContain("close");
+    expect(runtime.client.state.connection.otherComputer).toMatchObject({
+      name: "box",
+      current: true,
+    });
+    // No press: it connects again over SSH, with this device's session.
+    await onMachine(runtime);
+    expect(forwardsOf(fake)).toBe(2);
+    expect(await box.devices()).toHaveLength(1);
+    await until(runtime.client.store, (state) => botNames(state).join() === "Ada");
+  });
+
+  it("reconnects at once on Try now, not waiting for its next try", async () => {
+    const { fake, runtime } = await inUse({}, 60_000);
+    const session = runtime.session({});
+    onTestFinished(() => session.dispose());
+    await fake.drop();
+    await until(runtime.client.store, (state) => state.connection.status === "reconnecting");
+    await pause(100);
+    expect(forwardsOf(fake)).toBe(1);
+    await session.apply({ type: "retry" });
+    await onMachine(runtime);
+    expect(forwardsOf(fake)).toBe(2);
+  });
+
+  it("stops reconnecting once that engine ended this device's session, and says it isn't connected", async () => {
+    const { box, fake, runtime } = await inUse({}, 50);
+    const [device] = await box.devices();
+    await fake.drop();
+    await box.owner.call("device.revoke", { deviceId: device!.id });
+    await until(runtime.client.store, (state) => state.connection.machine?.kept?.revoked === true);
+    expect(runtime.client.state.connection.error?.code).toBe("DEVICE_SESSION_ENDED");
+    const tries = forwardsOf(fake);
+    await pause(500);
+    expect(forwardsOf(fake)).toBe(tries);
+    // Reconnecting by itself never pairs: no device came in in its place.
+    expect(await box.devices()).toEqual([]);
+  });
+
+  it("removes: revokes this Mac there first, then removes Clawtrate, then forgets the machine", async () => {
+    const { fake, path, runtime } = await inUse();
+    expect(await runtime.remove()).toEqual(REMOVED);
+    expect(fake.devicesAtRemoval).toEqual([[]]);
+    expect(fake.calls.slice(-5)).toEqual(["close", "tunnel-off", "uninstall", "status", "remove"]);
+    expect(await sealedMachineStore(path, fakeBox()).load()).toBeNull();
+    expect(keptOf(runtime)).toBeNull();
+    await until(runtime.client.store, (state) => botNames(state).join() === "Mia");
+  });
+
+  it("keeps a machine a removal failed on, not connected; Try again removes over SSH with no pairing", async () => {
+    const { fake, runtime } = await inUse();
+    const { say } = fake;
+    say.remove = { result: "remove-failed", at: "program" };
+    const failed = { state: "remove-failed", at: "program" };
+    expect(await runtime.remove()).toEqual(failed);
+    expect(keptOf(runtime)).toEqual({
+      name: "box",
+      current: false,
+      revoked: true,
+      removal: failed,
+    });
+    await until(runtime.client.store, (state) => botNames(state).join() === "Mia");
+
+    delete say.remove;
+    const before = fake.calls.length;
+    expect(await answerMachineCommand({ type: "machineRemove" }, runtime, () => true)).toEqual(
+      REMOVED,
+    );
+    expect(fake.calls.slice(before)).toEqual(["tunnel-off", "uninstall", "status", "remove"]);
+    expect(fake.codes).toHaveLength(1);
+    expect(keptOf(runtime)).toBeNull();
+  });
+
+  it("says a removal couldn't reach the machine when neither the revoke nor the removal got there", async () => {
+    const { fake, runtime } = await inUse();
+    const { say } = fake;
+    await runtime.useMachine("this");
+    say.down = true;
+    const unreached = { state: "remove-failed", at: "reach" };
+    expect(await runtime.remove()).toEqual(unreached);
+    expect(keptOf(runtime)).toEqual({
+      name: "box",
+      current: false,
+      revoked: false,
+      removal: unreached,
+    });
+  });
+
+  it("only forgets the machine here: Clawtrate and this Mac's session stay there", async () => {
+    const { box, fake, path, runtime } = await inUse();
+    await answerMachineCommand({ type: "machineForget" }, runtime, () => true);
+    expect(fake.calls.at(-1)).toBe("close");
+    expect(fake.calls).not.toContain("tunnel-off");
+    expect(await box.devices()).toHaveLength(1);
+    expect(await sealedMachineStore(path, fakeBox()).load()).toBeNull();
+    expect(keptOf(runtime)).toBeNull();
+    await until(runtime.client.store, (state) => botNames(state).join() === "Mia");
+  });
+
+  it("leaves the machine as it is when Use is pressed during a removal", async () => {
+    const { runtime } = await inUse();
+    await runtime.useMachine("this");
+    const run = runtime.client.state.connection.machine?.run;
+    const removing = runtime.remove();
+    await answerMachineCommand({ type: "machineUse", computer: "machine" }, runtime, () => true);
+    expect(keptOf(runtime)).toMatchObject({ name: "box", current: false });
+    expect(runtime.client.state.connection.machine?.run).toBe(run);
+    expect(await removing).toEqual(REMOVED);
+    expect(keptOf(runtime)).toBeNull();
+  });
+
+  it("closes the forward on a switch to this Mac, and on quit; then refuses every machine command", async () => {
+    const { fake, runtime } = await inUse();
+    await answerMachineCommand({ type: "machineUse", computer: "this" }, runtime, () => true);
+    expect(fake.calls.at(-1)).toBe("close");
+    expect(botNames(runtime.client.state)).toEqual(["Mia"]);
+    expect(keptOf(runtime)).toMatchObject({ name: "box", current: false });
+
+    await answerMachineCommand({ type: "machineUse", computer: "machine" }, runtime, () => true);
+    await onMachine(runtime);
+    expect(forwardsOf(fake)).toBe(2);
+    await runtime.close();
+    expect(fake.calls.at(-1)).toBe("close");
+
+    const calls = fake.calls.length;
+    const ask = (command: Parameters<typeof answerMachineCommand>[0]) =>
+      answerMachineCommand(command, runtime, () => true);
+    expect(await ask({ type: "machinesFound" })).toEqual([]);
+    expect(await ask({ type: "machineAdd", name: "box" })).toBeUndefined();
+    expect(await ask({ type: "machineRemove" })).toEqual({
+      state: "remove-failed",
+      at: "no-answer",
+    });
+    await ask({ type: "machineConnectAgain" });
+    await ask({ type: "machineUse", computer: "machine" });
+    expect(fake.calls.length).toBe(calls);
+  });
+
+  describe("a phone's code", () => {
+    const ask = (runtime: Awaited<ReturnType<typeof app>>, retry?: boolean) =>
+      answerOtherComputerCommand(
+        { type: "otherComputerPhoneCode", ...(retry === undefined ? {} : { retry }) },
+        runtime,
+        () => true,
+      );
+
+    it("comes from the machine's engine while it is in use, as a link to its Tailscale address", async () => {
+      const { fake, runtime } = await inUse();
+      expect(await ask(runtime)).toEqual({
+        kind: "made",
+        link: engineLink(PHONE_HOST, PHONE_CODE),
+        expiresAtMs: Date.parse("2026-12-10T12:05:00.000Z"),
+        host: PHONE_HOST,
+      });
+      expect(fake.calls.at(-1)).toBe("phone");
+      // Another port is written as the engine's tunnel writes it.
+      fake.say.phone = {
+        stdout: `${JSON.stringify({ code: PHONE_CODE, host: `${PHONE_HOST}:8443`, expiresAt: "2026-12-10T12:05:00.000Z" })}\n`,
+      };
+      expect(await ask(runtime)).toMatchObject({
+        link: engineLink(`${PHONE_HOST}:8443`, PHONE_CODE),
+      });
+    });
+
+    it.each<[string, object, object]>([
+      ["no-phone", { code: 1, stdout: '{"refused":"tunnel"}\n' }, { state: "no-phone" }],
+      [
+        "not-installed",
+        { code: 127, stderr: "sh: 1: exec: not found\n" },
+        { state: "not-installed" },
+      ],
+      ["not-running", { code: 1, stdout: '{"refused":"no-engine"}\n' }, { state: "not-running" }],
+      [
+        "phone-code-failed at pair",
+        { code: 1, stdout: '{"refused":"busy"}\n' },
+        { state: "phone-code-failed", at: "pair" },
+      ],
+      ["phone-code-failed at status", { code: 255 }, { state: "phone-code-failed", at: "status" }],
+    ])("comes back refused as %s", async (_case, phone, refused) => {
+      const { fake, runtime } = await inUse();
+      fake.say.phone = phone;
+      expect(await ask(runtime)).toEqual({ kind: "refused", ...refused });
+    });
+
+    it("keeps the engine running first on Try again, which makes its Tailscale entry, then asks again", async () => {
+      const { fake, runtime } = await inUse();
+      fake.say.phone = { code: 1, stdout: '{"refused":"tunnel"}\n' };
+      expect(await ask(runtime)).toEqual({ kind: "refused", state: "no-phone" });
+      delete fake.say.phone;
+      const before = fake.calls.length;
+      expect(await ask(runtime, true)).toMatchObject({ kind: "made" });
+      expect(fake.calls.slice(before)).toEqual(["look", "service", "tunnel-on", "phone"]);
+    });
+
+    /** A phone or tablet let in to the box's engine with `code`, as it pairs with any code. */
+    const pairs = async (
+      box: Awaited<ReturnType<typeof engineBox>>,
+      code: string,
+      name: string,
+    ) => {
+      let paired: PairedDevice | null = null;
+      const device = createEngineClient({
+        pair: { code, name },
+        onPaired: (given) => (paired = given),
+        open: (url) => new WebSocket(url) as unknown as EngineSocket,
+      });
+      onTestFinished(() => device.stop());
+      void device.connect({ url: `ws://127.0.0.1:${box.engine.port}/ws` });
+      await until(device.store, (state) => state.connection.status === "connected");
+      return paired! as PairedDevice;
+    };
+    const removes = (runtime: Awaited<ReturnType<typeof app>>, deviceId: string) =>
+      answerMachineCommand({ type: "machinePhoneRemove", deviceId }, runtime, () => true);
+
+    it("says the phone that joined with the code on screen, through the machine's own connection, and Remove takes that phone alone", async () => {
+      const { box, fake, runtime } = await inUse();
+      fake.say.phone = "real";
+      const made = await ask(runtime);
+      expect(made).toMatchObject({ kind: "made", host: PHONE_HOST, codeId: expect.any(String) });
+      if (made.kind !== "made") throw new Error("No code.");
+      const seen: unknown[] = [];
+      runtime.client.store.subscribe(() => {
+        const { joined } = runtime.client.state.connection;
+        if (joined !== undefined && seen.at(-1) !== joined) seen.push(joined);
+      });
+
+      // A tablet let in with a code the box's owner made, not this page: never said, never removed.
+      const other = (await box.owner.call("device.code.create", { host: null })) as {
+        code: string;
+      };
+      const tablet = await pairs(box, other.code, "Tablet");
+      const phone = await pairs(box, parseEngineLink(made.link)!.code, "iPhone");
+      const joined = await until(
+        runtime.client.store,
+        (state) => state.connection.joined?.deviceId === phone.id && state.connection.joined,
+      );
+      expect(joined).toEqual({ codeId: made.codeId, deviceId: phone.id, name: "iPhone" });
+      // The machine's connection hears the tablet first: it was never said.
+      expect(seen).toEqual([joined]);
+
+      expect(await removes(runtime, tablet.id)).toEqual({ kind: "failed" });
+      expect(await removes(runtime, "not-a-device")).toEqual({ kind: "failed" });
+      expect(await removes(runtime, phone.id)).toEqual({ kind: "removed" });
+      const names = (await box.devices()).map((device) => device.name);
+      expect(names).toContain("Tablet");
+      expect(names).not.toContain("iPhone");
+      // Back on this Mac, Remove reaches no machine.
+      await runtime.useMachine("this");
+      expect(await removes(runtime, tablet.id)).toEqual({ kind: "failed" });
+      expect((await box.devices()).map((device) => device.name)).toContain("Tablet");
+    });
+
+    /** Until the box is asked for the code. */
+    const asking = async (fake: { calls: string[] }) => {
+      while (fake.calls.at(-1) !== "phone") await pause(5);
+    };
+
+    it("ends with a switch away and with a quit, and a quit refuses the next", async () => {
+      const { fake, runtime } = await inUse();
+      fake.say.phone = "wait";
+      const asked = ask(runtime);
+      await asking(fake);
+      await runtime.useMachine("this");
+      expect(await asked).toEqual({ kind: "failed" });
+
+      await runtime.useMachine("machine");
+      await onMachine(runtime);
+      const again = ask(runtime);
+      await asking(fake);
+      await runtime.close();
+      expect(await again).toEqual({ kind: "failed" });
+      const calls = fake.calls.length;
+      expect(await ask(runtime)).toEqual({ kind: "failed" });
+      expect(fake.calls.length).toBe(calls);
+    });
+
+    it("is in no state, store or log line", async () => {
+      const said: string[] = [];
+      for (const method of ["log", "info", "warn", "error", "debug"] as const)
+        vi.spyOn(console, method).mockImplementation((...args) => void said.push(args.join(" ")));
+      const { path, runtime } = await inUse();
+      const states: string[] = [];
+      runtime.client.store.subscribe(() => states.push(JSON.stringify(runtime.client.state)));
+      expect(await ask(runtime)).toMatchObject({ kind: "made" });
+      expect(await ask(runtime, true)).toMatchObject({ kind: "made" });
+      const sealed = readFileSync(path);
+      const opened = await fakeBox().decrypt(sealed);
+      for (const text of [...states, JSON.stringify(runtime.client.state), opened, ...said])
+        expect(text).not.toContain(PHONE_CODE);
+      expect(sealed.toString("latin1")).not.toContain(PHONE_CODE);
+    });
+  });
+
+  it("keeps the session through a restart, sealed, and connects again by itself", async () => {
+    const { local, box, fake, path, runtime } = await inUse();
+    await runtime.close();
+
+    const again = await app(local, fake.transport, sealedMachineStore(path, fakeBox()));
+    const { connection } = await onMachine(again);
+    expect(connection.computer).toBe("box");
+    await until(again.client.store, (state) => botNames(state).join() === "Ada");
+    expect(await box.devices()).toHaveLength(1);
+  });
+});

@@ -1,0 +1,772 @@
+import { DatabaseSync } from "node:sqlite";
+import { ScriptedAgent, type AgentAdapter, type AgentSession } from "@clawtrate/agents";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import {
+  createTurnRunner,
+  ENGINE_PROTOCOL,
+  EXCERPT_CHARS,
+  FOLLOW_PAGE,
+  Live,
+  PREVIEW_MAX_CHARS,
+  SEARCH_SCAN_ROWS,
+  TITLE_MAX_CHARS,
+  titleFrom,
+  UNTITLED,
+  type EngineRecord,
+  type ShellTask,
+  type StoredEvent,
+} from "../src/index.ts";
+import type * as Scopes from "../src/wire/scopes.ts";
+import { recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import { connect, manualClock, owner, serve, type Peer } from "./socket.ts";
+
+const READER = "reader-secret-only-reads-0c2d-4e7a-91b3";
+
+// The engine knows one credential, the owner's; this one only reads.
+vi.mock("../src/wire/scopes.ts", async (original) => {
+  const real = await original<typeof Scopes>();
+  return {
+    ...real,
+    credentialScopes: (credential: string, ownerSecret: string) =>
+      credential === READER ? ["read"] : real.credentialScopes(credential, ownerSecret),
+  };
+});
+
+let commands = 0;
+const run = (record: EngineRecord, kind: string, payload: Record<string, unknown>, at = 1000) =>
+  record.commit({ id: `cmd-${++commands}`, kind, payload, at });
+
+const newTask = (record: EngineRecord, at = 1000, botId = "bot-1", title?: string) =>
+  taskIdOf(run(record, "task.create", { botId, ...(title ? { title } : {}) }, at));
+
+const say = (record: EngineRecord, taskId: string, text: string, at = 2000) =>
+  run(record, "message.send", { taskId, text }, at);
+
+/** Puts a second ready bot in the record, as the helper puts `bot-1`. */
+function addBot(path: string, botId: string): void {
+  const db = new DatabaseSync(path);
+  try {
+    db.prepare(
+      `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
+       VALUES (?, 'Other', 'null', 'codex', 'full', 0, 'ready')`,
+    ).run(botId);
+  } finally {
+    db.close();
+  }
+}
+
+const listed = (record: EngineRecord, taskId: string): ShellTask | undefined =>
+  record.shell().tasks.find((task) => task.id === taskId);
+
+/** Sends a command and waits for its result and the shell frame its commit sends. */
+async function act(peer: Peer, kind: string, payload: Record<string, unknown>) {
+  peer.send({ t: "command", id: `sock-${++commands}`, kind, payload });
+  expect(await peer.next()).toMatchObject({ t: "result", ok: true, committed: true });
+  const shell = await peer.next();
+  expect(shell).toMatchObject({ t: "shell" });
+  return shell.tasks as ShellTask[];
+}
+
+async function ask(peer: Peer, kind: string, payload: Record<string, unknown>) {
+  const id = `read-${++commands}`;
+  peer.send({ t: "read", id, kind, payload });
+  const answer = await peer.next();
+  expect(answer).toMatchObject({ t: "answer", id });
+  return answer;
+}
+
+describe("a task's name", () => {
+  it("is made from its first message in the commit that stores the message", () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    expect(listed(record, taskId)).toMatchObject({ title: "", titleSource: null });
+    const long = "Fix the login page when the session expires after a very long idle period";
+    const sent = say(record, taskId, `\n   \n  ${long}  \nand more`);
+    expect(sent.events.map((event) => event.kind)).toEqual(["message.sent", "task.titled"]);
+    const { title, titleSource } = listed(record, taskId) as ShellTask;
+    expect(titleSource).toBe("first-message");
+    expect(title).toBe("Fix the login page when the session expires after a very…");
+    expect(Array.from(title).length).toBeLessThanOrEqual(TITLE_MAX_CHARS);
+    // Only the first message names it.
+    expect(say(record, taskId, "Something else").events.map((event) => event.kind)).toEqual([
+      "message.sent",
+    ]);
+
+    const wordless = newTask(record);
+    say(record, wordless, "?!  …\n```");
+    expect(listed(record, wordless)?.title).toBe(UNTITLED);
+  });
+
+  it("is kept when the person typed it, whatever messages come later", () => {
+    const record = testRecord();
+    const named = newTask(record);
+    say(record, named, "First words");
+    expect(run(record, "task.rename", { taskId: named, title: "  Mine  " }).receipt.status).toBe(
+      "accepted",
+    );
+    say(record, named, "Later words");
+    expect(listed(record, named)).toMatchObject({ title: "Mine", titleSource: "person" });
+
+    const early = newTask(record);
+    run(record, "task.rename", { taskId: early, title: "Before any message" });
+    say(record, early, "First words");
+    expect(listed(record, early)).toMatchObject({ title: "Before any message" });
+    expect(run(record, "task.rename", { taskId: early, title: " " }).receipt.error).toBe(
+      "A name needs text.",
+    );
+  });
+});
+
+describe("the task list", () => {
+  it("shows pin, mark, archive and restore, pinned first, then newest", async () => {
+    const record = testRecord();
+    const older = newTask(record, 1000);
+    say(record, older, "Older task\nsecond line", 1500);
+    const newer = newTask(record, 3000);
+    const peer = await owner((await serve(record)).port);
+    peer.send({ t: "follow", stream: "shell" });
+    const first = (await peer.next()).tasks as ShellTask[];
+    expect(first.map((task) => task.id)).toEqual([newer, older]);
+    expect(first[1]).toMatchObject({ lastMessageAt: 1500, preview: "Older task second line" });
+    expect(first[0]).toMatchObject({ lastMessageAt: null, preview: "", pinned: false });
+
+    let tasks = await act(peer, "task.pin", { taskId: older, pinned: true });
+    expect(tasks.map((task) => [task.id, task.pinned])).toEqual([
+      [older, true],
+      [newer, false],
+    ]);
+    tasks = await act(peer, "task.mark", { taskId: newer, unread: true });
+    expect(tasks.find((task) => task.id === newer)?.unread).toBe(true);
+    tasks = await act(peer, "task.archive", { taskId: newer });
+    expect(tasks.map((task) => task.id)).toEqual([older]);
+    tasks = await act(peer, "task.restore", { taskId: newer });
+    expect(tasks.find((task) => task.id === newer)).toMatchObject({ archivedAt: null });
+  });
+
+  it("marks a task unread on a bot's message only when no socket follows it", async () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    const turnId = String(say(record, taskId, "Hi").events[0]?.payload.startsTurn);
+    run(record, "turn.begin", { turnId, canSteer: false });
+    const peer = await owner((await serve(record)).port);
+    const reply = (messageId: string) =>
+      run(record, "turn.message", { turnId, messageId, text: "Done", whole: true });
+
+    reply("reply-1");
+    expect(listed(record, taskId)?.unread).toBe(true);
+    run(record, "task.mark", { taskId, unread: false });
+
+    peer.send({ t: "follow", stream: "task", taskId });
+    expect(await peer.next()).toMatchObject({ t: "task.snapshot", taskId });
+    reply("reply-2");
+    expect(listed(record, taskId)?.unread).toBe(false);
+
+    peer.send({ t: "unfollow", stream: "task", taskId });
+    peer.send({ t: "ping" });
+    expect(await peer.next()).toMatchObject({ t: "task.events" });
+    expect(await peer.next()).toEqual({ t: "pong" });
+    reply("reply-3");
+    expect(listed(record, taskId)?.unread).toBe(true);
+    // A person's command touching it reads it.
+    say(record, taskId, "Thanks");
+    expect(listed(record, taskId)?.unread).toBe(false);
+  });
+});
+
+describe("archiving and deleting", () => {
+  it("refuses to archive a task with a running turn unless told to stop it", () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    const turnId = String(say(record, taskId, "Hi").events[0]?.payload.startsTurn);
+    run(record, "turn.begin", { turnId, canSteer: false });
+    expect(run(record, "task.archive", { taskId }).receipt.error).toBe(
+      "That task has a turn running.",
+    );
+    const archived = run(record, "task.archive", { taskId, stop: true });
+    expect(archived.events.map((event) => event.kind)).toEqual(["turn.stopping", "task.archived"]);
+    expect(listed(record, taskId)).toBeUndefined();
+  });
+
+  it("stops as a stop does: a queued turn goes with its message", () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    const running = String(say(record, taskId, "Hi").events[0]?.payload.startsTurn);
+    run(record, "turn.begin", { turnId: running, canSteer: false });
+    say(record, taskId, "Waiting");
+    const archived = run(record, "task.archive", { taskId, stop: true });
+    expect(archived.events.map((event) => event.kind)).toEqual([
+      "turn.stopping",
+      "turn.cancelled",
+      "task.archived",
+    ]);
+    const shown = record.snapshot(taskId);
+    expect(shown.messages.map((message) => message.text)).toEqual(["Hi"]);
+    expect(shown.turns.map((turn) => turn.status)).toEqual(["running"]);
+
+    // A task with only a queued turn is left as it was before the message, not stopped.
+    const queued = newTask(record);
+    say(record, queued, "Never seen");
+    run(record, "task.archive", { taskId: queued, stop: true });
+    expect(record.snapshot(queued)).toMatchObject({ task: { status: "idle" }, messages: [] });
+  });
+
+  it("takes no message or answer once archived, and is never marked unread", async () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    const turnId = String(say(record, taskId, "Hi").events[0]?.payload.startsTurn);
+    run(record, "turn.begin", { turnId, canSteer: false });
+    run(record, "turn.request", {
+      turnId,
+      requestId: "q1",
+      kind: "question",
+      prompt: "Which one?",
+      options: [],
+      status: "open",
+    });
+    run(record, "turn.end", { turnId, status: "finished" });
+    // An open question holds the archive back, as a running turn does.
+    expect(run(record, "task.archive", { taskId }).receipt.error).toBe(
+      "That task has a question open.",
+    );
+    const archived = run(record, "task.archive", { taskId, stop: true });
+    expect(archived.events.map((event) => event.kind)).toEqual(["request.closed", "task.archived"]);
+    expect(record.snapshot(taskId).requests).toMatchObject([{ id: "q1", status: "closed" }]);
+
+    const refused = "That task is archived. Restore it first.";
+    expect(run(record, "message.send", { taskId, text: "More" }).receipt.error).toBe(refused);
+
+    // What a stopping turn still asks, and still says, after the archive.
+    const other = newTask(record);
+    const late = String(say(record, other, "Go").events[0]?.payload.startsTurn);
+    run(record, "turn.begin", { turnId: late, canSteer: false });
+    run(record, "task.archive", { taskId: other, stop: true });
+    run(record, "turn.request", {
+      turnId: late,
+      requestId: "q2",
+      kind: "question",
+      prompt: "Still there?",
+      options: [],
+      status: "open",
+    });
+    const answer = { text: "Yes" };
+    expect(
+      run(record, "request.answer", { turnId: late, requestId: "q2", answer }).receipt.error,
+    ).toBe(refused);
+    // A bot's late message, nobody following, leaves an archived task read.
+    await serve(record);
+    run(record, "turn.message", { turnId: late, messageId: "r1", text: "Late", whole: true });
+    expect(record.snapshot(other)).toMatchObject({
+      task: { unread: false },
+      messages: [{ text: "Go" }, { text: "Late" }],
+    });
+  });
+
+  it("deletes the task and everything of it, stopping its turn first", async () => {
+    const path = recordPath();
+    const record = testRecord(path, { newId: () => `id-${++commands}` });
+    const clock = manualClock();
+    clock.advance(10_000);
+    const agent = new ScriptedAgent({
+      sessionId: "agent-session-1",
+      turns: [
+        [
+          { type: "say", pieces: ["Looking"] },
+          { type: "work", id: "w1", kind: "command", title: "ls" },
+          { type: "ask", id: "q1", kind: "question", prompt: "Go on?" },
+        ],
+      ],
+    });
+    const runner = createTurnRunner({
+      record,
+      agents: new Map([["scripted", agent]]),
+      resolveBot: async () => ({ folder: "/bots/ada", agent: "scripted", instructions: "" }),
+      live: new Live(),
+      clock,
+    });
+    onTestFinished(() => runner.close());
+    const worker = record.startWorker({ handlers: runner.handlers, now: clock.now });
+    const kept = newTask(record, 1000, "bot-1", "Keep me");
+    const taskId = newTask(record);
+    const asked = new Promise<void>((resolve) => {
+      const stop = record.subscribe((event: StoredEvent) => {
+        if (event.kind !== "request.changed" || event.taskId !== taskId) return;
+        stop();
+        resolve();
+      });
+    });
+    say(record, taskId, "Do it");
+    say(record, taskId, "And then this"); // queued behind the running turn
+    await asked;
+
+    const db = new DatabaseSync(path, { readOnly: true });
+    onTestFinished(() => db.close());
+    const count = (sql: string) => Number(db.prepare(sql).get(taskId)?.n);
+    const rows = () => ({
+      task: count("SELECT COUNT(*) AS n FROM tasks WHERE id = ?"),
+      messages: count("SELECT COUNT(*) AS n FROM messages WHERE task_id = ?"),
+      turns: count("SELECT COUNT(*) AS n FROM turns WHERE task_id = ?"),
+      items: count("SELECT COUNT(*) AS n FROM items WHERE task_id = ?"),
+      requests: count("SELECT COUNT(*) AS n FROM requests WHERE task_id = ?"),
+      queued: count("SELECT COUNT(*) AS n FROM effects WHERE task_id = ? AND status = 'pending'"),
+      events: count(
+        "SELECT COUNT(*) AS n FROM events WHERE task_id = ? AND kind <> 'task.deleted'",
+      ),
+      session: count(
+        "SELECT COUNT(*) AS n FROM tasks WHERE agent_session_id IS NOT NULL AND id = ?",
+      ),
+    });
+    expect(rows()).toEqual({
+      task: 1,
+      messages: 3,
+      turns: 2,
+      items: 1,
+      requests: 1,
+      queued: 1,
+      events: expect.any(Number),
+      session: 1,
+    });
+
+    expect(run(record, "task.delete", { taskId }).receipt.status).toBe("accepted");
+    // The turn was stopped, so its effect ends and the worker has nothing left.
+    await worker.drain();
+    expect(rows()).toEqual({
+      task: 0,
+      messages: 0,
+      turns: 0,
+      items: 0,
+      requests: 0,
+      queued: 0,
+      events: 0,
+      session: 0,
+    });
+    expect(record.shell().tasks.map((task) => task.id)).toEqual([kept]);
+  });
+
+  it("leaves no work, text, session or follower of a deleted task behind", async () => {
+    const path = recordPath();
+    const record = testRecord(path, { newId: () => `id-${++commands}` });
+    const clock = manualClock();
+    clock.advance(10_000);
+    const agent = new ScriptedAgent({
+      capabilities: { canSteer: true },
+      turns: [[{ type: "ask", id: "q1", kind: "question", prompt: "Which one?" }]],
+    });
+    const sessions: AgentSession[] = [];
+    const watched: AgentAdapter = {
+      kind: agent.kind,
+      capabilities: () => agent.capabilities(),
+      async openSession(input) {
+        const session = await agent.openSession(input);
+        vi.spyOn(session, "respond");
+        vi.spyOn(session, "close");
+        sessions.push(session);
+        return session;
+      },
+    };
+    const live = new Live();
+    const runner = createTurnRunner({
+      record,
+      agents: new Map([["scripted", watched]]),
+      resolveBot: async () => ({ folder: "/bots/ada", agent: "scripted", instructions: "" }),
+      live,
+      clock,
+    });
+    onTestFinished(() => runner.close());
+    const worker = record.startWorker({ handlers: runner.handlers, now: clock.now });
+    const taskId = newTask(record);
+    const asked = new Promise<string>((resolve) => {
+      const stop = record.subscribe((event: StoredEvent) => {
+        if (event.kind !== "request.changed" || event.taskId !== taskId) return;
+        stop();
+        resolve(String(event.payload.turnId));
+      });
+    });
+    say(record, taskId, "Do it");
+    const turnId = await asked;
+    const peer = await owner((await serve(record, { live })).port);
+    peer.send({ t: "follow", stream: "task", taskId });
+    expect(await peer.next()).toMatchObject({ t: "task.snapshot", taskId });
+
+    // An answer and a steer wait as effects with no task column; the delete comes before they run.
+    say(record, taskId, "secret steer");
+    const answer = { text: "secret answer" };
+    run(record, "request.answer", { turnId, requestId: "q1", answer });
+    const deleted = run(record, "task.delete", { taskId });
+    expect(deleted.receipt.status).toBe("accepted");
+    const [session] = sessions;
+    expect(session?.close).toHaveBeenCalled();
+    const db = new DatabaseSync(path, { readOnly: true });
+    onTestFinished(() => db.close());
+    // Cancelled in the delete's own commit, what they carried cleared.
+    const cancelled = db
+      .prepare("SELECT kind, status, payload_json FROM effects WHERE last_error = ? ORDER BY kind")
+      .all("The task was deleted.");
+    expect(cancelled.map((row) => [row.kind, row.status, row.payload_json])).toEqual([
+      ["request.respond", "cancelled", "{}"],
+      ["turn.start", "cancelled", "{}"],
+      ["turn.steer", "cancelled", "{}"],
+    ]);
+    await worker.drain();
+
+    expect(session?.respond).not.toHaveBeenCalled();
+    expect(agent.steered).toEqual([]);
+    const left = db
+      .prepare(
+        `SELECT kind, status FROM effects WHERE payload_json LIKE '%secret%'
+           OR (status IN ('pending', 'running') AND (task_id = ? OR payload_json LIKE ?))`,
+      )
+      .all(taskId, `%${taskId}%`);
+    expect(left).toEqual([]);
+    // What the agent reports late about the task writes nothing.
+    const late = db
+      .prepare(
+        `SELECT kind FROM receipts WHERE rowid >
+           (SELECT rowid FROM receipts WHERE command_id = ?)`,
+      )
+      .all(deleted.receipt.commandId);
+    expect(late).toEqual([]);
+
+    const kinds: string[] = [];
+    while (!kinds.includes("task.deleted")) {
+      const frame = await peer.next();
+      kinds.push(...(frame.events as StoredEvent[]).map((event) => event.kind));
+    }
+    expect(kinds).toEqual(["message.sent", "request.answered", "turn.stopping", "task.deleted"]);
+    live.publish({ taskId, turnId, messageId: "m", text: "late" });
+    peer.send({ t: "ping" });
+    expect(await peer.next()).toEqual({ t: "pong" });
+  });
+});
+
+describe("a long task", () => {
+  it("is followed a page at a time, whatever limit is asked", async () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    for (let n = 1; n <= FOLLOW_PAGE + 5; n++) say(record, taskId, `Message ${n}`);
+    const peer = await owner((await serve(record)).port);
+    for (const limit of [undefined, 10_000]) {
+      peer.send({ t: "follow", stream: "task", taskId, ...(limit ? { limit } : {}) });
+      const snapshot = await peer.next();
+      expect(snapshot).toMatchObject({ t: "task.snapshot", earlier: true });
+      const messages = snapshot.messages as { text: string }[];
+      expect(messages).toHaveLength(FOLLOW_PAGE);
+      expect(messages.at(-1)?.text).toBe(`Message ${FOLLOW_PAGE + 5}`);
+    }
+  });
+
+  it("always carries the turns at work, open requests and their items, whatever the page", async () => {
+    const record = testRecord();
+    const request = (turnId: string, requestId: string, kind: string) =>
+      run(record, "turn.request", {
+        turnId,
+        requestId,
+        kind,
+        prompt: "Go on?",
+        options: [{ id: "yes", label: "Yes" }],
+        status: "open",
+      });
+    // An approval of a running turn, and two messages queued behind it.
+    const working = newTask(record);
+    const turnId = String(say(record, working, "Do it").events[0]?.payload.startsTurn);
+    run(record, "turn.begin", { turnId, canSteer: false });
+    run(record, "turn.item", {
+      turnId,
+      itemId: "w1",
+      kind: "command",
+      status: "running",
+      title: "ls",
+    });
+    request(turnId, "a1", "approval");
+    say(record, working, "Then this");
+    say(record, working, "And this");
+    // A question left open by a turn that ended, then a later turn that finished.
+    const asking = newTask(record);
+    const earlier = String(say(record, asking, "Ask me").events[0]?.payload.startsTurn);
+    run(record, "turn.begin", { turnId: earlier, canSteer: false });
+    request(earlier, "q1", "question");
+    run(record, "turn.end", { turnId: earlier, status: "finished" });
+    const later = String(say(record, asking, "Next").events[0]?.payload.startsTurn);
+    run(record, "turn.begin", { turnId: later, canSteer: false });
+    run(record, "turn.message", { turnId: later, messageId: "r1", text: "Done", whole: true });
+    run(record, "turn.end", { turnId: later, status: "finished" });
+
+    const peer = await owner((await serve(record)).port);
+    peer.send({ t: "follow", stream: "task", taskId: working, limit: 1 });
+    const shown = await peer.next();
+    expect(shown).toMatchObject({ task: { status: "waiting", waitingFor: "approval" } });
+    expect((shown.messages as { text: string }[]).map((message) => message.text)).toEqual([
+      "And this",
+    ]);
+    expect((shown.turns as { status: string }[]).map((turn) => turn.status)).toEqual([
+      "running",
+      "queued",
+      "queued",
+    ]);
+    expect(shown.requests).toMatchObject([{ id: "a1", status: "open" }]);
+    expect(shown.items).toMatchObject([{ id: "w1", turnId }]);
+
+    peer.send({ t: "follow", stream: "task", taskId: asking, limit: 1 });
+    const question = await peer.next();
+    expect(question).toMatchObject({ task: { status: "waiting", waitingFor: "question" } });
+    expect((question.messages as { text: string }[]).map((message) => message.text)).toEqual([
+      "Done",
+    ]);
+    expect((question.turns as { id: string }[]).map((turn) => turn.id)).toEqual([earlier, later]);
+    expect(question.requests).toMatchObject([{ id: "q1", turnId: earlier, status: "open" }]);
+  });
+});
+
+describe("text cut short", () => {
+  const graphemes = (text: string) =>
+    Array.from(
+      new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text),
+      (part) => part.segment,
+    );
+
+  it("cuts a title between whole characters, and in a long word rather than before it", () => {
+    const family = "👩‍👩‍👧";
+    const joined = titleFrom(`Hi${family} `.repeat(TITLE_MAX_CHARS));
+    expect(new Set(graphemes(joined))).toEqual(new Set(["H", "i", family, " ", "…"]));
+    const accented = titleFrom("e\u0301".repeat(TITLE_MAX_CHARS + 5));
+    expect(
+      graphemes(accented)
+        .slice(0, -1)
+        .every((part) => part === "e\u0301"),
+    ).toBe(true);
+    const word = titleFrom(`Fix ${"Investigate".repeat(10)}`);
+    expect(word.startsWith("Fix Investigate")).toBe(true);
+    expect(graphemes(word)).toHaveLength(TITLE_MAX_CHARS);
+    // A word boundary that keeps at least half is taken.
+    const words = titleFrom(`${"word ".repeat(11)}Investigate`);
+    expect(words).toBe(`${"word ".repeat(10).trim()} word…`);
+  });
+
+  it("previews a message after collapsing its spaces", () => {
+    const record = testRecord();
+    const taskId = newTask(record, 1000, "bot-1", "Spaces");
+    say(record, taskId, `${" ".repeat(500)}Hello\n\n   there`);
+    expect(listed(record, taskId)?.preview).toBe("Hello there");
+    say(record, taskId, "x ".repeat(PREVIEW_MAX_CHARS));
+    expect(graphemes(listed(record, taskId)?.preview ?? "")).toHaveLength(PREVIEW_MAX_CHARS);
+  });
+
+  it("cuts a search excerpt around the match, between whole characters", () => {
+    const record = testRecord();
+    const taskId = newTask(record, 1000, "bot-1", "Search");
+    const search = (text: string) => {
+      const answer = record.readers()["messages.search"]?.({ text });
+      const hits = (answer as { value: { hits: { excerpt: string }[] } }).value.hits;
+      return hits.map((hit) => hit.excerpt);
+    };
+    say(record, taskId, `${"😀".repeat(100)}needle${"😀".repeat(100)}`);
+    const [emoji] = search("NEEDLE");
+    expect(emoji?.isWellFormed()).toBe(true);
+    expect(emoji).toContain("needle");
+    expect(graphemes(emoji ?? "").length).toBeLessThanOrEqual(EXCERPT_CHARS + 2);
+
+    // A character whose lower case is longer does not move the match.
+    say(record, taskId, `${"İ".repeat(200)} the Staging server`);
+    expect(search("staging server")[0]).toContain("Staging server");
+
+    // A match longer than the excerpt is shown from its start.
+    const long = `Begin${"-".repeat(EXCERPT_CHARS)}End`;
+    say(record, taskId, `Lead words here. ${long} and after`);
+    expect(search(long.toUpperCase())[0]).toMatch(/^…Begin-/);
+  });
+});
+
+describe("reads", () => {
+  it("searches every bot's messages, archived tasks too, case-insensitive, a page at a time", async () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    addBot(path, "bot-2");
+    const archived = newTask(record, 1000, "bot-1", "Old");
+    const turnId = say(record, archived, "Deploy the STAGING server tonight", 1100).events[0]
+      ?.payload.startsTurn;
+    run(record, "turn.begin", { turnId, canSteer: false });
+    run(record, "turn.end", { turnId, status: "finished" });
+    run(record, "task.archive", { taskId: archived });
+    const other = newTask(record, 1200, "bot-2", "Other");
+    say(record, other, "staging is down", 1300);
+    say(record, other, "Nothing to see", 1400);
+    const peer = await owner((await serve(record)).port);
+
+    const all = await ask(peer, "messages.search", { text: "Staging" });
+    const hits = (all.value as { hits: { taskId: string; excerpt: string }[] }).hits;
+    expect(hits.map((hit) => [hit.taskId, hit.excerpt])).toEqual([
+      [other, "staging is down"],
+      [archived, "Deploy the STAGING server tonight"],
+    ]);
+    const first = await ask(peer, "messages.search", { text: "staging", limit: 1 });
+    const { next } = first.value as { next: unknown };
+    expect(first.value).toMatchObject({ hits: [{ taskId: other }], next: { at: 1300 } });
+    // A message that arrives between two pages neither repeats nor moves a row.
+    say(record, other, "staging again", 1500);
+    const second = await ask(peer, "messages.search", { text: "staging", limit: 1, after: next });
+    expect(second.value).toMatchObject({ hits: [{ taskId: archived, title: "Old" }], next: null });
+    const oneBot = await ask(peer, "messages.search", { text: "staging", botId: "bot-1" });
+    expect(oneBot.value).toMatchObject({ hits: [{ taskId: archived }], next: null });
+
+    const listedArchived = await ask(peer, "tasks.archived", { botId: "bot-1" });
+    expect(listedArchived.value).toMatchObject({ tasks: [{ id: archived }], next: null });
+    expect(await ask(peer, "tasks.nothing", {})).toMatchObject({
+      ok: false,
+      reason: "unknown read",
+    });
+  });
+
+  it("pages archived tasks by a cursor, so a restore between pages skips none", () => {
+    const record = testRecord();
+    const read = (payload: Record<string, unknown>) => {
+      const answer = record.readers()["tasks.archived"]?.({ botId: "bot-1", ...payload });
+      return (answer as { value: { tasks: { id: string }[]; next: unknown } }).value;
+    };
+    const [a, b, c] = [1, 2, 3].map((n) => {
+      const taskId = newTask(record, n * 1000, "bot-1", `Task ${n}`);
+      run(record, "task.archive", { taskId }, n * 1000 + 500);
+      return taskId;
+    });
+    const first = read({ limit: 2 });
+    expect(first.tasks.map((task) => task.id)).toEqual([c, b]);
+    run(record, "task.restore", { taskId: c });
+    const second = read({ limit: 2, after: first.next });
+    expect(second).toMatchObject({ tasks: [{ id: a }], next: null });
+    expect(record.readers()["tasks.archived"]?.({ botId: "bot-1", after: 3 })).toEqual({
+      refused: "Bad read.",
+    });
+  });
+
+  it("scans a bounded number of messages a search, and says when it stopped early", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const taskId = newTask(record);
+    say(record, taskId, "The rare word", 1000);
+    const db = new DatabaseSync(path);
+    try {
+      const insert = db.prepare(
+        `INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal)
+         VALUES (?, ?, 'bot', 'Nothing here', 'whole', ?, ?)`,
+      );
+      for (let n = 1; n <= SEARCH_SCAN_ROWS; n++)
+        insert.run(`filler-${n}`, taskId, 2000 + n, n + 1);
+    } finally {
+      db.close();
+    }
+    const search = (payload: Record<string, unknown>) => {
+      const answer = record.readers()["messages.search"]?.({ text: "RARE", ...payload });
+      return (answer as { value: { hits: { excerpt: string }[]; next: unknown } }).value;
+    };
+    const stopped = search({});
+    expect(stopped).toMatchObject({ hits: [], stoppedEarly: true });
+    expect(stopped.next).not.toBeNull();
+    const rest = search({ after: stopped.next });
+    expect(rest).toMatchObject({ hits: [{ excerpt: "The rare word" }], next: null });
+    expect(rest).toMatchObject({ stoppedEarly: false });
+  });
+
+  it("follows a task with its newest messages and reads the page before", async () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    for (const n of [1, 2, 3, 4, 5]) say(record, taskId, `Message ${n}`);
+    const peer = await owner((await serve(record)).port);
+    peer.send({ t: "follow", stream: "task", taskId, limit: 2 });
+    const snapshot = await peer.next();
+    const texts = (frame: { messages?: unknown }) =>
+      (frame.messages as { text: string }[]).map((message) => message.text);
+    expect(snapshot).toMatchObject({ t: "task.snapshot", earlier: true });
+    expect(texts(snapshot)).toEqual(["Message 4", "Message 5"]);
+    // Every turn is still queued, so each is in it, whatever page its message is on.
+    expect(snapshot.turns).toHaveLength(5);
+
+    const oldest = (snapshot.messages as { id: string }[])[0]?.id;
+    const before = await ask(peer, "task.history", { taskId, before: oldest, limit: 2 });
+    const page = before.value as { messages: { id: string; text: string }[]; earlier: boolean };
+    expect(page.messages.map((message) => message.text)).toEqual(["Message 2", "Message 3"]);
+    expect(page.earlier).toBe(true);
+    const last = await ask(peer, "task.history", { taskId, before: page.messages[0]?.id });
+    expect(last.value).toMatchObject({ messages: [{ text: "Message 1" }], earlier: false });
+  });
+
+  it("refuses a rename to a caller that may only read", async () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    const { port } = await serve(record);
+    const reader = await connect(port);
+    reader.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: READER });
+    expect(await reader.next()).toMatchObject({ t: "welcome", scopes: ["read"] });
+    reader.send({
+      t: "command",
+      id: "rename-1",
+      kind: "task.rename",
+      payload: { taskId, title: "X" },
+    });
+    expect(await reader.next()).toEqual({
+      t: "result",
+      id: "rename-1",
+      ok: false,
+      reason: "not allowed",
+    });
+    expect(listed(record, taskId)?.title).toBe("");
+  });
+});
+
+describe("a task's own model, effort and speed", () => {
+  it("sets each field given, puts the bot's back with null, and refuses what is not one", () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    expect(listed(record, taskId)).toMatchObject({
+      model: null,
+      effort: null,
+      fast: null,
+      fastUnavailable: false,
+    });
+    run(record, "task.model.set", { taskId, model: "gpt-a", effort: "high", fast: true });
+    expect(listed(record, taskId)).toMatchObject({ model: "gpt-a", effort: "high", fast: true });
+    run(record, "task.model.set", { taskId, effort: null, fast: false });
+    expect(listed(record, taskId)).toMatchObject({ model: "gpt-a", effort: null, fast: false });
+    run(record, "task.model.set", { taskId, model: null, fast: null });
+    expect(listed(record, taskId)).toMatchObject({ model: null, effort: null, fast: null });
+    // The same again changes nothing and writes nothing.
+    expect(run(record, "task.model.set", { taskId, model: null }).events).toEqual([]);
+
+    const refused = (payload: Record<string, unknown>) =>
+      run(record, "task.model.set", { taskId, ...payload }).receipt.error;
+    expect(refused({ taskId: "nobody", model: "gpt-a" })).toBe("That task does not exist.");
+    expect(refused({})).toBe("Name a model, an effort or fast.");
+    expect(refused({ model: "two\nlines" })).toBe(
+      "A model or an effort is one short line; fast is true or false.",
+    );
+    expect(refused({ model: "x".repeat(101) })).toBe(
+      "A model or an effort is one short line; fast is true or false.",
+    );
+    expect(refused({ fast: "yes" })).toBe(
+      "A model or an effort is one short line; fast is true or false.",
+    );
+    // Nothing checks a model against the agent's list: the agent's program judges it.
+    run(record, "task.model.set", { taskId, model: "not-in-any-list" });
+    expect(listed(record, taskId)?.model).toBe("not-in-any-list");
+    expect(record.snapshot(taskId).task).toMatchObject({ model: "not-in-any-list" });
+  });
+
+  it("is refused to a caller without operate", async () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    const { port } = await serve(record);
+    const reader = await connect(port);
+    reader.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: READER });
+    expect(await reader.next()).toMatchObject({ t: "welcome", scopes: ["read"] });
+    reader.send({
+      t: "command",
+      id: "model-1",
+      kind: "task.model.set",
+      payload: { taskId, model: "gpt-a" },
+    });
+    expect(await reader.next()).toEqual({
+      t: "result",
+      id: "model-1",
+      ok: false,
+      reason: "not allowed",
+    });
+    expect(listed(record, taskId)?.model).toBeNull();
+  });
+});

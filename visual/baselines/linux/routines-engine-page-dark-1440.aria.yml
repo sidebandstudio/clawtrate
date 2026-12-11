@@ -1,0 +1,76 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
+      - list "Otto's tasks":
+        - listitem:
+          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+        - listitem:
+          - button "Disk almost full on the media box"
+        - listitem:
+          - button "Weekly backup check, unread": Weekly backup check
+        - listitem:
+          - button "Certificate renewal warning"
+        - listitem:
+          - button "Router firmware"
+        - listitem:
+          - button "Printer offline again"
+        - listitem:
+          - button "Show all 14"
+        - listitem:
+          - button "New task"
+        - listitem:
+          - button "Archived"
+    - listitem:
+      - button "Juniper, 3 tasks, unread, research": Juniper research
+    - listitem:
+      - button "Marlow, editing": Marlow editing
+    - listitem:
+      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- main "Routines":
+  - button "Back to routines"
+  - heading "Morning digest" [level=1]
+  - paragraph: Marlow
+  - button "Run now"
+  - button "Pause"
+  - button "Edit"
+  - button "More"
+  - status: Runs weekdays at 8:00 AM, New York.
+  - heading "Instruction" [level=3]
+  - paragraph: Summarise the notes I added yesterday, and list anything I need to answer today.
+  - heading "When to run" [level=3]
+  - term: Schedule
+  - definition: Weekdays at 8:00 AM
+  - term: Time zone
+  - definition: New York America/New_York
+  - term: Next run
+  - definition: Tomorrow, Tue Nov 17, 8:00 AM New York time
+  - region "Runs":
+    - heading "Runs" [level=3]
+    - list "Runs":
+      - listitem:
+        - button "today 8:00 AM, Started": Today 8:00 AM Started
+      - listitem:
+        - button "yesterday 4:40 AM, Started": Yesterday 4:40 AM Started
+      - listitem:
+        - 'button "Nov 14 8:00 AM, Failed: That bot is not ready."': "Nov 14 8:00 AM Failed: That bot is not ready."
+      - listitem:
+        - 'button "Nov 13 8:00 AM, Skipped: Its last run has not finished."': "Nov 13 8:00 AM Skipped: Its last run has not finished."
+      - listitem:
+        - button "Nov 12 8:00 AM, Started": Nov 12 8:00 AM Started
+      - listitem:
+        - button "Nov 11 8:00 AM, Started": Nov 11 8:00 AM Started
+  - status
+- status

@@ -7,15 +7,25 @@ import {
   type UsagePeriod,
   type UsageReport,
 } from "@clawtrate/core";
+import { isNotAvailable } from "./not-available.ts";
 
 type Send = <C extends BridgeCommand>(
   command: C,
   current?: () => boolean,
 ) => Promise<BridgeResultFor<C>>;
-type Request = { stamp: GatewayStamp; botId: string | null; period: UsagePeriod; timeZone: string };
+type Request = {
+  stamp: GatewayStamp;
+  botId: string | null;
+  period: UsagePeriod;
+  timeZone: string;
+  /** False on an engine, which keeps no counts: only the limits are read. */
+  counts?: boolean;
+};
 export type UsageResult<T> =
   | { status: "ready"; value: T }
   | { status: "unavailable" }
+  /** The engine doesn't answer it yet (`not-available.ts`). */
+  | { status: "not-yet" }
   | { status: "error"; message: string }
   | { status: "busy" };
 
@@ -29,18 +39,20 @@ export function safeUsageError(
   error: unknown,
   url: string | null,
   redact: (text: string) => string,
+  /** On the engine, its machine's name, said in place of the address. */
+  on = "the gateway",
 ): string {
   let text = redact(error instanceof Error ? error.message : String(error));
   // Connection URLs have already passed core's validation.
   const address = url ? new URL(url) : null;
   text = text.replace(
     /\b(?:wss?|https?):\/\/[^\s<>"']+/gi,
-    (address) => `the gateway${address.match(/[,.!?;)]*$/)?.[0] ?? ""}`,
+    (address) => `${on}${address.match(/[,.!?;)]*$/)?.[0] ?? ""}`,
   );
   for (const part of [address?.host, address?.hostname]) {
     if (!part) continue;
     const escaped = part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    text = text.replace(new RegExp(escaped, "gi"), "the gateway");
+    text = text.replace(new RegExp(escaped, "gi"), on);
   }
   return text.slice(0, 320);
 }
@@ -52,6 +64,7 @@ async function result<T>(
   try {
     return { status: "ready", value: await read() };
   } catch (error) {
+    if (isNotAvailable(error)) return { status: "not-yet" };
     const message = safeError(error);
     if (
       (typeof error === "object" &&
@@ -71,7 +84,7 @@ export function createUsageReader() {
   let keptLimits: { key: string; result: UsageResult<ProviderLimits> } | undefined;
   return (
     send: Send,
-    { stamp, botId, period, timeZone }: Request,
+    { stamp, botId, period, timeZone, counts = true }: Request,
     current: () => boolean,
     safeError: (error: unknown) => string,
     limitsKey?: string,
@@ -86,6 +99,7 @@ export function createUsageReader() {
           : null;
       if (limits && limitsKey !== undefined) keptLimits = { key: limitsKey, result: limits };
       if (!current()) return null;
+      if (!counts) return { limits, report: { status: "unavailable" } };
       const report = await result(
         () =>
           send(

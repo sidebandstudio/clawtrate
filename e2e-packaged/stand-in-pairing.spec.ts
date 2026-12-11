@@ -13,6 +13,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pairCode } from "../packages/core/src/device-approval.ts";
+import { ON_ENGINE } from "../apps/desktop/src/engine/mode.ts";
 import { debuggingPort } from "./desktop-driver.ts";
 import {
   CHECKOUT,
@@ -122,6 +123,7 @@ test("pairs for read with a gateway on loopback, shows its build in Settings, an
     process.platform !== "win32",
     "on macOS launch.spec.ts pairs with the run's own development gateway",
   );
+  test.skip(ON_ENGINE, "the app runs on its engine and pairs with no gateway");
   test.setTimeout(240_000);
   const run = realpathSync.native(
     mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "paired-")),

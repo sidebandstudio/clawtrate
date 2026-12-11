@@ -212,6 +212,11 @@ export const LIVE_VIEWS: Array<{
     ready: (page) => expect(page.getByRole("button", { name: "Put back" })).toBeVisible(),
   },
   {
+    scene: "not-run-computer-use-off-request",
+    rows: "F-480",
+    ready: (page) => expect(page.getByRole("button", { name: "Copy request ID" })).toBeVisible(),
+  },
+  {
     scene: "not-run-computer-use-unreceipted",
     rows: "F-480",
     ready: (page) => expect(page.getByRole("button", { name: "Turn it back on" })).toBeVisible(),

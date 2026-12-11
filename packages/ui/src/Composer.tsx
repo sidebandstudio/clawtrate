@@ -13,11 +13,15 @@ import {
   MAX_MESSAGE_JSON_CHARS,
   MAX_QUOTES,
   quotedMessage,
+  refusedLinkState,
+  refusedTaskId,
   type AttachmentInfo,
+  type LinkedThread,
   type Bot,
   type MenuRow,
   type OutgoingMessage,
   type Quote,
+  type RefusedLinkState,
   type Run,
   type SendLimits,
   type Transcript,
@@ -51,6 +55,7 @@ import {
 } from "./live.ts";
 import { Menu, type MenuEntry } from "./Menu.tsx";
 import {
+  chipTag,
   chosenText,
   leadingCommand,
   tasksRefusal,
@@ -58,12 +63,14 @@ import {
   MAX_SHOWN,
   MENU_WORDS,
   menuAt,
+  OWN_MARK,
   sentText,
   shown,
   TAG,
 } from "./menu-rows.ts";
 import { drawable, previewOf } from "./picture-preview.ts";
 import { OpenableAttachment } from "./PictureViewer.tsx";
+import { isNotAvailable, notAvailableWords } from "./NotAvailable.tsx";
 import {
   bindQuotes,
   bringBack,
@@ -83,7 +90,8 @@ import {
   readingSent,
   useReadingAsk,
 } from "./work/reading-ask.ts";
-import { ThreadChipFace, ThreadLinksContext } from "./ThreadLink.tsx";
+import { ThreadChipFace, ThreadLinksContext, ThreadStateFace } from "./ThreadLink.tsx";
+import { draggedThread } from "./thread-links.ts";
 
 export { messageRefusal, refusalFor, size } from "./file-limits.ts";
 
@@ -138,6 +146,12 @@ function writeDraft(key: string, text: string): void {
 // Beside a draft's words, the keys of the tasks added to it, in order, and nothing else about them:
 // kept the same way and as long as the words.
 const draftTasks = new Map<string, string[]>();
+/** A chip's refusal: the engine's sentence, and what became of its thread when it is that. */
+const linkRefusalOf = (error: unknown) => ({
+  reason: error instanceof Error ? error.message : String(error),
+  state: refusedLinkState(error),
+});
+
 function readDraftTasks(key: string): string[] {
   if (draftTasks.has(key)) return draftTasks.get(key)!;
   try {
@@ -214,8 +228,19 @@ type MenuState = {
   /** Whether the gateway's answer held every matching row (fewer than `MAX_MENU_ROWS`). */
   complete: boolean;
   error: string | null;
+  /** The failed read's error itself, for the engine's "not available yet" (NotAvailable.tsx). */
+  failure?: unknown;
   loading: boolean;
 };
+
+/** The menu's line when its read failed: the engine's "not available yet", else the reason. */
+export function MenuFailed({ error, failure }: { error: string; failure?: unknown }) {
+  return (
+    <p className="composer-menu-note" role="alert">
+      {isNotAvailable(failure) ? notAvailableWords("This menu") : MENU_WORDS.failed(error)}
+    </p>
+  );
+}
 
 /** Whether `state` already holds every row that could match `query` for `trigger`. */
 function menuCovered(state: MenuState | null, trigger: "/" | "@", query: string): boolean {
@@ -224,6 +249,21 @@ function menuCovered(state: MenuState | null, trigger: "/" | "@", query: string)
   const loaded = state.query.toLowerCase();
   const typed = query.toLowerCase();
   return state.complete ? typed.includes(loaded) : typed === loaded;
+}
+
+/**
+ * The grey detail at a "/" or "@" row's end: whose a row is, in words. On the engine, a bot's own
+ * skill is "<Bot>'s own" and the agent's rows have none.
+ */
+export function MenuRowTag({ row, bot }: { row: MenuRow; bot: string }) {
+  if (row.source === undefined) return <span className="composer-menu-tag">{TAG[row.kind]}</span>;
+  if (row.source === "agent") return null;
+  return (
+    <span className="composer-menu-tag own">
+      <span>{bot}</span>
+      {OWN_MARK}
+    </span>
+  );
 }
 
 /** Whether `text` is a stop the person typed that must never wait on a menu read. */
@@ -277,6 +317,12 @@ export function Composer({
     },
     [draftKey],
   );
+  // A chip whose thread the engine refused to link, with its words, until it is removed or the
+  // composer moves to another task.
+  const [refusedLinks, setRefusedLinks] = useState<
+    Readonly<Record<string, { reason: string; state: RefusedLinkState | null }>>
+  >({});
+  useEffect(() => setRefusedLinks({}), [draftKey]);
   const [files, setFiles] = useState<Attached[]>([]);
   // Files live only in this window: a restart asks first while any wait here.
   useEffect(() => {
@@ -397,6 +443,14 @@ export function Composer({
     [gatewayNow, listedTask],
   );
   const linked = useMemo(() => linksNow(taskKeys), [linksNow, taskKeys]);
+  // Each chip's title as the list last held it, for a chip whose task it no longer holds.
+  const [titlesSeen, setTitlesSeen] = useState<Readonly<Record<string, string>>>({});
+  useEffect(() => {
+    const fresh = linked.filter(({ link, title }) => title && titlesSeen[link.key] !== title);
+    if (fresh.length === 0) return;
+    const seen = Object.fromEntries(fresh.map(({ link, title }) => [link.key, title]));
+    setTitlesSeen((current) => ({ ...current, ...seen }));
+  }, [linked, titlesSeen]);
   /**
    * A task's link from a row's drag or an "@" row: its key, once, only for a task the list holds
    * on this gateway. Anything else (another key or gateway, a title, text) adds nothing.
@@ -404,7 +458,8 @@ export function Composer({
   const addTask = async (markdown: string): Promise<string | null> => {
     const link = parseThreadLinkMarkdown(markdown)?.link;
     const task = link && link.gateway === gatewayNow ? listedTask(link.key) : undefined;
-    if (!task) return null;
+    // A message never links its own thread.
+    if (!task || task.key === taskKey) return null;
     // And the client would link it: listed there too, its title carrying no credential it holds.
     const linkable = await bridge.invoke({ type: "linkTasks", keys: [task.key] }).catch(() => []);
     if (linkable.length === 0) return null;
@@ -462,7 +517,9 @@ export function Composer({
   const quotesRefused =
     quotesRefusal(tokens, quotes, withThreadLinks(text, linked), slashRows) ??
     tasksRefusal(tokens, linked.length, text, slashRows);
+  const linkRefused = taskKeys.map((key) => refusedLinks[key]?.reason).find(Boolean) ?? null;
   const refused =
+    linkRefused !== null ||
     files.some((file) => refusalOf(file) !== null) ||
     readingRefused !== null ||
     tooMuch ||
@@ -484,7 +541,11 @@ export function Composer({
     linked.length > 0;
   const canSend = hasContent && !refused && !uploading && !attaching;
   const refusalReason = refused
-    ? (quotesRefused ?? readingRefused ?? whole ?? "Remove the files that are too large to send.")
+    ? (linkRefused ??
+      quotesRefused ??
+      readingRefused ??
+      whole ??
+      "Remove the files that are too large to send.")
     : null;
 
   const stop = useCallback(
@@ -601,13 +662,29 @@ export function Composer({
       const words = text;
       const chips = tokens;
       // The tasks as they stand now, after any wait: the draft's keys and the client's list read
-      // again, and each link built by the client. What is cleared is exactly what is sent.
+      // again, and each link built by the client. What is cleared is exactly what is sent, and
+      // what the message links is exactly what its text shows. On the engine every chip goes, or
+      // the message waits: a chip whose task the list no longer holds says why on itself.
       const keysNow = readDraftTasks(draftKey);
-      const sent =
-        keysNow.length === 0
-          ? []
-          : await bridge.invoke({ type: "linkTasks", keys: keysNow }).catch(() => null);
-      if (sent === null) {
+      const engine = threadLinks?.engine === true;
+      let sent: LinkedThread[] | null | undefined = [];
+      if (keysNow.length > 0) {
+        const read = { type: "linkTasks", keys: keysNow } as const;
+        sent = await bridge
+          .invoke(engine ? { ...read, refuseUnlisted: true } : read)
+          .catch((error: unknown) => {
+            const key = refusedTaskId(error);
+            if (key === null || !keysNow.includes(key)) return null;
+            setRefusedLinks((current) => ({ ...current, [key]: linkRefusalOf(error) }));
+            return undefined;
+          });
+      }
+      if (sent === undefined) {
+        submitting.current = false;
+        send.settle(false);
+        return;
+      }
+      if (sent === null || (engine && sent.length < keysNow.length)) {
         submitting.current = false;
         send.settle(false);
         onNotice({
@@ -627,6 +704,7 @@ export function Composer({
       setFiles([]);
       setTokens([]);
       setTaskKeys((current) => current.filter((key) => !sentKeys.includes(key)));
+      setRefusedLinks({});
       setPicker(null);
       const putBack = () => {
         setTextState((current) => {
@@ -662,6 +740,9 @@ export function Composer({
         ...taken.flatMap((file) => (file.info ? [file.info.id] : [])),
         ...(asked ? [asked.id] : []),
       ];
+      // The chips' tasks, only when there are any: a send without chips is the command it was.
+      const linkKeys = sentKeys;
+      const links = linkKeys.length > 0 ? { linkKeys } : {};
       try {
         if (how === "new-task") {
           const { key } = await bridge.invoke({
@@ -669,6 +750,7 @@ export function Composer({
             botId: bot.id,
             text: body,
             label: null,
+            ...links,
           });
           // The new task runs on its own; this viewer stays on this one.
           void bridge.send({ type: "closeSession", key });
@@ -681,6 +763,7 @@ export function Composer({
           text: body,
           mode: how === "queue" ? "queue" : "auto",
           attachmentIds,
+          ...links,
         });
         // The reading view gives way to this conversation, at its latest message, where the reply
         // comes, with the composer's focus there: the view it was asked from, only while that
@@ -701,10 +784,17 @@ export function Composer({
       } catch (error) {
         putBack();
         send.settle(false);
-        onNotice({
-          title: how === "new-task" ? "Couldn't start a new task." : "Couldn't send this message.",
-          reason: error instanceof Error ? error.message : String(error),
-        });
+        const reason = error instanceof Error ? error.message : String(error);
+        // A link the engine refused says why on its own chip, as a refused file does.
+        const linkKey = refusedTaskId(error);
+        if (linkKey !== null && linkKeys.includes(linkKey))
+          setRefusedLinks((current) => ({ ...current, [linkKey]: linkRefusalOf(error) }));
+        else
+          onNotice({
+            title:
+              how === "new-task" ? "Couldn't start a new task." : "Couldn't send this message.",
+            reason,
+          });
       } finally {
         submitting.current = false;
         send.settle(true);
@@ -721,6 +811,7 @@ export function Composer({
       files,
       tokens,
       linked,
+      threadLinks,
       setTaskKeys,
       quotes,
       place,
@@ -845,6 +936,7 @@ export function Composer({
             rows: [],
             complete: false,
             error: error instanceof Error ? error.message : String(error),
+            failure: error,
             loading: false,
           });
           // What was typed while this read was out is asked for; the failed query isn't again.
@@ -1210,6 +1302,8 @@ export function Composer({
   const carriesThread = (event: DragEvent<HTMLDivElement>) =>
     event.dataTransfer.types.includes(THREAD_DRAG_TYPE);
   const onDragOver = (event: DragEvent<HTMLDivElement>) => {
+    // This task's own row is not taken: no highlight, and the drop does nothing.
+    if (carriesThread(event) && draggedThread() === taskKey) return;
     event.preventDefault();
     if (!carriesThread(event)) return;
     event.dataTransfer.dropEffect = "link";
@@ -1255,16 +1349,32 @@ export function Composer({
         stopping={view.stopping}
         asking={asking}
         act={act}
+        engine={threadLinks?.engine === true}
         onTakenBack={(back) => {
           // Its passages come back as chips, ahead of any added since.
           const taken = recalled(back.text);
           bringBack(place, taken.quotes);
-          // Unsent words are never lost: an existing draft keeps its place above them.
+          const engine = threadLinks?.engine === true;
+          // Unsent words are never lost: an existing draft keeps its place, below them on the
+          // engine, a blank line between, and the caret goes after them there.
           setTextState((current) => {
-            const next = current.trim() ? `${current}\n${taken.words}` : taken.words;
+            const next = !current.trim()
+              ? taken.words
+              : engine
+                ? `${taken.words}\n\n${current}`
+                : `${current}\n${taken.words}`;
             writeDraft(draftKey, next);
             return next;
           });
+          if (engine) {
+            const links = back.links ?? [];
+            setTaskKeys((current) => [
+              ...current,
+              ...links.filter((key) => !current.includes(key)),
+            ]);
+            caretAt.current = taken.words.length;
+            focusRef.current?.focus();
+          }
           setFiles((current) => [
             ...current,
             ...back.attachments.map((info) => ({
@@ -1473,9 +1583,7 @@ export function Composer({
                   {MENU_WORDS.loading[picker!.trigger]}
                 </p>
               ) : menuRows.error ? (
-                <p className="composer-menu-note" role="alert">
-                  {MENU_WORDS.failed(menuRows.error)}
-                </p>
+                <MenuFailed error={menuRows.error} failure={menuRows.failure} />
               ) : (
                 <ul
                   id="composer-menu"
@@ -1499,7 +1607,7 @@ export function Composer({
                       {row.description && (
                         <span className="composer-menu-description">{row.description}</span>
                       )}
-                      <span className="composer-menu-tag">{TAG[row.kind]}</span>
+                      <MenuRowTag row={row} bot={bot.name} />
                     </li>
                   ))}
                 </ul>
@@ -1524,7 +1632,9 @@ export function Composer({
                   data-testid="token-chip"
                   aria-busy={token.attach ? true : undefined}
                 >
-                  <span className="chip-tag">{TAG[token.kind]}</span>
+                  <span className="chip-tag">
+                    {chipTag(token.kind, threadLinks?.engine === true)}
+                  </span>
                   <b>{shown(token)}</b>
                   <button
                     type="button"
@@ -1552,20 +1662,38 @@ export function Composer({
                     gatewayNow,
                     threadLinks?.tasks ?? [],
                   );
+                  const linkRefusal = refusedLinks[key];
+                  // On the engine, a thread the list no longer holds keeps the title it was last
+                  // listed with, on its face and its Remove alike. A gateway's chip is as it was.
+                  const title =
+                    threadLinks?.engine && chip.state !== "open"
+                      ? (titlesSeen[key] ?? chip.title)
+                      : chip.title;
                   return (
                     <li
                       key={key}
                       className="thread-link"
                       data-state={chip.state === "open" ? undefined : chip.state}
+                      data-tone={linkRefusal ? "danger" : undefined}
                       data-testid="thread-chip"
                     >
-                      <ThreadChipFace chip={chip} />
+                      {linkRefusal?.state ? (
+                        <ThreadStateFace title={title} state={linkRefusal.state} />
+                      ) : linkRefusal ? (
+                        <>
+                          <b title={title}>{title}</b>
+                          <span className="thread-link-why">{linkRefusal.reason}</span>
+                        </>
+                      ) : (
+                        <ThreadChipFace chip={{ ...chip, title }} />
+                      )}
                       <button
                         type="button"
                         className="chip-remove"
-                        aria-label={`Remove ${chip.title}`}
+                        aria-label={`Remove ${title}`}
                         onClick={() => {
                           setTaskKeys((current) => current.filter((each) => each !== key));
+                          setRefusedLinks(({ [key]: _gone, ...rest }) => rest);
                           focusRef.current?.focus();
                         }}
                       >
@@ -1821,15 +1949,18 @@ export function ShelfRow({
   act,
   onTakenBack,
   onNotice,
+  engine = false,
 }: {
   message: OutgoingMessage;
   taskKey: string;
   stopping: boolean;
   asking: boolean;
+  /** On the engine a queued message offers Edit too. */
+  engine?: boolean;
   /** Runs an action whose control then goes away, keeping focus somewhere useful. */
   act: (action: () => unknown) => void;
   /** Edit: the held message's words and files, held again, back where it was written. */
-  onTakenBack: (back: { text: string; attachments: AttachmentInfo[] }) => void;
+  onTakenBack: (back: { text: string; attachments: AttachmentInfo[]; links?: string[] }) => void;
   onNotice: (notice: Omit<Notice, "id">) => void;
 }) {
   const bridge = useBridge();
@@ -1903,45 +2034,44 @@ export function ShelfRow({
     );
   }
   const held = message.status === "held";
+  const edit = (
+    <button
+      type="button"
+      className="button"
+      data-size="sm"
+      onClick={() =>
+        // The message comes back as one record: its words and its files.
+        act(() =>
+          bridge
+            .invoke({ type: "takeBackMessage", key: taskKey, messageId: message.id })
+            .then(onTakenBack, (error: unknown) =>
+              onNotice({
+                title: "Couldn't take this message back.",
+                reason: error instanceof Error ? error.message : String(error),
+              }),
+            ),
+        )
+      }
+    >
+      Edit
+    </button>
+  );
   return (
     <div className="shelf-row" data-kind={message.status} data-testid="shelf-row">
       <span className="glyph" data-state="queued" aria-hidden="true" />
       <span className="shelf-text">
         <b>{held ? "Held until you answer" : "Queued"}</b> <span>{message.text}</span>
       </span>
-      {held ? (
+      {(held || engine) && edit}
+      {!held && !stopping && !asking && (
         <button
           type="button"
           className="button"
           data-size="sm"
-          onClick={() =>
-            // The message comes back as one record: its words and its files.
-            act(() =>
-              bridge
-                .invoke({ type: "takeBackMessage", key: taskKey, messageId: message.id })
-                .then(onTakenBack, (error: unknown) =>
-                  onNotice({
-                    title: "Couldn't take this message back.",
-                    reason: error instanceof Error ? error.message : String(error),
-                  }),
-                ),
-            )
-          }
+          onClick={() => send("sendQueuedNow")}
         >
-          Edit
+          Send now
         </button>
-      ) : (
-        !stopping &&
-        !asking && (
-          <button
-            type="button"
-            className="button"
-            data-size="sm"
-            onClick={() => send("sendQueuedNow")}
-          >
-            Send now
-          </button>
-        )
       )}
       <button type="button" className="button" data-size="sm" onClick={() => send("cancelQueued")}>
         Cancel

@@ -30,6 +30,7 @@ import {
   shelfMessages,
   steersOutside,
 } from "../../../../packages/ui/src/live.ts";
+import { atStart } from "../../../../packages/ui/src/format.ts";
 import type { ChatRow } from "../transcript.ts";
 import { endPlaces, endingRows } from "./endings.ts";
 
@@ -89,6 +90,18 @@ export const OUTBOX_WORDS = {
   started: "Started as a new task",
 } as const;
 
+/** The outbox's words on the engine (`on`, its machine), where they named the gateway. */
+export const outboxWords = (on?: string) =>
+  on === undefined
+    ? OUTBOX_WORDS
+    : {
+        ...OUTBOX_WORDS,
+        checking: `No answer from ${on} yet. Checking whether it was sent…`,
+        unknown: `Not known whether ${on} received it`,
+        unconfirmed: `${atStart(on)} took it, but the chat doesn't show it`,
+        checkingTask: `No answer from ${on} yet. Checking whether the task was made…`,
+      };
+
 const RESEND: OutgoingAction[] = [
   { label: "Resend", command: "retryMessage" },
   { label: "Delete", command: "deleteMessage" },
@@ -105,8 +118,10 @@ export function outgoingRow(
   writes = true,
   answersHere = false,
   sendNow = false,
+  /** On the engine, its machine's name. */
+  on?: string,
 ): OutgoingRow {
-  const row = drawnRow(message, connected, answersHere, sendNow);
+  const row = drawnRow(message, connected, answersHere, sendNow, on);
   const W = OUTBOX_WORDS;
   return {
     ...row,
@@ -124,6 +139,7 @@ function drawnRow(
   connected: boolean,
   answersHere: boolean,
   sendNow: boolean,
+  on: string | undefined,
 ): OutgoingRow {
   const row: OutgoingRow = {
     kind: "outgoing",
@@ -137,7 +153,7 @@ function drawnRow(
     actions: [],
     files: message.attachments,
   };
-  const W = OUTBOX_WORDS;
+  const W = outboxWords(on);
   if (couldNotStart(message))
     return {
       ...row,
@@ -224,11 +240,12 @@ export function spokenState(
   said: string | null,
   historyRead: boolean,
   answersHere = false,
+  on?: string,
 ): string | null {
   // Cancelled: it was never sent, and nothing more is said of it.
   if (message?.status === "cancelled") return null;
-  if (message) return outgoingRow(message, connected, true, answersHere).status;
-  const W = OUTBOX_WORDS;
+  if (message) return outgoingRow(message, connected, true, answersHere, false, on).status;
+  const W = outboxWords(on);
   const onItsWay = said === W.sending || said === W.reconnect || said === W.checking;
   if (onItsWay && !historyRead) return said;
   // Gone on its way: history holds it. Gone otherwise: removed or cancelled.
@@ -245,8 +262,9 @@ export function creationRow(
   creation: TaskCreation,
   connected: boolean,
   writes: boolean,
+  on?: string,
 ): OutgoingRow<CreationCommand> {
-  const W = OUTBOX_WORDS;
+  const W = outboxWords(on);
   const said = (status: string, more: Partial<OutgoingRow<CreationCommand>> = {}) => ({
     kind: "outgoing" as const,
     id: creation.id,
@@ -305,6 +323,8 @@ export function withOutgoing(
   writes = true,
   answersHere = false,
   bots?: readonly Pick<Bot, "id" | "name">[],
+  /** On the engine, its machine's name (`endingRows`). */
+  on?: string,
 ): ShownRow[] {
   const active = activeRun(transcript);
   const { foot, resent } = endPlaces(transcript);
@@ -324,7 +344,8 @@ export function withOutgoing(
   rows.forEach((each, at) => {
     if (each.id.startsWith("live:")) live.set(each.id.slice("live:".length), at);
   });
-  const row = (message: OutgoingMessage) => outgoingRow(message, connected, writes, answersHere);
+  const row = (message: OutgoingMessage) =>
+    outgoingRow(message, connected, writes, answersHere, false, on);
   const running = rows.findIndex((each) => each.kind === "running");
   const end = running < 0 ? rows.length : running;
   const footStart = live.values().next().value ?? end;
@@ -379,10 +400,10 @@ export function withOutgoing(
     ...last,
   ];
   return [
-    ...withFootEndings(shown, transcript, foot, joined, steersWithoutReply, bot, writes, bots),
+    ...withFootEndings(shown, transcript, foot, joined, steersWithoutReply, bot, writes, bots, on),
     ...rows.slice(end),
     ...shelfMessages(transcript).map((message) =>
-      outgoingRow(message, connected, writes, answersHere, sendNow),
+      outgoingRow(message, connected, writes, answersHere, sendNow, on),
     ),
   ];
 }
@@ -401,6 +422,7 @@ function withFootEndings(
   bot: string,
   writes: boolean,
   bots: readonly Pick<Bot, "id" | "name">[] | undefined,
+  on: string | undefined,
 ): ShownRow[] {
   const runOf = new Map(transcript.outbox.map((message) => [message.id, message.runId]));
   const first = new Map<string, number>();
@@ -419,7 +441,7 @@ function withFootEndings(
   });
   const after = new Map<number, ShownRow[]>();
   foot.forEach((run, i) => {
-    const ended = endingRows(run, transcript, bot, writes, bots);
+    const ended = endingRows(run, transcript, bot, writes, bots, on);
     const steers = steersWithoutReply.get(run.id) ?? [];
     if (steers.length === 0 && ended.length === 0) return;
     // Without live text, the joined steers follow the prompt, or end before the next run.

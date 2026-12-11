@@ -21,6 +21,9 @@ import { levelWord } from "./bots/words.ts";
 
 /** The words when the gateway's answer, or a read after it, doesn't show the change. */
 export const UNCONFIRMED = "Couldn't confirm the change. Showing what the gateway has.";
+/** The same on the engine, the machine named. */
+export const unconfirmed = (on?: string) =>
+  on === undefined ? UNCONFIRMED : `Couldn't confirm the change. Showing what ${on} has.`;
 
 /** A pane's read stamp: the gateway, the connection's target, and the hello it was read on. */
 export type PaneRead = GatewayStamp & { connectedAt: number | null };
@@ -218,7 +221,9 @@ export function modelChangeWords(
     ? " · a message already waiting ran first, so from the turn after it"
     : " · from the next turn";
   if (patch.fastMode !== undefined) return `${fastModeStateWords(fast)}${next}`;
-  if (patch.model === null) return `Back to ${botName}'s own model and effort${next}`;
+  // The bot's model alone, its effort kept (the engine's model menu), or both ("Use its own").
+  if (patch.model === null)
+    return `Back to ${botName}'s own model${patch.thinkingLevel === null ? " and effort" : ""}${next}`;
   const effortWord = effort ? levelWord(effort) : `${botName}'s own`;
   if (patch.model !== undefined) {
     const followed = patch.thinkingLevel !== undefined || effort !== previousEffort;

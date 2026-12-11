@@ -1,0 +1,198 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { MakeView } from "./bots/make.ts";
+import type { BotView } from "./bots/record.ts";
+import type { CheckInView } from "./checkins/state.ts";
+import type { ImportView } from "./import/record.ts";
+import type { SettingsView } from "./settings.ts";
+import type { SubscriptionView } from "./subscriptions/record.ts";
+import type { StoredFile } from "./tools/put.ts";
+import type {
+  AgentRequest,
+  LinkState,
+  Message,
+  Payload,
+  StoredEvent,
+  Task,
+  Turn,
+  WorkItem,
+} from "./wire/frames.ts";
+
+export type {
+  AgentRequest,
+  FailureKind,
+  Message,
+  Payload,
+  Shell,
+  ShellTask,
+  StoredEvent,
+  Task,
+  TaskFile,
+  TaskLine,
+  TaskLink,
+  LinkState,
+  Turn,
+  TurnStatus,
+  WorkItem,
+} from "./wire/frames.ts";
+
+/** Something someone asked for. The caller gives the id and the time; the same id is decided once. */
+export interface Command {
+  id: string;
+  kind: string;
+  payload: Payload;
+  /** Milliseconds since the epoch. */
+  at: number;
+}
+
+export interface NewEvent {
+  kind: string;
+  taskId?: string;
+  payload: Payload;
+}
+
+export interface NewEffect {
+  kind: string;
+  taskId?: string;
+  payload: Payload;
+  /** Set for work that runs inside the agent process, so it cannot outlive that process. */
+  diesWithAgent?: boolean;
+}
+
+export type EffectStatus = "pending" | "running" | "succeeded" | "failed" | "cancelled";
+
+export interface Effect {
+  effectId: string;
+  commandId: string;
+  taskId: string | null;
+  kind: string;
+  payload: Payload;
+  status: EffectStatus;
+  attemptCount: number;
+  availableAt: number;
+  diesWithAgent: boolean;
+  lastError: string | null;
+}
+
+export interface Receipt {
+  commandId: string;
+  kind: string;
+  acceptedAt: number;
+  resultSequence: number;
+  status: "accepted" | "refused";
+  error: string | null;
+  /** The ids the command's decider made, in order (a new task's id, a message's); empty when refused. */
+  made: string[];
+  /** For a refusal of one of the ids the command sent, that id; null otherwise. */
+  refusedFor: string | null;
+}
+
+/** What a decider may read. */
+export interface StateView
+  extends BotView, MakeView, CheckInView, ImportView, SubscriptionView, SettingsView {
+  task(id: string): Task | undefined;
+  /** The bot's main task, if it has one. */
+  mainTask(botId: string): Task | undefined;
+  messages(taskId: string): Message[];
+  message(id: string): Message | undefined;
+  /**
+   * Whether a client sent the message with `message.send`: what the person wrote, never a
+   * bot's, a check-in's, an import's or the first message of a task a bot started.
+   */
+  sentByClient(id: string): boolean;
+  /**
+   * What a person's message in the bot's task `taskId` that links the task `linkedId` lets its bot
+   * read now, by the rule `linkStateOf` holds: unlinked only when every such message's link is;
+   * undefined when none links it, or the task is archived or its bot removed.
+   */
+  linkReach(botId: string, taskId: string, linkedId: string): LinkState | undefined;
+  /** What has become of a task a message links, by the rule `linkStates` holds. */
+  linkState(taskId: string): LinkState;
+  /** The links the person unlinked in the task's messages that no turn's note has told yet. */
+  untoldUnlinks(taskId: string): UntoldUnlink[];
+  turn(id: string): Turn | undefined;
+  /** The task's running turn, if it has one. */
+  runningTurn(taskId: string): Turn | undefined;
+  /** The task's turns running or queued, oldest first. */
+  activeTurns(taskId: string): Turn[];
+  turnOfMessage(messageId: string): Turn | undefined;
+  /**
+   * Whether the message is a person's own: not a bot's, not a check-in's, not an imported one.
+   * The same condition the reach of its links goes by.
+   */
+  personWrote(id: string): boolean;
+  /** Whether the message was given to the agent's program: it has the handover mark. */
+  given(id: string): boolean;
+  request(turnId: string, id: string): AgentRequest | undefined;
+  /** The task's requests still open, oldest first. */
+  openRequests(taskId: string): AgentRequest[];
+  /** Turns left running, or queued with their start no longer waiting, by a process that ended. */
+  unfinishedTurns(): Turn[];
+  /** The bytes of the files handed over or put in the task so far. */
+  taskFileBytes(taskId: string): number;
+  /** A file of a task by its id: handed over, put, or sent with a person's message. */
+  storedFile(id: string): StoredFile | undefined;
+  /**
+   * A file of the task `taskId` that a message of that task carries, where the message is a
+   * person's own that a client sent; undefined for any other id.
+   */
+  heldFile(taskId: string, id: string): StoredFile | undefined;
+  /** The files put before `before` and not sent with a message, oldest first. */
+  unsentFiles(before: number): StoredFile[];
+  /** The bytes of every file put and not sent with a message, across the engine. */
+  unsentFileBytes(): number;
+}
+
+/** A link the person unlinked, by its message and the task it linked, with that task's name. */
+export interface UntoldUnlink {
+  messageId: string;
+  taskId: string;
+  name: string;
+}
+
+export type Decision =
+  /** `made`: ids the decider chose itself, given back before those `newId` made. */
+  | { events: NewEvent[]; effects: NewEffect[]; made?: string[] }
+  /** `refusedFor`: when it is refused for one of the ids the command sent, that id. */
+  | { refused: string; refusedFor?: string };
+
+/** Pure: no I/O, no clock, no ids of its own. The time is the command's and ids come from `newId`. */
+export type Decider = (state: StateView, command: Command, newId: () => string) => Decision;
+
+/** Changes the state rows for one event, inside the command's transaction. */
+export type Projector = (db: DatabaseSync, event: StoredEvent) => void;
+
+export interface CommitResult {
+  /** False when the command id was already decided; the result is the earlier one. */
+  committed: boolean;
+  receipt: Receipt;
+  events: StoredEvent[];
+}
+
+export interface Snapshot {
+  /** The last event sequence this snapshot reflects. */
+  sequence: number;
+  task: Task | undefined;
+  messages: Message[];
+  turns: Turn[];
+  items: WorkItem[];
+  requests: AgentRequest[];
+  /** True when older messages were left out: `task.history` reads them. */
+  earlier: boolean;
+}
+
+export interface FollowCursor {
+  taskId: string;
+  /** The last sequence the follower has. */
+  after: number;
+  /** When a snapshot is sent, only the newest this many messages are in it. */
+  limit?: number;
+}
+
+/** Answers one read kind from the state rows. */
+export type Reader = (
+  db: DatabaseSync,
+  payload: Payload,
+) => { value: unknown } | { refused: string };
+
+export type FollowResult =
+  { mode: "events"; events: StoredEvent[] } | { mode: "snapshot"; snapshot: Snapshot };

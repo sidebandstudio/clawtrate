@@ -34,12 +34,15 @@ export function SentInChat({
   list,
   rows,
   now,
+  hostReads = false,
   onOpen,
 }: {
   list: SentList;
   /** The rows shown: all of them, or those the filter matches. */
   rows: SentRow[];
   now: number;
+  /** The host saves a handed file by its ids, as its row in the conversation does (`fileNote`). */
+  hostReads?: boolean;
   onOpen: (row: SentRow) => void;
 }) {
   if (rows.length === 0) return null;
@@ -53,7 +56,7 @@ export function SentInChat({
           const time = rowTime(sentAt, now);
           // Its kind in words and its size, as its row in the conversation says them.
           const size = metaLine(file) || null;
-          const why = row.opens ? null : fileNote(file, { status: "ready" });
+          const why = row.opens ? null : fileNote(file, { status: "ready" }, hostReads);
           const label = [file.name, time ? `sent ${time}` : null, why ?? size]
             .filter(Boolean)
             .join(", ");

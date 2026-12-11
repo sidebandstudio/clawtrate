@@ -1,0 +1,199 @@
+// The app on an engine instead of a gateway: the engine's client and its session, chosen once at
+// start (`runtime.ts`). What the screens call on core's client directly is sent here as its bridge
+// command, which the session answers or refuses, answered from the engine's client
+// (`engine-profile.ts`), or refused at once when it has none.
+
+import {
+  threadLinkMarkdown,
+  type AttachmentStore,
+  type BridgeCommand,
+  type BridgeSession,
+  type ClawtrateClient,
+  type LinkedThread,
+} from "@clawtrate/core";
+import {
+  createEngineClient,
+  createEngineSession,
+  DEVICE_SESSION_ENDED,
+  ENGINE_SEND_LIMITS,
+  NotAvailable,
+  type EngineClient,
+  type EngineSocket,
+  type HostClient,
+  type PairedDevice,
+} from "@clawtrate/engine-client";
+import { engineProfile } from "./engine-profile.ts";
+
+/** What the app calls on its client, apart from the session's commands. */
+export type PhoneClient = HostClient &
+  Pick<
+    ClawtrateClient,
+    | "refreshProfileBot"
+    | "readProfileSettings"
+    | "readProfileInstruction"
+    | "readProfileSkills"
+    | "readProfileSkillCard"
+    | "readProfileSkillFile"
+    | "readProfileModel"
+    | "readComposerMenu"
+    | "linkTasks"
+    | "peekTakeBack"
+    | "readUsage"
+    | "requireNoPendingGatewayMessages"
+    | "eraseDevicePairing"
+    | "eraseDesktopSignIn"
+    | "disconnect"
+  >;
+
+const refuse = (): never => {
+  throw new NotAvailable();
+};
+const refuseRead = async (): Promise<never> => refuse();
+
+/**
+ * The links of these tasks, for a chip, from the client's own list: the rule of the engine
+ * client's `linkTasks` handler (`LINK_COMMANDS` in its links.ts), whose send checks them again.
+ */
+function linkedOn(engine: EngineClient, keys: readonly string[]): LinkedThread[] {
+  const { connection, tasksByBot } = engine.state;
+  const engineId = connection.gatewayId;
+  if (connection.status !== "connected" || engineId === null) return [];
+  const tasks = Object.values(tasksByBot).flat();
+  return keys.flatMap((key) => {
+    const task = tasks.find((each) => each.key === key);
+    if (task === undefined) return [];
+    const thread = { link: { gateway: engineId, key }, title: task.title };
+    return threadLinkMarkdown(thread.link, thread.title) === null ? [] : [thread];
+  });
+}
+
+/** A socket that never reaches the network: it closes as soon as it is made. */
+function closedSocket(): EngineSocket {
+  const socket: EngineSocket = {
+    readyState: 3,
+    send: () => {},
+    close: () => {},
+    onopen: null,
+    onmessage: null,
+    onclose: null,
+    onerror: null,
+  };
+  setTimeout(() => socket.onclose?.({ code: 1006, reason: "" } as never), 0);
+  return socket;
+}
+
+/** How long a save waits for the engine's list to show it; then the read after it says what it has. */
+export const SETTLE_MS = 10_000;
+
+/** Resolves once `done` holds in the engine's state, or after `SETTLE_MS` with no change. */
+export function settled(engine: Pick<EngineClient, "store">, done: () => boolean): Promise<void> {
+  if (done()) return Promise.resolve();
+  return new Promise((resolve) => {
+    let unsubscribe = () => {};
+    const stop = () => {
+      clearTimeout(timer);
+      unsubscribe();
+      resolve();
+    };
+    const timer = setTimeout(stop, SETTLE_MS);
+    unsubscribe = engine.store.subscribe(() => {
+      if (done()) stop();
+    });
+  });
+}
+
+/** The engine refused this client (its version, or its key), and not because its session ended. */
+function refused(engine: EngineClient): boolean {
+  const { status, error } = engine.state.connection;
+  return status === "error" && error?.code !== DEVICE_SESSION_ENDED;
+}
+
+/**
+ * The engine at `url` alone hears the credential, the owner's or a device session's: a connect to
+ * any other address, typed or saved, is refused before the engine's client sees it. `dials` limits
+ * how many more times the client may dial, from when a session is let go (`forgetEngine`). A
+ * message's files are held in `attachments`, made with the engine's limits (`ENGINE_ATTACHMENTS`).
+ */
+export function engineClient(
+  open: (url: string) => EngineSocket,
+  url: string,
+  as: { credential: string } | { device: PairedDevice },
+  attachments: AttachmentStore,
+): {
+  client: PhoneClient;
+  session: BridgeSession;
+  engine: EngineClient;
+  dials: (left: number | null) => number | null;
+} {
+  let left: number | null = null;
+  const gated = (address: string) => {
+    if (left === null) return open(address);
+    if (left <= 0) return closedSocket();
+    left -= 1;
+    return open(address);
+  };
+  // The composer checks a message against the limits `attachments` holds files to.
+  const engine = createEngineClient({ open: gated, ...as, fileLimits: ENGINE_SEND_LIMITS });
+  const engineSession = createEngineSession(engine, { attachments });
+  const elsewhere = (command: BridgeCommand) => command.type === "connect" && command.url !== url;
+  const session: BridgeSession = {
+    ...engineSession,
+    apply: async (command) => {
+      if (elsewhere(command)) throw new NotAvailable();
+      // A refused client keeps no address, so its `retry` dials nothing: Try again dials this engine
+      // afresh, with what it was let in with, and the retry after it finds that dial under way. A
+      // session the engine ended is never dialled again.
+      if (command.type === "retry" && refused(engine)) await engine.connect({ url });
+      const answer = await engineSession.apply(command);
+      // The engine answers a change before its list of bots shows it: the read after a fast
+      // switch's save is taken once the list does, so it reads what was saved.
+      if (command.type === "setBotFastMode")
+        await settled(engine, () => engine.bot(command.botId)?.fast === command.on);
+      return answer;
+    },
+  };
+  const client: PhoneClient = {
+    store: engine.store,
+    get state() {
+      return engine.state;
+    },
+    start: (options) => engine.start(options),
+    stop: () => engine.stop(),
+    connect: async (options) => {
+      if (options.url !== url) refuse();
+      return engine.connect(options);
+    },
+    savedSettings: () => engine.savedSettings(),
+    disconnect: async () => engine.disconnect(),
+    readComposerMenu: (key, trigger, query) =>
+      session.apply({ type: "readComposerMenu", key, trigger, ...(query ? { query } : {}) }),
+    readUsage: ({ botId, period, timeZone, detail }, stamp) =>
+      session.apply({
+        type: "readUsage",
+        botId,
+        period,
+        timeZone,
+        detail,
+        ...(stamp && { stamp }),
+      }),
+    ...engineProfile(engine),
+    // A skill's text is its card on the engine (`bot.skill`): no file of it is read by path.
+    readProfileSkillFile: refuseRead,
+    eraseDevicePairing: refuseRead,
+    eraseDesktopSignIn: refuseRead,
+    linkTasks: (keys) => linkedOn(engine, keys),
+    // Answered at once on a gateway; the engine has no command for them.
+    peekTakeBack: refuse,
+    requireNoPendingGatewayMessages: refuse,
+  };
+  return {
+    client,
+    session,
+    engine,
+    dials: (dials) => {
+      const before = left;
+      left = dials;
+      return before;
+    },
+  };
+}

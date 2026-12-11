@@ -13,6 +13,7 @@ import {
   type ConnectionState,
   type HostInfo,
 } from "@clawtrate/core";
+import { atStart } from "../format.ts";
 
 /**
  * Reads where only the newest counts: each call starts one and returns whether it is still the
@@ -60,12 +61,15 @@ export const TRASH_LINE =
 
 /**
  * Whether the folder box is shown, and why it is disabled. A bot with no creation record has no
- * box: the gateway could be holding another bot under its id by the time the delete lands.
+ * box: the gateway could be holding another bot under its id by the time the delete lands. On the
+ * engine the box has no line: the folder is always the bot's own, and where it goes is said after.
  */
 export function folderOption(
   name: string,
   read: Pick<BotDeleteRead, "folder" | "createdAt" | "sharedWith" | "sharedOmitted">,
-): { shown: boolean; enabled: boolean; line: string } {
+  /** On the engine, the machine the bot lives on. */
+  on?: string,
+): { shown: boolean; enabled: boolean; line: string | null } {
   if (read.createdAt === null)
     return {
       shown: false,
@@ -79,7 +83,11 @@ export function folderOption(
       enabled: false,
       line: "The gateway doesn't say which folders its bots use, so Clawtrate can't offer to remove this one.",
     };
-  return { shown: true, enabled: canRemoveFolder(read), line: TRASH_LINE };
+  return {
+    shown: true,
+    enabled: canRemoveFolder(read),
+    line: on === undefined ? TRASH_LINE : null,
+  };
 }
 
 /** The label over the field the person types in to confirm, naming what to type and why. */
@@ -98,13 +106,19 @@ export function confirmLabel(target: ConfirmTarget): string {
  * Said by the Delete button: what doesn't come back, true to the choice as it is. The gateway
  * moves folders it removes to its Trash; the bot and its tasks don't return.
  */
-export const finalLine = (name: string, removeFolder: boolean): string =>
-  removeFolder
+export const finalLine = (name: string, removeFolder: boolean, on?: string): string =>
+  // On the engine nothing goes to a Trash: the line says only what doesn't come back.
+  removeFolder && on === undefined
     ? `This can't be undone. ${name} and its tasks won't come back; folders the gateway removes go to the Trash on its machine.`
     : `This can't be undone. ${name} and its tasks won't come back.`;
 
 /** The heading over what Clawtrate asks the gateway to keep: asked, never promised. */
 export const KEEPS_HEADING = "Clawtrate asks the gateway to keep";
+/** The headings over what goes and what stays: on the engine, the machine named. */
+export const removesHeading = (on?: string) =>
+  on === undefined ? "The gateway removes" : `${atStart(on)} removes`;
+export const keepsHeading = (on?: string) =>
+  on === undefined ? KEEPS_HEADING : `Clawtrate asks ${on} to keep`;
 
 /** What the gateway removes and what it is asked to keep, for the box as it is. */
 export function deleteLines(
@@ -149,6 +163,8 @@ const folderUnknown = (name: string): ResultLine => ({
 const unlistedTitle = (name: string) => `${name} is no longer listed on this gateway`;
 /** After a partial clean-up: nothing is sent again, so what is left is the gateway's. */
 export const LEFT_LINE = "What is left has to be handled on the gateway's machine.";
+const leftLine = (on?: string) =>
+  on === undefined ? LEFT_LINE : `What is left has to be handled on ${on}.`;
 
 export type ResultView = {
   title: string;
@@ -178,26 +194,46 @@ export const conversationsLine = (name: string) =>
 const listedLine = (
   name: string,
   outcome: { listed: boolean | null; listedAs?: string },
-): ResultLine =>
-  outcome.listed === false
-    ? { text: `The gateway no longer lists ${name}.` }
+  on?: string,
+): ResultLine => {
+  const who = on === undefined ? "The gateway" : atStart(on);
+  return outcome.listed === false
+    ? {
+        text:
+          on === undefined
+            ? `The gateway no longer lists ${name}.`
+            : `${name} is no longer on ${on}.`,
+      }
     : outcome.listed === true
       ? {
           // Named only as the gateway names it: never given the deleted bot's name.
           text:
             outcome.listedAs === undefined
-              ? "The gateway still lists a bot under the same id."
-              : `The gateway still lists a bot under the same id: ${outcome.listedAs}.`,
+              ? `${who} still lists a bot under the same id.`
+              : `${who} still lists a bot under the same id: ${outcome.listedAs}.`,
           tone: "warn",
         }
-      : { text: "Clawtrate couldn't read the gateway's bot list to check.", tone: "warn" };
+      : {
+          text:
+            on === undefined
+              ? "Clawtrate couldn't read the gateway's bot list to check."
+              : `Clawtrate couldn't read the bot list on ${on} to check.`,
+          tone: "warn",
+        };
+};
 
 /**
  * How the dialog shows a delete's outcome, from the answer and the list read after it alone.
  * "Deleted" is said only on the gateway's `ok` answer for the bot; a list that lacks it says it
  * is no longer listed, never more.
  */
-export function resultView(name: string, outcome: BotDeleteOutcome): ResultView | null {
+export function resultView(
+  name: string,
+  outcome: BotDeleteOutcome,
+  /** On the engine, the machine the bot lived on. */
+  on?: string,
+): ResultView | null {
+  const who = on === undefined ? "The gateway" : atStart(on);
   if (outcome.kind === "changed" || outcome.kind === "not-sent" || outcome.kind === "unread")
     return null;
   if (outcome.kind === "finished")
@@ -214,7 +250,7 @@ export function resultView(name: string, outcome: BotDeleteOutcome): ResultView 
       check: false,
     };
   const gone = outcome.listed === false;
-  const listed = listedLine(name, outcome);
+  const listed = listedLine(name, outcome, on);
   switch (outcome.kind) {
     // The gateway took the bot out of its settings and couldn't finish the rest (#1648): the
     // outcome first, then what is left, then what can still end it. Its own words go behind the "i".
@@ -248,10 +284,10 @@ export function resultView(name: string, outcome: BotDeleteOutcome): ResultView 
     // Whatever failed once the request left: the list, read again, says whether it is listed.
     case "unconfirmed":
       return {
-        title: gone ? unlistedTitle(name) : "The gateway didn't confirm the delete",
+        title: gone ? unlistedTitle(name) : `${who} didn't confirm the delete`,
         tone: "warn",
         lines: [
-          { text: `The gateway didn't confirm the delete: ${outcome.message}`, tone: "warn" },
+          { text: `${who} didn't confirm the delete: ${outcome.message}`, tone: "warn" },
           listed,
           ...(gone ? [folderUnknown(name)] : []),
         ],
@@ -259,6 +295,19 @@ export function resultView(name: string, outcome: BotDeleteOutcome): ResultView 
       };
     case "answered": {
       const partial = partialCleanup(outcome);
+      // On the engine, a bot deleted for good says where its folder went, and nothing more.
+      if (on !== undefined && outcome.deleteFiles && !partial && outcome.listed === false)
+        return outcome.folder === "deleted"
+          ? { title: `${name} is deleted, with its folder`, tone: null, lines: [], check: false }
+          : {
+              title: `${name} is deleted`,
+              tone: null,
+              lines:
+                outcome.folder === "trash"
+                  ? [{ text: `Its folder is in the Trash on ${on}.` }]
+                  : [],
+              check: false,
+            };
       const lines: ResultLine[] = [listed];
       // Asked to keep them, the gateway can still finish an earlier delete's choice: said first.
       const trashed =
@@ -270,7 +319,7 @@ export function resultView(name: string, outcome: BotDeleteOutcome): ResultView 
         });
       if (outcome.purgeFailed)
         lines.push({
-          text: "The gateway couldn't clear its task records.",
+          text: `${who} couldn't clear its task records.`,
           tone: "danger",
         });
       for (const each of outcome.failed)
@@ -310,13 +359,14 @@ export function resultView(name: string, outcome: BotDeleteOutcome): ResultView 
           text: `Channel routes removed: ${outcome.removedBindings}.`,
         });
       if (!outcome.deleteFiles) {
-        if (trashed === 0) lines.push({ text: "Clawtrate asked the gateway to keep its folders." });
+        if (trashed === 0)
+          lines.push({ text: `Clawtrate asked ${on ?? "the gateway"} to keep its folders.` });
       } else if (
         !partial &&
         outcome.removed.length + outcome.removedOmitted + outcome.missingOmitted === 0
       )
-        lines.push({ text: "The gateway didn't report moving any folder." });
-      if (partial) lines.push({ text: LEFT_LINE, tone: "danger" });
+        lines.push({ text: `${who} didn't report moving any folder.` });
+      if (partial) lines.push({ text: leftLine(on), tone: "danger" });
       return {
         title: partial ? `${name} was deleted, but some of it is left` : `${name} was deleted`,
         tone: partial ? "danger" : outcome.listed === true ? "warn" : null,
@@ -337,21 +387,24 @@ export const deletedOnClose = (outcome: BotDeleteOutcome): boolean =>
   outcome.kind === "finished";
 
 /** Why nothing was sent, said over the dialog read again. */
-export function changedLine(name: string, outcome: BotDeleteOutcome): string | null {
+export function changedLine(name: string, outcome: BotDeleteOutcome, on?: string): string | null {
   if (outcome.kind !== "changed") return null;
+  const at = on ?? "the gateway";
   switch (outcome.reason) {
     case "gone":
-      return `${name} is no longer listed on the gateway. Nothing was sent.`;
+      return on === undefined
+        ? `${name} is no longer listed on the gateway. Nothing was sent.`
+        : `${name} is no longer on ${on}. Nothing was sent.`;
     case "main":
       return `${mainBotLine(name)} Nothing was sent.`;
     case "replaced":
-      return "The bot you reviewed has changed on the gateway. Nothing was sent. Check what goes, then delete again.";
+      return `The bot you reviewed has changed on ${at}. Nothing was sent. Check what goes, then delete again.`;
     case "moved":
       return `${name}'s workspace folder has changed on the gateway. Nothing was sent, and the folder box is cleared. Check what goes, then delete again.`;
     case "shared":
       return `${sharedLine(outcome.read) ?? "Another bot now uses this folder"}, so Clawtrate won't ask to remove its workspace folder. Nothing was sent. Check what goes, then delete again.`;
     case "changed":
-      return `${name} has changed on the gateway since you looked. Nothing was sent. Check what goes, then delete again.`;
+      return `${name} has changed on ${at} since you looked. Nothing was sent. Check what goes, then delete again.`;
     case "files":
       return `Clawtrate can't remove ${name}'s folder now. Nothing was sent. Check what goes, then delete again.`;
   }

@@ -31,9 +31,24 @@ export function accountName(
   account: GatewayAccount,
   accounts: Pick<AccountsState, "labels" | "accounts">,
 ): string {
+  // An account the engine names in its own words goes by them everywhere.
+  if (account.title !== undefined) return account.title;
   const provider = providerName(account.provider);
   const { label, id } = accountParts(account, accounts);
   return `${provider}${label ? ` · ${label}` : ""}${id ? ` ${id}` : ""}`;
+}
+
+/**
+ * An account's name inside a sentence. The engine's own title for a plan starts lower-case there,
+ * "finishes on your ChatGPT plan"; a name the person gave keeps its own.
+ */
+export function accountInSentence(
+  account: GatewayAccount,
+  accounts: Pick<AccountsState, "labels" | "accounts">,
+): string {
+  const name = accountName(account, accounts);
+  const plan = account.title !== undefined && account.title !== account.label;
+  return plan ? name.charAt(0).toLowerCase() + name.slice(1) : name;
 }
 
 /**
@@ -88,16 +103,21 @@ const CONNECTED = "Connected";
 
 /**
  * The state word for an account, as the gateway's status gives it (section
- * 4): nothing for `ok` and `static`; "Needs sign-in" for `missing`; an expiry
+ * 4): nothing for `ok` and `static`; "Needs sign-in" for `missing` (and the
+ * engine's `not-found`); an expiry
  * only for a kind the gateway cannot renew by itself (a `token`). A sign-in
  * that still works has no tone, its expiry plain words: amber only once it has
- * run out.
+ * run out. On the engine (`engine`), an agent that couldn't be checked says so.
  */
 export function stateWord(
   account: GatewayAccount,
   now: number,
+  engine = false,
 ): { tone: "warn" | "danger" | null; word: string } {
-  if (account.status === "missing") return { tone: "warn", word: "Needs sign-in" };
+  if (engine && account.status === "unchecked")
+    return { tone: "warn", word: uncheckedLine(account) };
+  if (account.status === "missing" || account.status === "not-found")
+    return { tone: "warn", word: "Needs sign-in" };
   if (account.type === "token" && account.status === "expired")
     return { tone: "danger", word: "Expired" };
   if (account.type === "token" && account.status === "expiring") {
@@ -110,6 +130,57 @@ export function stateWord(
     };
   }
   return { tone: null, word: CONNECTED };
+}
+
+/**
+ * On the engine, an account whose agent's program couldn't be looked at: nothing is known of it,
+ * so nothing is offered but to look again.
+ */
+function uncheckedLine(account: GatewayAccount): string {
+  return `Couldn't check ${uncheckedAgent(account)}.`;
+}
+
+/** The agent an engine's account runs through, as a person reads it. */
+export const uncheckedAgent = (account: GatewayAccount): string =>
+  ENGINE_AGENT_NAMES[account.provider] ?? providerName(account.provider);
+
+/**
+ * On the engine, why an account can't answer: its agent's program isn't on `computer` (the one
+ * its bots run on), isn't signed in, or couldn't be checked. Null for one that can.
+ */
+export function engineState(account: GatewayAccount, computer: string): string | null {
+  if (account.status === "unchecked") return uncheckedLine(account);
+  if (account.status === "not-found") return `Not on ${computer}`;
+  if (account.status === "missing") return "Not signed in";
+  return null;
+}
+
+/** The engine's agents, as a person reads them: the engine client's `AGENT_NAMES`. */
+export const ENGINE_AGENT_NAMES: Readonly<Record<string, string>> = {
+  codex: "Codex",
+  claude: "Claude Code",
+};
+
+/**
+ * On the engine, the line under Create while it is off for want of an account that can answer:
+ * nothing chosen (`chosen` null), or the account chosen can't answer. Null otherwise.
+ */
+export function engineCreateLine(
+  chosen: GatewayAccount | null,
+  anyReady: boolean,
+  computer: string,
+): string | null {
+  if (chosen === null)
+    return anyReady
+      ? "Choose what this bot runs on."
+      : `Neither Claude Code nor Codex is ready on ${computer} yet.`;
+  const agent = ENGINE_AGENT_NAMES[chosen.provider] ?? providerName(chosen.provider);
+  if (chosen.status === "missing")
+    return `${agent} isn't signed in on ${computer}, so it can't run this bot.`;
+  if (chosen.status === "not-found")
+    return `${agent} isn't on ${computer}, so it can't run this bot.`;
+  if (chosen.status === "unchecked") return uncheckedLine(chosen);
+  return null;
 }
 
 /** How old a lock's evidence is, against the connection it is shown on. */
@@ -433,6 +504,9 @@ export function effortFor(model: CatalogModel | undefined, keep?: string | null)
   return levels[Math.floor((levels.length - 1) / 2)]!;
 }
 
+/** Under an agent's default in a model menu, the model it runs now: "GPT A today". */
+export const todayNote = (name: string): string => `${name} today`;
+
 /** A level as shown: "Low". */
 export function levelWord(level: string | null): string {
   if (!level) return "Not offered";
@@ -470,4 +544,25 @@ export function firstNewBotAccount(
 ): string | null {
   const named = defaultAccount(accounts);
   return named && shared.some((account) => account.id === named) ? named : null;
+}
+
+/**
+ * New bot on the engine, where it can't make a bot yet: the link to the engine dropped, this
+ * device may not make bots, or the agents are still being looked for. `computer` is where the
+ * bots run as the engine named it ("this Mac", or the computer's name for a paired app).
+ */
+export function engineWaitLine(
+  why: "reconnecting" | "no-manage" | "looking",
+  computer: string | undefined,
+  platform: string | null,
+): string {
+  const where = computer ?? "this computer";
+  if (why === "looking") return "Looking for Claude Code and Codex…";
+  if (why === "reconnecting")
+    return where.startsWith("this ")
+      ? "Reconnecting. This carries on by itself."
+      : `Reconnecting to ${where}. This carries on by itself.`;
+  const device =
+    platform === "macOS" ? "This Mac" : platform === "Windows" ? "This PC" : "This device";
+  return `${device} can't make bots on ${where}. To change that, add it again there with a new setup code.`;
 }

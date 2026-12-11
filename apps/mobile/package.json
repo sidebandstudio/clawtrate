@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@clawtrate/core": "workspace:*",
+    "@clawtrate/engine-client": "workspace:*",
     "@clawtrate/ui": "workspace:*",
     "@expo-google-fonts/figtree": "0.4.1",
     "@expo-google-fonts/jetbrains-mono": "0.4.1",

@@ -27,6 +27,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { AgentLogo } from "../AgentLogo.tsx";
+import { engineAgentLogo } from "../agent-logos.ts";
 import { useBridge } from "../bridge.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
@@ -47,6 +49,7 @@ import { ClaudePlanOffer } from "./ClaudePlanOffer.tsx";
 import { Connect } from "./Connect.tsx";
 import { ModelAllowedLine } from "./ModelAllowedLine.tsx";
 import { BotFastMode } from "./FastModeSwitch.tsx";
+import { BotAskFirst } from "./AskFirstSwitch.tsx";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { UpdateOpenClawNote } from "./UpdateOpenClaw.tsx";
 import { copyOffer, copyUnavailable } from "./copy-words.ts";
@@ -61,6 +64,7 @@ import { NameChanges } from "./NameLine.tsx";
 import { JobRow } from "./JobRow.tsx";
 import { AdminBar, CommandBlock, GrantedBar, Note, StateDot, useGranted, Wait } from "./parts.tsx";
 import {
+  accountInSentence,
   accountName,
   bindingWord,
   clock,
@@ -76,6 +80,7 @@ import {
   providerName,
   stateWord,
 } from "./words.ts";
+import { engineMachine } from "../format.ts";
 
 /** How often the Account page reads the order: 4 s after the lock command was copied, else 30 s. */
 export const WATCH_MS = 4_000;
@@ -210,6 +215,7 @@ export function BotSettings({
   const rootRef = useRef<HTMLDivElement>(null);
   const granted = useGranted(connection);
   const admin = connection.canAdmin;
+  const engine = connection.engine === true;
   const binding = accounts.bindings.find((each) => each.botId === bot.id) ?? null;
   // "View more" for the bot's model, and for Change account's provider: each read when opened
   // and held by this screen only.
@@ -242,7 +248,7 @@ export function BotSettings({
   const placement = usePlacement(
     bot.id,
     connection,
-    visible && (view === "main" || view === "runs"),
+    !engine && visible && (view === "main" || view === "runs"),
   );
   const nameOf = (id: string) => bots.find((each) => each.id === id)?.name ?? id;
   // The gateway desktop's failed prepare, kept while these settings live for this bot on this
@@ -395,14 +401,15 @@ export function BotSettings({
   const onAccountPage = visible && (view === "account" || view === "lock");
   const connected = connection.status === "connected";
   useEffect(() => {
-    if (!onAccountPage || !connected) return;
+    // The engine keeps no account order: there is no lock to read.
+    if (!onAccountPage || !connected || engine) return;
     void bridge.send({ type: "checkLock", botId: bot.id }).catch(() => {});
     const timer = setInterval(
       () => void bridge.send({ type: "checkLock", botId: bot.id }).catch(() => {}),
       watching && word !== "locked" ? WATCH_MS : CHECK_MS,
     );
     return () => clearInterval(timer);
-  }, [onAccountPage, connected, watching, word, bot.id, bridge]);
+  }, [onAccountPage, connected, engine, watching, word, bot.id, bridge]);
 
   // A change of lock state is announced once; a background read never moves focus.
   const lastWord = useRef(word);
@@ -535,7 +542,8 @@ export function BotSettings({
     );
   }
 
-  const runsOnRow = (
+  // Where a bot runs is the gateway's machines: the engine runs every bot on its own computer.
+  const runsOnRow = !engine && (
     <RunsOnRow
       botName={name}
       read={placement.read}
@@ -553,7 +561,8 @@ export function BotSettings({
     const failed = accounts.status === "error";
     return (
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
-        {failed ? (
+        {/* The engine keeps no account binding: nothing is waited for. */}
+        {engine ? null : failed ? (
           <div className="work-empty">
             <span className="empty-mark">
               <WarnIcon />
@@ -590,7 +599,11 @@ export function BotSettings({
           onDelete={onDeleteBot}
           onDuplicate={onDuplicateBot}
           onExport={onExportBot}
-          duplicateReason={copyUnavailable(name, copyOffer(connection, info))}
+          duplicateReason={copyUnavailable(
+            name,
+            copyOffer(connection, info),
+            engineMachine(connection),
+          )}
         />
       </div>
     );
@@ -643,6 +656,8 @@ export function BotSettings({
           ? who
           : "";
     const wordText = bindingWord(binding, age);
+    // On the engine, the logo of the agent the bot's account runs through, beside its name.
+    const agent = engine ? engineAgentLogo(account?.provider ?? binding.provider ?? "") : null;
     const model =
       binding.mode === "waiting" ? null : (binding.model ?? defaultRef(accounts)?.model ?? null);
     // Where the page shown was read: a restored copy has the same bot ids.
@@ -700,26 +715,42 @@ export function BotSettings({
               type="button"
               className="b-open"
               data-bs="account"
-              aria-label={`Account: ${label ? `${label}, ` : ""}${wordText}. Open.`}
+              aria-label={`Account: ${[label, engine ? null : wordText].filter(Boolean).join(", ")}. Open.`}
               onClick={() => go("account")}
             >
-              <span>Account</span>
-              <span className="b-open-value">
-                {label && (
-                  <span className="b-ellipsis" title={label}>
-                    {label}
-                  </span>
-                )}
-                <span
-                  className="b-state"
-                  data-tone={word === "stale" || word === "no-account" ? "warn" : undefined}
-                  data-testid="account-word"
-                >
-                  {word === "locked" && <LockIcon />}
-                  {(word === "stale" || word === "no-account") && <WarnIcon />}
-                  {wordText}
+              {engine ? (
+                // The account's name is never cut: it wraps, under "Account" when it doesn't fit
+                // beside it. Bound or locked is the gateway's account binding: not said here.
+                <span className="b-open-body">
+                  <span>Account</span>
+                  {label && (
+                    <span className="b-open-value">
+                      {agent && <AgentLogo logo={agent} className="b-value-logo" />}
+                      <span>{label}</span>
+                    </span>
+                  )}
                 </span>
-              </span>
+              ) : (
+                <>
+                  <span>Account</span>
+                  <span className="b-open-value">
+                    {label && (
+                      <span className="b-ellipsis" title={label}>
+                        {label}
+                      </span>
+                    )}
+                    <span
+                      className="b-state"
+                      data-tone={word === "stale" || word === "no-account" ? "warn" : undefined}
+                      data-testid="account-word"
+                    >
+                      {word === "locked" && <LockIcon />}
+                      {(word === "stale" || word === "no-account") && <WarnIcon />}
+                      {wordText}
+                    </span>
+                  </span>
+                </>
+              )}
               <ChevronIcon />
             </button>
           </div>
@@ -742,8 +773,10 @@ export function BotSettings({
                   const was = binding.effort;
                   const effort = effortFor(row, was);
                   if (was && levels.length > 0 && !levels.includes(was) && effort) {
+                    // On the engine a model goes by its name (rule 18).
+                    const named = (engine && row?.name) || next;
                     setEffortNote(
-                      `Effort is now ${levelWord(effort)}: ${next} doesn't offer ${levelWord(was)}.`,
+                      `Effort is now ${levelWord(effort)}: ${named} doesn't offer ${levelWord(was)}.`,
                     );
                     setTimeout(() => setEffortNote(null), 4000);
                   }
@@ -752,11 +785,13 @@ export function BotSettings({
                 onEffort={(effort) => void saveEffort({ provider, model }, effort)}
               />
             </div>
-            <p className="b-hint" id="b-model-line">
-              {error ??
-                effortNote ??
-                `${who}'s models, as the gateway lists them. Which ones ${binding.mode === "account" ? "this account" : "an account"} may use is ${who}'s decision.`}
-            </p>
+            {(error ?? effortNote ?? !engine) && (
+              <p className="b-hint" id="b-model-line">
+                {error ??
+                  effortNote ??
+                  `${who}'s models, as the gateway lists them. Which ones ${binding.mode === "account" ? "this account" : "an account"} may use is ${who}'s decision.`}
+              </p>
+            )}
           </>
         )}
         {binding.mode === "default-model" && (
@@ -774,12 +809,16 @@ export function BotSettings({
             <UpdateOpenClawNote />
           </>
         )}
-        {/* A model the gateway confirms fast mode does nothing for shows no switch. */}
-        {rowFor(accounts, provider, model, mainModels)?.supportsFast !== false && (
+        {/* A model the gateway confirms fast mode does nothing for shows no switch; on the engine,
+            only a model whose list says it can run fast shows one. */}
+        {(engine
+          ? rowFor(accounts, provider, model, mainModels)?.supportsFast === true
+          : rowFor(accounts, provider, model, mainModels)?.supportsFast !== false) && (
           <BotFastMode
             binding={binding}
             gatewayDefault={accounts.defaults?.fast ?? null}
             admin={admin}
+            model={(engine && rowFor(accounts, provider, model, mainModels)?.name) || model || ""}
             save={async (on) => {
               await bridge.invoke({
                 type: "setBotFastMode",
@@ -788,6 +827,22 @@ export function BotSettings({
                 stamp: await screenStamp(bridge, shownOn),
               });
               announce(on ? "Fast mode on" : "Fast mode off");
+            }}
+          />
+        )}
+        {engine && (
+          <BotAskFirst
+            name={name}
+            permissions={bot.permissions}
+            admin={admin}
+            save={async (permissions) => {
+              await bridge.invoke({
+                type: "setBotPermissions",
+                botId: bot.id,
+                permissions,
+                stamp: await screenStamp(bridge, shownOn),
+              });
+              announce(permissions === "ask" ? "Ask before changes on" : "Ask before changes off");
             }}
           />
         )}
@@ -804,7 +859,11 @@ export function BotSettings({
           onDelete={onDeleteBot}
           onDuplicate={onDuplicateBot}
           onExport={onExportBot}
-          duplicateReason={copyUnavailable(name, copyOffer(connection, info))}
+          duplicateReason={copyUnavailable(
+            name,
+            copyOffer(connection, info),
+            engineMachine(connection),
+          )}
         />
         {foot}
       </div>
@@ -916,7 +975,7 @@ export function BotSettings({
         announce(
           toGateway
             ? `${name} now has no fixed account`
-            : `${name} now runs on ${target ? accountName(target, accounts) : chosen}`,
+            : `${name} now runs on ${target ? accountInSentence(target, accounts) : chosen}`,
         );
         if (saveAttempt.current === attempt) go("account");
       } catch (failure) {
@@ -948,8 +1007,10 @@ export function BotSettings({
           gatewayLine={gatewayLine(accounts, binding.provider, binding.model, { bot: name })}
           now={now}
           keptToo
+          engine={engine ? { computer: connection.computer ?? "this computer" } : null}
         />
-        {admin && (
+        {/* Connecting one is the gateway's sign-in: the engine has none yet. */}
+        {admin && !engine && (
           <ul className="b-choices" style={{ marginTop: 12 }}>
             <li>
               <button
@@ -1000,8 +1061,8 @@ export function BotSettings({
           <Note icon={<ClockIcon />}>
             <p>
               {toGateway
-                ? `A run in progress finishes on ${was ? accountName(was, accounts) : "its account"}. From the next run ${name} has no fixed account.`
-                : `A run in progress finishes on ${was ? accountName(was, accounts) : "its account"}. The next run uses ${target ? accountName(target, accounts) : chosen}.`}
+                ? `A run in progress finishes on ${was ? accountInSentence(was, accounts) : "its account"}. From the next run ${name} has no fixed account.`
+                : `A run in progress finishes on ${was ? accountInSentence(was, accounts) : "its account"}. The next run uses ${target ? accountInSentence(target, accounts) : chosen}.`}
             </p>
           </Note>
         )}
@@ -1676,6 +1737,18 @@ export function BotSettings({
         </Note>,
       );
     page.push(changeButton("Change account", false));
+    // The engine keeps no order, lock or fallbacks: the account, its line, and Change account.
+    if (engine)
+      page.splice(
+        1,
+        Infinity,
+        account.detail && (
+          <p className="b-hint" key="detail">
+            {account.detail}
+          </p>
+        ),
+        changeButton("Change account", false),
+      );
   }
 
   return (

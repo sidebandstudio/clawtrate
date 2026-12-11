@@ -1,0 +1,328 @@
+// New bot's accounts on the engine: its subscriptions as accounts, each with the agent's default
+// model, and a bot made through one of them, against a real engine in this process.
+import { realpathSync } from "node:fs";
+import type { AgentLook } from "@clawtrate/agents";
+import { initialState, type ClawtrateState, type Transcript } from "@clawtrate/core";
+import type { Shell, ShellAgent, ShellSubscription } from "@clawtrate/engine/wire";
+import { describe, expect, it } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { LOOK_AGAIN_MS } from "../../engine/src/agents/setup.ts";
+import { ENGINE_AGENT_NAMES, engineState, firstBotModel } from "../../ui/src/bots/words.ts";
+import { foldAccounts } from "../src/fold/accounts.ts";
+import { welcomed } from "../src/fold/connection.ts";
+import { accountIdOf, AGENT_NAMES, DEFAULT_MODEL, defaultModelName } from "../src/index.ts";
+import { engine, peer, stamp, until } from "./engine.ts";
+
+const READ = { gatewayId: "engine", target: 1, connectedAt: 9 };
+
+const subscription = (
+  agent: ShellSubscription["agent"],
+  more: Partial<ShellSubscription> = {},
+): ShellSubscription => ({
+  id: agent,
+  agent,
+  name: "Default",
+  isDefault: true,
+  homeChanged: false,
+  limits: null,
+  out: null,
+  models: [],
+  modelsListed: false,
+  modelsAt: null,
+  ...more,
+});
+
+const agentRow = (agent: ShellAgent["agent"], more: Partial<ShellAgent> = {}): ShellAgent => ({
+  agent,
+  state: "ready",
+  models: [],
+  modelsListed: false,
+  modelsAt: null,
+  lookedAt: 1,
+  canInstall: false,
+  canSignIn: false,
+  installCommand: null,
+  signInCommand: null,
+  installing: false,
+  installUnfinished: false,
+  signingIn: false,
+  lastSignIn: null,
+  ...more,
+});
+
+const shellOf = (subscriptions: ShellSubscription[], agents: ShellAgent[]): Shell => ({
+  sequence: 1,
+  tasks: [],
+  bots: [],
+  subscriptions,
+  agents,
+});
+
+/** The state after a welcome from an engine on `computer`, to a client with `scopes`. */
+function welcomedOn(
+  computer: { host: string; os: string; arch: string } | undefined,
+  scopes: ("read" | "operate" | "manage" | "owner")[] = ["read", "operate", "manage", "owner"],
+): ClawtrateState {
+  const frame = {
+    t: "welcome" as const,
+    protocol: 1,
+    engineId: "engine",
+    startId: "s",
+    version: "0.0.0",
+    scopes,
+    ...(computer ? { computer } : {}),
+  };
+  return { ...initialState, connection: welcomed(initialState.connection, frame, 9) };
+}
+
+const MAC = { host: "studio", os: "macOS (Darwin 24.6.0)", arch: "arm64" };
+
+const replied = (transcript: Transcript | undefined, text: string) =>
+  transcript?.items.some(
+    (item) =>
+      item.role === "assistant" && item.blocks[0]?.kind === "text" && item.blocks[0].text === text,
+  ) === true;
+
+describe("accounts' words on the engine", () => {
+  const rows = (state: ClawtrateState) =>
+    state.accounts.accounts.map((each) => [each.id, each.title, each.detail, each.status]);
+
+  it("titles each default plan, a Max plan and a named subscription, said on the engine's computer", () => {
+    const shell = shellOf(
+      [
+        subscription("codex"),
+        subscription("claude"),
+        subscription("codex", { id: "w1", name: "Work", isDefault: false, home: "/w" }),
+      ],
+      [agentRow("codex", { plan: "plus" }), agentRow("claude")],
+    );
+    const state = foldAccounts(welcomedOn(MAC), shell, READ, 10);
+    expect(rows(state)).toEqual([
+      ["codex:codex", "Your ChatGPT plan", "Through Codex on this Mac.", "ok"],
+      ["claude:claude", "Your Claude plan", "Through Claude Code on this Mac.", "ok"],
+      ["codex:w1", "Work", "Through Codex on this Mac.", "ok"],
+    ]);
+
+    const max = shellOf(shell.subscriptions, [
+      agentRow("codex"),
+      agentRow("claude", { plan: "max" }),
+    ]);
+    const onMax = foldAccounts(state, max, READ, 11);
+    expect(onMax.accounts.accounts[1]?.title).toBe("Your Claude Max plan");
+    // A look under way reports no plan: the title stays until the look ends.
+    const looking = shellOf(shell.subscriptions, [
+      agentRow("codex"),
+      agentRow("claude", { state: "looking" }),
+    ]);
+    expect(foldAccounts(onMax, looking, READ, 12).accounts.accounts[1]?.title).toBe(
+      "Your Claude Max plan",
+    );
+  });
+
+  it("names the computer as this Mac or this PC to its owner, by its name to a paired app, and as this computer when not told", () => {
+    const where = (state: ClawtrateState) => state.connection.computer;
+    expect(where(welcomedOn(MAC))).toBe("this Mac");
+    expect(
+      where(welcomedOn({ host: "tower", os: "Windows (Windows_NT 10.0.26100)", arch: "x64" })),
+    ).toBe("this PC");
+    expect(where(welcomedOn(MAC, ["read", "operate"]))).toBe("studio");
+    expect(where(welcomedOn(undefined))).toBe("this computer");
+    // A computer with no name is never "Not on ".
+    expect(where(welcomedOn({ ...MAC, host: " " }, ["read", "operate"]))).toBe("this computer");
+
+    const shell = shellOf([subscription("claude")], [agentRow("claude")]);
+    const paired = foldAccounts(welcomedOn(MAC, ["read", "operate"]), shell, READ, 10);
+    expect(paired.accounts.accounts[0]?.detail).toBe("Through Claude Code on studio.");
+  });
+
+  it("tells a program that isn't there from one that isn't signed in", () => {
+    const shell = shellOf(
+      [subscription("codex"), subscription("claude")],
+      [agentRow("codex", { state: "not-found" }), agentRow("claude", { state: "not-signed-in" })],
+    );
+    const { accounts } = foldAccounts(welcomedOn(MAC), shell, READ, 10);
+    expect(accounts.accounts.map((each) => each.status)).toEqual(["not-found", "missing"]);
+    expect(accounts.accounts.map((each) => engineState(each, "this Mac"))).toEqual([
+      "Not on this Mac",
+      "Not signed in",
+    ]);
+    // Neither is offered to the first bot.
+    expect(firstBotModel(accounts, null)).toBeNull();
+    // New bot names the agents as the client does.
+    expect(ENGINE_AGENT_NAMES).toEqual(AGENT_NAMES);
+  });
+
+  it("stays ready when a subscription is added while a look runs: the new account takes its agent's state", () => {
+    const defaults = [subscription("codex"), subscription("claude")];
+    const ready = foldAccounts(
+      welcomedOn(MAC),
+      shellOf(defaults, [agentRow("codex"), agentRow("claude", { state: "not-signed-in" })]),
+      READ,
+      10,
+    );
+    expect(ready.accounts.status).toBe("ready");
+    const added = foldAccounts(
+      ready,
+      shellOf(
+        [...defaults, subscription("claude", { id: "w1", name: "Work", isDefault: false })],
+        [agentRow("codex", { state: "looking" }), agentRow("claude", { state: "looking" })],
+      ),
+      READ,
+      11,
+    );
+    expect(added.accounts.status).toBe("ready");
+    expect(added.accounts.accounts.map((each) => each.status)).toEqual([
+      "ok",
+      "missing",
+      "missing",
+    ]);
+  });
+});
+
+describe("accounts on the engine", () => {
+  it("lists each default subscription as an account with the agent's default model", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const accounts = await until(
+      me.client,
+      (state) => state.accounts.status === "ready" && state.accounts,
+    );
+
+    expect(accounts.modelsStatus).toBe("ready");
+    expect(accounts.readOn).toEqual({ ...stamp(me.client), connectedAt: expect.any(Number) });
+    expect(accounts.accounts.map((each) => [each.id, each.provider, each.status])).toEqual([
+      ["codex:codex", "codex", "ok"],
+      ["claude:claude", "claude", "ok"],
+    ]);
+    expect(accounts.models).toEqual([
+      expect.objectContaining({ provider: "codex", id: DEFAULT_MODEL, name: "Codex's default" }),
+      expect.objectContaining({
+        provider: "claude",
+        id: DEFAULT_MODEL,
+        name: "Claude Code's default",
+      }),
+    ]);
+    expect(defaultModelName("claude")).toBe("Claude Code's default");
+  });
+
+  it("makes a bot on an added subscription as New bot sends it, with no model, and it answers", async () => {
+    const { address, agent } = await engine([[{ type: "say", pieces: ["Hello", " there"] }]]);
+    const me = await peer(address);
+    const home = realpathSync(tempDir("engine-client-codex-"));
+    const { made } = await me.client.command("subscription.add", {
+      agent: "codex",
+      name: "Work",
+      home,
+    });
+    const added = accountIdOf({ agent: "codex", id: made[0]! });
+    const account = await until(me.client, (state) =>
+      state.accounts.accounts.find((each) => each.id === added),
+    );
+    expect(account).toMatchObject({ provider: "codex", label: "Work", status: "ok" });
+    expect(me.client.state.accounts.accounts).toHaveLength(3);
+
+    // New bot's own Create: the account, its provider and the one model it offers.
+    const { botId } = await me.apply({
+      type: "createBot",
+      name: "Ada",
+      avatar: null,
+      account: added,
+      provider: "codex",
+      model: DEFAULT_MODEL,
+      effort: null,
+      job: "Helps with the garden.",
+      stamp: stamp(me.client),
+    });
+    expect(me.client.bot(botId)).toMatchObject({
+      agent: "codex",
+      subscription: made[0],
+      model: null,
+    });
+    // An account named for another agent is refused before anything is sent.
+    await expect(
+      me.apply({
+        type: "createBot",
+        name: "Bea",
+        avatar: null,
+        account: added,
+        provider: "claude",
+        model: DEFAULT_MODEL,
+        effort: null,
+        stamp: stamp(me.client),
+      }),
+    ).rejects.toThrow("That account isn't listed any more.");
+
+    const { key } = await me.apply({ type: "createTask", botId, text: "Hi", label: "Garden" });
+    await me.apply({ type: "openSession", key });
+    await until(me.client, (state) => replied(state.transcripts[key], "Hello there"));
+    expect(agent.opened[0]).toMatchObject({ home });
+    expect(agent.opened[0]?.model).toBeUndefined();
+  });
+
+  it("reads the agents again for Refresh, and an agent not signed in can't be chosen first", async () => {
+    let found: AgentLook = { found: true, signedIn: false };
+    const { address, clock } = await engine([], { look: async () => found });
+    const me = await peer(address);
+    const codex = () =>
+      me.client.state.accounts.accounts.find((each) => each.id === "codex:codex")?.status;
+    await until(me.client, (state) => state.accounts.status === "ready");
+    expect(codex()).toBe("missing");
+    // First setup takes only an account that can run: the signed-out one is not offered.
+    expect(firstBotModel(me.client.state.accounts, "codex:codex")).toBeNull();
+
+    // A look a moment old is answered as it was: these are later.
+    found = { found: true, signedIn: true };
+    clock.advance(LOOK_AGAIN_MS);
+    await expect(me.apply({ type: "refreshAccounts" })).resolves.toBeUndefined();
+    await until(me.client, () => codex() === "ok");
+    expect(firstBotModel(me.client.state.accounts, "codex:codex")).toMatchObject({
+      account: { id: "codex:codex" },
+      model: DEFAULT_MODEL,
+    });
+
+    found = { found: false };
+    clock.advance(LOOK_AGAIN_MS);
+    await me.apply({ type: "findAccounts" });
+    await until(me.client, () => codex() === "not-found");
+  });
+
+  it("shows an agent whose look was cut short as unchecked, not missing, until a look again finds it", async () => {
+    let look: () => Promise<AgentLook> = async () => {
+      throw new Error("The look was cut short.");
+    };
+    const { address } = await engine([], { look: () => look() });
+    const me = await peer(address);
+    const codex = () => me.client.state.accounts.accounts.find((each) => each.id === "codex:codex");
+    await until(me.client, () => codex()?.status === "unchecked");
+    expect(engineState(codex()!, "this Mac")).toBe("Couldn't check Codex.");
+
+    look = async () => ({ found: true, signedIn: true });
+    await me.apply({ type: "refreshAccounts" });
+    await until(me.client, () => codex()?.status === "ok");
+  });
+
+  it("shows a turn that ended because the agent's program is missing as that failure", async () => {
+    const { address } = await engine([
+      [{ type: "end", outcome: "failed", failure: { kind: "not_found", message: "No codex." } }],
+    ]);
+    const me = await peer(address);
+    await until(me.client, (state) => state.accounts.status === "ready");
+    const { botId } = await me.apply({
+      type: "createBot",
+      name: "Ada",
+      avatar: null,
+      account: "codex:codex",
+      provider: "codex",
+      model: DEFAULT_MODEL,
+      effort: null,
+      job: "Helps.",
+      stamp: stamp(me.client),
+    });
+    const { key } = await me.apply({ type: "createTask", botId, text: "Hi", label: "Garden" });
+    await me.apply({ type: "openSession", key });
+    const run = await until(me.client, (state) =>
+      state.transcripts[key]?.runs.find((each) => each.state === "failed"),
+    );
+    expect(run.error).toEqual({ message: "No codex.", kind: "not-found" });
+  });
+});

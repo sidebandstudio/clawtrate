@@ -1,0 +1,251 @@
+// A task's name from its bot's own agent: asked once a task is named from its first message, and
+// again when a person asks. It never holds up the task's turns: the effect has a lane of its own.
+import { randomUUID } from "node:crypto";
+import type { AgentAdapter } from "@clawtrate/agents";
+import type { KeptModel } from "../agents/models.ts";
+import type { EngineRecord } from "../record.ts";
+import { checkHome } from "../subscriptions/record.ts";
+import type { BotSetup } from "../turns/runner.ts";
+import type { Message, Payload } from "../types.ts";
+import { REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
+import { cutAtWord, TITLE_MAX_CHARS } from "./commands.ts";
+
+/** At most this many name calls run at once, in a pool of their own; the rest wait in order. */
+export const NAME_CALLS_AT_ONCE = 2;
+
+/** The person's first message and the bot's first reply are each cut to this many characters. */
+export const NAME_FROM_CHARS = 2000;
+
+export type NameFailure = "empty" | "noModel" | "renamed" | "notSaved";
+export type NameOutcome =
+  { status: "renamed" | "unchanged"; name: string } | { status: "failed"; reason: NameFailure };
+
+export interface NamerOptions {
+  record: EngineRecord;
+  agents: ReadonlyMap<string, AgentAdapter>;
+  /** Undefined when the bot is gone. */
+  resolveBot(botId: string): Promise<BotSetup | undefined>;
+  /** The environment an agent's program runs with. */
+  env?: Readonly<Record<string, string>>;
+  now?: () => number;
+}
+
+export interface Namer {
+  /** `task.name`, which the first-message name queues. */
+  readonly handlers: Record<string, EffectHandler>;
+  /** The worker's pool for `task.name`, so slow calls never take a lane from anything else. */
+  readonly pools: Readonly<Record<string, number>>;
+  /** `task.name.again`, answered when its call ends; the signal ends it with nothing committed. */
+  readonly callers: Record<string, (payload: Payload, signal?: AbortSignal) => Promise<NameAnswer>>;
+  /** Ends every name call at once, without waiting; none touches the record after. */
+  close(): void;
+}
+
+type NameAnswer = { value: NameOutcome } | { refused: string };
+
+/**
+ * What the agent names the task from: what the person asked and how the bot began. In a task
+ * holding a conversation brought over, only what came after its last `fresh-start` line counts;
+ * every other line is passed over, as the engine's and never the person's or the bot's.
+ */
+function nameFrom(all: readonly Message[]): string | undefined {
+  const fresh = all.findLastIndex((message) => message.line?.kind === "fresh-start");
+  const messages = all.slice(fresh + 1);
+  const asked = messages.find((message) => message.role === "person");
+  if (asked === undefined || asked.text.trim() === "") return undefined;
+  const reply = messages.find(
+    (message) => message.role === "bot" && message.ordinal > asked.ordinal,
+  );
+  const said = `The person wrote:\n${cutAtWord(asked.text.trim(), NAME_FROM_CHARS)}`;
+  if (reply === undefined || reply.text.trim() === "") return said;
+  return `${said}\n\nThe bot replied:\n${cutAtWord(reply.text.trim(), NAME_FROM_CHARS)}`;
+}
+
+/** Settles as `work` does, or with "stopped" once `signal` aborts, whichever is first. */
+function unlessStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T | "stopped"> {
+  if (signal.aborted) return Promise.resolve("stopped");
+  let stop = (): void => {};
+  const stopped = new Promise<"stopped">((resolve) => {
+    stop = () => resolve("stopped");
+    signal.addEventListener("abort", stop, { once: true });
+  });
+  return Promise.race([work, stopped]).finally(() => signal.removeEventListener("abort", stop));
+}
+
+export function createNamer(options: NamerOptions): Namer {
+  const { record, agents, resolveBot, env = {}, now = Date.now } = options;
+  /** The call each task has in hand: a task's calls run one at a time. */
+  const calls = new Map<string, Promise<unknown>>();
+  /** How many names a person has typed for each task while this process runs. */
+  const typed = new Map<string, number>();
+  /** Each name call being asked of an agent, with what ends it. */
+  const asking = new Set<{ taskId: string; botId: string; stop: AbortController }>();
+  /** Set once the engine closes: no call is begun, and none touches the record again. */
+  let closed = false;
+
+  const stopWhere = (match: (call: { taskId: string; botId: string }) => boolean): void => {
+    for (const call of asking) if (match(call)) call.stop.abort();
+  };
+
+  const unsubscribe = record.subscribe((event) => {
+    const taskId = event.taskId ?? "";
+    if (event.kind === "task.titled" && event.payload.source === "person") {
+      typed.set(taskId, (typed.get(taskId) ?? 0) + 1);
+    } else if (event.kind === "task.deleted") {
+      typed.delete(taskId);
+      stopWhere((call) => call.taskId === taskId);
+    } else if (event.kind === "bot.purged") {
+      stopWhere((call) => call.botId === event.payload.botId);
+    }
+  });
+
+  const oneAtATime = <T>(taskId: string, work: () => Promise<T>): Promise<T> => {
+    const before = calls.get(taskId) ?? Promise.resolve();
+    const run = before.then(work, work);
+    const held = run.catch(() => {});
+    calls.set(taskId, held);
+    void held.then(() => {
+      if (calls.get(taskId) === held) calls.delete(taskId);
+    });
+    return run;
+  };
+
+  const NOT_SAVED: NameOutcome = { status: "failed", reason: "notSaved" };
+
+  /**
+   * Asks the bot's agent and commits its name. A press (`typedAt`: how many names the person had
+   * typed when it was pressed) replaces a name typed before it and yields to one typed since. The
+   * automatic call (no press) names only a task still called by its first message, checked when
+   * it begins and again before it commits. `given` ends the call; so do the task's deletion, its
+   * bot's purge and the engine's close, and a call ended so commits nothing.
+   */
+  const name = async (
+    taskId: string,
+    press: { typedAt: number } | undefined,
+    given?: AbortSignal,
+  ): Promise<NameOutcome> => {
+    if (closed || given?.aborted === true) return NOT_SAVED;
+    const found = record.view((state) => {
+      const task = state.task(taskId);
+      return task && { task, from: nameFrom(state.messages(taskId)) };
+    });
+    if (found === undefined) return NOT_SAVED;
+    if (press === undefined && found.task.titleSource !== "first-message") {
+      return { status: "failed", reason: "renamed" };
+    }
+    if (found.from === undefined) return { status: "failed", reason: "empty" };
+    const call = { taskId, botId: found.task.botId, stop: new AbortController() };
+    const { signal } = call.stop;
+    const stop = (): void => call.stop.abort();
+    given?.addEventListener("abort", stop, { once: true });
+    asking.add(call);
+    let answer: string | "stopped";
+    try {
+      const bot = await unlessStopped(resolveBot(found.task.botId), signal);
+      if (bot === "stopped") return NOT_SAVED;
+      const adapter = bot === undefined ? undefined : agents.get(bot.agent);
+      if (bot === undefined || adapter?.nameTask === undefined) {
+        return { status: "failed", reason: "noModel" };
+      }
+      // Under the bot's subscription, as its sessions run; never on a folder that moved or changed.
+      const subscription = record.view((state) =>
+        state.subscription(bot.subscription ?? bot.agent),
+      );
+      // The list a turn of the bot's goes by, so the agent can pick a light model from it.
+      const models = record.view((state) => {
+        const stored =
+          state.subscriptionState(bot.subscription ?? bot.agent)?.models ??
+          state.subscriptionState(bot.agent)?.models ??
+          null;
+        return stored === null ? undefined : (JSON.parse(stored) as KeptModel[]);
+      });
+      const report = (payload: Payload) =>
+        record.commit({
+          id: `${REPORT_ID_PREFIX}home:${randomUUID()}`,
+          kind: "subscription.home",
+          payload,
+          at: now(),
+        });
+      if (
+        bot.home !== undefined &&
+        (subscription === undefined || !checkHome(subscription, report))
+      ) {
+        return { status: "failed", reason: "noModel" };
+      }
+      const asked = adapter.nameTask({
+        text: found.from,
+        env,
+        ...(bot.home === undefined ? {} : { home: bot.home }),
+        cwd: bot.folder,
+        signal,
+        maxChars: TITLE_MAX_CHARS,
+        ...(bot.model === undefined ? {} : { model: bot.model }),
+        ...(models === undefined ? {} : { models }),
+      });
+      answer = await unlessStopped(asked, signal);
+    } catch {
+      return signal.aborted ? NOT_SAVED : { status: "failed", reason: "noModel" };
+    } finally {
+      asking.delete(call);
+      given?.removeEventListener("abort", stop);
+    }
+    // Ended: by the engine's close, after which the record is not touched, or with nothing to save.
+    if (answer === "stopped" || signal.aborted || closed) return NOT_SAVED;
+    const title = cutAtWord(answer, TITLE_MAX_CHARS);
+    // From here to the commit nothing is awaited, so no name can be typed in between.
+    if (press !== undefined && (typed.get(taskId) ?? 0) !== press.typedAt) {
+      return { status: "failed", reason: "renamed" };
+    }
+    const task = record.view((state) => state.task(taskId));
+    if (task === undefined) return NOT_SAVED;
+    if (press === undefined && task.titleSource !== "first-message") {
+      return { status: "failed", reason: "renamed" };
+    }
+    if (task.title === title) return { status: "unchanged", name: title };
+    try {
+      const { receipt } = record.commit({
+        id: `${REPORT_ID_PREFIX}name:${randomUUID()}`,
+        kind: "task.named",
+        payload: { taskId, title, overPerson: press !== undefined },
+        at: now(),
+      });
+      if (receipt.status !== "accepted") return NOT_SAVED;
+    } catch {
+      // Refused while the engine closes, too: the call is not run again.
+      return NOT_SAVED;
+    }
+    return { status: "renamed", name: title };
+  };
+
+  return {
+    pools: { "task.name": NAME_CALLS_AT_ONCE },
+    handlers: {
+      // Whatever the outcome, nothing is shown: a failure leaves the first-message name.
+      async "task.name"(effect) {
+        const taskId = String(effect.payload.taskId);
+        await oneAtATime(taskId, () => name(taskId, undefined));
+        return undefined;
+      },
+    },
+    callers: {
+      async "task.name.again"(payload, signal) {
+        const taskId = typeof payload.taskId === "string" ? payload.taskId : "";
+        if (record.view((state) => state.task(taskId)) === undefined) {
+          return { refused: "That task does not exist." };
+        }
+        // A name typed after this press, even while it waits behind another call, wins.
+        const press = { typedAt: typed.get(taskId) ?? 0 };
+        try {
+          return { value: await oneAtATime(taskId, () => name(taskId, press, signal)) };
+        } catch {
+          return { value: NOT_SAVED };
+        }
+      },
+    },
+    close() {
+      closed = true;
+      unsubscribe();
+      stopWhere(() => true);
+    },
+  };
+}

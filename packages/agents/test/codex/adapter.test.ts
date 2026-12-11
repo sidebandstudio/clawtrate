@@ -1,0 +1,591 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+import { CodexAdapter, type AgentEvent, type RequestEvent } from "../../src/index.ts";
+import { CODEX_HOME_VARIABLE, TOOL_SERVER_TOKEN_VARIABLE } from "../../src/codex/launch.ts";
+import { OWN_SETTING_WARNING } from "../../src/codex/notifications.ts";
+import { FILES_ARE_YOURS } from "../../src/files.ts";
+import { HEADERS, pictureCases } from "../pictures.ts";
+import { closed, ended, normalize, openAtTurnEnd, playCodex, recordedText } from "./replay.ts";
+
+const turn = (text: string) => ({ turnId: "turn-1", text, files: [] });
+type Frame = Record<string, unknown>;
+const asked = (event: AgentEvent): event is RequestEvent =>
+  event.type === "request" && event.status === "open";
+
+describe("the Codex adapter", () => {
+  it("plays a simple turn and reports Codex's own session id", async () => {
+    const play = playCodex("simple");
+    const session = await play.open({ instructions: "Answer briefly." });
+    const threadId = "01a0d5eb-f0c0-7481-a417-5e8871805cbc";
+    // With the model Codex said it started the conversation on; it said no effort or tier.
+    expect(play.events.list[0]).toEqual({
+      type: "session",
+      status: "ready",
+      agentSessionId: threadId,
+      model: "gpt-6-luna",
+    });
+    expect(play.sent.find((frame) => frame.method === "thread/start")?.params).toMatchObject({
+      developerInstructions: "Answer briefly.",
+    });
+
+    await session.startTurn(turn(recordedText(play.recording, "turn/start")));
+    expect(await play.events.until(ended)).toEqual({
+      type: "turn_ended",
+      turnId: "turn-1",
+      outcome: "finished",
+    });
+    expect(play.events.of("message").at(-1)).toMatchObject({
+      text: "fixture simple ok",
+      streaming: false,
+    });
+    await play.events.until(closed);
+    play.player.finish();
+    expect(openAtTurnEnd(play.events.list)).toEqual([]);
+  });
+
+  it("starts a conversation with the start text and puts a turn's note ahead of the person's words", async () => {
+    const note = "<clawtrate-note>\nToday is Monday, December 7, 2026.\n</clawtrate-note>";
+    // Compared with the recording as the person's words alone; what was sent is checked below.
+    const withoutNote = (frame: unknown): unknown => {
+      const copy = normalize(frame) as { method?: string; params?: { input?: { text: string }[] } };
+      const first = copy.method === "turn/start" ? copy.params?.input?.[0] : undefined;
+      if (first?.text.startsWith(`${note}\n\n`)) first.text = first.text.slice(note.length + 2);
+      return copy;
+    };
+    const play = playCodex("simple", { normalize: withoutNote });
+    const session = await play.open({ instructions: "You are Ada, a bot in Clawtrate." });
+    const text = recordedText(play.recording, "turn/start");
+    await session.startTurn({ ...turn(text), context: note });
+    await play.events.until(ended);
+    await play.events.until(closed);
+    play.player.finish();
+    expect(play.sent.find((frame) => frame.method === "thread/start")?.params).toMatchObject({
+      developerInstructions: "You are Ada, a bot in Clawtrate.",
+    });
+    const started = play.sent.find((frame) => frame.method === "turn/start")?.params;
+    expect(started?.input).toEqual([
+      { type: "text", text: `${note}\n\n${text}`, text_elements: [] },
+    ]);
+    expect(JSON.stringify(play.events.list)).not.toContain("clawtrate-note");
+  });
+
+  it("asks before a command and passes the answer through", async () => {
+    const play = playCodex("tool_call_read_only_on_request");
+    const session = await play.open({ permissionMode: "ask" });
+    await session.startTurn(turn(recordedText(play.recording, "turn/start")));
+    const request = (await play.events.until(asked)) as RequestEvent;
+    expect(request.kind).toBe("approval");
+    expect(request.options.map((option) => option.id)).toEqual([
+      "accept",
+      "acceptForSession",
+      "decline",
+      "cancel",
+    ]);
+    await session.respond({ requestId: request.id, answer: { optionId: "accept" } });
+    expect(await play.events.until(ended)).toMatchObject({ outcome: "finished" });
+    expect(play.events.of("work_item").at(-1)).toMatchObject({
+      kind: "command",
+      status: "completed",
+    });
+    await play.events.until(closed);
+    play.player.finish();
+    expect(openAtTurnEnd(play.events.list)).toEqual([]);
+  });
+
+  it("sends a stop asked before the turn started only once Codex says it started", async () => {
+    // This recording ran in a sandbox mode this adapter does not offer (workspace write, never
+    // ask), so its turn/start's approvalPolicy and sandboxPolicy are left out of the comparison.
+    const withoutPolicy = (frame: unknown) => {
+      const copy = normalize(frame) as { method?: string; params?: Record<string, unknown> };
+      if (copy.method === "turn/start") {
+        delete copy.params!.approvalPolicy;
+        delete copy.params!.sandboxPolicy;
+      }
+      return copy;
+    };
+    const play = playCodex("turn_interrupt", {
+      holdAt: ["turn/started"],
+      normalize: withoutPolicy,
+    });
+    const session = await play.open();
+    await session.startTurn(turn(recordedText(play.recording, "turn/start")));
+    await play.player.reached("turn/started");
+    await session.interruptTurn();
+    expect(play.sent.map((frame) => frame.method)).not.toContain("turn/interrupt");
+    play.player.release("turn/started");
+    expect(await play.events.until(ended)).toMatchObject({ outcome: "stopped" });
+    expect(play.sent.at(-1)?.method).toBe("turn/interrupt");
+    // What the comparison left out, as this adapter sent it: the default mode's policies.
+    expect(play.sent.find((frame) => frame.method === "turn/start")?.params).toMatchObject({
+      approvalPolicy: "never",
+      sandboxPolicy: { type: "dangerFullAccess" },
+    });
+    await play.events.until(closed);
+    play.player.finish();
+  });
+
+  it("steers a running turn", async () => {
+    const play = playCodex("message_steering");
+    const session = await play.open();
+    await session.startTurn(turn(recordedText(play.recording, "turn/start")));
+    await session.steerTurn({ text: recordedText(play.recording, "turn/steer") });
+    expect(await play.events.until(ended)).toMatchObject({ outcome: "finished" });
+    const finals = play.events.of("message").filter((message) => !message.streaming);
+    expect(finals.map((message) => message.text)).toEqual([
+      "steering fixture initial response",
+      "steering fixture observed",
+    ]);
+    await play.events.until(closed);
+    play.player.finish();
+  });
+
+  it("answers Codex's question, proven only against a plan-mode turn it did not cause", async () => {
+    // The one recording with a question comes from a turn in Codex's plan mode, which this adapter
+    // never starts (the protocol at rust-v0.171.0 has no field for it). So this shows the question
+    // and its answer handled as Codex sends them; it does not show Codex asking outside plan mode.
+    const withoutPlanMode = (frame: unknown) => {
+      const copy = normalize(frame) as { method?: string; params?: Record<string, unknown> };
+      if (copy.method === "turn/start") delete copy.params!.collaborationMode;
+      return copy;
+    };
+    const play = playCodex("plan_questions", { normalize: withoutPlanMode });
+    const session = await play.open({ permissionMode: "read-only" });
+    await session.startTurn(turn(recordedText(play.recording, "turn/start")));
+    const question = (await play.events.until(asked)) as RequestEvent;
+    expect(question).toMatchObject({
+      kind: "question",
+      prompt: "Should this fixture prefer strict schemas or UI flexibility?",
+    });
+    expect(question.options.map((option) => option.id)).toEqual([
+      "Strict schemas (Recommended)",
+      "UI flexibility",
+      "decline",
+    ]);
+    await session.respond({
+      requestId: question.id,
+      answer: { optionId: "Strict schemas (Recommended)" },
+    });
+    expect(await play.events.until(ended)).toMatchObject({ outcome: "finished" });
+    await play.events.until(closed);
+    play.player.finish();
+  });
+
+  it("resumes a conversation by Codex's session id in a new process", async () => {
+    const play = playCodex("provider_thread_resume");
+    const first = await play.open({ instructions: "Answer briefly." });
+    const { agentSessionId } = play.events.list[0] as { agentSessionId: string };
+    await first.startTurn(turn(recordedText(play.recording, "turn/start", 1)));
+    await play.events.until(closed);
+
+    const second = await play.open({ resumeSessionId: agentSessionId, instructions: "Again." });
+    expect(play.launches).toHaveLength(2);
+    expect(play.sent.find((frame) => frame.method === "thread/resume")?.params).toMatchObject({
+      threadId: agentSessionId,
+      developerInstructions: "Again.",
+    });
+    await second.startTurn({
+      ...turn(recordedText(play.recording, "turn/start", 2)),
+      turnId: "turn-2",
+    });
+    expect(
+      await play.events.until((event) => ended(event) && event.turnId === "turn-2"),
+    ).toMatchObject({
+      outcome: "finished",
+    });
+    // The second process ends too.
+    await play.events.until(
+      (event) => closed(event) && play.events.list.filter(closed).length === 2,
+    );
+    play.player.finish();
+  });
+
+  it("declines a file change", async () => {
+    // Hand-made: no recording has a declined file change.
+    const play = playCodex("file_change_declined");
+    const session = await play.open({ permissionMode: "ask" });
+    await session.startTurn(turn("Write hello to notes.txt."));
+    const request = (await play.events.until(asked)) as RequestEvent;
+    await session.respond({ requestId: request.id, answer: { optionId: "decline" } });
+    expect(await play.events.until(ended)).toMatchObject({ outcome: "finished" });
+    // The declined change still names its file, marked as not applied.
+    expect(play.events.of("work_item").at(-1)).toMatchObject({
+      kind: "file_change",
+      status: "failed",
+      changes: [{ path: "<workspace>/notes.txt", kind: "made", applied: false }],
+    });
+    expect(play.events.of("request").at(-1)).toMatchObject({ status: "answered" });
+    await play.events.until(closed);
+    play.player.finish();
+  });
+
+  it("reports each file a patch made, changed, removed or moved, one outside the folder too", async () => {
+    // Hand-made: no recording has a patch that does all of these.
+    const play = playCodex("file_changes");
+    const session = await play.open();
+    await session.startTurn(turn("Tidy the notes."));
+    expect(await play.events.until(ended)).toMatchObject({ outcome: "finished" });
+    const items = play.events.of("work_item");
+    expect(items.map((item) => item.status)).toEqual(["running", "completed"]);
+    expect(items.at(-1)).toMatchObject({
+      kind: "file_change",
+      changes: [
+        { path: "<workspace>/notes.txt", kind: "made" },
+        { path: "<workspace>/plan.md", kind: "changed" },
+        { path: "<workspace>/old.txt", kind: "removed" },
+        { path: "<workspace>/draft.md", kind: "removed" },
+        { path: "<workspace>/final.md", kind: "made" },
+        { path: "/elsewhere/outside.txt", kind: "changed" },
+      ],
+    });
+    await play.events.until(closed);
+    play.player.finish();
+  });
+
+  it("ends a turn on a usage limit with its reset time, and settles what it left open", async () => {
+    // Hand-made: no recording has a usage limit.
+    const play = playCodex("usage_limit");
+    const session = await play.open();
+    await session.startTurn(turn("Summarise the notes."));
+    expect(await play.events.until(ended)).toEqual({
+      type: "turn_ended",
+      turnId: "turn-1",
+      outcome: "failed",
+      failure: {
+        kind: "usage_limit",
+        resetsAt: new Date(1790310000 * 1000).toISOString(),
+        message: "You've hit your usage limit.",
+      },
+    });
+    expect(play.events.of("message").at(-1)).toMatchObject({ text: "Reading", streaming: false });
+    expect(openAtTurnEnd(play.events.list)).toEqual([]);
+    await play.events.until(closed);
+    play.player.finish();
+  });
+
+  it("reports the limits Codex sends, and nothing again while they stay the same", async () => {
+    // Hand-made: the update comes during the turn that then fails on the limit.
+    const play = playCodex("usage_limit");
+    const session = await play.open();
+    await session.startTurn(turn("Summarise the notes."));
+    await play.events.until(ended);
+    await play.events.until(closed);
+    play.player.finish();
+    expect(play.events.of("limits")).toEqual([
+      {
+        type: "limits",
+        limits: {
+          windows: [
+            {
+              id: "primary",
+              usedPercent: 100,
+              resetsAt: new Date(1790310000 * 1000).toISOString(),
+              windowMinutes: 300,
+            },
+            {
+              id: "secondary",
+              usedPercent: 41,
+              resetsAt: new Date(1790900000 * 1000).toISOString(),
+              windowMinutes: 10080,
+            },
+          ],
+          plan: "plus",
+        },
+      },
+    ]);
+  });
+
+  it("gives limits sent while opening to its listener, then each update as sent, none empty", async () => {
+    // Hand-made: the first update arrives before the conversation is started.
+    const play = playCodex("limits_at_open");
+    const session = await play.open();
+    await session.startTurn(turn("Say hi."));
+    await play.events.until(ended);
+    await play.events.until(closed);
+    play.player.finish();
+    const fiveHour = (usedPercent: number) => ({
+      id: "primary",
+      usedPercent,
+      resetsAt: new Date(1790310000 * 1000).toISOString(),
+      windowMinutes: 300,
+    });
+    const weekly = {
+      id: "secondary",
+      usedPercent: 40,
+      resetsAt: new Date(1790900000 * 1000).toISOString(),
+      windowMinutes: 10080,
+    };
+    expect(play.events.of("limits")).toEqual([
+      { type: "limits", limits: { windows: [fiveHour(20), weekly], plan: "plus" } },
+      { type: "limits", limits: { windows: [fiveHour(30)] } },
+    ]);
+  });
+
+  it("passes on Codex's warnings and a tool server that failed to start, nothing for one that started", async () => {
+    // Hand-made from what Codex sends: the vendored protocol has no type for either notification.
+    const play = playCodex("program_notices");
+    const session = await play.open();
+    await session.startTurn(turn("Say hi."));
+    await play.events.until(ended);
+    await play.events.until(closed);
+    play.player.finish();
+    // Said while the conversation started, before anyone listened. The warning about the
+    // feature the adapter's own setting turns on is not passed on; the other is.
+    expect(play.events.of("notice")).toEqual([
+      {
+        type: "notice",
+        notice: {
+          kind: "warning",
+          text: "The model in /srv/person/settings/config.toml is not offered; using the default.",
+        },
+      },
+      { type: "notice", notice: { kind: "tool_server_failed", name: "docs" } },
+    ]);
+    // The recording holds both.
+    const warnings = play.recording.entries.flatMap((entry) => {
+      const frame = "frame" in entry ? (entry.frame as { method?: string; params?: unknown }) : {};
+      const said = frame.params as { message?: string } | undefined;
+      return frame.method === "warning" ? [said?.message ?? ""] : [];
+    });
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]?.startsWith(OWN_SETTING_WARNING)).toBe(true);
+  });
+
+  it("starts Codex with its home set to the session's, on top of the environment as given", async () => {
+    const play = playCodex("simple");
+    const home = "/tmp/codex-adapter-test-home";
+    await play.open({ env: { PATH: "/usr/bin", [CODEX_HOME_VARIABLE]: "/elsewhere" }, home });
+    expect(play.launches[0]!.env).toEqual({ PATH: "/usr/bin", [CODEX_HOME_VARIABLE]: home });
+
+    const without = playCodex("simple");
+    await without.open({ env: { PATH: "/usr/bin" } });
+    expect(without.launches[0]!.env).toEqual({ PATH: "/usr/bin" });
+  });
+
+  it("ends the turn when the process ends, settles it, and never shows the tool server's token", async () => {
+    // Hand-made: no recording has the process ending mid-turn. Its command names the token.
+    const token = "tok-hand-made-secret";
+    const play = playCodex("process_ended");
+    const session = await play.open({
+      permissionMode: "ask",
+      env: { PATH: "/usr/bin" },
+      toolServer: { url: "http://127.0.0.1:4100/mcp", bearerToken: token },
+    });
+    await session.startTurn(turn("Check the tool server answers."));
+    expect(await play.events.until(ended)).toMatchObject({
+      outcome: "failed",
+      failure: { kind: "process_ended" },
+    });
+    await play.events.until(closed);
+    play.player.finish();
+
+    expect(openAtTurnEnd(play.events.list)).toEqual([]);
+    expect(play.events.of("work_item").at(-1)).toMatchObject({ status: "interrupted" });
+    expect(play.events.of("request").at(-1)).toMatchObject({ status: "dismissed" });
+    expect(play.events.of("work_item")[0]!.title).toContain("Bearer [hidden]");
+    expect(JSON.stringify(play.events.list)).not.toContain(token);
+
+    const [launch] = play.launches;
+    expect(launch).toEqual({
+      command: "codex",
+      args: [
+        "app-server",
+        "-c",
+        'mcp_servers.clawtrate.url="http://127.0.0.1:4100/mcp"',
+        "-c",
+        `mcp_servers.clawtrate.bearer_token_env_var="${TOOL_SERVER_TOKEN_VARIABLE}"`,
+        "-c",
+        `shell_environment_policy.set.${TOOL_SERVER_TOKEN_VARIABLE}=""`,
+        // Asking: every approval of a tool call comes as an elicitation naming its server.
+        "-c",
+        "features.tool_call_mcp_elicitation=true",
+      ],
+      cwd: "<workspace>",
+      env: { PATH: "/usr/bin", [TOOL_SERVER_TOKEN_VARIABLE]: token },
+    });
+  });
+
+  it("stops the turn and the process when the session closes mid-turn", async () => {
+    const play = playCodex("process_ended", { holdAt: ["item/commandExecution/requestApproval"] });
+    const session = await play.open({ permissionMode: "ask" });
+    await session.startTurn(turn("Check the tool server answers."));
+    await play.player.reached("item/commandExecution/requestApproval");
+    await session.close();
+    expect(play.events.list.slice(-2)).toEqual([
+      { type: "turn_ended", turnId: "turn-1", outcome: "stopped" },
+      {
+        type: "session",
+        status: "closed",
+        agentSessionId: "019a0000-0000-7000-8000-000000000003",
+        model: "gpt-6-luna",
+      },
+    ]);
+    expect(openAtTurnEnd(play.events.list)).toEqual([]);
+    expect(play.stops()).toBe(1);
+  });
+
+  it("offers only the permission modes Codex enforces", async () => {
+    const adapter = new CodexAdapter({ version: "1.2.3", start: () => expect.fail("started") });
+    expect(adapter.capabilities()).toEqual({
+      canSteer: true,
+      canResumeAfterRestart: true,
+      permissionModes: ["read-only", "ask", "full-access"],
+      hasSpeedOption: true,
+    });
+    await expect(
+      adapter.openSession({ cwd: "/", instructions: "", env: {}, permissionMode: "auto-edit" }),
+    ).rejects.toThrow('Codex does not offer the permission mode "auto-edit"');
+  });
+
+  describe("a person's files", () => {
+    // Made-up bytes in a folder of this test's own.
+    const folder = mkdtempSync(join(tmpdir(), "codex-files-test-"));
+    afterAll(() => rmSync(folder, { recursive: true, force: true }));
+    const write = (name: string, bytes: Buffer) => {
+      writeFileSync(join(folder, name), bytes);
+      return join(folder, name);
+    };
+    const picture = { path: write("photo.png", HEADERS.png(640, 480)), mimeType: "image/png" };
+    const notes = { path: write("notes.txt", Buffer.from("notes\n")), mimeType: "text/plain" };
+    const drawing = {
+      path: write("drawing.svg", Buffer.from("<svg/>")),
+      mimeType: "image/svg+xml",
+    };
+    const named = (...files: { path: string }[]) =>
+      `<attached-files>${FILES_ARE_YOURS} The person attached: ` +
+      files
+        .map((file) => `"${file.path.split("/").at(-1)}" at ${JSON.stringify(file.path)}`)
+        .join("; ") +
+      "</attached-files>";
+    const line = named(notes, drawing);
+    /** Compared with the recording as the person's words alone; what was sent is checked after. */
+    const asRecorded = (method: string) => (frame: unknown) => {
+      const copy = normalize(frame) as { method?: string; params?: { input?: Frame[] } };
+      if (copy.method !== method || copy.params?.input === undefined) return copy;
+      copy.params.input = copy.params.input
+        .filter((item) => item.type === "text")
+        .map((item) => ({
+          ...item,
+          text: String(item.text).replace(/^<attached-files>.*\n\n/, ""),
+        }));
+      return copy;
+    };
+
+    it("sends a picture as a picture and names any other file ahead of the words", async () => {
+      const play = playCodex("simple", { normalize: asRecorded("turn/start") });
+      const session = await play.open();
+      const text = recordedText(play.recording, "turn/start");
+      await session.startTurn({ ...turn(text), files: [picture, notes, drawing] });
+      await play.events.until(ended);
+      await play.events.until(closed);
+      play.player.finish();
+      expect(play.sent.find((frame) => frame.method === "turn/start")?.params?.input).toEqual([
+        { type: "text", text: `${line}\n\n${text}`, text_elements: [] },
+        { type: "localImage", path: picture.path },
+      ]);
+    });
+
+    it("names a picture past the size limit or with a cut header by its path", async () => {
+      const cases = pictureCases().map((each) => ({ ...each, path: write(each.name, each.bytes) }));
+      const play = playCodex("simple", { normalize: asRecorded("turn/start") });
+      const session = await play.open();
+      const text = recordedText(play.recording, "turn/start");
+      await session.startTurn({ ...turn(text), files: cases });
+      await play.events.until(ended);
+      await play.events.until(closed);
+      play.player.finish();
+      const others = cases.filter((each) => !each.picture);
+      expect(play.sent.find((frame) => frame.method === "turn/start")?.params?.input).toEqual([
+        { type: "text", text: `${named(...others)}\n\n${text}`, text_elements: [] },
+        ...cases
+          .filter((each) => each.picture)
+          .map((each) => ({ type: "localImage", path: each.path })),
+      ]);
+    });
+
+    it("carries a steer's files into the running turn", async () => {
+      const play = playCodex("message_steering", { normalize: asRecorded("turn/steer") });
+      const session = await play.open();
+      await session.startTurn(turn(recordedText(play.recording, "turn/start")));
+      const text = recordedText(play.recording, "turn/steer");
+      await session.steerTurn({ text, files: [picture, notes, drawing] });
+      expect(await play.events.until(ended)).toMatchObject({ outcome: "finished" });
+      await play.events.until(closed);
+      play.player.finish();
+      expect(play.sent.find((frame) => frame.method === "turn/steer")?.params?.input).toEqual([
+        { type: "text", text: `${line}\n\n${text}`, text_elements: [] },
+        { type: "localImage", path: picture.path },
+      ]);
+    });
+
+    const links = [
+      { taskId: "task-1", name: "Plan" },
+      { taskId: "task-2", name: "Notes" },
+    ];
+    const linked =
+      "<linked-tasks>The person linked tasks you may read with read_task: " +
+      '"Plan" with task_id "task-1"; "Notes" with task_id "task-2"</linked-tasks>';
+    /** Compared with the recording as the person's words alone. */
+    const wordsOnly = (method: string) => (frame: unknown) => {
+      const copy = normalize(frame) as { method?: string; params?: { input?: Frame[] } };
+      if (copy.method !== method || copy.params?.input === undefined) return copy;
+      copy.params.input = copy.params.input.map((item) => ({
+        ...item,
+        text: String(item.text).replace(/^(?:<attached-files>.*\n\n)?<linked-tasks>.*\n\n/, ""),
+      }));
+      return copy;
+    };
+
+    /** Compared with the recording as the words alone, with the lines a command has after them. */
+    const afterWords = (method: string) => (frame: unknown) => {
+      const copy = normalize(frame) as { method?: string; params?: { input?: Frame[] } };
+      if (copy.method !== method || copy.params?.input === undefined) return copy;
+      copy.params.input = copy.params.input.map((item) => ({
+        ...item,
+        text: String(item.text).replace(/\n\n<attached-files>[^]*$/, ""),
+      }));
+      return copy;
+    };
+
+    it("names the tasks the person linked after the files and ahead of the words", async () => {
+      const play = playCodex("simple", { normalize: wordsOnly("turn/start") });
+      const session = await play.open();
+      const text = recordedText(play.recording, "turn/start");
+      await session.startTurn({ ...turn(text), files: [notes], links });
+      await play.events.until(ended);
+      await play.events.until(closed);
+      play.player.finish();
+      expect(play.sent.find((frame) => frame.method === "turn/start")?.params?.input).toEqual([
+        { type: "text", text: `${named(notes)}\n\n${linked}\n\n${text}`, text_elements: [] },
+      ]);
+    });
+
+    it("names a command's files and links after its words, which go first as written", async () => {
+      const play = playCodex("simple", { normalize: afterWords("turn/start") });
+      const session = await play.open();
+      const text = recordedText(play.recording, "turn/start");
+      await session.startTurn({ ...turn(text), files: [notes], links, command: true });
+      await play.events.until(ended);
+      await play.events.until(closed);
+      play.player.finish();
+      expect(play.sent.find((frame) => frame.method === "turn/start")?.params?.input).toEqual([
+        { type: "text", text: `${text}\n\n${named(notes)}\n\n${linked}`, text_elements: [] },
+      ]);
+    });
+
+    it("carries a steer's links into the running turn", async () => {
+      const play = playCodex("message_steering", { normalize: wordsOnly("turn/steer") });
+      const session = await play.open();
+      await session.startTurn(turn(recordedText(play.recording, "turn/start")));
+      const text = recordedText(play.recording, "turn/steer");
+      await session.steerTurn({ text, links });
+      expect(await play.events.until(ended)).toMatchObject({ outcome: "finished" });
+      await play.events.until(closed);
+      play.player.finish();
+      expect(play.sent.find((frame) => frame.method === "turn/steer")?.params?.input).toEqual([
+        { type: "text", text: `${linked}\n\n${text}`, text_elements: [] },
+      ]);
+    });
+  });
+});

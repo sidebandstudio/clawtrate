@@ -187,18 +187,20 @@ function showGatewayBot(dataDir: string): void {
  * (F-562), as a person starts: the development gateway's own bot `main` is out of view beside
  * Juniper, the Main Bot, and the other bots. `gatewayBot: "shown"` turns it on.
  * `e2e/gateway-bot.spec.ts` checks the default.
+ *
+ * A host on the engine (`CLAWTRATE_ENGINE` in `env`) takes no data folder: `dataDir` is null.
  */
 export function startHost(
   instance: string,
   staticDir: string,
-  dataDir: string,
+  dataDir: string | null,
   options: {
     readOnly?: boolean;
     env?: Record<string, string>;
     gatewayBot?: "shown" | "default";
   } = {},
 ) {
-  if (options.gatewayBot === "shown") showGatewayBot(dataDir);
+  if (options.gatewayBot === "shown" && dataDir !== null) showGatewayBot(dataDir);
   const gated: Gated = gatedSpawn(
     spawn,
     process.execPath,
@@ -213,8 +215,7 @@ export function startHost(
       instance,
       "--static-dir",
       staticDir,
-      "--data-dir",
-      dataDir,
+      ...(dataDir === null ? [] : ["--data-dir", dataDir]),
       // A host pinned to the read tier: it never asks for more access.
       ...(options.readOnly ? ["--read-only"] : []),
     ],

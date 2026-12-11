@@ -20,7 +20,7 @@ import {
   reloadCommand,
   STRIP_ACTION_WORDS,
   STRIP_BUTTON_HEIGHT,
-  STRIP_DETAIL_LABEL,
+  detailLabel,
   STRIP_HEIGHT,
   stripDetail,
   stripFor,
@@ -42,6 +42,7 @@ import { S, stacked, useTheme } from "../theme/index.ts";
 import { useReduceMotion } from "./motion.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { Dot, lineHeight, Txt, type DotTone } from "./ui.tsx";
+import { engineMachine } from "../../../../packages/ui/src/format.ts";
 
 /** Remember each task's drop for the lifetime of the shell. */
 export function useTaskSync(state: ClawtrateState) {
@@ -200,7 +201,7 @@ export function StatusStrip({
     <Pressable
       testID="status-strip-detail-toggle"
       accessibilityRole="button"
-      accessibilityLabel={STRIP_DETAIL_LABEL}
+      accessibilityLabel={detailLabel(engineMachine(state.connection))}
       accessibilityState={{ expanded: open }}
       accessibilityValue={open ? undefined : { text: "collapsed" }}
       onPress={() => setOpen((was) => !was)}
@@ -336,7 +337,7 @@ export function StatusStrip({
       {message && open && (
         <ScrollView
           testID="status-strip-detail"
-          accessibilityLabel={STRIP_DETAIL_LABEL}
+          accessibilityLabel={detailLabel(engineMachine(state.connection))}
           style={{
             maxHeight: height * DETAIL_MAX_SHARE,
             borderRadius: S["radius-md"],

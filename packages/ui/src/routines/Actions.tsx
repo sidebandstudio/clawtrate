@@ -16,7 +16,7 @@ import {
 } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CopyValue } from "../AccessBar.tsx";
-import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { useBridge, useClawtrateState, useEngineMachine } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { Note } from "../bots/parts.tsx";
 import { ChevronIcon } from "../icons.tsx";
@@ -25,6 +25,7 @@ import { screenStamp, type ShownStamp } from "../stamp.ts";
 import { draftOf } from "./draft.ts";
 import { notSentDelete, notSentNote, runNoteWords, switchNote, type RunNote } from "./refusals.ts";
 import { viewerZone, when, zoneCity } from "./schedule.ts";
+import { atStart } from "../format.ts";
 
 export function canAdmin(connection: ConnectionState, info: HostInfo): boolean {
   return connection.status === "connected" && connection.canAdmin && !info.readOnly;
@@ -269,6 +270,9 @@ export function DeleteRoutine({
   onDeleted: () => void;
 }) {
   const bridge = useBridge();
+  // On the engine, the machine the routine is on, named where the gateway was.
+  const on = useEngineMachine();
+  const who = on === undefined ? "The gateway" : atStart(on);
   const [opened] = useState(shown);
   const [status, setStatus] = useState<"idle" | "deleting" | "unknown" | "checking" | "present">(
     "idle",
@@ -335,8 +339,8 @@ export function DeleteRoutine({
           <Note tone="warn" testId="delete-check">
             <p role="status">
               {needsCheck
-                ? "The gateway didn't answer. This routine may have been deleted."
-                : "The gateway still lists this routine. The delete may still arrive."}
+                ? `${who} didn't answer. This routine may have been deleted.`
+                : `${who} still lists this routine. The delete may still arrive.`}
               {error && ` Couldn't check: ${error}`}
             </p>
           </Note>
@@ -485,6 +489,8 @@ function ZoneDialog({
   // A rewrite names the gateway the routines were read from; the engine refuses
   // a write for another (routines.ts `blocked`).
   const connection = useClawtrateState().connection;
+  const on = useEngineMachine();
+  const who = on === undefined ? "The gateway" : atStart(on);
   // The stamp as the dialog opened, identity and target together: a change of either since then
   // refuses a rewrite. Opened before the identity was known, Save stays off until it is reopened.
   const [stamp] = useState(() => gatewayStamp(connection));
@@ -522,9 +528,14 @@ function ZoneDialog({
           );
         else if (current)
           notes.push(
-            `The gateway lists a different schedule for ${routine.name}. The change may still arrive.`,
+            `${who} lists a different schedule for ${routine.name}. The change may still arrive.`,
           );
-        else notes.push(`The gateway no longer lists ${routine.name}.`);
+        else
+          notes.push(
+            on === undefined
+              ? `The gateway no longer lists ${routine.name}.`
+              : `${routine.name} is no longer on ${on}.`,
+          );
       } catch {
         unresolved.push(entry);
       }
@@ -559,7 +570,7 @@ function ZoneDialog({
       setResult({
         changed: [],
         notes: [
-          `The gateway has ${omitted} more of ${botName}'s routines than Clawtrate can list, so nothing was changed.`,
+          `${who} has ${omitted} more of ${botName}'s routines than Clawtrate can list, so nothing was changed.`,
         ],
         pending: [],
       });
@@ -674,7 +685,7 @@ function ZoneDialog({
               ? `Changes ${changes.map((each) => each.name).join(", ")}.`
               : "No routines would change to this time zone."}
             {left.length > 0 &&
-              ` Leaves ${left.map((each) => each.name).join(", ")} as they are: their schedule has no zone or was set on the gateway.`}
+              ` Leaves ${left.map((each) => each.name).join(", ")} as they are: ${on === undefined ? "their schedule has no zone or was set on the gateway." : "their schedule has no time zone."}`}
           </p>
         </div>
         <footer className="b-foot">

@@ -1,0 +1,148 @@
+// `bot.purged` on the socket: where a bot deleted for good left its folder, told to the
+// connections that manage, before the shell that no longer lists the bot.
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { mkdirSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { tempDir } from "../../../../test/temp-dir.ts";
+import {
+  botEffectHandlers,
+  ENGINE_PROTOCOL,
+  type EngineRecord,
+  type Scope,
+  type TrashPlace,
+} from "../../src/index.ts";
+import { testRecord } from "../helpers.ts";
+import { connect, manualClock, owner, serve, type Frame, type Peer } from "../socket.ts";
+
+/** A session the record holds with `scopes`, and its token; the record is served after. */
+function session(record: EngineRecord, scopes: Scope[]): string {
+  const token = randomBytes(32).toString("base64url");
+  const rows = record.deviceRows();
+  rows.setSharing(true);
+  rows.insert({
+    id: randomUUID(),
+    name: scopes.join(" "),
+    scopes,
+    tokenHash: createHash("sha256").update(token).digest("hex"),
+    host: null,
+    createdAt: 0,
+    lastSeenAt: 0,
+    claimed: true,
+    pushAddress: null,
+  });
+  return token;
+}
+
+/** A peer that follows the shell, once its first shell has come. */
+async function following(peer: Peer): Promise<Peer> {
+  peer.send({ t: "follow", stream: "shell" });
+  while ((await peer.next()).t !== "shell");
+  return peer;
+}
+
+async function device(port: number, token: string): Promise<Peer> {
+  const peer = await connect(port);
+  peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
+  expect((await peer.next()).t).toBe("welcome");
+  return following(peer);
+}
+
+/**
+ * What a peer was sent, up to the answer to a ping it sends now, of the bot: each `bot.purged`,
+ * and for each shell whether it lists the bot.
+ */
+async function told(peer: Peer, botId: string): Promise<Frame[]> {
+  peer.send({ t: "ping" });
+  const seen: Frame[] = [];
+  for (let frame = await peer.next(); frame.t !== "pong"; frame = await peer.next()) {
+    if (frame.t === "bot.purged") seen.push(frame);
+    if (frame.t === "shell") {
+      const bots = frame.bots as { id: string }[];
+      seen.push({ shell: bots.some((bot) => bot.id === botId) });
+    }
+  }
+  return seen;
+}
+
+/** An engine whose bots' folders go to `trash`, the owner, a `manage` device and a reader. */
+async function engine(trash?: TrashPlace) {
+  const record = testRecord();
+  const root = tempDir("bots-");
+  const manager = session(record, ["read", "operate", "manage"]);
+  const reader = session(record, ["read"]);
+  const worker = record.startWorker({
+    handlers: botEffectHandlers(record, root, undefined, trash),
+  });
+  // The sessions were last seen at 0: a clock there keeps them current.
+  const { port } = await serve(record, { clock: manualClock() });
+  const me = await following(await owner(port));
+  let n = 0;
+  const command = async (kind: string, payload: Frame) => {
+    const id = `c-${++n}`;
+    me.send({ t: "command", id, kind, payload });
+    for (let frame = await me.next(); ; frame = await me.next()) {
+      if (frame.t === "result" && frame.id === id) {
+        expect(frame).toMatchObject({ ok: true });
+        return frame;
+      }
+    }
+  };
+  const { made } = await command("bot.create", {
+    name: "Notes",
+    job: "Keeps notes.",
+    agent: "codex",
+  });
+  const botId = (made as string[])[0] as string;
+  await worker.drain();
+  await command("bot.remove", { botId });
+  await worker.drain();
+  const peers = {
+    me,
+    manager: await device(port, manager),
+    reader: await device(port, reader),
+  };
+  for (const peer of Object.values(peers)) await told(peer, botId);
+  return {
+    root,
+    botId,
+    peers,
+    async purge() {
+      await command("bot.purge", { botId });
+      await worker.drain();
+    },
+  };
+}
+
+describe("bot.purged", () => {
+  // The purge's command leaves the bot listed (as removed) until the frame; the shell after it
+  // no longer lists it.
+  const listed = { shell: true };
+  const gone = { shell: false };
+
+  it("tells the owner and a manage device the folder went to the Trash, before the shell drops the bot", async () => {
+    const home = tempDir("home-");
+    mkdirSync(join(home, ".Trash"));
+    const e = await engine({ platform: "darwin", home, env: {} });
+    await e.purge();
+    const purged = { t: "bot.purged", botId: e.botId, folder: "trash" };
+    expect(await told(e.peers.me, e.botId)).toEqual([listed, purged, gone]);
+    expect(await told(e.peers.manager, e.botId)).toEqual([listed, purged, gone]);
+    expect(await told(e.peers.reader, e.botId)).toEqual([listed, gone]);
+    expect(readdirSync(join(home, ".Trash"))).toEqual([e.botId]);
+  });
+
+  it("says the folder was deleted where there is no Trash", async () => {
+    const home = tempDir("home-");
+    for (const trash of [undefined, { platform: "darwin" as const, home, env: {} }]) {
+      const e = await engine(trash);
+      await e.purge();
+      const purged = { t: "bot.purged", botId: e.botId, folder: "deleted" };
+      expect(await told(e.peers.me, e.botId)).toEqual([listed, purged, gone]);
+      expect(await told(e.peers.manager, e.botId)).toEqual([listed, purged, gone]);
+      expect(await told(e.peers.reader, e.botId)).toEqual([listed, gone]);
+      expect(readdirSync(join(e.root, ".removed"))).toEqual([]);
+    }
+    expect(readdirSync(home)).toEqual([]);
+  });
+});

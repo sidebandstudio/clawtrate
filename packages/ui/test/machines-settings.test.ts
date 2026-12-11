@@ -1,0 +1,332 @@
+// Settings › Machines on the engine: a machine's state row follows its connection, for this Mac, a
+// machine added over SSH and a computer added with a setup code; and a failed removal says what
+// the frame says for its `at`. Every name is made up.
+import {
+  initialState,
+  type ClawtrateBridge,
+  type ConnectionState,
+  type FoundMachine,
+  type HostInfo,
+  type MachineResult,
+} from "@clawtrate/core";
+import type * as React from "react";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { BridgeProvider } from "../src/bridge.tsx";
+import { PhoneCodeSheet } from "../src/PhoneCodeSheet.tsx";
+import { removeFailed } from "../src/setup/machine-words.ts";
+import {
+  MachinePage,
+  machineCode,
+  MachinePhoneRow,
+  machinesOf,
+  refusalOf,
+  type Machine,
+  type Refused,
+} from "../src/setup/MachinesSection.tsx";
+import { joinedWith } from "../src/ThisMacPhone.tsx";
+
+vi.mock("react", async (importOriginal) => {
+  const react = await importOriginal<typeof React>();
+  return {
+    ...react,
+    useSyncExternalStore: <T>(
+      subscribe: (listener: () => void) => () => void,
+      get: () => T,
+      server?: () => T,
+    ) => react.useSyncExternalStore(subscribe, get, server ?? get),
+  };
+});
+
+beforeAll(() => vi.stubGlobal("document", { activeElement: null }));
+
+const base: ConnectionState = {
+  ...initialState.connection,
+  status: "connected",
+  gatewayUrl: "ws://127.0.0.1:1/ws",
+  gatewayId: "gw",
+  serverVersion: "1.0.0",
+  canWrite: true,
+  canAdmin: true,
+  engine: true,
+  computer: "this Mac",
+};
+const ENDED = {
+  status: "error" as const,
+  error: { code: "DEVICE_SESSION_ENDED", message: "", hint: null },
+};
+
+/** The app on the machine added over SSH, as the host shows it. */
+const onBox = (change: Partial<ConnectionState> = {}, revoked = false): ConnectionState => ({
+  ...base,
+  computer: "homelab",
+  otherComputer: { name: "homelab", host: "homelab", current: true, here: "this Mac" },
+  machine: { kept: { name: "homelab", current: true, revoked, removal: null }, run: null },
+  ...change,
+});
+/** The app on a computer added with a setup code. */
+const onCode = (change: Partial<ConnectionState> = {}): ConnectionState => ({
+  ...base,
+  computer: "studio",
+  otherComputer: { name: "studio", host: "studio.example.net", current: true, here: "this Mac" },
+  ...change,
+});
+
+const machine = (connection: ConnectionState, found: FoundMachine[] = []) =>
+  machinesOf(connection, found)[0]!;
+
+/** A machine's page, as drawn. */
+function page(connection: ConnectionState, shown: Machine = machine(connection)) {
+  const bridge = {
+    info: { kind: "desktop", version: "1.0.0" } as HostInfo,
+    getState: () => ({ ...initialState, connection }),
+    subscribe: () => () => {},
+    send: () => new Promise(() => {}),
+    invoke: () => new Promise(() => {}),
+  } as unknown as ClawtrateBridge;
+  return renderToStaticMarkup(
+    createElement(BridgeProvider, {
+      bridge,
+      children: createElement(MachinePage, {
+        machine: shown,
+        connection,
+        here: "this Mac",
+        hereState: null,
+        other: shown.kind === "here" ? null : (connection.otherComputer ?? null),
+        onDetails: null,
+        onRemove: () => {},
+        onClose: () => {},
+      }),
+    }),
+  ).replaceAll("&#x27;", "'");
+}
+
+describe("a machine's state row", () => {
+  it("this Mac: where its bots work, and no Remove", () => {
+    const html = page(base);
+    expect(html).toContain("Bots work while this Mac is on.");
+    expect(html).not.toContain("Remove");
+  });
+
+  it("over SSH: connected over SSH or Tailscale, can't reach it with Try now, not connected with Connect again", () => {
+    expect(page(onBox())).toContain("Connected · over SSH");
+    const tailnet: FoundMachine = {
+      name: "homelab",
+      from: ["ssh", "tailscale"],
+      windows: false,
+      online: null,
+    };
+    expect(page(onBox(), machine(onBox(), [tailnet]))).toContain("Connected · over Tailscale");
+
+    const trying = page(onBox({ status: "reconnecting" }));
+    expect(trying).toContain("Can't reach homelab<");
+    expect(trying).toContain("Clawtrate keeps trying. Your bots keep running there.");
+    expect(trying).toContain(">Try now<");
+    expect(trying).not.toContain("Connected ·");
+
+    // Let go there, by the engine's error or the host's word.
+    for (const ended of [page(onBox(ENDED)), page(onBox({ status: "reconnecting" }, true))]) {
+      expect(ended).toContain("This Mac is no longer connected to homelab");
+      expect(ended).toContain("It was removed there, or went unused for 30 days.<");
+      expect(ended).not.toContain("setup code");
+      expect(ended).toContain(">Connect again<");
+    }
+    expect(page(onBox())).toContain(">Remove Clawtrate from homelab…<");
+
+    // Kept, but not the one in use: nothing is known of its connection.
+    const kept = machinesOf(
+      {
+        ...base,
+        machine: {
+          kept: { name: "homelab", current: false, revoked: false, removal: null },
+          run: null,
+        },
+      },
+      [],
+    )[1]!;
+    const idle = page(base, kept);
+    expect(idle).toContain(">Not in use<");
+    expect(idle).not.toContain("settings-card-dot");
+  });
+
+  it("with a setup code: connected with a setup code, can't reach it, not connected with Paste a setup code", () => {
+    expect(page(onCode())).toContain("Connected · with a setup code");
+    expect(page(onCode({ status: "reconnecting" }))).toContain(">Try now<");
+    const ended = page(onCode(ENDED));
+    expect(ended).toContain("This Mac is no longer connected to studio");
+    expect(ended).toContain(
+      "It was removed there, or went unused for 30 days. To use it again, paste a new setup code.",
+    );
+    expect(ended).toContain(">Paste a setup code<");
+    expect(page(onCode())).toContain(">Remove studio from this Mac…<");
+  });
+
+  it("lists where the bots live first, and the others with Switch", () => {
+    expect(machinesOf(onBox(), []).map(({ kind, current }) => [kind, current])).toEqual([
+      ["ssh", true],
+      ["here", false],
+    ]);
+    // A machine kept after a failed removal is no longer in use, and shown as not connected.
+    const kept = machinesOf(
+      {
+        ...base,
+        machine: {
+          kept: {
+            name: "homelab",
+            current: false,
+            revoked: true,
+            removal: { state: "remove-failed" },
+          },
+          run: null,
+        },
+      },
+      [],
+    );
+    expect(kept.map(({ kind, current, state }) => [kind, current, state])).toEqual([
+      ["here", true, null],
+      ["ssh", false, "ended"],
+    ]);
+  });
+});
+
+describe("a failed removal", () => {
+  const failed = (at: string) =>
+    removeFailed({ state: "remove-failed", at } as MachineResult, "homelab");
+
+  it("says it couldn't reach the machine when nothing answered, claiming nothing of what is there", () => {
+    for (const at of ["reach", "no-answer"])
+      expect(failed(at)).toBe("Couldn't reach homelab to remove Clawtrate.");
+  });
+
+  it("says it couldn't remove Clawtrate for every other at", () => {
+    for (const at of ["running", "service", "root", "home", "link", "program"])
+      expect(failed(at)).toBe(
+        "Couldn't remove Clawtrate from homelab. It's still installed there, and your bots keep running.",
+      );
+  });
+});
+
+describe("an SSH machine's phone", () => {
+  /** Drawn with `connection`, the way the page draws it. */
+  const drawn = (element: React.ReactElement, connection: ConnectionState = onBox()) =>
+    renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge: {
+          info: { kind: "desktop", version: "1.0.0" } as HostInfo,
+          getState: () => ({ ...initialState, connection }),
+          subscribe: () => () => {},
+        } as unknown as ClawtrateBridge,
+        children: element,
+      }),
+    ).replaceAll("&#x27;", "'");
+  const row = (stop: ReturnType<typeof refusalOf> | null, asking = false) =>
+    drawn(
+      createElement(MachinePhoneRow, { name: "homelab", stop, asking, busy: asking, onPress() {} }),
+    );
+  const LINK = "clawtrate://pair?host=homelab.example.com&code=MADEUPCODEABCDEFGHIJ";
+  const made = {
+    kind: "made" as const,
+    link: LINK,
+    expiresAtMs: Date.UTC(2026, 11, 10, 14, 46),
+    host: "homelab.example.com",
+    codeId: "code-homelab",
+  };
+  const iPhone = { codeId: "code-homelab", deviceId: "device-iphone", name: "iPhone" };
+
+  it("asks with Make a code, which reads Making a code… while one is made, and shows no link on the row", () => {
+    const idle = row(null);
+    expect(idle).toContain("Makes a setup code for homelab.<");
+    expect(idle).toContain(">Make a code<");
+    const asking = row(null, true);
+    expect(asking).toContain(">Making a code…<");
+    expect(asking).toContain('aria-disabled="true"');
+    expect(asking).not.toContain("clawtrate://");
+  });
+
+  it.each<[Refused | "failed", string, string]>([
+    [
+      "no-phone",
+      "Your phone can't reach homelab yet. Check that Tailscale is on and signed in on homelab, then press Try again.",
+      "Try again",
+    ],
+    ["not-installed", "Clawtrate isn't installed on homelab any more.", "Install again"],
+    [
+      "not-running",
+      "Clawtrate isn't running on homelab. Press Try again to start it there.",
+      "Try again",
+    ],
+    ["phone-code-failed", "Couldn't make a code for your phone. Press Try again.", "Try again"],
+    ["failed", "Couldn't make a code for your phone. Press Try again.", "Try again"],
+  ])(
+    "%s: the row's grey line in its words, with its one button where it is",
+    (state, line, button) => {
+      const html = row(refusalOf(state, "homelab"));
+      expect(html).toContain(
+        `<small role="alert" data-testid="machine-phone-stop">${line}</small>`,
+      );
+      expect(html).not.toContain("Makes a setup code");
+      expect(html).not.toContain("form-error");
+      expect(
+        html.match(
+          /<button type="button" class="button" data-variant="primary"[^>]*>([^<]*)</,
+        )?.[1],
+      ).toBe(button);
+    },
+  );
+
+  it("opens the shared sheet on the code its engine made, leading to its Tailscale name", () => {
+    expect(machineCode(made, "homelab")).toEqual({
+      link: LINK,
+      qr: LINK,
+      leads: { kind: "tailscale", host: "homelab.example.com" },
+      expiresAtMs: made.expiresAtMs,
+    });
+    const html = drawn(
+      createElement(PhoneCodeSheet, {
+        code: machineCode(made, "homelab"),
+        machine: "homelab",
+        joined: null,
+        onNewCode() {},
+        onRemove: async () => "removed" as const,
+        onClose() {},
+      }),
+    );
+    expect(html).toContain("Scan this with Clawtrate on your iPhone");
+    expect(html).toContain("It leads to homelab.example.com, a Tailscale name. Expires at ");
+  });
+
+  it("turns to panel 2 only for a phone that joined with the code on screen", () => {
+    const sheet = (connection: ConnectionState) =>
+      drawn(
+        createElement(PhoneCodeSheet, {
+          code: machineCode(made, "homelab"),
+          machine: "homelab",
+          joined: joinedWith(connection.joined, made.codeId),
+          onNewCode() {},
+          onRemove: async () => "removed" as const,
+          onClose() {},
+        }),
+        connection,
+      );
+    const joined = sheet(onBox({ joined: iPhone }));
+    expect(joined).toContain("iPhone is connected");
+    // The phone joins the machine's engine, so panel 2 names the machine.
+    expect(joined).toContain("It can do everything in Clawtrate on homelab.");
+    const other = sheet(onBox({ joined: { ...iPhone, codeId: "code-elsewhere" } }));
+    expect(other).not.toContain("is connected");
+    expect(other).toContain("Scan this with Clawtrate on your iPhone");
+    // A code its engine gave no id for: no phone is ever said to have joined with it.
+    expect(joinedWith(iPhone, undefined)).toBeNull();
+  });
+});
+
+describe("this computer with no name", () => {
+  it("is this Mac on a Mac, and this computer elsewhere", () => {
+    const { computer: _named, ...unnamed } = base;
+    expect(machinesOf(unnamed, [], "darwin")[0]!.name).toBe("this Mac");
+    expect(machinesOf(unnamed, [], "linux")[0]!.name).toBe("this computer");
+    expect(machinesOf(unnamed, [])[0]!.name).toBe("this computer");
+    expect(machinesOf(base, [], "linux")[0]!.name).toBe("this Mac");
+  });
+});

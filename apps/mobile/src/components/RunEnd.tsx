@@ -21,16 +21,20 @@ import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { AccessibilityInfo, AppState, findNodeHandle, Pressable, View } from "react-native";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { formatJson } from "../../../../packages/ui/src/cards/raw-format.ts";
-import { endingOf, turnErrorOf, type TurnErrorEnding } from "../../../../packages/ui/src/live.ts";
+import { engineMachine } from "../../../../packages/ui/src/format.ts";
+import { endingOf, type TurnErrorEnding } from "../../../../packages/ui/src/live.ts";
 import { scrubValue } from "../presentation/action-details.ts";
-import { COMPOSER_WORDS, refusalWords, sendWait } from "../presentation/composer.ts";
+import { refusalWords, sendWait, waitWords } from "../presentation/composer.ts";
 import {
   ENDING_WORDS as W,
+  onEngine,
+  turnErrorPlan,
   type RunLineRow,
   type StopNoteRow,
   type TurnErrorRow,
 } from "../presentation/endings.ts";
 import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
+import { notAvailable } from "../not-available.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { CodeBlock, copy } from "./ActionCard.tsx";
@@ -83,7 +87,7 @@ export function StopNote({ row }: { row: StopNoteRow }) {
 
 /** A failed run's Raw, once read: what it holds, scrubbed, or why it is not here. */
 function RunRaw({ read }: { read: RunRawRead | null }) {
-  const { redact } = useRuntime();
+  const { redact, engine } = useRuntime();
   if (!read) return <Txt color="text-muted">{W.reading}</Txt>;
   if (read.status === "available")
     return (
@@ -99,7 +103,9 @@ function RunRaw({ read }: { read: RunRawRead | null }) {
     <Txt testID="run-raw-state" size={S["text-sm"]} color="text-muted">
       {read.status === "too-large"
         ? W.tooLarge(W.holds[read.holds], read.chars, read.limit)
-        : W.notKept(read.holds ? W.holds[read.holds] : null)}
+        : engine && !read.holds
+          ? W.notKeptHere
+          : W.notKept(read.holds ? W.holds[read.holds] : null)}
     </Txt>
   );
 }
@@ -119,11 +125,13 @@ export function TurnError({
   onToggle: (open: boolean) => void;
 }) {
   const { c } = useTheme();
-  const { client, send, redact } = useRuntime();
+  const { client, send, redact, engine } = useRuntime();
   const [dismissed, setDismissed] = useState(false);
   const [rawOpen, setRawOpen] = useState(false);
   const [payloadOpen, setPayloadOpen] = useState(false);
-  const [read, setRead] = useState<RunRawRead | { status: "failed" } | null>(null);
+  const [read, setRead] = useState<
+    RunRawRead | { status: "failed" } | { status: "not-yet"; line: string } | null
+  >(null);
   const reading = useRef(false);
   const [retrying, setRetrying] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
@@ -158,7 +166,11 @@ export function TurnError({
       void send({ type: "readRunRaw", key: env.taskKey, runId: row.runId })
         .then(
           (answer) => mounted.current && setRead(answer ?? { status: "not-kept", holds: null }),
-          () => mounted.current && setRead({ status: "failed" }),
+          (error: unknown) => {
+            if (!mounted.current) return;
+            const line = notAvailable(W.raw, error);
+            setRead(line ? { status: "not-yet", line } : { status: "failed" });
+          },
         )
         .finally(() => {
           reading.current = false;
@@ -178,13 +190,14 @@ export function TurnError({
     if (pressing.current || AppState.currentState !== "active") return;
     const state = client.store.get();
     const waits = sendWait(env.opened, state);
-    if (waits) return setRefused(COMPOSER_WORDS[waits]);
+    if (waits) return setRefused(waitWords(waits, state.connection));
     if (!canWrite(state.connection)) return setRefused(TASK_ACTION_WORDS.connectionChanged);
     const transcript = state.transcripts[env.taskKey];
     const run = transcript?.runs.find((each) => each.id === row.runId);
-    const ending = run && endingOf(run, transcript);
+    const on = engine ? engineMachine(state.connection) : undefined;
+    const ending = run && endingOf(run, transcript, onEngine(on));
     if (!transcript || !run || !ending) return;
-    const said = turnErrorOf(run, ending as TurnErrorEnding, transcript, env.taskKey, env.bot);
+    const said = turnErrorPlan(run, ending as TurnErrorEnding, transcript, env.bot, on);
     const resend = said.resend;
     if (!resend || said.sending) return;
     const key = env.taskKey;
@@ -266,10 +279,14 @@ export function TurnError({
           fill="button-fill"
           onPress={() => {
             fold(true);
+            // On the engine, held to the engine the chat was opened on, as its other writes are.
             if (row.releases)
-              void send({ type: "dismissNotRun", key: env.taskKey, runId: row.runId }).catch(
-                () => {},
-              );
+              void send({
+                type: "dismissNotRun",
+                key: env.taskKey,
+                runId: row.runId,
+                ...(engine ? { stamp: env.opened } : {}),
+              }).catch(() => {});
           }}
         >
           <CloseIcon color={c["text-muted"]} size={14} />
@@ -371,6 +388,10 @@ export function TurnError({
             (read?.status === "failed" ? (
               <Txt testID="run-raw-error" color="text-muted">
                 Couldn't read Raw.
+              </Txt>
+            ) : read?.status === "not-yet" ? (
+              <Txt testID="run-raw-not-yet" color="text-muted">
+                {read.line}
               </Txt>
             ) : (
               <RunRaw read={read} />

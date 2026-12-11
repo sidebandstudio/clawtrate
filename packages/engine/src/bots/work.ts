@@ -1,0 +1,559 @@
+// What joins the bots' folders to the record: the file work the bot commands queue, the check at
+// start, what a turn needs to know of a bot, and the direct requests an app makes of a bot's own
+// files, which are answered at once and never stored in the record.
+import { randomUUID } from "node:crypto";
+import { basename, join } from "node:path";
+import type { EngineRecord } from "../record.ts";
+import type { DirectCall } from "../server.ts";
+import type { BotSetup } from "../turns/runner.ts";
+import { typeOf } from "../tools/send-file.ts";
+import type { Payload } from "../types.ts";
+import { TASK_FILES_PAGE } from "../turns/changes.ts";
+import {
+  NOT_ONE_LINE,
+  type BotCommand,
+  type FolderFilePiece,
+  type TaskChangedFile,
+} from "../wire/frames.ts";
+import type { EffectHandler, EffectReport } from "../worker.ts";
+import type { Bot } from "./index.ts";
+import {
+  clearUnfinishedCreate,
+  createBot,
+  FOLDER_FILE_MAX_BYTES,
+  FOLDER_PAGE,
+  FOLDER_PIECE_BYTES,
+  botPathFacts,
+  listBotFiles,
+  listBotFolder,
+  listBots,
+  moveBot,
+  ownSkills,
+  purgeRemovedBot,
+  readBot,
+  readBotFile,
+  readBotPicture,
+  readBotPiece,
+  readBotSkill,
+  removeBot,
+  restoreBot,
+  searchBotFolder,
+  setPicture,
+  shownName,
+  turnText,
+  WORKSPACE_SEARCH_HITS,
+  WORKSPACE_SEARCH_QUERY_MAX_CHARS,
+  writeBot,
+  writeBotFile,
+} from "./index.ts";
+import { BotError } from "./files.ts";
+import { heldBot, pictureInput, sentence, type BotWork } from "./record.ts";
+import type { TrashPlace } from "./trash.ts";
+
+const text = (payload: Payload, key: string): string => String(payload[key]);
+const entryOf = (payload: Payload): string | null =>
+  typeof payload.entry === "string" ? payload.entry : null;
+
+/**
+ * The settings a change queued by the version before this one names: the row takes them when it
+ * settles, written or not, once. A change queued now names none: they were set by its command.
+ */
+function settingsBefore(payload: Payload): Payload | undefined {
+  if (payload.change === undefined) return undefined;
+  const { name: _name, ...set } = payload.change as Payload;
+  if (typeof payload.subscription === "string") set.subscription = payload.subscription;
+  return Object.keys(set).length === 0 ? undefined : set;
+}
+
+/** The report of a bot's file work: what it left, or the code of why it failed. Never retried. */
+function report(
+  work: BotWork,
+  run: (payload: Payload) => Payload | Promise<Payload>,
+): EffectHandler {
+  return async (effect): Promise<EffectReport> => {
+    const botId = text(effect.payload, "botId");
+    const { requestId, makeId } = effect.payload;
+    const before = settingsBefore(effect.payload);
+    const asked = {
+      ...(typeof requestId === "string" ? { requestId } : {}),
+      // An undo's removal: its report marks the make's line undone.
+      ...(typeof makeId === "string" ? { makeId } : {}),
+      ...(before === undefined ? {} : { set: before }),
+    };
+    try {
+      const done = await run(effect.payload);
+      return { kind: "bot.settle", payload: { botId, work, ok: true, ...asked, ...done } };
+    } catch (error) {
+      const failure = error instanceof BotError ? error.code : "unavailable";
+      return { kind: "bot.settle", payload: { botId, work, ok: false, failure, ...asked } };
+    }
+  };
+}
+
+/** The bot a create left, when the folder already holds it (the engine stopped after making it). */
+function madeBefore(root: string, payload: Payload): Bot | undefined {
+  try {
+    const bot = readBot(root, text(payload, "botId"));
+    return bot.createdAt === payload.createdAt && bot.name === payload.name ? bot : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The worker's handlers for the bots' effects, over the folders under `botsRoot`. A removal waits
+ * for `closeBot` to close the bot's open sessions before it moves the folder. A bot deleted for
+ * good goes to the person's Trash in `trash`; without it, or with no Trash there, it is deleted.
+ */
+export function botEffectHandlers(
+  record: EngineRecord,
+  botsRoot: string,
+  closeBot: (botId: string) => Promise<void> = async () => {},
+  trash?: TrashPlace,
+): Record<string, EffectHandler> {
+  /** The bot as the record holds it when its file is written: what `bot.json` gets. */
+  const heldNow = (botId: string): Bot => {
+    const row = record.view((state) => state.bot(botId));
+    if (row === undefined) throw new BotError("not-found", "no such bot");
+    return heldBot(row);
+  };
+  return {
+    "bot.create": report("create", (payload) => {
+      const bot =
+        madeBefore(botsRoot, payload) ??
+        createBot(botsRoot, {
+          id: text(payload, "botId"),
+          name: text(payload, "name"),
+          ...(typeof payload.label === "string" && { label: payload.label }),
+          ...(typeof payload.job === "string" && { job: payload.job }),
+          ...(typeof payload.instructions === "string" && { instructions: payload.instructions }),
+          ...(typeof payload.instructionsFrom === "string" && {
+            instructionsFrom: payload.instructionsFrom,
+          }),
+          ...(typeof payload.soul === "string" && { soul: payload.soul }),
+          ...(typeof payload.copyOf === "string" && { copyOf: payload.copyOf }),
+          agent: payload.agent as Bot["agent"],
+          // A copy's picture is its source's, read with its files.
+          picture: payload.copyOf === undefined ? pictureInput(payload.picture) : null,
+          model: payload.model as string | null,
+          effort: payload.effort as string | null,
+          fast: payload.fast === true,
+          permissions: payload.permissions as Bot["permissions"],
+          at: payload.createdAt as number,
+        });
+      return { bot };
+    }),
+    "bot.move": report("create", (payload) => ({
+      bot: moveBot(botsRoot, text(payload, "from"), text(payload, "botId")),
+    })),
+    "bot.change": report("change", (payload) => {
+      const botId = text(payload, "botId");
+      // A rename's new name, which the row takes once it is written; one queued before names it in
+      // its change, with the settings it carried.
+      const { name = payload.name, ...set } = (payload.change ?? {}) as Payload;
+      const next: Payload = { ...heldNow(botId), ...set };
+      if (typeof name === "string") next.name = name;
+      if (next.label === null) delete next.label;
+      return {
+        bot: writeBot(botsRoot, botId, next as unknown as Bot),
+        ...(payload.rename === undefined ? {} : { rename: payload.rename }),
+      };
+    }),
+    "bot.picture": report("change", (payload) => {
+      const botId = text(payload, "botId");
+      const bot = setPicture(botsRoot, botId, pictureInput(payload.picture), heldNow(botId));
+      return { bot, pictureSet: true };
+    }),
+    "bot.remove": report("remove", async (payload) => {
+      const botId = text(payload, "botId");
+      await closeBot(botId);
+      try {
+        return { entry: removeBot(botsRoot, botId, payload.at as number) };
+      } catch (error) {
+        // A failed bot is always removed: what its create left is cleared, anything else stays.
+        if (payload.failed !== true) throw error;
+        clearUnfinishedCreate(botsRoot, botId);
+        return { entry: null };
+      }
+    }),
+    "bot.restore": report("restore", (payload) => ({
+      bot: restoreBot(botsRoot, entryOf(payload) ?? ""),
+    })),
+    "bot.purge": report("purge", (payload) => {
+      const entry = entryOf(payload);
+      // Where its folder went; a bot whose create left no folder says nothing.
+      return entry === null ? {} : { folder: purgeRemovedBot(botsRoot, entry, trash) };
+    }),
+  };
+}
+
+/**
+ * Compares the bots root with the record, before the worker starts: a valid bot folder with no
+ * row is adopted, a ready bot whose folder is gone is failed, and a bot a crash left `creating`
+ * is finished or failed. Nothing is deleted.
+ */
+export function checkBots(options: { record: EngineRecord; botsRoot: string; at?: number }): void {
+  const { record, botsRoot, at = Date.now() } = options;
+  const { bots, notBots } = listBots(botsRoot);
+  const present = [...bots.map((bot) => bot.id), ...notBots.map((entry) => entry.folder)];
+  record.commit({
+    id: `bots-check:${randomUUID()}`,
+    kind: "bot.check",
+    payload: { found: bots, present },
+    at,
+  });
+}
+
+/**
+ * Answers how a ready bot runs, or undefined when the bot is not ready. Its instructions are the
+ * text of its own files; `rules`, the engine's own, go with them. It runs on its subscription,
+ * or on its agent's default when that subscription is not of the agent its folder names.
+ */
+export function createBotResolver(options: {
+  record: EngineRecord;
+  botsRoot: string;
+  rules: string;
+}): (botId: string) => Promise<BotSetup | undefined> {
+  const { record, botsRoot, rules } = options;
+  return async (botId) => {
+    const shell = record.shell();
+    // Its settings are the record's; its folder gives only its own text.
+    const bot = shell.bots.find((each) => each.id === botId && each.status === "ready");
+    if (bot === undefined) return undefined;
+    let instructions: string;
+    try {
+      instructions = turnText(botsRoot, botId);
+    } catch {
+      return undefined;
+    }
+    const subscription = shell.subscriptions.find(
+      (each) => each.id === bot.subscription && each.agent === bot.agent,
+    );
+    return {
+      folder: join(botsRoot, botId),
+      agent: bot.agent,
+      subscription: subscription?.id ?? bot.agent,
+      ...(subscription?.home === undefined ? {} : { home: subscription.home }),
+      ...(bot.model === null ? {} : { model: bot.model }),
+      ...(bot.effort === null ? {} : { effort: bot.effort }),
+      fast: bot.fast,
+      permissions: bot.permissions === "full" ? "full-access" : "ask",
+      instructions,
+      ...(rules === "" ? {} : { rules }),
+    };
+  };
+}
+
+export const isReady = (record: EngineRecord, botId: string): boolean =>
+  record.shell().bots.some((bot) => bot.id === botId && bot.status === "ready");
+
+/** Answers one direct request, a read or a call, at once: its value, or why it was refused. */
+export type DirectRequest = (payload: Payload) => { value: unknown } | { refused: string };
+
+/** The one reason given for a bot that cannot be read or written, whatever is on disk. */
+const NO_SUCH_BOT = "No such bot.";
+
+const payloadText = (payload: Payload, key: string): string => {
+  const value = payload[key];
+  if (typeof value !== "string") throw new BotError("invalid", `the request names its ${key}`);
+  return value;
+};
+
+/** A request about one ready bot; any other bot is refused the same, whatever its folder holds. */
+function aboutReadyBot(
+  record: EngineRecord,
+  answer: (botId: string, payload: Payload) => unknown,
+): DirectRequest {
+  return (payload) => {
+    try {
+      const botId = payloadText(payload, "botId");
+      if (!isReady(record, botId)) return { refused: NO_SUCH_BOT };
+      return { value: answer(botId, payload) };
+    } catch (error) {
+      return refusalOf(error);
+    }
+  };
+}
+
+/** Why the file work refused, as a request's answer; any other failure is thrown again. */
+function refusalOf(error: unknown): { refused: string } {
+  if (!(error instanceof BotError)) throw error;
+  return { refused: error.code === "changed" ? "stale" : sentence(error.message) };
+}
+
+/**
+ * Why a second `bot.workspace` or `bot.workspace.search` of one connection is refused while its
+ * first still reads.
+ */
+export const STILL_READING = "Another folder is still being read.";
+/** Why a search's query is refused. */
+const NOT_A_QUERY = `a search is one line of 1 to ${WORKSPACE_SEARCH_QUERY_MAX_CHARS} characters`;
+export const SEARCH_QUERY_REFUSED = sentence(NOT_A_QUERY);
+
+const BAD_READ = "Bad read.";
+
+/** A whole number from `payload[key]`, at least `least`; `fallback` when it is not given. */
+function wholeNumber(payload: Payload, key: string, least: number, fallback: number): number {
+  const value = payload[key] ?? fallback;
+  if (!Number.isSafeInteger(value) || (value as number) < least) {
+    throw new BotError("invalid", `the read's ${key} is a whole number`);
+  }
+  return value as number;
+}
+
+/**
+ * A piece of the plain file at `payload.path` in the ready bot's folder: at most
+ * `FOLDER_PIECE_BYTES` from `payload.offset`, never through a link at any part of the path, with
+ * its type decided as `task.file` decides it. A file past `FOLDER_FILE_MAX_BYTES` gives its facts
+ * and no bytes. `task.files.file` and `bot.workspace.file` both answer with it.
+ */
+export function folderFile(
+  record: EngineRecord,
+  botsRoot: string,
+  botId: string,
+  payload: Payload,
+): { value: FolderFilePiece } | { refused: string } {
+  const read = aboutReadyBot(record, (id, asked): FolderFilePiece => {
+    const path = payloadText(asked, "path");
+    const offset = wholeNumber(asked, "offset", 0, 0);
+    const length = Math.min(
+      wholeNumber(asked, "length", 1, FOLDER_PIECE_BYTES),
+      FOLDER_PIECE_BYTES,
+    );
+    const piece = readBotPiece(botsRoot, id, path, offset, length, FOLDER_FILE_MAX_BYTES);
+    const name = basename(path);
+    const from = Math.min(offset, piece.size);
+    return {
+      name,
+      type: typeOf(piece.head, name),
+      size: piece.size,
+      changedAt: piece.changedAt,
+      offset: from,
+      bytes: piece.bytes === undefined ? null : Buffer.from(piece.bytes).toString("base64"),
+      done: piece.bytes === undefined || from + piece.bytes.byteLength >= piece.size,
+    };
+  });
+  return read({ ...payload, botId }) as { value: FolderFilePiece } | { refused: string };
+}
+
+/** Why `bot.skill` refuses a skill whose file is not in the bot's own folder, or a command. */
+const AGENTS_OWN_SKILL = "that skill is the agent's own; its text stays with the agent";
+
+/** The reads of a ready bot's own files. A read writes nothing. */
+export function botReaders(options: {
+  record: EngineRecord;
+  botsRoot: string;
+}): Record<string, DirectRequest | DirectCall> {
+  const { record, botsRoot } = options;
+  /**
+   * The list the record keeps, each entry with where it lives, worked out from the bot's folder
+   * as it is now: `bot` for a skill of the folder's own `skills/`, `agent` for anything else.
+   */
+  const commands = (payload: Payload) => {
+    const kept = record.readers()["bot.commands"]?.(payload) ?? { refused: BAD_READ };
+    if (!("value" in kept)) return kept;
+    const { commands: listed, at } = kept.value as { commands: BotCommand[]; at: number | null };
+    const skills = listed.map((entry) => (entry.kind === "skill" ? entry.name : ""));
+    const own = ownSkills(botsRoot, String(payload.botId), skills);
+    const sourced = listed.map((entry, index): BotCommand => ({
+      ...entry,
+      source: own[index] ? "bot" : "agent",
+    }));
+    return { value: { commands: sourced, at } };
+  };
+  /** The connections, by their signal, with a folder being read. */
+  const reading = new WeakSet<AbortSignal>();
+  /** What the folder's page asks for, checked before anything is read. */
+  const folderPage = aboutReadyBot(record, (botId, payload) => {
+    const { path = "", after = null } = payload;
+    if (typeof path !== "string" || (after !== null && typeof after !== "string")) {
+      throw new BotError("invalid", "bad read");
+    }
+    // The mark is the last exact name given, encoded: it is never compared as it is shown.
+    const mark = after === null ? null : Buffer.from(after, "base64url").toString();
+    if (mark !== null && Buffer.from(mark).toString("base64url") !== after) {
+      throw new BotError("invalid", "bad read");
+    }
+    const limit = Math.min(wholeNumber(payload, "limit", 1, FOLDER_PAGE), FOLDER_PAGE);
+    return { botId, path, mark, limit };
+  });
+  return {
+    "bot.files": aboutReadyBot(record, (botId) => ({ files: listBotFiles(botsRoot, botId) })),
+    "bot.file": aboutReadyBot(record, (botId, payload) =>
+      readBotFile(botsRoot, botId, payloadText(payload, "name")),
+    ),
+    "bot.commands": commands,
+    // Only a skill of the bot's own folder: the engine reads nothing inside the agent's home.
+    "bot.skill": aboutReadyBot(record, (botId, payload) => {
+      const name = payloadText(payload, "name");
+      const listed = commands({ botId });
+      const entry =
+        "value" in listed
+          ? (listed.value.commands as BotCommand[]).find((each) => each.name === name)
+          : undefined;
+      if (entry === undefined) throw new BotError("not-found", "that bot has no such skill");
+      const text = entry.source === "bot" ? readBotSkill(botsRoot, botId, name) : undefined;
+      if (text === undefined) throw new BotError("invalid", AGENTS_OWN_SKILL);
+      return { name, description: entry.description ?? "", text };
+    }),
+    // One folder of the bot's folder a level at a time, and a piece of a file in it.
+    // One read of a folder at a time a connection: a second is refused while the first reads.
+    async "bot.workspace"(payload: Payload, signal: AbortSignal) {
+      if (reading.has(signal)) return { refused: STILL_READING };
+      const asked = folderPage(payload);
+      if ("refused" in asked) return asked;
+      const { botId, path, mark, limit } = asked.value as {
+        botId: string;
+        path: string;
+        mark: string | null;
+        limit: number;
+      };
+      reading.add(signal);
+      try {
+        const { entries, next } = await listBotFolder(botsRoot, botId, path, mark, limit);
+        const after = next === null ? null : Buffer.from(next).toString("base64url");
+        return { value: { entries, next: after } };
+      } catch (error) {
+        return refusalOf(error);
+      } finally {
+        reading.delete(signal);
+      }
+    },
+    /**
+     * The files in the bot's folder whose names hold the query, case aside, walked as
+     * `bot.workspace` reads and bounded (`searchBotFolder`); one read a connection, as it.
+     */
+    async "bot.workspace.search"(payload: Payload, signal: AbortSignal) {
+      if (reading.has(signal)) return { refused: STILL_READING };
+      const asked = aboutReadyBot(record, (botId, given) => {
+        const { query } = given;
+        const chars = typeof query === "string" ? [...query].length : 0;
+        if (typeof query !== "string" || chars < 1 || chars > WORKSPACE_SEARCH_QUERY_MAX_CHARS) {
+          throw new BotError("invalid", NOT_A_QUERY);
+        }
+        if (NOT_ONE_LINE.test(query)) throw new BotError("invalid", NOT_A_QUERY);
+        const limit = wholeNumber(given, "limit", 1, WORKSPACE_SEARCH_HITS);
+        return { botId, query, limit: Math.min(limit, WORKSPACE_SEARCH_HITS) };
+      })(payload);
+      if ("refused" in asked) return asked;
+      const { botId, query, limit } = asked.value as {
+        botId: string;
+        query: string;
+        limit: number;
+      };
+      reading.add(signal);
+      try {
+        return { value: await searchBotFolder(botsRoot, botId, query, limit) };
+      } catch (error) {
+        return refusalOf(error);
+      } finally {
+        reading.delete(signal);
+      }
+    },
+    "bot.workspace.file": (payload: Payload) =>
+      typeof payload.botId === "string"
+        ? folderFile(record, botsRoot, payload.botId, payload)
+        : { refused: BAD_READ },
+    "bot.picture": aboutReadyBot(record, (botId) => {
+      const picture = readBotPicture(botsRoot, botId);
+      if (picture === undefined) return null;
+      return { file: picture.file, bytes: Buffer.from(picture.bytes).toString("base64") };
+    }),
+  };
+}
+
+/**
+ * The calls on a ready bot's own files. `bot.file.write` is held to the hash the caller read:
+ * when the file changed since, it is refused with `stale` and nothing is written.
+ */
+export function botCallers(options: {
+  record: EngineRecord;
+  botsRoot: string;
+}): Record<string, DirectRequest> {
+  const { record, botsRoot } = options;
+  return {
+    "bot.file.write": aboutReadyBot(record, (botId, payload) => {
+      const { hash } = payload;
+      if (hash !== null && typeof hash !== "string") {
+        throw new BotError("invalid", "the hash is the one the file was read with, or null");
+      }
+      const name = payloadText(payload, "name");
+      const written = writeBotFile(botsRoot, botId, name, payloadText(payload, "text"), hash);
+      // A bot a bot made can no longer be undone once a client has written to it.
+      const id = `bot-file-written:${randomUUID()}`;
+      record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
+      return { hash: written };
+    }),
+  };
+}
+
+const valueOf = <T>(
+  answer: { value: unknown } | { refused: string } | undefined,
+): T | { refused: string } =>
+  answer === undefined ? { refused: BAD_READ } : "refused" in answer ? answer : (answer.value as T);
+
+/**
+ * `task.files`: a page of what the task's agent made, changed or removed, newest change first,
+ * each with whether a plain file is at its path in its ready bot's folder now and its size.
+ * `task.files.file`: a piece of one of them inside the bot's folder, read as `bot.workspace.file`.
+ */
+export function taskFileReaders(options: {
+  record: EngineRecord;
+  botsRoot: string;
+}): Record<string, DirectRequest> {
+  const { record, botsRoot } = options;
+  return {
+    "task.files"(payload) {
+      const { taskId, after = null, limit = TASK_FILES_PAGE } = payload;
+      if (typeof taskId !== "string") return { refused: BAD_READ };
+      if (after !== null && !Number.isSafeInteger(after)) return { refused: BAD_READ };
+      if (!Number.isSafeInteger(limit) || (limit as number) < 1) return { refused: BAD_READ };
+      const page = valueOf<{
+        botId: string;
+        complete: boolean;
+        rows: Payload[];
+        next: number | null;
+      }>(
+        record.readers()["task.changes"]?.({
+          taskId,
+          after,
+          limit: Math.min(limit as number, TASK_FILES_PAGE),
+        }),
+      );
+      if ("refused" in page) return page;
+      // Each row inside is walked as a file read walks it: one reached through a link is outside.
+      const inside = page.rows.filter((row) => row.outside === 0).map((row) => String(row.path));
+      const facts = isReady(record, page.botId)
+        ? botPathFacts(botsRoot, page.botId, inside)
+        : inside.map(() => ({ size: null, linked: false }));
+      const factsOf = new Map(inside.map((path, index) => [path, facts[index]]));
+      const files = page.rows.map((row): TaskChangedFile => {
+        const fact = row.outside === 1 ? undefined : factsOf.get(String(row.path));
+        const outside = fact === undefined || fact.linked;
+        const path = outside ? (String(row.path).split("/").at(-1) as string) : String(row.path);
+        const size = outside ? null : fact.size;
+        return {
+          path,
+          name: shownName(path),
+          outside,
+          change: String(row.change) as TaskChangedFile["change"],
+          at: Number(row.changed_at),
+          turnId: String(row.turn_id),
+          present: size !== null,
+          size,
+        };
+      });
+      return { value: { files, next: page.next, complete: page.complete } };
+    },
+    "task.files.file"(payload) {
+      const { taskId, path } = payload;
+      if (typeof taskId !== "string" || typeof path !== "string") return { refused: BAD_READ };
+      const found = valueOf<{ botId: string; listed: boolean }>(
+        record.readers()["task.change"]?.({ taskId, path }),
+      );
+      if ("refused" in found) return found;
+      if (!found.listed) return { refused: "That file is not one the task changed." };
+      return folderFile(record, botsRoot, found.botId, payload);
+    },
+  };
+}

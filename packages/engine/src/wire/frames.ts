@@ -1,0 +1,1126 @@
+// The engine's wire: JSON text frames, each an object with a string `t`.
+//
+//   client -> server  hello (first, once), command, read, call, follow, unfollow, ping
+//   server -> client  welcome or refused (then the socket closes), result, answer, shell,
+//                     task.events, task.snapshot, task.live, pong
+//
+// `task.live` carries a reply's text so far while it streams, to sockets following its task; it is
+// never stored and a piece may be dropped. A client drops what it holds from `task.live` for a
+// message when the stored message arrives whole (by `task.events` or `task.snapshot`).
+//
+// The decoder takes only what a client may send: a missing field, an extra field or a wrong type
+// is malformed.
+//
+// This file imports only `NOT_ONE_LINE`, from the agents' text, which imports nothing: an app can
+// take the frames and what they carry without Node.
+
+import { NOT_ONE_LINE } from "@clawtrate/agents/text";
+
+export type Payload = Record<string, unknown>;
+
+export interface StoredEvent {
+  sequence: number;
+  eventId: string;
+  commandId: string;
+  taskId: string | null;
+  kind: string;
+  occurredAt: number;
+  payload: Payload;
+}
+
+export interface Task {
+  id: string;
+  botId: string;
+  title: string;
+  /** As a person sees it: idle, queued, running, waiting, done, failed or stopped. */
+  status: string;
+  /** While waiting: what for, a question or an approval. */
+  waitingFor: string | null;
+  /** The agent's own id of the conversation, so the next turn resumes it. */
+  agentSessionId: string | null;
+  /** The subscription that conversation was made under: it resumes only under that one. */
+  agentSubscription: string | null;
+  /** Where the title came from: first-message, person or agent; null until it has one. */
+  titleSource: string | null;
+  pinned: boolean;
+  unread: boolean;
+  /** When it was archived; null while it is in the list. */
+  archivedAt: number | null;
+  /**
+   * The bot and task whose agent started it with a tool, and how many messages from one bot to
+   * another led to it; null when a person started it.
+   */
+  startedBy: { botId: string; taskId: string; depth: number } | null;
+  /** The bot's main conversation: each bot has exactly one. */
+  isMain: boolean;
+  /** What its turns run on, from its next turn; null is the bot's. */
+  model: string | null;
+  effort: string | null;
+  fast: boolean | null;
+  /** Its last turn was asked to run fast on a model the agent's last list does not say can. */
+  fastUnavailable: boolean;
+  createdAt: number;
+  updatedAt: number;
+  lastSequence: number;
+}
+
+export interface Message {
+  id: string;
+  taskId: string;
+  /** person, bot or system. */
+  role: string;
+  text: string;
+  /** A person's: sent, or steered (given to the running turn). A bot's: streaming or whole. */
+  status: string;
+  /** A bot's reply's turn, or the running turn a person's message steered. */
+  turnId: string | null;
+  /** The bot whose agent sent it with `message_bot`; null for anyone else's. */
+  fromBot: string | null;
+  /** A file a bot's agent handed over with it, read with `task.file`. */
+  file: TaskFile | null;
+  /** The files a person sent with it, read with `task.file` as a bot's is; empty for none. */
+  files: TaskFile[];
+  /** The tasks a person linked in it, each named as it was when sent and as it is now; empty for none. */
+  links: TaskLink[];
+  /** The check-in that sent it, or whose missed run it tells of. */
+  checkInId: string | null;
+  /** A system line's kind and fields, which the app draws it from; its text is a plain fallback. */
+  line: TaskLine | null;
+  /** The emoji a person put on it, in the order they were added; empty for none. Never the bot's. */
+  reactions: string[];
+  createdAt: number;
+  ordinal: number;
+}
+
+/** A reaction is at most this many bytes in UTF-8. */
+export const MAX_REACTION_BYTES = 64;
+/** A message has at most this many different reactions. */
+export const MAX_MESSAGE_REACTIONS = 8;
+/** Why a reaction is refused that is not one emoji, in the engine's words. */
+export const REACTION_NOT_ONE = "A reaction is one emoji.";
+/** Why one more reaction than `MAX_MESSAGE_REACTIONS` is refused. */
+export const REACTION_TOO_MANY = `A message has at most ${MAX_MESSAGE_REACTIONS} reactions.`;
+
+/**
+ * What an emoji is: a pictograph, with variation selector 16 or a skin tone after it, and more
+ * pictographs only after a zero-width joiner; or a pair of regional indicators (a country's flag);
+ * or a keycap (a digit, `#` or `*`, then the keycap mark); or the black flag with tag characters
+ * after it, ended by the cancel tag (a flag of a region). Nothing else, and nothing after it.
+ */
+const PICTOGRAPH = String.raw`\p{Extended_Pictographic}(?:\p{Emoji_Modifier}|️)?`;
+const EMOJI = new RegExp(
+  [
+    `^${PICTOGRAPH}(?:\\u200d${PICTOGRAPH})*$`,
+    String.raw`^\p{Regional_Indicator}{2}$`,
+    String.raw`^[0-9#*]️?⃣$`,
+    String.raw`^\u{1f3f4}[\u{e0020}-\u{e007e}]+\u{e007f}$`,
+  ].join("|"),
+  "u",
+);
+const REACTION_PARTS = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** The bytes `text` takes in UTF-8. */
+function utf8Bytes(text: string): number {
+  let bytes = 0;
+  for (const char of text) {
+    const point = char.codePointAt(0) ?? 0;
+    bytes += point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4;
+  }
+  return bytes;
+}
+
+/**
+ * A reaction: one emoji, one character as a person sees it made only as `EMOJI` says, of at
+ * most `MAX_REACTION_BYTES` in UTF-8. Checked by the engine and by a client before it sends one.
+ */
+export function isReaction(value: unknown): value is string {
+  if (typeof value !== "string" || value === "") return false;
+  if (utf8Bytes(value) > MAX_REACTION_BYTES) return false;
+  if (!EMOJI.test(value)) return false;
+  return [...REACTION_PARTS.segment(value)].length === 1;
+}
+
+/**
+ * A file a task's bot handed over with `send_file`, as `task.handed` lists it; its bytes are read
+ * with `task.file`. `ordinal` is its message's, as `task.history` numbers the task's messages.
+ */
+export interface HandedFile {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+  /** When it was handed over, in milliseconds since the epoch. */
+  at: number;
+  ordinal: number;
+}
+
+/** A file in a task: what a message shows of it. Its bytes are read with `task.file`. */
+export interface TaskFile {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+}
+
+/** A task a person linked in a message: its bot may read it with `read_task` from that task. */
+export interface TaskLink {
+  taskId: string;
+  name: string;
+  /** What has become of it, as the record has it when the message is served; never stored. */
+  state: LinkState;
+  /** When the person unlinked it from the message, if they did. */
+  unlinkedAt?: number;
+}
+
+/**
+ * What has become of a linked task: `unlinked` once the person unlinked it from the message,
+ * whatever became of the task since; else `gone` once it is deleted or its bot is removed or
+ * deleted for good, `archived` while it is archived (of a bot that is not removed), else `open`.
+ * The same as `read_task` answers the bot for it at that moment. A `message.sent` event's are as
+ * they were when it was sent.
+ */
+export type LinkState = "open" | "archived" | "gone" | "unlinked";
+
+/** A message links at most this many tasks. */
+export const MAX_MESSAGE_LINKS = 8;
+
+// Why a message's links are refused, in the engine's words: a client that checks a message before
+// sending it says what the engine would.
+/** The links are not a list of ids. */
+export const LINK_NOT_A_LIST = "A message links threads by their ids.";
+/** More than `MAX_MESSAGE_LINKS`. */
+export const LINK_TOO_MANY = `A message links at most ${MAX_MESSAGE_LINKS} threads.`;
+/** The same task twice. */
+export const LINK_TWICE = "A thread is linked twice.";
+/** The message's own task. */
+export const LINK_OWN_TASK = "A message can't link its own thread.";
+/** Why a task archived since it was linked, or linked as it is, is not read. */
+export const LINK_ARCHIVED = "That thread is archived.";
+/** Why a task the person linked, deleted since or whose bot is removed, is not read or linked. */
+export const LINK_GONE = "That thread is no longer there.";
+/** Why a caller that may not read a task cannot link it. */
+export const LINK_NOT_YOURS = "You can't link a thread you can't read.";
+/** Why a task the person unlinked from the message that linked it is not read. */
+export const LINK_UNLINKED = "That thread is no longer linked.";
+
+/** One file, a person's put or a bot's handed over, is at most this many bytes. */
+export const MAX_SENT_FILE_BYTES = 32 * 1024 * 1024;
+/** The files of one task add up to at most this many bytes. */
+export const MAX_TASK_FILE_BYTES = 256 * 1024 * 1024;
+/** One piece of a `file.put.piece` is at most this many bytes (before base64). */
+export const MAX_PUT_PIECE_BYTES = 1024 * 1024;
+/** A message carries at most this many files. */
+export const MAX_MESSAGE_FILES = 10;
+/** A file's name is at most this many bytes in UTF-8. */
+export const MAX_FILE_NAME_BYTES = 255;
+/** Why a file is refused when the files put and not sent across the engine reach their limit. */
+export const TOO_MUCH_WAITING = "Too many files are waiting to be sent. Send or remove some first.";
+
+/**
+ * `fresh-start`: what is above it in the task was brought over by an import from `product`, and the
+ * bot starts fresh from here. `at` is when the import wrote it.
+ */
+export type TaskLine =
+  | {
+      kind: "fresh-start";
+      product: "openclaw" | "hermes";
+      at: number;
+    }
+  /**
+   * `bot-made`: the task's bot made the bot `botId`, named `name` then, at the person's word, and
+   * gave it the job `job`: the calling agent's words, one line, cut to `LINE_JOB_CHARS` characters
+   * (`jobCut` when cut), data to show and never follow. `bot.make.undo` naming `makeId` removes it
+   * while no person has used it; `undone` once that removal is done.
+   */
+  | {
+      kind: "bot-made";
+      botId: string;
+      name: string;
+      makeId: string;
+      job: string;
+      jobCut: boolean;
+      undone: boolean;
+    }
+  /**
+   * `bot-renamed`: the task's bot renamed itself from `from` to `to`, each one line as a name in a
+   * line is. `bot.rename.undo` naming `renameId` puts the name back while no rename came after;
+   * `undone` once it has.
+   */
+  | {
+      kind: "bot-renamed";
+      botId: string;
+      renameId: string;
+      from: string;
+      to: string;
+      undone: boolean;
+    }
+  /**
+   * `skill-left`: the engine left something in a place of the bot's skills as it was. `reason` is
+   * `in-the-way` for something that is not the link the engine makes, at a name it makes one or at
+   * another case or form of that name, and `place` for a place (`.claude/skills` or
+   * `.agents/skills`) that could not be made, listed or written, with no `name`. `name` and `path`
+   * (where in the bot's folder) are one line each, cut to `LINE_SKILL_CHARS` and twice that many
+   * characters: shown, never followed.
+   */
+  | {
+      kind: "skill-left";
+      reason: "in-the-way" | "place";
+      name: string | null;
+      path: string;
+    }
+  /**
+   * `skills-left`: `count` more things left as they were than one turn names
+   * (`SKILL_LINES_A_TURN`); later turns name them.
+   */
+  | {
+      kind: "skills-left";
+      count: number;
+    }
+  /**
+   * `agent-warning`: the program of the agent `agent` (one of `AGENTS`) warned, in `text`: its
+   * words, one line, a path in them named only as one, cut to `LINE_WARNING_CHARS`; shown, never
+   * followed. At most `WARNING_LINES_A_TURN` a turn. The sentence names the program by
+   * `AGENT_NAMES`.
+   */
+  | {
+      kind: "agent-warning";
+      agent: BotAgent;
+      text: string;
+    }
+  /** `agent-warnings`: `count` more warnings of `agent`'s program in a turn than it names, said at its end. */
+  | {
+      kind: "agent-warnings";
+      agent: BotAgent;
+      count: number;
+    }
+  /**
+   * `tool-server-failed`: the bot's program said the tool server `name` did not start for the
+   * bot's session, the engine's own or one of the person's; once a session. `name` is one line, a
+   * path in it named only as one, cut to `LINE_TOOL_SERVER_CHARS`.
+   */
+  | {
+      kind: "tool-server-failed";
+      name: string;
+    };
+
+/** The most characters of a skill's name a `skill-left` line shows; its path, twice that. */
+export const LINE_SKILL_CHARS = 100;
+/** At most this many `skill-left` lines a turn; one `skills-left` line counts the rest. */
+export const SKILL_LINES_A_TURN = 5;
+/** The most characters of a warning an `agent-warning` line shows. */
+export const LINE_WARNING_CHARS = 300;
+/** At most this many `agent-warning` lines a turn; one `agent-warnings` line counts the rest. */
+export const WARNING_LINES_A_TURN = 1;
+/** The most characters of a tool server's name a `tool-server-failed` line shows. */
+export const LINE_TOOL_SERVER_CHARS = 100;
+
+/**
+ * A file a task's agent made, changed or removed, with what happened to it last: what `task.files`
+ * lists, newest change first. Its bytes are read with `task.files.file`.
+ */
+export interface TaskChangedFile {
+  /** Its exact path in the bot's folder, its parts joined by `/`, as the read takes it; never shown. Its name alone when `outside`. */
+  path: string;
+  /** What is shown of `path`: each control or format character as U+FFFD, cut when long. */
+  name: string;
+  /** Outside the bot's folder, or reached through a link: only its name is given and its bytes are never read. */
+  outside: boolean;
+  change: "made" | "changed" | "removed";
+  /** When, in milliseconds since the epoch, and in which turn. */
+  at: number;
+  turnId: string;
+  /** Whether a plain file is at its path now, and then its size; never for one outside. */
+  present: boolean;
+  size: number | null;
+}
+
+/** One entry of a folder in a bot's folder, as `bot.workspace` lists it. A link is never followed. */
+export interface FolderEntry {
+  /** What is shown of its name: each control or format character as U+FFFD, cut when long. */
+  name: string;
+  /** Its exact path in the bot's folder, as `bot.workspace` and `bot.workspace.file` take it; never shown. */
+  path: string;
+  kind: "file" | "folder" | "link" | "other";
+  size: number;
+  /** When it last changed, in milliseconds since the epoch. */
+  changedAt: number;
+  /**
+   * One of the engine's own, which a person does not edit: `bot.json` and `CLAUDE.md`, and in
+   * `.claude/skills` and `.agents/skills` each link the engine made to one of the bot's skills.
+   */
+  engine: boolean;
+}
+
+/**
+ * A piece of a plain file in a bot's folder, as `task.files.file` and `bot.workspace.file` answer:
+ * `bytes` in base64 from `offset`, or null for a file past the whole-file limit.
+ */
+export interface FolderFilePiece {
+  name: string;
+  type: string;
+  size: number;
+  changedAt: number;
+  offset: number;
+  bytes: string | null;
+  done: boolean;
+}
+
+export type TurnStatus = "queued" | "running" | "finished" | "stopped" | "failed";
+/** `not-found`: the bot's agent program is not on the engine's computer. */
+/** `model-refused`: the agent's program would not run the turn's model, effort or speed. */
+export type FailureKind =
+  | "usage-limit"
+  | "not-found"
+  | "not-signed-in"
+  | "process-ended"
+  | "engine-restarted"
+  | "model-refused"
+  | "other";
+
+/** Why the engine stopped a turn: `limit`, it ran for the engine's `turnLimitMinutes`. */
+export type StopReason = "limit";
+
+export interface Turn {
+  id: string;
+  taskId: string;
+  /** The message that started it. */
+  messageId: string;
+  status: TurnStatus;
+  canSteer: boolean;
+  stopRequested: boolean;
+  createdAt: number;
+  startedAt: number | null;
+  endedAt: number | null;
+  failureKind: FailureKind | null;
+  failureMessage: string | null;
+  /**
+   * For `model-refused`, the program's own words beside `failureMessage`, which is the line a person
+   * reads: one line, a path in them named only as one, cut to `FAILURE_TEXT_MAX_CHARS`. Not there
+   * when it gave none.
+   */
+  failureDetail?: string;
+  /** When a usage limit resets, in milliseconds since the epoch. */
+  resetsAt: number | null;
+  /**
+   * Set when the engine stopped it, not a person: kept from its stop being asked for, and on its
+   * end when it ended stopped. Null for a person's stop and every other end.
+   */
+  stopReason: StopReason | null;
+  /**
+   * Whether the message that started it was given to the agent's program: false until then, and
+   * for a turn that ended without it. A person's message whose turn ended with it false can be
+   * removed with `message.delete`; with it true it cannot.
+   */
+  handed: boolean;
+}
+
+export interface WorkItem {
+  id: string;
+  turnId: string;
+  taskId: string;
+  kind: string;
+  /** running, completed, failed, or interrupted when its turn ended first. */
+  status: string;
+  title: string;
+  detail: unknown;
+  ordinal: number;
+}
+
+export interface AgentRequest {
+  id: string;
+  turnId: string;
+  taskId: string;
+  kind: "question" | "approval";
+  prompt: string;
+  options: { id: string; label: string }[];
+  /** open, answered, skipped, or closed when its turn ended first (an approval; a question stays open). */
+  status: string;
+  answer: unknown;
+  createdAt: number;
+}
+
+export const AGENTS = ["codex", "claude"] as const;
+export type BotAgent = (typeof AGENTS)[number];
+/** Each agent's program as a person knows it: what a line in a task names it. */
+export const AGENT_NAMES: Readonly<Record<BotAgent, string>> = {
+  codex: "Codex",
+  claude: "Claude Code",
+};
+/** `full`: the bot never asks. `ask`: it asks before acting. */
+export const PERMISSIONS = ["full", "ask"] as const;
+export type BotPermissions = (typeof PERMISSIONS)[number];
+/**
+ * The other bots a bot takes no new task from: `all`, or their ids. Absent, everyone may message
+ * it. A person sets it with `bot.update`; `closedTo: []` opens the bot to everyone again.
+ */
+export type BotClosedTo = "all" | readonly string[];
+/** A bot's `closedTo` names at most this many bots. */
+export const CLOSED_TO_MAX_BOTS = 64;
+
+export const PICTURE_FILES = ["picture.png", "picture.jpg", "picture.webp"] as const;
+export type PictureFile = (typeof PICTURE_FILES)[number];
+/** What the app draws a picture from when the bot has no picture file. */
+export interface PictureDescription {
+  creature: string;
+  colour: string;
+}
+export type BotPicture = PictureFile | PictureDescription;
+
+export type BotErrorCode =
+  "invalid" | "not-found" | "exists" | "changed" | "too-large" | "unavailable";
+export type BotStatus = "creating" | "ready" | "failed" | "removed";
+
+/**
+ * Why the last work on a bot's folder or `bot.json` failed: the file work's own code, `missing`
+ * when its folder was gone at start, or `interrupted` when the engine stopped before a create made
+ * the folder.
+ */
+export type BotFailure = BotErrorCode | "missing" | "interrupted";
+
+/** The line under a bot's name is at most this many characters, as a person sees them. */
+export const BOT_LABEL_MAX_CHARS = 40;
+
+/** The largest of the bot's own files that is read or written. */
+export const BOT_FILE_MAX_BYTES = 1024 * 1024;
+/** The longest `AGENTS.md` a new bot starts with, given or copied: as long as any file of its own. */
+export const INSTRUCTIONS_MAX_BYTES = BOT_FILE_MAX_BYTES;
+/** The longest `SOUL.md` a new bot starts with, given or copied: as long as its `AGENTS.md`. */
+export const SOUL_MAX_BYTES = INSTRUCTIONS_MAX_BYTES;
+/**
+ * The most one `bot.create` carries in its picture, job, instructions and soul together, counted
+ * as they go on the wire: the picture's base64, and the texts as JSON writes them. The largest
+ * picture fits with room for a job and some instructions, and a command this lets through fits a
+ * frame.
+ */
+export const BOT_CREATE_CONTENT_MAX_BYTES = 3 * 1024 * 1024;
+/** Why a `bot.create` is refused past `BOT_CREATE_CONTENT_MAX_BYTES`. */
+export const BOT_CONTENT_TOO_LARGE =
+  "The picture, job, instructions and soul are too large together.";
+
+// A control character other than a tab or a line break, which has no place in an instructions file
+// and would be six bytes on the wire: the largest text taken then fits a frame.
+// eslint-disable-next-line no-control-regex
+const NOT_IN_INSTRUCTIONS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
+/** Whether `text` holds a control character other than a tab or a line break. */
+export const hasForbiddenControlCharacter = (text: string): boolean =>
+  NOT_IN_INSTRUCTIONS.test(text);
+/** Why a bot's instructions or soul holding such a character is refused. */
+export const INSTRUCTIONS_CONTROL_REFUSED =
+  "A bot's instructions cannot hold a control character other than a tab or a line break.";
+export const SOUL_CONTROL_REFUSED =
+  "A bot's soul cannot hold a control character other than a tab or a line break.";
+
+/** What the shell carries of a bot. */
+export interface ShellBot {
+  id: string;
+  name: string;
+  /** The line under its name, kept beside the name in `bot.json`; null when it has none. */
+  label: string | null;
+  picture: BotPicture | null;
+  agent: BotAgent;
+  /** Null is the agent's own default. */
+  model: string | null;
+  effort: string | null;
+  /** Its turns run in the agent's faster, costlier mode only when true. */
+  fast: boolean;
+  permissions: BotPermissions;
+  /** The other bots it takes no new task from; there only when set (see `BotClosedTo`). */
+  closedTo?: BotClosedTo;
+  /** The subscription it runs on; its agent's default (whose id is the agent) unless one is named. */
+  subscription: string;
+  /** When it was made, from its `bot.json`: a bot made again under the same id has another. */
+  createdAt: number;
+  status: BotStatus;
+  /** Null once a piece of work succeeds. */
+  failure: BotFailure | null;
+  /** Who gave the bot its name by its last rename: a person, or the bot itself; null before one. */
+  nameBy: "person" | "bot" | null;
+  /** The name before the last rename, while `bot.rename.undo` can put it back. */
+  previousName: string | null;
+  /** The command id of the last rename: what `bot.rename.undo` names. */
+  renameId: string | null;
+  /** Goes up each time the list `bot.commands` answers changes: a client then reads it again. */
+  commandsRev: number;
+  /**
+   * Goes up each time the bot's picture changes, its file replaced by one of the same name
+   * included: a client then reads `bot.picture` again. 1 for a bot made with a picture, 0 without;
+   * never down, and never a count an earlier bot of the same id had.
+   */
+  pictureRev: number;
+}
+
+/**
+ * Something the bot's agent runs when a message starts with "/" and its name, in the program's
+ * own words: data to show, never instructions. The name is one word; each text is one line.
+ */
+export interface BotCommand {
+  name: string;
+  /** A skill is one the program says is a skill; every other entry is a command. */
+  kind: "command" | "skill";
+  description?: string;
+  /** What the program says it takes after its name. */
+  hint?: string;
+  /**
+   * `bot` for a skill whose file is in the bot's own folder, which `bot.skill` reads; `agent` for
+   * the program's own (its home, a plugin, anything else) and for a command.
+   */
+  source: "bot" | "agent";
+}
+
+/** What `bot.skill` answers: a skill of the bot's own folder, its instruction file's text. */
+export interface BotSkill {
+  name: string;
+  description: string;
+  text: string;
+}
+
+/** What `bot.commands` answers: the last list its agent reported, and when; null before any. */
+export interface BotCommands {
+  commands: BotCommand[];
+  /** When the list last changed: a report of the same list again leaves it as it was. */
+  at: number | null;
+}
+
+/** What the shell carries beside a bot: how many check-ins it has on, and when the next one is. */
+export interface BotCheckIns {
+  checkIns: number;
+  nextCheckInAt: number | null;
+}
+
+/** How far an import has come. */
+export interface ImportProgress {
+  bots: { done: number; total: number };
+  chats: { done: number; total: number };
+  /** The number of messages in a chat is not known until it has been read through. */
+  messages: { done: number };
+}
+
+/** What the shell carries of the running import. */
+export type ShellImport = ImportProgress & { id: string; product: "openclaw" | "hermes" };
+/** One window of a limit, as the agent's program gave it. */
+export interface LimitWindow {
+  /** Stable for the window, such as the five-hour or the weekly one. */
+  id: string;
+  usedPercent?: number;
+  /** An ISO 8601 time. */
+  resetsAt?: string;
+  windowMinutes?: number;
+}
+
+/** The latest limits a program reported for a subscription, and when they were seen. */
+export interface SubscriptionLimits {
+  windows: LimitWindow[];
+  plan?: string;
+  seenAt: number;
+}
+
+/**
+ * What the shell carries of a subscription: an agent's program with a home of its own, or, with
+ * `isDefault`, on its own default home.
+ */
+export interface ShellSubscription {
+  /** The agent kind for a default one. */
+  id: string;
+  agent: BotAgent;
+  name: string;
+  /** None for a default one. */
+  home?: string;
+  isDefault: boolean;
+  /**
+   * Its home failed the last check, so nothing starts on it: cleared by a check that passes or by
+   * `subscription.home.confirm`. Always false for a default one.
+   */
+  homeChanged: boolean;
+  /** Null until a session on it has reported them. */
+  limits: SubscriptionLimits | null;
+  /** Set while a turn on it last stopped on a usage limit; `until` when that limit resets. */
+  out: { until: number | null } | null;
+  /**
+   * A named one's own models, as an agent's row has them: those its program gave at the last look
+   * that listed them, which a bot on it runs on ahead of its agent's; empty when it gave none,
+   * which `modelsListed` false says. A default one's are its agent's, on that agent's row: here
+   * they are empty, so the shell carries each list once.
+   */
+  models: ShellModel[];
+  modelsListed: boolean;
+  /** When that list was read; null while there is no list. */
+  modelsAt: number | null;
+}
+
+/**
+ * An agent's program on the engine's computer, for its default subscription. `looking` until its
+ * first look ends, and again while a look runs that a client asked for (a shell follow or
+ * `agents.look`). The looks the engine makes for its own work (while a sign-in is under way, and
+ * at the end of an install or a sign-in) never show `looking`: the row keeps its state, with
+ * `installing` or `signingIn` true, and changes once, when the result differs. A shell frame goes
+ * out only when something shown changes; `lookedAt` moving alone sends none. A look that does not
+ * finish (cut by its deadline, or failed in a way that says nothing of the sign-in) keeps the state
+ * the last finished look gave; with none, the row is `unchecked`, and offers neither an install nor
+ * a sign-in: `agents.look` is what a person asks next.
+ */
+export type AgentState = "looking" | "ready" | "not-signed-in" | "not-found" | "unchecked";
+
+/**
+ * How the last sign-in the engine started ended: signed in, or not by its end (stopped, or
+ * today's sign-in's time or program ended). An away sign-in also ends `code-refused` (a code was
+ * written and its program ended without signing in), `expired` (the engine's limit ended it, or
+ * the program said its code ran out) or `failed` (it ended any other way before signing in).
+ */
+export type SignInEnd = "finished" | "not-finished" | "code-refused" | "expired" | "failed";
+
+/**
+ * A model an agent's program offers, as the program named it: text to show, never instructions.
+ * Each text is one line of at most `MODEL_TEXT_MAX_CHARS` characters.
+ */
+export interface ShellModel {
+  /** What the program takes, and what a bot or task names. */
+  id: string;
+  /** What the program calls it; the id when it gives none. */
+  name: string;
+  /** What the program says of it, one line of at most `MODEL_DESCRIPTION_MAX_CHARS`, when it says anything. */
+  description?: string;
+  isDefault: boolean;
+  /** What the program takes for each effort, in its order; empty when the model takes none. */
+  efforts: string[];
+  /** Which of them is the model's own, when the program says. */
+  defaultEffort: string | null;
+  /** The program says this model can run in its faster, costlier mode. */
+  fast: boolean;
+}
+
+/** The most models an agent's list holds; the rest are cut. */
+export const MODELS_MAX = 50;
+/** The most efforts a model holds; the rest are cut. */
+export const MODEL_EFFORTS_MAX = 10;
+/** The longest text of a model; a longer name is cut, a longer id or effort left out. */
+export const MODEL_TEXT_MAX_CHARS = 100;
+/** The longest description of a model; a longer one is cut. */
+export const MODEL_DESCRIPTION_MAX_CHARS = 200;
+
+/** What the shell carries of an agent's program, and what the engine can do to get it ready. */
+export interface ShellAgent {
+  agent: BotAgent;
+  state: AgentState;
+  /** The plan's short name, with `ready`, when the program reports one. */
+  plan?: string;
+  /**
+   * With `not-signed-in` only: `unreachable` when the program answered signed out and this
+   * session cannot reach where it keeps its sign-in on this Mac, so the person may be signed in
+   * at the screen.
+   */
+  signedOutBecause?: "unreachable";
+  /**
+   * The program's version as the last finished look learned it (Claude Code's `--version`), one
+   * line; not there when the look learns none, as Codex's does not.
+   */
+  version?: string;
+  /**
+   * The models the program gave at the last look that listed them, kept in the record; empty
+   * when it gave none, which `modelsListed` false says.
+   */
+  models: ShellModel[];
+  modelsListed: boolean;
+  /** When that list was read; null while there is no list. */
+  modelsAt: number | null;
+  /** When the last look at it ended; null before the first. */
+  lookedAt: number | null;
+  /** Whether this engine may run `installCommand` and start the sign-in here. */
+  canInstall: boolean;
+  canSignIn: boolean;
+  /** The one line an install runs on this computer, as text to show; null with none for it. */
+  installCommand: string | null;
+  /** The one command a person runs to sign in on this computer, as text to show. */
+  signInCommand: string | null;
+  /** While the installer the engine started runs; not while it fetches or looks first. */
+  installing: boolean;
+  /**
+   * A start of an install is on record, older than the engine's hold, and no program is found:
+   * one that did not finish. The person can run `installCommand` by hand.
+   */
+  installUnfinished: boolean;
+  /** While the sign-in program the engine started runs. */
+  signingIn: boolean;
+  /** How the last sign-in the engine started for it ended; null before one has. */
+  lastSignIn: SignInEnd | null;
+}
+
+/** A turn runs at most this many minutes, as `settings.set` takes it: whole minutes, 1 to 1,440. */
+export const TURN_LIMIT_MIN_MINUTES = 1;
+export const TURN_LIMIT_MAX_MINUTES = 1440;
+/** The turn limit the engine has before one is set. */
+export const TURN_LIMIT_DEFAULT_MINUTES = 50;
+
+/** The engine's own settings, which are no bot's. */
+export interface EngineSettings {
+  /**
+   * A turn that has run this long, from its start, waiting on a person included, is stopped as a
+   * person's Stop stops it, with `stopReason` `limit`.
+   */
+  turnLimitMinutes: number;
+}
+
+/** A task as the list shows it. */
+export interface ShellTask extends Task {
+  /** When its last message was stored; null when it has none. */
+  lastMessageAt: number | null;
+  /** Its last message on one line, cut. */
+  preview: string;
+  /** How many files `task.files` lists; absent from an engine before that read. */
+  changedFiles?: number;
+  /** Goes up whenever that list changes, a file changed again or removed included: read it again. */
+  filesRev?: number;
+}
+
+/**
+ * The small state a client keeps whole: the tasks not archived, pinned first, then the latest
+ * message first, without their messages; and the bots.
+ */
+export interface Shell {
+  /** The last event sequence this state reflects. */
+  sequence: number;
+  tasks: ShellTask[];
+  /** Each with how many check-ins it has on and when the next one is. */
+  bots: (ShellBot & BotCheckIns)[];
+  /** The running import's counts, while one runs. */
+  import?: ShellImport;
+  /** Every subscription, the defaults first, with the limits each last reported. */
+  subscriptions: ShellSubscription[];
+  /** The engine's own settings; absent from an engine before them. */
+  settings?: EngineSettings;
+  /** Each agent program a bot can run on, as last looked at; absent from an engine that cannot look. */
+  agents?: ShellAgent[];
+  /** Whether other devices may connect, and how many hold a session; the server adds it. */
+  sharing?: Sharing;
+  /** Tailscale on the engine's computer, as last looked at; absent from an engine that cannot look. */
+  tunnel?: ShellTunnel;
+  /** The engine on the local network; absent from an engine that cannot listen there. */
+  lan?: ShellLan;
+}
+
+/**
+ * Why the engine is on the local network but does not listen there: its port is taken by another
+ * program, its certificate is missing (`lan.on` makes it again), or listening failed.
+ */
+export type LanReason = "port-taken" | "no-certificate" | "failed";
+
+/**
+ * Why `lan.on` is refused when another program holds the local network's port: it does not move,
+ * since a device points at it. Here, so a client tells this refusal from the others by its words.
+ */
+export const lanPortTaken = (port: number): string =>
+  `Port ${port} is in use by another program; the engine keeps its local network port for its devices.`;
+
+/**
+ * The engine on the local network. `on` as a person last set it, kept across restarts; `listening`
+ * while its TLS listener is open. Only to the owner and to a device on the local network: `port`,
+ * the one it keeps there once it had one; `addresses`, the computer's private IPv4 addresses while it
+ * listens; `reason`, while it is on and does not listen. Any other device gets `on` and `listening`.
+ */
+export interface ShellLan {
+  on: boolean;
+  listening: boolean;
+  port?: number;
+  addresses?: string[];
+  reason?: LanReason;
+}
+
+/**
+ * Why the engine cannot add its entry: Tailscale is not there, not signed in, not running, has no
+ * HTTPS name, is of a version whose commands the engine does not know, is on a system the engine
+ * does not look on, or answered what the engine did not understand or in time.
+ */
+export type TunnelReason =
+  | "not-found"
+  | "not-signed-in"
+  | "not-running"
+  | "no-https"
+  | "version"
+  | "not-supported"
+  | "failed";
+
+/**
+ * Tailscale on the engine's computer, as last looked at. `looking` until the first look ends (then
+ * `available` is false with no reason) and while a look a client asked for runs; `working` while
+ * `tunnel.on` or `tunnel.off` runs. `on` while an entry serves this engine, with the host a device
+ * dials (the name, with the port unless it is 443) and whether the engine added it (`ours`; one it
+ * did not is removed only by hand). `command`: what a person runs by hand to add the entry, as text
+ * to show. `leftover`: an entry the engine added for another of its ports, which it never removes,
+ * with the command that removes it by hand.
+ */
+export interface ShellTunnel {
+  looking: boolean;
+  working: boolean;
+  available: boolean;
+  reason?: TunnelReason;
+  on: boolean;
+  host?: string;
+  ours?: boolean;
+  command: string;
+  leftover?: { httpsPort: number; command: string };
+}
+
+export interface Sharing {
+  on: boolean;
+  devices: number;
+}
+
+/** A device session as `devices.list` gives it: never its token or the token's hash. */
+export interface DeviceSummary {
+  id: string;
+  name: string;
+  createdAt: number;
+  lastSeenAt: number;
+  /** Whether a socket of it is open now. */
+  connected: boolean;
+}
+
+/**
+ * A code `device.code.create` made, as it answers it. `codeId` is a fresh random id, not made from
+ * the code, which `device.paired` names when the code is redeemed. `host` is null for a code for
+ * the engine's computer itself; `pin` is there for a code for the local network.
+ */
+export interface DeviceCode {
+  code: string;
+  codeId: string;
+  expiresAt: number;
+  host: string | null;
+  pin?: string;
+}
+
+/**
+ * A code was redeemed: its `codeId`, and the new device's id and name as `devices.list` gives them,
+ * with when it paired (its `createdAt` there). Never the code.
+ */
+export interface DevicePaired {
+  codeId: string;
+  deviceId: string;
+  name: string;
+  pairedAt: number;
+}
+
+/**
+ * A bot deleted for good has gone: its id, and where its folder went, the person's Trash or
+ * deleted, as its `bot.purged` event says (none for a bot that had no folder).
+ */
+export interface BotPurged {
+  botId: string;
+  folder?: "trash" | "deleted";
+}
+
+/** The most characters of a device's name. */
+export const DEVICE_NAME_MAX_CHARS = 60;
+
+export { NOT_ONE_LINE };
+
+/** A character that shows: not a space, a mark on another, or a control or format character. */
+const VISIBLE = /[^\s\p{M}\p{C}\p{Z}]/u;
+
+/**
+ * A device's name: at most `DEVICE_NAME_MAX_CHARS` characters on one line (as a bot's name), with
+ * at least one that shows.
+ */
+export function isDeviceName(value: unknown): value is string {
+  if (typeof value !== "string" || [...value].length > DEVICE_NAME_MAX_CHARS) return false;
+  return !NOT_ONE_LINE.test(value) && VISIBLE.test(value);
+}
+
+/** A reply while it streams: its whole text so far. It is not stored; the whole message follows. */
+export interface LivePiece {
+  taskId: string;
+  turnId: string;
+  messageId: string;
+  text: string;
+}
+
+export const ENGINE_PROTOCOL = 1;
+const MAX_NAME_CHARS = 256;
+
+/** `owner`: only the owner's secret gives it; a device session never has it. */
+export type Scope = "read" | "operate" | "manage" | "owner";
+
+export type StreamName = { stream: "shell" } | { stream: "task"; taskId: string };
+
+export type ClientFrame =
+  | { t: "hello"; protocol: number; credential: string }
+  /** A one-time code the owner made, exchanged for a device session; `name` is the device's own. */
+  | { t: "hello"; protocol: number; pair: { code: string; name: string } }
+  | { t: "command"; id: string; kind: string; payload: Payload }
+  /** Answered by `answer`; it never changes anything. */
+  | { t: "read"; id: string; kind: string; payload: Payload }
+  /** Answered by `answer`, at once; it changes something outside the record. */
+  | { t: "call"; id: string; kind: string; payload: Payload }
+  /**
+   * `after` is a sequence the client already holds, of a task stream; the shell is sent whole. A
+   * task's snapshot has its newest `limit` messages, `FOLLOW_PAGE` at most and when none is asked,
+   * and always its turns at work and its open requests.
+   */
+  | { t: "follow"; stream: "shell" }
+  | { t: "follow"; stream: "task"; taskId: string; after?: number; limit?: number }
+  | ({ t: "unfollow" } & StreamName)
+  | { t: "ping" };
+
+/** `revoked`: sent to a device's open socket when its session is revoked, then it closes. */
+export type RefusedReason = "protocol" | "credential" | "malformed" | "revoked";
+
+export type ServerFrame =
+  | {
+      t: "welcome";
+      protocol: number;
+      engineId: string;
+      startId: string;
+      version: string;
+      scopes: Scope[];
+      /** Only in the answer to a `pair` hello: the session's token, which the engine keeps only hashed. */
+      device?: { id: string; token: string };
+      /**
+       * The computer the engine runs on: its name, its operating system with the version, and its
+       * processor architecture. For an app to say which computer it is connected to; absent when
+       * the engine was not told.
+       */
+      computer?: { host: string; os: string; arch: string };
+      /**
+       * Only to a device that came in over the local network: the port the engine listens on there,
+       * the pin of its key, and every private address of the computer now, the first the one a link
+       * names. A device dials another of them, or the address Bonjour gives, when one stops answering.
+       */
+      lan?: { port: number; pin: string; addresses: string[] };
+    }
+  | { t: "refused"; reason: RefusedReason }
+  | { t: "result"; id: string; ok: true; committed: boolean; sequence: number; made: string[] }
+  /**
+   * A refused command. `taskId`, when it was refused for one task it named (a link of
+   * `message.send` that cannot be made), is that task's id as the command sent it.
+   */
+  | { t: "result"; id: string; ok: false; reason: string; taskId?: string }
+  | { t: "answer"; id: string; ok: true; value: unknown }
+  | { t: "answer"; id: string; ok: false; reason: string }
+  | ({ t: "shell" } & Shell)
+  | { t: "task.events"; taskId: string; events: StoredEvent[] }
+  | {
+      t: "task.snapshot";
+      taskId: string;
+      sequence: number;
+      task: Task | null;
+      messages: Message[];
+      turns: Turn[];
+      items: WorkItem[];
+      requests: AgentRequest[];
+      earlier: boolean;
+    }
+  | ({ t: "task.live" } & LivePiece)
+  /**
+   * A code was redeemed, sent as it happens to every connection that follows the shell and holds
+   * `manage` (the owner's among them), never to the device that paired. Not kept: a client not
+   * connected then reads `devices.list`.
+   */
+  | ({ t: "device.paired" } & DevicePaired)
+  /**
+   * A bot's purge has settled, sent to the connections `device.paired` goes to, before the shell
+   * that no longer lists the bot. Not kept: a client not connected then learns only that it went.
+   */
+  | ({ t: "bot.purged" } & BotPurged)
+  | { t: "pong" };
+
+export class MalformedFrameError extends Error {
+  override readonly name = "MalformedFrameError";
+}
+
+type Members = Record<string, unknown>;
+
+export function decodeClientFrame(text: string): ClientFrame {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return bad("The frame is not JSON.");
+  }
+  if (!isObject(parsed)) return bad("A frame is an object.");
+  const frame = parsed;
+  switch (frame.t) {
+    case "hello": {
+      if (!("pair" in frame)) {
+        exactKeys(frame, ["t", "protocol", "credential"]);
+        if (typeof frame.protocol !== "number") return bad("Bad protocol.");
+        return { t: "hello", protocol: frame.protocol, credential: string(frame.credential) };
+      }
+      exactKeys(frame, ["t", "protocol", "pair"]);
+      if (typeof frame.protocol !== "number") return bad("Bad protocol.");
+      const { pair } = frame;
+      if (!isObject(pair)) return bad("Bad pair.");
+      exactKeys(pair, ["code", "name"]);
+      if (!isDeviceName(pair.name)) return bad("Bad device name.");
+      return {
+        t: "hello",
+        protocol: frame.protocol,
+        pair: { code: name(pair.code), name: pair.name },
+      };
+    }
+    case "command":
+    case "read":
+    case "call":
+      exactKeys(frame, ["t", "id", "kind", "payload"]);
+      if (!isObject(frame.payload)) return bad("A payload is an object.");
+      return { t: frame.t, id: name(frame.id), kind: name(frame.kind), payload: frame.payload };
+    case "follow": {
+      if (frame.stream === "shell") {
+        exactKeys(frame, ["t", "stream"]);
+        return { t: "follow", stream: "shell" };
+      }
+      const optional = ["after", "limit"].filter((key) => key in frame);
+      exactKeys(frame, ["t", "stream", "taskId", ...optional]);
+      const followed: ClientFrame = {
+        t: "follow",
+        stream: taskStream(frame),
+        taskId: name(frame.taskId),
+      };
+      if ("after" in frame) followed.after = count(frame.after, 0, "Bad after.");
+      if ("limit" in frame) followed.limit = count(frame.limit, 1, "Bad limit.");
+      return followed;
+    }
+    case "unfollow":
+      if (frame.stream === "shell") {
+        exactKeys(frame, ["t", "stream"]);
+        return { t: "unfollow", stream: "shell" };
+      }
+      exactKeys(frame, ["t", "stream", "taskId"]);
+      return { t: "unfollow", stream: taskStream(frame), taskId: name(frame.taskId) };
+    case "ping":
+      exactKeys(frame, ["t"]);
+      return { t: "ping" };
+    default:
+      return bad("Unknown frame.");
+  }
+}
+
+function isObject(value: unknown): value is Members {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function exactKeys(frame: Members, keys: readonly string[]): void {
+  const present = Object.keys(frame);
+  if (present.length !== keys.length || !keys.every((key) => Object.hasOwn(frame, key))) {
+    bad("The frame has missing or extra fields.");
+  }
+}
+
+function taskStream(frame: Members): "task" {
+  return frame.stream === "task" ? "task" : bad("Unknown stream.");
+}
+
+function count(value: unknown, min: number, message: string): number {
+  return Number.isSafeInteger(value) && (value as number) >= min ? (value as number) : bad(message);
+}
+
+function string(value: unknown): string {
+  return typeof value === "string" ? value : bad("Expected text.");
+}
+
+/** An id or a kind: text, not empty, not long. */
+function name(value: unknown): string {
+  const text = string(value);
+  return text !== "" && text.length <= MAX_NAME_CHARS ? text : bad("Bad id or kind.");
+}
+
+function bad(message: string): never {
+  throw new MalformedFrameError(message);
+}
