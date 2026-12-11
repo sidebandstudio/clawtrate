@@ -109,9 +109,9 @@
       - button "Reply in a thread"
       - button "More"
     - paragraph: "Run this, then send me what it prints:"
-    - text: Terminal
-    - button "Copy the code"
-    - code: du -sh /var/lib/lantern-cache
+    - group "Terminal":
+      - button "Copy the code"
+      - code: du -sh /var/lib/lantern-cache
     - status
   - button "Attach files"
   - textbox "Message Otto"

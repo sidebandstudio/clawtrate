@@ -108,12 +108,12 @@
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"
-    - text: Markdown
-    - tablist "View":
-      - tab "Source" [selected]
-      - tab "Preview"
-    - button "Copy the code"
-    - code: "## Lantern notes ### What went well? The [restore drill](https://example.com/lantern/41) worked on the first try."
+    - group "Markdown":
+      - tablist "View":
+        - tab "Source" [selected]
+        - tab "Preview"
+      - button "Copy the code"
+      - code: "## Lantern notes ### What went well? The [restore drill](https://example.com/lantern/41) worked on the first try."
     - status
   - button "Attach files"
   - textbox "Message Otto"

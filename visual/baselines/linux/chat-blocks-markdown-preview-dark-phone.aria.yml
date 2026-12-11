@@ -69,18 +69,18 @@
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"
-    - text: Markdown
-    - tablist "View":
-      - tab "Source"
-      - tab "Preview" [selected]
-    - button "Copy the code"
-    - heading "Lantern notes" [level=2]
-    - heading "What went well?" [level=3]
-    - paragraph:
-      - text: The
-      - link "restore drill":
-        - /url: https://example.com/lantern/41
-      - text: worked on the first try.
+    - group "Markdown":
+      - tablist "View":
+        - tab "Source"
+        - tab "Preview" [selected]
+      - button "Copy the code"
+      - heading "Lantern notes" [level=2]
+      - heading "What went well?" [level=3]
+      - paragraph:
+        - text: The
+        - link "restore drill":
+          - /url: https://example.com/lantern/41
+        - text: worked on the first try.
     - status
   - button "Attach files"
   - textbox "Message Otto"
