@@ -3,20 +3,18 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Accounts"
+    - button "Providers"
     - button "General"
     - button "Usage"
     - button "Machines"
     - button "Updates"
     - paragraph: Clawtrate 0.1.0
-  - region "Accounts":
+  - region "Providers":
     - button "Close settings"
-    - heading "Accounts" [level=3]
-    - heading "Subscriptions" [level=4]
+    - heading "Providers" [level=3]
     - list:
       - listitem:
-        - button "Your ChatGPT plan, Through Codex on this Mac., Connected. Open.": Your ChatGPT plan Through Codex on this Mac. Connected
-    - text: Adding another subscription isn't available yet.
+        - button "Codex. Open.": Codex
   - status
 - navigation "Bots":
   - button "Routines"

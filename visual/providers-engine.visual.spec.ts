@@ -224,7 +224,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("Settings › Providers: a signed-out one is amber, its bot waiting", async ({ page }) => {
       const settings = await openProviders(page, true);
       const row = settings.locator('[data-account="codex:codex"]');
-      await expect(row).toHaveText("CodexSigned out. Its bot waits.");
+      await expect(row).toHaveText("Codex · PlusSigned out. Its bot waits.");
       await expect(row.getByText("Signed out. Its bot waits.")).toHaveAttribute(
         "data-tone",
         "warn",
