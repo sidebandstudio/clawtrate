@@ -52,6 +52,19 @@ describe("a reply's fenced block", () => {
     }
   });
 
+  it("wraps words and scrolls code: text and Markdown wrap, a command or code scrolls by keys", () => {
+    for (const tag of ["", "markdown"]) {
+      const html = fence(tag, "See https://example.com/lantern");
+      expect(html).toContain('data-wraps="true"');
+      expect(html).toContain('<pre tabindex="-1">');
+    }
+    for (const tag of ["sh", "python"]) {
+      const html = fence(tag, "curl -fsSL https://example.com/lantern");
+      expect(html).not.toContain("data-wraps");
+      expect(html).toContain('<pre tabindex="0">');
+    }
+  });
+
   it("names its language, or shows the tag as written", () => {
     expect(fence("python", "print('hi')")).toContain('aria-label="Python"');
     expect(fence("json", '{"a": 1}')).toContain('aria-label="JSON"');

@@ -210,3 +210,58 @@ test.describe("A reply's blocks, pressed", () => {
     await expect(block(page).locator("pre")).toContainText("## Lantern notes");
   });
 });
+
+test.describe("A reply's blocks cut nothing off, at phone width", () => {
+  test.use(contextFor(SIZES.find(({ name }) => name === "phone")!));
+
+  /** A link with no break in it, longer than any line at phone width. */
+  const LONG =
+    "https://example.com/lantern/backups/restore-drill/2026/night-of-the-fifteenth/report";
+
+  const open = async (page: Page, reply: string) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed`);
+    await onEngine(page);
+    await exchange(page, "give me the notes", reply);
+    await block(page).scrollIntoViewIfNeeded();
+  };
+
+  /** The block's text box: how wide its text is against what it shows, and its line height. */
+  const measure = (page: Page) =>
+    block(page)
+      .locator("pre")
+      .evaluate((pre) => ({
+        scroll: pre.scrollWidth,
+        client: pre.clientWidth,
+        height: pre.getBoundingClientRect().height,
+        line: Number.parseFloat(getComputedStyle(pre).lineHeight),
+        overflowX: getComputedStyle(pre).overflowX,
+      }));
+
+  test("a long unbroken line in Markdown's Source wraps, and nothing is clipped", async ({
+    page,
+  }) => {
+    await open(page, fenced("markdown", `See [the report](${LONG}).`));
+    const box = await measure(page);
+    expect(box.scroll).toBeLessThanOrEqual(box.client);
+    // Two lines or more: the link broke to fit.
+    expect(box.height).toBeGreaterThan(box.line * 1.5);
+    await expect(block(page).locator("pre")).toContainText(LONG);
+  });
+
+  test("Terminal keeps a long line whole and scrolls it sideways, by keys too", async ({
+    page,
+  }) => {
+    await open(page, fenced("sh", `curl -fsSL ${LONG}`));
+    const pre = block(page).locator("pre");
+    const box = await measure(page);
+    expect(box.scroll).toBeGreaterThan(box.client);
+    expect(box.overflowX).toBe("auto");
+    // One line: kept whole.
+    expect(box.height).toBeLessThan(box.line * 1.5 + 24);
+    // A tab stop of its own, so the arrow keys scroll it.
+    await pre.focus();
+    await expect(pre).toBeFocused();
+    for (let press = 0; press < 3; press++) await page.keyboard.press("ArrowRight");
+    await expect.poll(() => pre.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+  });
+});

@@ -210,7 +210,8 @@ export function replyBlockOf(language: string | null): {
 }
 
 /**
- * A fenced block in a reply, with no line numbers. Text with no language is just the text and
+ * A fenced block in a reply, with no line numbers and nothing cut off: text and Markdown wrap,
+ * code scrolls sideways. Text with no language is just the text and
  * Copy; a block that names its language has a head with that name and Copy, and Markdown's head
  * also Source and Preview, which only changes what is seen: Copy always copies the source. A long
  * block is cut, with "Show all N lines".
@@ -233,6 +234,8 @@ export function ReplyCodeBlock({
   const { copied, copy: copyNow } = useCopied();
   const pre = useRef<HTMLPreElement>(null);
   const previewed = block.markdown && preview !== undefined && view === "preview";
+  // Words wrap; code keeps each line whole and scrolls sideways, by touch, trackpad or keys.
+  const wraps = block.name === null || block.markdown;
   const cut = !all && lines.length > CODE_CUT_LINES;
   const shown = cut ? lines.slice(0, CODE_CUT_LINES) : lines;
   const copy = async () => {
@@ -269,6 +272,7 @@ export function ReplyCodeBlock({
       className="reply-code"
       data-testid="reply-code"
       data-plain={block.name === null || undefined}
+      data-wraps={wraps || undefined}
       {...(block.name === null ? {} : { role: "group", "aria-label": block.name })}
     >
       {block.name !== null && (
@@ -284,7 +288,7 @@ export function ReplyCodeBlock({
         <div className="reply-code-preview">{preview(text)}</div>
       ) : (
         <>
-          <pre ref={pre} tabIndex={-1}>
+          <pre ref={pre} tabIndex={wraps ? -1 : 0}>
             <code>
               {shown.map((tokens, index) => (
                 <Fragment key={index}>

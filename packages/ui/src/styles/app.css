@@ -4354,11 +4354,11 @@ button.settings-card-open:hover {
 
 /* A fenced block in a reply (`ReplyCodeBlock`): one inset that keeps the reply's margins. A block
    that names its language has a head with that name and Copy; plain text has Copy over its
-   corner. No line numbers. */
+   corner. No line numbers, and nothing cut off: text and Markdown wrap, breaking a word only
+   when it is longer than the line; code keeps its lines whole and scrolls sideways. */
 .md .reply-code {
   position: relative;
   margin: 0 0 0.6em;
-  overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--bg-pane);
@@ -4374,10 +4374,18 @@ button.settings-card-open:hover {
   background: none;
 }
 
+.md .reply-code[data-wraps] > pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.md .reply-code:not([data-wraps]) > pre {
+  overflow-x: auto;
+  white-space: pre;
+}
+
 .md .reply-code[data-plain] > pre {
   padding-right: 44px;
-  white-space: pre-wrap;
-  overflow-wrap: break-word;
 }
 
 .reply-code-head {
