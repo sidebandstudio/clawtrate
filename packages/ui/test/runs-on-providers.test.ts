@@ -248,6 +248,17 @@ describe("a subscription's words", () => {
     expect(limitLine(byId(state, "codex:codex"), limits, NOW)).toBeNull();
   });
 
+  it("leaves out a limit whose reset has passed: the next one sets the figure, or none does", () => {
+    const state = folded();
+    const limits = state.usage!.limits.providers;
+    // Its five-hour window, the tightest, resets 134 minutes after NOW; its week stays.
+    expect(limitLine(byId(state, "claude:claude"), limits, NOW + 135 * MIN)?.text).toMatch(
+      /^71% left, resets /,
+    );
+    // Its only window resets 38 minutes after NOW.
+    expect(limitLine(byId(state, "codex:side"), limits, NOW + 38 * MIN)).toBeNull();
+  });
+
   it("says when it resets: minutes, hours and minutes, then the day", () => {
     expect(resetWords(NOW + 38 * MIN, NOW)).toBe("resets in 38 min");
     expect(resetWords(NOW + 242 * MIN, NOW)).toBe("resets in 4 h 02 min");
