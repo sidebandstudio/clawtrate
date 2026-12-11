@@ -502,9 +502,10 @@ describe("no engine screen says gateway", () => {
       expect(html).toMatch(/<button[^>]*data-variant="primary"[^>]*>Try again<\/button>/);
     for (const html of [starting, failed, version, otherVersion]) {
       expect(html).not.toMatch(/<input|<form|token/i);
-      // The logo and the name, with no tagline.
+      // The logo, the name and the tagline, as on the phone.
       expect(html).toContain("<h1>Clawtrate</h1>");
-      expect(html).not.toContain("orchestrated");
+      expect(html).toContain("<p>Your agents, orchestrated.</p>");
+      expect(html).not.toContain("OpenClaw");
     }
   });
 
@@ -522,6 +523,6 @@ describe("no engine screen says gateway", () => {
         }),
       }),
     );
-    expect(html).toContain("orchestrated");
+    expect(html).toContain("Your agents, orchestrated.");
   });
 });

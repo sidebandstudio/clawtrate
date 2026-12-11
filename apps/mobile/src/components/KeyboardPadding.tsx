@@ -16,6 +16,7 @@ import {
   type LayoutRectangle,
   type ViewProps,
 } from "react-native";
+import { keyboardNow } from "../keyboard-now.ts";
 
 /** How far the keyboard covers the view's foot: 0 without either measure. */
 function overlap(frame: LayoutRectangle | null, keyboard: KeyboardMetrics | null): number {
@@ -33,7 +34,7 @@ export function KeyboardPadding({ style, onLayout, ...props }: ViewProps) {
   useLayoutEffect(() => {
     // A padding mounted with the keyboard already up, as the chat is when an iPhone Duo unfolds,
     // hears no show: it starts from the keyboard as it is (#2265).
-    keyboard.current = Keyboard.metrics() ?? null;
+    keyboard.current = keyboardNow();
     const move = (event: KeyboardEvent, at: KeyboardMetrics | null) => {
       keyboard.current = at;
       const next = overlap(frame.current, at);

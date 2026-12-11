@@ -33,6 +33,7 @@ import {
   rowTag,
   shownRows,
 } from "../presentation/composer-menus.ts";
+import { keyboardNow } from "../keyboard-now.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { CloseIcon } from "./icons.tsx";
@@ -41,6 +42,12 @@ import { Button, Txt } from "./ui.tsx";
 /** How tall the screen's keyboard is now: 0 while it is down, or a hardware keyboard is used. */
 export function useKeyboardHeight(enabled = true): number {
   const [height, setHeight] = useState<number | null>(null);
+  // Off, it hears nothing: on again, it starts from the keyboard as it is, not as it last heard.
+  const [was, setWas] = useState(enabled);
+  if (was !== enabled) {
+    setWas(enabled);
+    setHeight(null);
+  }
   useEffect(() => {
     if (!enabled) return;
     const shown = Keyboard.addListener("keyboardWillShow", ({ endCoordinates }) =>
@@ -49,7 +56,7 @@ export function useKeyboardHeight(enabled = true): number {
     // A keyboard that stays up can change size with no show: an iPhone Duo unfolding, or a
     // hardware keyboard leaving only the bar above it (#2265).
     const changed = Keyboard.addListener("keyboardWillChangeFrame", ({ endCoordinates }) =>
-      setHeight((now) => ((now ?? Keyboard.metrics()?.height) ? endCoordinates.height : now)),
+      setHeight((now) => ((now ?? keyboardNow()?.height) ? endCoordinates.height : now)),
     );
     const hidden = Keyboard.addListener("keyboardWillHide", () => setHeight(0));
     return () => {
@@ -58,7 +65,7 @@ export function useKeyboardHeight(enabled = true): number {
       hidden.remove();
     };
   }, [enabled]);
-  return enabled ? (height ?? Keyboard.metrics()?.height ?? 0) : 0;
+  return enabled ? (height ?? keyboardNow()?.height ?? 0) : 0;
 }
 
 /** Taps on the screen outside the composer: an open menu closes on one. */

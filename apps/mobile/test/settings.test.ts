@@ -7,7 +7,6 @@ import {
   createStore,
   figureOf,
   gatewayStamp,
-  initialT3Code,
   initialState,
   MAX_LIMIT_TEXT_CHARS,
   parseLimits,
@@ -30,7 +29,6 @@ import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { GatewaysPage } from "../src/screens/Gateways.tsx";
 import { Settings } from "../src/screens/Settings.tsx";
 import { Access } from "../src/components/Access.tsx";
-import type * as T3CodeConnectModule from "../src/components/T3CodeConnect.tsx";
 import { CLEARTEXT_WORDS } from "../src/presentation/connect-words.ts";
 import { createSwitchSaves } from "../src/switch-saves.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
@@ -132,19 +130,7 @@ vi.mock("../src/screens/Connect.tsx", () => ({
         })
       : null,
 }));
-// The Simulator exercises the T3 Code row and its own gateway reads.
 vi.mock("../src/screens/SelectText.tsx", () => ({ copyAndSay: native.copy }));
-vi.mock("../src/components/T3CodeConnect.tsx", async () => {
-  const { createElement } = await import("react");
-  return {
-    T3CodeConnect: () =>
-      createElement("Pressable", {
-        accessibilityRole: "button",
-        accessibilityLabel: "T3 Code, Update needed",
-        testID: "t3-code-status",
-      }),
-  };
-});
 vi.mock("../src/host/index.ts", () => ({
   APP_VERSION: "0.1.0",
   DEVICE_NAME: "Clawtrate iPhone",
@@ -509,7 +495,6 @@ it("F-664: iPhone Settings keeps its first-level rows and connection details on 
     "gateway-details-open",
     "disconnect",
     "forget",
-    "t3-code-status",
     "usage-open",
     "bubbles-open",
     "conversation-open",
@@ -604,64 +589,6 @@ it("F-664: iPhone clears the two former conversation preferences without touchin
   });
   native.settings.get.mockReset();
   native.settings.set.mockClear();
-});
-
-it("F-659: an unreachable T3 Code address opens for editing and waits for Connect", async () => {
-  const { T3CodeConnect } = await vi.importActual<typeof T3CodeConnectModule>(
-    "../src/components/T3CodeConnect.tsx",
-  );
-  const connection = { ...initialState.connection, status: "connected" as const, canAdmin: true };
-  const tried = "https://old.example.test/mcp";
-  const corrected = "https://new.example.test/mcp";
-  const t3Code = {
-    ...initialT3Code,
-    ended: "unreachable" as const,
-    tried,
-    view: {
-      entry: "none" as const,
-      url: null,
-      applied: true,
-      receipts: true,
-      on: false,
-      windowAt: null,
-      signedInAt: null,
-      linkSignIn: true,
-    },
-  };
-  const send = vi.fn(async () => ({
-    status: "stopped",
-    outcome: { status: "refused", reason: "address" },
-  }));
-  const runtime = {
-    send,
-    client: { store: { get: () => ({ connection, t3Code }) } },
-  } as unknown as Runtime;
-  let renderer!: ReactTestRenderer;
-  await act(async () => {
-    renderer = create(
-      createElement(
-        RuntimeContext.Provider,
-        { value: runtime },
-        createElement(T3CodeConnect, { connection, state: t3Code, now: 0 }),
-      ),
-    );
-  });
-  const input = () => renderer.root.find((node) => (node.type as string) === "TextInput");
-  press(renderer, "t3-code-connect");
-  expect(input().props.value).toBe(tried);
-  press(renderer, "t3-code-setup-close");
-  expect(() => input()).toThrow();
-  press(renderer, "t3-code-connect");
-  expect(input().props.value).toBe(tried);
-  expect(send).toHaveBeenCalledExactlyOnceWith({ type: "readT3Code" });
-  act(() => input().props.onChangeText(corrected));
-  await act(async () => press(renderer, "t3-code-submit"));
-  expect(send).toHaveBeenLastCalledWith({
-    type: "connectT3Code",
-    address: corrected,
-    stamp: { ...gatewayStamp(connection), connectedAt: null },
-  });
-  await act(async () => renderer.unmount());
 });
 
 describe("Settings' access on iPhone", () => {
@@ -1564,13 +1491,12 @@ describe("iPhone Settings on the engine", () => {
       )
       .map((node) => node.props.testID);
 
-  it("has no T3 Code row and no Home and chats page, and keeps Usage; a gateway still has them", () => {
+  it("has no Home and chats page, and keeps Usage; a gateway still has them", () => {
     const store = { get: () => null, set: () => {} };
     const gateway = settings(vi.fn(), connected).renderer;
-    expect(rows(gateway)).toEqual(expect.arrayContaining(["t3-code-status", "conversation-open"]));
+    expect(rows(gateway)).toContain("conversation-open");
     expect(byRole(gateway, "header", "Chats")).toHaveLength(1);
     const engine = settings(vi.fn(), connected, null, () => {}, store, true).renderer;
-    expect(rows(engine)).not.toContain("t3-code-status");
     expect(rows(engine)).not.toContain("conversation-open");
     expect(rows(engine)).toContain("usage-open");
     expect(byRole(engine, "header", "Chats")).toEqual([]);
