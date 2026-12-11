@@ -18,7 +18,11 @@ import {
 import { describe, expect, it } from "vitest";
 import { addressAttemptInProgress, addressSubmission } from "../src/address.ts";
 import { homeModel, keptAfterOpening, taskRows } from "../src/lists.ts";
-import { createConversationRows } from "../src/presentation/conversation-list.ts";
+import {
+  conversationRows,
+  createConversationRows,
+  type ConversationRow,
+} from "../src/presentation/conversation-list.ts";
 import {
   back,
   backFromTaskList,
@@ -161,7 +165,7 @@ function state(extra: Partial<ClawtrateState> = {}): ClawtrateState {
   };
 }
 
-it("F-667: each bot's main row opens it directly and its other tasks keep their own previews", () => {
+it("F-667: each bot's main row opens it directly and its other tasks are nested under it", () => {
   const pipTask = task("agent:pip:trip", NOW - 60_000, { preview: "The train leaves at nine." });
   const ottoMain = task("agent:otto:main", NOW - 3_600_000, {
     isMain: true,
@@ -173,7 +177,8 @@ it("F-667: each bot's main row opens it directly and its other tasks keep their 
     tasksByBot: { otto: [ottoMain, ottoTask], pip: [pipTask] },
   });
   const rowsFor = createConversationRows();
-  const rows = rowsFor(s, s.bots, {}, NOW, pipTask.key);
+  // No bot has more tasks than are shown, so every row is a conversation's.
+  const rows = rowsFor(s, s.bots, {}, NOW, pipTask.key) as ConversationRow[];
   expect(rows.map(({ key, nested, selected }) => ({ key, nested, selected }))).toEqual([
     { key: ottoMain.key, nested: false, selected: false },
     { key: ottoTask.key, nested: true, selected: false },
@@ -195,6 +200,43 @@ it("F-667: each bot's main row opens it directly and its other tasks keep their 
   expect(next[2]).toBe(rows[2]);
   expect(next[1]).not.toBe(rows[1]);
   expect(next[3]).not.toBe(rows[3]);
+});
+
+it("F-667: a bot shows three of its tasks, then Show all with their count, and keeps the open one in view", () => {
+  const ottoTasks = [0, 1, 2, 3, 4].map((n) => task(`agent:otto:t${n}`, NOW - n * 60_000));
+  const s = state({
+    bots: [bot("otto"), bot("pip")],
+    tasksByBot: { otto: ottoTasks, pip: [task("agent:pip:trip", NOW)] },
+  });
+  const keys = (selected: string | null, showAll?: Set<string>) =>
+    conversationRows(s, s.bots, {}, NOW, selected, showAll).map((row) =>
+      "count" in row ? `${row.key} ${row.count} ${row.all ? "all" : "some"}` : row.key,
+    );
+  expect(keys(null)).toEqual([
+    "agent:otto:main",
+    "agent:otto:t0",
+    "agent:otto:t1",
+    "agent:otto:t2",
+    "more:otto 5 some",
+    "agent:pip:main",
+    "agent:pip:trip",
+  ]);
+  // The open task stays in view in the third place, as on the desktop.
+  expect(keys("agent:otto:t4").slice(0, 5)).toEqual([
+    "agent:otto:main",
+    "agent:otto:t0",
+    "agent:otto:t1",
+    "agent:otto:t4",
+    "more:otto 5 some",
+  ]);
+  expect(keys(null, new Set(["otto"])).slice(0, 7)).toEqual([
+    "agent:otto:main",
+    ...ottoTasks.map((each) => each.key),
+    "more:otto 5 all",
+  ]);
+  const rowsFor = createConversationRows();
+  const first = rowsFor(s, s.bots, {}, NOW, null);
+  expect(rowsFor({ ...s }, s.bots, {}, NOW, null)).toBe(first);
 });
 
 it("F-667: Back after folding leaves the Tasks screen and reaches Home", () => {
