@@ -208,6 +208,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   /** Reconnecting by itself after a drop: the wait, and how many tries failed in a row. */
   let retry: ReturnType<typeof setTimeout> | undefined;
   let attempt = 0;
+  /** Counts each stop of the reconnect, so a try waiting for the fence knows it was stopped. */
+  let retryStops = 0;
   /** The ids of the codes made here for a phone, and of the phones that joined with them. */
   const phoneCodes = new Set<string>();
   const phonesJoined = new Set<string>();
@@ -319,7 +321,11 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     refresh();
   };
 
-  /** Runs `body` inside the fence: null, and nothing run, when something holds it. */
+  /**
+   * Runs `body` inside the fence: null, and nothing run, when something holds it. To wait for the
+   * fence, `while (busy) await running;` comes right before, in the same function: another waiter
+   * can take the fence between a release and any later step.
+   */
   const fenced = <T>(body: (signal: AbortSignal) => Promise<T>): Promise<T> | null => {
     if (busy || closed) return null;
     busy = true;
@@ -343,6 +349,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   const stopRetry = () => {
     clearTimeout(retry);
     retry = undefined;
+    retryStops++;
   };
   /** Ends what holds the fence, and waits for it; the wait before a reconnect goes too. */
   const endRun = async () => {
@@ -496,13 +503,15 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   function reconnect(now = false) {
     stopRetry();
     if (kept === null || !kept.current || revoked || closed || removing !== null) return;
-    const go = () => {
+    const go = async () => {
       retry = undefined;
+      const stops = retryStops;
+      // Something may hold the fence, a phone's code for minutes: this try waits for it.
+      while (busy) await running;
       const name = kept?.current ? kept.name : null;
-      if (name === null || revoked) return;
+      if (stops !== retryStops || name === null || revoked || removing !== null) return;
       const tried = fenced((signal) => link(name, signal, "auto"));
-      // Something holds the fence (a phone's code may, for minutes): its next try comes later.
-      if (tried === null) return reconnect();
+      if (tried === null) return;
       void tried.then(
         (failed) => {
           attempt = failed === null ? 0 : attempt + 1;
@@ -511,29 +520,40 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         () => {},
       );
     };
-    if (now) go();
-    else retry = setTimeout(go, Math.min(retryFirstMs * 2 ** attempt, RETRY_MAX_MS));
+    if (now) void go();
+    else retry = setTimeout(() => void go(), Math.min(retryFirstMs * 2 ** attempt, RETRY_MAX_MS));
   }
 
   const finish = (status: "done" | "stopped") => {
     if (run !== null) run = { ...run, status };
     refresh();
   };
-  /** Starts a run in the fence, unless something holds it. */
-  const start = (name: string, step: StepId, body: (signal: AbortSignal) => Promise<boolean>) => {
-    if (!free()) return;
+  /**
+   * Starts a run in the fence, shown at once. It waits for what holds the fence, such as a phone's
+   * code, and is stopped by a removal, a switch or a quit that comes meanwhile.
+   */
+  const start = async (
+    name: string,
+    step: StepId,
+    body: (signal: AbortSignal) => Promise<boolean>,
+  ) => {
+    if (closed || removing !== null || run?.status === "running") return;
     stopRetry();
     looked = null;
     run = { name, step, status: "running", results: {} };
     refresh();
-    void fenced(body)!.then(
+    const { signal } = stopRun;
+    while (busy) await running;
+    const ran = signal.aborted || removing !== null ? null : fenced(body);
+    if (ran === null) return finish("stopped");
+    void ran.then(
       (done) => finish(done ? "done" : "stopped"),
       () => finish("stopped"),
     );
   };
 
   const add = (name: string) =>
-    start(name, "connected", async (signal) => {
+    void start(name, "connected", async (signal) => {
       const reached = await reach(transport, name, { signal });
       note("reach", reached);
       if (reached.state !== "reached") return false;
@@ -560,7 +580,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   const connectAgain = () => {
     if (kept === null || !kept.current) return;
     const { name } = kept;
-    start(name, "connect", async (signal) => {
+    void start(name, "connect", async (signal) => {
+      // Forgotten or switched away from while it waited: connecting would pair it afresh.
+      if (kept?.name !== name || !kept.current) return false;
       const failed = await link(name, signal, "again");
       if (failed !== null) note("connect", failed);
       attempt = 0;
@@ -577,7 +599,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     retry: boolean,
   ): Promise<OtherComputerPhoneCode> => {
     // After what holds the fence now, such as a reconnect.
-    if (busy) await running;
+    while (busy) await running;
     const asked = fenced(async (signal) => {
       if (retry) {
         const seen = await look(transport, name, { signal });

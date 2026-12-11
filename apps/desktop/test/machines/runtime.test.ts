@@ -573,6 +573,73 @@ describe("a machine reached over SSH", () => {
       expect(fake.calls.length).toBe(calls);
     });
 
+    it("#2225: holds Connect again, pressed while a code is being made, until the code is made, then connects", async () => {
+      const { fake, runtime } = await inUse();
+      const held = Promise.withResolvers<void>();
+      fake.say.phone = held.promise;
+      const asked = ask(runtime);
+      await asking(fake);
+      const forwards = forwardsOf(fake);
+      runtime.connectAgain();
+      expect(runOf(runtime.client.state)).toMatchObject({ step: "connect", status: "running" });
+      await pause(50);
+      expect(forwardsOf(fake)).toBe(forwards);
+      held.resolve();
+      expect(await asked).toMatchObject({ kind: "made" });
+      expect((await ended(runtime)).status).toBe("done");
+      expect(forwardsOf(fake)).toBe(forwards + 1);
+    });
+
+    it("#2225: stops a waiting Connect again when the machine is forgotten meanwhile, and pairs nothing", async () => {
+      const { box, fake, runtime } = await inUse();
+      const held = Promise.withResolvers<void>();
+      fake.say.phone = held.promise;
+      const asked = ask(runtime);
+      await asking(fake);
+      const forwards = forwardsOf(fake);
+      runtime.connectAgain();
+      const forgot = runtime.forgetHere();
+      held.resolve();
+      await asked;
+      await forgot;
+      expect(runOf(runtime.client.state)?.status ?? "stopped").toBe("stopped");
+      await pause(50);
+      expect(keptOf(runtime)).toBeNull();
+      expect(forwardsOf(fake)).toBe(forwards);
+      expect(fake.codes).toHaveLength(1);
+      expect(await box.devices()).toHaveLength(1);
+    });
+
+    it("#2225: makes each code asked for while another is being made, one after another", async () => {
+      const { fake, runtime } = await inUse();
+      const held = Promise.withResolvers<void>();
+      fake.say.phone = held.promise;
+      const first = ask(runtime);
+      await asking(fake);
+      const later = [ask(runtime), ask(runtime)];
+      held.resolve();
+      for (const code of await Promise.all([first, ...later]))
+        expect(code).toMatchObject({ kind: "made" });
+      expect(fake.calls.filter((call) => call === "phone")).toHaveLength(3);
+    });
+
+    it("#2225: reconnects on Try now, pressed while a code is being made, once the code is made", async () => {
+      const { fake, runtime } = await inUse({}, 60_000);
+      const session = runtime.session({});
+      onTestFinished(() => session.dispose());
+      const held = Promise.withResolvers<void>();
+      fake.say.phone = held.promise;
+      const asked = ask(runtime);
+      await asking(fake);
+      await fake.drop();
+      await until(runtime.client.store, (state) => state.connection.status === "reconnecting");
+      await session.apply({ type: "retry" });
+      held.resolve();
+      expect(await asked).toMatchObject({ kind: "made" });
+      await onMachine(runtime);
+      expect(forwardsOf(fake)).toBe(2);
+    });
+
     it("is in no state, store or log line", async () => {
       const said: string[] = [];
       for (const method of ["log", "info", "warn", "error", "debug"] as const)
