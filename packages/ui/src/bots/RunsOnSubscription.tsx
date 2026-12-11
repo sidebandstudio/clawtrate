@@ -1,0 +1,222 @@
+// On the engine, a bot's Runs on row: its agent and subscription, and the tightest limit left on
+// it. Pressing it opens a sheet with every subscription and what is left on each; one press moves
+// the bot, from its next task.
+
+import type { AccountsState, BotBinding, ConnectionState, GatewayAccount } from "@clawtrate/core";
+import { useState } from "react";
+import { AgentLogo } from "../AgentLogo.tsx";
+import { engineAgentLogo } from "../agent-logos.ts";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { CheckIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
+import { screenStamp, shownStamp } from "../stamp.ts";
+import { useNow } from "../usage/parts.tsx";
+import { Dialog } from "./Dialog.tsx";
+import {
+  agentName,
+  limitLine,
+  openLabel,
+  ownName,
+  planWord,
+  RUNS_ON_WORDS as W,
+  signedOut,
+  signedOutLine,
+  subscriptionGroups,
+  subscriptionName,
+} from "./runs-on-words.ts";
+import { firstModel } from "./words.ts";
+
+/** The line under a subscription: signed out, else its limit; amber when it needs the person. */
+export function useSubscriptionLine(): (
+  account: GatewayAccount,
+  bots: number,
+) => { text: string; warn: boolean } | null {
+  const limits = useClawtrateState().usage?.limits.providers;
+  const now = useNow();
+  return (account, bots) => {
+    if (signedOut(account)) return { text: signedOutLine(bots), warn: true };
+    const limit = limitLine(account, limits, now);
+    return limit === null ? null : { text: limit.text, warn: limit.low };
+  };
+}
+
+/** The bot's Runs on row, in a fact block. */
+export function SubscriptionRow({
+  account,
+  bindings,
+  onOpen,
+}: {
+  account: GatewayAccount | null;
+  bindings: readonly BotBinding[];
+  onOpen: () => void;
+}) {
+  const lineOf = useSubscriptionLine();
+  const line =
+    account && lineOf(account, bindings.filter((each) => each.account === account.id).length);
+  const logo = account ? engineAgentLogo(account.provider) : null;
+  const name = account ? subscriptionName(account) : null;
+  return (
+    <div>
+      <button
+        type="button"
+        className="b-open"
+        data-bs="subscription"
+        aria-label={openLabel([W.row, name, line?.text])}
+        onClick={onOpen}
+      >
+        {/* "Runs on", then what it runs on (beside it, or under it when narrow), then the limit. */}
+        <span className="b-open-body b-runs-on">
+          <span className="b-row-main">
+            <span>{W.row}</span>
+          </span>
+          {name && (
+            <span className="b-open-value">
+              {logo && <AgentLogo logo={logo} className="b-value-logo" />}
+              <span>{name}</span>
+            </span>
+          )}
+          {line && (
+            <small className="b-runs-on-line" data-tone={line.warn ? "warn" : undefined}>
+              {line.text}
+            </small>
+          )}
+        </span>
+        <ChevronIcon />
+      </button>
+    </div>
+  );
+}
+
+/** Every subscription with what is left on it; pressing one moves the bot onto it. */
+export function RunsOnSheet({
+  botId,
+  botName,
+  binding,
+  accounts,
+  connection,
+  admin,
+  announce,
+  onClose,
+}: {
+  botId: string;
+  botName: string;
+  binding: BotBinding;
+  accounts: AccountsState;
+  connection: ConnectionState;
+  admin: boolean;
+  announce: (text: string) => void;
+  onClose: () => void;
+}) {
+  const bridge = useBridge();
+  const lineOf = useSubscriptionLine();
+  const [moving, setMoving] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  // Where the list shown was read: a move goes with its stamp.
+  const shownOn = accounts.readOn ?? shownStamp(connection);
+  const move = async (account: GatewayAccount) => {
+    if (moving !== null || account.id === binding.account) return;
+    setMoving(account.id);
+    setError(null);
+    // The same agent keeps the bot's model; another starts on that agent's own default.
+    const same = account.provider === binding.provider;
+    try {
+      await bridge.invoke({
+        type: "changeBotAccount",
+        botId,
+        account: account.id,
+        provider: account.provider,
+        model: (same ? binding.model : null) ?? firstModel(accounts, account.provider) ?? "",
+        effort: same ? binding.effort : null,
+        stamp: await screenStamp(bridge, shownOn),
+      });
+      announce(`${botName} now runs on ${subscriptionName(account)}`);
+      onClose();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+      setMoving(null);
+    }
+  };
+  return (
+    <Dialog kind="create" labelledBy="b-runs-on-title" onClose={onClose} testId="runs-on">
+      <div className="b-sheet" aria-busy={moving !== null}>
+        <header className="b-head">
+          <h2 id="b-runs-on-title" tabIndex={-1}>
+            {W.sheetTitle(botName)}
+          </h2>
+          <button
+            type="button"
+            className="icon-button b-close"
+            aria-label="Close"
+            title="Close (Esc)"
+            onClick={onClose}
+          >
+            <CloseIcon />
+          </button>
+        </header>
+        <div className="b-body">
+          {subscriptionGroups(accounts.accounts).map((group) => (
+            <div key={group.agent} role="radiogroup" aria-labelledby={`b-runs-on-${group.agent}`}>
+              <h4 className="b-group" id={`b-runs-on-${group.agent}`}>
+                {agentName(group.accounts[0]!)}
+              </h4>
+              <ul className="b-choices">
+                {group.accounts.map((account) => {
+                  const own = ownName(account);
+                  const plan = planWord(account);
+                  const bots = accounts.bindings.filter((each) => each.account === account.id);
+                  const line = lineOf(account, bots.length);
+                  // Its plan, unless that is already its name, then what is left.
+                  const parts = [plan !== own ? plan : null, line?.text ?? null];
+                  const shown = parts.filter(Boolean).join(" · ");
+                  const logo = engineAgentLogo(account.provider);
+                  const current = account.id === binding.account;
+                  return (
+                    <li key={account.id}>
+                      <button
+                        type="button"
+                        className="b-choice"
+                        role="radio"
+                        aria-checked={current}
+                        aria-disabled={!admin || undefined}
+                        data-account={account.id}
+                        data-b-focus={current ? "" : undefined}
+                        onClick={() => {
+                          if (admin) void move(account);
+                        }}
+                      >
+                        {logo && <AgentLogo logo={logo} className="b-agent-logo" />}
+                        <span className="b-choice-text">
+                          <span className="b-choice-title">
+                            <span className="b-choice-name">{own ?? agentName(account)}</span>
+                          </span>
+                          {shown && (
+                            <span className="b-choice-sub">
+                              {line?.warn ? (
+                                <>
+                                  {plan !== own && plan ? `${plan} · ` : ""}
+                                  <span data-tone="warn">{line.text}</span>
+                                </>
+                              ) : (
+                                shown
+                              )}
+                            </span>
+                          )}
+                        </span>
+                        <CheckIcon className="b-tick" />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))}
+          {error && (
+            <p className="b-field-error" role="alert">
+              {error}
+            </p>
+          )}
+          <p className="b-hint">{W.moves(botName)}</p>
+        </div>
+      </div>
+    </Dialog>
+  );
+}

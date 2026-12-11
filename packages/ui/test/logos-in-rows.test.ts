@@ -136,7 +136,7 @@ describe("the account picker (New bot, Change account)", () => {
   });
 });
 
-describe("a bot's Account row on its Settings tab", () => {
+describe("a bot's Runs on row on its Settings tab", () => {
   const BOT: Bot = {
     id: "ada",
     name: "Ada",
@@ -194,17 +194,18 @@ describe("a bot's Account row on its Settings tab", () => {
       }),
     ).replaceAll("&#x27;", "'");
   };
-  /** The Account row: its button, from its start to its end. */
-  const row = (html: string) => /<button[^>]*data-bs="account"[\s\S]*?<\/button>/.exec(html)![0];
+  /** The Runs on row: its button, from its start to its end. */
+  const row = (html: string) =>
+    /<button[^>]*data-bs="subscription"[\s\S]*?<\/button>/.exec(html)![0];
 
-  it("on the engine, the bot's agent's logo beside its plan; its spoken name unchanged", () => {
-    for (const [agent, logo, plan] of [
-      ["claude", "claude-code", "Your Claude plan"],
-      ["codex", "codex", "Your ChatGPT plan"],
+  it("on the engine, the bot's agent's logo beside its name; its spoken name the same", () => {
+    for (const [agent, logo, name] of [
+      ["claude", "claude-code", "Claude Code"],
+      ["codex", "codex", "Codex"],
     ] as const) {
       const html = row(tab(true, folded(agent)));
       expect(tiles(html), agent).toEqual([{ size: "b-value-logo", logo, hidden: true }]);
-      expect(html).toContain(`aria-label="Account: ${plan}. Open."`);
+      expect(html).toContain(`aria-label="Runs on, ${name}. Open."`);
       expect(html).toContain(
         `<span class="b-open-value"><span class="agent-tile b-value-logo" data-logo="${logo}"`,
       );
@@ -218,9 +219,7 @@ describe("a bot's Account row on its Settings tab", () => {
       accounts: codex.accounts.map((each) => ({ ...each, provider: "acme" })),
       bindings: codex.bindings.map((each) => ({ ...each, provider: "acme" })),
     };
-    expect(row(tab(true, other))).toContain(
-      '<span class="b-open-value"><span>Your ChatGPT plan</span></span>',
-    );
+    expect(tiles(row(tab(true, other)))).toEqual([]);
     expect(tiles(tab(false, codex))).toEqual([]);
   });
 });

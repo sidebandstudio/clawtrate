@@ -1310,6 +1310,18 @@ select.input {
   color: var(--text-faint);
 }
 
+/* A bot's Runs on row: the limit after what it runs on, on a line of its own. */
+.b-runs-on > .b-runs-on-line {
+  flex-basis: 100%;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--text-faint);
+}
+
+.b-runs-on > .b-runs-on-line[data-tone="warn"] {
+  color: var(--warn);
+}
+
 .facts dd small {
   display: block;
 }
@@ -1471,6 +1483,15 @@ button.b-open > .icon {
 .facts dd.b-edit .input {
   flex: 1 1 140px;
   height: 36px;
+}
+
+/* Why what is typed can't be kept: a grey line under the field. */
+.facts > .b-edit-row > .b-edit-line {
+  flex-basis: 100%;
+  margin-top: 4px;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--text-faint);
 }
 
 /* new: a short state word with its mark, for an account or a sign-in. */

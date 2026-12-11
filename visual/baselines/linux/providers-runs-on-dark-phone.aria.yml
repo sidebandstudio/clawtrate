@@ -80,15 +80,20 @@
     - tab "Files"
     - tab "Settings" [selected]
   - tabpanel "Settings":
-    - button "Back to settings"
-    - heading "Account" [level=3]
-    - term: Account
-    - definition: Your ChatGPT plan
-    - term: Kind
-    - definition: Subscription
-    - term: State
-    - definition: Connected
-    - paragraph: Through Codex on this Mac.
-    - button "Change account"
+    - heading "About" [level=3]
+    - button "Instructions How it works, 4 lines · Personality, 1 line"
+    - term: What it's for
+    - definition:
+      - 'button "What it''s for: Looks after the home server and tells me when something needs me.. Change"': Looks after the home server and tells me when something needs me.
+    - heading "Model" [level=3]
+    - button "Runs on, Claude Code · Max, 62% left, resets in 2 h 14 min. Open.": Runs on Claude Code · Max 62% left, resets in 2 h 14 min
+    - 'button "Model: Claude Code''s default"': Model Claude Code's default
+    - text: Ask before changes Otto asks you before it changes anything or runs a command that changes something.
+    - switch "Ask before changes"
+    - button "Memory"
+    - heading "Manage" [level=3]
+    - button "Duplicate…"
+    - button "Export…"
+    - button "Delete bot…"
   - status: Otto is no longer locked
 - status
