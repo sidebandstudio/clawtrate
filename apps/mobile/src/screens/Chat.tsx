@@ -87,6 +87,7 @@ import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { readView, viewKeys, writeView } from "../../../../packages/ui/src/actions/view-state.ts";
 import {
   askWords,
+  JOB_ROW,
   notAskedWords,
   type SetupAsk,
 } from "../../../../packages/ui/src/bots/setup-ask.ts";
@@ -101,6 +102,7 @@ import { chatReadingTop, compactChatHeader } from "../presentation/chat-header-l
 import { Outgoing } from "../components/Outgoing.tsx";
 import { useShelf, type Shelf } from "../components/Shelf.ts";
 import { EngineLine } from "../components/EngineLine.tsx";
+import { BotLine } from "../components/BotLine.tsx";
 import { GatewayEvent } from "../components/GatewayEvent.tsx";
 import { DraftCard } from "../components/DraftCard.tsx";
 import { MessagedCard, type OpenTarget } from "../components/MessagedCard.tsx";
@@ -176,6 +178,7 @@ import {
 } from "../presentation/strip.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { liveFlags } from "../../../../packages/ui/src/live-flags.ts";
+import { engineMachine } from "../../../../packages/ui/src/format.ts";
 import { replyCount } from "../presentation/reply-thread.ts";
 import {
   chatFaceEnding,
@@ -258,6 +261,8 @@ function redactRow(
       // Core cut the gateway's words to their bound first, so a piece of one may end them too.
       details: row.details && excerpt(row.details),
     };
+  // Undo sends the line's own names: `BotLine` scrubs only what it shows.
+  if (row.kind === "bot-line") return row;
   // The model is the gateway's text, and the record shows it.
   if (row.kind === "run-line")
     return {
@@ -713,6 +718,8 @@ function RowView({
       );
     case "engine-line":
       return <EngineLine words={row} />;
+    case "bot-line":
+      return <BotLine line={row.line} maker={row.maker} />;
     case "event":
       return (
         <GatewayEvent
@@ -888,13 +895,15 @@ export function Chat({
   /** Under the chat it opened, unseen: nothing is marked read. */
   covered?: boolean;
   syncPhase?: SyncPhase;
-  setupAsk?: { state: SetupAsk["state"]; ask: () => void } | null;
+  setupAsk?: { state: SetupAsk["state"]; job?: string; ask: () => void } | null;
   backSwipe?: SwipeBackProps;
 }) {
   const runtime = useRuntime();
   const { send, redact, redactExcerpt = redact, readOn } = runtime;
   const { c } = useTheme();
   const transcript = state.transcripts[task.key];
+  // On the engine, its machine's name, said where the gateway was.
+  const machine = engineMachine(state.connection);
   // Each row scrubbed once for the credentials known now, and each row as last drawn: a draw
   // while a reply streams scrubs and draws again only what changed (`presentation/kept.ts`).
   const [scrubbed] = useState(() => createKept<ShownRow, ShownRow>());
@@ -1111,7 +1120,7 @@ export function Chat({
             showThinking: thinkingHere,
             writes: sends,
             bots: state.bots,
-            engine: runtime.engine === true,
+            on: machine,
             modelChanges: visibleChanges,
           }),
           transcript,
@@ -1120,7 +1129,7 @@ export function Chat({
           sends,
           here,
           state.bots,
-          runtime.engine === true,
+          machine,
         ).map((row) =>
           scrubbed(row, generation, [], () => redactRow(row, redact, cards?.ctx, redactExcerpt)),
         ),
@@ -1184,7 +1193,7 @@ export function Chat({
   );
   const running = runningRow?.kind === "activity" ? runningRow.running : runningRow;
   // A failed turn is heard in its card's words, whose reason core may have cut.
-  useRunAnnouncement(bot.name, transcript, redact, redactExcerpt, obscured);
+  useRunAnnouncement(bot.name, transcript, redact, redactExcerpt, obscured, machine);
   const note = refreshNoteShown(state, phase, failed) ? refreshNoteWords(failed) : null;
   // The note is above every row: when it comes, goes or changes, the rows move at the same width,
   // and the reader goes back to the same place as after a change of width. Before the rows
@@ -2031,6 +2040,16 @@ export function Chat({
           {body}
           {setupAsk?.state === "unasked" && (
             <Empty title={notAskedWords(redact(bot.name))} body={null}>
+              {setupAsk.job !== undefined && (
+                <View testID="setup-ask-job" style={{ alignSelf: "stretch", gap: S["space-1"] }}>
+                  <Txt accessibilityRole="header" weight="medium">
+                    {JOB_ROW}
+                  </Txt>
+                  <Txt selectable color="text-muted">
+                    {redact(setupAsk.job)}
+                  </Txt>
+                </View>
+              )}
               <Button
                 testID="ask-to-set-up"
                 label={askWords(redact(bot.name))}

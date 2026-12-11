@@ -1247,6 +1247,36 @@ describe("bringing bots over again after Undo", () => {
   const tasksHeldBy = (bot: ImportRow["bots"][number], id: string | null) =>
     (bot.came.chats ?? 0) > 0 ? [id] : [];
 
+  it("makes a bot with no picture of its own with the one the list showed, again after Undo", async () => {
+    const { e, home } = await openclawEngine();
+    const preview = (await ask(e.peer, "read", "import.preview", { home })) as Preview;
+    const bots = preview.bots.map((bot) => bot.source);
+    const shown = Buffer.from([...PNG, 7]).toString("base64");
+    const pictures = Object.fromEntries(bots.map((source) => [source, shown]));
+    // A picture for a bot not brought, or one that isn't a picture, is refused whole.
+    for (const bad of [{ "openclaw:other:bot": shown }, { [bots[0] as string]: "bm90IGEgcG5n" }]) {
+      expect(
+        await ask(e.peer, "command", "import.start", { home, bots, agent: "codex", pictures: bad }),
+      ).toEqual({ refused: "A bot's picture isn't one." });
+    }
+    for (const run of ["first", "after Undo"]) {
+      const made = (await ask(e.peer, "command", "import.start", {
+        home,
+        bots,
+        agent: "codex",
+        pictures,
+      })) as string[];
+      await e.worker.drain();
+      const row = e.record.view((state) => state.importRow(made[0] as string)) as ImportRow;
+      // Pebble's own picture isn't an image and Scout's is an address: each gets the one shown.
+      for (const bot of row.bots) {
+        const file = readFileSync(join(e.botsRoot, bot.botId as string, "picture.png"));
+        expect(file.toString("base64"), run).toBe(shown);
+      }
+      await undo(e, row);
+    }
+  });
+
   it("makes fresh bots with their chats and routines again, and the preview counts them as new", async () => {
     const { e, home } = await openclawEngine();
     const first = await importAll(e);

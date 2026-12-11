@@ -17,7 +17,7 @@
   - button "Show work panel"
   - heading "Set up your first bot" [level=1]
   - button "Get started"
-  - text: Bots on another computer? Use this Mac to work with them.
+  - text: Bots on another machine? Use this Mac to work with them.
   - button "Connect"
   - status
 - dialog "Where your bots live":

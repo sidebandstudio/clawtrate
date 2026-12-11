@@ -285,6 +285,7 @@ describe("an SSH machine's phone", () => {
     const html = drawn(
       createElement(PhoneCodeSheet, {
         code: machineCode(made, "homelab"),
+        machine: "homelab",
         joined: null,
         onNewCode() {},
         onRemove: async () => "removed" as const,
@@ -300,6 +301,7 @@ describe("an SSH machine's phone", () => {
       drawn(
         createElement(PhoneCodeSheet, {
           code: machineCode(made, "homelab"),
+          machine: "homelab",
           joined: joinedWith(connection.joined, made.codeId),
           onNewCode() {},
           onRemove: async () => "removed" as const,
@@ -307,11 +309,24 @@ describe("an SSH machine's phone", () => {
         }),
         connection,
       );
-    expect(sheet(onBox({ joined: iPhone }))).toContain("iPhone is connected");
+    const joined = sheet(onBox({ joined: iPhone }));
+    expect(joined).toContain("iPhone is connected");
+    // The phone joins the machine's engine, so panel 2 names the machine.
+    expect(joined).toContain("It can do everything in Clawtrate on homelab.");
     const other = sheet(onBox({ joined: { ...iPhone, codeId: "code-elsewhere" } }));
     expect(other).not.toContain("is connected");
     expect(other).toContain("Scan this with Clawtrate on your iPhone");
     // A code its engine gave no id for: no phone is ever said to have joined with it.
     expect(joinedWith(iPhone, undefined)).toBeNull();
+  });
+});
+
+describe("this computer with no name", () => {
+  it("is this Mac on a Mac, and this computer elsewhere", () => {
+    const { computer: _named, ...unnamed } = base;
+    expect(machinesOf(unnamed, [], "darwin")[0]!.name).toBe("this Mac");
+    expect(machinesOf(unnamed, [], "linux")[0]!.name).toBe("this computer");
+    expect(machinesOf(unnamed, [])[0]!.name).toBe("this computer");
+    expect(machinesOf(base, [], "linux")[0]!.name).toBe("this Mac");
   });
 });

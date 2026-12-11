@@ -533,6 +533,8 @@ export function importEffectHandlers(options: {
     async "import.run"(effect): Promise<EffectReport | undefined> {
       const { importId, agent } = effect.payload as { importId: string; agent: string };
       const chosen = new Set(effect.payload.bots as string[]);
+      // The picture the list showed for a bot, for one that brings none of its own.
+      const listed = (effect.payload.pictures ?? {}) as Record<string, string>;
       const progress: ImportProgress = {
         bots: { done: 0, total: 0 },
         chats: { done: 0, total: 0 },
@@ -832,7 +834,9 @@ export function importEffectHandlers(options: {
             name: cut(bot.name.trim(), TITLE_MAX_CHARS) || bot.id,
             label: labelOf(bot.theme),
             agent,
-            picture: await pictureOf(bot, result.left),
+            picture:
+              (await pictureOf(bot, result.left)) ??
+              (Object.hasOwn(listed, source) ? { bytes: listed[source] } : null),
           });
           botId = made.receipt.made[0];
           if (botId === undefined) return add(result.left, "botsRefused");

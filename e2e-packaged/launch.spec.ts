@@ -249,7 +249,8 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // the Work pane holds to save where the person chooses, `openPicture` hands it a PNG the
   // page drew of a picture to open in the default app, `pasteSetupLink` reads a setup link and
   // nothing else from the clipboard, `chooseFolder` has it show a folder picker and hands back
-  // only the chosen path, `setBadge` gives it the number of
+  // only the chosen path, `gatewayWelcomeSeen` records that the first launch after a gateway was
+  // shown, `setBadge` gives it the number of
   // unread tasks for the dock badge, `onChatLink` hears each Clawtrate link the main process
   // validated, never the raw link, and `notifications` keeps each bot's switch and hears the
   // notification the person chose; anything else here is a regression.
@@ -257,6 +258,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "attach",
     "chooseFolder",
     "desktopUpdates",
+    "gatewayWelcomeSeen",
     "hello",
     "notifications",
     "onChatLink",

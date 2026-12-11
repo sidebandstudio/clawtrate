@@ -38,6 +38,8 @@ import type { IosHost } from "../src/host/index.ts";
 import { codeProblemWords, SETUP_CODE_WORDS } from "../src/presentation/connect-words.ts";
 import type { Runtime } from "../src/runtime.ts";
 import { setupCodeSelection, type SetupCodes } from "../src/setup-code.ts";
+import { keptMachine } from "../src/kept-machine.ts";
+import { READS_STORE } from "../src/reads-store.ts";
 
 /** A dotted address from its parts: test spellings, never a real computer's. */
 const dotted = (...parts: (string | number)[]) => parts.join(".");
@@ -47,9 +49,20 @@ const host = vi.hoisted(() => ({
   opened: [] as string[],
   session: null as EngineSession | null,
   forgetFails: false,
+  /** What the next Keychain delete waits on, once. */
+  forgetHeld: undefined as Promise<void> | undefined,
+  /** The phone's settings (UserDefaults). */
+  settings: new Map<string, unknown>(),
 }));
 
-vi.mock("react-native", () => ({ Settings: { get: () => undefined, set: () => {} } }));
+vi.mock("react-native", () => ({
+  Settings: {
+    get: (key: string) => host.settings.get(key),
+    set: (values: Record<string, unknown>) => {
+      for (const [key, value] of Object.entries(values)) host.settings.set(key, value);
+    },
+  },
+}));
 vi.mock("../src/host/index.ts", () => {
   const storage: KeyValueStore = {
     get: async () => null,
@@ -79,6 +92,9 @@ vi.mock("../src/host/index.ts", () => {
         host.session = session;
       },
       forget: async () => {
+        const held = host.forgetHeld;
+        host.forgetHeld = undefined;
+        await held;
         if (host.forgetFails) throw new Error("The Keychain refused the delete.");
         host.session = null;
       },
@@ -454,6 +470,74 @@ describe("joining an engine by its link", () => {
     }
   });
 
+  it.each([
+    ["deletes it on the second try and leaves for a gateway", false],
+    ["keeps it, as its failure says, when the Keychain refuses again", true],
+  ])(
+    "Forget, refused once while the engine ended the session, %s (#2242)",
+    async (_, refusesAgain) => {
+      const { setup, joined } = codes();
+      expect(await redeem(setup, await newLink())).toBe("paired");
+      host.session = joined[0]!;
+      const { startRuntime, shownRuntime } = await import("../src/runtime.ts");
+      const runtime = startRuntime();
+      let refuse!: (error: Error) => void;
+      host.forgetHeld = new Promise((_, reject) => (refuse = reject));
+      host.forgetFails = refusesAgain;
+      try {
+        await whenState(runtime.client.store, (state) => state.connection.status === "connected");
+        const forgetting = runtime.engineSession!.forget();
+        await asOwner((owner) => owner.call("device.revoke", { deviceId: joined[0]!.id }));
+        await whenState(
+          runtime.client.store,
+          (state) => state.connection.error?.code === DEVICE_SESSION_ENDED,
+        );
+        expect(host.session).toEqual(joined[0]);
+        refuse(new Error("The Keychain refused the delete."));
+        if (refusesAgain) {
+          await expect(forgetting).rejects.toThrow("The Keychain refused");
+          expect(host.session).toEqual(joined[0]);
+          expect(shownRuntime.get()).toBe(runtime);
+        } else {
+          await forgetting;
+          expect(host.session).toBeNull();
+          expect(shownRuntime.get().engine).toBeUndefined();
+          shownRuntime.get().client.stop();
+        }
+      } finally {
+        host.forgetHeld = undefined;
+        host.forgetFails = false;
+        runtime.client.stop();
+        host.session = null;
+        host.opened = [];
+        vi.resetModules();
+      }
+    },
+  );
+
+  it("revokes a session Forget let go of even when showing the next screen throws (#2242)", async () => {
+    const { setup, joined } = codes();
+    expect(await redeem(setup, await newLink())).toBe("paired");
+    host.session = joined[0]!;
+    const { startRuntime, shownRuntime } = await import("../src/runtime.ts");
+    const runtime = startRuntime();
+    const unsubscribe = shownRuntime.subscribe(() => {
+      throw new Error("A screen failed to draw.");
+    });
+    try {
+      await whenState(runtime.client.store, (state) => state.connection.status === "connected");
+      await expect(runtime.engineSession!.forget()).rejects.toThrow("A screen failed to draw.");
+      expect(host.session).toBeNull();
+      await vi.waitFor(async () => expect(await devices()).toEqual([]));
+    } finally {
+      unsubscribe();
+      shownRuntime.get().client.stop();
+      runtime.client.stop();
+      host.opened = [];
+      vi.resetModules();
+    }
+  });
+
   it("dials a session saved for this device's own address on no device but the Simulator", async () => {
     vi.resetModules();
     const ios = (await import("../src/host/index.ts")).createIosHost() as { simulator: boolean };
@@ -474,6 +558,46 @@ describe("joining an engine by its link", () => {
     }
   });
 
+  it("names the machine on a relaunch as its last hello did; an old session with nothing kept goes by its host; Forget lets go of the name", async () => {
+    const first = codes();
+    expect(await redeem(first.setup, await newLink())).toBe("paired");
+    host.session = first.joined[0]!;
+    const launch = async () => (await import("../src/runtime.ts")).startRuntime();
+    const connected = (runtime: Runtime) =>
+      whenState(runtime.client.store, (state) => state.connection.status === "connected");
+    const runtime = await launch();
+    try {
+      expect(runtime.engineSession?.computer).toBe("127.0.0.1");
+      await connected(runtime);
+      await vi.waitFor(() => expect(keptMachine(READS_STORE, host.session!.id)).toBe("Garden Mac"));
+      // The Keychain keeps the session as it was: no name goes into it.
+      expect(Object.keys(host.session!).sort()).toEqual(["host", "id", "name", "token"]);
+      runtime.client.stop();
+
+      vi.resetModules();
+      const relaunched = await launch();
+      expect(relaunched.engineSession?.computer).toBe("Garden Mac");
+      relaunched.client.stop();
+
+      // Saved before names were kept: it loads, goes by its host, and connects.
+      host.settings.clear();
+      vi.resetModules();
+      const old = await launch();
+      expect(old.engineSession?.computer).toBe("127.0.0.1");
+      await connected(old);
+      await vi.waitFor(() => expect(keptMachine(READS_STORE, host.session!.id)).toBe("Garden Mac"));
+      const id = host.session!.id;
+      await old.engineSession!.forget();
+      expect(keptMachine(READS_STORE, id)).toBeNull();
+      (await import("../src/runtime.ts")).shownRuntime.get().client.stop();
+    } finally {
+      runtime.client.stop();
+      host.opened = [];
+      host.settings.clear();
+      vi.resetModules();
+    }
+  });
+
   it("revokes the session a second link replaces, and keeps the new one", async () => {
     const first = codes();
     expect(await redeem(first.setup, await newLink())).toBe("paired");
@@ -490,6 +614,27 @@ describe("joining an engine by its link", () => {
         expect((await devices()).map((device) => device.id)).toEqual([host.session!.id]),
       );
       next.client.stop();
+    } finally {
+      runtime.client.stop();
+      host.opened = [];
+      vi.resetModules();
+    }
+  });
+
+  it("keeps the machine in use while another machine's code doesn't connect: nothing is forgotten on the way", async () => {
+    const first = codes();
+    const used = await newLink();
+    expect(await redeem(first.setup, used)).toBe("paired");
+    host.session = first.joined[0]!;
+    const { startRuntime, shownRuntime } = await import("../src/runtime.ts");
+    const runtime = startRuntime();
+    try {
+      await whenState(runtime.client.store, (state) => state.connection.status === "connected");
+      expect(await review(runtime.setupCodes!, used).redeem()).toBe("code-refused");
+      expect(shownRuntime.get()).toBe(runtime);
+      expect(host.session?.id).toBe(first.joined[0]!.id);
+      expect(runtime.client.state.connection.status).toBe("connected");
+      expect((await devices()).map((device) => device.id)).toContain(first.joined[0]!.id);
     } finally {
       runtime.client.stop();
       host.opened = [];

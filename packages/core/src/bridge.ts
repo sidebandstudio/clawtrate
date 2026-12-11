@@ -12,6 +12,7 @@ import type {
   TaskModelTarget,
 } from "./task-model.ts";
 import { MAX_GATEWAY_URL_CHARS } from "./gateway-url.ts";
+import { MAX_PICTURE_CHARS } from "./avatar.ts";
 import { utf8Length } from "./encoding.ts";
 import {
   skillSlugProblem,
@@ -652,7 +653,15 @@ export type BridgeCommand =
    */
   | { type: "importHomes"; path?: string }
   | { type: "importPreview"; home: string; path?: string }
-  | { type: "importStart"; home: string; path?: string; bots: string[]; agent: EngineAgentKind }
+  | {
+      type: "importStart";
+      home: string;
+      path?: string;
+      bots: string[];
+      agent: EngineAgentKind;
+      /** For some of `bots`, by source: the picture the list showed, base64 of a PNG. */
+      pictures?: Record<string, string>;
+    }
   | { type: "importStop"; importId: string }
   | { type: "importResult"; importId: string }
   | { type: "importUndo"; importId: string; sources: string[] }
@@ -1532,9 +1541,18 @@ export type HostInfo = {
    * stand-in, or none. The app never fetches it; the gateway does.
    */
   t3CodeAddress?: string;
+  /**
+   * Set on the first launch on the engine of an install that connected to an OpenClaw gateway,
+   * until its first run is skipped or its bots are brought over: where that gateway ran, this
+   * computer or the host of its saved address.
+   */
+  gatewayBefore?: GatewayBefore;
   /** The host runs on Clawtrate's engine, from its start: no gateway, address or token is asked. */
   engine?: true;
 };
+
+/** Where an install's OpenClaw gateway ran: this computer, or the host its saved address names. */
+export type GatewayBefore = { at: "here" } | { at: "host"; host: string };
 
 /** Renderer-side view of the bridge, implemented over IPC or a WebSocket. */
 export type ClawtrateBridge = {
@@ -1565,6 +1583,11 @@ export type ClawtrateBridge = {
    * null when it was closed. Absent where the host has none, or isn't on the engine's computer.
    */
   chooseFolder?(): Promise<string | null>;
+  /**
+   * The first launch after the move from an OpenClaw gateway is past (`HostInfo.gatewayBefore`):
+   * later launches open as usual. Absent where the host has none.
+   */
+  gatewayWelcomeSeen?(): Promise<void>;
   /**
    * Save a file a bot handed over on the engine to a file the person chooses: named by the task's
    * and the file's ids and the stamp of the engine its row was drawn from, never by its bytes,
@@ -1893,6 +1916,19 @@ function importSources(value: unknown): string[] {
   if (!Array.isArray(value) || value.length === 0 || value.length > MAX_IMPORT_BOTS)
     throw new Error("invalid bots");
   return value.map((each) => shortText(each, 512, "bot"));
+}
+
+/** The pictures a bringing over gives its bots, by source: short base64 texts. */
+function importPictures(value: unknown): Record<string, string> {
+  const given = record(value, "pictures");
+  const entries = Object.entries(given);
+  if (entries.length > MAX_IMPORT_BOTS) throw new Error("invalid pictures");
+  return Object.fromEntries(
+    entries.map(([source, bytes]) => [
+      shortText(source, 512, "bot"),
+      shortText(bytes, MAX_PICTURE_CHARS, "picture"),
+    ]),
+  );
 }
 
 function flag(value: unknown): boolean {
@@ -2548,6 +2584,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...importPath(command.path),
         bots: importSources(command.bots),
         agent: command.agent,
+        ...(command.pictures === undefined ? {} : { pictures: importPictures(command.pictures) }),
       };
     case "importStop":
     case "importResult":

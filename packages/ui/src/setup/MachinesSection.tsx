@@ -49,9 +49,16 @@ export type Machine = {
   state: "connected" | "trying" | "ended" | null;
 };
 
-/** The machines, the one where the bots live first. Before the merge, one other at a time. */
-export function machinesOf(connection: ConnectionState, found: readonly FoundMachine[]): Machine[] {
-  const here = hereOf(connection);
+/**
+ * The machines, the one where the bots live first. Before the merge, one other at a time.
+ * `platform`: the host's, which names this computer when the connection gives no name.
+ */
+export function machinesOf(
+  connection: ConnectionState,
+  found: readonly FoundMachine[],
+  platform?: string,
+): Machine[] {
+  const here = hereOf(connection, platform);
   const kept = connection.machine?.kept ?? null;
   const onMachine = kept?.current === true;
   // While the SSH machine is in use, `otherComputer` is that machine.
@@ -86,9 +93,11 @@ export function machinesOf(connection: ConnectionState, found: readonly FoundMac
   return [...list.filter((each) => each.current), ...list.filter((each) => !each.current)];
 }
 
-/** This computer as the app says it: "this Mac", "this PC". */
-const hereOf = (connection: ConnectionState) =>
-  connection.otherComputer?.here ?? connection.computer ?? "this computer";
+/** This computer as the app says it: "this Mac", "this PC"; with no name, by the host's platform. */
+const hereOf = (connection: ConnectionState, platform?: string) =>
+  connection.otherComputer?.here ??
+  connection.computer ??
+  (platform === "darwin" ? "this Mac" : "this computer");
 
 function Mark({ kind }: { kind: Machine["kind"] }) {
   return (
@@ -402,6 +411,7 @@ function MachinePhone({ name }: { name: string }) {
         >
           <PhoneCodeSheet
             code={machineCode(code, name)}
+            machine={name}
             joined={joinedWith(connection.joined, code.codeId)}
             making={asking}
             // The code stays on screen while the new one is made.
@@ -750,8 +760,9 @@ export function useEngineMachines({
       current = false;
     };
   }, [active, bridge, keptName]);
-  const here = hereOf(connection);
-  const machines = machinesOf(connection, found);
+  const platform = bridge.info.setup?.platform;
+  const here = hereOf(connection, platform);
+  const machines = machinesOf(connection, found, platform);
   const shown = at.page === "list" ? null : machines.find((each) => each.kind === at.kind);
   // A machine no longer listed (removed, or forgotten) takes the page back to the list.
   const page = shown ? at : ({ page: "list" } as const);

@@ -128,6 +128,8 @@ export function stripFor(
   state: ClawtrateState,
   phase: SyncPhase,
   taskKey: string | null,
+  /** On the engine, its machine's name (`phoneMachine`), told before any welcome. */
+  on?: string,
 ): Strip | null {
   const { connection, discovery } = state;
   const transcript = taskKey ? state.transcripts[taskKey] : undefined;
@@ -144,8 +146,8 @@ export function stripFor(
     case "error":
       return {
         tone: "danger",
-        text: `Can't reach ${gatewayTitle(connection)}`,
-        ...(!connection.gatewayName && { short: "Can't reach the gateway" }),
+        text: `Can't reach ${on ?? gatewayTitle(connection)}`,
+        ...(!connection.gatewayName && on === undefined && { short: "Can't reach the gateway" }),
         more: connection.error?.message ?? "showing saved messages",
         action: "retry",
         countdown: false,
@@ -205,6 +207,9 @@ export function stripDetail(strip: Strip, redact: (text: string) => string): str
 
 /** The disclosure's name, as the desktop's: its button and its panel. */
 export const STRIP_DETAIL_LABEL = "Gateway's message";
+/** The same on the engine (`on`, its machine). */
+export const detailLabel = (on?: string) =>
+  on === undefined ? STRIP_DETAIL_LABEL : `Message from ${on}`;
 
 /** The strip's height at the usual text size (visual-language.md, section 11), in points. */
 export const STRIP_HEIGHT = 34;

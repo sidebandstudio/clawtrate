@@ -30,7 +30,7 @@ import { engineClient, type PhoneClient } from "./engine.ts";
 import { engineCodes, forgetEngine, type EngineJoin } from "./engine-join.ts";
 import { DEVICE_SESSION_ENDED, ENGINE_ATTACHMENTS } from "@clawtrate/engine-client";
 import { ENGINE_CODE } from "./host/secrets.ts";
-import { computerOf, engineUrl, savedEngineUrl } from "./engine-link.ts";
+import { engineUrl, machineOf, savedEngineUrl } from "./engine-link.ts";
 import type { EngineSession } from "./host/engine-session.ts";
 import { manageGateways, type Gateways } from "./gateways.ts";
 import { createInlinePictures } from "./inline-pictures.ts";
@@ -43,6 +43,7 @@ import type { Pickers } from "./host/pickers.ts";
 import type { DocumentPreviews } from "./host/preview.ts";
 import type { ShareFile } from "./host/share.ts";
 import { READS_STORE, removeLegacyConversationSettings } from "./reads-store.ts";
+import { keepMachine, keptMachine } from "./kept-machine.ts";
 import { createReadsForget, hasRead, type ReadsForget, type ReadsStore } from "./reads.ts";
 import { createSampleBots, SAMPLE_READ_ONLY } from "./sample-bots.ts";
 import { SAMPLE_ROW_PROOF_ARG } from "./sample-bot-data.ts";
@@ -229,10 +230,18 @@ function createRuntime(
   const letGo = async (drop: () => Promise<void>) => {
     ended = true;
     if (engine && dials && joined)
-      // One that failed let go of nothing: the session's own end still clears it then.
-      return forgetEngine(engine, joined.id, drop, dials).catch((error: unknown) => {
-        ended = false;
-        throw error;
+      return forgetEngine(engine, joined.id, drop, dials).catch(async (error: unknown) => {
+        // One that failed let go of nothing: the session's own end still clears it then.
+        if (client.state.connection.error?.code !== DEVICE_SESSION_ENDED) {
+          ended = false;
+          throw error;
+        }
+        // The engine ended it while `drop` was pending, a change the store's listener skipped: no
+        // revoke is owed and nothing more is dialled, and `drop` once more says what was let go
+        // of (#2242).
+        dials(0);
+        await drop();
+        engine.stop();
       });
     await drop();
     client.stop();
@@ -243,7 +252,18 @@ function createRuntime(
       if (ended || client.state.connection.error?.code !== DEVICE_SESSION_ENDED) return;
       ended = true;
       dials(0);
+      keepMachine(READS_STORE, joined.id, null);
       void ios.engineSessions.forget().catch(() => {});
+    });
+  // The name the machine gives in each hello is kept for the next launch (`kept-machine.ts`).
+  let keptName = joined && keptMachine(READS_STORE, joined.id);
+  if (engine && joined)
+    client.store.subscribe(() => {
+      const { status, computer } = client.state.connection;
+      if (ended || status !== "connected" || !computer || computer === "this computer") return;
+      if (computer === keptName) return;
+      keptName = computer;
+      keepMachine(READS_STORE, joined.id, computer);
     });
   // A code read on either moves the app onto the engine session it is redeemed for.
   const join: EngineJoin = {
@@ -340,14 +360,17 @@ function createRuntime(
     ...(engine &&
       joined && {
         engineSession: {
-          computer: computerOf(joined.host),
+          computer: keptName ?? machineOf(joined.host),
           host: joined.host,
           name: joined.name,
-          forget: () =>
-            letGo(async () => {
+          // The next runtime is shown once let go of, so a throw in showing it can't undo that.
+          forget: async () => {
+            await letGo(async () => {
               await ios.engineSessions.forget();
-              show(createRuntime(ios, null));
-            }),
+              keepMachine(READS_STORE, joined.id, null);
+            });
+            show(createRuntime(ios, null));
+          },
         },
       }),
     t3Return: t3Return.navigation,

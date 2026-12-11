@@ -152,6 +152,7 @@ import {
 import { deviceNameOf, sealedComputerStore, withOtherComputer } from "../host/other-computer.ts";
 import { sealedMachineStore, withMachines, type MachinesRuntime } from "../host/machines.ts";
 import { engineAgents, engineHome, engineReachesHome, ON_ENGINE } from "../engine/mode.ts";
+import { markGatewayWelcomeSeen, readGatewayBefore } from "../host/gateway-before.ts";
 import {
   startDesktopEngine,
   startSayingWhy,
@@ -1045,6 +1046,15 @@ async function main(): Promise<void> {
     code: runtime?.takesSetupCodes === true,
     phone: true,
   };
+  // An install that connected to an OpenClaw gateway: its first launch on the engine says so, on a
+  // person's own launch only, until its first run is skipped or its bots are brought over.
+  const gatewayBefore =
+    ON_ENGINE && SETUP.kind === "production" ? readGatewayBefore(userDir) : null;
+  if (gatewayBefore !== null) info.gatewayBefore = gatewayBefore;
+  ipcMain.handle("clawtrate:gatewayWelcomeSeen", (event) => {
+    if (!fromAppPage(event)) throw new Error("not the app's page");
+    if (gatewayBefore !== null) markGatewayWelcomeSeen(userDir);
+  });
   // With local connect, the look only reads files and proves a socket, so it runs before the
   // person is asked anything: a gateway found here is offered on the first screen.
   if (LOCAL_CONNECT && client.state.connection.gatewayUrl === null) void setup?.lookAtStart();

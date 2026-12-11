@@ -3,7 +3,7 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Accounts"
+    - button "Providers"
     - button "General"
     - button "Usage"
     - button "Machines"
@@ -23,7 +23,7 @@
       - button "Close"
       - status:
         - paragraph: iPhone is connected
-        - paragraph: It can do everything in Clawtrate on this computer.
+        - paragraph: It can do everything in Clawtrate on this Mac.
       - alert: Couldn't remove iPhone. It may still be connected. Press Try again.
       - button "Try again"
       - button "Done"

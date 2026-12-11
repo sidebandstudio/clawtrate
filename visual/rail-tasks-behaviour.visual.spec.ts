@@ -59,7 +59,7 @@ test("F-012 F-054: on a writing connection a round + sits at the top right besid
     "New task for Otto⌥T",
     "New bot⌘N",
     // A writing connection without admin: shown and not offered, with its reason.
-    "Import a bot…Importing a bot needs admin access.",
+    "Import a bot file…Importing a bot needs admin access.",
   ]);
   await expect(menu.getByRole("menuitem").first()).toBeFocused();
   await page.keyboard.press("Enter");

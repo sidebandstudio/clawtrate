@@ -21,11 +21,13 @@ import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { AccessibilityInfo, AppState, findNodeHandle, Pressable, View } from "react-native";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { formatJson } from "../../../../packages/ui/src/cards/raw-format.ts";
+import { engineMachine } from "../../../../packages/ui/src/format.ts";
 import { endingOf, type TurnErrorEnding } from "../../../../packages/ui/src/live.ts";
 import { scrubValue } from "../presentation/action-details.ts";
-import { COMPOSER_WORDS, refusalWords, sendWait } from "../presentation/composer.ts";
+import { refusalWords, sendWait, waitWords } from "../presentation/composer.ts";
 import {
   ENDING_WORDS as W,
+  onEngine,
   turnErrorPlan,
   type RunLineRow,
   type StopNoteRow,
@@ -85,7 +87,7 @@ export function StopNote({ row }: { row: StopNoteRow }) {
 
 /** A failed run's Raw, once read: what it holds, scrubbed, or why it is not here. */
 function RunRaw({ read }: { read: RunRawRead | null }) {
-  const { redact } = useRuntime();
+  const { redact, engine } = useRuntime();
   if (!read) return <Txt color="text-muted">{W.reading}</Txt>;
   if (read.status === "available")
     return (
@@ -101,7 +103,9 @@ function RunRaw({ read }: { read: RunRawRead | null }) {
     <Txt testID="run-raw-state" size={S["text-sm"]} color="text-muted">
       {read.status === "too-large"
         ? W.tooLarge(W.holds[read.holds], read.chars, read.limit)
-        : W.notKept(read.holds ? W.holds[read.holds] : null)}
+        : engine && !read.holds
+          ? W.notKeptHere
+          : W.notKept(read.holds ? W.holds[read.holds] : null)}
     </Txt>
   );
 }
@@ -186,19 +190,14 @@ export function TurnError({
     if (pressing.current || AppState.currentState !== "active") return;
     const state = client.store.get();
     const waits = sendWait(env.opened, state);
-    if (waits) return setRefused(COMPOSER_WORDS[waits]);
+    if (waits) return setRefused(waitWords(waits, state.connection));
     if (!canWrite(state.connection)) return setRefused(TASK_ACTION_WORDS.connectionChanged);
     const transcript = state.transcripts[env.taskKey];
     const run = transcript?.runs.find((each) => each.id === row.runId);
-    const ending = run && endingOf(run, transcript);
+    const on = engine ? engineMachine(state.connection) : undefined;
+    const ending = run && endingOf(run, transcript, onEngine(on));
     if (!transcript || !run || !ending) return;
-    const said = turnErrorPlan(
-      run,
-      ending as TurnErrorEnding,
-      transcript,
-      env.bot,
-      engine === true,
-    );
+    const said = turnErrorPlan(run, ending as TurnErrorEnding, transcript, env.bot, on);
     const resend = said.resend;
     if (!resend || said.sending) return;
     const key = env.taskKey;

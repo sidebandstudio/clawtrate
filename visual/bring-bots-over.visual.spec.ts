@@ -161,6 +161,8 @@ async function firstRun(
     two?: boolean;
     why?: "folder" | "settings";
     folder?: boolean;
+    /** The install connected to an OpenClaw gateway on this Mac. */
+    gateway?: boolean;
   } = {},
 ) {
   await openFixture(page, FIRST, theme);
@@ -184,12 +186,16 @@ async function firstRun(
     importUndo: undefined,
   });
   await page.evaluate(
-    ({ agents, folder }) => {
+    ({ agents, folder, gateway }) => {
       const { clawtrateFixture } = window as unknown as {
-        clawtrateFixture: Fixture & { chooseFolder?: () => Promise<string | null> };
+        clawtrateFixture: Fixture & {
+          chooseFolder?: () => Promise<string | null>;
+          info: { gatewayBefore?: { at: "here" } };
+        };
       };
       // The folder the picker gives, set before the page draws: the page takes the picker then.
       if (folder) clawtrateFixture.chooseFolder = async () => "/Volumes/Backup/openclaw";
+      if (gateway) clawtrateFixture.info.gatewayBefore = { at: "here" };
       clawtrateFixture.setState((state) => ({
         ...state,
         connection: {
@@ -201,7 +207,7 @@ async function firstRun(
         engineAgents: agents,
       }));
     },
-    { agents: AGENTS, folder: options.folder ?? false },
+    { agents: AGENTS, folder: options.folder ?? false, gateway: options.gateway ?? false },
   );
   const shown = page.getByTestId("first-run");
   await expect(shown.getByRole("heading", { name: "What your bots run on" })).toBeVisible();
@@ -522,6 +528,26 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("left-newer"));
       });
 
+      // The desk's group for routines that can't run here, pictured dark at 1440 only.
+      if (theme === "dark" && size.name === "1440") {
+        test("6: routines that can't run here yet, one row with its count", async ({ page }) => {
+          const [first, ...rest] = DONE.bots;
+          const opened = await landed(page, theme, {
+            ...DONE,
+            bots: [{ ...first!, left: { ...first!.left, scheduleKinds: 2 } }, ...rest],
+          });
+          await opened.getByRole("button", { name: "176 things stayed behind" }).click();
+          const group = opened.getByTestId("bring-left").last();
+          await expect(group).toContainText("Routines that can't run here yet");
+          await expect(group).toContainText(
+            "Clawtrate can't run their schedule yet. They stay in OpenClaw.",
+          );
+          await expect(group).toContainText("2");
+          await group.scrollIntoViewIfNeeded();
+          await picture(page, name("left-routines"));
+        });
+      }
+
       test("10: the conversation, then the line where it ends", async ({ page }) => {
         await openFixture(page, OPEN, theme);
         await onEngine(page);
@@ -558,3 +584,20 @@ for (const theme of ["dark", "light"] as const) {
     });
   }
 }
+
+test.describe("Bring your bots over, after an OpenClaw gateway on this Mac", () => {
+  test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
+
+  test("the ready page: Found ‹n› in OpenClaw on this Mac, and Bring them over", async ({
+    page,
+  }) => {
+    const shown = await firstRun(page, "dark", { hermes: false, gateway: true });
+    await expect(
+      shown.getByRole("heading", { name: "Clawtrate now runs your bots itself" }),
+    ).toBeVisible();
+    await expect(shown.getByTestId("bring-found")).toContainText("Found 4 in OpenClaw on this Mac");
+    await expect(shown.locator('[data-variant="primary"]')).toHaveText("Bring them over");
+    await expect(shown.getByRole("button", { name: "Make a new bot" })).toBeVisible();
+    await picture(page, "bring-bots-over-gateway-ready-dark-1440.png");
+  });
+});

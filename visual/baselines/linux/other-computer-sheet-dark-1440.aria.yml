@@ -3,7 +3,7 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Accounts"
+    - button "Providers"
     - button "General"
     - button "Usage"
     - button "Machines"
@@ -133,10 +133,10 @@
   - button "Send" [disabled]
   - status
 - status
-- dialog "Connect to another computer":
-  - heading "Connect to another computer" [level=2]
+- dialog "Connect to another machine":
+  - heading "Connect to another machine" [level=2]
   - button "Close"
-  - paragraph: Paste the setup code from the computer your bots run on.
+  - paragraph: Paste the setup code from the machine your bots run on.
   - textbox "Setup code": clawtrate://pair?host=studio.example.net&code=PICTURESONLYABCDEFGH
   - paragraph: It leads to studio.example.net, over an encrypted connection.
   - button "Where do I get one?"

@@ -41,6 +41,11 @@
           "shipsIn": []
         },
         {
+          "repoPath": "packages/import/src/home.ts",
+          "upstream": "src/gateway/agent-list.ts, src/agents/agent-roster.ts, src/agents/agent-scope-config.ts (the gateway's own agent: resolveGatewayAgentSelectionState, v2026.10.6)",
+          "shipsIn": []
+        },
+        {
           "repoPath": "packages/import/src/agent-id.ts",
           "upstream": "packages/normalization-core/src/agent-id.ts (normalizeAgentId, commit 82cdef4)",
           "shipsIn": []

@@ -393,6 +393,20 @@ export function connectView(
   return "welcome";
 }
 
+export type EngineConnectView = "connecting" | "cant-reach" | "versions";
+
+/** On the engine, which connection screen. Can't reach stays through redials (`unreached`). */
+export function engineConnectView(
+  state: ClawtrateState,
+  mismatch: ConnectionError | null,
+  unreached: boolean,
+): EngineConnectView {
+  if (mismatch) return "versions";
+  const { status } = state.connection;
+  if (status === "connected" || status === "idle") return "connecting";
+  return status === "connecting" && !unreached ? "connecting" : "cant-reach";
+}
+
 /**
  * The protocol mismatch to keep on screen: set when the gateway answers one,
  * kept while a retry repeats the handshake, dropped once a handshake

@@ -119,20 +119,38 @@
     - tab "Files"
     - tab "Settings" [selected]
   - tabpanel "Settings":
-    - button "Back to account"
-    - heading "Change account" [level=3]
-    - paragraph: Choose the account Otto runs on.
-    - radiogroup "Accounts for Otto":
-      - heading "Subscriptions" [level=4]
-      - list:
-        - listitem:
-          - radio "Your ChatGPT plan, Through Codex on this Mac.": Your ChatGPT plan Through Codex on this Mac.
-        - listitem:
-          - radio "Work, Through Codex on this Mac." [checked]: Work Through Codex on this Mac.
-        - listitem:
-          - radio "Your Claude plan, Through Claude Code on this Mac., Not on this Mac" [disabled]: Your Claude plan Through Claude Code on this Mac. Not on this Mac
-    - paragraph: A run in progress finishes on your ChatGPT plan. The next run uses Work.
-    - button "Save"
-    - button "Cancel"
+    - heading "About" [level=3]
+    - button "Instructions How it works, 4 lines · Personality, 1 line"
+    - term: What it's for
+    - definition:
+      - 'button "What it''s for: Looks after the home server and tells me when something needs me.. Change"': Looks after the home server and tells me when something needs me.
+    - heading "Model" [level=3]
+    - button "Runs on, Claude Code · Max, 62% left, resets in 2 h 14 min. Open.": Runs on Claude Code · Max 62% left, resets in 2 h 14 min
+    - dialog "Otto runs on":
+      - heading "Otto runs on" [level=2]
+      - button "Close"
+      - radiogroup "Claude Code":
+        - heading "Claude Code" [level=4]
+        - list:
+          - listitem:
+            - radio "Max 62% left, resets in 2 h 14 min" [checked]
+          - listitem:
+            - radio "Work Team · 94% left"
+      - radiogroup "Codex":
+        - heading "Codex" [level=4]
+        - list:
+          - listitem:
+            - radio "Plus 12% left, resets in 38 min"
+          - listitem:
+            - radio "Side project"
+      - paragraph: Otto moves from its next task. A task that's running finishes where it started.
+    - 'button "Model: Claude Code''s default"': Model Claude Code's default
+    - text: Ask before changes Otto asks you before it changes anything or runs a command that changes something.
+    - switch "Ask before changes"
+    - button "Memory"
+    - heading "Manage" [level=3]
+    - button "Duplicate…"
+    - button "Export…"
+    - button "Delete bot…"
   - status: Otto is no longer locked
 - status

@@ -111,3 +111,52 @@ describe("bots' account bindings on the engine", () => {
     expect(me.client.state.accounts.bindings).toBe(held);
   });
 });
+
+describe("a subscription renamed and removed from Settings › Providers", () => {
+  it("renames an added one, and refuses the agent's own", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const work = await workAccount(me);
+    await me.apply({ type: "setAccountLabel", profileId: work, label: "Garden" });
+    const renamed = await until(me.client, (state) =>
+      state.accounts.accounts.find((each) => each.id === work && each.label === "Garden"),
+    );
+    expect(renamed).toMatchObject({ provider: "codex", label: "Garden" });
+    await expect(
+      me.apply({ type: "setAccountLabel", profileId: "codex:codex", label: "Mine" }),
+    ).rejects.toThrow("The default subscription cannot be changed.");
+  });
+
+  it("removes one with no bot on it, and refuses while a bot runs on it", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const work = await workAccount(me);
+    const botId = await bot(me);
+    await me.apply({
+      type: "changeBotAccount",
+      botId,
+      account: work,
+      provider: "codex",
+      model: DEFAULT_MODEL,
+      effort: null,
+      stamp: stamp(me.client),
+    });
+    await bindingWhen(me, botId, (binding) => binding.account === work);
+    const remove = () =>
+      me.apply({ type: "disconnectAccount", profileId: work, stamp: stamp(me.client) });
+    await expect(remove()).rejects.toThrow("Move them first.");
+    await me.apply({
+      type: "changeBotAccount",
+      botId,
+      account: "codex:codex",
+      provider: "codex",
+      model: DEFAULT_MODEL,
+      effort: null,
+      stamp: stamp(me.client),
+    });
+    await bindingWhen(me, botId, (binding) => binding.account === "codex:codex");
+    await remove();
+    await until(me.client, (state) => !state.accounts.accounts.some((each) => each.id === work));
+    expect(me.client.state.accounts.accounts.map((each) => each.id)).not.toContain(work);
+  });
+});

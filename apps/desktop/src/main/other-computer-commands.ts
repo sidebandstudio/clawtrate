@@ -18,10 +18,10 @@ export type OtherComputerCommand = Extract<
   }
 >;
 
-/** The computer a pasted link leads to, by its address; "that computer" for text that isn't one. */
+/** The machine a pasted link leads to, by its address; "that machine" for text that isn't one. */
 const nameOf = (text: string) => {
   const link = parseEngineLink(text);
-  return link === null ? "that computer" : computerOf(link.host);
+  return link === null ? "that machine" : computerOf(link.host);
 };
 
 /**

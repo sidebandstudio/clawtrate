@@ -58,7 +58,7 @@ vi.mock("react-native", () => ({
     addEventListener: () => ({ remove: () => {} }),
     isReduceMotionEnabled: async () => false,
   },
-  Keyboard: { addListener: () => ({ remove: () => {} }) },
+  Keyboard: { addListener: () => ({ remove: () => {} }), metrics: () => undefined },
   Animated: {
     View: "AnimatedView",
     Value: class {
@@ -165,6 +165,7 @@ async function sheet(
       gatewayUrl: "wss://gateway.example",
       canWrite: true,
       canAdmin: admin,
+      ...(options?.engine && { engine: true, computer: "Garden Mac" }),
     },
     accounts: {
       ...initialAccountsState,
@@ -594,6 +595,50 @@ describe("New bot on iPhone", () => {
     }
   });
 
+  it("on the engine: the one account that can answer is chosen with no line, several ask to choose one, and the gateway's choice is gone", async () => {
+    const opened = async (accounts: GatewayAccount[]) => {
+      const ui = await sheet(null, true, { engine: true, accounts });
+      await ui.job();
+      await ui.press("new-bot-next");
+      expect(ui.text()).not.toMatch(/Let the gateway choose|on your gateway|gateway's default/);
+      return ui;
+    };
+    const one = await opened([account]);
+    expect(one.radio("OpenAI · Work").props.accessibilityState.checked).toBe(true);
+    expect(one.text()).not.toContain("Choose an account");
+    const two = await opened([account, { ...account, id: "openai:home", label: "Home" }]);
+    expect(two.radio("OpenAI · Work").props.accessibilityState.checked).toBe(false);
+    expect(two.text()).toContain("Choose an account.");
+  });
+
+  it("on the engine: only an account that can answer is chosen for you; with none that can, nothing is, Create stays off and the line says where to set one up", async () => {
+    const opened = async (accounts: GatewayAccount[]) => {
+      const ui = await sheet(null, true, { engine: true, accounts });
+      await ui.job();
+      await ui.press("new-bot-next");
+      return ui;
+    };
+    const home = { ...account, id: "openai:home", label: "Home" };
+    const notHere = { ...home, status: "not-found" } as GatewayAccount;
+    // In either order: the account that can answer is chosen, not the first one.
+    for (const order of [
+      [account, notHere],
+      [notHere, account],
+    ]) {
+      const mixed = await opened(order);
+      expect(mixed.radio("OpenAI · Work").props.accessibilityState.checked).toBe(true);
+      expect(mixed.radio("OpenAI · Home").props.accessibilityState.checked).toBe(false);
+    }
+    for (const status of ["unchecked", "not-found", "missing"] as const) {
+      const none = await opened([{ ...account, status } as GatewayAccount, notHere]);
+      expect(none.radio("OpenAI · Work").props.accessibilityState.checked).toBe(false);
+      expect(none.host("new-bot-create").props.disabled).toBe(true);
+      expect(none.text()).toContain(
+        "Set up Claude Code or Codex on Garden Mac from Clawtrate on your computer.",
+      );
+    }
+  });
+
   it("F-472: chooses the shared account named by the gateway and sends its model and effort", async () => {
     const ui = await sheet("openai/model@openai:work");
     await ui.job();
@@ -628,7 +673,8 @@ describe("New bot on iPhone", () => {
     await ui.type("Test bot");
     await ui.job(long);
     await ui.press("new-bot-next");
-    await ui.press("new-bot-gateway-choice");
+    // On the engine its one account is chosen already, and there is no gateway to choose.
+    if (!engine) await ui.press("new-bot-gateway-choice");
     await ui.press("new-bot-create");
     const [, ask] = ui.created.mock.lastCall!;
     if (engine) {

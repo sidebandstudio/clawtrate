@@ -773,6 +773,20 @@ export function Shell({
       : undefined;
   useEffect(() => setBringOverHandler(openBring), [openBring]);
   const bringOver = useBringOver(bridge, state.engineImport);
+  // The first launch after the move from an OpenClaw gateway is past once the first run is skipped
+  // or bots were brought over: later launches open as usual.
+  const gatewaySeen = useCallback(() => {
+    if (info.gatewayBefore) void bridge.gatewayWelcomeSeen?.().catch(() => {});
+  }, [bridge, info.gatewayBefore]);
+  const brought = bringOver.run;
+  const broughtOver =
+    brought !== null &&
+    brought.current === null &&
+    brought.queue.length === 0 &&
+    brought.results.some((result) => result.bots.some((bot) => bot.botId !== null));
+  useEffect(() => {
+    if (broughtOver) gatewaySeen();
+  }, [broughtOver, gatewaySeen]);
   useEffect(
     () =>
       bridge.onReopenRefused?.((key, error) => {
@@ -1805,8 +1819,12 @@ export function Shell({
           <WhereBotsLive
             here={state.connection.computer ?? "this computer"}
             run={machine?.run ?? null}
+            before={info.gatewayBefore}
             onThisMac={() => setHereChosen(true)}
-            onClose={() => setAgentsPage(false)}
+            onClose={() => {
+              setAgentsPage(false);
+              gatewaySeen();
+            }}
           />
         )}
         {agentsPageOpen && !whereFirst && (
@@ -1827,6 +1845,7 @@ export function Shell({
             found={found}
             onBringOver={openBring}
             folderNote={folderNote}
+            gateway={firstBotSetup && info.gatewayBefore !== undefined}
             onChooseFolder={
               chooseFolder &&
               (() =>
@@ -1838,7 +1857,10 @@ export function Shell({
               setAgentsPage(false);
               openNewBot();
             }}
-            onClose={() => setAgentsPage(false)}
+            onClose={() => {
+              setAgentsPage(false);
+              gatewaySeen();
+            }}
           />
         )}
         {bringOpen !== null && state.connection.engine && (

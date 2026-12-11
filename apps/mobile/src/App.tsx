@@ -11,6 +11,7 @@ import type { ConnectionError, ThreadLink } from "@clawtrate/core";
 import { DEVICE_SESSION_ENDED } from "@clawtrate/engine-client";
 import { canWrite } from "../../../packages/ui/src/access.ts";
 import { createSetupAsks } from "./setup-asks.ts";
+import { setSetupAskHandler } from "../../../packages/ui/src/bots/setup-ask.ts";
 import { useCallback, useEffect, useMemo, useReducer, useState, useSyncExternalStore } from "react";
 import {
   ActivityIndicator,
@@ -34,6 +35,7 @@ import { HISTORY_BACK } from "./presentation/routines.ts";
 import { Chat, NoChat } from "./screens/Chat.tsx";
 import {
   Address,
+  EngineConnection,
   Pairing,
   Protocol,
   SessionEnded,
@@ -63,6 +65,7 @@ import {
   chatUnderTaskList,
   connectView,
   conversationRoute,
+  engineConnectView,
   created,
   current,
   dropped,
@@ -83,6 +86,7 @@ import {
   type Route,
 } from "./navigation.ts";
 import { chatPane, panes } from "./presentation/panes.ts";
+import { MACHINE_WORDS, phoneMachine } from "./presentation/gateway-state.ts";
 import { SEARCH_SCREEN_WORDS } from "./presentation/search.ts";
 import { homeThreadList, keptAfterOpening, openHomeThread } from "./lists.ts";
 import { TASK_WORDS } from "./presentation/summary.ts";
@@ -97,7 +101,6 @@ import {
   type Runtime,
 } from "./runtime.ts";
 import { setupWindowInsets, type SetupCodeProblem, type SetupCodeSource } from "./setup-code.ts";
-import { useSwitcherProbe } from "./switcher-probe.ts";
 import {
   S,
   ThemeContext,
@@ -127,7 +130,7 @@ function Screens({
 }) {
   const state = useClawtrateState();
   const taskSync = useTaskSync(state);
-  const { client, gateways, reads, send, setupCodes, sample, engineSession } = useRuntime();
+  const { client, gateways, reads, send, setupCodes, sample, engine, engineSession } = useRuntime();
   const entries = useSyncExternalStore(gateways.store.subscribe, gateways.store.entries);
   const gatewayStatus = useGatewayStatus();
   const [adding, setAdding] = useState(false);
@@ -161,6 +164,18 @@ function Screens({
   // The bot kept on Home: the gateway's own bot, opened while the rule left it out, stays until
   // the person opens another bot, as on the desktop (F-562, `keptAfterOpening`).
   const [keptBot, setKeptBot] = useState<string | null>(null);
+  // A made line's Open hands its ask here, as the desktop's shell takes it: the new bot's main
+  // conversation opens on it, as `openBot` opens one.
+  useEffect(
+    () =>
+      setSetupAskHandler((ask) => {
+        const now = client.store.get();
+        setupAsks.created(ask.botId, ask);
+        setKeptBot((kept) => keptAfterOpening(now, kept, ask.botId));
+        setRoute(mainRoute(now, ask.botId));
+      }),
+    [client, setupAsks],
+  );
   // Search in the stack over Home, and the message it last opened, for that task's chat.
   const [searching, setSearching] = useState(false);
   const [paneSearching, setPaneSearching] = useState(false);
@@ -189,6 +204,11 @@ function Screens({
 
   const kept = keptMismatch(state, mismatch);
   if (kept !== mismatch) setMismatch(kept);
+  // On the engine, once the machine couldn't be reached, the card stays until it connects.
+  const [unreached, setUnreached] = useState(false);
+  const engineView = engine ? engineConnectView(state, kept, unreached) : null;
+  if (engineView === "cant-reach" && !unreached) setUnreached(true);
+  if (unreached && state.connection.status === "connected") setUnreached(false);
 
   const leaveCode = useCallback(() => {
     setMismatch(null);
@@ -270,7 +290,10 @@ function Screens({
         }}
       >
         {gatewayStatus.busy ? (
-          <ActivityIndicator color={theme.c.text} accessibilityLabel="Loading saved gateways" />
+          <ActivityIndicator
+            color={theme.c.text}
+            accessibilityLabel={engine ? MACHINE_WORDS.loading : "Loading saved gateways"}
+          />
         ) : (
           <GatewayFeedback />
         )}
@@ -301,7 +324,8 @@ function Screens({
       leaveCode();
       setAdding(false);
       setAddressOpen(false);
-      setConnectGateways(true);
+      // On the engine there is no list of gateways: back to the machine in use.
+      if (!engine) setConnectGateways(true);
     };
     const submitted = () => {
       leaveCode();
@@ -360,6 +384,33 @@ function Screens({
             onScan={() => setCodeSource("scan")}
           />
         );
+      // On the engine; another machine replaces this one only once its code connects.
+      if (engineView && !adding && !codeSource) {
+        const machine = phoneMachine(connection, engineSession);
+        const onAnother = setupCodes
+          ? () => {
+              leaveCode();
+              setAdding(true);
+            }
+          : undefined;
+        if (engineView === "versions")
+          return (
+            <Protocol
+              connection={connection}
+              error={kept!}
+              machine={machine}
+              onAnother={onAnother}
+            />
+          );
+        return (
+          <EngineConnection
+            name={machine}
+            connection={connection}
+            cantReach={engineView === "cant-reach"}
+            onAnother={onAnother}
+          />
+        );
+      }
       // Add gateway leaves the old connection in place until the person submits a new choice.
       const view =
         adding && !codeConnecting
@@ -1039,8 +1090,7 @@ function Screens({
   );
 }
 
-export function App({ switcherProbePort }: { switcherProbePort?: number }) {
-  useSwitcherProbe(switcherProbePort);
+export function App() {
   // A sheet takes its motion as it appears: Reduce Motion is known by then.
   useEffect(keepSheetMotion, []);
   const runtime = useSyncExternalStore(shownRuntime.subscribe, shownRuntime.get);

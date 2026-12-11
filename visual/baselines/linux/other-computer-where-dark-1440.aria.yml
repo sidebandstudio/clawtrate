@@ -3,7 +3,7 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Accounts"
+    - button "Providers"
     - button "General"
     - button "Usage"
     - button "Machines"
@@ -133,13 +133,13 @@
   - button "Send" [disabled]
   - status
 - status
-- dialog "Connect to another computer":
-  - heading "Connect to another computer" [level=2]
+- dialog "Connect to another machine":
+  - heading "Connect to another machine" [level=2]
   - button "Close"
-  - paragraph: Paste the setup code from the computer your bots run on.
+  - paragraph: Paste the setup code from the machine your bots run on.
   - textbox "Setup code"
   - button "Paste"
-  - text: "Clawtrate is open on that computer There: Settings, Machines, Connect a phone, then Copy code. It runs there with no window In a terminal there, run"
+  - text: "Clawtrate is open on that machine There: Settings, Machines, Connect a phone, then Copy code. It runs there with no window In a terminal there, run"
   - code: clawtrate-engine pair
   - text: and copy the link it prints.
   - button "Connect" [disabled]

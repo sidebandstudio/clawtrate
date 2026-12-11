@@ -23,9 +23,18 @@ export const MACHINE_WORDS = {
   hereLine: (here: string) => `Ready now. Bots work while ${here} is on.`,
   windows: "Clawtrate can't run bots on Windows yet.",
   another: "Another machine",
-  anotherLine: "A server or computer you reach over SSH, or a setup code",
+  anotherLine: "A server or another computer, over SSH or with a setup code",
   skip: "Skip for now",
   start: "Start",
+  // The first launch of an install that connected to an OpenClaw gateway, in place of the welcome.
+  gatewayTitle: "Clawtrate now runs your bots itself",
+  gatewayLead: "Bring your bots over with their chats. Your OpenClaw stays as it is.",
+  gatewayInfo: (version: string, until: string) =>
+    `Clawtrate no longer connects to an OpenClaw gateway. It runs your bots itself, with the Claude Code or Codex you have. Bringing bots over only reads OpenClaw, so your gateway and its bots keep running there until you stop them. Clawtrate ${version} still connects to an OpenClaw gateway, and stays available until ${until}.`,
+  gatewayDownload: (version: string) => `Download ${version}`,
+  /** The row of the machine the gateway ran on, first. */
+  gatewayHere: "Your OpenClaw gateway is here. Ready now.",
+  gatewayThere: "Your OpenClaw gateway is here.",
   // Add a machine.
   addTitle: "Add a machine",
   addLede: "The name you use with ssh, like homelab or you@server.example.com.",

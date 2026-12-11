@@ -57,7 +57,7 @@ import { ENDING_WORDS, endPlaces, endingRows, type EndingRow } from "./presentat
 import { CONVERSATION_WORDS, stampBefore } from "./presentation/conversation-words.ts";
 import { createKept } from "./presentation/kept.ts";
 import { isMessagedStep } from "./presentation/messaged.ts";
-import { shownEngineLine } from "./presentation/engine-lines.ts";
+import { shownEngineLine, type BotOwnLine } from "./presentation/engine-lines.ts";
 import { stampTime } from "../../../packages/ui/src/format.ts";
 import { messageBubbleKey } from "../../../packages/ui/src/message-words.ts";
 import { replyCutOff, statusLineFor, type AvatarState } from "../../../packages/ui/src/live.ts";
@@ -131,6 +131,8 @@ export type ChatRow =
   | { kind: "note"; id: string; text: string }
   /** A line the engine wrote in the task, its path apart for the code face (`shownEngineLine`). */
   | { kind: "engine-line"; id: string; before: string; path: string | null; after: string }
+  /** A bot's own line on the engine, one it made or its own rename, with its buttons (`BotLine`). */
+  | { kind: "bot-line"; id: string; line: BotOwnLine; maker: string }
   /** A run going on now: the status line (`RunningLine`). */
   | ({ kind: "running"; id: string } & RunningLine)
   /** How a run ended: the stop's note or the failed turn's card, then its run line. */
@@ -465,7 +467,12 @@ function rowsOf(
 ): ChatRow[] {
   const rows: ChatRow[] = [];
   if (item.engineLine) {
-    const words = shownEngineLine(item.engineLine, botName);
+    const line = item.engineLine;
+    if (line.kind === "bot-made" || line.kind === "bot-renamed") {
+      rows.push({ kind: "bot-line", id: item.id, line, maker: botName });
+      return rows;
+    }
+    const words = shownEngineLine(line, botName);
     if (words) rows.push({ kind: "engine-line", id: item.id, ...words });
     return rows;
   }
@@ -571,8 +578,8 @@ export type Ends = {
   showThinking?: boolean;
   writes?: boolean;
   bots?: readonly Pick<Bot, "id" | "name">[];
-  /** The chat is on the engine: its failed turn's card follows the engine's rule. */
-  engine?: boolean;
+  /** On the engine, its machine's name: its failed turn's card follows the engine's rule. */
+  on?: string | undefined;
   modelChanges?: readonly ModelChange[];
 };
 
@@ -604,11 +611,10 @@ export function chatRows(
   const places = endPlaces(transcript);
   const ended = (runs: readonly Run[] | undefined) =>
     (runs ?? []).flatMap((run) =>
-      endingRows(run, transcript, botName, ends.writes ?? false, ends.bots, ends.engine).map(
-        (row) =>
-          row.kind === "run-line" && effortChanges.length > 0
-            ? { ...row, effort: requestedTaskEffort(effortChanges, run.startedAt, task.effort) }
-            : row,
+      endingRows(run, transcript, botName, ends.writes ?? false, ends.bots, ends.on).map((row) =>
+        row.kind === "run-line" && effortChanges.length > 0
+          ? { ...row, effort: requestedTaskEffort(effortChanges, run.startedAt, task.effort) }
+          : row,
       ),
     );
   if (transcript.hasMore)

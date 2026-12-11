@@ -20,7 +20,7 @@ import {
   reloadCommand,
   STRIP_ACTION_WORDS,
   STRIP_BUTTON_HEIGHT,
-  STRIP_DETAIL_LABEL,
+  detailLabel,
   STRIP_HEIGHT,
   stripDetail,
   stripFor,
@@ -42,6 +42,7 @@ import { S, stacked, useTheme } from "../theme/index.ts";
 import { useReduceMotion } from "./motion.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { Dot, lineHeight, Txt, type DotTone } from "./ui.tsx";
+import { phoneMachine } from "../presentation/gateway-state.ts";
 
 /** Remember each task's drop for the lifetime of the shell. */
 export function useTaskSync(state: ClawtrateState) {
@@ -134,7 +135,9 @@ export function StatusStrip({
   retry?: TaskRetry | undefined;
   compact?: boolean;
 }) {
-  const { send, redact } = useRuntime();
+  const { send, redact, engine, engineSession } = useRuntime();
+  // On the engine, its machine's name, from before the first welcome.
+  const on = engine ? phoneMachine(state.connection, engineSession) : undefined;
   const { c } = useTheme();
   const { height, fontScale } = useWindowDimensions();
   const large = stacked(fontScale) && !compact;
@@ -145,7 +148,7 @@ export function StatusStrip({
     taskKey && retry?.pending && retry.shown
       ? { ...state, transcripts: { ...state.transcripts, [taskKey]: retry.shown } }
       : state;
-  const strip = stripFor(shown, phase, taskKey);
+  const strip = stripFor(shown, phase, taskKey, on);
   const [ownAnnouncement] = useState(createStatusAnnouncement);
   const announce = useContext(StatusAnnouncement) ?? ownAnnouncement;
   const problem = strip ? redact(strip.text) : null;
@@ -200,7 +203,7 @@ export function StatusStrip({
     <Pressable
       testID="status-strip-detail-toggle"
       accessibilityRole="button"
-      accessibilityLabel={STRIP_DETAIL_LABEL}
+      accessibilityLabel={detailLabel(on)}
       accessibilityState={{ expanded: open }}
       accessibilityValue={open ? undefined : { text: "collapsed" }}
       onPress={() => setOpen((was) => !was)}
@@ -336,7 +339,7 @@ export function StatusStrip({
       {message && open && (
         <ScrollView
           testID="status-strip-detail"
-          accessibilityLabel={STRIP_DETAIL_LABEL}
+          accessibilityLabel={detailLabel(on)}
           style={{
             maxHeight: height * DETAIL_MAX_SHARE,
             borderRadius: S["radius-md"],

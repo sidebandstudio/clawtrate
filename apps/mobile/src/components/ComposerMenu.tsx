@@ -46,9 +46,15 @@ export function useKeyboardHeight(enabled = true): number {
     const shown = Keyboard.addListener("keyboardWillShow", ({ endCoordinates }) =>
       setHeight(endCoordinates.height),
     );
+    // A keyboard that stays up can change size with no show: an iPhone Duo unfolding, or a
+    // hardware keyboard leaving only the bar above it (#2265).
+    const changed = Keyboard.addListener("keyboardWillChangeFrame", ({ endCoordinates }) =>
+      setHeight((now) => ((now ?? Keyboard.metrics()?.height) ? endCoordinates.height : now)),
+    );
     const hidden = Keyboard.addListener("keyboardWillHide", () => setHeight(0));
     return () => {
       shown.remove();
+      changed.remove();
       hidden.remove();
     };
   }, [enabled]);
