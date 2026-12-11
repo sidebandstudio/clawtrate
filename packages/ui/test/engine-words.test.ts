@@ -178,28 +178,37 @@ describe("each changed line, on the engine and on a gateway", () => {
       "This Mac couldn't clear its task records.",
       "What is left has to be handled on this Mac.",
     ]);
-    // Deleted for good, the notice says where the folder went, as the `bot.purged` event says.
-    const purged = (folder?: "trash" | "deleted") => {
-      const event = { kind: "bot.purged", payload: { botId: "otto", ...(folder && { folder }) } };
-      const view = resultView(
-        "Otto",
-        { ...answered, purgeFailed: false, ...event.payload } as BotDeleteOutcome,
-        "this Mac",
-      )!;
+    // Deleted for good, the notice says where the folder went: the engine's answer to Delete,
+    // as its client makes it, with `folder` from the engine's `bot.purged`.
+    const forGood = (folder?: "trash" | "deleted"): BotDeleteOutcome => ({
+      kind: "answered",
+      deleteFiles: true,
+      removedBindings: 0,
+      removed: [],
+      removedOmitted: 0,
+      missingOmitted: 0,
+      failed: [],
+      failedOmitted: 0,
+      purgeFailed: false,
+      ...(folder !== undefined && { folder }),
+      listed: false,
+    });
+    const notice = (outcome: BotDeleteOutcome, on: string) => {
+      const view = resultView("Otto", outcome, on)!;
       return [view.title, ...view.lines.map((line) => line.text)];
     };
-    expect(purged("trash")).toEqual(["Otto is deleted", "Its folder is in the Trash on this Mac."]);
-    expect(purged("deleted")).toEqual(["Otto is deleted, with its folder"]);
-    expect(purged()).toEqual(["Otto is deleted"]);
+    expect(notice(forGood("trash"), "this Mac")).toEqual([
+      "Otto is deleted",
+      "Its folder is in the Trash on this Mac.",
+    ]);
+    expect(notice(forGood("deleted"), "this Mac")).toEqual(["Otto is deleted, with its folder"]);
+    expect(notice(forGood(), "this Mac")).toEqual(["Otto is deleted"]);
     // On another machine, the Trash is that machine's: the one the dialog's connection is on.
     const studio = engineMachine({ engine: true, computer: "studio" })!;
-    expect(
-      resultView(
-        "Otto",
-        { ...answered, purgeFailed: false, folder: "trash" } as BotDeleteOutcome,
-        studio,
-      )!.lines,
-    ).toEqual([{ text: "Its folder is in the Trash on studio." }]);
+    expect(notice(forGood("trash"), studio)).toEqual([
+      "Otto is deleted",
+      "Its folder is in the Trash on studio.",
+    ]);
     // A gateway's answer keeps its words.
     expect(
       resultView("Otto", { ...answered, purgeFailed: false } as BotDeleteOutcome)!.lines,
