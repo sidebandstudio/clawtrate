@@ -8969,7 +8969,9 @@ describe("the iOS app", () => {
               ]);
               return false;
             },
-            LARGEST_TEXT_SCROLL_MS,
+            // It takes four swipes or so. Each took about 20 s here and 90 s on a hosted runner,
+            // where three minutes ran out after two.
+            4 * LARGEST_TEXT_SCROLL_MS,
           );
           await shoot("chat-sent-file-iphone-ax5", "dark");
         }
