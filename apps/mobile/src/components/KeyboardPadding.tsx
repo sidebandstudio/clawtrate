@@ -31,6 +31,9 @@ export function KeyboardPadding({ style, onLayout, ...props }: ViewProps) {
   const keyboard = useRef<KeyboardMetrics | null>(null);
   const shown = useRef(0);
   useLayoutEffect(() => {
+    // A padding mounted with the keyboard already up, as the chat is when an iPhone Duo unfolds,
+    // hears no show: it starts from the keyboard as it is (#2265).
+    keyboard.current = Keyboard.metrics() ?? null;
     const move = (event: KeyboardEvent, at: KeyboardMetrics | null) => {
       keyboard.current = at;
       const next = overlap(frame.current, at);

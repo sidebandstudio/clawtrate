@@ -23,6 +23,8 @@ const sheets = vi.hoisted(() => ({
 }));
 /** Who listens for the keyboard to move. */
 const keyboard = vi.hoisted(() => new Map<string, (event: object) => void>());
+/** The keyboard's frame when it is already up, as `Keyboard.metrics()` reads it. */
+const keyboardUp = vi.hoisted(() => ({ at: undefined as object | undefined }));
 /** Each move Animated is asked for: to where, over how long, on which curve. */
 const timings = vi.hoisted(() => [] as object[]);
 
@@ -55,6 +57,7 @@ vi.mock("react-native", async () => {
         keyboard.set(event, listener);
         return { remove: () => keyboard.delete(event) };
       },
+      metrics: () => keyboardUp.at,
     },
     Linking: { openURL: async () => {} },
     useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
@@ -306,6 +309,39 @@ describe("joining an engine, on screen", () => {
         [0, falling],
       ].map(([toValue, easing]) => ({ toValue, duration: 250, easing, useNativeDriver: false })),
     );
+  });
+
+  it("puts the paste page's form above a keyboard that was up before it opened, and follows the keyboard's frame changes (#2265)", async () => {
+    const up = { screenX: 0, screenY: 508, width: 390, height: 336 };
+    keyboardUp.at = up;
+    try {
+      const renderer = await draw(
+        createElement(SetupCodeEntry, {
+          source: "paste",
+          onBack: () => {},
+          onAdvanced: () => {},
+          onConnect: () => {},
+          onFailure: () => {},
+        }),
+        { setupCodes: engineCodes("paired"), engine: true },
+      );
+      const box = renderer.root.findByType(KeyboardPadding).children[0] as ReactTestInstance;
+      const bottom = () => box.props.style[1].paddingBottom;
+      await act(async () =>
+        box.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 844 } } }),
+      );
+      expect(bottom().value).toBe(336);
+      await act(async () =>
+        keyboard.get("keyboardWillChangeFrame")!({
+          endCoordinates: { ...up, screenY: 789, height: 55 },
+          duration: 250,
+          easing: "keyboard",
+        }),
+      );
+      expect(bottom().value).toBe(55);
+    } finally {
+      keyboardUp.at = undefined;
+    }
   });
 
   it("offers Advanced on the paste page on a gateway only", async () => {
