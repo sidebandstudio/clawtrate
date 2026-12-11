@@ -14,6 +14,7 @@ import { FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { LookAgain } from "./AccountChoices.tsx";
 import type { SectionView } from "./AccountsSection.tsx";
+import { Confirm } from "./Dialog.tsx";
 import {
   botNames,
   botsOn,
@@ -57,11 +58,13 @@ export function useProvidersSection({
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState(false);
   const admin = connection.canAdmin;
-  // Another section shown: back to the list, with nothing being edited.
-  if (!open && (shown !== null || editing)) {
+  // Another section shown: back to the list, with nothing being edited or asked.
+  if (!open && (shown !== null || editing || asking)) {
     setShown(null);
     setEditing(false);
+    setAsking(false);
     setError(null);
   }
 
@@ -70,6 +73,7 @@ export function useProvidersSection({
     const opener = next === null && shown !== null ? `[data-account="${CSS.escape(shown)}"]` : null;
     setShown(next);
     setEditing(false);
+    setAsking(false);
     setError(null);
     requestAnimationFrame(() =>
       (
@@ -175,6 +179,7 @@ export function useProvidersSection({
         });
         go(null);
       } catch (failure) {
+        setAsking(false);
         failed(failure);
       } finally {
         setBusy(false);
@@ -266,7 +271,8 @@ export function useProvidersSection({
           </dl>
         )}
         {error && (
-          <p className="b-field-error" id="b-subscription-error" role="alert">
+          // Only a race reaches here: the engine's sentence, grey.
+          <p className="b-hint" id="b-subscription-error" role="alert">
             {error}
           </p>
         )}
@@ -307,8 +313,23 @@ export function useProvidersSection({
               </div>
             </div>
           ))}
+        {asking && (
+          <Confirm
+            title={W.removeTitle(subscriptionName(account))}
+            text={
+              to === undefined
+                ? W.signInAgain
+                : `${W.movesTo(on, subscriptionName(to))} ${W.signInAgain}`
+            }
+            action={W.remove}
+            busy={busy}
+            onAction={() => void remove()}
+            onCancel={() => setAsking(false)}
+          />
+        )}
       </div>
     );
+    // Removing deletes the sign-in folder Clawtrate made for it: asked once, then one write.
     function removeButton(describedBy?: string) {
       return (
         <button
@@ -318,9 +339,12 @@ export function useProvidersSection({
           data-bs="remove-subscription"
           aria-describedby={describedBy}
           disabled={busy}
-          onClick={() => void remove()}
+          onClick={() => {
+            setError(null);
+            setAsking(true);
+          }}
         >
-          {W.remove}
+          {W.removeAsk}
         </button>
       );
     }

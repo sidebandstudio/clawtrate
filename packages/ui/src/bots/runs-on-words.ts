@@ -15,10 +15,13 @@ export const RUNS_ON_WORDS = {
   plan: "Plan",
   botsOn: "Bots on it",
   remove: "Remove",
+  removeAsk: "Remove…",
+  removeTitle: (name: string) => `Remove ${name}?`,
+  signInAgain: "Adding it back means signing in again.",
   startsHere: "New bots start here",
-  /** "Juniper moves to Claude Code · Personal." */
+  /** "Juniper moves to Claude Code · Personal.", "Juniper and Otto move to …" */
   movesTo: (bots: readonly string[], to: string) =>
-    `${botNames(bots)} ${bots.length === 1 ? "moves" : "move"} to ${to}.`,
+    `${namesInLine(bots)} ${bots.length === 1 ? "moves" : "move"} to ${to}.`,
   done: "Done",
   noSubscriptions: "No subscriptions yet.",
   nameEmpty: "Give it a name.",
@@ -30,6 +33,14 @@ export function botNames(names: readonly string[]): string {
   if (names.length === 0) return "None yet";
   if (names.length <= 3) return names.join(", ");
   return `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`;
+}
+
+/** In a sentence: "Juniper and Otto", "Juniper, Otto and Pip", "Juniper, Otto, Pip and 2 more". */
+export function namesInLine(names: readonly string[]): string {
+  const shown = names.length <= 3 ? [...names] : [...names.slice(0, 3), `${names.length - 3} more`];
+  return shown.length <= 1
+    ? (shown[0] ?? "")
+    : `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}`;
 }
 
 /** Why a name can't be kept, in the app's own words; null for one that can. */

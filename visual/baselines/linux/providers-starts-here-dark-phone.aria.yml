@@ -10,7 +10,7 @@
       - switch "New bots start here"
     - term: Bots on it
     - definition: None yet
-    - button "Remove"
+    - button "Remove…"
   - status
 - region "Conversation":
   - button "Back to bots"

@@ -13,7 +13,7 @@
     - term: Bots on it
     - definition: Marlow
     - text: Marlow moves to Claude Code · Max.
-    - button "Remove"
+    - button "Remove…"
   - status
 - region "Conversation":
   - button "Back to bots"

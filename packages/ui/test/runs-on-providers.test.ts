@@ -27,6 +27,7 @@ import {
   limitLine,
   movesTo,
   nameProblem,
+  namesInLine,
   resetWords,
   RUNS_ON_WORDS,
   signedOutLine,
@@ -502,8 +503,24 @@ describe("where new bots start, and where a removed one's bots move", () => {
       "Juniper moves to Claude Code · Max.",
     );
     expect(RUNS_ON_WORDS.movesTo(["Juniper", "Otto"], subscriptionName(to))).toBe(
-      "Juniper, Otto move to Claude Code · Max.",
+      "Juniper and Otto move to Claude Code · Max.",
     );
+  });
+
+  it("joins the last two names with and, no comma before it; Bots on it stays a list", () => {
+    expect(namesInLine(["Juniper"])).toBe("Juniper");
+    expect(namesInLine(["Juniper", "Otto"])).toBe("Juniper and Otto");
+    expect(namesInLine(["Juniper", "Otto", "Pip"])).toBe("Juniper, Otto and Pip");
+    expect(namesInLine(["Juniper", "Otto", "Pip", "Marlow", "Scout"])).toBe(
+      "Juniper, Otto, Pip and 2 more",
+    );
+    expect(botNames(["Juniper", "Otto"])).toBe("Juniper, Otto");
+  });
+
+  it("asks once before removing, in its own words", () => {
+    expect(RUNS_ON_WORDS.removeAsk).toBe("Remove…");
+    expect(RUNS_ON_WORDS.removeTitle("Claude Code · Work")).toBe("Remove Claude Code · Work?");
+    expect(RUNS_ON_WORDS.signInAgain).toBe("Adding it back means signing in again.");
   });
 
   it("moves them to the agent's own when it is the one new bots start on", () => {

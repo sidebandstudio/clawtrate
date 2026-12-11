@@ -4,7 +4,7 @@
 // subscription's page, where a name is changed, new bots are started on it, and it is removed with
 // its bots moved, each in one write. The subscriptions are made up, as the engine's client folds them
 // (packages/engine-client/src/fold).
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import type { BotBinding, ClawtrateState, GatewayAccount } from "../packages/core/src/index.ts";
 import { SUBSCRIPTION_NAME_MAX_CHARS } from "../packages/engine/src/wire/frames.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
@@ -154,6 +154,12 @@ async function refuseCommands(page: Page, sentence: string) {
     fixture.invoke = () => Promise.reject(new Error(sentence));
   }, sentence);
 }
+/** The engine's refusal in the page's alert line, grey as a hint is, never amber or red. */
+async function expectGreyRefusal(page8: Locator, sentence: string) {
+  const line = page8.getByRole("alert");
+  await expect(line).toHaveText(sentence);
+  await expect(line).toHaveClass("b-hint");
+}
 const commands = (page: Page) =>
   page.evaluate(() => (window as unknown as { commands: Record<string, unknown>[] }).commands);
 
@@ -301,7 +307,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
       await refuseCommands(page, "That subscription does not exist.");
       await control.click();
-      await expect(page8.getByRole("alert")).toHaveText("That subscription does not exist.");
+      await expectGreyRefusal(page8, "That subscription does not exist.");
 
       // The one they start on: on, and it stays on.
       await settings.getByRole("button", { name: "Back to Providers" }).click();
@@ -311,25 +317,47 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(own).toBeDisabled();
     });
 
-    test("Remove names where its bots move, and moves them in one write", async ({ page }) => {
+    test("Remove names where its bots move, asks once, and moves them in one write", async ({
+      page,
+    }) => {
       const settings = await openProviders(page);
       await settings.locator('[data-account="claude:work"]').click();
       const page8 = settings.getByTestId("subscription");
       const remove = page8.locator('[data-bs="remove-subscription"]');
+      await expect(remove).toHaveText("Remove…");
       await expect(remove).toHaveAccessibleDescription("Marlow moves to Claude Code · Max.");
       await picture(page, `providers-remove-dark-${size.name}.png`);
 
+      // Asked once; Cancel sends nothing.
+      await keepCommands(page);
+      await remove.click();
+      const ask = page.getByRole("alertdialog", { name: "Remove Claude Code · Work?" });
+      await expect(ask).toHaveAccessibleDescription(
+        "Marlow moves to Claude Code · Max. Adding it back means signing in again.",
+      );
+      await expect(ask.getByRole("button")).toHaveText(["Cancel", "Remove"]);
+      await picture(page, `providers-remove-confirm-dark-${size.name}.png`);
+      await ask.getByRole("button", { name: "Cancel" }).click();
+      await expect(ask).toHaveCount(0);
+      expect(await commands(page)).toEqual([]);
+
+      // A refusal, only in a race: the engine's sentence, grey.
       await refuseCommands(
         page,
         "Its bots can move only to another subscription of the same agent.",
       );
       await remove.click();
-      await expect(page8.getByRole("alert")).toHaveText(
+      await ask.getByRole("button", { name: "Remove" }).click();
+      await expect(ask).toHaveCount(0);
+      await expectGreyRefusal(
+        page8,
         "Its bots can move only to another subscription of the same agent.",
       );
 
+      // The confirm's Remove: one write, its bots moved with it.
       await keepCommands(page);
       await remove.click();
+      await ask.getByRole("button", { name: "Remove" }).click();
       await expect(settings.locator("#b-section-title")).toHaveText("Providers");
       expect(await commands(page)).toEqual([
         expect.objectContaining({
@@ -340,7 +368,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       ]);
     });
 
-    test("one with no bot on it is removed in one press; an agent's own is never", async ({
+    test("one with no bot on it asks once, then is removed in one write; an agent's own is never", async ({
       page,
     }) => {
       const settings = await openProviders(page);
@@ -354,6 +382,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       await keepCommands(page);
       await settings.locator('[data-bs="remove-subscription"]').click();
+      const ask = page.getByRole("alertdialog", { name: "Remove Codex · Side project?" });
+      await expect(ask).toHaveAccessibleDescription("Adding it back means signing in again.");
+      await picture(page, `providers-remove-confirm-none-dark-${size.name}.png`);
+      expect(await commands(page)).toEqual([]);
+      await ask.getByRole("button", { name: "Remove" }).click();
       await expect(settings.locator("#b-section-title")).toHaveText("Providers");
       const sent = await commands(page);
       expect(sent).toEqual([
