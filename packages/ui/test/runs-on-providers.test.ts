@@ -589,7 +589,7 @@ describe("a subscription whose folder moved or changed", () => {
   it("says so in its row, amber, with one Confirm, only where the record says so", () => {
     const html = settings(changed(true));
     expect(html).toContain(
-      'aria-label="Claude Code · Work, Its folder has moved or changed. Open."',
+      'aria-label="Claude Code\u00a0·\u00a0Work, Its folder has moved or changed. Open."',
     );
     expect(html).toContain('<span data-tone="warn">Its folder has moved or changed.</span>');
     expect(confirms(html)).toBe(1);
@@ -615,7 +615,7 @@ describe("a subscription whose folder moved or changed", () => {
     );
     expect(confirms(top)).toBe(1);
     const after = settings(changed(false), owner, "claude:work");
-    expect(after).toMatch(/<h3 id="b-section-title"[^>]*>Claude Code · Work<\/h3>/);
+    expect(after).toMatch(/<h3 id="b-section-title"[^>]*>Claude Code\u00a0·\u00a0Work<\/h3>/);
     expect(after).not.toContain('data-testid="home-changed"');
     expect(confirms(after)).toBe(0);
   });
