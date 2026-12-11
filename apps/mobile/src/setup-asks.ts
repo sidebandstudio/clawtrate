@@ -84,6 +84,8 @@ export function createSetupAsks(
       const id = ask.messageId;
       return {
         state: ask.state,
+        // On the engine, a made bot's whole job, shown before the ask is pressed.
+        ...(ask.job !== undefined ? { job: ask.job } : {}),
         ask: async () => {
           const now = read();
           if (pending.get(task.botId) !== ask || !available(ask, now, key, sessionId) || !ask.stamp)

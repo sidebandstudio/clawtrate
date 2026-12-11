@@ -86,7 +86,7 @@
     - definition:
       - 'button "What it''s for: Looks after the home server and tells me when something needs me.. Change"': Looks after the home server and tells me when something needs me.
     - heading "Model" [level=3]
-    - 'button "Account: Your ChatGPT plan. Open."': Account Your ChatGPT plan
+    - button "Runs on, Codex. Open.": Runs on Codex
     - 'button "Model: Codex''s default"': Model Codex's default
     - 'button "Effort: Medium"': Effort Medium
     - text: "Fast mode Quicker and costs more: it uses your limit faster, or you pay extra."

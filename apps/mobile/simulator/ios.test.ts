@@ -95,7 +95,7 @@ import { SENT_PICTURE_LINES, sentPictureAlt } from "../src/presentation/sent-fil
 import { BOT_FILE_WORDS } from "../src/presentation/bot-files.ts";
 import { ATTACH_TEXT, reviewsDraftPdf } from "../../../tools/dev-gateway/src/scripted-files.ts";
 import { T3_STATE_WORDS } from "../../../packages/ui/src/bots/t3-code-words.ts";
-import { MADE_SETUP_ASK } from "../../../packages/ui/src/bots/setup-ask.ts";
+import { JOB_ROW, MADE_SETUP_ASK } from "../../../packages/ui/src/bots/setup-ask.ts";
 import { DESKTOP_WORDS, desktopAccountLabel } from "../../../packages/ui/src/work/desktop-words.ts";
 import { devT3CodeAddress } from "../../desktop/src/host/runtime.ts";
 import { T3_APPROVE_LABEL, type T3HttpLog } from "../../../tools/dev-gateway/src/t3-code-http.ts";
@@ -272,6 +272,9 @@ import {
   engineHandedFiles,
   engineInstruction,
   engineLink,
+  engineMadeLines,
+  ENGINE_MADE,
+  ENGINE_RENAMED,
   enginePicture,
   engineRequests,
   engineSend,
@@ -11601,6 +11604,88 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: made and rename lines: a bot's turn makes a bot and renames itself; the chat shows each line with its buttons at both text sizes, Undo puts the old name back, and Open shows the new bot's whole job before its set-up ask",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const [hazel] = await engineBots(url, credential, ["Hazel"]);
+      await engineMadeLines(url, credential, hazel!);
+      const { name: made, job } = ENGINE_MADE;
+      const line = (words: string) => ({ id: "bot-line-words", text: lit(words) });
+      // The made line names its maker as the bot is called now: after its rename.
+      const madeLine = line(`${ENGINE_RENAMED} made ${made}.`);
+      const renameLine = line(`Hazel renamed itself to ${ENGINE_RENAMED}.`);
+      const undoName = { id: "rename-line-undo", text: lit("Undo: back to Hazel") };
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-made-lines", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `bot-${hazel}` }, 60_000),
+          // Its main conversation, where a bot makes a bot.
+          tap({ id: `bot-${hazel}` }),
+          waitFor({ id: "transcript" }, 60_000),
+          {
+            runFlow: {
+              when: { visible: { id: "jump-to-latest" } },
+              commands: [tap({ id: "jump-to-latest" })],
+            },
+          },
+          scrollTo(madeLine, "UP", 60_000),
+          see({ id: "made-line-job" }),
+          see({ id: "made-line-open", text: "Open" }),
+          see({ id: "made-line-undo", text: "Undo" }),
+          scrollTo(renameLine, "DOWN"),
+          see(undoName),
+        ]);
+        await shoot("engine-made-lines-default", "dark");
+        // The largest size: nothing is cut, and the buttons wrap under each sentence.
+        textSize("accessibility-extra-extra-extra-large");
+        await steps("engine-made-line-ax5", [
+          scrollTo(madeLine, "UP", 60_000),
+          scrollTo({ id: "made-line-undo", text: "Undo" }, "DOWN"),
+        ]);
+        await shoot("engine-made-line-ax5", "dark");
+        await steps("engine-rename-line-ax5", [scrollTo(undoName, "DOWN", 60_000)]);
+        await shoot("engine-rename-line-ax5", "dark");
+        textSize("large");
+        // Undo puts the old name back, on every device: the line says so, with no button left.
+        await steps("engine-rename-undone", [
+          scrollTo(undoName, "DOWN", 60_000),
+          tap(undoName),
+          waitFor(line("Back to Hazel."), 60_000),
+          notSee({ id: "rename-line-undo" }),
+          see({ id: "title-pill", text: "Hazel" }),
+        ]);
+        await shoot("engine-rename-undone", "dark");
+        // Open: the new bot's conversation shows its whole job, then asks it to set itself up.
+        await steps("engine-made-open", [
+          // Its maker is Hazel again now.
+          scrollTo(line(`Hazel made ${made}.`), "UP", 60_000),
+          tap({ id: "made-line-open" }),
+          waitFor({ id: "title-pill", text: lit(made) }, 60_000),
+          waitFor({ id: "setup-ask-job" }, 60_000),
+          see({ text: lit(JOB_ROW) }),
+          see({ text: `(?s).*${lit(job.slice(-40))}` }),
+          see({ id: "ask-to-set-up", text: lit(`Ask ${made} to set up`) }),
+        ]);
+        await shoot("engine-made-open", "dark");
+        await steps("engine-made-asked", [
+          tap({ id: "ask-to-set-up" }),
+          waitFor({ text: `(?s).*${lit(MADE_SETUP_ASK)}.*` }, 90_000),
+          notSee({ text: `(?s).*${lit("What you're for")}.*` }),
+        ]);
+        await shoot("engine-made-asked", "dark");
+      } finally {
+        textSize("large");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
     "on the engine: skill lines and marks: a chat shows what the bot's skills left as it was, a line for each and one for the rest; the \"/\" menu marks the bot's own skill with its name and \"'s own\" at both text sizes, and the agent's skill and command not at all, and a chosen skill's chip reads Skill",
     { tags: ["engine"] },
     async () => {
@@ -12236,8 +12321,14 @@ describe("the iOS app", () => {
           await shoot(`engine-join-refused-${tag}`, "dark");
           await steps(`engine-join-forget-${tag}`, [
             scrollTo({ id: "setup-code-back" }, "UP"),
-            tap({ id: "setup-code-back" }),
-            waitFor({ id: "engine-session-ended" }, 20_000),
+            // At the largest size a hosted runner's tap here once took nothing, after the screen
+            // had settled: a tap that didn't take is made again.
+            ...tapUntilShown(
+              { id: "setup-code-back" },
+              { id: "engine-session-ended" },
+              "Back to the ended session",
+              { tries: 2, ms: 10_000 },
+            ),
             scrollTo({ id: "forget-computer" }, "DOWN"),
             tap({ id: "forget-computer" }),
             waitFor(lit(ENGINE_CODE_WORDS.forgetMessage), 20_000),
@@ -12285,8 +12376,8 @@ describe("the iOS app", () => {
       onTestFinished(() => proxy.stop());
       const through = new URL(engine.url);
       through.port = String(proxy.port);
-      // Named by its code until the engine says its name. `silent` never answers: connecting.
-      const named = through.hostname;
+      // Named as its last hello named it, kept from the join. `silent` never answers: connecting.
+      const named = computer;
       const silent = createServer();
       onTestFinished(() => void silent.close());
       const release = () => {
@@ -12325,6 +12416,8 @@ describe("the iOS app", () => {
           ]);
           await shoot(`engine-machines-connecting-${tag}`, "dark");
           await release();
+          // Nothing answers there now; each of the phone's dials is counted.
+          const counted = await countAttempts(proxy.port);
           await steps(`engine-machines-cant-reach-${tag}`, [
             waitFor(
               { id: "cant-reach-title", text: lit(ENGINE_CONNECT_WORDS.cantReach(named)) },
@@ -12345,18 +12438,36 @@ describe("the iOS app", () => {
             scrollTo({ text: lit(SETUP_CODE_WORDS.hint) }, "DOWN"),
           ]);
           await shoot(`engine-machines-another-${tag}`, "dark");
-          await proxy.restore();
-          await steps(`engine-machines-try-now-${tag}`, [
+          await steps(`engine-machines-back-${tag}`, [
             scrollTo({ id: "add-gateway-back" }, "UP"),
             tap({ id: "add-gateway-back" }),
-            // The phone may have dialled again by itself first.
-            {
-              runFlow: {
-                when: { visible: { id: "try-now" } },
-                commands: [tap({ id: "try-now" })],
-              },
+            scrollTo({ id: "try-now" }, "DOWN"),
+          ]);
+          // Try now dials at once: once the phone redials 30 s apart, a dial sooner than that is
+          // Try now's, however long the tap took to arrive.
+          await until(
+            "the phone's redials 30 s apart",
+            async () => {
+              const [before, last] = counted.attempts.slice(-2);
+              return before !== undefined && last! - before >= 25_000;
             },
-            waitFor({ id: `bot-${ada}` }, 120_000),
+            180_000,
+          );
+          const from = counted.attempts.length;
+          await steps(`engine-machines-try-now-${tag}`, [tap({ id: "try-now" })]);
+          await until("Try now's own dial", async () =>
+            counted.attempts
+              .slice(from)
+              .some((at, i) => at - counted.attempts[from + i - 1]! < 29_000),
+          );
+          // The machine is back, and Try now reconnects, unless the phone's own redial was first.
+          await counted.close();
+          await proxy.restore();
+          await steps(`engine-machines-reconnect-${tag}`, [
+            {
+              runFlow: { when: { visible: { id: "try-now" } }, commands: [tap({ id: "try-now" })] },
+            },
+            waitFor({ id: `bot-${ada}` }, 60_000),
           ]);
           await steps(`engine-machines-settings-${tag}`, [
             ...openSettings,

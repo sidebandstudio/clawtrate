@@ -282,7 +282,7 @@ export function useBotActions({
         if (!sameStamp(at, gatewayStamp(client.store.get().connection))) return;
         // The answer was lost: what the gateway kept shows once it is read again.
         if (failure instanceof Error && failure.message === CONNECTION_CHANGED_AFTER_SEND)
-          return tell(W.unconfirmed(bot.name));
+          return tell(W.unconfirmed(bot.name, engineMachine(client.store.get().connection)));
         refused(failure);
       },
     );

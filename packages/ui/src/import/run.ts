@@ -1,18 +1,46 @@
 // Bringing bots over, without React's drawing: what the engine found, what each bot runs on, and
 // the run itself, held by the shell so it carries on after the sheet is closed. The engine takes one
 // agent a run, so bots on two agents go over as two runs, one after the other.
-import type {
-  ClawtrateBridge,
-  EngineAgent,
-  EngineAgentKind,
-  EngineImport,
-  ImportBotPreview,
-  ImportHome,
-  ImportProduct,
-  ImportResult,
+import {
+  defaultAvatar,
+  pictureWithChoice,
+  type AvatarChoice,
+  type ClawtrateBridge,
+  type EngineAgent,
+  type EngineAgentKind,
+  type EngineImport,
+  type ImportBotPreview,
+  type ImportHome,
+  type ImportProduct,
+  type ImportResult,
 } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BRING_WORDS, leftGroups } from "./words.ts";
+
+/** A 1×1 clear PNG, to carry a creature's choice: Clawtrate draws the creature, not the pixel. */
+const BLANK_PNG =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=";
+
+/**
+ * The creature a bot is listed as and, with no picture of its own, brought over as: the one the
+ * earlier app drew for its id there, the last part of its source.
+ */
+export const listedCreature = (source: string): AvatarChoice =>
+  defaultAvatar(source.split(":").slice(2).join(":"));
+
+/** `listedCreature` as a PNG with the choice inside, or null when it can't be written. */
+export const creatureOf = (source: string): string | null =>
+  pictureWithChoice(BLANK_PNG, listedCreature(source));
+
+/** What a bringing over sends for `sources`: each creature's PNG, as base64; none that failed. */
+export function listedPictures(sources: readonly string[]): Record<string, string> {
+  const pictures: Record<string, string> = {};
+  for (const source of sources) {
+    const url = creatureOf(source);
+    if (url !== null) pictures[source] = url.slice(url.indexOf(",") + 1);
+  }
+  return pictures;
+}
 
 /** A home the engine found, with its bots once read; `bots` is null for one it couldn't read. */
 export type FoundHome = {
@@ -243,6 +271,7 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
       const [agent, ...queue] = was.queue;
       if (agent === undefined || was.stopped) return put({ ...was, queue: [], current: null });
       const bots = was.bots.filter((bot) => bot.agent === agent).map((bot) => bot.source);
+      const pictures = listedPictures(bots);
       try {
         const { importId } = await bridge.invoke({
           type: "importStart",
@@ -250,6 +279,7 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
           ...(was.path === undefined ? {} : { path: was.path }),
           bots,
           agent,
+          pictures,
         });
         put({ ...was, queue, imports: [...was.imports, importId], current: importId });
       } catch {
