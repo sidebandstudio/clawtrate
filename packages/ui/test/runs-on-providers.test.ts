@@ -456,17 +456,23 @@ describe("Settings › Providers", () => {
 });
 
 describe("where new bots start, and where a removed one's bots move", () => {
+  /** The accounts with Claude Code's new bots started on `id` instead. */
+  const startOn = (accounts: readonly GatewayAccount[], id: string): GatewayAccount[] =>
+    accounts.map((each) => {
+      if (each.provider !== "claude") return each;
+      const { startsHere: _, ...rest } = each;
+      return each.id === id ? { ...rest, startsHere: true } : rest;
+    });
+
   it("marks the row the record marks, and follows the record when it moves", () => {
     const state = folded();
     expect(
       state.accounts.accounts.filter((each) => each.startsHere).map((each) => each.id),
     ).toEqual(["claude:claude", "codex:side"]);
-    const moved = state.accounts.accounts.map((each) =>
-      each.provider !== "claude"
-        ? each
-        : { ...each, startsHere: each.id === "claude:work" ? (true as const) : undefined },
-    );
-    const accounts = { ...state.accounts, accounts: moved };
+    const accounts = {
+      ...state.accounts,
+      accounts: startOn(state.accounts.accounts, "claude:work"),
+    };
     const html = draw(
       { ...state, accounts },
       createElement(Settings, {
@@ -504,13 +510,7 @@ describe("where new bots start, and where a removed one's bots move", () => {
     const state = folded();
     expect(movesTo(byId(state, "codex:side"), state.accounts.accounts)?.id).toBe("codex:codex");
     // Another chosen for Claude Code: Work's bots move there, not to the agent's own.
-    const chosen = state.accounts.accounts.map((each) =>
-      each.provider !== "claude"
-        ? each
-        : each.id === "claude:work"
-          ? { ...each, startsHere: true as const }
-          : { ...each, startsHere: undefined },
-    );
+    const chosen = startOn(state.accounts.accounts, "claude:work");
     expect(movesTo(byId(state, "claude:work"), chosen)?.id).toBe("claude:claude");
     const other = { ...byId(state, "claude:work"), id: "claude:other", label: "Other" };
     expect(movesTo(other, [...chosen, other])?.id).toBe("claude:work");
