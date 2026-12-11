@@ -73,7 +73,7 @@ export const ENGINE_DRAFT_REPLY =
   "Here's one for the thread.\n\nDraft reply for X\n\nIn reply to Ivy Marsh (@ivy)\n\n> Raised beds aren't worth the wood. Change my mind.\n\nMine warm up a week sooner in spring, and the weeds gave up first.\n\nEnd draft\n\nWant it shorter?";
 
 /**
- * The job of a bot whose every reply is a Markdown file in its folder, the one its message names
+ * The job of a bot whose every reply is a note in its folder's `memory`, the one its message names
  * (`notes.md`, say), after `ENGINE_READ_STEPS`.
  */
 export const ENGINE_READER = "Reads its notes back, word for word.";
@@ -226,7 +226,10 @@ async function reader(input: OpenSessionInput): Promise<AgentSession> {
       title,
       status: "completed",
     }));
-    turns.push([...steps, { type: "say", pieces: [readFileSync(join(input.cwd, name), "utf8")] }]);
+    turns.push([
+      ...steps,
+      { type: "say", pieces: [readFileSync(join(input.cwd, "memory", name), "utf8")] },
+    ]);
     return start(turn);
   };
   return session;

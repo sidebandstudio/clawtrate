@@ -11312,14 +11312,14 @@ describe("the iOS app", () => {
         url,
         credential,
         rue!,
-        "disk.md",
+        "memory/disk.md",
         "Most of it is the **transcode cache**, old copies of films.\n\n- Films: 1.2 TB\n- Backups: 340 GB",
       );
       await engineFile(
         url,
         credential,
         rue!,
-        "links.md",
+        "memory/links.md",
         [
           "Here are the notes.",
           WIDE_TABLE,
