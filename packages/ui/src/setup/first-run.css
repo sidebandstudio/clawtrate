@@ -44,6 +44,11 @@
   line-height: 1.45;
 }
 
+/* The welcome's "i", under its line: the card's own left-aligned text, the line's width. */
+.fr-hero .info-tip-card {
+  margin: 8px auto 0;
+}
+
 .fr-part {
   display: flex;
   align-items: center;

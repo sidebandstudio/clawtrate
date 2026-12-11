@@ -3,9 +3,8 @@
 // or a setup code. Use ‹name› and Add set Clawtrate up there a step at a time; the host does it and
 // the page draws `connection.machine.run` alone, each result only as the desk's line for its state.
 // Once a run is done the app is on that machine, and the first run goes on there (`FirstRun`).
-import { firstChoice, type FoundMachine, type MachineRun } from "@clawtrate/core";
+import type { FoundMachine, GatewayBefore, MachineRun } from "@clawtrate/core";
 import { useEffect, useId, useState, type ReactNode } from "react";
-import { Creature } from "../Avatar.tsx";
 import { CommandText } from "../CommandText.tsx";
 import { useBridge } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
@@ -23,9 +22,18 @@ import {
   type LinePart,
   type StopWords,
 } from "./machine-words.ts";
+import { Welcome } from "./Welcome.tsx";
 import "./first-run.css";
 
-const HERO = firstChoice("clawling", "blue");
+/**
+ * The machine found whose name is a gateway's host: the host itself, or its first label (a
+ * Tailscale name for its full address). An IP address matches only itself.
+ */
+export function gatewayMachine(host: string, found: readonly FoundMachine[]): FoundMachine | null {
+  const full = host.toLowerCase();
+  const short = /^[\d.]+$|:/.test(full) ? full : full.split(".")[0];
+  return found.find((each) => [full, short].includes(each.name.toLowerCase())) ?? null;
+}
 
 /** A name ssh reaches over Tailscale: found there, or a Tailscale address. */
 export const tailscaleName = (name: string, found: readonly FoundMachine[]) =>
@@ -120,38 +128,77 @@ export function ShowRuns({ step, open: opened = false }: { step: string; open?: 
   );
 }
 
-/** Panel 1: the machines found, this computer, and another machine. Nothing is picked. */
+/**
+ * Panel 1: the machines found, this computer, and another machine. Nothing is picked, except for
+ * an install that connected to an OpenClaw gateway (`before`): the gateway's machine comes first,
+ * ready to press. One that isn't found goes to Add a machine with its name filled in; one running
+ * Windows stays as it is, and this computer comes first.
+ */
 export function MachinesList({
   here,
   found,
+  before,
   onUse,
+  onAdd,
   onThisMac,
   onAnother,
   onSkip,
 }: {
   here: string;
   found: readonly FoundMachine[];
+  before?: GatewayBefore | undefined;
   onUse: (name: string) => void;
+  onAdd: (name: string) => void;
   onThisMac: () => void;
   onAnother: () => void;
   onSkip: () => void;
 }) {
-  const usable = found.filter((each) => !each.windows);
+  const match = before?.at === "host" ? gatewayMachine(before.host, found) : null;
+  const away = before?.at === "host" && !match?.windows ? (match?.name ?? before.host) : null;
+  const hereFirst = before?.at === "here" || match?.windows === true;
+  const usable = found.filter((each) => !each.windows && each.name !== away);
   const windows = found.filter((each) => each.windows);
+  const hereRow = (
+    <li className="fr-agent" data-machine="here">
+      <div className="fr-row">
+        <Mark>
+          <LaptopIcon />
+        </Mark>
+        <div className="fr-grow">
+          <p className="fr-name">{W.here(here)}</p>
+          <p className="fr-line">{before?.at === "here" ? W.gatewayHere : W.hereLine(here)}</p>
+        </div>
+        <Button primary={before?.at === "here"} onClick={onThisMac}>
+          {W.choose(here)}
+        </Button>
+      </div>
+    </li>
+  );
   return (
     <div className="fr-page">
-      <div className="fr-hero">
-        <Creature choice={HERO} />
-        <h2 id="first-run-title" tabIndex={-1}>
-          {W.welcome}
-        </h2>
-        <p>{W.lead}</p>
-      </div>
+      <Welcome title={W.welcome} lead={W.lead} gateway={before !== undefined} />
       <div className="fr-part">
         <h3>{W.part}</h3>
         <span className="fr-note">{W.more}</span>
       </div>
       <ul className="fr-card">
+        {away !== null && (
+          <li className="fr-agent" data-machine={away} data-gateway="">
+            <div className="fr-row">
+              <Mark>
+                <ServerIcon />
+              </Mark>
+              <div className="fr-grow">
+                <p className="fr-name">{away}</p>
+                <p className="fr-line">{W.gatewayThere}</p>
+              </div>
+              <Button primary onClick={() => (match ? onUse(away) : onAdd(away))}>
+                {W.choose(away)}
+              </Button>
+            </div>
+          </li>
+        )}
+        {hereFirst && hereRow}
         {usable.map((each) => (
           <li key={each.name} className="fr-agent" data-machine={each.name}>
             <div className="fr-row">
@@ -166,18 +213,7 @@ export function MachinesList({
             </div>
           </li>
         ))}
-        <li className="fr-agent" data-machine="here">
-          <div className="fr-row">
-            <Mark>
-              <LaptopIcon />
-            </Mark>
-            <div className="fr-grow">
-              <p className="fr-name">{W.here(here)}</p>
-              <p className="fr-line">{W.hereLine(here)}</p>
-            </div>
-            <Button onClick={onThisMac}>{W.choose(here)}</Button>
-          </div>
-        </li>
+        {!hereFirst && hereRow}
         {windows.map((each) => (
           <li key={each.name} className="fr-agent" data-machine={each.name} data-off="">
             <div className="fr-row">
@@ -478,12 +514,15 @@ export function WhereBotsLive({
   here,
   run,
   adding = false,
+  before,
   onThisMac = () => {},
   onClose,
 }: {
   here: string;
   run: MachineRun | null;
   adding?: boolean;
+  /** Where the OpenClaw gateway this install connected to ran: its first launch on the engine. */
+  before?: GatewayBefore | undefined;
   onThisMac?: () => void;
   onClose: () => void;
 }) {
@@ -583,7 +622,9 @@ export function WhereBotsLive({
           <MachinesList
             here={here}
             found={found}
+            before={before}
             onUse={add}
+            onAdd={(name) => setView({ at: "add", name })}
             onThisMac={onThisMac}
             onAnother={() => setView({ at: "add", name: "" })}
             onSkip={onClose}

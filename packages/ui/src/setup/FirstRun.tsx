@@ -5,7 +5,6 @@
 // is open at a time; after Set up both, the next opens once the first is Ready.
 import {
   defaultAvatar,
-  firstChoice,
   type AgentInstallEnd,
   type EngineAgent,
   type EngineAgentKind,
@@ -25,6 +24,7 @@ import { CommandText } from "../CommandText.tsx";
 import { AGENT_FACTS, FIRST_RUN_WORDS as W, INSTALL_ENDS } from "./first-run-words.ts";
 import { ServerIcon } from "./machine-icons.tsx";
 import { MACHINE_WORDS } from "./machine-words.ts";
+import { Welcome } from "./Welcome.tsx";
 import "./first-run.css";
 
 type Failure = Extract<AgentInstallEnd, { result: "failed" }>["reason"];
@@ -42,8 +42,6 @@ interface Done {
   /** Presses of Sign in on another computer: each starts the sign-in by code. */
   awayPress?: number;
 }
-
-const HERO = firstChoice("clawling", "blue");
 
 function Button({
   primary,
@@ -397,6 +395,7 @@ export function FirstRun({
   onBringOver = () => {},
   onChooseFolder,
   folderNote = null,
+  gateway = false,
   onStart,
   onClose,
 }: {
@@ -425,6 +424,8 @@ export function FirstRun({
   onChooseFolder?: (() => void) | undefined;
   /** What the last folder chosen brought instead of bots. */
   folderNote?: ChosenNote | null;
+  /** The install connected to an OpenClaw gateway: its first launch on the engine. */
+  gateway?: boolean;
   onStart: () => void;
   onClose: () => void;
 }) {
@@ -544,7 +545,7 @@ export function FirstRun({
             <p className="fr-name">
               {foundBots === 0
                 ? B.noneFoundOn(computer)
-                : machine !== null
+                : machine !== null || gateway
                   ? `${foundWords(byProduct)} on ${computer}`
                   : foundWords(byProduct)}
             </p>
@@ -838,13 +839,7 @@ export function FirstRun({
             )}
           </>
         ) : (
-          <div className="fr-hero">
-            <Creature choice={HERO} />
-            <h2 id="first-run-title" tabIndex={-1}>
-              {W.welcome}
-            </h2>
-            <p>{W.lead}</p>
-          </div>
+          <Welcome title={W.welcome} lead={W.lead} gateway={gateway} />
         )}
         <div className="fr-part">
           <h3>{W.part}</h3>
