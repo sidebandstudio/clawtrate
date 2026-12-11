@@ -265,8 +265,9 @@ class LookedAgent extends ScriptedAgent {
   }
 
   override async openSession(input?: OpenSessionInput): Promise<AgentSession> {
-    if (input?.instructions.includes(ENGINE_TALKER)) return this.#talker.openSession(input);
-    if (input?.instructions.includes(ENGINE_HOLDER))
+    // A bot's instructions start with its own job, and name the other bots' jobs after it.
+    if (input?.instructions.startsWith(ENGINE_TALKER)) return this.#talker.openSession(input);
+    if (input?.instructions.startsWith(ENGINE_HOLDER))
       return holding(await this.#holder.openSession(input), input.cwd);
     const session = await super.openSession(input);
     const server = input?.toolServer;
