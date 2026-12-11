@@ -35,6 +35,7 @@
     "test/run-endings.test.ts",
     "test/messaged.test.ts",
     "test/swipe-back.test.ts",
+    "test/keyboard-now.test.ts",
     "test/names.test.ts",
     "test/creature.test.ts",
     "test/sheet-motion.test.ts",
