@@ -81,10 +81,13 @@ export const ENGINE_NOTER = "Notes down what it is told.";
 export const ENGINE_READER = "Reads its notes back, word for word.";
 /** The commands each of its turns shows it ran, before it answers. */
 export const ENGINE_READ_STEPS = ["cat AGENTS.md", "ls"];
-/** The job of a bot each of whose turns says it made `ENGINE_CHANGED` in its folder, then answers. */
+/**
+ * The job of a bot each of whose turns makes `ENGINE_CHANGED` in its folder, saying
+ * `ENGINE_CHANGED_TEXT`, shows the change, then answers `ENGINE_REPLY`.
+ */
 export const ENGINE_CHANGER = "Clears out old caches and notes what it cleared.";
-/** The file it says it made, by its path in its folder. */
 export const ENGINE_CHANGED = "changes/2026-transcode-cache.md";
+export const ENGINE_CHANGED_TEXT = "Cleared transcode cache\n";
 
 /** A task's second message that has its bot hand over `HANDED`, a picture and a file. */
 export const ENGINE_HAND_OVER = "Send me the chart and the notes";
@@ -194,21 +197,6 @@ class LookedAgent extends ScriptedAgent {
   readonly #drafter = new ScriptedAgent({
     turns: [[{ type: "say", pieces: [ENGINE_DRAFT_REPLY] }]],
   });
-  readonly #changer = new ScriptedAgent({
-    turns: [
-      [
-        {
-          type: "work",
-          id: "cache",
-          kind: "file_change",
-          title: ENGINE_CHANGED,
-          status: "completed",
-          changes: [{ path: ENGINE_CHANGED, kind: "made" }],
-        },
-        { type: "say", pieces: [ENGINE_REPLY] },
-      ],
-    ],
-  });
 
   async look(): Promise<AgentLook> {
     return { found: true, signedIn: true, models: ENGINE_MODELS };
@@ -219,7 +207,7 @@ class LookedAgent extends ScriptedAgent {
     const own = input?.instructions.split("The other bots here:")[0] ?? "";
     if (own.includes(ENGINE_TALKER)) return this.#talker.openSession(input);
     if (own.includes(ENGINE_DRAFTER)) return this.#drafter.openSession(input);
-    if (own.includes(ENGINE_CHANGER)) return this.#changer.openSession(input);
+    if (input !== undefined && own.includes(ENGINE_CHANGER)) return changer(input);
     if (input !== undefined && own.includes(ENGINE_NOTER)) return noter(input);
     if (input !== undefined && own.includes(ENGINE_READER)) return reader(input);
     const session = await super.openSession(input);
@@ -267,6 +255,30 @@ async function noter(input: OpenSessionInput): Promise<AgentSession> {
   const start = session.startTurn.bind(session);
   session.startTurn = (turn) => {
     turns.push([{ type: "say", pieces: [`Noted: ${turn.text.trim().split("\n").pop()}`] }]);
+    return start(turn);
+  };
+  return session;
+}
+
+/** A changer's session: each turn makes its file in the bot's folder and shows it made it. */
+async function changer(input: OpenSessionInput): Promise<AgentSession> {
+  const turns: ScriptStep[][] = [];
+  const session = await new ScriptedAgent({ turns }).openSession(input);
+  const start = session.startTurn.bind(session);
+  session.startTurn = (turn) => {
+    mkdirSync(dirname(join(input.cwd, ENGINE_CHANGED)), { recursive: true });
+    writeFileSync(join(input.cwd, ENGINE_CHANGED), ENGINE_CHANGED_TEXT);
+    turns.push([
+      {
+        type: "work",
+        id: `cache-${turns.length}`,
+        kind: "file_change",
+        title: ENGINE_CHANGED,
+        status: "completed",
+        changes: [{ path: ENGINE_CHANGED, kind: "made" }],
+      },
+      { type: "say", pieces: [ENGINE_REPLY] },
+    ]);
     return start(turn);
   };
   return session;

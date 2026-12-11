@@ -251,7 +251,6 @@ import { PAIRING, startsOnItsOwn } from "./jobs.ts";
 import { serveScriptedDesktop } from "./desktop-fixture.ts";
 import { EngineProxy } from "./engine-proxy.ts";
 import {
-  ENGINE_CHANGED,
   ENGINE_CHANGER,
   ENGINE_COMPUTER,
   ENGINE_DRAFTER,
@@ -7656,14 +7655,7 @@ describe("the iOS app", () => {
       const engine = env.engine;
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
       const [heath] = await engineBots(engine.url, engine.credential, ["Heath"], ENGINE_CHANGER);
-      // The file Heath's turn says it made, in Heath's own folder.
-      await engineFile(
-        engine.url,
-        engine.credential,
-        heath!,
-        ENGINE_CHANGED,
-        "# Cleared transcode cache\n",
-      );
+      // Heath's turn makes a file in its own folder and says so.
       const key = await engineTask(engine.url, engine.credential, heath!, "Free some disk space");
       await until("Heath's reply", async () => {
         const tasks = await engineTasks(engine.url, engine.credential, heath!, 2);
