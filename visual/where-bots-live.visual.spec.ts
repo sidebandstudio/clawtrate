@@ -259,6 +259,16 @@ const STOPS: [string, Record<string, unknown>, string][] = [
     "Check that homelab has finished starting up, then press Try again.",
   ],
   [
+    "keep-running-port-in-use",
+    {
+      reach: REACHED,
+      look: LOOKED,
+      install: INSTALLED,
+      keepRunning: { state: "port-in-use", port: 4790 },
+    },
+    "Something else on homelab is using port 4790.",
+  ],
+  [
     "not-installed",
     { reach: REACHED, look: LOOKED, install: INSTALLED, keepRunning: { state: "not-installed" } },
     "Clawtrate isn't installed on homelab any more.",
