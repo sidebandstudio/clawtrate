@@ -102,7 +102,15 @@ export const BRING_WORDS = {
   folderTitle: "A folder Clawtrate didn't find",
   folderLine: "OpenClaw or Hermes kept somewhere unusual, or copied from another computer.",
   chooseFolder: "Choose folder",
+  /** On a machine's engine, whose folders this Mac's picker can't reach: the path, typed. */
+  folderTyped: (name: string) =>
+    `OpenClaw or Hermes kept somewhere unusual on ${name}. Type its folder's full path.`,
+  folderPath: (name: string) => `Folder path on ${name}`,
+  folderPathExample: "/path/to/.openclaw",
+  lookInFolder: "Look in folder",
   folderRefused: "That folder can't be used. Choose an OpenClaw or Hermes folder your user owns.",
+  folderRefusedTyped:
+    "That folder can't be used. Type the full path of an OpenClaw or Hermes folder your user owns.",
   folderEmpty: "No OpenClaw or Hermes bots in that folder.",
   checkForUpdates: "Check for updates",
 } as const;

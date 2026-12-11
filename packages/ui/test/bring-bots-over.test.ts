@@ -100,6 +100,7 @@ function sheet(options: {
   run?: BringRun;
   removed?: string;
   folder?: boolean;
+  typed?: boolean;
   folderNote?: "refused" | "empty";
   updates?: boolean;
   bots?: Bot[];
@@ -119,6 +120,7 @@ function sheet(options: {
           : { at: "sources", ...(options.removed ? { removed: options.removed } : {}) },
       onAgain: () => {},
       ...(options.folder ? { onChooseFolder: async () => null } : {}),
+      ...(options.typed ? { onTypeFolder: async () => null } : {}),
       ...(options.folderNote ? { folderNote: options.folderNote } : {}),
       ...(options.updates ? { onUpdates: () => {} } : {}),
       onOpen: () => {},
@@ -569,6 +571,19 @@ describe("the desk's round 3", () => {
       expect(sheet({ found: home(why) })).not.toContain("bring-warn");
       expect(row.includes("data-long-stop")).toBe(why !== undefined);
     }
+  });
+
+  it("on a machine, the folder's path is typed: a field named for the machine and Look in folder, no Choose folder", () => {
+    const html = sheet({ typed: true, where: "homelab", folderNote: "refused" });
+    expect(text(html)).toContain(
+      "\nA folder Clawtrate didn't find\nOpenClaw or Hermes kept somewhere unusual on homelab. Type its folder's full path.\n",
+    );
+    expect(html).toMatch(/<input type="text" aria-label="Folder path on homelab"/);
+    expect(html).toMatch(/<button type="submit"[^>]* disabled="">Look in folder<\/button>/);
+    expect(text(html)).toContain(
+      "\nThat folder can't be used. Type the full path of an OpenClaw or Hermes folder your user owns.\n",
+    );
+    expect(text(html)).not.toContain("Choose folder");
   });
 
   it("a refused folder says so in grey under Choose folder, the same for every refusal", () => {

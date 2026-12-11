@@ -36,6 +36,7 @@
       - button "Set up"
   - heading "Bring your bots over" [level=3]
   - paragraph: No bots found in OpenClaw on homelab.
+  - button "Choose folder"
   - paragraph: You're set. Start makes your first bot.
   - button "Start"
 - status

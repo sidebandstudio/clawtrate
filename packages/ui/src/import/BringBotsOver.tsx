@@ -127,6 +127,7 @@ function Sources({
   onChoose,
   onAgain,
   onChooseFolder,
+  onTypeFolder,
   folderNote,
 }: {
   homes: readonly FoundHome[];
@@ -138,10 +139,13 @@ function Sources({
   onAgain: () => void;
   /** Choose folder, on this Mac's engine only. */
   onChooseFolder: (() => void) | undefined;
+  /** The folder's path typed, on a machine's engine. */
+  onTypeFolder: ((path: string) => void) | undefined;
   /** What the last folder chosen brought instead of bots. */
   folderNote: ChosenNote | null;
 }) {
   const shown = homes.filter((home) => home.bots === null || home.bots.length > 0);
+  const [path, setPath] = useState("");
   return (
     <>
       <p className="bring-lede" data-testid={removed ? "bring-removed" : undefined}>
@@ -182,23 +186,53 @@ function Sources({
           })}
         </ul>
       )}
-      {onChooseFolder && (
+      {(onChooseFolder || onTypeFolder) && (
         <div className="fr-card">
           <div className="fr-row bring-row" data-testid="bring-folder">
             <div className="fr-grow">
               <p className="fr-name">{W.folderTitle}</p>
-              <p className="fr-line">{W.folderLine}</p>
-              <FolderNote note={folderNote} />
+              <p className="fr-line">{onTypeFolder ? W.folderTyped(where) : W.folderLine}</p>
+              {onTypeFolder && (
+                <form
+                  className="other-field bring-folder-path"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    // The engine takes a resolved path, which a trailing slash isn't.
+                    onTypeFolder(path.trim().replace(/(.)\/+$/, "$1"));
+                  }}
+                >
+                  <input
+                    type="text"
+                    aria-label={W.folderPath(where)}
+                    placeholder={W.folderPathExample}
+                    spellCheck={false}
+                    autoComplete="off"
+                    value={path}
+                    onChange={(event) => setPath(event.target.value)}
+                  />
+                  <button
+                    type="submit"
+                    className="button"
+                    data-size="sm"
+                    disabled={looking || path.trim() === ""}
+                  >
+                    {W.lookInFolder}
+                  </button>
+                </form>
+              )}
+              <FolderNote note={folderNote} typed={onTypeFolder !== undefined} />
             </div>
-            <button
-              type="button"
-              className="button"
-              data-size="sm"
-              disabled={looking}
-              onClick={onChooseFolder}
-            >
-              {W.chooseFolder}
-            </button>
+            {onChooseFolder && (
+              <button
+                type="button"
+                className="button"
+                data-size="sm"
+                disabled={looking}
+                onClick={onChooseFolder}
+              >
+                {W.chooseFolder}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -211,11 +245,11 @@ function Sources({
 const LONG_STOP = 64;
 
 /** Under Choose folder: a refused folder in amber, one without bots in grey. */
-export function FolderNote({ note }: { note: ChosenNote | null }) {
+export function FolderNote({ note, typed = false }: { note: ChosenNote | null; typed?: boolean }) {
   if (note === null) return null;
   return (
     <p className="fr-line bring-folder-note" data-testid="bring-folder-note">
-      {note === "refused" ? W.folderRefused : W.folderEmpty}
+      {note === "refused" ? (typed ? W.folderRefusedTyped : W.folderRefused) : W.folderEmpty}
     </p>
   );
 }
@@ -532,6 +566,7 @@ export function BringBotsOver({
   initial = { at: "sources" },
   onAgain,
   onChooseFolder,
+  onTypeFolder,
   folderNote = null,
   onUpdates,
   onOpen,
@@ -551,6 +586,8 @@ export function BringBotsOver({
    * or null when none was chosen or the engine refused it.
    */
   onChooseFolder?: (() => Promise<string | null>) | undefined;
+  /** On a machine's engine instead: the home in the folder at the typed path, as above. */
+  onTypeFolder?: ((path: string) => Promise<string | null>) | undefined;
   /** What the last folder chosen brought instead of bots. */
   folderNote?: ChosenNote | null;
   /** Check for updates, where the app can. */
@@ -643,6 +680,13 @@ export function BringBotsOver({
           onChooseFolder &&
           (() =>
             void onChooseFolder().then((home) => {
+              if (home !== null) setView({ at: "choose", home });
+            }))
+        }
+        onTypeFolder={
+          onTypeFolder &&
+          ((path) =>
+            void onTypeFolder(path).then((home) => {
               if (home !== null) setView({ at: "choose", home });
             }))
         }

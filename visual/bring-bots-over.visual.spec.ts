@@ -102,6 +102,7 @@ async function answers(page: Page, given: Record<string, unknown>) {
     const host = window as unknown as {
       clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
       importAnswers?: Record<string, unknown>;
+      chosenPaths?: string[];
     };
     if (host.importAnswers === undefined) {
       const invoke = host.clawtrateFixture.invoke.bind(host.clawtrateFixture);
@@ -109,7 +110,9 @@ async function answers(page: Page, given: Record<string, unknown>) {
       host.clawtrateFixture.invoke = (command) => {
         const table = host.importAnswers!;
         // A chosen folder's own answer: "refused" as the engine refuses it.
-        const chosen = (command as { path?: string }).path !== undefined;
+        const path = (command as { path?: string }).path;
+        const chosen = path !== undefined;
+        if (chosen && command.type === "importHomes") (host.chosenPaths ??= []).push(path);
         const type = chosen ? `${command.type}:chosen` : command.type;
         if (!(type in table)) return invoke(command);
         const answer = table[type];
@@ -306,13 +309,30 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("ready-page"));
       });
 
-      test("the machine's ready page with no bots in its OpenClaw", async ({ page }) => {
+      test("the machine's ready page with no bots in its OpenClaw: Choose folder", async ({
+        page,
+      }) => {
         const shown = await readyPage(page, theme, []);
-        await expect(shown.getByTestId("bring-found")).toContainText(
-          "No bots found in OpenClaw on homelab.",
-        );
+        const found = shown.getByTestId("bring-found");
+        await expect(found).toContainText("No bots found in OpenClaw on homelab.");
+        await expect(found.getByRole("button")).toHaveText("Choose folder");
         await expect(shown.locator('[data-variant="primary"]')).toHaveText("Start");
         await picture(page, name("ready-page-none"));
+      });
+
+      test("the machine's sheet: a folder's path typed, where this Mac's picker can't reach", async ({
+        page,
+      }) => {
+        const shown = await readyPage(page, theme, FOUR);
+        await shown.getByRole("button", { name: "Bring them over" }).click();
+        const folder = page.getByTestId("bring-bots-over").getByTestId("bring-folder");
+        await expect(folder).toContainText(
+          "OpenClaw or Hermes kept somewhere unusual on homelab. Type its folder's full path.",
+        );
+        await expect(folder.getByRole("textbox", { name: "Folder path on homelab" })).toBeVisible();
+        await expect(folder.getByRole("button")).toHaveText(["Look in folder"]);
+        await expect(folder.getByRole("button")).toBeDisabled();
+        await picture(page, name("machine-folder"));
       });
 
       test("2: each source found, Bring over on each", async ({ page }) => {
@@ -467,6 +487,47 @@ for (const theme of ["dark", "light"] as const) {
           await opened.getByTestId("bring-folder").getByRole("button").click();
           return opened;
         };
+
+        test("a typed folder on a machine opens its bots, its path sent without the slash after it", async ({
+          page,
+        }) => {
+          const shown = await readyPage(page, theme, FOUR);
+          await shown.getByRole("button", { name: "Bring them over" }).click();
+          const opened = page.getByTestId("bring-bots-over");
+          await answers(page, {
+            "importHomes:chosen": [
+              {
+                id: "openclaw-2123456789abcdef",
+                product: "openclaw",
+                name: "openclaw",
+                readable: true,
+              },
+            ],
+            "importPreview:chosen": { product: "openclaw", bots: HERMES_BOTS },
+          });
+          await opened
+            .getByRole("textbox", { name: "Folder path on homelab" })
+            .fill(" /srv/openclaw/ ");
+          await opened.getByRole("button", { name: "Look in folder" }).click();
+          await expect(opened.getByRole("heading", { name: "From OpenClaw" })).toBeVisible();
+          const sent = await page.evaluate(
+            () => (window as unknown as { chosenPaths: string[] }).chosenPaths,
+          );
+          expect([...new Set(sent)]).toEqual(["/srv/openclaw"]);
+        });
+
+        test("a typed folder the machine refuses says so under the path", async ({ page }) => {
+          const shown = await readyPage(page, theme, FOUR);
+          await shown.getByRole("button", { name: "Bring them over" }).click();
+          const opened = page.getByTestId("bring-bots-over");
+          await answers(page, { "importHomes:chosen": "refused" });
+          await opened.getByRole("textbox", { name: "Folder path on homelab" }).fill("openclaw");
+          await opened.getByRole("button", { name: "Look in folder" }).click();
+          await expect(opened.getByTestId("bring-folder-note")).toHaveText(
+            "That folder can't be used. Type the full path of an OpenClaw or Hermes folder your user owns.",
+          );
+          await picture(page, name("machine-folder-refused"));
+        });
 
         test("a chosen folder that can't be used", async ({ page }) => {
           const opened = await chooseFolder(page, { "importHomes:chosen": "refused" });
