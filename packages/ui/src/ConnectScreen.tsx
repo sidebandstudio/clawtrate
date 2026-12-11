@@ -67,7 +67,7 @@ export const PLAIN_ASKS_WHY =
 /** From a Tailscale address, on such a host: the way to a secure address. */
 export const TAILSCALE_FULL_LINE =
   "For full control, turn on Tailscale Serve for OpenClaw on the gateway's computer, then connect with its wss:// address:";
-export const SLOGAN = "Your OpenClaw agents, orchestrated.";
+export const SLOGAN = "Your agents, orchestrated.";
 
 /**
  * The longer explanation behind the "i" of an asks-read line (`ASKS_READ_LINE`): what read access
@@ -979,6 +979,7 @@ export function EngineConnect({
       <header className="connect-brand">
         <img src={logoUrl} alt="" width={56} height={56} />
         <h1>{PRODUCT_NAME}</h1>
+        <p>{SLOGAN}</p>
       </header>
       {body}
     </>
