@@ -38,9 +38,6 @@ import {
   INTERACTIVE_SCOPES,
   pictureWithChoice,
   plainPreview,
-  neverRan,
-  RawTable,
-  runsFromHistory,
   READ_AGAIN_TRIES,
   DISCOVERY_NOT_READY,
   LIVE_UPDATES_NOT_STARTED,
@@ -288,9 +285,12 @@ import {
   engineSubscription,
   engineGoOn,
   engineHeld,
+  engineNewTask,
   engineTask,
   engineTasks,
+  ENGINE_BRIEF,
   ENGINE_HOLDER,
+  ENGINE_LATE,
   HELD_FIRST,
   heldDone,
   engineModel,
@@ -5593,159 +5593,6 @@ describe("the iOS app", () => {
     );
   });
 
-  it("F-061 F-096 F-281 F-282: on iPhone, paired with write, during a run the mode word opens the send menu in the system's sheet; Queue after this turn waits as Queued with Send now and Cancel, Cancel takes it away, and Start as new task starts one under the same bot while this chat stays open", async ({
-    annotate,
-  }) => {
-    await firstRun("marlow", annotate);
-    const { key, title } = await gatewayTask("marlow", "Send modes check");
-    const queued = "Queued from the iPhone";
-    const started = "Reply with a note on the picnic plan.";
-    const reply = "Happy to help. The plan looks sound; I would leave half an hour earlier.";
-    const before = new Set((await sessions()).map((row) => row.key));
-    const history = async (sessionKey: string) => {
-      const { messages } = await gatewayCall<{
-        messages: Array<{ role: string; content: unknown }>;
-      }>("chat.history", { sessionKey, limit: 40 });
-      return messages.map((m) => ({ role: m.role, text: contentText(m.content) }));
-    };
-    let created: string | null = null;
-    let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
-    /** Open the mode word's sheet and choose in it. */
-    const menu = (choice: string): Step[] => [
-      tap({ id: "mode-word" }),
-      waitFor(lit(choice), 10_000),
-      tap(lit(choice)),
-    ];
-    const unhold = holdStreamCompletion(key);
-    onTestFinished(unhold);
-    try {
-      // Paired with write at a protected address of its own, as F-002 pairs.
-      front = await protectedFront(Number(new URL(env.gateway).port));
-      launch({ fresh: true, devGateway: front.url });
-      await steps("modes-connect", [
-        waitFor({ id: "welcome" }),
-        tap({ id: "connect-a-gateway" }),
-        ...typeAddress(front.url, env.token),
-        waitFor({ id: "pairing" }, 90_000),
-      ]);
-      await until("the app's pairing request", async () =>
-        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
-      );
-      devGateway("approve");
-      await steps("modes-open", [
-        waitFor({ id: "home" }, 120_000),
-        waitFor({ id: "bot-marlow" }, 60_000),
-        ...openBotTasks("marlow"),
-        waitFor({ id: "bot-tasks-marlow" }, 20_000),
-        waitFor({ id: `task-${lit(key)}` }, 60_000),
-        tap({ id: `task-${lit(key)}` }),
-        waitFor({ id: "composer-field" }, 120_000),
-      ]);
-      // Hold the original run open while choosing Queue, cancelling it and starting the new task.
-      await answered("modes-queue", key, [
-        typeInto("composer-field", "#stream 20"),
-        tap({ id: "send" }),
-        waitFor({ id: "stop", text: "Stop Marlow" }, 120_000),
-        typeInto("composer-field", queued),
-        waitFor({ id: "mode-word", text: "How to send: Steer" }, 10_000),
-        ...menu("Queue after this turn"),
-        waitFor({ id: "mode-word", text: "How to send: Queue" }, 10_000),
-        tap({ id: "send" }),
-        // The row reads as one element, its state after its words.
-        waitFor({ id: "outgoing-waiting", text: `${lit(queued)}, Queued` }, 30_000),
-        see({ id: "outgoing-sendQueuedNow", text: "Send now" }),
-        see({ id: "outgoing-cancelQueued", text: "Cancel" }),
-      ]);
-      await shoot("modes-queued");
-      // Cancel takes it away, and the run goes on. Send now isn't pressed here: a steer sent while
-      // the scripted model streams can end the run (docs/research/gateway-capabilities.md).
-      await steps("modes-cancel", [
-        tap({ id: "outgoing-cancelQueued" }),
-        waitGone({ text: `${lit(queued)}.*` }, 30_000),
-        see({ id: "stop", text: "Stop Marlow" }),
-      ]);
-      // Start as new task: this chat stays, its draft clears, and the task is the bot's.
-      await steps("modes-new-task", [
-        typeInto("composer-field", started),
-        ...menu("Start as new task"),
-        waitGone({ id: "send" }, 30_000),
-        see({ id: "transcript" }),
-        see({ id: "stop", text: "Stop Marlow" }),
-        notSee({ text: `${lit(started)}.*` }),
-      ]);
-      const newKey = await until("the task Start as new task made", async () => {
-        for (const row of await sessions()) {
-          if (before.has(row.key) || !row.key.startsWith("agent:marlow:")) continue;
-          const turns = await history(row.key);
-          if (turns.some((m) => m.role === "user" && m.text === started)) return row.key;
-        }
-        return null;
-      });
-      created = newKey;
-      expect(newKey).not.toBe(key);
-      unhold();
-      await until(
-        "the run's end",
-        async () => {
-          const row = (await sessions()).find((each) => each.key === key);
-          return row && !row.hasActiveRun && row.status !== "running" ? row : null;
-        },
-        120_000,
-      );
-      const turns = await until(
-        "Marlow's reply in the new task's history",
-        async () => {
-          const rows = await history(newKey);
-          return rows.some((m) => m.role === "assistant" && m.text) ? rows : null;
-        },
-        180_000,
-      );
-      expect(turns.filter((m) => m.role === "user" || m.role === "assistant")).toEqual([
-        { role: "user", text: started },
-        { role: "assistant", text: reply },
-      ]);
-      const original = await history(key);
-      expect(original.filter((m) => m.role === "user")).toEqual([
-        { role: "user", text: "#stream 20" },
-      ]);
-      for (const text of [queued, started, reply])
-        expect(original.some((m) => m.text.includes(text))).toBe(false);
-      await annotate(
-        "The new Marlow task held the picnic request followed by its scripted reply. The original held only the stream request from the user.",
-      );
-
-      const heading = { id: "task-line", text: lit(title) };
-      await steps("modes-original-chat", [
-        scrollTo(heading, "UP", TRANSCRIPT_SCROLL_MS),
-        { swipe: { start: "50%,35%", end: "50%,70%", duration: 450 } },
-        still,
-        see(heading),
-        see({ text: lit("#stream 20") }),
-        notSee({ text: lit(reply) }),
-      ]);
-      await shoot("modes-original-chat");
-      const newTask = { id: `task-${lit(newKey)}` };
-      await steps("modes-open-new-task", [
-        tap({ id: "back", text: "Back to Marlow's tasks" }),
-        waitFor({ id: "bot-tasks-marlow" }, 20_000),
-        waitFor(newTask, 60_000),
-        tap(newTask),
-        waitFor({ text: lit(reply) }, 60_000),
-        see({ text: lit(started) }),
-        notSee({ text: lit("#stream 20") }),
-      ]);
-      await shoot("modes-new-task-reply");
-    } finally {
-      unhold();
-      await front?.close();
-      for (const each of [key, created])
-        if (each)
-          await gatewayCall("sessions.delete", { key: each, deleteTranscript: true }).catch(
-            () => {},
-          );
-    }
-  });
-
   it("F-674: iPhone keeps a question open after its wait and sends a late answer", async () => {
     const needs = await gatewayTask("pip", "Route question");
     const fallback = await gatewayTask("pip", "Cache question");
@@ -6508,158 +6355,6 @@ describe("the iOS app", () => {
       ]);
     }
     await shoot("regenerate-name-renamed");
-  });
-
-  it("F-058: on iPhone, two tasks of the same bot run together and each receives its own reply", async ({
-    annotate,
-  }) => {
-    await firstRun("marlow", annotate);
-    const makeTask = async (label: string, message: string, reply: string) => {
-      const { key, title } = await gatewayTask("marlow", label);
-      onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
-      return { key, title, row: { id: `task-${lit(key)}` }, message, reply };
-    };
-    const trail = await makeTask(
-      "Trail notes",
-      "Please reply in plain text about the trail.",
-      "Here is a plain reply, streamed in small pieces with no reasoning first.",
-    );
-    const picnic = await makeTask(
-      "Picnic plan",
-      "Reply with a note on the picnic plan.",
-      "Happy to help. The plan looks sound; I would leave half an hour earlier.",
-    );
-    const tasks = [trail, picnic];
-    const reader = await operator("Clawtrate parallel tasks reader", ["operator.read"]);
-    onTestFinished(() => reader.close());
-    expect(reader.grantedScopes).toEqual(["operator.read"]);
-
-    const sends: { key: unknown; message: unknown; runId: unknown }[] = [];
-    const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
-      fromPhone(frame) {
-        if (frame.method === "chat.send") {
-          const p = frame.params;
-          sends.push({ key: p?.sessionKey, message: p?.message, runId: p?.idempotencyKey });
-        }
-        return null;
-      },
-    });
-    onTestFinished(() => front.close());
-    const phone = await pairWritingPhone(front.url);
-    expect(phone.scopes).toContain("operator.write");
-    await steps("parallel-open", [
-      waitFor({ id: "bot-marlow" }, 120_000),
-      ...openBotTasks("marlow"),
-      waitFor(trail.row),
-      tap(trail.row),
-      waitFor({ id: "composer-field" }),
-    ]);
-
-    const model = `http://127.0.0.1:${instancePorts(openInstance(env.instance)).providerPort}${HOLD_PATH}`;
-    const hold = async (session: string, action: "hold" | "release") => {
-      const response = await fetch(model, {
-        method: "POST",
-        body: JSON.stringify({ session, action }),
-      });
-      if (!response.ok)
-        throw new Error(`Scripted model could not ${action} ${session}: ${response.status}`);
-    };
-    const history = (sessionKey: string) =>
-      reader.request<{
-        inFlightRun?: { runId: string };
-        messages: { role: string; content: unknown; __openclaw?: { runId?: string } }[];
-      }>("chat.history", { sessionKey, limit: 40 });
-    const inFlight = () =>
-      Promise.all(tasks.map(async ({ key }) => (await history(key)).inFlightRun?.runId));
-    const send = (message: string): Step[] => [
-      typeInto("composer-field", message),
-      tap({ id: "send" }),
-      waitFor({ id: "stop", text: "Stop Marlow" }),
-    ];
-
-    // Each model stream sends its text, then waits before its finish chunk. Both phone sends,
-    // gateway runs, task rows and histories pass through unchanged.
-    try {
-      for (const task of tasks) await hold(task.key, "hold");
-      await steps("parallel-send-trail", send(trail.message));
-      const firstRunId = await until(
-        "the first run before sending in the other task",
-        async () => (await history(trail.key)).inFlightRun?.runId,
-      );
-      await steps("parallel-send-picnic", [
-        tap({ id: "back", text: "Back to Marlow's tasks" }),
-        waitFor(picnic.row),
-        tap(picnic.row),
-        waitFor({ id: "composer-field" }),
-        ...send(picnic.message),
-      ]);
-      const runIds = await until("both task histories to name their in-flight runs", async () => {
-        const ids = await inFlight();
-        return ids.every(Boolean) ? ids : null;
-      });
-      expect(runIds[0]).toBe(firstRunId);
-      expect(runIds[0]).not.toBe(runIds[1]);
-      for (const { key } of tasks) {
-        await until(`the scripted stream waiting to finish in ${key}`, async () => {
-          const response = await fetch(`${model}?session=${encodeURIComponent(key)}`);
-          if (!response.ok) throw new Error(`Could not read the scripted hold: ${response.status}`);
-          const state = (await response.json()) as { waiting: number };
-          return state.waiting === 1;
-        });
-      }
-      expect(sends).toEqual(
-        tasks.map(({ key, message }, i) => ({ key, message, runId: runIds[i] })),
-      );
-      const since = Date.now();
-      await steps("parallel-working", [
-        tap({ id: "back", text: "Back to Marlow's tasks" }),
-        ...tasks.map(({ row, title }) => waitFor({ ...row, text: lit(`${title}, working, now`) })),
-      ]);
-      await shoot("parallel-tasks-working");
-      const untilMs = Date.now();
-      expect(await inFlight()).toEqual(runIds);
-      expect(untilMs).toBeGreaterThan(since);
-      await annotate(
-        `The operator.read device saw ${trail.key} run ${runIds[0]} and ${picnic.key} run ${runIds[1]} in flight before and after ${new Date(since).toISOString()} to ${new Date(untilMs).toISOString()} (${untilMs - since} ms). Each phone chat.send matched its task and run. Both scripted streams waited before their finish chunks.`,
-      );
-    } finally {
-      await Promise.all(tasks.map(({ key }) => hold(key, "release")));
-    }
-
-    for (const task of tasks) {
-      const other = task === trail ? picnic : trail;
-      await steps(`parallel-reply-${task === trail ? "trail" : "picnic"}`, [
-        waitFor(task.row),
-        tap(task.row),
-        waitFor({ text: lit(task.reply) }, 180_000),
-        waitGone({ id: "stop" }),
-        see({ text: lit(task.message) }),
-        notSee({ text: lit(other.message) }),
-        notSee({ text: lit(other.reply) }),
-      ]);
-      await shoot(task === trail ? "parallel-trail-reply" : "parallel-picnic-reply");
-      const rows = await until(`the finished reply in ${task.key}`, async () => {
-        const h = await history(task.key);
-        if (h.inFlightRun) return null;
-        const turns = h.messages
-          .filter((m) => m.role === "user" || m.role === "assistant")
-          .map((m) => ({ role: m.role, text: contentText(m.content), runId: m.__openclaw?.runId }));
-        return turns.some((m) => m.role === "assistant") ? turns : null;
-      });
-      const runId = sends.find((send) => send.key === task.key)!.runId;
-      expect(rows).toEqual([
-        expect.objectContaining({ role: "user", text: task.message }),
-        { role: "assistant", text: task.reply, runId },
-      ]);
-      await annotate(
-        `Read back ${task.key}: one user row, "${task.message}", and one assistant row from run ${runId}, "${task.reply}".`,
-      );
-      await steps("parallel-back", [
-        tap({ id: "back", text: "Back to Marlow's tasks" }),
-        waitFor(task.row),
-      ]);
-    }
-    expect(sends).toHaveLength(2);
   });
 
   it("F-059: on iPhone, Task details shows context use when the gateway reports both counts after a run", async ({
@@ -7703,118 +7398,6 @@ describe("the iOS app", () => {
       see({ text: lit(interrupted) }),
       notSee({ id: "streaming-reply" }),
     ]);
-  });
-
-  it("F-647: on iPhone, Try again shows the message once while its reply is on the way and once in history", async () => {
-    const admin = await operator("Clawtrate resend check", ["operator.admin"]);
-    onTestFinished(() => admin.close());
-    type Revision = { hash: string; configRevisionHash?: string; appliedConfigHash?: string };
-    const config = () => admin.request<Revision>("config.get", {});
-    const patch = async (value: unknown, replacePaths?: string[]) => {
-      const before = await config();
-      await admin.request("config.patch", {
-        raw: JSON.stringify(value),
-        baseHash: before.hash,
-        replacePaths,
-      });
-      await until("the gateway to apply the configuration", async () => {
-        const now = await config();
-        return (
-          now.configRevisionHash !== before.configRevisionHash &&
-          now.appliedConfigHash === now.configRevisionHash
-        );
-      });
-    };
-    // As in e2e/not-run.spec.ts, a model bound to a missing account fails before it can run.
-    const { providerPort } = instancePorts(openInstance(env.instance));
-    await patch({ models: { providers: { acme: accountProviders(providerPort).acme } } });
-    onTestFinished(() =>
-      patch({ models: { providers: { acme: null } } }, ["models.providers.acme.models"]),
-    );
-    const missing = "acme/dev-1@acme:missing";
-    const { agentId } = await admin.request<{ agentId: string }>("agents.create", {
-      name: "Wren",
-      workspace: workspaceFor("resend-wren"),
-      model: missing,
-    });
-    onTestFinished(() =>
-      admin.request("agents.delete", { agentId, deleteFiles: true }).then(() => {}),
-    );
-    const setModel = (primary: string) =>
-      patch({ agents: { entries: { [agentId]: { model: { primary, fallbacks: [] } } } } });
-    await setModel(missing);
-    const { key } = await gatewayTask(agentId, "Resend check");
-    onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
-    // Open the recorded failure so a slow initial chat.send answer cannot change the phone's
-    // view of the fixture. The phone still sends Try again and follows its reply live.
-    const message = "#text";
-    const { runId } = await admin.request<{ runId: string }>(
-      "chat.send",
-      { sessionKey: key, message, idempotencyKey: randomBytes(16).toString("hex") },
-      180_000,
-    );
-    const raw = new RawTable();
-    await until(
-      "the gateway's pre-run failure in history",
-      async () => {
-        const { messages } = await admin.request<{ messages: unknown[] }>("chat.history", {
-          sessionKey: key,
-          limit: 20,
-        });
-        return runsFromHistory(messages, null, { raw, sessionKey: key, now: Date.now() }).some(
-          (run) => run.id === runId && neverRan(run),
-        );
-      },
-      180_000,
-    );
-    const front = await protectedFront(Number(new URL(env.gateway).port));
-    onTestFinished(() => front.close());
-    await pairWritingPhone(front.url);
-
-    // This task has just one prompt. Count both kinds of bubble in the same screen snapshot.
-    const oneBubble = async () => {
-      const screen = await layout();
-      const bubbles = ["turn-user", "outgoing-accepted", "outgoing-waiting"].flatMap(
-        (id) => screen.get(id) ?? [],
-      );
-      expect(bubbles).toHaveLength(1);
-    };
-    const prompt = { text: `${lit(message)}(?:, .*)?` };
-    const failed = { id: "turn-error-title", text: lit("The gateway couldn't run this message") };
-    await steps("resend-failed", [
-      waitFor({ id: `bot-${agentId}` }, 120_000),
-      ...openBotTasks(agentId),
-      waitFor({ id: `task-${lit(key)}` }, 60_000),
-      tap({ id: `task-${lit(key)}` }),
-      waitFor(failed, 120_000),
-      waitFor({ id: "turn-error-retry" }),
-      see(prompt),
-    ]);
-    await oneBubble();
-    await shoot("resend-before");
-
-    await setModel("scripted/dev-1");
-    const release = holdStreamCompletion(key);
-    onTestFinished(release);
-    const answer = "Here is a plain reply, streamed in small pieces with no reasoning first.";
-    await steps("resend-going", [
-      tap({ id: "turn-error-retry" }),
-      waitGone(failed, 60_000),
-      waitFor({ id: "stop" }, 120_000),
-      see(prompt),
-    ]);
-    await oneBubble();
-    release();
-    await steps("resend-replied", [
-      waitFor({ text: lit(answer) }, 120_000),
-      waitGone({ id: "running" }, 60_000),
-      waitGone({ id: "outgoing" }, 60_000),
-      see({ id: "turn-user" }),
-      see(prompt),
-      notSee({ id: "turn-error" }),
-    ]);
-    await oneBubble();
-    await shoot("resend-after");
   });
 
   it("F-119 F-121 F-122 F-123 F-124 F-125 F-440: on iPhone, a Messaged card opens to the exchange and collapses in place; touch and hold copies the message, and after reopening, Back from the recipient's task or its deletion returns to the open card", async ({
@@ -12493,25 +12076,29 @@ describe("the iOS app", () => {
     },
   );
   /** A bot of `name` on the check's engine whose turns hold their replies, and a way to let them go on. */
-  const holdingBot = async (name: string) => {
+  const holdingBot = async (name: string, job = ENGINE_HOLDER) => {
     const engine = env.engine;
     if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
     const { url, credential } = engine;
-    const [bot] = await engineBots(url, credential, [name], ENGINE_HOLDER);
+    const [bot] = await engineBots(url, credential, [name], job);
     /** The task's status as the engine says it. */
     const status = async (key: string) =>
       (await engineTasks(url, credential, bot!, 2)).find((each) => each.key === key)?.status;
     /** Whether the engine says the bot works on the task. */
     const working = async (key: string) => (await status(key)) === "running";
-    const task = async (text: string, title: string) => {
-      const key = await engineTask(url, credential, bot!, text, title);
-      // A check that fails leaves no held turn behind on the engine the checks share.
+    /** A check that fails leaves no held turn of the task behind on the engine the checks share. */
+    const held = (key: string) => {
       // A turn that ends meanwhile has nothing left to stop.
       onTestFinished(async () => {
         if (await working(key)) await engineStop(url, credential, key).catch(() => {});
       });
       return key;
     };
+    const task = async (text: string, title: string) =>
+      held(await engineTask(url, credential, bot!, text, title));
+    /** A task with no message yet. */
+    const newTask = async (label: string) =>
+      held(await engineNewTask(url, credential, bot!, label));
     /** Each of the task's held replies goes on `times` stages, once the engine holds the reply. */
     const goOn = async (key: string, times = 1) => {
       await engineHeld(url, credential, key);
@@ -12519,7 +12106,7 @@ describe("the iOS app", () => {
     };
     /** The engine says the task's turn finished: it runs no more, and it was not stopped or failed. */
     const finished = async (key: string) => expect(await status(key)).toBe("done");
-    return { engine, bot: bot!, task, goOn, working, finished };
+    return { engine, bot: bot!, task, newTask, held, goOn, working, finished };
   };
 
   it(
@@ -12660,6 +12247,243 @@ describe("the iOS app", () => {
         waitFor({ id: "home" }, 20_000),
       ]);
       await finished(key);
+    },
+  );
+  it(
+    "on the engine: F-058: on iPhone, two tasks of the same bot run together and each receives its own reply",
+    { tags: ["engine"] },
+    async ({ annotate }) => {
+      const { engine, bot, newTask, goOn, working } = await holdingBot("Basil", ENGINE_BRIEF);
+      const { url, credential } = engine;
+      const makeTask = async (label: string, message: string) => {
+        const key = await newTask(label);
+        return {
+          key,
+          title: label,
+          row: { id: `task-${lit(key)}` },
+          message,
+          reply: heldDone(message),
+        };
+      };
+      const trail = await makeTask("Trail notes", "Please reply in plain text about the trail.");
+      const picnic = await makeTask("Picnic plan", "Reply with a note on the picnic plan.");
+      const tasks = [trail, picnic];
+      const both = async () =>
+        (await Promise.all(tasks.map(({ key }) => working(key)))).every(Boolean);
+      const send = (message: string): Step[] => [
+        typeInto("composer-field", message),
+        tap({ id: "send" }),
+        waitFor({ id: "stop", text: "Stop Basil" }),
+      ];
+      launch({ fresh: true, engine: true });
+      await steps("parallel-open", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${bot}` }, 60_000),
+        ...openBotTasks(bot),
+        waitFor(trail.row),
+        tap(trail.row),
+        waitFor({ id: "composer-field" }),
+      ]);
+      // Each reply waits part-written until the check lets it go on.
+      await steps("parallel-send-trail", send(trail.message));
+      await until("the first run before sending in the other task", () => working(trail.key));
+      await steps("parallel-send-picnic", [
+        tap({ id: "back", text: "Back to Basil's tasks" }),
+        waitFor(picnic.row),
+        tap(picnic.row),
+        waitFor({ id: "composer-field" }),
+        ...send(picnic.message),
+      ]);
+      await until("both tasks to run on the engine", both);
+      const since = Date.now();
+      await steps("parallel-working", [
+        tap({ id: "back", text: "Back to Basil's tasks" }),
+        ...tasks.map(({ row, title }) => waitFor({ ...row, text: lit(`${title}, working, now`) })),
+      ]);
+      await shoot("parallel-tasks-working");
+      expect(await both()).toBe(true);
+      await annotate(
+        `The engine ran ${trail.key} and ${picnic.key} together before and after ${new Date(since).toISOString()}, while the list showed both working (${Date.now() - since} ms).`,
+      );
+      // Both replies hold; each goes on to its end.
+      await goOn(picnic.key, 2);
+      for (const task of tasks) {
+        const other = task === trail ? picnic : trail;
+        await steps(`parallel-reply-${task === trail ? "trail" : "picnic"}`, [
+          waitFor(task.row),
+          tap(task.row),
+          waitFor({ text: lit(task.reply) }, 180_000),
+          waitGone({ id: "stop" }),
+          see({ text: lit(task.message) }),
+          notSee({ text: lit(other.message) }),
+          notSee({ text: lit(other.reply) }),
+        ]);
+        await shoot(task === trail ? "parallel-trail-reply" : "parallel-picnic-reply");
+        // The engine holds the task's one message, as the phone sent it.
+        expect(await engineSent(url, credential, task.key)).toEqual([
+          { text: task.message, files: [], links: [] },
+        ]);
+        await steps("parallel-back", [
+          tap({ id: "back", text: "Back to Basil's tasks" }),
+          waitFor(task.row),
+        ]);
+      }
+    },
+  );
+
+  it(
+    "on the engine: F-061 F-096 F-281 F-282: on iPhone, paired with write, during a run the mode word opens the send menu in the system's sheet; Queue after this turn waits as Queued with Send now and Cancel, Cancel takes it away, and Start as new task starts one under the same bot while this chat stays open",
+    { tags: ["engine"] },
+    async ({ annotate }) => {
+      const { engine, bot, newTask, held, goOn, working } = await holdingBot("Clove", ENGINE_BRIEF);
+      const { url, credential } = engine;
+      const title = "Send modes check";
+      const key = await newTask(title);
+      const asked = "Write it all down";
+      const queued = "Queued from the iPhone";
+      const started = "Reply with a note on the picnic plan.";
+      /** Open the mode word's sheet and choose in it. */
+      const menu = (choice: string): Step[] => [
+        tap({ id: "mode-word" }),
+        waitFor(lit(choice), 10_000),
+        tap(lit(choice)),
+      ];
+      launch({ fresh: true, engine: true });
+      await steps("modes-open", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${bot}` }, 60_000),
+        ...openBotTasks(bot),
+        waitFor({ id: `bot-tasks-${bot}` }, 20_000),
+        waitFor({ id: `task-${lit(key)}` }, 60_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "composer-field" }, 120_000),
+      ]);
+      // The reply waits part-written while choosing Queue, cancelling it and starting the new task.
+      await steps("modes-queue", [
+        typeInto("composer-field", asked),
+        tap({ id: "send" }),
+        waitFor({ id: "stop", text: "Stop Clove" }, 120_000),
+        typeInto("composer-field", queued),
+        waitFor({ id: "mode-word", text: "How to send: Steer" }, 10_000),
+        ...menu("Queue after this turn"),
+        waitFor({ id: "mode-word", text: "How to send: Queue" }, 10_000),
+        tap({ id: "send" }),
+        // The row reads as one element, its state after its words.
+        waitFor({ id: "outgoing-waiting", text: `${lit(queued)}, Queued` }, 30_000),
+        see({ id: "outgoing-sendQueuedNow", text: "Send now" }),
+        see({ id: "outgoing-cancelQueued", text: "Cancel" }),
+      ]);
+      await shoot("modes-queued");
+      // Cancel takes it away, and the run goes on.
+      await steps("modes-cancel", [
+        tap({ id: "outgoing-cancelQueued" }),
+        waitGone({ text: `${lit(queued)}.*` }, 30_000),
+        see({ id: "stop", text: "Stop Clove" }),
+      ]);
+      // Start as new task: this chat stays, its draft clears, and the task is the bot's.
+      await steps("modes-new-task", [
+        typeInto("composer-field", started),
+        ...menu("Start as new task"),
+        waitGone({ id: "send" }, 30_000),
+        see({ id: "transcript" }),
+        see({ id: "stop", text: "Stop Clove" }),
+        notSee({ text: `${lit(started)}.*` }),
+      ]);
+      const newKey = await until("the task Start as new task made", async () => {
+        const made = (await engineTasks(url, credential, bot, 3)).find(
+          (each) => each.key !== key && !each.isMain,
+        );
+        return made?.key;
+      });
+      held(newKey);
+      // Both replies hold, the new task's last; each goes on to its end.
+      await goOn(newKey, 2);
+      await until("both runs' end", async () => !(await working(key)) && !(await working(newKey)));
+      expect(await engineSent(url, credential, newKey)).toEqual([
+        { text: started, files: [], links: [] },
+      ]);
+      expect(await engineSent(url, credential, key)).toEqual([
+        { text: asked, files: [], links: [] },
+      ]);
+      await annotate(
+        "The new Clove task held the picnic request and its reply. The original held only the first message.",
+      );
+
+      const heading = { id: "task-line", text: lit(title) };
+      await steps("modes-original-chat", [
+        waitFor({ text: lit(heldDone(asked)) }, 60_000),
+        scrollTo(heading, "UP", TRANSCRIPT_SCROLL_MS),
+        { swipe: { start: "50%,35%", end: "50%,70%", duration: 450 } },
+        still,
+        see(heading),
+        see({ text: lit(asked) }),
+        notSee({ text: lit(heldDone(started)) }),
+      ]);
+      await shoot("modes-original-chat");
+      const newRow = { id: `task-${lit(newKey)}` };
+      await steps("modes-open-new-task", [
+        tap({ id: "back", text: "Back to Clove's tasks" }),
+        waitFor({ id: `bot-tasks-${bot}` }, 20_000),
+        waitFor(newRow, 60_000),
+        tap(newRow),
+        waitFor({ text: lit(heldDone(started)) }, 60_000),
+        see({ text: lit(started) }),
+        notSee({ text: lit(asked) }),
+      ]);
+      await shoot("modes-new-task-reply");
+    },
+  );
+
+  it(
+    "on the engine: F-647: on iPhone, Try again shows the message once while its reply is on the way and once in history",
+    { tags: ["engine"] },
+    async () => {
+      // The bot's agent's program doesn't start for its first message, so that message never ran.
+      const { bot, task, goOn } = await holdingBot("Tamsin", ENGINE_LATE);
+      const message = "Water the far bed";
+      const key = await task(message, "Resend check");
+      launch({ fresh: true, engine: true });
+      // This task has just one prompt. Count both kinds of bubble in the same screen snapshot.
+      const oneBubble = async () => {
+        const screen = await layout();
+        const bubbles = ["turn-user", "outgoing-accepted", "outgoing-waiting"].flatMap(
+          (id) => screen.get(id) ?? [],
+        );
+        expect(bubbles).toHaveLength(1);
+      };
+      const prompt = { text: `${lit(message)}(?:, .*)?` };
+      const failed = { id: "turn-error-title", text: lit("This message didn't run") };
+      await steps("resend-failed", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${bot}` }, 60_000),
+        ...openBotTasks(bot),
+        waitFor({ id: `task-${lit(key)}` }, 60_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor(failed, 120_000),
+        waitFor({ id: "turn-error-retry" }),
+        see(prompt),
+      ]);
+      await oneBubble();
+      await shoot("resend-before");
+      // Sent again, the program starts, and the reply waits part-written.
+      await steps("resend-going", [
+        tap({ id: "turn-error-retry" }),
+        waitGone(failed, 60_000),
+        waitFor({ id: "stop" }, 120_000),
+        see(prompt),
+      ]);
+      await oneBubble();
+      await goOn(key, 2);
+      await steps("resend-replied", [
+        waitFor({ text: lit(heldDone(message)) }, 120_000),
+        waitGone({ id: "running" }, 60_000),
+        waitGone({ id: "outgoing" }, 60_000),
+        see({ id: "turn-user" }),
+        see(prompt),
+        notSee({ id: "turn-error" }),
+      ]);
+      await oneBubble();
+      await shoot("resend-after");
     },
   );
 });

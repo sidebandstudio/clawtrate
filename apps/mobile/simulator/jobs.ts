@@ -30,7 +30,6 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-002 F-003 F-009:", // 17 (12 to 22), waits for a pairing request to expire
     "on iPhone, a dropped connection", // 6 (3 to 14)
     "F-068 F-073 F-097 F-106:", // 16, on one run
-    "F-647:", // pairs with write and resends after a pre-run failure
     "F-675:", // launches fresh and stays offline
   ],
   [
@@ -41,7 +40,6 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-002:", // new, not timed yet
     "F-044 F-045:", // pairs with write and runs one turn
     "F-045:", // pairs with write to change a task's fast mode
-    "F-058:", // two tasks running on one bot
     "F-059:", // reads the task back after two turns
   ],
   [
@@ -83,7 +81,6 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-423 F-090 F-429:",
     "F-070 F-071:", // new, not timed yet
     "F-071:",
-    "F-061 F-096 F-281 F-282:", // new, not timed yet
     "F-674:",
     "F-235:", // new, not timed yet, pairs through a relay that answers usage.status
   ],
@@ -173,11 +170,9 @@ export const OWN_START: readonly string[] = [
   "F-351:", // pairs and requests admin before running a routine
   "F-035:", // pairs with write to open New bot
   "F-520:", // pairs with write and requests admin
-  "F-058:", // pairs with write to send in both tasks
   "F-059:", // pairs with write at a protected address of its own
   "F-034 F-035 F-472 F-520 F-627:", // pairs with write and requests admin
   "F-068 F-073 F-097 F-106:", // pairs with write at a protected address of its own
-  "F-647:", // pairs with write at a protected address of its own
   "F-670 F-671:", // pairs with write to paste and send a task's link
   "F-649: task picker:", // pairs with write to choose and send a task
   "F-022 F-056 F-277 F-278:", // pairs with write at a protected address of its own
@@ -185,7 +180,6 @@ export const OWN_START: readonly string[] = [
   "F-067 F-243 F-260 F-283:", // pairs with write at a protected address of its own
   "F-070 F-071:", // pairs with write at a protected address of its own
   "F-071:", // pairs with write to attach a library skill
-  "F-061 F-096 F-281 F-282:", // pairs with write at a protected address of its own
   "on the engine: on iPhone, Home lists", // runs on an engine, with no gateway
   "on the engine: hidden controls:", // runs on an engine, with no gateway
   "on the engine: joins by a setup code:", // runs on an engine, with no gateway
@@ -227,6 +221,9 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-091 F-093 F-293 F-429 F-430 F-431:", // runs on an engine, with no gateway
   "on the engine: F-020 F-323:", // runs on an engine, with no gateway
   "on the engine: F-081 F-084 F-089:", // runs on an engine, with no gateway
+  "on the engine: F-058:", // runs on an engine, with no gateway
+  "on the engine: F-061 F-096 F-281 F-282:", // runs on an engine, with no gateway
+  "on the engine: F-647:", // runs on an engine, with no gateway
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */

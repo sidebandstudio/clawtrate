@@ -80,10 +80,16 @@ export const ENGINE_SKILLS = [
  */
 export const ENGINE_HOLDER = "Writes a long answer slowly, and goes on only when told to.";
 export const HELD_FIRST = "Here is a long answer, streamed slowly.";
+/** A brief bot's reply once it has gone on, still being written. */
+export const HELD_GROWN = `${HELD_FIRST} Still writing, part 1 of 4, part 2 of 4, part 3 of 4, part 4 of 4.`;
 export const HELD_LONG = [
   HELD_FIRST,
   ...Array.from({ length: 24 }, (_, part) => `Still writing, part ${part + 1} of 24.`),
 ].join("\n\n");
+/** The job of a bot whose turns hold as the holder's do, its reply `HELD_FIRST`, `HELD_GROWN`, then done. */
+export const ENGINE_BRIEF = "Writes a short answer slowly, and goes on only when told to.";
+/** The job of a brief bot whose agent's program doesn't start the first time it is asked. */
+export const ENGINE_LATE = `Starts only on the second try. ${ENGINE_BRIEF}`;
 /** The last words of a held reply, which name what it was asked. */
 export const heldDone = (text: string) => `Done with: ${text}`;
 /** A check's "go on" (`engineGoOn`): one file each, in the bot's own memory folder. */
@@ -356,8 +362,11 @@ function heard(session: AgentSession): (event: AgentEvent) => void {
   };
 }
 
-/** `session`, whose turns hold their reply as `ENGINE_HOLDER` says, its bot's folder `cwd`. */
-function holding(session: AgentSession, cwd: string): AgentSession {
+/**
+ * `session`, whose turns hold their reply as `ENGINE_HOLDER` says, or as `ENGINE_BRIEF` says when
+ * `brief`, its bot's folder `cwd`.
+ */
+function holding(session: AgentSession, cwd: string, brief: boolean): AgentSession {
   const tell = heard(session);
   const start = session.startTurn.bind(session);
   session.startTurn = async (turn) => {
@@ -366,7 +375,8 @@ function holding(session: AgentSession, cwd: string): AgentSession {
     await start(turn);
     // The turn's pause began as it started, and its end lets the turn finish.
     const wake = pauses[before];
-    const stages = [HELD_FIRST, HELD_LONG, `${HELD_LONG}\n\n${heldDone(turn.text)}`];
+    const reply = brief ? HELD_GROWN : HELD_LONG;
+    const stages = [HELD_FIRST, reply, `${reply}\n\n${heldDone(turn.text)}`];
     const say = (stage: number) =>
       tell({
         type: "message",
@@ -400,7 +410,7 @@ function holding(session: AgentSession, cwd: string): AgentSession {
  * job in `SCRIPTS` runs that job's. A turn asked for `ENGINE_HAND_OVER` hands its files over while
  * its pause holds it, then goes on to its end. One asked for
  * `ENGINE_SET_UP_SKILLS` leaves the bot its skills (`leaveSkills`) and offers `OFFERED`. A session of
- * a bot with the holder's job holds each turn's reply (`holding`).
+ * a bot with the holder's or the brief job holds each turn's reply (`holding`).
  */
 class LookedAgent extends ScriptedAgent {
   readonly #talker = new ScriptedAgent({
@@ -429,12 +439,16 @@ class LookedAgent extends ScriptedAgent {
     turns: [[{ type: "say", pieces: [ENGINE_DRAFT_REPLY] }]],
   });
 
+  /** The folders of the late bots whose program has refused to start once (`ENGINE_LATE`). */
+  readonly #refused = new Set<string>();
   /**
    * Each turn waits until a check lets it go on, or it is stopped, for at most an hour: longer than
-   * a check holds one on a hosted runner, which is about four times slower than here.
+   * a check holds one on a hosted runner, which is about four times slower than here. It can be
+   * steered.
    */
   readonly #holder = new ScriptedAgent({
     clock: { sleep: (ms) => clock.sleep(ms) },
+    capabilities: { canSteer: true },
     turns: Array.from({ length: 20 }, () => [{ type: "pause", ms: 60 * 60_000 }] as const),
   });
 
@@ -454,8 +468,14 @@ class LookedAgent extends ScriptedAgent {
     if (input !== undefined && own.includes(ENGINE_FILER)) return filer(input);
     if (own.includes(ENGINE_ASKER)) return this.#asker.openSession(input);
     if (own.includes(ENGINE_LONG_ASKER)) return this.#longAsker.openSession(input);
-    if (own.includes(ENGINE_HOLDER))
-      return holding(await this.#holder.openSession(input), input!.cwd);
+    if (own.includes(ENGINE_LATE) && !this.#refused.has(input!.cwd)) {
+      this.#refused.add(input!.cwd);
+      throw new Error("The program didn't start.");
+    }
+    // A late bot's job holds the brief bot's.
+    const brief = own.includes(ENGINE_BRIEF);
+    if (own.includes(ENGINE_HOLDER) || brief)
+      return holding(await this.#holder.openSession(input), input!.cwd, brief);
     const script = [...SCRIPTS].find(([job]) => own.includes(job));
     if (script) return new ScriptedAgent({ turns: script[1] }).openSession(input);
     const session = await super.openSession(input);
@@ -969,6 +989,14 @@ export function engineGoOn(url: string, credential: string, botId: string) {
   return asOwner(url, credential, (client) =>
     client.call("bot.file.write", { botId, name, text: "Go on.\n", hash: null }),
   );
+}
+
+/** A task for the bot with no message yet, as the owner makes one: resolves with its key. */
+export function engineNewTask(url: string, credential: string, botId: string, label: string) {
+  return asOwner(url, credential, async (_client, session) => {
+    const { key } = await session.apply({ type: "newTask", botId, label });
+    return key;
+  });
 }
 
 /** The bot's tasks as its owner's client shows them, its main one among them, once it has `count`. */
