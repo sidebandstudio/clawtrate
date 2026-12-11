@@ -14,6 +14,7 @@ import { Dialog } from "./Dialog.tsx";
 import {
   agentName,
   limitLine,
+  openLabel,
   ownName,
   planWord,
   RUNS_ON_WORDS as W,
@@ -59,8 +60,8 @@ export function SubscriptionRow({
       <button
         type="button"
         className="b-open"
-        data-bs="runs-on"
-        aria-label={`${[W.row, name, line?.text].filter(Boolean).join(", ")}. Open.`}
+        data-bs="subscription"
+        aria-label={openLabel([W.row, name, line?.text])}
         onClick={onOpen}
       >
         <span className="b-open-body">

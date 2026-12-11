@@ -178,7 +178,7 @@ describe("a bot's Settings on the engine", () => {
     }
   });
 
-  it("shows the Account, model and What it's for rows once the engine fills the bot's binding", () => {
+  it("shows the Runs on, model and What it's for rows once the engine fills the bot's binding", () => {
     // The binding as the engine's client folds it from its shell.
     const folded = foldAccounts(
       { ...initialState, connection: connectionOf(true) },
@@ -188,18 +188,19 @@ describe("a bot's Settings on the engine", () => {
     ).accounts;
     expect(folded.bindings).toHaveLength(1);
     const html = draw(true, "ready", folded);
-    expect(html).toContain('data-bs="account"');
-    expect(html).toContain('aria-label="Account: Your ChatGPT plan. Open."');
+    expect(html).not.toContain('data-bs="account"');
+    expect(html).toContain('data-bs="subscription"');
+    expect(html).toContain('aria-label="Runs on, Codex. Open."');
     expect(html).not.toContain("codex:codex");
     expect(html).not.toContain('data-testid="account-word"');
     expect(html).toContain('data-testid="bot-job"');
     expect(html).toContain("Codex's default");
     expect(html).not.toContain("as the gateway lists them");
-    // The plan's whole name, with no line under the row's name (the Account page keeps it); no
-    // fast mode, which an agent that lists no models can't run. Its agent's logo is
+    // The agent alone while it reports no plan, with no line while no limit is read; no fast
+    // mode, which an agent that lists no models can't run. Its agent's logo is
     // logos-in-rows.test.ts's.
     expect(html.replace(/<span class="agent-tile[^"]*"[^>]*>.*?<\/span>/, "")).toContain(
-      '<span class="b-open-body"><span>Account</span><span class="b-open-value"><span>Your ChatGPT plan</span></span></span>',
+      '<span class="b-open-body"><span class="b-row-main"><span>Runs on</span></span><span class="b-open-value"><span>Codex</span></span></span>',
     );
     expect(html).not.toContain("Through Codex on this Mac.");
     expect(html).not.toContain("Fast mode");

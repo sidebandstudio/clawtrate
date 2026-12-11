@@ -14,6 +14,7 @@ import {
   botsOn,
   botsWord,
   isAgentsOwn,
+  openLabel,
   planWord,
   RUNS_ON_WORDS as W,
   signedOut,
@@ -268,7 +269,7 @@ function ProviderRow({
         type="button"
         className="b-choice"
         data-account={account.id}
-        aria-label={`${[name, line].filter(Boolean).join(", ")}. Open.`}
+        aria-label={openLabel([name, line])}
         onClick={onOpen}
       >
         {logo && <AgentLogo logo={logo} className="b-agent-logo" />}

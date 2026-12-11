@@ -64,6 +64,12 @@ export function signedOutLine(bots: number): string {
   return bots === 1 ? "Signed out. Its bot waits." : "Signed out. Its bots wait.";
 }
 
+/** A row's spoken name: its parts, then "Open.", with no second full stop. */
+export function openLabel(parts: ReadonlyArray<string | null | undefined>): string {
+  const said = parts.filter(Boolean).join(", ");
+  return `${said}${said.endsWith(".") ? "" : "."} Open.`;
+}
+
 /** "3 bots"; null for none. */
 export const botsWord = (count: number): string | null =>
   count === 0 ? null : count === 1 ? "1 bot" : `${count} bots`;
