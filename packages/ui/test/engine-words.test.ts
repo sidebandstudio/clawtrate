@@ -176,6 +176,24 @@ describe("each changed line, on the engine and on a gateway", () => {
       "This Mac couldn't clear its task records.",
       "What is left has to be handled on this Mac.",
     ]);
+    // Deleted for good, the notice says where the folder went, as the `bot.purged` event says.
+    const purged = (folder?: "trash" | "deleted") => {
+      const event = { kind: "bot.purged", payload: { botId: "otto", ...(folder && { folder }) } };
+      const view = resultView(
+        "Otto",
+        { ...answered, purgeFailed: false, ...event.payload } as BotDeleteOutcome,
+        "this Mac",
+      )!;
+      return [view.title, ...view.lines.map((line) => line.text)];
+    };
+    expect(purged("trash")).toEqual(["Otto is deleted", "Its folder is in the Trash on this Mac."]);
+    expect(purged("deleted")).toEqual(["Otto is deleted, with its folder"]);
+    expect(purged()).toEqual(["Otto is deleted"]);
+    // A gateway's answer keeps its words.
+    expect(resultView("Otto", { ...answered, purgeFailed: false })!.lines).toEqual([
+      { text: "The gateway no longer lists Otto." },
+      { text: "The gateway didn't report moving any folder." },
+    ]);
     const unconfirmedDelete = {
       kind: "unconfirmed",
       message: "lost",

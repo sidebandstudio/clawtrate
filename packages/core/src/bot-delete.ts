@@ -174,6 +174,11 @@ export type BotDeleteOutcome =
        * establishes only that some bot has the id, not that it is the one deleted.
        */
       listedAs?: string;
+      /**
+       * On the engine, where the bot's folder went, as its `bot.purged` event says: the Trash on
+       * the machine, or deleted. None when the bot had no folder.
+       */
+      folder?: "trash" | "deleted";
     };
 
 /** Whether an answer leaves something to clean up: a path not moved or task records not cleared. */
