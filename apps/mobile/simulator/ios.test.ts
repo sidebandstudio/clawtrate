@@ -25,7 +25,6 @@ import {
   choiceFromPicture,
   FAST_MODE_COST,
   noFastModeWords,
-  MAX_STEP_BODY_CHARS,
   SHELLFOLK_CREAM,
   avatarScene,
   avatarVariation,
@@ -272,9 +271,6 @@ import {
   ENGINE_REPLY,
   ENGINE_ROUTE,
   ENGINE_TALKER,
-  ENGINE_THINKER,
-  ENGINE_THOUGHT,
-  ENGINE_THOUGHT_REPLY,
   ENGINE_TRIP_NAME,
   ENGINE_WORKING,
   ENGINE_HAND_OVER,
@@ -308,6 +304,18 @@ import {
   SKILLS_IN_THE_WAY,
   refusedLink,
   revokeDevices,
+  ENGINE_APPROVER,
+  ENGINE_BED,
+  ENGINE_INSTRUCTIONS,
+  ENGINE_LOOKED,
+  ENGINE_LOOKER,
+  ENGINE_WORK_ASKER,
+  ENGINE_WORKED,
+  ENGINE_WORKER,
+  engineLeave,
+  ENGINE_THINKER,
+  ENGINE_THOUGHT,
+  ENGINE_THOUGHT_REPLY,
 } from "./engine-fixture.ts";
 import { linkOnSimulator, opensInSafari, SAFARI } from "./link-tap.ts";
 import { instanceReads, ranOn } from "./openclaw-version.ts";
@@ -7540,232 +7548,6 @@ describe("the iOS app", () => {
     },
   );
 
-  it("F-662: iPhone chat keeps one closed activity line per run and shows a waiting question", async () => {
-    const completedTask = { id: `task-${lit(`agent:${MAIN_BOT}:show-your-work`)}` };
-    const { key } = await gatewayTask("pip", "Activity question");
-    const front = await protectedFront(Number(new URL(env.gateway).port));
-    onTestFinished(async () => {
-      await front.close();
-      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
-    });
-    await pairWritingPhone(front.url);
-
-    // Let Pip's live run get to its question while the phone checks the saved scripted run.
-    const sender = await operator("Activity question", [
-      "operator.read",
-      "operator.write",
-      "operator.questions",
-    ]);
-    onTestFinished(() => sender.close());
-    const { runId } = await sender.request<{ runId: string }>("chat.send", {
-      sessionKey: key,
-      message: "#read #ask #read",
-      idempotencyKey: key,
-    });
-
-    const line = { id: "run-line", text: "Worked.* · 2 actions.*" };
-    const reply = {
-      text: lit("I listed my workspace and read my instructions. Both steps are shown above."),
-    };
-    await steps("activity-closed", [
-      waitFor({ id: "home" }, 120_000),
-      ...openBotTasks(MAIN_BOT),
-      waitFor(completedTask, 60_000),
-      tap(completedTask),
-      waitFor(reply, 120_000),
-      scrollTo(line, "UP", TRANSCRIPT_SCROLL_MS),
-      still,
-      see(reply),
-      notSee({ id: "reply-ellipsis" }),
-      notSee({ id: "running" }),
-      notSee({ id: "action-line" }),
-      notSee({ id: "thought-line" }),
-    ]);
-    const closed = await layout();
-    expect(closed.get("run-line")).toHaveLength(1);
-    expect(closed.get("turn-user")![0]!.y2).toBeLessThanOrEqual(closed.get("run-line")![0]!.y1);
-    expect(closed.get("run-line")![0]!.y2).toBeLessThanOrEqual(closed.get("turn-bot")![0]!.y1);
-    await shoot("activity");
-    const viewport = closed.get("transcript")?.[0];
-    if (viewport && viewport.x2 - viewport.x1 === 375) {
-      await steps("activity-reopen", [
-        tap({ id: "back" }),
-        waitFor(completedTask, 60_000),
-        tap(completedTask),
-        waitFor(reply, 120_000),
-      ]);
-      textSize("accessibility-extra-extra-extra-large");
-      await steps("activity-largest-text", [
-        scrollTo({ id: "task-line" }, "UP", LARGEST_TEXT_SCROLL_MS),
-        scrollTo(line, "DOWN", LARGEST_TEXT_SCROLL_MS),
-        still,
-        see(line),
-      ]);
-      await shoot("activity-ax5");
-      textSize("large");
-      await steps("activity-normal-text", [scrollTo(line, "UP", TRANSCRIPT_SCROLL_MS), still]);
-    }
-    await steps("activity-open", [tap(line), waitFor({ id: "action-line" })]);
-    await shoot("activity-open");
-    await steps("activity-reclose", [tap(line), waitGone({ id: "action-line" }), see(line)]);
-
-    await sender.waitFor(
-      "the question from the live activity run",
-      (event) => {
-        const question = event.payload as { sessionKey?: string; runId?: string } | undefined;
-        return (
-          event.event === "question.requested" &&
-          question?.sessionKey === key &&
-          question.runId === runId
-        );
-      },
-      300_000,
-    );
-    await answered("activity-question", key, [
-      tap({ id: "back" }),
-      waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 60_000),
-      ...backToBots(),
-      waitFor({ id: "home" }, 120_000),
-      ...openBotTasks("pip"),
-      waitFor({ id: `task-${lit(key)}` }, 60_000),
-      tap({ id: `task-${lit(key)}` }),
-      waitFor({ id: "question-card" }, 120_000),
-      scrollTo(
-        { id: "question-title", text: lit("Which route should I plan for Saturday?") },
-        "DOWN",
-      ),
-      notSee({ id: "action-line" }),
-    ]);
-    await shoot("activity-question");
-  });
-
-  it("F-663: iPhone chat shows a waiting approval with activity closed", async ({ annotate }) => {
-    await firstRun("otto", annotate);
-    const { key } = await gatewayTask("otto", "Pending approval check");
-    const front = await protectedFront(Number(new URL(env.gateway).port));
-    onTestFinished(async () => {
-      await front.close();
-      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
-    });
-    await pairWritingPhone(front.url);
-    await steps("approval-chat", [
-      waitFor({ id: "home" }, 120_000),
-      ...openBotTasks("otto"),
-      waitFor({ id: `task-${lit(key)}` }, 60_000),
-      tap({ id: `task-${lit(key)}` }),
-      waitFor({ id: "composer-field" }, 120_000),
-    ]);
-    await answered("approval-pending", key, [
-      typeInto("composer-field", "#approve-once"),
-      still,
-      ...tapUntilShown(
-        { id: "send" },
-        { id: "(?:outgoing-accepted|outgoing-waiting|turn-user)" },
-        "Send the approval request",
-      ),
-      waitFor({ id: "action-line", text: ".*[Ww]aiting for approval.*" }, 180_000),
-      notSee({ id: "pending-approval" }),
-    ]);
-    await shootPostures("approval");
-  });
-
-  it("F-091 F-093 F-293 F-429 F-430 F-431: on iPhone, an action is a card the column's width that opens where it was tapped to its readable view, with Raw a tab further, stays open after leaving the task and coming back, and touch and hold copies exactly the result it shows", async () => {
-    const key = "agent:otto:disk-space";
-    // The seeded task's read of Otto's own instructions, as its card's line starts.
-    const read = "Read AGENTS\\.md.*";
-    type Row = { role?: string; toolCallId?: string; content?: unknown };
-    // What the gateway's history holds of the read's result: what the card shows and copies.
-    const received = await until("the read's result in history", async () => {
-      const rows =
-        (await gatewayCall<{ messages?: Row[] }>("chat.history", { sessionKey: key, limit: 40 }))
-          .messages ?? [];
-      const row = rows.find((m) => m.role === "toolResult" && m.toolCallId === "call_otto_read_1");
-      return row ? contentText(row.content) : undefined;
-    });
-    // Short enough that the card holds all of it, so what it copies is all of it.
-    expect(received.length).toBeGreaterThan(0);
-    expect(received.length).toBeLessThan(MAX_STEP_BODY_CHARS);
-    const readLine = async () =>
-      (await layout()).get("action-line")?.find((box) => /^Read AGENTS\.md/.test(box.text));
-    await steps("action-card", [
-      ...openBotTasks("otto"),
-      waitFor({ id: "bot-tasks-otto" }, 20_000),
-      tap({ id: `task-${lit(key)}` }),
-      waitFor({ id: "turn-bot" }, 60_000),
-      // From the title at the top, so that the line comes up from below: a line under the header's
-      // band counts as in view.
-      scrollTo({ id: "task-line" }, "UP", TRANSCRIPT_SCROLL_MS),
-      ...scrollToChat({ id: "run-line", text: ".*actions?.*" }, "DOWN", TRANSCRIPT_SCROLL_MS),
-      tap({ id: "run-line", text: ".*actions?.*" }),
-      scrollTo({ text: read }, "DOWN", TRANSCRIPT_SCROLL_MS),
-      still,
-      notSee({ id: "action-readable" }),
-    ]);
-    await shoot("action-closed");
-    const at = await layout();
-    const view = at.get("transcript")![0]!;
-    const closed = (await readLine())!;
-    // F-430: a card the column's width, never less than a touch target tall.
-    expect(closed.y2 - closed.y1).toBeGreaterThanOrEqual(TOUCH.taskRow);
-    expect(closed.x1).toBeLessThan(view.x1 + 24);
-    expect(closed.x2).toBeGreaterThan(view.x2 - 24);
-
-    // F-431: touch and hold offers Copy result, which copies exactly the result. A placeholder,
-    // read back first, makes a Copy that did nothing fail the check.
-    setPasteboard("action-copied", "Clawtrate action check: before Copy result");
-    await steps("action-hold", [{ longPressOn: { text: read } }, waitFor("Copy result", 10_000)]);
-    await shoot("action-hold");
-    await steps("action-copied", [
-      tap("Copy result"),
-      waitGone("Copy result", 10_000),
-      see({ id: "transcript" }),
-    ]);
-    expect(pasteboard()).toBe(received);
-
-    // F-293: a tap opens it in place, and the line stays where it was tapped.
-    await steps("action-open", [tap({ text: read })]);
-    const open = (await readLine())!;
-    expect(Math.abs(open.y1 - closed.y1)).toBeLessThanOrEqual(1);
-    await steps("action-readable", [
-      scrollTo({ id: "action-result" }, "DOWN"),
-      see({ id: "action-readable" }),
-    ]);
-    await shoot("action-open");
-
-    // F-093: Raw, what the gateway sent, with the call's ids.
-    await steps("action-raw", [
-      // From the task heading the seeded read's tabs sit in the transcript. Scrolling to Raw
-      // itself can stop behind the fixed header or the iOS status bar, which scrolls to the top.
-      scrollTo({ id: "task-line" }, "UP"),
-      still,
-      see({ id: "action-tab-readable", selected: true }),
-      tap({ id: "action-tab-raw", below: { id: "task-line" }, above: { id: "read-only" } }),
-      see({ id: "action-tab-raw", selected: true }),
-      waitFor({ id: "action-raw" }, 10_000),
-      scrollTo({ text: "call_otto_read_1" }, "DOWN"),
-      see({ text: "Identifiers" }),
-    ]);
-    await shoot("action-raw");
-
-    // F-429: leaving the task and coming back, it is still open, on Raw.
-    await steps("action-kept", [
-      tap({ id: "back" }),
-      waitFor({ id: "bot-tasks-otto" }, 20_000),
-      tap({ id: `task-${lit(key)}` }),
-      // The open card fills the screen, with the bot's words below it.
-      waitFor({ id: "action-line", text: read }, 60_000),
-      scrollTo({ text: "call_otto_read_1" }, "DOWN", TRANSCRIPT_SCROLL_MS),
-      see({ id: "action-raw" }),
-    ]);
-
-    await steps("action-home", [
-      tap({ id: "back" }),
-      waitFor({ id: "bot-tasks-otto" }, 20_000),
-      ...backToBots(),
-      waitFor({ id: "home" }, 20_000),
-    ]);
-  });
-
   it("F-095 F-433: on iPhone, the reply grows in its marked bubble, clears the marker when complete, and keeps interrupted text as Incomplete", async () => {
     const { key } = await gatewayTask("marlow", "Streaming reply");
     onTestFinished(() =>
@@ -12461,6 +12243,206 @@ describe("the iOS app", () => {
       } finally {
         textSize("large");
       }
+    },
+  );
+
+  it(
+    "on the engine: F-662: iPhone chat keeps one closed activity line per run and shows a waiting question",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const [briar] = await engineBots(url, credential, ["Briar"], ENGINE_WORKER);
+      const [thistle] = await engineBots(url, credential, ["Thistle"], ENGINE_WORK_ASKER);
+      onTestFinished(() => engineLeave(url, credential, thistle!));
+      const done = await engineTask(url, credential, briar!, "Show your work", "Show your work");
+      const asking = await engineTask(url, credential, thistle!, "Water the beds", "Bed question");
+      const completedTask = { id: `task-${done}` };
+      const line = { id: "run-line", text: "Worked.* · 2 actions.*" };
+      const reply = { text: lit(ENGINE_WORKED) };
+      launch({ fresh: true, engine: true });
+      await steps("engine-activity-closed", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${briar}` }, 60_000),
+        ...openBotTasks(briar!),
+        waitFor(completedTask, 60_000),
+        tap(completedTask),
+        waitFor(reply, 120_000),
+        scrollTo(line, "UP", TRANSCRIPT_SCROLL_MS),
+        still,
+        see(reply),
+        notSee({ id: "reply-ellipsis" }),
+        notSee({ id: "running" }),
+        notSee({ id: "action-line" }),
+        notSee({ id: "thought-line" }),
+      ]);
+      const closed = await layout();
+      expect(closed.get("run-line")).toHaveLength(1);
+      expect(closed.get("turn-user")![0]!.y2).toBeLessThanOrEqual(closed.get("run-line")![0]!.y1);
+      expect(closed.get("run-line")![0]!.y2).toBeLessThanOrEqual(closed.get("turn-bot")![0]!.y1);
+      await shoot("engine-activity");
+      await steps("engine-activity-open", [tap(line), waitFor({ id: "action-line" })]);
+      await shoot("engine-activity-open");
+      await steps("engine-activity-reclose", [
+        tap(line),
+        waitGone({ id: "action-line" }),
+        see(line),
+      ]);
+
+      // The other bot's run waits on its question: the card shows, its activity closed.
+      const bed = { id: "question-title", text: lit(ENGINE_BED) };
+      await steps("engine-activity-question", [
+        tap({ id: "back" }),
+        waitFor({ id: `bot-tasks-${briar}` }, 60_000),
+        ...backToBots(),
+        waitFor({ id: "home" }, 120_000),
+        ...openBotTasks(thistle!),
+        waitFor({ id: `task-${asking}` }, 60_000),
+        tap({ id: `task-${asking}` }),
+        waitFor({ id: "question-card" }, 120_000),
+        scrollTo(bed, "DOWN"),
+        notSee({ id: "action-line" }),
+      ]);
+      await shoot("engine-activity-question");
+      // Answered, so its turn ends and leaves nothing open.
+      await steps("engine-activity-question-answered", [
+        ...scrollToChat({ id: "question-option-A" }, "DOWN"),
+        tap({ id: "question-option-A" }),
+        waitFor({ id: "question-folded" }, 60_000),
+        waitGone({ id: "running" }, 120_000),
+      ]);
+    },
+  );
+
+  it(
+    "on the engine: F-663: iPhone chat shows a waiting approval with activity closed",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const [bracken] = await engineBots(url, credential, ["Bracken"], ENGINE_APPROVER);
+      // Its stop closes the approval with the turn.
+      onTestFinished(() => engineLeave(url, credential, bracken!));
+      const key = await engineTask(
+        url,
+        credential,
+        bracken!,
+        "Tidy the shed",
+        "Pending approval check",
+      );
+      launch({ fresh: true, engine: true });
+      await steps("engine-approval-chat", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${bracken}` }, 60_000),
+        ...openBotTasks(bracken!),
+        waitFor({ id: `task-${key}` }, 60_000),
+        tap({ id: `task-${key}` }),
+        waitFor({ id: "composer-field" }, 120_000),
+        // The engine doesn't link an approval to its action: the notice says it is waiting.
+        waitFor({ id: "pending-approval", text: "Waiting for approval" }, 180_000),
+        notSee({ id: "action-line" }),
+      ]);
+      await shootPostures("engine-approval");
+    },
+  );
+
+  it(
+    "on the engine: F-091 F-093 F-293 F-429 F-430 F-431: on iPhone, an action is a card the column's width that opens where it was tapped to its readable view, with Raw a tab further, stays open after leaving the task and coming back, and touch and hold copies exactly the result it shows",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const [yarrow] = await engineBots(url, credential, ["Yarrow"], ENGINE_LOOKER);
+      const key = await engineTask(
+        url,
+        credential,
+        yarrow!,
+        "Read your instructions",
+        "Instructions",
+      );
+      // The agent's read of the bot's instructions, as a command, as the card's line starts.
+      const read = ".*cat AGENTS\\.md.*";
+      const readLine = async () =>
+        (await layout()).get("action-line")?.find((box) => /cat AGENTS\.md/.test(box.text));
+      /** The result Raw shows, as one text. */
+      const rawResult = async () =>
+        ((await layout()).get("action-raw-block-text") ?? []).map((part) => part.text).join("\n");
+      launch({ fresh: true, engine: true });
+      await steps("engine-action-card", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${yarrow}` }, 60_000),
+        ...openBotTasks(yarrow!),
+        waitFor({ id: `bot-tasks-${yarrow}` }, 20_000),
+        tap({ id: `task-${key}` }),
+        waitFor({ text: lit(ENGINE_LOOKED) }, 120_000),
+        // From the top, so that the line comes up from below, clear of the header's band.
+        scrollTo({ id: "task-line" }, "UP", TRANSCRIPT_SCROLL_MS),
+        ...scrollToChat({ id: "run-line", text: ".*actions?.*" }, "DOWN", TRANSCRIPT_SCROLL_MS),
+        tap({ id: "run-line", text: ".*actions?.*" }),
+        scrollTo({ id: "action-line", text: read }, "DOWN", TRANSCRIPT_SCROLL_MS),
+        still,
+        notSee({ id: "action-readable" }),
+      ]);
+      await shoot("engine-action-closed");
+      const view = (await layout()).get("transcript")![0]!;
+      const closed = (await readLine())!;
+      // F-430: a card the column's width, never less than a touch target tall.
+      expect(closed.y2 - closed.y1).toBeGreaterThanOrEqual(TOUCH.taskRow);
+      expect(closed.x1).toBeLessThan(view.x1 + 24);
+      expect(closed.x2).toBeGreaterThan(view.x2 - 24);
+
+      // F-431: touch and hold offers Copy result, which copies exactly the result. A placeholder,
+      // read back first, makes a Copy that did nothing fail the check.
+      setPasteboard("engine-action-copied", "Clawtrate action check: before Copy result");
+      await steps("engine-action-hold", [
+        { longPressOn: { id: "action-line", text: read } },
+        waitFor("Copy result", 10_000),
+      ]);
+      await shoot("engine-action-hold");
+      await steps("engine-action-copied", [
+        tap("Copy result"),
+        waitGone("Copy result", 10_000),
+        see({ id: "transcript" }),
+      ]);
+      expect(pasteboard()).toBe(ENGINE_INSTRUCTIONS);
+
+      // F-293: a tap opens it in place, and the line stays where it was tapped.
+      await steps("engine-action-open", [tap({ id: "action-line", text: read })]);
+      const open = (await readLine())!;
+      expect(Math.abs(open.y1 - closed.y1)).toBeLessThanOrEqual(1);
+      await steps("engine-action-readable", [
+        scrollTo({ id: "action-result" }, "DOWN"),
+        see({ id: "action-readable" }),
+      ]);
+      await shoot("engine-action-open");
+
+      // F-093: Raw, the call and its result as the engine keeps them.
+      await steps("engine-action-raw", [
+        scrollTo({ id: "task-line" }, "UP"),
+        still,
+        see({ id: "action-tab-readable", selected: true }),
+        tap({ id: "action-tab-raw", below: { id: "task-line" } }),
+        see({ id: "action-tab-raw", selected: true }),
+        // Only Raw read from the engine's record holds the result; loading, refused and failed
+        // Raw have no block.
+        waitFor({ id: "action-raw-block-text" }, 30_000),
+      ]);
+      expect(await rawResult()).toContain(ENGINE_INSTRUCTIONS);
+      await shoot("engine-action-raw");
+
+      // F-429: leaving the task and coming back, it is still open, on Raw.
+      await steps("engine-action-kept", [
+        tap({ id: "back" }),
+        waitFor({ id: `bot-tasks-${yarrow}` }, 20_000),
+        tap({ id: `task-${key}` }),
+        waitFor({ id: "action-line", text: read }, 60_000),
+        scrollTo({ id: "action-raw-block-text" }, "DOWN", TRANSCRIPT_SCROLL_MS),
+        see({ id: "action-tab-raw", selected: true }),
+      ]);
+      expect(await rawResult()).toContain(ENGINE_INSTRUCTIONS);
     },
   );
 
