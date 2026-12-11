@@ -132,6 +132,9 @@ export const OFFERED: readonly AgentCommand[] = [
   { name: "review", kind: "command", description: "Review the changes" },
 ];
 
+/** The job of a bot whose agent reads its instructions, then won't run on the bot's model. */
+export const ENGINE_REFUSER = "Reads up, then stops short of the planting.";
+
 /** A question the agent asks, with the routes it offers. */
 export const ENGINE_ROUTE = "Which route should I plan for Saturday?";
 export const ENGINE_ROUTES = ["Lake loop", "Ridge trail", "Town walk"];
@@ -240,6 +243,14 @@ class LookedAgent extends ScriptedAgent {
       ],
     ],
   });
+  readonly #refuser = new ScriptedAgent({
+    turns: [
+      [
+        { type: "work", id: "read", kind: "command", title: "cat AGENTS.md", status: "completed" },
+        { type: "end", outcome: "failed", failure: { kind: "model_refused" } },
+      ],
+    ],
+  });
   readonly #asker = new ScriptedAgent({
     turns: ASKER_TURNS.map(([ask, reply]) => [ask, { type: "say", pieces: [reply] }]),
   });
@@ -259,6 +270,7 @@ class LookedAgent extends ScriptedAgent {
     const own = input?.instructions.split("The other bots here:")[0] ?? "";
     if (own.includes(ENGINE_TALKER)) return this.#talker.openSession(input);
     if (own.includes(ENGINE_DRAFTER)) return this.#drafter.openSession(input);
+    if (own.includes(ENGINE_REFUSER)) return this.#refuser.openSession(input);
     if (input !== undefined && own.includes(ENGINE_NOTER)) return noter(input);
     if (input !== undefined && own.includes(ENGINE_READER)) return reader(input);
     if (input !== undefined && own.includes(ENGINE_FILER)) return filer(input);
