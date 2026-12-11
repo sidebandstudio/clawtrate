@@ -122,17 +122,13 @@ export const ENGINE_CODE_WORDS = {
   forgetting: "Forgetting…",
 } as const;
 
-/**
- * On the engine, the connection screens' words: the machine the phone joined is named
- * (`machineName`), and another machine is joined by a code, never typed in.
- */
+/** On the engine, the connection screens' words, naming the machine (`phoneMachine`). */
 export const ENGINE_CONNECT_WORDS = {
   connecting: (name: string) => `Connecting to ${name}…`,
   useAnother: "Use another machine",
   anotherTitle: "Connect to another machine",
   cantReach: (name: string) => `Can't reach ${name}`,
   cantReachLine: "Clawtrate keeps trying. Your bots keep running there.",
-  /** What to check, by how the phone reaches the machine. */
   check: (name: string, tailscale: boolean) =>
     tailscale
       ? `Check that ${name} is on and connected to Tailscale.`

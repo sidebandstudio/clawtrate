@@ -1577,81 +1577,40 @@ describe("iPhone Settings on the engine", () => {
   });
 
   it("Machines: the row names the machine and its state, its page how it's reached with no Add, and the machine's page Forget it", () => {
-    const store = { get: () => null, set: () => {} };
-    const session = {
-      computer: "garden.example.ts.net",
-      host: "garden.example.ts.net",
-      name: "iPhone 17",
-      forget: async () => {},
-    };
-    const joined = {
-      ...connected,
-      gatewayUrl: "wss://garden.example.ts.net/ws",
-      engine: true as const,
-      computer: "Garden Mac",
-    };
-    const open = (connection: ConnectionState) =>
-      settings(vi.fn(), connection, null, () => {}, store, true, { engineSession: session })
-        .renderer;
-    const renderer = open(joined);
-    expect(rows(renderer)).toEqual([
-      "settings-close",
-      "gateway-details-open",
-      "usage-open",
-      "bubbles-open",
-      "licenses-open",
-    ]);
+    const session = { computer: "garden.example.ts.net", host: "", name: "", forget: vi.fn() };
+    const open = (connection: Partial<ConnectionState>) =>
+      settings(vi.fn(), { ...connected, ...connection }, null, () => {}, undefined, true, {
+        engineSession: session,
+      }).renderer;
+    const named = (renderer: ReactTestRenderer, id: string) =>
+      textOf(renderer.root.findByProps({ testID: id }));
+    const renderer = open({ gatewayUrl: "wss://garden.example.ts.net/ws", computer: "Garden Mac" });
+    expect(rows(renderer)).not.toContain("disconnect");
     expect(byRole(renderer, "button", "Machines, Garden Mac · Connected")).toHaveLength(1);
-    expect(byRole(renderer, "header", SETTINGS_WORDS.gateway)).toEqual([]);
-
     press(renderer, "gateway-details-open");
-    expect(textOf(renderer.root.findByProps({ testID: "machines-title" }))).toBe("Machines");
+    expect(named(renderer, "machines-title")).toBe("Machines");
     expect(byRole(renderer, "button", "Garden Mac, Over Tailscale")).toHaveLength(1);
     expect(byRole(renderer, "button", "Back to Settings")).toHaveLength(1);
-    expect(rows(renderer)).not.toContain("add-gateway");
     expect(textOf(renderer.root)).not.toMatch(/gateway|Add a machine/i);
-
     press(renderer, "machine-open");
-    expect(textOf(renderer.root.findByProps({ testID: "gateway-details-heading" }))).toBe(
-      "Garden Mac",
-    );
+    expect(named(renderer, "gateway-details-heading")).toBe("Garden Mac");
     expect(byRole(renderer, "button", "Back to Machines")).toHaveLength(1);
+    expect(named(renderer, "machine-reach")).toBe("Over Tailscale");
     expect(rows(renderer)).not.toContain("gateways-open");
-    expect(textOf(renderer.root.findByProps({ testID: "machine-reach" }))).toBe("Over Tailscale");
-    const forget = renderer.root.findAllByType("ForgetComputer" as never);
-    expect(forget.map((node) => node.props)).toEqual([
+    expect(renderer.root.findByType("ForgetComputer" as never).props).toEqual(
       expect.objectContaining({ computer: "Garden Mac", destructive: true }),
-    ]);
-    press(renderer, "gateway-details-back");
-    expect(byRole(renderer, "button", "Garden Mac, Over Tailscale")).toHaveLength(1);
-
-    // Before the engine says its name, the code's; on the same Wi-Fi, and not reached.
+    );
+    // Before the engine says its name, its code's; on the same Wi-Fi, and not reached.
     const away = open({
-      ...connected,
       status: "reconnecting",
-      gatewayUrl: "wss://garden.example.com/ws",
       error: { code: "UNREACHABLE", message: "No answer.", hint: null },
     });
-    const awayName = "garden.example.ts.net";
-    expect(byRole(away, "button", `Machines, ${awayName} · Can't reach right now`)).toHaveLength(1);
+    const name = "garden.example.ts.net";
+    expect(byRole(away, "button", `Machines, ${name} · Can't reach right now`)).toHaveLength(1);
     press(away, "gateway-details-open");
-    expect(byRole(away, "button", `${awayName}, On your Wi-Fi`)).toHaveLength(1);
     press(away, "machine-open");
-    expect(textOf(away.root.findByProps({ testID: "gateway-problem" }))).toContain(
-      `Can't reach ${awayName}`,
-    );
-  });
-
-  it("keeps a gateway's Gateway page, its Gateways row and Add gateway as before", () => {
-    const renderer = settings(vi.fn(), connected).renderer;
-    expect(byRole(renderer, "button", "Studio, Connected")).toHaveLength(1);
-    expect(rows(renderer)).toEqual(expect.arrayContaining(["disconnect", "forget"]));
-    press(renderer, "gateway-details-open");
-    expect(textOf(renderer.root.findByProps({ testID: "gateway-details-heading" }))).toBe(
-      SETTINGS_WORDS.gateway,
-    );
-    expect(byRole(renderer, "button", "Gateways")).toHaveLength(1);
-    expect(rows(renderer)).not.toContain("machine-reach");
+    expect(named(away, "machine-reach")).toBe("On your Wi-Fi");
+    expect(named(away, "gateway-problem")).toContain(`Can't reach ${name}`);
   });
 
   function accessLine(

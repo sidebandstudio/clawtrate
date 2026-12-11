@@ -395,11 +395,7 @@ export function connectView(
 
 export type EngineConnectView = "connecting" | "cant-reach" | "versions";
 
-/**
- * On the engine, which connection screen: different versions for a protocol refusal; connecting
- * while the first dial or the bots' load is under way; else can't reach, kept through the
- * client's own redials and a Try now (`unreached`) until it connects.
- */
+/** On the engine, which connection screen. Can't reach stays through redials (`unreached`). */
 export function engineConnectView(
   state: ClawtrateState,
   mismatch: ConnectionError | null,

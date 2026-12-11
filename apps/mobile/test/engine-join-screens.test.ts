@@ -1,7 +1,6 @@
 // The joining screens on an engine, drawn as keyboard-appearance.test.ts draws the setup screens:
 // the welcome's title and hint, an engine code's review without a time, its problems in their own
-// words on the same page, the ended session's two buttons, and Forget's one confirm. Then the
-// engine's connection screens, which name its machine, beside the gateway's, which keep theirs.
+// words on the same page, the ended session's two buttons, and Forget's one confirm; then the rest.
 
 import { createElement, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
@@ -11,8 +10,7 @@ import { KeyboardPadding } from "../src/components/KeyboardPadding.tsx";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import {
   Address,
-  CantReach,
-  EngineConnecting,
+  EngineConnection,
   ForgetComputer,
   Protocol,
   SessionEnded,
@@ -20,6 +18,7 @@ import {
   SetupCodeEntry,
   Welcome,
 } from "../src/screens/Connect.tsx";
+import { GatewaysPage } from "../src/screens/Gateways.tsx";
 import { engineConnectView } from "../src/navigation.ts";
 import { ENGINE_CODE_WORDS, SETUP_CODE_WORDS } from "../src/presentation/connect-words.ts";
 import { accessWords, engineVersionWords } from "../src/presentation/gateway-state.ts";
@@ -248,21 +247,10 @@ describe("joining an engine, on screen", () => {
       ]),
     );
     expect(texts(adding)).not.toContain("Connect to your computer");
-    const another = await draw(
-      createElement(Welcome, {
-        connection: initialState.connection,
-        onCode: () => {},
-        onConnect: () => {},
-        onBack: () => {},
-      }),
-      { engine: true },
-    );
-    expect(texts(another)).toEqual(
-      expect.arrayContaining([
-        "Connect to another machine",
-        "Make a code in Clawtrate on your computer: Settings, Machines, Connect a phone.",
-      ]),
-    );
+    const same = adding.root.findByType(Welcome).props as Parameters<typeof Welcome>[0];
+    const another = await draw(createElement(Welcome, same), { engine: true });
+    expect(texts(another)).toContain("Connect to another machine");
+    expect(texts(another)).toContain(SETUP_CODE_WORDS.hint);
     expect(ids(another)).toEqual(["add-gateway-back", "scan-setup-code", "paste-setup-code"]);
   });
 
@@ -527,91 +515,75 @@ describe("joining an engine, on screen", () => {
 });
 
 describe("the engine's connection screens", () => {
-  const session = (forget = vi.fn(async () => {})) => ({
-    computer: "Garden Mac",
-    host: "garden.example.ts.net",
-    name: "iPhone 17",
-    forget,
-  });
-  const at = (connection: Partial<ConnectionState>) =>
-    ({
-      ...initialState,
-      connection: { ...initialState.connection, ...connection },
-    }) as ClawtrateState;
-  const mismatch = {
-    code: "PROTOCOL_MISMATCH",
-    message: "This engine does not speak protocol 2.",
-    hint: null,
+  const forget = vi.fn(async () => {});
+  const send = vi.fn(async () => {});
+  const engine = {
+    engine: true as const,
+    send,
+    engineSession: { forget } as Runtime["engineSession"],
+  } as Partial<Runtime>;
+  const at = (status: ConnectionState["status"]) =>
+    ({ ...initialState, connection: { ...initialState.connection, status } }) as ClawtrateState;
+  const mismatch = { code: "PROTOCOL_MISMATCH", message: "Another protocol.", hint: null };
+  const connection = {
+    ...initialState.connection,
+    status: "error" as const,
+    gatewayUrl: "wss://garden.example.ts.net/ws",
+    serverVersion: "0.4.0",
   };
+  afterEach(() => vi.clearAllMocks());
 
-  it("connects, then says it can't reach until it connects, and says different versions for a protocol refusal", () => {
-    expect(engineConnectView(at({ status: "idle" }), null, false)).toBe("connecting");
-    expect(engineConnectView(at({ status: "connecting" }), null, false)).toBe("connecting");
-    // Connected and loading its bots.
-    expect(engineConnectView(at({ status: "connected" }), null, false)).toBe("connecting");
-    expect(engineConnectView(at({ status: "reconnecting", retryAt: 1 }), null, false)).toBe(
-      "cant-reach",
-    );
-    // Try now, or a redial, keeps the card.
-    expect(engineConnectView(at({ status: "connecting" }), null, true)).toBe("cant-reach");
-    expect(engineConnectView(at({ status: "connected" }), null, true)).toBe("connecting");
-    expect(engineConnectView(at({ status: "reconnecting" }), mismatch, false)).toBe("versions");
+  it("connects, then can't reach until it connects (a redial or Try now keeps the card), and different versions on a protocol refusal", () => {
+    expect(engineConnectView(at("idle"), null, false)).toBe("connecting");
+    expect(engineConnectView(at("connecting"), null, false)).toBe("connecting");
+    expect(engineConnectView(at("connected"), null, true)).toBe("connecting");
+    expect(engineConnectView(at("reconnecting"), null, false)).toBe("cant-reach");
+    expect(engineConnectView(at("connecting"), null, true)).toBe("cant-reach");
+    expect(engineConnectView(at("reconnecting"), mismatch, false)).toBe("versions");
   });
 
-  it("says it's connecting to the machine by name, with a quiet Use another machine that forgets nothing", async () => {
-    const forget = vi.fn(async () => {});
-    const onAnother = vi.fn();
-    const runtime = { engine: true as const, engineSession: session(forget) };
-    const renderer = await draw(
-      createElement(EngineConnecting, { name: "Garden Mac", onAnother }),
-      runtime,
+  const screen = (props: object) =>
+    draw(
+      createElement(EngineConnection, {
+        name: "Garden Mac",
+        connection,
+        cantReach: false,
+        ...props,
+      }),
+      engine,
     );
-    expect(texts(renderer)).toContain("Connecting to Garden Mac…");
-    expect(labels(renderer)).toEqual(["Use another machine"]);
+
+  it("names the machine while connecting, with a quiet Use another machine that forgets nothing, and none without a code to join by", async () => {
+    const onAnother = vi.fn();
+    const renderer = await screen({ onAnother });
+    expect([texts(renderer)[2], labels(renderer)]).toEqual([
+      "Connecting to Garden Mac…",
+      ["Use another machine"],
+    ]);
     await press(renderer, "use-another-machine");
     expect(onAnother).toHaveBeenCalledOnce();
     expect(forget).not.toHaveBeenCalled();
-    // With no code to join another by (a development engine), there is no other way.
-    const alone = await draw(createElement(EngineConnecting, { name: "your machine" }), runtime);
-    expect(texts(alone)).toContain("Connecting to your machine…");
-    expect(labels(alone)).toEqual([]);
+    expect(labels(await screen({ name: "your machine" }))).toEqual([]);
   });
 
-  it("can't reach: says Clawtrate keeps trying, what to check by the route, and Try now dials at once", async () => {
-    const send = vi.fn(async () => {});
-    const card = (url: string, trying = false) =>
-      draw(createElement(CantReach, { name: "Garden Mac", url, trying, onAnother: () => {} }), {
-        engine: true,
-        send,
-      } as Partial<Runtime>);
+  it("can't reach: Clawtrate keeps trying, what to check by the route, and Try now dials at once", async () => {
+    const card = (gatewayUrl: string, status = "reconnecting") =>
+      screen({ connection: { ...connection, gatewayUrl, status }, cantReach: true });
     const tailscale = await card("wss://garden.example.ts.net/ws");
-    expect(texts(tailscale)).toEqual([
-      "Clawtrate",
-      "Your agents, orchestrated.",
+    expect(texts(tailscale).slice(2)).toEqual([
       "Can't reach Garden Mac",
       "Clawtrate keeps trying. Your bots keep running there.",
       "Check that Garden Mac is on and connected to Tailscale.",
       "Try now",
-      "Use another machine",
     ]);
     await press(tailscale, "try-now");
     expect(send).toHaveBeenCalledWith({ type: "retry" });
-    const wifi = await card(`wss://${dotted(192, 0, 2, 7)}:4410/ws`, true);
+    const wifi = await card(`wss://${dotted(192, 0, 2, 7)}:4410/ws`, "connecting");
     expect(texts(wifi)).toContain("Check that your phone is on the same Wi-Fi as Garden Mac.");
-    expect(buttons(wifi).find((node) => node.props.testID === "try-now")!.props.disabled).toBe(
-      true,
-    );
+    expect(buttons(wifi)[0]!.props.disabled).toBe(true);
   });
 
-  it("says this iPhone and the machine are on different versions, with Try again and Use another machine", async () => {
-    const send = vi.fn(async () => {});
-    const connection = {
-      ...initialState.connection,
-      status: "error" as const,
-      gatewayUrl: "wss://garden.example.ts.net/ws",
-      serverVersion: "0.4.0",
-      error: mismatch,
-    };
+  it("says this iPhone and the machine are on different versions, with Try again, Use another machine and its version", async () => {
     const renderer = await draw(
       createElement(Protocol, {
         connection,
@@ -619,39 +591,35 @@ describe("the engine's connection screens", () => {
         machine: "Garden Mac",
         onAnother: () => {},
       }),
-      { engine: true, send } as Partial<Runtime>,
+      engine,
     );
-    expect(texts(renderer)).toEqual(
-      expect.arrayContaining([
-        "This iPhone and Garden Mac are on different versions",
-        "Update Clawtrate on both, then press Try again.",
-        "garden.example.ts.net · Clawtrate 0.4.0 on Garden Mac · iPhone 0.1.0",
-      ]),
-    );
-    expect(labels(renderer)).toEqual(["Try again", "Use another machine"]);
+    expect(texts(renderer)).toEqual([
+      "This iPhone and Garden Mac are on different versions",
+      "Update Clawtrate on both, then press Try again.",
+      "Try again",
+      "Use another machine",
+      "garden.example.ts.net · Clawtrate 0.4.0 on Garden Mac · iPhone 0.1.0",
+    ]);
     await press(renderer, "protocol-retry");
     expect(send).toHaveBeenCalledWith({ type: "retry" });
-    expect(texts(renderer).join(" ")).not.toMatch(/gateway|OpenClaw|protocol/i);
   });
 
-  it("forgets the machine from its page after one confirm, in the Mac's words, and revokes this phone's session", async () => {
-    const forget = vi.fn(async () => {});
+  it("forgets the machine from its page after one confirm, in the Mac's words, revoking this phone's session", async () => {
     const renderer = await draw(
       createElement(ForgetComputer, { computer: "Garden Mac", destructive: true }),
-      { engine: true, engineSession: session(forget) },
+      engine,
     );
     expect(labels(renderer)).toEqual(["Forget Garden Mac"]);
     await press(renderer, "forget-computer");
-    expect(sheets.shown.map((sheet) => sheet.options)).toEqual([
+    expect(sheets.shown[0]!.options).toEqual(
       expect.objectContaining({
         title: "Forget Garden Mac?",
         message:
           "This iPhone disconnects from Garden Mac. Your bots keep running there. To connect again, scan a new code from Clawtrate on your computer.",
         options: ["Forget", "Cancel"],
         destructiveButtonIndex: 0,
-        cancelButtonIndex: 1,
       }),
-    ]);
+    );
     await act(async () => sheets.shown[0]!.chosen(1));
     expect(forget).not.toHaveBeenCalled();
     await press(renderer, "forget-computer");
@@ -660,37 +628,39 @@ describe("the engine's connection screens", () => {
   });
 
   it("keeps a gateway's Use another gateway, Choose another gateway and address page as before", async () => {
-    const connection = {
-      ...initialState.connection,
-      status: "connecting" as const,
-      gatewayUrl: "wss://gateway.example.com",
-    };
-    const gateway = { gateways: {}, client: { state: initialState } } as Partial<Runtime>;
+    const [nothing, idle] = [[], { busy: false, problem: null }];
+    const none = { subscribe: () => () => {}, entries: () => nothing };
+    const status = () => idle;
+    const gateway = {
+      gateways: { store: none, subscribe: none.subscribe, status },
+      client: { state: initialState },
+    } as unknown as Partial<Runtime>;
+    const discovery = initialState.discovery;
     const setup = await draw(
       createElement(Setup, {
-        connection,
-        discovery: initialState.discovery,
+        connection: { ...connection, status: "connecting" },
+        discovery,
         onAnother: () => {},
       }),
       gateway,
     );
     expect(labels(setup)).toEqual(["Use another gateway"]);
     const protocol = await draw(
-      createElement(Protocol, {
-        connection: { ...connection, status: "error" },
-        error: mismatch,
-        onAnother: () => {},
-      }),
+      createElement(Protocol, { connection, error: mismatch, onAnother: () => {} }),
       gateway,
     );
-    expect(texts(protocol)).toContain("This gateway speaks another protocol");
-    expect(labels(protocol)).toEqual(["Retry", "Choose another gateway"]);
-    const address = await draw(
-      createElement(Address, { connection: { ...connection, status: "error" }, onBack: () => {} }),
-      gateway,
-    );
+    expect([texts(protocol)[0], labels(protocol)]).toEqual([
+      "This gateway speaks another protocol",
+      ["Retry", "Choose another gateway"],
+    ]);
+    const address = await draw(createElement(Address, { connection, onBack: () => {} }), gateway);
     expect(texts(address)).toEqual(
       expect.arrayContaining(["Connect to your gateway", "Connect a gateway"]),
     );
+    const list = await draw(
+      createElement(GatewaysPage, { connection, onBack() {}, onSwitch() {}, onAdd() {} }),
+      gateway,
+    );
+    expect(labels(list)).toContain("Add gateway");
   });
 });

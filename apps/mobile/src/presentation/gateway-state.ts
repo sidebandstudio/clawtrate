@@ -103,13 +103,11 @@ export const SETTINGS_WORDS = {
 /** Settings › Machines on the engine, in the Mac's names. */
 export const MACHINE_WORDS = {
   machines: "Machines",
-  /** The Settings row's line. */
   line: (name: string, connected: boolean) =>
     `${name} · ${connected ? "Connected" : "Can't reach right now"}`,
   backToSettings: "Back to Settings",
   backToMachines: "Back to Machines",
   forget: (name: string) => `Forget ${name}`,
-  forgetting: (name: string) => `Forgetting ${name}`,
   forgetTitle: (name: string) => `Forget ${name}?`,
   forgetMessage: (name: string) =>
     `This iPhone disconnects from ${name}. Your bots keep running there. To connect again, scan a new code from Clawtrate on your computer.`,
@@ -117,10 +115,7 @@ export const MACHINE_WORDS = {
   loadFailed: "Couldn't load your machines. Press Try again.",
 } as const;
 
-/**
- * On the engine, the machine as the screens name it (`machineName`): as it named itself when it
- * let this phone in, else as the code this phone joined by named it.
- */
+/** On the engine, the machine's name (`machineName`): its own once it let this phone in, else its code's. */
 export function phoneMachine(
   connection: Pick<ConnectionState, "computer">,
   session?: { computer: string },

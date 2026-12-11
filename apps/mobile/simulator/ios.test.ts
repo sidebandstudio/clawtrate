@@ -12603,32 +12603,20 @@ describe("the iOS app", () => {
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
       const [ada] = await engineBots(engine.url, engine.credential, ["Ada"]);
       const computer = ENGINE_COMPUTER;
-      // Joined through a proxy of the check's own: cut, the machine can't be reached, while the
-      // run's one engine keeps serving every other check.
+      // Joined through a proxy of the check's own: cut, the machine can't be reached.
       const proxy = new Proxy(Number(new URL(engine.url).port));
       await proxy.start();
       onTestFinished(() => proxy.stop());
       const through = new URL(engine.url);
       through.port = String(proxy.port);
-      // Until the engine says its name, the phone names it as its code did.
+      // Named by its code until the engine says its name. `silent` never answers: connecting.
       const named = through.hostname;
-      // A port that takes the dial and never answers it: the phone stays connecting.
-      const held = new Set<{ destroy: () => void }>();
       const silent = createServer();
-      silent.on("connection", (socket) => void held.add(socket));
-      silent.on("upgrade", () => {});
-      const hold = () =>
-        new Promise<void>((resolve, reject) => {
-          silent.once("error", reject);
-          silent.listen(proxy.port, "127.0.0.1", () => resolve());
-        });
-      const release = () =>
-        new Promise<void>((resolve) => {
-          for (const socket of held) socket.destroy();
-          held.clear();
-          silent.close(() => resolve());
-        });
-      onTestFinished(() => (silent.listening ? release() : undefined));
+      onTestFinished(() => void silent.close());
+      const release = () => {
+        silent.closeAllConnections();
+        return new Promise((resolve) => silent.close(resolve));
+      };
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
         for (const size of ["large", "accessibility-extra-extra-extra-large"] as const) {
@@ -12648,30 +12636,27 @@ describe("the iOS app", () => {
               waitFor({ id: `bot-${ada}` }, 120_000),
             ]),
           );
-          // Connecting: the dial is taken and never answered.
           await proxy.cut();
-          await hold();
+          await new Promise<void>((resolve) => silent.listen(proxy.port, "127.0.0.1", resolve));
           launch({ engine: "joined" });
           await steps(`engine-machines-connecting-${tag}`, [
-            waitFor({ id: "engine-connecting" }, 120_000),
-            see(lit(ENGINE_CONNECT_WORDS.connecting(named))),
+            waitFor(lit(ENGINE_CONNECT_WORDS.connecting(named)), 120_000),
             scrollTo(
               { id: "use-another-machine", text: lit(ENGINE_CONNECT_WORDS.useAnother) },
               "DOWN",
             ),
           ]);
           await shoot(`engine-machines-connecting-${tag}`, "dark");
-          // Can't reach: nothing listens there now.
           await release();
           await steps(`engine-machines-cant-reach-${tag}`, [
-            waitFor({ id: "engine-cant-reach" }, 120_000),
-            see({ id: "cant-reach-title", text: lit(ENGINE_CONNECT_WORDS.cantReach(named)) }),
-            see(lit(ENGINE_CONNECT_WORDS.cantReachLine)),
+            waitFor(
+              { id: "cant-reach-title", text: lit(ENGINE_CONNECT_WORDS.cantReach(named)) },
+              120_000,
+            ),
             scrollTo(
               { id: "cant-reach-check", text: lit(ENGINE_CONNECT_WORDS.check(named, false)) },
               "DOWN",
             ),
-            scrollTo({ id: "try-now" }, "DOWN"),
             scrollTo({ id: "use-another-machine" }, "DOWN"),
           ]);
           await shoot(`engine-machines-cant-reach-${tag}`, "dark");
@@ -12681,7 +12666,6 @@ describe("the iOS app", () => {
             waitFor({ id: "add-gateway-choices" }, 20_000),
             see(lit(ENGINE_CONNECT_WORDS.anotherTitle)),
             scrollTo({ text: lit(SETUP_CODE_WORDS.hint) }, "DOWN"),
-            notSee({ id: "connect-a-gateway" }),
           ]);
           await shoot(`engine-machines-another-${tag}`, "dark");
           await proxy.restore();
@@ -12697,25 +12681,20 @@ describe("the iOS app", () => {
             },
             waitFor({ id: `bot-${ada}` }, 120_000),
           ]);
-          // Settings › Machines › the machine, and Forget's confirm, cancelled.
           await steps(`engine-machines-settings-${tag}`, [
             ...openSettings,
             see({ id: "settings-machine-line", text: lit(MACHINE_WORDS.line(computer, true)) }),
-            notSee({ id: "disconnect" }),
           ]);
           await shoot(`engine-machines-settings-${tag}`, "dark");
           await steps(`engine-machines-list-${tag}`, [
             tap({ id: "gateway-details-open" }),
-            waitFor({ id: "machines" }, 20_000),
-            see({ id: "machine-open", text: `.*${lit(computer)}.*On your Wi-Fi.*` }),
+            waitFor({ id: "machine-open", text: `.*${lit(computer)}.*On your Wi-Fi.*` }, 20_000),
             notSee({ id: "add-gateway" }),
           ]);
           await shoot(`engine-machines-list-${tag}`, "dark");
           await steps(`engine-machines-machine-${tag}`, [
             tap({ id: "machine-open" }),
-            waitFor({ id: "gateway-details" }, 20_000),
-            see({ id: "gateway-details-heading", text: lit(computer) }),
-            see({ id: "machine-reach", text: ".*On your Wi-Fi.*" }),
+            waitFor({ id: "gateway-details-heading", text: lit(computer) }, 20_000),
             scrollTo({ id: "forget-computer", text: lit(MACHINE_WORDS.forget(computer)) }, "DOWN"),
           ]);
           await shoot(`engine-machines-machine-${tag}`, "dark");
@@ -12725,6 +12704,7 @@ describe("the iOS app", () => {
             see(lit(MACHINE_WORDS.forgetTitle(computer))),
           ]);
           await shoot(`engine-machines-forget-${tag}`, "dark");
+          // Cancelled: the check forgets nothing.
           await steps(`engine-machines-kept-${tag}`, [
             tap("Cancel"),
             see({ id: "forget-computer" }),

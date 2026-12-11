@@ -256,9 +256,11 @@ function GatewayDetails({
             <SettingsDivider />
             <NameValueRow
               style={factPadding}
-              label={engine ? W.version : "Software"}
+              label={engineSession ? W.version : "Software"}
               labelProps={{ ...factLabel, testID: "gateway-version-label" }}
-              value={redact(engine ? engineVersionWords(connection.serverVersion ?? "") : server)}
+              value={redact(
+                engineSession ? engineVersionWords(connection.serverVersion ?? "") : server,
+              )}
               valueProps={{ testID: "gateway-version", selectable: true }}
             />
           </>
@@ -713,21 +715,13 @@ export function Settings({
       </ScrollView>
     </ScreenFrame>
   );
-  const backLabel = engine
-    ? page === "gateway"
-      ? M.backToMachines
-      : M.backToSettings
-    : page === "gateways"
-      ? "Back to Gateway"
-      : W.title;
+  const backLabel: Partial<Record<Page, string>> = engine
+    ? { gateway: M.backToMachines, gateways: M.backToSettings }
+    : { gateways: "Back to Gateway" };
   const backAction = usage
     ? barBack(usage.botId === null ? W.title : USAGE_TITLE, backFromUsage, "usage-back")
     : detail
-      ? barBack(
-          page === "gateway" || page === "gateways" ? backLabel : W.title,
-          () => goBack(),
-          detail.back,
-        )
+      ? barBack((page && backLabel[page]) ?? W.title, () => goBack(), detail.back)
       : null;
   const content = (
     <View

@@ -34,8 +34,7 @@ import { HISTORY_BACK } from "./presentation/routines.ts";
 import { Chat, NoChat } from "./screens/Chat.tsx";
 import {
   Address,
-  CantReach,
-  EngineConnecting,
+  EngineConnection,
   Pairing,
   Protocol,
   SessionEnded,
@@ -392,13 +391,11 @@ function Screens({
               onAnother={onAnother}
             />
           );
-        if (engineView === "connecting")
-          return <EngineConnecting name={machine} onAnother={onAnother} />;
         return (
-          <CantReach
+          <EngineConnection
             name={machine}
-            url={connection.gatewayUrl}
-            trying={connection.status === "connecting"}
+            connection={connection}
+            cantReach={engineView === "cant-reach"}
             onAnother={onAnother}
           />
         );

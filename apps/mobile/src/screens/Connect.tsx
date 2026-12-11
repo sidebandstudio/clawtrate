@@ -434,11 +434,7 @@ export function ForgetComputer({
       },
     );
   const action = {
-    label: destructive
-      ? (forgetting ? M.forgetting : M.forget)(computer)
-      : forgetting
-        ? E.forgetting
-        : E.forget,
+    label: forgetting ? E.forgetting : destructive ? M.forget(computer) : E.forget,
     busy: forgetting,
     disabled: disabled || forgetting,
     testID: "forget-computer",
@@ -454,7 +450,6 @@ export function ForgetComputer({
   );
 }
 
-/** On the engine, the quiet way to another machine: a code, and the one in use until it joins. */
 function UseAnotherMachine({ onPress }: { onPress: () => void }) {
   return (
     <Button
@@ -467,73 +462,49 @@ function UseAnotherMachine({ onPress }: { onPress: () => void }) {
   );
 }
 
-/** On the engine, while the first dial or the bots' load is under way. */
-export function EngineConnecting({
+/** On the engine, before its bots show: connecting, or the Mac's panel 7 in the phone's parts. */
+export function EngineConnection({
   name,
+  connection,
+  cantReach,
   onAnother,
 }: {
   name: string;
-  onAnother?: (() => void) | undefined;
-}) {
-  return (
-    <Column testID="engine-connecting">
-      <Brand />
-      <Txt accessibilityRole="header" weight="medium" style={{ textAlign: "center" }}>
-        {EC.connecting(name)}
-      </Txt>
-      {onAnother && <UseAnotherMachine onPress={onAnother} />}
-    </Column>
-  );
-}
-
-/**
- * On the engine, the machine can't be reached (the Mac's panel 7, drawn with the phone's card and
- * buttons): the client keeps trying by itself, and Try now dials at once.
- */
-export function CantReach({
-  name,
-  url,
-  trying,
-  onAnother,
-}: {
-  name: string;
-  url: string | null;
-  /** A dial is under way. */
-  trying: boolean;
+  connection: ConnectionState;
+  cantReach: boolean;
   onAnother?: (() => void) | undefined;
 }) {
   const { send } = useRuntime();
   const { c } = useTheme();
+  const card = { backgroundColor: c["bg-bubble"], borderRadius: 16, padding: S["space-4"] };
   return (
-    <Column testID="engine-cant-reach">
+    <Column testID={cantReach ? "engine-cant-reach" : "engine-connecting"}>
       <Brand />
-      <View
-        accessibilityRole="alert"
-        style={{
-          backgroundColor: c["bg-bubble"],
-          borderRadius: 16,
-          padding: S["space-4"],
-          gap: S["space-2"],
-        }}
-      >
-        <Txt testID="cant-reach-title" weight="medium">
-          {EC.cantReach(name)}
+      {cantReach ? (
+        <View accessibilityRole="alert" style={{ ...card, gap: S["space-2"] }}>
+          <Txt testID="cant-reach-title" weight="medium">
+            {EC.cantReach(name)}
+          </Txt>
+          <Txt size={S["text-md"]}>{EC.cantReachLine}</Txt>
+          <Txt testID="cant-reach-check" size={S["text-sm"]} color="text-muted">
+            {EC.check(name, overTailscale(connection.gatewayUrl))}
+          </Txt>
+          <Button
+            label={EC.tryNow}
+            variant="primary"
+            small
+            busy={connection.status === "connecting"}
+            disabled={connection.status === "connecting"}
+            onPress={() => void send({ type: "retry" }).catch(() => {})}
+            testID="try-now"
+            style={{ alignSelf: "flex-start", marginTop: S["space-2"] }}
+          />
+        </View>
+      ) : (
+        <Txt accessibilityRole="header" weight="medium" style={{ textAlign: "center" }}>
+          {EC.connecting(name)}
         </Txt>
-        <Txt size={S["text-md"]}>{EC.cantReachLine}</Txt>
-        <Txt testID="cant-reach-check" size={S["text-sm"]} color="text-muted">
-          {EC.check(name, overTailscale(url))}
-        </Txt>
-        <Button
-          label={EC.tryNow}
-          variant="primary"
-          small
-          busy={trying}
-          disabled={trying}
-          onPress={() => void send({ type: "retry" }).catch(() => {})}
-          testID="try-now"
-          style={{ alignSelf: "flex-start", marginTop: S["space-2"] }}
-        />
-      </View>
+      )}
       {onAnother && <UseAnotherMachine onPress={onAnother} />}
     </Column>
   );
