@@ -38,7 +38,7 @@
   - status
   - button "This Mac, running." [expanded]
   - button "Settings"
-  - menu "Computer and settings":
+  - menu "Machine and settings":
     - strong: This Mac
     - text: Running
     - separator

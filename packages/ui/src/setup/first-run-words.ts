@@ -1,6 +1,7 @@
 // The words of the engine's first-run page, "What your bots run on". `where` is the computer the
 // bots run on as the app says it: "this Mac", "this PC", or the computer's name.
 import type { AgentInstallEnd, EngineAgentKind } from "@clawtrate/core";
+import { atStart } from "../format.ts";
 
 type Failure = Extract<AgentInstallEnd, { result: "failed" }>["reason"];
 
@@ -40,7 +41,9 @@ export const FIRST_RUN_WORDS = {
   notHere: (where: string) => `Not on ${where}.`,
   planNotHere: (plan: string, where: string) => `${plan}. Not on ${where}.`,
   notSignedIn: "Not signed in",
-  unreachable: (name: string) => `This computer won't let Clawtrate reach ${name}'s sign-in.`,
+  /** `where`: the machine the agent runs on, as `notHere` names it. */
+  unreachable: (name: string, where: string) =>
+    `${atStart(where)} won't let Clawtrate reach ${name}'s sign-in.`,
   unchecked: (name: string) => `Couldn't check ${name}.`,
   ready: "Ready",
   setUp: "Set up",

@@ -295,6 +295,19 @@ export function resultView(
       };
     case "answered": {
       const partial = partialCleanup(outcome);
+      // On the engine, a bot deleted for good says where its folder went, and nothing more.
+      if (on !== undefined && outcome.deleteFiles && !partial && outcome.listed === false)
+        return outcome.folder === "deleted"
+          ? { title: `${name} is deleted, with its folder`, tone: null, lines: [], check: false }
+          : {
+              title: `${name} is deleted`,
+              tone: null,
+              lines:
+                outcome.folder === "trash"
+                  ? [{ text: `Its folder is in the Trash on ${on}.` }]
+                  : [],
+              check: false,
+            };
       const lines: ResultLine[] = [listed];
       // Asked to keep them, the gateway can still finish an earlier delete's choice: said first.
       const trashed =
