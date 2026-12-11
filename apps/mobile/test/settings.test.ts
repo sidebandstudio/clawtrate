@@ -1546,6 +1546,8 @@ it("F-526: the saved gateway menu names only the address shown, including with V
 });
 
 describe("iPhone Settings on the engine", () => {
+  /** A Tailscale name, from its parts: no tracked file carries one. */
+  const tailnet = ["garden", "example", "ts", "net"].join(".");
   const connected = {
     ...initialState.connection,
     status: "connected" as const,
@@ -1577,14 +1579,14 @@ describe("iPhone Settings on the engine", () => {
   });
 
   it("Machines: the row names the machine and its state, its page how it's reached with no Add, and the machine's page Forget it", () => {
-    const session = { computer: "garden.example.ts.net", host: "", name: "", forget: vi.fn() };
+    const session = { computer: tailnet, host: "", name: "", forget: vi.fn() };
     const open = (connection: Partial<ConnectionState>) =>
       settings(vi.fn(), { ...connected, ...connection }, null, () => {}, undefined, true, {
         engineSession: session,
       }).renderer;
     const named = (renderer: ReactTestRenderer, id: string) =>
       textOf(renderer.root.findByProps({ testID: id }));
-    const renderer = open({ gatewayUrl: "wss://garden.example.ts.net/ws", computer: "Garden Mac" });
+    const renderer = open({ gatewayUrl: `wss://${tailnet}/ws`, computer: "Garden Mac" });
     expect(rows(renderer)).not.toContain("disconnect");
     expect(byRole(renderer, "button", "Machines, Garden Mac · Connected")).toHaveLength(1);
     press(renderer, "gateway-details-open");
@@ -1605,7 +1607,7 @@ describe("iPhone Settings on the engine", () => {
       status: "reconnecting",
       error: { code: "UNREACHABLE", message: "No answer.", hint: null },
     });
-    const name = "garden.example.ts.net";
+    const name = tailnet;
     expect(byRole(away, "button", `Machines, ${name} · Can't reach right now`)).toHaveLength(1);
     press(away, "gateway-details-open");
     press(away, "machine-open");

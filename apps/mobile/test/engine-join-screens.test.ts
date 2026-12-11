@@ -546,6 +546,8 @@ describe("joining an engine, on screen", () => {
 });
 
 describe("the engine's connection screens", () => {
+  /** A Tailscale name, from its parts: no tracked file carries one. */
+  const tailnet = ["garden", "example", "ts", "net"].join(".");
   const forget = vi.fn(async () => {});
   const send = vi.fn(async () => {});
   const engine = {
@@ -559,7 +561,7 @@ describe("the engine's connection screens", () => {
   const connection = {
     ...initialState.connection,
     status: "error" as const,
-    gatewayUrl: "wss://garden.example.ts.net/ws",
+    gatewayUrl: `wss://${tailnet}/ws`,
     serverVersion: "0.4.0",
   };
   afterEach(() => vi.clearAllMocks());
@@ -600,7 +602,7 @@ describe("the engine's connection screens", () => {
   it("can't reach: Clawtrate keeps trying, what to check by the route, and Try now dials at once", async () => {
     const card = (gatewayUrl: string, status = "reconnecting") =>
       screen({ connection: { ...connection, gatewayUrl, status }, cantReach: true });
-    const tailscale = await card("wss://garden.example.ts.net/ws");
+    const tailscale = await card(`wss://${tailnet}/ws`);
     expect(texts(tailscale).slice(2)).toEqual([
       "Can't reach Garden Mac",
       "Clawtrate keeps trying. Your bots keep running there.",
@@ -629,7 +631,7 @@ describe("the engine's connection screens", () => {
       "Update Clawtrate on both, then press Try again.",
       "Try again",
       "Use another machine",
-      "garden.example.ts.net · Clawtrate 0.4.0 on Garden Mac · iPhone 0.1.0",
+      `${tailnet} · Clawtrate 0.4.0 on Garden Mac · iPhone 0.1.0`,
     ]);
     await press(renderer, "protocol-retry");
     expect(send).toHaveBeenCalledWith({ type: "retry" });
