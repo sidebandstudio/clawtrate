@@ -257,6 +257,7 @@ import {
 import { loadOrTryAgain, triedAgain } from "./held-runs.ts";
 import { PAIRING, startsOnItsOwn } from "./jobs.ts";
 import { serveScriptedDesktop } from "./desktop-fixture.ts";
+import { EngineProxy } from "./engine-proxy.ts";
 import {
   ENGINE_COMPUTER,
   ENGINE_LONG_END,
@@ -1365,28 +1366,55 @@ describe("the iOS app", () => {
     ]);
   });
 
+  /**
+   * A proxy to the check's engine, which the check cuts and restores, and the app launched on the
+   * engine through it: `launch` reads the engine's address from the check's environment.
+   */
+  const cuttableEngine = async () => {
+    const engine = env.engine;
+    if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+    const link = new EngineProxy(Number(new URL(engine.url).port));
+    onTestFinished(() => link.cut());
+    const url = await link.start(engine.url);
+    const launchThrough = () => {
+      process.env.CLAWTRATE_IOS_ENGINE = url;
+      try {
+        launch({ fresh: true, engine: true });
+      } finally {
+        process.env.CLAWTRATE_IOS_ENGINE = engine.url;
+      }
+    };
+    return { engine, link, launchThrough };
+  };
+
+  /** On the engine, reached through a proxy the check cuts: the chat and Task info keep the strip in view. */
   const chatStatus = async (duo: boolean) => {
-    const { key } = await gatewayTask("otto", "Workspace check");
-    onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
-    await gatewayCall("chat.send", {
-      sessionKey: key,
-      message: "Show your work",
-      idempotencyKey: key,
-    });
+    const { engine, link, launchThrough } = await cuttableEngine();
+    const [bot] = await engineBots(engine.url, engine.credential, [duo ? "Bram" : "Quill"]);
+    const key = await engineTask(
+      engine.url,
+      engine.credential,
+      bot!,
+      "Show your work",
+      "Workspace check",
+    );
+    launchThrough();
     await steps("chat-status-connected", [
-      ...openBotTasks("otto"),
-      waitFor({ id: "bot-tasks-otto" }),
+      waitFor({ id: "home" }, 120_000),
+      waitFor({ id: `bot-${bot}` }, 60_000),
+      ...openBotTasks(bot!),
+      waitFor({ id: `bot-tasks-${bot}` }),
       waitFor({ id: `task-${lit(key)}` }),
       tap({ id: `task-${lit(key)}` }),
-      waitFor({ id: "run-line", text: "Worked.* · 2 actions.*" }, 120_000),
-      waitFor(lit("I listed my workspace and read my instructions. Both steps are shown above.")),
+      waitFor(lit(ENGINE_REPLY), 120_000),
+      see({ id: "turn-bot" }),
       notSee({ id: "status-strip" }),
       notSee({ id: "shortened-note" }),
       notSee({ id: "reply-ellipsis" }),
       notSee({ id: "reply-show-all" }),
     ]);
     await shoot("chat-whole-reply");
-    await proxy.cut();
+    await link.cut();
     try {
       await steps("chat-status-dropped", [waitFor({ id: "status-strip" })]);
       const checkStrip = async () => {
@@ -1411,7 +1439,7 @@ describe("the iOS app", () => {
         }
       }
     } finally {
-      await proxy.restore();
+      await link.restore();
     }
     await steps("chat-status-restored", [
       waitGone({ id: "status-strip" }, 120_000),
@@ -1423,7 +1451,7 @@ describe("the iOS app", () => {
       waitFor({ id: "task-info" }),
       notSee({ id: "status-strip" }),
     ]);
-    await proxy.cut();
+    await link.cut();
     try {
       await steps("task-info-disconnected", [waitFor({ id: "status-strip" })]);
       const at = await layout();
@@ -1435,23 +1463,30 @@ describe("the iOS app", () => {
       expect(strips[0]!.y1).toBeGreaterThanOrEqual(info.y1);
       await shoot("task-info-disconnected");
     } finally {
-      await proxy.restore();
+      await link.restore();
     }
     await steps("task-info-restored", [
       waitGone({ id: "status-strip" }, 120_000),
       tap({ id: "back", text: "Back to chat" }),
       waitFor({ id: "chat-more" }),
       tap({ id: "back" }),
-      waitFor({ id: "bot-tasks-otto" }),
+      waitFor({ id: `bot-tasks-${bot}` }),
       ...backToBots(),
       waitFor({ id: "home" }),
     ]);
   };
 
-  it("F-665: iPhone chat and Task info keep connection notices in view", () => chatStatus(false));
+  it(
+    "on the engine: F-665: iPhone chat and Task info keep connection notices in view",
+    { tags: ["engine"] },
+    () => chatStatus(false),
+  );
   if (process.env.CLAWTRATE_IOS_FORM === "duo") {
-    it("F-622 F-665: folded iPhone Duo keeps chat and Task info notices in view", () =>
-      chatStatus(true));
+    it(
+      "on the engine: F-622 F-665: folded iPhone Duo keeps chat and Task info notices in view",
+      { tags: ["engine"] },
+      () => chatStatus(true),
+    );
   }
 
   it("F-673: a bot's whole draft can be copied, discarded and brought back on iPhone", async () => {
