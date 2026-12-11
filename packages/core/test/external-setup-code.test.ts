@@ -328,8 +328,9 @@ describe("external setup codes", () => {
     expect(ordinarySocket).not.toHaveBeenCalled();
   });
 
-  it("does not try another address after sending a credential", async () => {
+  it("does not try another address after sending a credential, and says the gateway was reached (#2027)", async () => {
     const { client, gateway } = setup();
+    // The gateway closes before it answers, as a busy one does on its own time limit.
     gateway.connectReply = () => {
       gateway.dropAll();
       return refusal("unused");
@@ -338,8 +339,24 @@ describe("external setup codes", () => {
     const attempt = openSetupCode(client, ready(encoded({ urls: [SECOND] }).value), {
       createSocket,
     });
-    expect(await attempt.result).toEqual({ kind: "unreachable" });
+    expect(await attempt.result).toEqual({ kind: "unfinished" });
     expect(createSocket.mock.calls).toEqual([[FIRST]]);
+    expect(client.state.connection.error).toMatchObject({
+      code: "UNFINISHED",
+      message: `${new URL(FIRST).host} was reached but didn't finish connecting.`,
+    });
+  });
+
+  it("says nothing answered when no socket opens at the code's address", async () => {
+    const { client } = setup();
+    const refused = new FakeGateway();
+    refused.refuseConnections = true;
+    const attempt = openSetupCode(client, ready(encoded().value), {
+      createSocket: refused.createWebSocket,
+    });
+    expect(await attempt.result).toEqual({ kind: "unreachable" });
+    expect(refused.connects).toHaveLength(0);
+    expect(client.state.connection.error?.code).toBe("UNREACHABLE");
   });
 
   it("cancels a waiting request and leaves the earlier saved gateway and drafts alone", async () => {

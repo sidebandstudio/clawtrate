@@ -183,6 +183,7 @@ describe("F-508: a connect with the code", () => {
       "used-here": "This code was already used here. Ask for a fresh one.",
       expired: "This code has expired. Make a new one on the gateway's computer.",
       unreachable: "Nothing answered at gateway.example.",
+      unfinished: "gateway.example was reached but didn't finish checking the code.",
       "pairing-ended": "This request is no longer pending.",
       "too-old": "This OpenClaw is too old for Clawtrate.",
       failed: "Clawtrate couldn't connect with this code.",

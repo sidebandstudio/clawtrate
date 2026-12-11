@@ -91,6 +91,8 @@ export function failureLine(failure: SetupCodeFailure, host: string): string {
       return "This code has expired. Make a new one on the gateway's computer.";
     case "unreachable":
       return `Nothing answered at ${host}.`;
+    case "unfinished":
+      return `${host} was reached but didn't finish checking the code.`;
     case "pairing-ended":
       return "This request is no longer pending.";
     case "too-old":

@@ -97,6 +97,8 @@ export function setupCodeConnectionProblem(code: string): SetupCodeProblem {
       return "pairing-ended";
     case "UNREACHABLE":
       return "unreachable";
+    case "UNFINISHED":
+      return "unfinished";
     default:
       return "failed";
   }

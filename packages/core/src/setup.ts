@@ -457,6 +457,8 @@ export type SetupCodeFailure =
   | "used-here"
   | "expired"
   | "unreachable"
+  /** The gateway was reached and closed before it answered. */
+  | "unfinished"
   | "pairing-ended"
   | "too-old"
   | "failed";

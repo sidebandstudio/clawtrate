@@ -490,6 +490,7 @@ Off loopback the gateway does not approve a device by its code alone (research Â
 | Tried already in this run                                                      | "This code was already used here. Ask for a fresh one."            |
 | Expired while connecting                                                       | "This code has expired. Make a new one on the gateway's computer." |
 | Nothing answered at its address                                                | "Nothing answered at gateway.example."                             |
+| The gateway was reached and closed before it answered                          | "gateway.example was reached but didn't finish checking the code." |
 | The request ended without approval                                             | "This request is no longer pending."                               |
 | The gateway speaks an older protocol                                           | "This OpenClaw is too old for Clawtrate."                          |
 | Anything else                                                                  | "Clawtrate couldn't connect with this code."                       |

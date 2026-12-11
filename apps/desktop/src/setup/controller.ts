@@ -80,6 +80,7 @@ export function codeFailure(kind: string, triedHere: boolean): SetupCodeFailure 
   if (
     kind === "expired" ||
     kind === "unreachable" ||
+    kind === "unfinished" ||
     kind === "pairing-ended" ||
     kind === "too-old"
   )

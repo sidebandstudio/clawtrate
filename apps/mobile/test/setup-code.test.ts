@@ -14,6 +14,7 @@ import {
   until,
 } from "../../../packages/core/test/fake-gateway.ts";
 import { prepareScanner } from "../src/host/scanner.ts";
+import { codeProblemWords } from "../src/presentation/connect-words.ts";
 import {
   createSetupCodes,
   inspectSetupCode,
@@ -116,6 +117,14 @@ describe("F-507 setup code entry", () => {
   it("only says what the gateway confirmed when a connection fails", () => {
     expect(setupCodeConnectionProblem("AUTH_BOOTSTRAP_TOKEN_INVALID")).toBe("code-refused");
     expect(setupCodeConnectionProblem("UNREACHABLE")).toBe("unreachable");
+    // Reached, and closed before it answered: not a network to check (#2027).
+    expect(setupCodeConnectionProblem("UNFINISHED")).toBe("unfinished");
+    expect(codeProblemWords("unfinished")).toBe(
+      "This gateway was reached but didn't finish checking the code.",
+    );
+    expect(codeProblemWords("unfinished", "studio.example")).toBe(
+      "studio.example was reached but didn't finish checking the code.",
+    );
     expect(setupCodeConnectionProblem("unexpected gateway reply")).toBe("failed");
   });
 
