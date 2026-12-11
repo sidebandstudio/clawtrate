@@ -1010,3 +1010,24 @@ test.describe("Bring your bots over, from a machine's page in Settings", () => {
     await expect(sheet.locator(".fr-shim")).toHaveCount(0);
   });
 });
+
+test.describe("Bring your bots over, read again as the sheet opens", () => {
+  test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
+
+  test("a row read again says it is looking, and wakes with its count", async ({ page }) => {
+    const shown = await firstRun(page, "dark", { hermes: false });
+    await expect(shown.getByTestId("bring-found")).toContainText("Found 4 in OpenClaw");
+    const release = await holdHomes(page);
+    // Opening the sheet reads again: the row from the last read waits, and says so.
+    await shown.getByRole("button", { name: "Bring them over" }).click();
+    const sheet = page.getByTestId("bring-bots-over");
+    const row = sheet.getByTestId("bring-source");
+    await expect(row.locator(".fr-shim")).toHaveText("Looking…");
+    await expect(row.getByRole("button", { name: "Bring over" })).toBeDisabled();
+    await picture(page, "bring-bots-over-row-looking-dark-1440.png");
+    await release(homes(false));
+    await expect(row).toContainText("4 bots on this Mac");
+    await expect(row.locator(".fr-shim")).toHaveCount(0);
+    await expect(row.getByRole("button", { name: "Bring over" })).toBeEnabled();
+  });
+});

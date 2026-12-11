@@ -36,6 +36,8 @@ export const BRING_WORDS = {
   bringOver: "Bring over",
   bringThemOver: "Bring them over",
   onThisComputer: (n: number, where: string) => `${many(n, "bot")} on ${where}`,
+  /** A source's line while its home is read again. */
+  lookingAgain: "Looking…",
   keysNever: "Sign-ins and keys never come over.",
   from: (product: ImportProduct) => `From ${PRODUCT_NAMES[product]}`,
   runsOn: "Runs on",

@@ -199,7 +199,12 @@ function Sources({
                 <AgentLogo logo={home.product} className="fr-mark" />
                 <div className="fr-grow">
                   <p className="fr-name">{homeName(home.product, home.name)}</p>
-                  {home.bots === null ? (
+                  {looking ? (
+                    // Read again: the wait shows, and its end, when the line comes back.
+                    <p className="fr-line">
+                      <span className="fr-shim">{W.lookingAgain}</span>
+                    </p>
+                  ) : home.bots === null ? (
                     <p className="fr-line">{stop}</p>
                   ) : (
                     <p className="fr-line">{W.onThisComputer(home.bots.length, where)}</p>
