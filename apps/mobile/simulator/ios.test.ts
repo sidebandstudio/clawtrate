@@ -12819,21 +12819,21 @@ describe("the iOS app", () => {
       const engine = env.engine;
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
       const { url, credential } = engine;
-      const [clover] = await engineBots(url, credential, ["Clover"], ENGINE_APPROVER);
+      const [bracken] = await engineBots(url, credential, ["Bracken"], ENGINE_APPROVER);
       // Its stop closes the approval with the turn.
-      onTestFinished(() => engineLeave(url, credential, clover!));
+      onTestFinished(() => engineLeave(url, credential, bracken!));
       const key = await engineTask(
         url,
         credential,
-        clover!,
+        bracken!,
         "Tidy the shed",
         "Pending approval check",
       );
       launch({ fresh: true, engine: true });
       await steps("engine-approval-chat", [
         waitFor({ id: "home" }, 120_000),
-        waitFor({ id: `bot-${clover}` }, 60_000),
-        ...openBotTasks(clover!),
+        waitFor({ id: `bot-${bracken}` }, 60_000),
+        ...openBotTasks(bracken!),
         waitFor({ id: `task-${key}` }, 60_000),
         tap({ id: `task-${key}` }),
         waitFor({ id: "composer-field" }, 120_000),
@@ -12864,6 +12864,9 @@ describe("the iOS app", () => {
       const read = ".*cat AGENTS\\.md.*";
       const readLine = async () =>
         (await layout()).get("action-line")?.find((box) => /cat AGENTS\.md/.test(box.text));
+      /** The result Raw shows, as one text. */
+      const rawResult = async () =>
+        ((await layout()).get("action-raw-block-text") ?? []).map((part) => part.text).join("\n");
       launch({ fresh: true, engine: true });
       await steps("engine-action-card", [
         waitFor({ id: "home" }, 120_000),
@@ -12920,8 +12923,11 @@ describe("the iOS app", () => {
         see({ id: "action-tab-readable", selected: true }),
         tap({ id: "action-tab-raw", below: { id: "task-line" } }),
         see({ id: "action-tab-raw", selected: true }),
-        waitFor({ id: "action-raw" }, 10_000),
+        // Only Raw read from the engine's record holds the result; loading, refused and failed
+        // Raw have no block.
+        waitFor({ id: "action-raw-block-text" }, 30_000),
       ]);
+      expect(await rawResult()).toContain(ENGINE_INSTRUCTIONS);
       await shoot("engine-action-raw");
 
       // F-429: leaving the task and coming back, it is still open, on Raw.
@@ -12930,9 +12936,10 @@ describe("the iOS app", () => {
         waitFor({ id: `bot-tasks-${yarrow}` }, 20_000),
         tap({ id: `task-${key}` }),
         waitFor({ id: "action-line", text: read }, 60_000),
-        scrollTo({ id: "action-raw" }, "DOWN", TRANSCRIPT_SCROLL_MS),
+        scrollTo({ id: "action-raw-block-text" }, "DOWN", TRANSCRIPT_SCROLL_MS),
         see({ id: "action-tab-raw", selected: true }),
       ]);
+      expect(await rawResult()).toContain(ENGINE_INSTRUCTIONS);
     },
   );
 });
