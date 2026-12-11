@@ -520,7 +520,7 @@ describe("the engine's connection screens", () => {
   const engine = {
     engine: true as const,
     send,
-    engineSession: { forget } as Runtime["engineSession"],
+    engineSession: { forget } as unknown as Runtime["engineSession"],
   } as Partial<Runtime>;
   const at = (status: ConnectionState["status"]) =>
     ({ ...initialState, connection: { ...initialState.connection, status } }) as ClawtrateState;
