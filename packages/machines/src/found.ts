@@ -39,9 +39,10 @@ const HANDHELD = new Set(["ios", "android", "tvos"]);
 
 /**
  * One row a machine, not a name. Names lead to the same machine when their targets (`HostName`,
- * else the name) are the same, are the same Tailscale device (its short name, full name or an
- * address), or are a short name and that name on the tailnet (`‹short›.‹tailnet›.ts.net`). A row
- * shows the first name the settings write for it, else Tailscale's short name. Left out: code
+ * else the name) are the same, are the same Tailscale device (its full name, an address, or its
+ * short name when it is on your own tailnet), or are a short name and that name on your tailnet
+ * (`‹short›.‹suffix›`, known only from Tailscale). A row shows the first name the settings write
+ * for it, else Tailscale's short name, or its full name for a device from another tailnet. Left out: code
  * hosts, phones and tablets, and this computer (Tailscale's `Self`, or a machine one of whose
  * names is `here`, this computer's host name). Online first, then not known, then offline.
  */
@@ -59,9 +60,13 @@ export async function foundMachines(
     .filter((text) => text.length <= SETTINGS_TEXT_LIMIT);
   const tailnet = peersText === null ? null : tailscalePeers(peersText);
   const peers = tailnet?.peers ?? [];
+  const suffix = tailnet?.suffix ?? null;
+  // A device shared in from another tailnet can have the same short name as one of your own.
+  const ownShort = (peer: TailscalePeer) =>
+    suffix !== null && peer.full === `${peer.short}.${suffix}`;
   const peerOf = new Map<string, TailscalePeer>();
   for (const peer of peers) {
-    for (const key of [peer.short, peer.full, ...peer.addresses]) {
+    for (const key of [...(ownShort(peer) ? [peer.short] : []), peer.full, ...peer.addresses]) {
       if (!peerOf.has(key)) peerOf.set(key, peer);
     }
   }
@@ -87,7 +92,7 @@ export async function foundMachines(
     const key = peer
       ? `peer:${peer.full}`
       : target !== null && !proxied
-        ? `to:${onTailnet(target, tailnet?.suffix ?? null)}:${port}`
+        ? `to:${onTailnet(target, suffix)}:${port}`
         : `name:${lower}`;
     let group = groups.get(key);
     if (group === undefined) groups.set(key, (group = { names: [], targets: [], peer }));
@@ -106,7 +111,8 @@ export async function foundMachines(
   for (const group of groups.values()) {
     const { peer } = group;
     // A device's short name is left to the settings when they give it to another machine.
-    const short = peer && (owner.get(peer.short) ?? group) === group ? [peer.short] : [];
+    const short =
+      peer && ownShort(peer) && (owner.get(peer.short) ?? group) === group ? [peer.short] : [];
     const names = unique([
       ...group.names,
       ...group.targets,
@@ -148,11 +154,11 @@ function unique(names: readonly string[]): string[] {
 }
 
 /**
- * A target's short name when it is that name on the tailnet: `‹short›.‹suffix›` for Tailscale's
- * own suffix or, with no word from Tailscale, any `‹short›.‹tailnet›.ts.net`.
+ * A target's short name when it is that name on your tailnet (`‹short›.‹suffix›`). With no word
+ * from Tailscale the tailnet isn't known, so the full name is compared.
  */
 function onTailnet(target: string, suffix: string | null): string {
-  if (suffix === null) return /^([^.]+)\.[^.]+\.ts\.net$/.exec(target)?.[1] ?? target;
+  if (suffix === null) return target;
   const short = target.endsWith(`.${suffix}`) ? target.slice(0, -suffix.length - 1) : null;
   return short && !short.includes(".") ? short : target;
 }
@@ -298,7 +304,7 @@ export interface TailscalePeer {
 
 /**
  * The devices in `tailscale status --json`'s text, `Self` first and then each value of `Peer` by
- * short name, and the tailnet's `MagicDNSSuffix`. Of each it reads `DNSName`, `TailscaleIPs`, `OS`
+ * short name, and the tailnet's `MagicDNSSuffix` (else what follows `Self`'s short name). Of each it reads `DNSName`, `TailscaleIPs`, `OS`
  * and `Online`. A phone or tablet (`OS` `iOS`, `android` or `tvOS`) and one whose short name is
  * not a host (`HOST_PATTERN`) are left out; a text that is not that shape gives null.
  */
@@ -319,7 +325,11 @@ export function tailscalePeers(
     .filter((peer) => peer !== null)
     .sort((a, b) => (a.short < b.short ? -1 : a.short > b.short ? 1 : 0));
   const self = device(status.Self, true);
-  const suffix = typeof status.MagicDNSSuffix === "string" ? bare(status.MagicDNSSuffix) : "";
+  // This computer's own name is on the tailnet's suffix, for a status that doesn't give it.
+  const suffix =
+    typeof status.MagicDNSSuffix === "string" && status.MagicDNSSuffix !== ""
+      ? bare(status.MagicDNSSuffix)
+      : (self?.full.slice(self.short.length + 1) ?? "");
   return { peers: self ? [self, ...others] : others, suffix: suffix || null };
 }
 
