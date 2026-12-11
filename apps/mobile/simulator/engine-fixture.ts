@@ -132,6 +132,42 @@ export const OFFERED: readonly AgentCommand[] = [
   { name: "review", kind: "command", description: "Review the changes" },
 ];
 
+/** A question the agent asks, with the routes it offers. */
+export const ENGINE_ROUTE = "Which route should I plan for Saturday?";
+export const ENGINE_ROUTES = ["Lake loop", "Ridge trail", "Town walk"];
+/** A question it asks with no options: the person types the answer. */
+export const ENGINE_TRIP_NAME = "What should I call this trip?";
+const ROUTE_ASK: ScriptStep = {
+  type: "ask",
+  id: "route",
+  kind: "question",
+  prompt: ENGINE_ROUTE,
+  options: ENGINE_ROUTES.map((label, index) => ({ id: `route-${index + 1}`, label })),
+};
+const TRIP_NAME_ASK: ScriptStep = {
+  type: "ask",
+  id: "trip-name",
+  kind: "question",
+  prompt: ENGINE_TRIP_NAME,
+};
+
+/** The job of a bot whose turns each ask one question, wait for it, then reply. */
+export const ENGINE_ASKER = "Plans the walks, and asks before it decides.";
+/** Its turns in order: the route, the trip's name, then the route again. */
+const ASKER_TURNS: readonly (readonly [ScriptStep, string])[] = [
+  [ROUTE_ASK, "Planning that route now."],
+  [TRIP_NAME_ASK, "The trip has its name."],
+  [ROUTE_ASK, "I'll plan without it."],
+];
+
+/** The job of a bot whose first turn writes `ENGINE_ITINERARY`, and whose next asks the trip's name. */
+export const ENGINE_LONG_ASKER = "Writes out the trips day by day, then asks their names.";
+export const ENGINE_ITINERARY = Array.from(
+  { length: 12 },
+  (_, day) =>
+    `Day ${day + 1}. The itinerary leaves time for a walk and a stop for lunch before we check in.`,
+).join("\n\n");
+
 /**
  * Gives the bot's folder `cwd` its skills, `OWN_SKILL` and `SKILLS_IN_THE_WAY`, with a file in the
  * way of each of the latter where the engine links a skill for the agent, as the engine's own tests
@@ -191,8 +227,8 @@ async function makeAndRename(server: ToolServer) {
 /**
  * A scripted agent whose program a look finds signed in, with its models. A session of a bot with
  * the talker's job runs the talker's script instead, and one with the drafter's job the drafter's:
- * its own job, not another bot's the engine names to it. A turn asked for `ENGINE_HAND_OVER` hands its
- * files over while its pause holds it, then goes on to its end. One asked for
+ * its own job, not another bot's the engine names to it, and an asker's that asker's. A turn asked
+ * for `ENGINE_HAND_OVER` hands its files over while its pause holds it, then goes on to its end. One asked for
  * `ENGINE_SET_UP_SKILLS` leaves the bot its skills (`leaveSkills`) and offers `OFFERED`.
  */
 class LookedAgent extends ScriptedAgent {
@@ -203,6 +239,12 @@ class LookedAgent extends ScriptedAgent {
         { type: "commands", commands: ENGINE_SKILLS },
       ],
     ],
+  });
+  readonly #asker = new ScriptedAgent({
+    turns: ASKER_TURNS.map(([ask, reply]) => [ask, { type: "say", pieces: [reply] }]),
+  });
+  readonly #longAsker = new ScriptedAgent({
+    turns: [[{ type: "say", pieces: [ENGINE_ITINERARY] }], [TRIP_NAME_ASK]],
   });
   readonly #drafter = new ScriptedAgent({
     turns: [[{ type: "say", pieces: [ENGINE_DRAFT_REPLY] }]],
@@ -220,6 +262,8 @@ class LookedAgent extends ScriptedAgent {
     if (input !== undefined && own.includes(ENGINE_NOTER)) return noter(input);
     if (input !== undefined && own.includes(ENGINE_READER)) return reader(input);
     if (input !== undefined && own.includes(ENGINE_FILER)) return filer(input);
+    if (own.includes(ENGINE_ASKER)) return this.#asker.openSession(input);
+    if (own.includes(ENGINE_LONG_ASKER)) return this.#longAsker.openSession(input);
     const session = await super.openSession(input);
     const server = input?.toolServer;
     if (input === undefined || server === undefined) return session;
@@ -833,6 +877,34 @@ export function engineSent(url: string, credential: string, key: string) {
         files: (item.attachments ?? []).map((file) => file.fileName),
         links: (item.links ?? []).map((link) => link.key),
       }));
+  });
+}
+
+/** The task's questions and approvals as the engine keeps them, once its history is read. */
+export function engineRequests(url: string, credential: string, key: string) {
+  return asOwner(url, credential, async (client, session) => {
+    await session.apply({ type: "openSession", key });
+    await settled(
+      client,
+      "the task's history",
+      (state) => state.transcripts[key]?.status === "ready",
+    );
+    return client.record(key)?.requests ?? [];
+  });
+}
+
+/** Skips each question the task still has open, as its owner does, so none is left behind. */
+export function engineSkipQuestions(url: string, credential: string, key: string) {
+  return asOwner(url, credential, async (client, session) => {
+    await session.apply({ type: "openSession", key });
+    await settled(
+      client,
+      "the task's history",
+      (state) => state.transcripts[key]?.status === "ready",
+    );
+    for (const { turnId, id, status, kind } of client.record(key)?.requests ?? [])
+      if (status === "open" && kind === "question")
+        await client.command("request.skip", { turnId, requestId: id });
   });
 }
 
