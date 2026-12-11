@@ -29,6 +29,7 @@ import {
 import { flushSync } from "react-dom";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { filledUpdate, shownUpdateAction, Updates } from "./Updates.tsx";
+import { versionLabel } from "./version-label.ts";
 import { BotGuidesPane } from "./BotGuides.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
@@ -1850,6 +1851,14 @@ export function Settings({
     </div>
   );
 
+  // A Beta build numbered with three numbers shows its channel beside the number, as Updates
+  // does (F-561), by the track the update host read for this same version.
+  const running = updateReading.snapshot;
+  const footVersion = versionLabel(
+    info.version,
+    running?.runningVersion === info.version ? running.runningTrack : null,
+  );
+
   return (
     <Dialog kind="settings" labelledBy="settings-title" onClose={onClose} testId="settings">
       <OpenOpenClawUpdates.Provider value={openOpenClaw}>
@@ -1872,7 +1881,7 @@ export function Settings({
               </button>
             ))}
             <p className="b-nav-foot" data-testid="settings-version">
-              Clawtrate {info.version}
+              Clawtrate {footVersion}
             </p>
           </nav>
           <section className="b-section" aria-labelledby="b-section-title">

@@ -39,9 +39,14 @@ export function sha512Base64(path: string): string {
   return createHash("sha512").update(readFileSync(path)).digest("base64");
 }
 
-/** The feed for the artifacts of `version` found in `dir`, served from `folder`. */
+/**
+ * The feed for the artifacts of `version` found in `dir`, served from `folder`.
+ * Its track is `track`, or the one the version's shape names: three numbers
+ * don't name Beta, so a three-numbered beta passes it.
+ */
 export function makeFeed(options: {
   version: string;
+  track?: UpdateTrack;
   releaseDate: string;
   folder: string;
   dir: string;
@@ -69,7 +74,7 @@ export function makeFeed(options: {
   }
   return {
     format: FEED_FORMAT,
-    track: versionTrack(version),
+    track: options.track ?? versionTrack(version),
     version: formatVersion(version),
     releaseDate: options.releaseDate,
     files,
