@@ -22,6 +22,7 @@ export const MACHINE_WORDS = {
   here: (here: string) => sentence(here),
   hereLine: (here: string) => `Ready now. Bots work while ${here} is on.`,
   windows: "Clawtrate can't run bots on Windows yet.",
+  offline: "Not online right now.",
   another: "Another machine",
   anotherLine: "A server or another computer, over SSH or with a setup code",
   skip: "Skip for now",

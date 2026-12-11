@@ -22,6 +22,7 @@ const bridge = {
 
 const machine = (name: string, windows = false): FoundMachine => ({
   name,
+  names: [name],
   from: ["tailscale"],
   windows,
   online: null,

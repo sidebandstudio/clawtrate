@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { FOUND_LIMIT, foundMachines, PEERS_TEXT_LIMIT, SETTINGS_TEXT_LIMIT } from "../src/found.ts";
+import {
+  CODE_HOSTS,
+  FOUND_LIMIT,
+  foundMachines,
+  PEERS_TEXT_LIMIT,
+  SETTINGS_TEXT_LIMIT,
+} from "../src/found.ts";
 import { fakeTransport, settingsFiles } from "./fake.ts";
 
 const MAIN = `# My machines
@@ -18,15 +24,19 @@ Include ~/.ssh/config.d/*
 const INCLUDED =
   'host Studio 8080\nHOST pi-kitchen\n\tHost "quoted-box" "two words" \'single\' -oProxyCommand=x a;b\n';
 
+type Device = { DNSName: string; OS: string; Online: boolean; TailscaleIPs?: string[] };
+
 /** `tailscale status --json`, as its documented shape gives it, with only the fields read and a few more. */
-function peers(entries: Record<string, { DNSName: string; OS: string; Online: boolean }>) {
+function peers(entries: Record<string, Device>, suffix?: string) {
   return JSON.stringify({
     Version: "unstable",
     BackendState: "Running",
+    ...(suffix === undefined ? {} : { MagicDNSSuffix: suffix }),
     Self: {
       ID: "self",
       HostName: "This Mac",
       DNSName: "this-mac.tailnet.example.",
+      TailscaleIPs: ["100.64.0.1", "fd7a:115c:a1e0::1"],
       OS: "macOS",
       Online: true,
     },
@@ -46,17 +56,55 @@ const PEERS = peers({
   "nodekey:d": { DNSName: "this-mac.tailnet.example.", OS: "macOS", Online: true },
 });
 
+/** A tailnet of the test's own, `tailnet-example.ts.net`. */
+const TAILNET = "tailnet-example.ts.net";
+const on = (short: string, address: string, OS = "linux", Online = true): Device => ({
+  DNSName: `${short}.${TAILNET}.`,
+  OS,
+  Online,
+  TailscaleIPs: [address],
+});
+
+async function found(settings: string, status: string | null = null, here?: string) {
+  const transport = fakeTransport({ settings: settingsFiles(settings), peers: status });
+  return foundMachines(transport, here === undefined ? {} : { here });
+}
+
 describe("foundMachines", () => {
-  it("lists plain Host names in order, once each, merged with Tailscale's peers", async () => {
+  it("lists plain Host names in order, merged with Tailscale's devices, online first", async () => {
     const transport = fakeTransport({ settings: settingsFiles(MAIN, INCLUDED), peers: PEERS });
     expect(await foundMachines(transport)).toEqual([
-      { name: "studio", from: ["ssh"], windows: false, online: null },
-      { name: "lab", from: ["ssh"], windows: false, online: null },
-      { name: "gpu-box", from: ["ssh"], windows: false, online: null },
-      { name: "pi-kitchen", from: ["ssh", "tailscale"], windows: false, online: null },
-      { name: "quoted-box", from: ["ssh"], windows: false, online: null },
-      { name: "gaming-pc", from: ["tailscale"], windows: true, online: true },
-      { name: "mini", from: ["tailscale"], windows: false, online: true },
+      {
+        name: "gaming-pc",
+        names: ["gaming-pc", "gaming-pc.tailnet.example"],
+        from: ["tailscale"],
+        windows: true,
+        online: true,
+      },
+      {
+        name: "mini",
+        names: ["mini", "mini.tailnet.example"],
+        from: ["tailscale"],
+        windows: false,
+        online: true,
+      },
+      {
+        name: "studio",
+        names: ["studio", "studio.example.com"],
+        from: ["ssh"],
+        windows: false,
+        online: null,
+      },
+      { name: "lab", names: ["lab"], from: ["ssh"], windows: false, online: null },
+      { name: "gpu-box", names: ["gpu-box"], from: ["ssh"], windows: false, online: null },
+      { name: "quoted-box", names: ["quoted-box"], from: ["ssh"], windows: false, online: null },
+      {
+        name: "pi-kitchen",
+        names: ["pi-kitchen", "pi-kitchen.tailnet.example"],
+        from: ["ssh", "tailscale"],
+        windows: false,
+        online: false,
+      },
     ]);
     // Only the two texts were asked for: nothing was resolved, dialled or forwarded.
     expect(transport.calls.map((call) => call.method).sort()).toEqual([
@@ -65,21 +113,170 @@ describe("foundMachines", () => {
     ]);
   });
 
-  it("carries nothing Tailscale says onto an alias that shares a short name; keeps its word otherwise", async () => {
-    const both = peers({
-      "nodekey:w": { DNSName: "gaming-pc.tailnet.example.", OS: "windows", Online: false },
-      "nodekey:x": { DNSName: "only-tailnet.tailnet.example.", OS: "windows", Online: false },
+  it("gives aliases that share a HostName one row, named by the first written", async () => {
+    const settings = `Host attic\n  HostName 192.168.1.20\nHost loft\n  HostName 192.168.1.20.\nHost Attic-Box\n  HostName 192.168.1.20\n`;
+    expect(await found(settings)).toEqual([
+      {
+        name: "attic",
+        names: ["attic", "loft", "Attic-Box", "192.168.1.20"],
+        from: ["ssh"],
+        windows: false,
+        online: null,
+      },
+    ]);
+  });
+
+  it("gives a short name and its .ts.net name one row, with or without Tailscale's word", async () => {
+    const settings = `Host attic\nHost attic.${TAILNET}\nHost loft\n  HostName attic.${TAILNET}\n`;
+    const names = ["attic", `attic.${TAILNET}`, "loft"];
+    expect(await found(settings)).toEqual([
+      { name: "attic", names, from: ["ssh"], windows: false, online: null },
+    ]);
+    // A machine the tailnet no longer has: one row, its state not known.
+    const others = peers({ "nodekey:g": on("garden", "100.70.0.3") }, TAILNET);
+    expect((await found(settings, others)).find((each) => each.name === "attic")).toEqual({
+      name: "attic",
+      names,
+      from: ["ssh"],
+      windows: false,
+      online: null,
     });
-    const transport = fakeTransport({ settings: settingsFiles("Host gaming-pc\n"), peers: both });
-    expect(await foundMachines(transport)).toEqual([
-      { name: "gaming-pc", from: ["ssh", "tailscale"], windows: false, online: null },
-      { name: "only-tailnet", from: ["tailscale"], windows: true, online: false },
+    // Another tailnet's name is another machine.
+    expect(
+      (await found(`Host attic\nHost attic.elsewhere.ts.net\n`, others)).map((each) => each.name),
+    ).toEqual(["garden", "attic", "attic.elsewhere.ts.net"]);
+  });
+
+  it("folds an alias whose HostName is a device's address into that device, with what Tailscale says", async () => {
+    const status = peers({ "nodekey:p": on("garden-pc", "100.70.0.9", "windows", false) }, TAILNET);
+    const settings = `Host pc\n  HostName 100.70.0.9\nHost garden-pc\n`;
+    expect(await found(settings, status)).toEqual([
+      {
+        name: "pc",
+        names: ["pc", "garden-pc", "100.70.0.9", `garden-pc.${TAILNET}`],
+        from: ["ssh", "tailscale"],
+        windows: true,
+        online: false,
+      },
+    ]);
+  });
+
+  it("keeps apart an alias that only shares a short name with a device, and gives it nothing of the device's", async () => {
+    const status = peers(
+      {
+        "nodekey:w": on("gaming-pc", "100.70.0.4", "windows", false),
+        "nodekey:x": on("only-tailnet", "100.70.0.5", "windows", false),
+      },
+      TAILNET,
+    );
+    const settings = "Host gaming-pc\n  HostName gaming-pc.example.com\n";
+    expect(await found(settings, status)).toEqual([
+      {
+        name: "gaming-pc",
+        names: ["gaming-pc", "gaming-pc.example.com"],
+        from: ["ssh"],
+        windows: false,
+        online: null,
+      },
+      // The device's short name leads to the alias's machine through ssh: it is named in full.
+      {
+        name: `gaming-pc.${TAILNET}`,
+        names: [`gaming-pc.${TAILNET}`, "100.70.0.4"],
+        from: ["tailscale"],
+        windows: true,
+        online: false,
+      },
+      {
+        name: "only-tailnet",
+        names: ["only-tailnet", `only-tailnet.${TAILNET}`, "100.70.0.5"],
+        from: ["tailscale"],
+        windows: true,
+        online: false,
+      },
+    ]);
+  });
+
+  it("leaves out code hosts: User git, and each one listed, by name or HostName, without case", async () => {
+    const hosts = [...CODE_HOSTS];
+    const settings = [
+      ...hosts.map((host) => `Host ${host.toUpperCase()}\n`),
+      `Host work-git\n  HostName GitHub.com.\n`,
+      `Host forge\n  HostName forge.example.com\n  User git\n`,
+      `Host *.example.org\n  User git\n`,
+      `Host code.example.org\n`,
+      `Host studio\n`,
+    ].join("");
+    expect((await found(settings)).map((each) => each.name)).toEqual(["studio"]);
+  });
+
+  it("leaves out phones and tablets", async () => {
+    const status = peers(
+      {
+        "nodekey:i": on("pocket", "100.70.0.6", "iOS"),
+        "nodekey:a": on("tablet", "100.70.0.7", "android"),
+        "nodekey:t": on("living-room", "100.70.0.8", "tvOS"),
+        "nodekey:l": on("attic", "100.70.0.2"),
+      },
+      TAILNET,
+    );
+    expect((await found("", status)).map((each) => each.name)).toEqual(["attic"]);
+  });
+
+  it("orders online, then not known, then offline; the settings' order, then Tailscale's", async () => {
+    const status = peers(
+      {
+        "nodekey:1": on("old-mini", "100.70.0.11", "macOS", false),
+        "nodekey:2": on("garden", "100.70.0.12", "linux", true),
+        "nodekey:3": on("attic", "100.70.0.13", "linux", true),
+        "nodekey:4": on("cellar", "100.70.0.14", "linux", false),
+      },
+      TAILNET,
+    );
+    const settings = "Host old-mini\nHost lab\nHost garden\nHost shed\n";
+    expect((await found(settings, status)).map((each) => [each.name, each.online])).toEqual([
+      ["garden", true],
+      ["attic", true],
+      ["lab", null],
+      ["shed", null],
+      ["old-mini", false],
+      ["cellar", false],
+    ]);
+  });
+
+  it("names a row by the first name written for it, not Tailscale's", async () => {
+    const status = peers({ "nodekey:s": on("studio", "100.70.0.20") }, TAILNET);
+    const settings = `Host work\n  HostName studio.${TAILNET}\nHost studio\n`;
+    expect((await found(settings, status)).map((each) => each.name)).toEqual(["work"]);
+  });
+
+  it("reads %h as the name; another % token keeps the name a row of its own", async () => {
+    const status = peers({ "nodekey:a": on("attic", "100.70.0.2") }, TAILNET);
+    const settings = `Host attic\nHost odd strange\n  HostName %r.example.com\nHost *\n  HostName %h.${TAILNET}\n`;
+    expect(await found(settings, status)).toEqual([
+      {
+        name: "attic",
+        names: ["attic", `attic.${TAILNET}`, "100.70.0.2"],
+        from: ["ssh", "tailscale"],
+        windows: false,
+        online: true,
+      },
+      { name: "odd", names: ["odd"], from: ["ssh"], windows: false, online: null },
+      { name: "strange", names: ["strange"], from: ["ssh"], windows: false, online: null },
+    ]);
+  });
+
+  it("leaves out this computer: Tailscale's Self by any of its names, and its own host name", async () => {
+    const settings = `Host me\n  HostName 100.64.0.1\nHost this-mac\nHost desk\n  HostName this-mac.tailnet.example\nHost Studio\nHost lab\n`;
+    expect((await found(settings, PEERS, "studio")).map((each) => each.name)).toEqual([
+      "gaming-pc",
+      "mini",
+      "lab",
+      "pi-kitchen",
     ]);
   });
 
   it("lists the settings alone when Tailscale is not on this computer", async () => {
-    const transport = fakeTransport({ settings: settingsFiles("Host one two\n"), peers: null });
-    expect((await foundMachines(transport)).map((machine) => machine.name)).toEqual(["one", "two"]);
+    expect((await found("Host one two\n")).map((machine) => machine.name)).toEqual(["one", "two"]);
   });
 
   it("parses no text over its size and no malformed status", async () => {
@@ -94,12 +291,12 @@ describe("foundMachines", () => {
     ]) {
       const transport = fakeTransport({ settings: settingsFiles(big, "Host kept\n"), peers: text });
       expect(await foundMachines(transport), text.slice(0, 40)).toEqual([
-        { name: "kept", from: ["ssh"], windows: false, online: null },
+        { name: "kept", names: ["kept"], from: ["ssh"], windows: false, online: null },
       ]);
     }
   });
 
-  it("keeps the first peers by name past the bound, not the text's order", async () => {
+  it("keeps the first devices by name past the bound, not the text's order", async () => {
     const names = Array.from(
       { length: FOUND_LIMIT + 10 },
       (_, at) => `p-${String(at).padStart(3, "0")}`,
@@ -118,22 +315,16 @@ describe("foundMachines", () => {
     expect(found.map((machine) => machine.name)).toEqual(names.slice(0, FOUND_LIMIT));
   });
 
-  it("lists at most its bound", async () => {
-    const names = Array.from({ length: FOUND_LIMIT + 10 }, (_, at) => `box-${at}`);
-    const many = peers(
-      Object.fromEntries(
-        names.map((name) => [
-          name,
-          { DNSName: `t${name}.tailnet.example.`, OS: "linux", Online: true },
-        ]),
-      ),
-    );
-    const transport = fakeTransport({
-      settings: settingsFiles(`Host ${names.join(" ")}\n`),
-      peers: many,
+  it("counts its bound in rows, after the names are grouped", async () => {
+    const settings = Array.from(
+      { length: FOUND_LIMIT + 10 },
+      (_, at) => `Host box-${at} alias-${at}\n  HostName 192.168.7.${at}\n`,
+    ).join("");
+    const rows = await found(settings);
+    expect(rows).toHaveLength(FOUND_LIMIT);
+    expect(rows.at(-1)).toMatchObject({
+      name: `box-${FOUND_LIMIT - 1}`,
+      names: [`box-${FOUND_LIMIT - 1}`, `alias-${FOUND_LIMIT - 1}`, `192.168.7.${FOUND_LIMIT - 1}`],
     });
-    const found = await foundMachines(transport);
-    expect(found).toHaveLength(FOUND_LIMIT);
-    expect(found[0]?.name).toBe("box-0");
   });
 });
