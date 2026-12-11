@@ -97,20 +97,41 @@ export function leftMessage(root: string, left: string[], checkout: string): str
 
 /**
  * The files a folder left behind holds, up to five, by their path inside it: when two tests use one
- * prefix, they tell which test made it. Null for a file or a folder that can't be read.
+ * prefix, they tell which test made it. Null for anything but a folder. A link is named and never
+ * opened, so nothing outside the folder is listed and a link back into it can't loop; a folder that
+ * can't be read is passed over.
  */
 function heldIn(dir: string): string | null {
   try {
-    const files = readdirSync(dir, { recursive: true, encoding: "utf8" })
-      .filter((path) => !lstatSync(join(dir, path)).isDirectory())
-      .sort();
-    if (files.length === 0) return "no file";
-    return files.length > 5
-      ? `${files.slice(0, 5).join(", ")} and ${files.length - 5} more`
-      : files.join(", ");
+    if (!lstatSync(dir).isDirectory()) return null;
   } catch {
     return null;
   }
+  const named: string[] = [];
+  let more = 0;
+  const walk = (at: string) => {
+    let names: string[];
+    try {
+      names = readdirSync(join(dir, at)).sort();
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      const path = join(at, name);
+      let folder: boolean;
+      try {
+        folder = lstatSync(join(dir, path)).isDirectory();
+      } catch {
+        continue;
+      }
+      if (folder) walk(path);
+      else if (named.length < 5) named.push(path);
+      else more += 1;
+    }
+  };
+  walk("");
+  if (named.length === 0) return "no file";
+  return more > 0 ? `${named.join(", ")} and ${more} more` : named.join(", ");
 }
 
 function namedIn(checkout: string, prefix: string): string[] {

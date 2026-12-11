@@ -1,13 +1,15 @@
 // The unit run's own temporary folder (#866): what counts as left behind, what the failure
 // says, and which earlier runs' folders a new run removes.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import setup, { leftBehind, leftMessage, passed, pruneRuns } from "./run-temp.ts";
 import { tempDir } from "./temp-dir.ts";
 
 const ROOT = join(import.meta.dirname, "..");
+// A junction on Windows, which needs no symlink rights.
+const DIR_LINK = process.platform === "win32" ? "junction" : "dir";
 const NOW = Date.UTC(2026, 10, 27, 12, 0);
 
 type Project = Parameters<typeof setup>[0];
@@ -108,6 +110,54 @@ describe("the unit run's temporary folder", () => {
     expect(text).toContain("    clawtrate-empty-Ab12Cd holds no file");
     expect(text).not.toContain("notes.txt holds");
   });
+
+  it("names a link in a leftover folder without opening it, so nothing outside the folder is listed", () => {
+    const root = tempDir("clawtrate-run-temp-");
+    const outside = tempDir("clawtrate-run-temp-outside-");
+    mkdirSync(join(outside, "secrets"));
+    writeFileSync(join(outside, "secrets", "id_ed25519"), "");
+    symlinkSync(outside, join(root, "clawtrate-link-Ab12Cd"), DIR_LINK);
+    const nested = join(root, "clawtrate-nested-Ab12Cd");
+    mkdirSync(nested);
+    writeFileSync(join(nested, "state.json"), "{}");
+    symlinkSync(outside, join(nested, "out"), DIR_LINK);
+    const text = leftMessage(root, ["clawtrate-link-Ab12Cd", "clawtrate-nested-Ab12Cd"], ROOT);
+    expect(text).not.toContain("id_ed25519");
+    expect(text).not.toContain("clawtrate-link-Ab12Cd holds");
+    expect(text).toContain("    clawtrate-nested-Ab12Cd holds out, state.json\n");
+  });
+
+  it("lists a folder with links back into itself once, without walking them", () => {
+    const root = tempDir("clawtrate-run-temp-");
+    const left = join(root, "clawtrate-loop-Ab12Cd");
+    mkdirSync(left);
+    writeFileSync(join(left, "notes.txt"), "");
+    symlinkSync(left, join(left, "x"), DIR_LINK);
+    symlinkSync(left, join(left, "y"), DIR_LINK);
+    expect(leftMessage(root, ["clawtrate-loop-Ab12Cd"], ROOT)).toContain(
+      "    clawtrate-loop-Ab12Cd holds notes.txt, x, y\n",
+    );
+  });
+
+  // Mode 000 stops neither root nor Windows.
+  it.skipIf(typeof process.getuid !== "function" || process.getuid() === 0)(
+    "passes over a folder it can't read and still names the rest",
+    () => {
+      const root = tempDir("clawtrate-run-temp-");
+      const left = join(root, "clawtrate-locked-Ab12Cd");
+      mkdirSync(join(left, "locked"), { recursive: true });
+      writeFileSync(join(left, "locked", "hidden.txt"), "");
+      writeFileSync(join(left, "notes.txt"), "");
+      chmodSync(join(left, "locked"), 0o000);
+      try {
+        expect(leftMessage(root, ["clawtrate-locked-Ab12Cd"], ROOT)).toContain(
+          "    clawtrate-locked-Ab12Cd holds notes.txt\n",
+        );
+      } finally {
+        chmodSync(join(left, "locked"), 0o700);
+      }
+    },
+  );
 
   it("names each entry and the files that name its prefix", () => {
     const text = leftMessage("/state/ctu-1-abcdef", ["clawtrate-runtime-Ab12Cd"], ROOT);
