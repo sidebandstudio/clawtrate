@@ -37,6 +37,40 @@ export function numberDiagrams() {
   };
 }
 /**
+ * Keep each inline code span whole: it and the text touching it, such as a "(" before or a "."
+ * after, go in one run laid out as a box (`.md-code-run`). A span that fits on a line moves to the
+ * next whole, never split at its hyphen; only one longer than the line wraps, inside the box.
+ */
+export function keepCodeWhole() {
+  return (tree: Node) => {
+    const visit = (node: Node) => {
+      if (node.tagName === "pre" || node.children === undefined) return;
+      const kids = node.children;
+      kids.forEach((kid, at) => {
+        if (kid.tagName !== "code") return visit(kid);
+        const before = kids[at - 1];
+        const after = kids[at + 1];
+        const tail = before?.type === "text" ? /\S+$/.exec(before.value ?? "")?.[0] : undefined;
+        const head = after?.type === "text" ? /^\S+/.exec(after.value ?? "")?.[0] : undefined;
+        if (tail) before!.value = before!.value!.slice(0, -tail.length);
+        if (head) after!.value = after!.value!.slice(head.length);
+        kids[at] = {
+          type: "element",
+          tagName: "span",
+          properties: { className: ["md-code-run"] },
+          children: [
+            ...(tail ? [{ type: "text", value: tail }] : []),
+            kid,
+            ...(head ? [{ type: "text", value: head }] : []),
+          ],
+        };
+      });
+    };
+    visit(tree);
+  };
+}
+
+/**
  * A diagram's block that couldn't be drawn at all (its reader's chunk didn't load, or it threw):
  * its source and one sentence, in its own place, never the message or panel around it.
  */
@@ -202,7 +236,7 @@ export const Markdown = memo(function Markdown({
     <div className="md" data-markdown="">
       <ReactMarkdown
         remarkPlugins={tree ? [[parsedAlready, tree]] : [remarkGfm]}
-        rehypePlugins={[numberDiagrams]}
+        rehypePlugins={[numberDiagrams, keepCodeWhole]}
         components={components}
         urlTransform={keepThreadLinks}
         skipHtml

@@ -1402,6 +1402,13 @@ button.thread-link:hover {
   font-size: 0.88em;
 }
 
+/* An inline code span and the text touching it: whole on a line when it fits, wrapped inside its
+   box only when it is longer than the line (keepCodeWhole in Markdown.tsx). */
+.md .md-code-run {
+  display: inline-block;
+  max-width: 100%;
+}
+
 .md pre {
   overflow-x: auto;
   padding: 10px 12px;
