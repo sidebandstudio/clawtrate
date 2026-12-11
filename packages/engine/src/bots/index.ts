@@ -81,6 +81,7 @@ import {
   SOUL_MAX_BYTES,
   type FolderEntry,
 } from "../wire/frames.ts";
+import { trashFolder, type FolderGone, type TrashPlace } from "./trash.ts";
 
 export { BOT_CREATE_CONTENT_MAX_BYTES, BOT_LABEL_MAX_CHARS, PICTURE_MAX_BYTES } from "./bot.ts";
 export type {
@@ -1322,7 +1323,13 @@ export function restoreBot(root: string, entry: string): Bot {
   });
 }
 
-/** Deletes one entry of `.removed` for good. */
-export function purgeRemovedBot(root: string, entry: string): void {
-  guard("a removed bot", () => rmSync(removedEntry(root, entry).from, { recursive: true }));
+/**
+ * Deletes one entry of `.removed` for good: its folder goes to the person's Trash in `trash`,
+ * under the bot's id, else it is deleted. Says which.
+ */
+export function purgeRemovedBot(root: string, entry: string, trash?: TrashPlace): FolderGone {
+  return guard("a removed bot", () => {
+    const { from, id } = removedEntry(root, entry);
+    return trashFolder(from, { ...(trash && { place: trash }), name: id });
+  });
 }

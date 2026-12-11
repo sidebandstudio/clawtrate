@@ -213,6 +213,7 @@ describe("what the engine gets of the person's computer", () => {
       env: {},
       importFrom: { home: "/the-person", env: {} },
       computer,
+      trash: { platform: "darwin" as const, home: "/the-person", env: {} },
     })),
     setUpStarter: vi.fn(() => vi.fn()),
     // Stands in for the builder of the starter that runs the person's tunnel program.
@@ -235,6 +236,7 @@ describe("what the engine gets of the person's computer", () => {
         const given = fromThisComputer(engineReachesHome(kind), env, programs, real, "darwin");
         expect(given).toEqual({ computer });
         expect(given).not.toHaveProperty("importFrom");
+        expect(given).not.toHaveProperty("trash");
         expect(given).not.toHaveProperty("setUp");
         expect(given).not.toHaveProperty("tunnel");
         expect(given).not.toHaveProperty("lan");
@@ -256,6 +258,7 @@ describe("what the engine gets of the person's computer", () => {
     expect(given).toEqual({
       computer,
       importFrom: { home: "/the-person", env: {} },
+      trash: { platform: "darwin", home: "/the-person", env: {} },
       setUp: { home: "/the-person", start: real.setUpStarter.mock.results[0]!.value },
       tunnel: real.tailscaleStarter.mock.results[0]!.value,
       lan: real.realLan.mock.results[0]!.value,

@@ -96,7 +96,7 @@ function readStart(data: unknown): EngineStart | null {
 /** What the engine gets of this computer besides its agents and their environment. */
 export type FromThisComputer = Pick<
   StartEngineOptions,
-  "computer" | "importFrom" | "setUp" | "tunnel" | "lan"
+  "computer" | "importFrom" | "setUp" | "tunnel" | "lan" | "trash"
 >;
 
 /**
@@ -111,9 +111,9 @@ export const realLan = (path: string, platform: NodeJS.Platform): LanSetUp => ({
 
 /**
  * What a start gets of this computer: every one, what it is; only one that reaches the person's
- * own home, that home to import from, the installs and sign-ins of agents' programs there, the
- * person's tunnel program, run with `programs`, the environment the engine's programs get, and,
- * except on Windows, where the engine can't listen there, the local network.
+ * own home, that home to import from, their Trash, the installs and sign-ins of agents' programs
+ * there, the person's tunnel program, run with `programs`, the environment the engine's programs
+ * get, and, except on Windows, where the engine can't listen there, the local network.
  */
 export function fromThisComputer(
   reachesHome: boolean,
@@ -123,10 +123,11 @@ export function fromThisComputer(
   platform: NodeJS.Platform = process.platform,
 ): FromThisComputer {
   if (!reachesHome) return { computer: real.thisComputer() };
-  const { importFrom, computer } = real.realEngineOptions(env);
+  const { importFrom, computer, trash } = real.realEngineOptions(env);
   return {
     computer,
     importFrom,
+    trash,
     setUp: { home: importFrom.home, start: real.setUpStarter() },
     tunnel: real.tailscaleStarter(programs),
     ...(platform !== "win32" && { lan: real.realLan(programs.PATH ?? "", platform) }),

@@ -55,6 +55,7 @@ import { asMessage, BotError, isDeviceName } from "./files.ts";
 import { checkInstructions, checkSoul, SOUL_IS_JOB } from "./index.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { nameInLine } from "./make.ts";
+import type { FolderGone } from "./trash.ts";
 
 export type { BotFailure, BotStatus, ShellBot };
 
@@ -445,7 +446,10 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
     );
   }
   if (work === "purge" && ok) {
-    return { events: [{ kind: "bot.purged", payload: { botId } }], effects: [] };
+    // Where its folder went: the person's Trash, or deleted. None for a bot that had no folder.
+    const { folder } = command.payload as { folder?: FolderGone };
+    const went = folder === "trash" || folder === "deleted" ? { folder } : {};
+    return { events: [{ kind: "bot.purged", payload: { botId, ...went } }], effects: [] };
   }
   const patch: Payload = { botId, done: 1, failure: failed };
   // The command the work was for, so what waits on it knows its own report.
