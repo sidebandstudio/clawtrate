@@ -27,7 +27,8 @@ import {
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
-import { copyText, selectContents } from "../clipboard.ts";
+import { selectContents } from "../clipboard.ts";
+import { CopyFace, useCopied } from "../copied.tsx";
 import { stampTime } from "../format.ts";
 import { OpenablePicture, type PicturePlace } from "../PictureViewer.tsx";
 import { reopenedView } from "../zoom.ts";
@@ -555,6 +556,7 @@ export function ArtifactReader({
     wasWide.current = wide;
   }, [wide]);
 
+  const { copied, copy: copyNow } = useCopied();
   const copy = async () => {
     if (content?.text == null) return;
     // A Markdown file in Preview: its clean form beside its text, so a paste keeps its form, when
@@ -563,7 +565,7 @@ export function ArtifactReader({
       content.body === "markdown" && hasViews(content) && view === "preview" && !comparing
         ? copyForm(content.text)
         : null;
-    const result = await copyText(content.text, html);
+    const result = await copyNow(content.text, html);
     if (result === "copied") {
       setActionNote(null);
       announce(`Copied ${file.name}`);
@@ -659,6 +661,7 @@ export function ArtifactReader({
           onWide={onWide}
           onDownload={() => void download()}
           onCopy={() => void copy()}
+          copied={copied}
           onRetry={load}
           pdfZoom={pdfZoom}
           {...(picturePlace ? { picturePlace } : {})}
@@ -725,6 +728,7 @@ export function ArtifactView({
   onWide,
   onDownload,
   onCopy,
+  copied = false,
   onRetry,
   onShowInChat,
   onCannotDraw,
@@ -762,6 +766,8 @@ export function ArtifactView({
   onWide: (wide: boolean) => void;
   onDownload: () => void;
   onCopy: () => void;
+  /** Copy has just copied: its check shows. */
+  copied?: boolean;
   onRetry: () => void;
   onShowInChat: () => void;
   onCannotDraw: () => void;
@@ -881,7 +887,9 @@ export function ArtifactView({
           title="Copy"
           onClick={onCopy}
         >
-          <CopyIcon />
+          <CopyFace copied={copied}>
+            <CopyIcon />
+          </CopyFace>
         </button>
       ),
       entries: [{ kind: "item", label: "Copy text", onSelect: onCopy }],

@@ -194,21 +194,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `settings-engine-details-dark-${size.name}.png`);
     });
 
-    test("Accounts: each in the engine's words; adding another not available yet", async ({
-      page,
-    }) => {
-      const settings = await openSettings(page, "Accounts");
-      await expect(settings.getByText("Your ChatGPT plan")).toBeVisible();
-      await expect(
-        settings.getByText("Adding another subscription isn't available yet."),
-      ).toBeVisible();
-      await expect(settings.getByText("Default model")).toHaveCount(0);
-      await expect(settings.getByTestId("existing-sign-in")).toHaveCount(0);
-      await picture(page, `settings-engine-accounts-dark-${size.name}.png`);
-    });
-
-    test("Accounts: an agent that couldn't be checked, with Check again", async ({ page }) => {
-      const settings = await openSettings(page, "Accounts");
+    test("Providers: an agent that couldn't be checked, with Check again", async ({ page }) => {
+      const settings = await openSettings(page, "Providers");
       await page.evaluate(() => {
         const { clawtrateFixture } = window as unknown as {
           clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
@@ -226,10 +213,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `settings-engine-unchecked-dark-${size.name}.png`);
     });
 
-    test("Accounts: Check again keeps focus while it looks, then gives it to the row", async ({
+    test("Providers: Check again keeps focus while it looks, then gives it to the row", async ({
       page,
     }) => {
-      const settings = await openSettings(page, "Accounts");
+      const settings = await openSettings(page, "Providers");
       // Codex couldn't be checked, and the look Check again asks for waits until the test ends it.
       await page.evaluate(() => {
         const fixture = (window as unknown as { clawtrateFixture: Record<string, unknown> })
@@ -347,19 +334,17 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `bot-settings-engine-dark-${size.name}.png`);
     });
 
-    test("a bound bot: its account in its own words, no fast mode or gateway line", async ({
-      page,
-    }) => {
+    test("a bound bot: what it runs on, no fast mode or gateway line", async ({ page }) => {
       await openFixture(page, PANE);
       await onEngine(page, true);
       const tab = page.getByTestId("bot-settings");
-      const row = tab.locator('[data-bs="account"]');
-      // The plan's whole name; its line stays on the Account page.
+      const row = tab.locator('[data-bs="subscription"]');
+      // The agent alone while it reports no plan.
       const name = row.locator(".b-open-value > span:not(.agent-tile)");
-      await expect(name).toHaveText("Your ChatGPT plan");
+      await expect(name).toHaveText("Codex");
       // Beside it, its agent's logo; the row's name is its own.
       await expect(row.locator('.b-open-value > .agent-tile[data-logo="codex"] svg')).toBeVisible();
-      await expect(row).toHaveAccessibleName("Account: Your ChatGPT plan. Open.");
+      await expect(row).toHaveAccessibleName("Runs on, Codex. Open.");
       await expect(row).not.toContainText("Through Codex on this Mac.");
       await expect(tab.getByTestId("account-word")).toHaveCount(0);
       await expect(tab.getByRole("switch", { name: /Fast mode/ })).toHaveCount(0);
@@ -378,12 +363,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           accounts: {
             ...state.accounts,
             accounts: state.accounts.accounts.map((each) =>
-              each.id === "codex:codex" ? { ...each, label: long, title: long } : each,
+              each.id === "codex:work" ? { ...each, label: long, title: long } : each,
+            ),
+            bindings: state.accounts.bindings.map((each) =>
+              each.botId === "otto" ? { ...each, account: "codex:work" } : each,
             ),
           },
         }));
       }, long);
-      await expect(name).toHaveText(long);
+      await expect(name).toHaveText(`Codex · ${long}`);
       expect(
         await name.evaluate((each) => {
           const box = each.getBoundingClientRect();
@@ -444,70 +432,26 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(tab.getByRole("switch", { name: "Fast mode" })).toHaveCount(0);
       await expect(tab).not.toContainText("Couldn't change fast mode");
     });
-
-    test("a bound bot's Account page: the account and Change account alone", async ({ page }) => {
-      await openFixture(page, PANE);
-      await onEngine(page, true);
-      const tab = page.getByTestId("bot-settings");
-      await tab.locator('[data-bs="account"]').click();
-      await expect(tab.getByRole("heading", { name: "Account" })).toBeVisible();
-      await expect(tab.getByText("Through Codex on this Mac.")).toBeVisible();
-      await expect(tab.getByText(/gateway|Lock|lock|order/)).toHaveCount(0);
-      await expect(tab.getByRole("button", { name: /^Copy/ })).toHaveCount(0);
-      await expect(tab.locator('[data-bs="change"]')).toBeVisible();
-      await picture(page, `bot-account-engine-dark-${size.name}.png`);
-    });
-
-    test("Change account: no gateway choice; another ready account is taken", async ({ page }) => {
-      await openFixture(page, PANE);
-      await onEngine(page, true);
-      const tab = page.getByTestId("bot-settings");
-      await tab.locator('[data-bs="account"]').click();
-      await tab.locator('[data-bs="change"]').click();
-      const choices = tab.getByRole("radiogroup", { name: "Accounts for Otto" });
-      await expect(choices.getByRole("radio", { name: /Let the gateway choose/ })).toHaveCount(0);
-      await expect(choices.getByRole("radio", { name: /^Your Claude plan/ })).toBeDisabled();
-      await expect(tab.locator('[data-bs="connect"]')).toHaveCount(0);
-      await choices.getByRole("radio", { name: /^Work/ }).click();
-      // Each account beside its agent's logo, the one that can't answer too.
-      for (const [name, logo] of [
-        [/^Your ChatGPT plan/, "codex"],
-        [/^Your Claude plan/, "claude-code"],
-        [/^Work/, "codex"],
-      ] as const)
-        await expect(
-          choices.getByRole("radio", { name }).locator(`.agent-tile[data-logo="${logo}"] svg`),
-        ).toBeVisible();
-      await picture(page, `bot-change-account-engine-dark-${size.name}.png`);
-      // A run is under way: the plan's title inside the sentence starts lower-case.
-      await expect(
-        tab.getByText("A run in progress finishes on your ChatGPT plan. The next run uses Work."),
-      ).toBeVisible();
-      await tab.getByRole("button", { name: "Save" }).click();
-      // Back on the Account page, which now names the account chosen.
-      await expect(tab.getByRole("heading", { name: "Account" })).toBeVisible();
-      await expect(tab.locator("dl.facts").first()).toContainText("Work");
-    });
   });
 
   test.describe(`Settings on the engine, light, at ${size.name}`, () => {
     test.use(contextFor(size, "light"));
 
-    test("Accounts: each through its program, beside that program's logo", async ({ page }) => {
-      const settings = await inSettings(page, "light", "Accounts");
+    test("Providers: each through its program, beside that program's logo", async ({ page }) => {
+      const settings = await inSettings(page, "light", "Providers");
       await expect(settings.locator('.b-choice .agent-tile[data-logo="codex"] svg')).toBeVisible();
       await expect(settings.locator('.b-logo[data-logo="none"]')).toHaveCount(0);
       await picture(page, `settings-engine-accounts-light-${size.name}.png`);
     });
 
-    test("a bound bot's Settings tab: its plan beside its agent's logo", async ({ page }) => {
+    test("a bound bot's Settings tab: what it runs on beside its agent's logo", async ({
+      page,
+    }) => {
       await openFixture(page, PANE, "light");
       await onEngine(page, true);
-      const row = page.getByTestId("bot-settings").locator('[data-bs="account"]');
+      const row = page.getByTestId("bot-settings").locator('[data-bs="subscription"]');
       await expect(row.locator('.b-open-value > .agent-tile[data-logo="codex"] svg')).toBeVisible();
-      await expect(row.locator(".b-open-value > span:not(.agent-tile)")).toHaveText(
-        "Your ChatGPT plan",
-      );
+      await expect(row.locator(".b-open-value > span:not(.agent-tile)")).toHaveText("Codex");
       await picture(page, `bot-settings-bound-engine-light-${size.name}.png`);
     });
   });

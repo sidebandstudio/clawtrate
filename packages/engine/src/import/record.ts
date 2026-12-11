@@ -5,8 +5,8 @@
 import { isAbsolute, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { NOT_ONE_LINE } from "@clawtrate/agents/text";
-import { AGENTS } from "../bots/bot.ts";
-import { botWorkWaitingSql, createBot } from "../bots/record.ts";
+import { AGENTS, checkPicture } from "../bots/bot.ts";
+import { botWorkWaitingSql, createBot, pictureInput } from "../bots/record.ts";
 import type { Decider, Decision, NewEvent, Payload, Projector } from "../types.ts";
 import type { ImportProgress, ShellImport, TaskLine } from "../wire/frames.ts";
 
@@ -239,6 +239,23 @@ const NOTHING: Decision = { events: [], effects: [] };
 const isText = (value: unknown, max = MAX_SOURCE_CHARS): value is string =>
   typeof value === "string" && value !== "" && value.length <= max;
 
+/**
+ * `import.start`'s `pictures`: for some of `bots`, the picture the list showed, as base64 of a
+ * PNG, JPEG or WebP file; each checked whole, as a new bot's picture is.
+ */
+function isListedPictures(value: unknown, bots: readonly unknown[]): boolean {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  return Object.entries(value).every(([source, bytes]) => {
+    if (!bots.includes(source)) return false;
+    try {
+      checkPicture(pictureInput({ bytes }) as { bytes: Uint8Array });
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
+
 const textOf = (payload: Payload, key: string): string => {
   const value = payload[key];
   if (typeof value !== "string") throw new Error(`The import command has no ${key}.`);
@@ -326,7 +343,7 @@ export function newEntries(
 /** The wire's import commands. */
 export const IMPORT_DECIDERS: Record<string, Decider> = {
   "import.start"(state, command, newId) {
-    const { home, path, bots, agent } = command.payload;
+    const { home, path, bots, agent, pictures } = command.payload;
     if (typeof home !== "string" || !HOME_ID.test(home)) return { refused: "No such home." };
     // A chosen folder is checked on the disk when the import runs, as a found home is looked for.
     if (path !== undefined && !isChosenPath(path)) return { refused: CHOSEN_REFUSED };
@@ -339,6 +356,9 @@ export const IMPORT_DECIDERS: Record<string, Decider> = {
       return { refused: "Choose the bots to bring over." };
     }
     if (!AGENTS.includes(agent as never)) return { refused: "Choose an agent for the bots." };
+    if (pictures !== undefined && !isListedPictures(pictures, bots)) {
+      return { refused: "A bot's picture isn't one." };
+    }
     if (state.runningImport() !== undefined) return { refused: "An import is running." };
     const importId = newId();
     const product = home.slice(0, home.indexOf("-"));
@@ -354,6 +374,7 @@ export const IMPORT_DECIDERS: Record<string, Decider> = {
             ...(path === undefined ? {} : { path }),
             bots: [...new Set(bots)],
             agent,
+            ...(pictures === undefined ? {} : { pictures }),
           },
           diesWithAgent: true,
         },

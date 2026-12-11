@@ -614,6 +614,9 @@ export interface SubscriptionLimits {
   seenAt: number;
 }
 
+/** The longest name a subscription takes, one line. */
+export const SUBSCRIPTION_NAME_MAX_CHARS = 60;
+
 /**
  * What the shell carries of a subscription: an agent's program with a home of its own, or, with
  * `isDefault`, on its own default home.
@@ -631,6 +634,11 @@ export interface ShellSubscription {
    * `subscription.home.confirm`. Always false for a default one.
    */
   homeChanged: boolean;
+  /**
+   * On the one subscription of each agent that a new bot made naming none starts on: the one set
+   * with `subscription.default.set`, or the agent's default while none is. Absent on the others.
+   */
+  startsHere?: true;
   /** Null until a session on it has reported them. */
   limits: SubscriptionLimits | null;
   /** Set while a turn on it last stopped on a usage limit; `until` when that limit resets. */

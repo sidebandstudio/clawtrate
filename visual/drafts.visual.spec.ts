@@ -48,7 +48,8 @@ test.describe("a draft", () => {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
       "Hi Dana,\n\nCould we move Thursday's review to 3 PM? The build won't be ready before lunch. Same room.\n\nThanks",
     );
-    await expect(email.getByTestId("draft-copy")).toHaveText("Copied");
+    // Copy turns into a check, keeping its room.
+    await expect(email.getByTestId("draft-copy").locator(".copy-face-check")).toBeVisible();
   });
 
   test("Discard folds it to a line that opens it again, and Bring back unfolds it", async ({

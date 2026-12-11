@@ -1,14 +1,12 @@
 - status
 - dialog "Settings":
-  - region "Accounts":
+  - region "Providers":
     - button "Close settings"
     - button "Back to settings"
-    - heading "Accounts" [level=3]
-    - heading "Subscriptions" [level=4]
+    - heading "Providers" [level=3]
     - list:
       - listitem:
-        - button "Your ChatGPT plan, Through Codex on this Mac., Connected. Open.": Your ChatGPT plan Through Codex on this Mac. Connected
-    - text: Adding another subscription isn't available yet.
+        - button "Codex, No bots yet. Open.": Codex No bots yet
   - status
 - region "Conversation":
   - button "Back to bots"
@@ -69,6 +67,7 @@
       - code: transcode-cache.old
       - text: "instead of deleting it. To undo:"
     - code: mv /var/lib/transcode-cache.old /var/lib/transcode-cache
+    - button "Copy the text"
     - paragraph:
       - text: I will remove it in a week unless you say otherwise. The size check (
       - code: du

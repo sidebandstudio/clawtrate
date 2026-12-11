@@ -36,7 +36,6 @@ export const JOBS: readonly (readonly string[])[] = [
   [
     "F-562:", // 2, on one run
     "on iPhone, Search opens", // new, not timed yet, in the job's pairing after F-562
-    "F-665:",
     "F-243:", // the long-message case split from F-063 F-065
     "F-063 F-065:", // 26 (17 to 42), waits ten minutes after its first message for a stamp
     "F-020 F-323:", // 16 (9 to 20)
@@ -105,7 +104,7 @@ export const JOBS: readonly (readonly string[])[] = [
 
 export const DUO_CHECKS = [
   "on the engine: F-622:",
-  "F-622 F-665:",
+  "on the engine: F-622 F-665:",
   "on the engine: F-622 F-668:",
   "F-622 F-693:",
   "on the engine: F-666:",
@@ -220,6 +219,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: New bot's set-up ask:", // runs on an engine, with no gateway
   "on the engine: the bot profile:", // runs on an engine, with no gateway
   "on the engine: skill lines and marks:", // runs on an engine, with no gateway
+  "on the engine: made and rename lines:", // runs on an engine, with no gateway
   "on the engine: F-666:", // runs on an engine, with no gateway
   "on the engine: F-667:", // runs on an engine, with no gateway
   "on the engine: F-064:", // runs on an engine, with no gateway
@@ -231,6 +231,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-646:", // runs on an engine, with no gateway
   "on the engine: F-646 MENU:", // runs on an engine, with no gateway
   "on the engine: on iPhone at the largest text size", // runs on an engine, with no gateway
+  "on the engine: F-665:", // runs on an engine, with no gateway
   "on the engine: F-015 F-017 F-019:", // runs on an engine, with no gateway
   "on the engine: F-673:", // runs on an engine, with no gateway
 ];

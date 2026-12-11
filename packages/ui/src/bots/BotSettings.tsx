@@ -27,8 +27,6 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { AgentLogo } from "../AgentLogo.tsx";
-import { engineAgentLogo } from "../agent-logos.ts";
 import { useBridge } from "../bridge.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
@@ -50,6 +48,7 @@ import { Connect } from "./Connect.tsx";
 import { ModelAllowedLine } from "./ModelAllowedLine.tsx";
 import { BotFastMode } from "./FastModeSwitch.tsx";
 import { BotAskFirst } from "./AskFirstSwitch.tsx";
+import { RunsOnSheet, SubscriptionRow } from "./RunsOnSubscription.tsx";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { UpdateOpenClawNote } from "./UpdateOpenClaw.tsx";
 import { copyOffer, copyUnavailable } from "./copy-words.ts";
@@ -196,6 +195,8 @@ export function BotSettings({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [effortNote, setEffortNote] = useState<string | null>(null);
+  // On the engine, the sheet that moves the bot to another subscription.
+  const [moving, setMoving] = useState(false);
   // Unlock and Clear (#660): the confirmation open, where its page was read, and the id of this
   // visit's press (a press from before isn't this visit's to report; no clocks are compared).
   const [ask, setAsk] = useState<ClearAsk | null>(null);
@@ -656,8 +657,6 @@ export function BotSettings({
           ? who
           : "";
     const wordText = bindingWord(binding, age);
-    // On the engine, the logo of the agent the bot's account runs through, beside its name.
-    const agent = engine ? engineAgentLogo(account?.provider ?? binding.provider ?? "") : null;
     const model =
       binding.mode === "waiting" ? null : (binding.model ?? defaultRef(accounts)?.model ?? null);
     // Where the page shown was read: a restored copy has the same bot ids.
@@ -710,51 +709,56 @@ export function BotSettings({
         />
         <h3 className="b-tabgroup">Model</h3>
         <dl className="facts">
-          <div>
-            <button
-              type="button"
-              className="b-open"
-              data-bs="account"
-              aria-label={`Account: ${[label, engine ? null : wordText].filter(Boolean).join(", ")}. Open.`}
-              onClick={() => go("account")}
-            >
-              {engine ? (
-                // The account's name is never cut: it wraps, under "Account" when it doesn't fit
-                // beside it. Bound or locked is the gateway's account binding: not said here.
-                <span className="b-open-body">
-                  <span>Account</span>
+          {engine ? (
+            // What it runs on and what is left there; pressing it moves the bot.
+            <SubscriptionRow
+              account={account}
+              bindings={accounts.bindings}
+              onOpen={() => setMoving(true)}
+            />
+          ) : (
+            <div>
+              <button
+                type="button"
+                className="b-open"
+                data-bs="account"
+                aria-label={`Account: ${[label, wordText].filter(Boolean).join(", ")}. Open.`}
+                onClick={() => go("account")}
+              >
+                <span>Account</span>
+                <span className="b-open-value">
                   {label && (
-                    <span className="b-open-value">
-                      {agent && <AgentLogo logo={agent} className="b-value-logo" />}
-                      <span>{label}</span>
+                    <span className="b-ellipsis" title={label}>
+                      {label}
                     </span>
                   )}
-                </span>
-              ) : (
-                <>
-                  <span>Account</span>
-                  <span className="b-open-value">
-                    {label && (
-                      <span className="b-ellipsis" title={label}>
-                        {label}
-                      </span>
-                    )}
-                    <span
-                      className="b-state"
-                      data-tone={word === "stale" || word === "no-account" ? "warn" : undefined}
-                      data-testid="account-word"
-                    >
-                      {word === "locked" && <LockIcon />}
-                      {(word === "stale" || word === "no-account") && <WarnIcon />}
-                      {wordText}
-                    </span>
+                  <span
+                    className="b-state"
+                    data-tone={word === "stale" || word === "no-account" ? "warn" : undefined}
+                    data-testid="account-word"
+                  >
+                    {word === "locked" && <LockIcon />}
+                    {(word === "stale" || word === "no-account") && <WarnIcon />}
+                    {wordText}
                   </span>
-                </>
-              )}
-              <ChevronIcon />
-            </button>
-          </div>
+                </span>
+                <ChevronIcon />
+              </button>
+            </div>
+          )}
         </dl>
+        {engine && moving && (
+          <RunsOnSheet
+            botId={bot.id}
+            botName={name}
+            binding={binding}
+            accounts={accounts}
+            connection={connection}
+            admin={admin}
+            announce={announce}
+            onClose={() => setMoving(false)}
+          />
+        )}
         {provider && model && binding.mode !== "default-model" && binding.mode !== "waiting" && (
           <>
             <div style={{ marginTop: 8 }}>

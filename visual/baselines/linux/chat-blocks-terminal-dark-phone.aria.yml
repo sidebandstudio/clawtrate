@@ -1,15 +1,4 @@
 - status
-- dialog "Settings":
-  - region "Accounts":
-    - button "Close settings"
-    - button "Back to settings"
-    - heading "Accounts" [level=3]
-    - heading "Subscriptions" [level=4]
-    - list:
-      - listitem:
-        - button "Your ChatGPT plan, Through Codex on this Mac., Connected. Open.": Your ChatGPT plan Through Codex on this Mac. Connected
-    - text: Adding another subscription isn't available yet.
-  - status
 - region "Conversation":
   - button "Back to bots"
   - button "Otto, Disk almost full on the media box. Show details.": Otto
@@ -69,11 +58,21 @@
       - code: transcode-cache.old
       - text: "instead of deleting it. To undo:"
     - code: mv /var/lib/transcode-cache.old /var/lib/transcode-cache
+    - button "Copy the text"
     - paragraph:
       - text: I will remove it in a week unless you say otherwise. The size check (
       - code: du
       - text: ) did not report back, so the figures above come from the disk's own counters.
     - group: 2 actions · 1 unknown
+    - paragraph: how big is the cache?
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - paragraph: "Run this, then send me what it prints:"
+    - group "Terminal":
+      - button "Copy the code"
+      - code: du -sh /var/lib/lantern-cache
     - status
   - button "Attach files"
   - textbox "Message Otto"
