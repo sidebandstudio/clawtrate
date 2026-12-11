@@ -8,6 +8,12 @@ export class EngineProxy {
   readonly #sockets = new Set<Socket>();
   readonly #target: number;
   port = 0;
+  /**
+   * Each connection's first request head, as the app sent it, in the order they came. Only that
+   * head is read and renamed: enough while every connection is an upgrade to the engine's socket,
+   * which has no second request (F-557's check asserts it of each head here).
+   */
+  readonly heads: string[] = [];
 
   constructor(target: number) {
     this.#target = target;
@@ -53,10 +59,9 @@ export class EngineProxy {
         if (end < 0 && held.length < 16_384) return;
         client.off("data", rename);
         const at = end < 0 ? held.length : end;
-        const head = held
-          .subarray(0, at)
-          .toString("latin1")
-          .replaceAll(`127.0.0.1:${this.port}`, `127.0.0.1:${this.#target}`);
+        const sent = held.subarray(0, at).toString("latin1");
+        this.heads.push(sent);
+        const head = sent.replaceAll(`127.0.0.1:${this.port}`, `127.0.0.1:${this.#target}`);
         upstream.write(Buffer.concat([Buffer.from(head, "latin1"), held.subarray(at)]));
         client.pipe(upstream);
       };

@@ -63,7 +63,6 @@ export const JOBS: readonly (readonly string[])[] = [
     "on iPhone, a paired gateway that repeats", // 12 (8 to 16)
     "on iPhone, long names:", // 16 (11 to 24)
     "F-535:",
-    "F-557:", // 12 (8 to 15)
     "F-043: on iPhone, only an admin changes a bot's effort",
     "F-043: on iPhone, a bot's fast mode",
     "F-040 F-042 F-242:", // with the job's read pairing
@@ -82,7 +81,6 @@ export const JOBS: readonly (readonly string[])[] = [
   ],
   [
     "F-423 F-090 F-429:",
-    "F-322 F-450:", // with the job's read-only pairing
     "F-070 F-071:", // new, not timed yet
     "F-071:",
     "F-061 F-096 F-281 F-282:", // new, not timed yet
@@ -104,7 +102,7 @@ export const DUO_CHECKS = [
   "F-684:",
   "F-685:",
   "F-686:",
-  "F-687:",
+  "on the engine: F-687:",
 ] as const;
 
 export function duoPattern(): string {
@@ -144,7 +142,6 @@ export const PAIRING = "F-002 F-003 F-009:";
 export const OWN_START: readonly string[] = [
   "F-685:", // pairs with write for New bot and a waiting task
   "F-686:", // pairs with write to show both bot actions
-  "F-687:", // opens a picture through an unprotected connection
   "F-235:", // pairs read-only through a relay that answers usage.status
   "F-678:", // opens setup before pairing with its own gateway
   "F-684:", // visits sample bots before pairing with its own gateway
@@ -156,7 +153,6 @@ export const OWN_START: readonly string[] = [
   "on iPhone, a paired gateway that repeats",
   "on iPhone, a bot whose tasks the gateway failed",
   "on iPhone, long names:",
-  "F-557:", // pairs at a loopback address and at a protected one of its own
   "F-507: on iPhone, a device without a camera", // launches fresh to check camera fallback
   "F-507: setup sends no credential", // launches fresh to check TLS and redirects
   "F-507 F-509:", // pairs from a code at a protected address
@@ -219,6 +215,9 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-673:", // runs on an engine, with no gateway
   "on the engine: F-063 F-065:", // runs on an engine, with no gateway
   "on the engine: on iPhone, long names:", // runs on an engine, with no gateway
+  "on the engine: F-557:", // runs on an engine, with no gateway
+  "on the engine: F-687:", // runs on an engine, with no gateway
+  "on the engine: F-322 F-450:", // runs on an engine, with no gateway
   "on the engine: F-090 F-102:", // runs on an engine, with no gateway
   "on the engine: F-115: on iPhone, a file a bot attaches", // runs on an engine, with no gateway
   "on the engine: F-115: on iPhone, tapping a PDF", // runs on an engine, with no gateway
