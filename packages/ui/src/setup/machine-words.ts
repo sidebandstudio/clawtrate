@@ -69,6 +69,7 @@ export const MACHINE_WORDS = {
   phone: "Where Tailscale is on, your phone can reach it too.",
   noSession: (name: string) => `Set up. It starts each time you sign in on ${name}.`,
   leave: "You can leave this page. Setup carries on.",
+  back: "Back",
   tryAgain: "Try again",
   installAgain: "Install again",
   // Ready, on a Linux machine whose bots would stop at sign-out.

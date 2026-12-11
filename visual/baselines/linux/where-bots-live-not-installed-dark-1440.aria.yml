@@ -21,6 +21,7 @@
   - button "Connect"
   - status
 - dialog "Clawtrate isn't installed on homelab any more.":
+  - button "Back"
   - list:
     - listitem:
       - heading "Clawtrate isn't installed on homelab any more." [level=2]

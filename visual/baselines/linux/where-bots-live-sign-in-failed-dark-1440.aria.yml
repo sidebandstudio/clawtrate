@@ -21,6 +21,7 @@
   - button "Connect"
   - status
 - dialog "Couldn't sign in to homelab over SSH.":
+  - button "Back"
   - list:
     - listitem:
       - heading "Couldn't sign in to homelab over SSH." [level=2]
