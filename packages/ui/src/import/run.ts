@@ -4,6 +4,7 @@
 import {
   defaultAvatar,
   pictureWithChoice,
+  type AvatarChoice,
   type ClawtrateBridge,
   type EngineAgent,
   type EngineAgentKind,
@@ -22,11 +23,23 @@ const BLANK_PNG =
 
 /**
  * The creature a bot is listed as and, with no picture of its own, brought over as: the one the
- * earlier app drew for its id there (the last part of its source), as a PNG with the choice inside.
+ * earlier app drew for its id there, the last part of its source.
  */
-export function creatureOf(source: string): string {
-  const id = source.split(":").slice(2).join(":");
-  return pictureWithChoice(BLANK_PNG, defaultAvatar(id)) as string;
+export const listedCreature = (source: string): AvatarChoice =>
+  defaultAvatar(source.split(":").slice(2).join(":"));
+
+/** `listedCreature` as a PNG with the choice inside, or null when it can't be written. */
+export const creatureOf = (source: string): string | null =>
+  pictureWithChoice(BLANK_PNG, listedCreature(source));
+
+/** What a bringing over sends for `sources`: each creature's PNG, as base64; none that failed. */
+export function listedPictures(sources: readonly string[]): Record<string, string> {
+  const pictures: Record<string, string> = {};
+  for (const source of sources) {
+    const url = creatureOf(source);
+    if (url !== null) pictures[source] = url.slice(url.indexOf(",") + 1);
+  }
+  return pictures;
 }
 
 /** A home the engine found, with its bots once read; `bots` is null for one it couldn't read. */
@@ -258,9 +271,7 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
       const [agent, ...queue] = was.queue;
       if (agent === undefined || was.stopped) return put({ ...was, queue: [], current: null });
       const bots = was.bots.filter((bot) => bot.agent === agent).map((bot) => bot.source);
-      const pictures = Object.fromEntries(
-        bots.map((source) => [source, creatureOf(source).split(",")[1] as string]),
-      );
+      const pictures = listedPictures(bots);
       try {
         const { importId } = await bridge.invoke({
           type: "importStart",

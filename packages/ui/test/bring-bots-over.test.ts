@@ -655,7 +655,7 @@ describe("a bot's creature", () => {
 
   it("stays on a bot that is here until its own picture is read, which draws the same", () => {
     expect(drawn(sheet({ bots: [bot], run: run() }))).toBe(true);
-    const picture = creatureOf(OTTO.source);
+    const picture = creatureOf(OTTO.source) as string;
     expect(drawn(sheet({ bots: [{ ...bot, avatarUrl: picture }], run: run() }))).toBe(true);
   });
 });

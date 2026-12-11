@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { avatarFor, choiceFromPicture, defaultAvatar } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { creatureOf } from "../../ui/src/import/run.ts";
+import { listedCreature, listedPictures } from "../../ui/src/import/run.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { makeHome, message, writeChat } from "../../import/test/make-home.ts";
 import { engine, peer, until } from "./engine.ts";
@@ -34,9 +34,7 @@ async function broughtOver() {
   ]);
   const bots = preview.bots.map((bot) => bot.source);
   // Each bot's creature as the list shows it, sent with the start, as the list sends it.
-  const pictures = Object.fromEntries(
-    bots.map((source) => [source, creatureOf(source).split(",")[1] as string]),
-  );
+  const pictures = listedPictures(bots);
   const { importId } = await me.apply({
     type: "importStart",
     home,
@@ -62,7 +60,7 @@ describe("bringing bots over through the client", () => {
     expect(arrived.map((bot) => avatarFor(bot!))).toEqual(
       preview.bots.map((bot) => ({
         kind: "creature",
-        choice: choiceFromPicture(creatureOf(bot.source)),
+        choice: listedCreature(bot.source),
         chosen: true,
       })),
     );
