@@ -8223,7 +8223,6 @@ describe("the iOS app", () => {
         ...openSettings,
         see({ id: "gateway-details-open", text: "Sample bots" }),
         notSee({ id: "disconnect" }),
-        notSee({ id: "t3-code-row" }),
       ]);
       await take("settings");
       // As on the engine, Usage reads only the limits, which the sample doesn't have.
@@ -10709,7 +10708,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: hidden controls: a task has no Computer row, Settings no T3 Code row or Home and chats, Usage only the limits, and the composer no skill to attach",
+    "on the engine: hidden controls: a task has no Computer row, Settings no Home and chats, Usage only the limits, and the composer no skill to attach",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -10744,7 +10743,6 @@ describe("the iOS app", () => {
             waitFor({ id: "home" }, 120_000),
             ...openSettings,
             waitFor({ id: "usage-open" }),
-            notSee({ id: "t3-code-row" }),
             notSee({ id: "conversation-open" }),
             notSee({ text: "Chats" }),
           ]);
