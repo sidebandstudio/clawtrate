@@ -16,7 +16,7 @@ const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
  * Otto on Claude Code's own (Max, 62% left), Marlow on an added Claude Code "Work" (Team, 94%
  * left), Pip on Codex's own (Plus, 12% left); an added Codex "Side project" with no bot. New
  * bots start on Claude Code's own.
- * `signedOut`: Codex's own is signed out. `none`: no subscription at all. `changed`: Work's folder
+ * `signedOut`: Codex's own is signed out, and the engine's agent rows say so. `none`: no subscription at all. `changed`: Work's folder
  * has moved or changed, on the owner's own app. An added one carries the engine's longest name, as
  * the engine's client folds it.
  */
@@ -98,6 +98,21 @@ async function providers(page: Page, signedOut = false, none = false, changed = 
           computer: "this Mac",
           ...(changed ? { scopes: ["read", "operate", "manage", "owner"] } : {}),
         },
+        ...(signedOut
+          ? {
+              engineAgents: (["claude", "codex"] as const).map((agent) => ({
+                agent,
+                state: agent === "codex" ? ("not-signed-in" as const) : ("ready" as const),
+                canInstall: true,
+                canSignIn: true,
+                installCommand: null,
+                installing: false,
+                installUnfinished: false,
+                signingIn: false,
+                lastSignIn: null,
+              })),
+            }
+          : {}),
         accounts: {
           ...state.accounts,
           status: "ready",
@@ -323,8 +338,30 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "data-tone",
         "warn",
       );
-      await expect(settings.getByRole("button", { name: "Sign in" })).toHaveCount(0);
+      const signIn = settings.locator('li:has([data-account="codex:codex"]) [data-bs="sign-in"]');
+      await expect(settings.getByRole("button", { name: "Sign in" })).toHaveCount(1);
+      await expect(signIn).toHaveText("Sign in");
+      const under = await signIn.evaluate(
+        (pill) =>
+          pill.closest("li")!.getBoundingClientRect().bottom - pill.getBoundingClientRect().bottom,
+      );
+      expect(under).toBe(12);
       await picture(page, `providers-signed-out-dark-${size.name}.png`);
+    });
+
+    test("Sign in on a signed-out row opens first run's sign-in at that agent, adding nothing", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page, true);
+      await keepCommands(page);
+      await settings.locator('li:has([data-account="codex:codex"]) [data-bs="sign-in"]').click();
+      await expect(settings).toHaveCount(0);
+      const firstRun = page.getByTestId("first-run");
+      await expect(firstRun).toBeVisible();
+      await expect(firstRun.locator('[data-agent="codex"].fr-agent')).toBeVisible();
+      // Opening it writes nothing: no subscription is added, and the sign-in is first run's own.
+      // It reads only what first run reads as it opens, the bots it could bring over.
+      expect((await commands(page)).map((each) => each.type)).toEqual(["importHomes"]);
     });
 
     test("one subscription: its name, plan and bots; renamed in one write", async ({ page }) => {
