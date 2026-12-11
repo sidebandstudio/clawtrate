@@ -89,7 +89,6 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-662:",
     "F-663:",
     "F-674:",
-    "F-090 F-102:", // new, not timed yet, with the status line check's pairing
     "F-235:", // new, not timed yet, pairs through a relay that answers usage.status
   ],
 ];
@@ -224,6 +223,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-557:", // runs on an engine, with no gateway
   "on the engine: F-687:", // runs on an engine, with no gateway
   "on the engine: F-322 F-450:", // runs on an engine, with no gateway
+  "on the engine: F-090 F-102:", // runs on an engine, with no gateway
   "on the engine: F-115: on iPhone, a file a bot attaches", // runs on an engine, with no gateway
   "on the engine: F-115: on iPhone, tapping a PDF", // runs on an engine, with no gateway
   "on the engine: F-112 F-113 F-292 F-302 F-303:", // runs on an engine, with no gateway
