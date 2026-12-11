@@ -12200,7 +12200,7 @@ describe("the iOS app", () => {
     "on the engine: F-058: on iPhone, two tasks of the same bot run together and each receives its own reply",
     { tags: ["engine"] },
     async ({ annotate }) => {
-      const { engine, bot, newTask, goOn, working } = await holdingBot("Basil", ENGINE_BRIEF);
+      const { engine, bot, newTask, goOn, working } = await holdingBot("Chervil", ENGINE_BRIEF);
       const { url, credential } = engine;
       const makeTask = async (label: string, message: string) => {
         const key = await newTask(label);
@@ -12220,7 +12220,7 @@ describe("the iOS app", () => {
       const send = (message: string): Step[] => [
         typeInto("composer-field", message),
         tap({ id: "send" }),
-        waitFor({ id: "stop", text: "Stop Basil" }),
+        waitFor({ id: "stop", text: "Stop Chervil" }),
       ];
       launch({ fresh: true, engine: true });
       await steps("parallel-open", [
@@ -12235,7 +12235,7 @@ describe("the iOS app", () => {
       await steps("parallel-send-trail", send(trail.message));
       await until("the first run before sending in the other task", () => working(trail.key));
       await steps("parallel-send-picnic", [
-        tap({ id: "back", text: "Back to Basil's tasks" }),
+        tap({ id: "back", text: "Back to Chervil's tasks" }),
         waitFor(picnic.row),
         tap(picnic.row),
         waitFor({ id: "composer-field" }),
@@ -12244,7 +12244,7 @@ describe("the iOS app", () => {
       await until("both tasks to run on the engine", both);
       const since = Date.now();
       await steps("parallel-working", [
-        tap({ id: "back", text: "Back to Basil's tasks" }),
+        tap({ id: "back", text: "Back to Chervil's tasks" }),
         ...tasks.map(({ row, title }) => waitFor({ ...row, text: lit(`${title}, working, now`) })),
       ]);
       await shoot("parallel-tasks-working");
@@ -12271,7 +12271,7 @@ describe("the iOS app", () => {
           { text: task.message, files: [], links: [] },
         ]);
         await steps("parallel-back", [
-          tap({ id: "back", text: "Back to Basil's tasks" }),
+          tap({ id: "back", text: "Back to Chervil's tasks" }),
           waitFor(task.row),
         ]);
       }
@@ -12345,12 +12345,25 @@ describe("the iOS app", () => {
       held(newKey);
       // Both replies hold, the new task's last; each goes on to its end.
       await goOn(newKey, 2);
+      // The phone holds a queued message and sends it once it sees the run end: this chat shows the
+      // run finished before the engine is read, so a cancelled message still queued would be sent.
+      await steps("modes-original-ended", [
+        scrollTo({ text: lit(heldDone(asked)) }, "DOWN", 120_000),
+        waitGone({ id: "stop" }, 60_000),
+        waitGone({ id: "running" }, 60_000),
+        notSee({ text: `${lit(queued)}.*` }),
+      ]);
       await until("both runs' end", async () => !(await working(key)) && !(await working(newKey)));
+      // A while longer, the cancelled message has still gone nowhere.
+      for (const at of [0, 2_000, 4_000]) {
+        if (at > 0) await new Promise((wait) => setTimeout(wait, 2_000));
+        expect(await working(key)).toBe(false);
+        expect(await engineSent(url, credential, key)).toEqual([
+          { text: asked, files: [], links: [] },
+        ]);
+      }
       expect(await engineSent(url, credential, newKey)).toEqual([
         { text: started, files: [], links: [] },
-      ]);
-      expect(await engineSent(url, credential, key)).toEqual([
-        { text: asked, files: [], links: [] },
       ]);
       await annotate(
         "The new Clove task held the picnic request and its reply. The original held only the first message.",
@@ -12358,12 +12371,12 @@ describe("the iOS app", () => {
 
       const heading = { id: "task-line", text: lit(title) };
       await steps("modes-original-chat", [
-        waitFor({ text: lit(heldDone(asked)) }, 60_000),
         scrollTo(heading, "UP", TRANSCRIPT_SCROLL_MS),
         { swipe: { start: "50%,35%", end: "50%,70%", duration: 450 } },
         still,
         see(heading),
         see({ text: lit(asked) }),
+        notSee({ text: `${lit(queued)}.*` }),
         notSee({ text: lit(heldDone(started)) }),
       ]);
       await shoot("modes-original-chat");
@@ -12386,7 +12399,7 @@ describe("the iOS app", () => {
     { tags: ["engine"] },
     async () => {
       // The bot's agent's program doesn't start for its first message, so that message never ran.
-      const { bot, task, goOn } = await holdingBot("Tamsin", ENGINE_LATE);
+      const { engine, bot, task, goOn } = await holdingBot("Tamsin", ENGINE_LATE);
       const message = "Water the far bed";
       const key = await task(message, "Resend check");
       launch({ fresh: true, engine: true });
@@ -12431,6 +12444,11 @@ describe("the iOS app", () => {
       ]);
       await oneBubble();
       await shoot("resend-after");
+      // The engine holds the message once: Try again sent it again and removed the copy that never
+      // ran (`retryNotRun`).
+      expect(await engineSent(engine.url, engine.credential, key)).toEqual([
+        { text: message, files: [], links: [] },
+      ]);
     },
   );
 });
