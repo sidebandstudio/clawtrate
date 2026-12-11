@@ -611,6 +611,25 @@ describe("New bot on iPhone", () => {
     expect(two.text()).toContain("Choose an account.");
   });
 
+  it("on the engine at the accessibility sizes: the note to choose an account is left out, and a note that adds to the page's sentence stays", async () => {
+    const opened = async (accounts: GatewayAccount[]) => {
+      const ui = await sheet(null, true, { engine: true, accounts });
+      await ui.job();
+      await ui.press("new-bot-next");
+      return ui;
+    };
+    const home = { ...account, id: "openai:home", label: "Home" };
+    const notHere = { ...home, status: "not-found" } as GatewayAccount;
+    // The largest standard size (23/17) keeps it; the first accessibility size (28/17) doesn't.
+    dimensions.fontScale = 23 / 17;
+    expect((await opened([account, home])).text()).toContain("Choose an account.");
+    dimensions.fontScale = 28 / 17;
+    expect((await opened([account, home])).text()).not.toContain("Choose an account");
+    expect(
+      (await opened([{ ...account, status: "missing" } as GatewayAccount, notHere])).text(),
+    ).toContain("Set up Claude Code or Codex on Garden Mac from Clawtrate on your computer.");
+  });
+
   it("on the engine: only an account that can answer is chosen for you; with none that can, nothing is, Create stays off and the line says where to set one up", async () => {
     const opened = async (accounts: GatewayAccount[]) => {
       const ui = await sheet(null, true, { engine: true, accounts });
