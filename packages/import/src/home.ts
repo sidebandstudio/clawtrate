@@ -206,8 +206,11 @@ function readBots(
       : roster.size === 1
         ? [...roster.keys()][0]
         : undefined;
+  const gatewayBot = gatewayBotOf(config, roster, defaultId);
   const bots: OpenClawBot[] = [];
   for (const [id, entry] of roster) {
+    // What reading this bot leaves behind, dropped with it when it is left out.
+    const mark = skipped.length;
     const workspace = workspaceOf(context, id, entry, config, id === defaultId);
     // A workspace not on this computer, or not read: the bot still comes, with its chats and
     // the skills outside the workspace, and the folder is counted.
@@ -221,11 +224,33 @@ function readBots(
         bot: id,
       });
     const bot = readBot(context, id, entry, "why" in workspace ? undefined : workspace);
+    // The gateway's own bot, beside others, was never shown, so it isn't a bot to bring over;
+    // one with chats of its own still is.
+    if (id === gatewayBot && roster.size > 1 && bot.chats.length === 0) {
+      skipped.splice(mark);
+      continue;
+    }
     const model = entry.model ?? config.defaultModel;
     bots.push(model === undefined ? bot : { ...bot, model });
   }
   reportRemovedBots(context, roster);
   return { bots, ...(defaultId === undefined ? {} : { defaultId }) };
+}
+
+/**
+ * The bot OpenClaw's `agents.list` names as the gateway's own (src/gateway/agent-list.ts,
+ * `resolveGatewayAgentSelectionState`): its default bot, else the system agent an explicit roster
+ * names. Undefined when it names none and a person picks the bot (`selectionRequired`).
+ */
+function gatewayBotOf(
+  config: HomeConfig,
+  roster: Map<string, AgentEntry>,
+  defaultId: string | undefined,
+): string | undefined {
+  if (defaultId !== undefined) return defaultId;
+  const named = config.explicitOwnership ? config.systemAgent : undefined;
+  const id = named === undefined ? undefined : normalizeAgentId(named);
+  return id !== undefined && roster.has(id) ? id : undefined;
 }
 
 /** Folders under `agents/` with chats but no bot in the settings. */

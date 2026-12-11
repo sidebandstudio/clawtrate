@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { readOpenClawHome } from "../src/index.ts";
+import { readOpenClawHome, summarize } from "../src/index.ts";
 import { agentDatabase, message, write, writeChat } from "./make-home.ts";
 
 /** A home with `agents` as the settings' `agents` and a workspace for each of `workspaces`. */
@@ -27,6 +27,8 @@ describe("the bots in the settings", () => {
       ["workspace", "workspace-research", "workspace-my-bot"],
     );
     chatIn(dir, "research");
+    // The default bot beside others comes over for its chat (below).
+    chatIn(dir, "main");
     const result = readOpenClawHome(dir);
     expect(result.bots.map(({ id, workspace }) => [id, workspace])).toEqual([
       ["main", join(dir, "workspace")],
@@ -55,5 +57,96 @@ describe("the bots in the settings", () => {
       where: join(dir, "agents/old"),
       why: "removed from the settings, with 1 chat",
     });
+  });
+});
+
+describe("the bots OpenClaw shows", () => {
+  const ids = (dir: string) => readOpenClawHome(dir).bots.map((bot) => bot.id);
+  /** Explicit ownership, `main` the system agent, and four bots of the person's beside it. */
+  const fleet = () =>
+    home(
+      {
+        defaults: { systemAgent: { agentId: "main" } },
+        ownership: "explicit",
+        entries: {
+          main: { identity: { name: "main" } },
+          "clawtrate-main-bot": { identity: { name: "Juniper" } },
+          otto: {},
+          marlow: {},
+          pip: {},
+        },
+      },
+      ["workspace-clawtrate-main-bot", "workspace-otto", "workspace-marlow", "workspace-pip"],
+    );
+
+  it("leaves out the gateway's own bot beside others, uncounted and unreported", () => {
+    const dir = fleet();
+    const result = readOpenClawHome(dir);
+    expect(result.bots.map((bot) => bot.id)).toEqual([
+      "clawtrate-main-bot",
+      "otto",
+      "marlow",
+      "pip",
+    ]);
+    expect(summarize(result).bots).toEqual({ found: 4, skipped: 0 });
+    // Its workspace was never made, and nothing about it is reported either.
+    expect(result.skipped).toEqual([]);
+  });
+
+  it("brings the gateway's own bot over when it has a chat of its own", () => {
+    const dir = fleet();
+    chatIn(dir, "main");
+    const result = readOpenClawHome(dir);
+    expect(result.bots.map((bot) => bot.id)).toEqual([
+      "main",
+      "clawtrate-main-bot",
+      "otto",
+      "marlow",
+      "pip",
+    ]);
+    expect(result.bots[0]?.chats).toHaveLength(1);
+    // Brought over, its missing workspace is counted as any bot's is.
+    expect(result.skipped).toContainEqual(
+      expect.objectContaining({ what: "bot workspace", bot: "main" }),
+    );
+  });
+
+  it("brings `main` alone from a home with no roster", () => {
+    expect(ids(home({}, ["workspace"]))).toEqual(["main"]);
+  });
+
+  it("leaves out the bot OpenClaw names as its own, as the earlier app did", () => {
+    // Without explicit ownership the one marked default is the gateway's own.
+    expect(ids(home({ list: [{ id: "main", default: true }, { id: "otto" }] }, []))).toEqual([
+      "otto",
+    ]);
+    // Alone, it is the person's bot.
+    expect(ids(home({ entries: { main: { default: true } } }, []))).toEqual(["main"]);
+    // An explicit roster ignores the mark, and names no system agent: each bot is the person's.
+    expect(
+      ids(home({ ownership: "explicit", entries: { main: { default: true }, otto: {} } }, [])),
+    ).toEqual(["main", "otto"]);
+    // A system agent that isn't in the roster names no bot.
+    expect(
+      ids(
+        home(
+          {
+            ownership: "explicit",
+            defaults: { systemAgent: { agentId: "ghost" } },
+            entries: { main: {}, otto: {} },
+          },
+          [],
+        ),
+      ),
+    ).toEqual(["main", "otto"]);
+    // Without explicit ownership a system agent names nothing, and nothing marked names no owner.
+    expect(
+      ids(
+        home(
+          { defaults: { systemAgent: { agentId: "main" } }, entries: { main: {}, otto: {} } },
+          [],
+        ),
+      ),
+    ).toEqual(["main", "otto"]);
   });
 });
