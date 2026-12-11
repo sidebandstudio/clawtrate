@@ -64,7 +64,15 @@ import {
 import { DESKTOP_LICENSES, FONT_LICENSES, THIRD_PARTY_LICENSES } from "../font-licenses.ts";
 import { GatewaysPage, useGatewayStatus } from "./Gateways.tsx";
 import { Cleartext, ForgetComputer, UseAnotherGateway } from "./Connect.tsx";
-import { Button, Choice, Name, PageTitle, RoundButton, Txt } from "../components/ui.tsx";
+import {
+  Button,
+  Choice,
+  lineHeight,
+  Name,
+  PageTitle,
+  RoundButton,
+  Txt,
+} from "../components/ui.tsx";
 import { APP_VERSION, DEVICE_NAME } from "../host/index.ts";
 import { useRuntime } from "../runtime.ts";
 import { Usage, USAGE_TITLE, type UsageSnapshot } from "./Usage.tsx";
@@ -81,6 +89,20 @@ const sheetBody = {
   paddingBottom: S["space-6"],
   gap: S["space-5"],
 } as const;
+
+const HEADING_SIZE = 22;
+const HEADING_MAX_SCALE = 3;
+
+/**
+ * A header button at the largest text sizes: in a box as tall as the title's first line, so it
+ * sits level with that line when the title wraps, and centred beside a title of one line.
+ */
+function FirstLine({ children }: { children: ReactNode }) {
+  const { fontScale } = useWindowDimensions();
+  if (!stacked(fontScale)) return children;
+  const line = lineHeight(HEADING_SIZE) * Math.min(fontScale, HEADING_MAX_SCALE);
+  return <View style={{ height: line, justifyContent: "center" }}>{children}</View>;
+}
 
 function SettingsHeading({
   title,
@@ -105,9 +127,9 @@ function SettingsHeading({
         style={{ flex: 1 }}
       >
         <Name
-          size={22}
+          size={HEADING_SIZE}
           weight="strong"
-          maxFontSizeMultiplier={3}
+          maxFontSizeMultiplier={HEADING_MAX_SCALE}
           minimumFontScale={0.5}
           adjustsFontSizeToFit
         >
@@ -501,17 +523,21 @@ export function Settings({
     titleId?: string,
     heading?: ReactNode,
   ) => (
-    <SettingsHeader>
+    <SettingsHeader top={stacked(fontScale)}>
       {!usesBar && back && (
-        <RoundButton label={back.label} onPress={back.press} testID={back.id}>
-          <BackIcon color={c.text} />
-        </RoundButton>
+        <FirstLine>
+          <RoundButton label={back.label} onPress={back.press} testID={back.id}>
+            <BackIcon color={c.text} />
+          </RoundButton>
+        </FirstLine>
       )}
       {heading ?? <SettingsHeading title={title} testID={titleId} />}
       {!usesBar && canClose && (
-        <RoundButton label={W.close} onPress={close} testID="settings-close">
-          <CloseIcon color={c.text} />
-        </RoundButton>
+        <FirstLine>
+          <RoundButton label={W.close} onPress={close} testID="settings-close">
+            <CloseIcon color={c.text} />
+          </RoundButton>
+        </FirstLine>
       )}
     </SettingsHeader>
   );

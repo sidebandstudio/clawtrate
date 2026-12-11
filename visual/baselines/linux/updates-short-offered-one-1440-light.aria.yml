@@ -7,7 +7,7 @@
     - button "Usage"
     - button "Gateway"
     - button "Updates"
-    - paragraph: Clawtrate 0.1.0
+    - paragraph: Clawtrate Beta · 0.2.2
   - region "Updates":
     - button "Close settings"
     - heading "Updates" [level=3]

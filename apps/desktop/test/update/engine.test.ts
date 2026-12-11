@@ -605,6 +605,8 @@ it.each(["finish", "cancel"])(
 describe("F-559: dated betas and three-numbered builds on each track", () => {
   const OLDEST = "0.1.1-beta.20261122.1";
   const DATED = "0.1.1-beta.20261124.2";
+  /** The last dated beta: the one the legacy feed folder is pinned to. */
+  const PINNED = "0.1.1-beta.20261211.6";
   const offer = (running: string, offered: string, track: "stable" | "nightly") => {
     const file = payload(1024);
     server.route(
@@ -620,12 +622,16 @@ describe("F-559: dated betas and three-numbered builds on each track", () => {
   it.each([
     // Old to new: the first three-numbered build, from the oldest and the newest dated beta.
     [OLDEST, "0.2.0", "nightly"],
+    // #438: the beta the legacy folder is pinned to takes the first one.
+    [PINNED, "0.2.0", "nightly"],
+    ["0.1.1-beta.20261211.5", "0.2.0", "nightly"],
     [DATED, "0.2.0", "nightly"],
     [DATED, "0.2.1", "nightly"],
     [DATED, "0.3.0", "nightly"],
     // New to new: the last number, then the middle one, compared as numbers.
     ["0.2.0", "0.2.1", "nightly"],
     ["0.2.9", "0.2.10", "nightly"],
+    ["0.2.1", "0.2.10", "nightly"],
     ["0.2.10", "0.3.0", "nightly"],
     ["0.2.0", "0.2.1", "stable"],
     ["0.2.9", "0.2.10", "stable"],
@@ -656,6 +662,11 @@ describe("F-559: dated betas and three-numbered builds on each track", () => {
     ["0.2.0", DATED, "nightly"],
     ["0.2.0", OLDEST, "nightly"],
     ["0.2.0", "0.1.1-beta.99991231.999", "nightly"],
+    // #438: a later build is offered neither an earlier one nor any dated beta before it.
+    ["0.2.1", PINNED, "nightly"],
+    ["0.2.1", OLDEST, "nightly"],
+    ["0.2.1", "0.2.1-beta.20261211.1", "nightly"],
+    ["0.2.10", "0.2.1", "nightly"],
     // A dated build of the same three numbers comes before them.
     ["0.2.0", "0.2.0-beta.20261201.1", "nightly"],
     // Old against old.
