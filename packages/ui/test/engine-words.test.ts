@@ -435,13 +435,41 @@ describe("no engine screen says gateway", () => {
     const failed = drawn("didn't start");
     const version = drawn("this Mac's version");
     const otherVersion = drawn("another machine's version");
-    expect(starting).toContain("Starting Clawtrate on this Mac…");
-    expect(failed).toContain("Couldn&#x27;t start Clawtrate on this Mac.");
-    expect(failed).toContain("Try again");
-    expect(version).toContain("Clawtrate&#x27;s engine on this Mac is from another version");
+    const title = (html: string) => /<h2[^>]*>([^<]*)<\/h2>/.exec(html)?.[1];
+    const lede = (html: string) => /<p class="panel-lede">([^<]*)<\/p>/.exec(html)?.[1];
+    expect(title(starting)).toBe("Starting Clawtrate on this Mac…");
+    expect(title(failed)).toBe("Couldn&#x27;t start Clawtrate");
+    expect(lede(failed)).toBe("Press Try again.");
+    expect(title(otherVersion)).toBe("studio runs another version");
+    expect(lede(otherVersion)).toBe("Update Clawtrate there, then press Try again.");
+    expect(title(version)).toBe("Clawtrate&#x27;s engine is from another version");
+    expect(lede(version)).toBe("Quit Clawtrate and open it again.");
     expect(version).not.toContain("<button");
-    expect(otherVersion).toContain("studio runs another version of Clawtrate");
-    for (const html of [starting, failed, version, otherVersion])
+    // Try again is the screen's main button, wherever it is offered.
+    for (const html of [failed, otherVersion])
+      expect(html).toMatch(/<button[^>]*data-variant="primary"[^>]*>Try again<\/button>/);
+    for (const html of [starting, failed, version, otherVersion]) {
       expect(html).not.toMatch(/<input|<form|token/i);
+      // The logo and the name, with no tagline.
+      expect(html).toContain("<h1>Clawtrate</h1>");
+      expect(html).not.toContain("orchestrated");
+    }
+  });
+
+  it("keeps the tagline on the gateway's connection screen", () => {
+    const connection = { ...initialState.connection, status: "connecting" as const };
+    const gatewayInfo: HostInfo = { kind: "desktop", version: "test", devGateway: null };
+    const html = renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge: { ...bridgeOf(connection), info: gatewayInfo } as ClawtrateBridge,
+        children: createElement(ConnectScreen, {
+          info: gatewayInfo,
+          connection,
+          discovery: initialState.discovery,
+          mismatch: null,
+        }),
+      }),
+    );
+    expect(html).toContain("orchestrated");
   });
 });

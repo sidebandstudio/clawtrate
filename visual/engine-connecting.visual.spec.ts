@@ -88,7 +88,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440")) {
         error: { code: "AUTH_TOKEN_MISMATCH", message: "", hint: null },
       });
       const failed = page.getByTestId("engine-failed");
-      await expect(failed.getByRole("heading")).toHaveText("Couldn't start Clawtrate on this Mac.");
+      await expect(failed.getByRole("heading")).toHaveText("Couldn't start Clawtrate");
       await expect(failed).toContainText("Press Try again.");
       await expect(page.getByRole("main").getByRole("button")).toHaveText(["Try again"]);
       await noGateway(page);
@@ -119,10 +119,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440")) {
     test("versions differ: another machine, then this Mac", async ({ page }) => {
       await onOther(page, { status: "error", error: VERSION_ERROR });
       const other = page.getByTestId("engine-version");
-      await expect(other.getByRole("heading")).toHaveText(
-        "studio runs another version of Clawtrate",
-      );
-      await expect(other).toContainText("Update it there, then press Try again.");
+      await expect(other.getByRole("heading")).toHaveText("studio runs another version");
+      await expect(other).toContainText("Update Clawtrate there, then press Try again.");
       await expect(other.getByRole("button")).toHaveText(["Try again"]);
       await noGateway(page);
       await picture(page, `engine-connect-version-other-dark-${size.name}.png`);
@@ -130,7 +128,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440")) {
       await connecting(page, { status: "error", error: VERSION_ERROR });
       const here = page.getByTestId("engine-version");
       await expect(here.getByRole("heading")).toHaveText(
-        "Clawtrate's engine on this Mac is from another version",
+        "Clawtrate's engine is from another version",
       );
       await expect(here).toContainText("Quit Clawtrate and open it again.");
       await expect(here.getByRole("button")).toHaveCount(0);

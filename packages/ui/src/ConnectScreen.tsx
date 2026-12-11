@@ -937,9 +937,11 @@ export function EngineConnect({
     connection.status === "idle";
   const tryAgain = (
     <div className="actions">
+      {/* The only way forward on the screen: the main button, as panel 7's Try now. */}
       <button
         type="button"
         className="button"
+        data-variant="primary"
         data-size="lg"
         onClick={() => void send({ type: "retry" })}
       >
@@ -951,22 +953,22 @@ export function EngineConnect({
   if (mismatch && other)
     body = (
       <section className="panel" aria-labelledby="engine-title" data-testid="engine-version">
-        <h2 id="engine-title">{other.name} runs another version of Clawtrate</h2>
-        <p className="panel-lede">Update it there, then press Try again.</p>
+        <h2 id="engine-title">{other.name} runs another version</h2>
+        <p className="panel-lede">Update Clawtrate there, then press Try again.</p>
         {tryAgain}
       </section>
     );
   else if (mismatch)
     body = (
       <section className="panel" aria-labelledby="engine-title" data-testid="engine-version">
-        <h2 id="engine-title">Clawtrate&apos;s engine on {here} is from another version</h2>
+        <h2 id="engine-title">Clawtrate&apos;s engine is from another version</h2>
         <p className="panel-lede">Quit Clawtrate and open it again.</p>
       </section>
     );
   else if (failed)
     body = (
       <section className="panel" aria-labelledby="engine-title" data-testid="engine-failed">
-        <h2 id="engine-title">Couldn&apos;t start Clawtrate on {here}.</h2>
+        <h2 id="engine-title">Couldn&apos;t start Clawtrate</h2>
         <p className="panel-lede">Press Try again.</p>
         {tryAgain}
       </section>
@@ -982,7 +984,6 @@ export function EngineConnect({
       <header className="connect-brand">
         <img src={logoUrl} alt="" width={56} height={56} />
         <h1>{PRODUCT_NAME}</h1>
-        <p>{SLOGAN}</p>
       </header>
       {body}
     </>
