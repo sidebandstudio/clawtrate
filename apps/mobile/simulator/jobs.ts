@@ -34,11 +34,10 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-675:", // launches fresh and stays offline
   ],
   [
-    "F-015 F-017 F-019 F-562:", // 7 (6 to 10), with the job's pairing
     "F-562:", // 2, on one run
     "on iPhone, Search opens", // new, not timed yet, in the job's pairing after F-562
     "F-243:", // the long-message case split from F-063 F-065
-    "F-063 F-065:", // 26 (17 to 42), waits ten minutes after its first message for a stamp
+    "F-020 F-323:", // 16 (9 to 20)
     "F-002:", // new, not timed yet
     "F-044 F-045:", // pairs with write and runs one turn
     "F-045:", // pairs with write to change a task's fast mode
@@ -95,7 +94,6 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-061 F-096 F-281 F-282:", // new, not timed yet
     "F-662:",
     "F-663:",
-    "F-673:",
     "F-674:",
     "F-090 F-102:", // new, not timed yet, with the status line check's pairing
     "F-235:", // new, not timed yet, pairs through a relay that answers usage.status
@@ -164,7 +162,6 @@ export const OWN_START: readonly string[] = [
   "F-663:", // pairs with write to start a run that waits for approval
   "F-423 F-090 F-429:", // pairs with write to send the scripted turn
   "F-668:", // pairs with write to open a pending typed-answer question
-  "F-673:", // pairs with write to discard and restore a draft
   "F-674:", // pairs with write to send a late answer
   PAIRING, // starts on the address screen the welcome check leaves
   "on iPhone, a paired gateway that repeats",
@@ -233,6 +230,10 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-646 MENU:", // runs on an engine, with no gateway
   "on the engine: on iPhone at the largest text size", // runs on an engine, with no gateway
   "on the engine: F-665:", // runs on an engine, with no gateway
+  "on the engine: F-015 F-017 F-019:", // runs on an engine, with no gateway
+  "on the engine: F-673:", // runs on an engine, with no gateway
+  "on the engine: F-063 F-065:", // runs on an engine, with no gateway
+  "on the engine: on iPhone, long names:", // runs on an engine, with no gateway
   "on the engine: F-020 F-323:", // runs on an engine, with no gateway
   "on the engine: F-081 F-084 F-089:", // runs on an engine, with no gateway
 ];
@@ -268,11 +269,6 @@ export const VERSION_SENSITIVE: readonly VersionSensitive[] = [
     check: "F-658:",
     versions: "before 2026.12.1",
     why: "the gateway lacks mcp.authLogin by link, so Settings shows the update state",
-  },
-  {
-    check: "F-015 F-017 F-019 F-562:",
-    versions: "2026.11.10 and later",
-    why: "Home leaves out agents.list's defaultId, which 2026.11.10 answers from other code (main-bot-onboarding.md §14); #960 asks for this check on each version",
   },
   {
     check: "F-115: on iPhone, a file a bot attaches",

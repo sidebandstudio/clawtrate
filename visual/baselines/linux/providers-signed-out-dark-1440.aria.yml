@@ -14,7 +14,7 @@
     - heading "Providers" [level=3]
     - list:
       - listitem:
-        - button "Claude Code · Max, 1 bot. Open.": Claude Code · Max 1 bot
+        - button "Claude Code · Max, 1 bot · New bots start here. Open.": Claude Code · Max 1 bot · New bots start here
       - listitem:
         - button "Claude Code · Work, Team · 1 bot. Open.": Claude Code · Work Team · 1 bot
       - listitem:

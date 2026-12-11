@@ -104,7 +104,6 @@ export function runOf(
   text: { messageId: string; text: string } | null,
 ): Run {
   const open = requests.filter((request) => request.status === "open");
-  const ended = turn.status !== "queued" && turn.status !== "running";
   return {
     id: turn.id,
     bound: true,
@@ -118,7 +117,8 @@ export function runOf(
     text: text?.text ?? "",
     textSource: text === null ? null : "agent",
     textItemId: text?.messageId ?? null,
-    textComplete: ended,
+    // Only a turn that finished wrote its whole reply; one stopped or failed was cut short.
+    textComplete: turn.status === "finished",
     steps: items.map(stepOf),
     pendingCards: open.map(card),
     suspendedCards: [],

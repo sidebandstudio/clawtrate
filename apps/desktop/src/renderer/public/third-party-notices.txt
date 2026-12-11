@@ -1239,8 +1239,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-@types/debug and 8 other MIT packages
-Includes: @types/debug 4.1.13, @types/estree 1.0.10, @types/estree 1.0.11, @types/estree-jsx 1.0.5, @types/hast 3.0.5, @types/mdast 4.0.4, @types/ms 2.1.0, @types/unist 2.0.11, @types/unist 3.0.3
+@types/debug and 7 other MIT packages
+Includes: @types/debug 4.1.13, @types/estree 1.0.11, @types/estree-jsx 1.0.5, @types/hast 3.0.5, @types/mdast 4.0.4, @types/ms 2.1.0, @types/unist 2.0.11, @types/unist 3.0.3
 
 MIT License
 

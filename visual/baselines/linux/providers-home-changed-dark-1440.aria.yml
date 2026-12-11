@@ -9,15 +9,19 @@
     - button "Machines"
     - button "Updates"
     - paragraph: Clawtrate 0.1.0
-  - region "Claude Code · Work":
+  - region "Providers":
     - button "Close settings"
-    - button "Back to Providers"
-    - heading "Claude Code · Work" [level=3]
-    - button "Name Work"
-    - term: Plan
-    - definition: Team
-    - term: Bots on it
-    - definition: Marlow
+    - heading "Providers" [level=3]
+    - list:
+      - listitem:
+        - button "Claude Code · Max, 1 bot · New bots start here. Open.": Claude Code · Max 1 bot · New bots start here
+      - listitem:
+        - button "Claude Code · Work, Its folder has moved or changed. Open.": Claude Code · Work Its folder has moved or changed.
+        - button "Confirm"
+      - listitem:
+        - button "Codex · Plus, 1 bot. Open.": Codex · Plus 1 bot
+      - listitem:
+        - button "Codex · Side project, No bots yet. Open.": Codex · Side project No bots yet
   - status
 - navigation "Bots":
   - button "Routines"

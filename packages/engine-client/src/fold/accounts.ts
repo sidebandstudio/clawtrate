@@ -101,6 +101,8 @@ function accountOf(
     detail: `Through ${AGENT_NAMES[agent]} on ${computer}.`,
     ...(plan === undefined ? {} : { plan }),
     ...(subscription.isDefault ? {} : { nameMax: SUBSCRIPTION_NAME_MAX_CHARS }),
+    ...(subscription.startsHere ? { startsHere: true as const } : {}),
+    ...(subscription.homeChanged ? { homeChanged: true as const } : {}),
   };
 }
 

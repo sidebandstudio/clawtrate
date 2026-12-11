@@ -3207,3 +3207,18 @@ pre.instructions-text {
   text-align: left;
   text-wrap: pretty;
 }
+
+/* Settings › Providers, one subscription: the lone Remove… clear of the card above it, and the
+   line naming where its bots move wrapped as a paragraph is (rule 26). */
+.b-subscription-remove {
+  margin-top: 12px;
+}
+
+.b-subscription-moves {
+  text-wrap: pretty;
+}
+
+/* A subscription whose folder moved or changed: its line on top of its page, amber as in its row. */
+.settings-card-text > small[data-tone="warn"] {
+  color: var(--warn);
+}

@@ -4,6 +4,7 @@ import {
   emptyActivity,
   type EngineLine,
   isShownPictureType,
+  isTerminal,
   type MessageReaction,
   MAX_HISTORY_ITEMS,
   MAX_PICTURE_BYTES,
@@ -233,7 +234,8 @@ export function transcriptOf(
       ? { ...run, turnLimit: turnLimitMinutes }
       : run;
   });
-  const active = runs.find((run) => run.text !== "" && !run.textComplete);
+  // The turn writing now: one that has not ended, whether or not its text came whole.
+  const active = runs.find((run) => run.text !== "" && !isTerminal(run.state));
   const botId = record.task?.botId ?? null;
   const requests = (kind: string) => record.requests.filter((request) => drawnAs(request) === kind);
   return {

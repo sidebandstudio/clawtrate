@@ -1,9 +1,10 @@
 // On the engine, what a bot runs on, dark, at 1440 and at phone width: its Runs on row with the
 // tightest limit, the sheet that moves it in one press, Settings › Providers with each
-// subscription's plan and bots (and amber when signed out), and one subscription's page, where a
-// name is changed in one write. The subscriptions are made up, as the engine's client folds them
+// subscription's plan and bots (and amber when signed out) and the one new bots start on, and one
+// subscription's page, where a name is changed, new bots are started on it, and it is removed with
+// its bots moved, each in one write. The subscriptions are made up, as the engine's client folds them
 // (packages/engine-client/src/fold).
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import type { BotBinding, ClawtrateState, GatewayAccount } from "../packages/core/src/index.ts";
 import { SUBSCRIPTION_NAME_MAX_CHARS } from "../packages/engine/src/wire/frames.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
@@ -13,13 +14,15 @@ const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
 
 /**
  * Otto on Claude Code's own (Max, 62% left), Marlow on an added Claude Code "Work" (Team, 94%
- * left), Pip on Codex's own (Plus, 12% left); an added Codex "Side project" with no bot.
- * `signedOut`: Codex's own is signed out. `none`: no subscription at all. An added one carries
- * the engine's longest name, as the engine's client folds it.
+ * left), Pip on Codex's own (Plus, 12% left); an added Codex "Side project" with no bot. New
+ * bots start on Claude Code's own.
+ * `signedOut`: Codex's own is signed out. `none`: no subscription at all. `changed`: Work's folder
+ * has moved or changed, on the owner's own app. An added one carries the engine's longest name, as
+ * the engine's client folds it.
  */
-async function providers(page: Page, signedOut = false, none = false) {
-  const shown = { signedOut, none, nameMax: SUBSCRIPTION_NAME_MAX_CHARS };
-  await page.evaluate(({ signedOut, none, nameMax }) => {
+async function providers(page: Page, signedOut = false, none = false, changed = false) {
+  const shown = { signedOut, none, changed, nameMax: SUBSCRIPTION_NAME_MAX_CHARS };
+  await page.evaluate(({ signedOut, none, changed, nameMax }) => {
     const { clawtrateFixture } = window as unknown as {
       clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
     };
@@ -39,9 +42,14 @@ async function providers(page: Page, signedOut = false, none = false) {
     const accounts = none
       ? []
       : [
-          account("claude:claude", { plan: "max" }),
+          account("claude:claude", { plan: "max", startsHere: true }),
           account("codex:codex", { plan: "plus", status: signedOut ? "missing" : "ok" }),
-          account("claude:work", { label: "Work", plan: "team", nameMax }),
+          account("claude:work", {
+            label: "Work",
+            plan: "team",
+            nameMax,
+            ...(changed ? { homeChanged: true as const } : {}),
+          }),
           account("codex:side", { label: "Side project", nameMax }),
         ];
     const now = Date.now();
@@ -84,7 +92,12 @@ async function providers(page: Page, signedOut = false, none = false) {
       });
       return {
         ...state,
-        connection: { ...state.connection, engine: true, computer: "this Mac" },
+        connection: {
+          ...state.connection,
+          engine: true,
+          computer: "this Mac",
+          ...(changed ? { scopes: ["read", "operate", "manage", "owner"] } : {}),
+        },
         accounts: {
           ...state.accounts,
           status: "ready",
@@ -126,9 +139,12 @@ async function providers(page: Page, signedOut = false, none = false) {
   }, shown);
 }
 
-/** Every bridge command from here on, kept on the page; each answered as the fixture would. */
-async function keepCommands(page: Page) {
-  await page.evaluate(() => {
+/**
+ * Every bridge command from here on, kept on the page; each answered as the fixture would, or with
+ * `held`, never.
+ */
+async function keepCommands(page: Page, held = false) {
+  await page.evaluate((held) => {
     const fixture = (
       window as unknown as {
         clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
@@ -136,17 +152,81 @@ async function keepCommands(page: Page) {
     ).clawtrateFixture;
     const kept = window as unknown as { commands: { type: string }[] };
     kept.commands = [];
-    fixture.invoke = async (command) => {
+    fixture.invoke = (command) => {
       kept.commands.push(command);
+      return held ? new Promise(() => {}) : Promise.resolve();
+    };
+  }, held);
+}
+/** Every bridge command from here on kept, each answered only when `refuseHeld` says. */
+async function holdCommands(page: Page) {
+  await page.evaluate(() => {
+    const fixture = (
+      window as unknown as {
+        clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+      }
+    ).clawtrateFixture;
+    const kept = window as unknown as {
+      commands: { type: string }[];
+      held: ((error: Error) => void)[];
+    };
+    kept.commands = [];
+    kept.held = [];
+    fixture.invoke = (command) => {
+      kept.commands.push(command);
+      return new Promise((_, reject) => kept.held.push(reject));
     };
   });
+}
+/** Refuses the held command at `index` with the engine's `sentence`. */
+const refuseHeld = (page: Page, index: number, sentence: string) =>
+  page.evaluate(
+    ([index, sentence]) =>
+      (window as unknown as { held: ((error: Error) => void)[] }).held[index as number]!(
+        new Error(sentence as string),
+      ),
+    [index, sentence] as const,
+  );
+/** Work's and Side project's folders as the record says them, moved or not. */
+const markChanged = (page: Page, ids: string[]) =>
+  page.evaluate((ids) => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+    };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      accounts: {
+        ...state.accounts,
+        accounts: state.accounts.accounts.map((each) => {
+          const { homeChanged: _, ...rest } = each;
+          return ids.includes(each.id) ? { ...rest, homeChanged: true as const } : rest;
+        }),
+      },
+    }));
+  }, ids);
+/** Every bridge command from here on refused with the engine's `sentence`. */
+async function refuseCommands(page: Page, sentence: string) {
+  await page.evaluate((sentence) => {
+    const fixture = (
+      window as unknown as {
+        clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+      }
+    ).clawtrateFixture;
+    fixture.invoke = () => Promise.reject(new Error(sentence));
+  }, sentence);
+}
+/** The engine's refusal in the page's alert line, grey as a hint is, never amber or red. */
+async function expectGreyRefusal(page8: Locator, sentence: string) {
+  const line = page8.getByRole("alert");
+  await expect(line).toHaveText(sentence);
+  await expect(line).toHaveClass("b-hint");
 }
 const commands = (page: Page) =>
   page.evaluate(() => (window as unknown as { commands: Record<string, unknown>[] }).commands);
 
-async function openProviders(page: Page, signedOut = false, none = false) {
+async function openProviders(page: Page, signedOut = false, none = false, changed = false) {
   await openFixture(page, ADMIN);
-  await providers(page, signedOut, none);
+  await providers(page, signedOut, none, changed);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings
@@ -224,12 +304,13 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const settings = await openProviders(page);
       const rows = settings.getByTestId("providers").locator(".b-choice");
       await expect(rows).toHaveText([
-        "Claude Code · Max1 bot",
+        "Claude Code · Max1 bot · New bots start here",
         "Claude Code · WorkTeam · 1 bot",
         "Codex · Plus1 bot",
         "Codex · Side projectNo bots yet",
       ]);
-      for (const gone of ["New bots start here", "See usage", "Add a subscription", "Sign in"])
+      await expect(settings.getByText("New bots start here")).toHaveCount(1);
+      for (const gone of ["See usage", "Add a subscription", "Sign in"])
         await expect(settings.getByText(gone)).toHaveCount(0);
       await picture(page, `providers-list-dark-${size.name}.png`);
     });
@@ -254,9 +335,6 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page8.locator('[data-bs="rename"]')).toContainText("Work");
       await expect(page8.getByText("Team")).toBeVisible();
       await expect(page8.locator("dd").filter({ hasText: "Marlow" })).toHaveText("Marlow");
-      // A bot is on it: the engine doesn't remove it, and moves no bot for it yet.
-      await expect(page8.locator('[data-bs="remove-subscription"]')).toHaveCount(0);
-      await picture(page, `providers-subscription-dark-${size.name}.png`);
 
       await keepCommands(page);
       await page8.locator('[data-bs="rename"]').click();
@@ -275,7 +353,176 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       ]);
     });
 
-    test("one with no bot on it is removed in one press; an agent's own is never", async ({
+    test("New bots start here: one press, one write; a refusal shown", async ({ page }) => {
+      const settings = await openProviders(page);
+      await settings.locator('[data-account="codex:side"]').click();
+      const page8 = settings.getByTestId("subscription");
+      const control = page8.getByRole("switch", { name: "New bots start here" });
+      await expect(control).toHaveAttribute("aria-checked", "false");
+      await picture(page, `providers-starts-here-dark-${size.name}.png`);
+
+      await keepCommands(page);
+      await control.click();
+      await expect(control).toBeEnabled();
+      expect(await commands(page)).toEqual([{ type: "setNewBotsStart", profileId: "codex:side" }]);
+
+      await refuseCommands(page, "That subscription does not exist.");
+      await control.click();
+      await expectGreyRefusal(page8, "That subscription does not exist.");
+
+      // The one they start on: on, and it stays on.
+      await settings.getByRole("button", { name: "Back to Providers" }).click();
+      await settings.locator('[data-account="claude:claude"]').click();
+      const own = settings.getByRole("switch", { name: "New bots start here" });
+      await expect(own).toHaveAttribute("aria-checked", "true");
+      await expect(own).toBeDisabled();
+    });
+
+    test("Remove names where its bots move, asks once, and moves them in one write", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page);
+      await settings.locator('[data-account="claude:work"]').click();
+      const page8 = settings.getByTestId("subscription");
+      const remove = page8.locator('[data-bs="remove-subscription"]');
+      await expect(remove).toHaveText("Remove…");
+      await expect(remove).toHaveAccessibleDescription("Marlow moves to Claude Code · Max.");
+      await picture(page, `providers-remove-dark-${size.name}.png`);
+
+      // Asked once; Cancel sends nothing.
+      await keepCommands(page);
+      await remove.click();
+      const ask = page.getByRole("alertdialog", { name: "Remove Claude Code · Work?" });
+      await expect(ask).toHaveAccessibleDescription(
+        "Marlow moves to Claude Code · Max. Adding it back means signing in again.",
+      );
+      await expect(ask.getByRole("button")).toHaveText(["Cancel", "Remove"]);
+      await picture(page, `providers-remove-confirm-dark-${size.name}.png`);
+      await ask.getByRole("button", { name: "Cancel" }).click();
+      await expect(ask).toHaveCount(0);
+      expect(await commands(page)).toEqual([]);
+
+      // A refusal, only in a race: the engine's sentence, grey.
+      await refuseCommands(
+        page,
+        "Its bots can move only to another subscription of the same agent.",
+      );
+      await remove.click();
+      await ask.getByRole("button", { name: "Remove" }).click();
+      await expect(ask).toHaveCount(0);
+      await expectGreyRefusal(
+        page8,
+        "Its bots can move only to another subscription of the same agent.",
+      );
+
+      // The confirm's Remove: one write, its bots moved with it.
+      await keepCommands(page);
+      await remove.click();
+      await ask.getByRole("button", { name: "Remove" }).click();
+      await expect(settings.locator("#b-section-title")).toHaveText("Providers");
+      expect(await commands(page)).toEqual([
+        expect.objectContaining({
+          type: "disconnectAccount",
+          profileId: "claude:work",
+          moveBotsTo: "claude:claude",
+        }),
+      ]);
+    });
+
+    test("a moved folder: amber in its row, with one Confirm, off while it's sent", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page, false, false, true);
+      const row = settings.locator('[data-account="claude:work"]');
+      await expect(row).toHaveText("Claude Code · WorkIts folder has moved or changed.");
+      await expect(row.getByText("Its folder has moved or changed.")).toHaveAttribute(
+        "data-tone",
+        "warn",
+      );
+      const confirm = settings.locator('[data-bs="confirm-home"]');
+      await expect(confirm).toHaveCount(1);
+      await expect(confirm).toHaveText("Confirm");
+
+      // 12px from its pill to the divider under it: its row ends there.
+      const under = await confirm.evaluate(
+        (pill) =>
+          pill.closest("li")!.getBoundingClientRect().bottom - pill.getBoundingClientRect().bottom,
+      );
+      expect(under).toBe(12);
+      await picture(page, `providers-home-changed-dark-${size.name}.png`);
+
+      await keepCommands(page, true);
+      await confirm.click();
+      await expect(confirm).toBeDisabled();
+      expect(await commands(page)).toEqual([
+        { type: "confirmAccountHome", profileId: "claude:work" },
+      ]);
+    });
+
+    test("a moved folder: the line on top of its page; a refusal shown grey", async ({ page }) => {
+      const settings = await openProviders(page, false, false, true);
+      await settings.locator('[data-account="claude:work"]').click();
+      const page8 = settings.getByTestId("subscription");
+      const top = page8.getByTestId("home-changed");
+      await expect(page8.locator(":scope > *").first()).toHaveAttribute(
+        "data-testid",
+        "home-changed",
+      );
+      await expect(top).toHaveText("Its folder has moved or changed.Confirm");
+      await picture(page, `providers-home-changed-page-dark-${size.name}.png`);
+
+      await refuseCommands(page, "That path leads to another folder now.");
+      await top.getByRole("button", { name: "Confirm" }).click();
+      await expectGreyRefusal(page8, "That path leads to another folder now.");
+    });
+
+    test("two Confirms pending: each stays off until its own answer", async ({ page }) => {
+      const settings = await openProviders(page, false, false, true);
+      await markChanged(page, ["claude:work", "codex:side"]);
+      await holdCommands(page);
+      const work = settings.locator(
+        'li:has([data-account="claude:work"]) [data-bs="confirm-home"]',
+      );
+      const side = settings.locator('li:has([data-account="codex:side"]) [data-bs="confirm-home"]');
+      await work.click();
+      await side.click();
+      await expect(work).toBeDisabled();
+      await expect(side).toBeDisabled();
+      expect(await commands(page)).toEqual([
+        { type: "confirmAccountHome", profileId: "claude:work" },
+        { type: "confirmAccountHome", profileId: "codex:side" },
+      ]);
+    });
+
+    test("a late refusal shows on its own page only, and goes once the record clears", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page, false, false, true);
+      await settings.locator('[data-account="claude:work"]').click();
+      const page8 = settings.getByTestId("subscription");
+      await holdCommands(page);
+      await page8.getByTestId("home-changed").getByRole("button", { name: "Confirm" }).click();
+      // Moved on to another page before the engine answers.
+      await settings.getByRole("button", { name: "Back to Providers" }).click();
+      await settings.locator('[data-account="codex:side"]').click();
+      await expect(settings.locator("#b-section-title")).toHaveText("Codex · Side project");
+      await refuseHeld(page, 0, "That path leads to another folder now.");
+      await expect(page8.getByRole("alert")).toHaveCount(0);
+      await expect(settings.locator("#b-section-title")).toHaveText("Codex · Side project");
+
+      await settings.getByRole("button", { name: "Back to Providers" }).click();
+      await settings.locator('[data-account="claude:work"]').click();
+      await expectGreyRefusal(page8, "That path leads to another folder now.");
+      // Confirmed elsewhere: the record clears, and the refusal with it.
+      await markChanged(page, []);
+      await expect(page8.getByTestId("home-changed")).toHaveCount(0);
+      await expect(page8.getByRole("alert")).toHaveCount(0);
+      await markChanged(page, ["claude:work"]);
+      await expect(page8.getByTestId("home-changed")).toBeVisible();
+      await expect(page8.getByRole("alert")).toHaveCount(0);
+    });
+
+    test("one with no bot on it asks once, then is removed in one write; an agent's own is never", async ({
       page,
     }) => {
       const settings = await openProviders(page);
@@ -284,13 +531,31 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(settings.locator('[data-bs="remove-subscription"]')).toHaveCount(0);
       await settings.getByRole("button", { name: "Back to Providers" }).click();
       await settings.locator('[data-account="codex:side"]').click();
-      await expect(settings.getByTestId("subscription").locator("dd")).toHaveText("None yet");
+      await expect(settings.getByTestId("subscription").locator("dd.b-wrap-value")).toHaveText(
+        "None yet",
+      );
+      // The lone Remove… sits 12px under the card above it, touching nothing.
+      const gap = await settings
+        .locator(".b-subscription-remove")
+        .evaluate(
+          (row) =>
+            row.getBoundingClientRect().top -
+            row.previousElementSibling!.getBoundingClientRect().bottom,
+        );
+      expect(gap).toBe(12);
       await keepCommands(page);
       await settings.locator('[data-bs="remove-subscription"]').click();
+      const ask = page.getByRole("alertdialog", { name: "Remove Codex · Side project?" });
+      await expect(ask).toHaveAccessibleDescription("Adding it back means signing in again.");
+      await picture(page, `providers-remove-confirm-none-dark-${size.name}.png`);
+      expect(await commands(page)).toEqual([]);
+      await ask.getByRole("button", { name: "Remove" }).click();
       await expect(settings.locator("#b-section-title")).toHaveText("Providers");
-      expect(await commands(page)).toEqual([
+      const sent = await commands(page);
+      expect(sent).toEqual([
         expect.objectContaining({ type: "disconnectAccount", profileId: "codex:side" }),
       ]);
+      expect(sent[0]).not.toHaveProperty("moveBotsTo");
     });
   });
 }

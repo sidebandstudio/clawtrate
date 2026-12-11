@@ -1,5 +1,5 @@
 // Each fold alone: the engine's frames in, the state's part out.
-import { callFromStep, initialState, lineOf } from "@clawtrate/core";
+import { callFromStep, cutRow, initialState, lineOf } from "@clawtrate/core";
 import type { AgentRequest, ServerFrame, StoredEvent, WorkItem } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
 import { approvalCard, drawnAs, optionFor } from "../src/fold/cards.ts";
@@ -477,5 +477,77 @@ describe("the shell and the connection", () => {
       code: "PROTOCOL_MISMATCH",
       protocol: { gateway: null, client: 1 },
     });
+  });
+});
+
+describe("a turn's reply", () => {
+  /** A turn that wrote "Two folders were" and then ended as `status`. */
+  const ended = (status: "finished" | "stopped" | "failed") =>
+    transcriptOf(
+      "t1",
+      applyEvents(empty, [
+        event("message.sent", {
+          messageId: "m1",
+          role: "person",
+          text: "Check the backup",
+          ordinal: 1,
+          startsTurn: "u1",
+        }),
+        event("turn.began", { turnId: "u1", canSteer: false }),
+        event("bot.message", {
+          messageId: "b1",
+          turnId: "u1",
+          text: "Two folders were",
+          status: "streaming",
+          ordinal: 2,
+        }),
+        event("turn.ended", {
+          turnId: "u1",
+          status,
+          ...(status === "failed" ? { failureMessage: "The agent stopped answering." } : {}),
+        }),
+      ]),
+      5,
+    );
+
+  it("is complete only when its turn finished; stopped or failed, it was cut short", () => {
+    expect(ended("finished").runs[0]?.textComplete).toBe(true);
+    expect(ended("stopped").runs[0]?.textComplete).toBe(false);
+    expect(ended("failed").runs[0]?.textComplete).toBe(false);
+  });
+
+  it("is drawn whole once its turn ends, marked Incomplete when it was cut short", () => {
+    for (const status of ["finished", "stopped", "failed"] as const) {
+      const transcript = ended(status);
+      const run = transcript.runs[0]!;
+      // Nothing is still being written: the words are in the conversation at once.
+      expect(transcript.live).toBeNull();
+      expect(transcript.items.map((item) => item.id)).toEqual(["m1", "b1"]);
+      expect(cutRow(run, transcript.items, null)).toEqual(
+        status === "finished" ? null : { kind: "incomplete", itemId: "b1" },
+      );
+    }
+  });
+
+  it("is the one being written while its turn runs", () => {
+    const record = applyEvents(empty, [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Check the backup",
+        ordinal: 1,
+        startsTurn: "u2",
+      }),
+      event("turn.began", { turnId: "u2", canSteer: false }),
+    ]);
+    const writing = applyLive(record, {
+      taskId: "t1",
+      turnId: "u2",
+      messageId: "b2",
+      text: "Two folders",
+    });
+    const transcript = transcriptOf("t1", writing, 5);
+    expect(transcript.runs[0]?.textComplete).toBe(false);
+    expect(transcript.live).toEqual({ runId: "u2", text: "Two folders" });
   });
 });
