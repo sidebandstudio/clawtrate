@@ -466,7 +466,7 @@ describe("Settings › Providers", () => {
       installUnfinished: false,
       signingIn: false,
       lastSignIn: null,
-    })) as unknown as ClawtrateState["engineAgents"];
+    })) as unknown as NonNullable<ClawtrateState["engineAgents"]>;
   /** Settings › Providers drawn from `state`, on `on`. */
   const providersOf = (state: ClawtrateState, on: ConnectionState = connection) =>
     draw(
@@ -531,7 +531,7 @@ describe("Settings › Providers", () => {
   });
 
   it("offers Sign in only where first run's page can open at that agent", () => {
-    const none = { ...codexOut(), engineAgents: undefined };
+    const { engineAgents: _, ...none } = codexOut();
     expect(signIns(providersOf(none))).toEqual([null, null, null, null]);
     const otherOnly = { ...codexOut(), engineAgents: agentRows([["claude", "ready"]]) };
     expect(signIns(providersOf(otherOnly))).toEqual([null, null, null, null]);
