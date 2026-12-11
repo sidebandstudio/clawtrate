@@ -26,20 +26,28 @@ import { Welcome } from "./Welcome.tsx";
 import "./first-run.css";
 
 /**
- * The machine found whose name is a gateway's host: the host itself, or its first label (a
- * Tailscale name for its full address). An IP address matches only itself. The host comes
- * unbracketed, as the desktop host reads it: an IPv6 address is bare.
+ * The machine found one of whose names is a gateway's host: the host itself first, then its first
+ * label (a Tailscale name for its full address); at each, a machine Tailscale lists before one only
+ * the settings name. An IP address matches only itself. The host comes unbracketed, as the desktop
+ * host reads it: an IPv6 address is bare.
  */
 export function gatewayMachine(host: string, found: readonly FoundMachine[]): FoundMachine | null {
   const full = host.toLowerCase();
-  const short = /^[\d.]+$|:/.test(full) ? full : full.split(".")[0];
-  return found.find((each) => [full, short].includes(each.name.toLowerCase())) ?? null;
+  const short = /^[\d.]+$|:/.test(full) ? full : full.split(".")[0]!;
+  const named = (name: string) =>
+    found.filter((each) => each.names.some((one) => one.toLowerCase() === name));
+  for (const name of [full, short]) {
+    const matches = named(name);
+    const match = matches.find((each) => each.from.includes("tailscale")) ?? matches[0];
+    if (match) return match;
+  }
+  return null;
 }
 
-/** A name ssh reaches over Tailscale: found there, or a Tailscale address. */
+/** A name ssh reaches over Tailscale: one of a machine's found there, or a Tailscale address. */
 export const tailscaleName = (name: string, found: readonly FoundMachine[]) =>
   isTailscaleHost(name) ||
-  found.some((each) => each.name === name && each.from.includes("tailscale"));
+  found.some((each) => each.names.includes(name) && each.from.includes("tailscale"));
 
 function Mark({ children }: { children: ReactNode }) {
   return (
@@ -208,7 +216,7 @@ export function MachinesList({
               </Mark>
               <div className="fr-grow">
                 <p className="fr-name">{each.name}</p>
-                <p className="fr-line">{W.found(each.from)}</p>
+                <p className="fr-line">{each.online === false ? W.offline : W.found(each.from)}</p>
               </div>
               <Button onClick={() => onUse(each.name)}>{W.choose(each.name)}</Button>
             </div>
@@ -241,13 +249,9 @@ export function MachinesList({
           </button>
         </li>
       </ul>
-      <div className="fr-foot">
+      <div className="fr-foot wbl-skip">
         <button type="button" className="fr-quiet" onClick={onSkip}>
           {W.skip}
-        </button>
-        <span className="fr-sp" />
-        <button type="button" className="button" data-variant="primary" disabled>
-          {W.start}
         </button>
       </div>
     </div>
