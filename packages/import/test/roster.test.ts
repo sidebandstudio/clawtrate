@@ -149,7 +149,7 @@ describe("the bots OpenClaw shows", () => {
       // The routine is main's, and nothing belongs to no bot.
       expect(summary.noBot, payload.kind).toEqual({ schedules: 0, scheduleKinds: 0 });
       const main = summary.each.find((each) => each.id === "main");
-      expect(main?.schedules + (main?.left.scheduleKinds ?? 0), payload.kind).toBe(1);
+      expect((main?.schedules ?? 0) + (main?.left.scheduleKinds ?? 0), payload.kind).toBe(1);
     }
   });
 
