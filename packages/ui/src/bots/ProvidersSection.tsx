@@ -1,7 +1,8 @@
 // Settings › Providers on the engine: every subscription the bots can run on, with its plan and how
 // many bots are on it, amber when it is signed out, and the one new bots start on; and one
 // subscription's page, where new bots are started on it and a named one is renamed and removed, its
-// bots moved in the same write. With none, first run's page is a press away.
+// bots moved in the same write. One whose folder moved or changed says so, amber, in its row and on
+// top of its page, and the owner confirms it there. With none, first run's page is a press away.
 
 import type { AccountsState, Bot, ConnectionState, GatewayAccount } from "@clawtrate/core";
 import { useRef, useState, type ReactNode } from "react";
@@ -40,6 +41,7 @@ export function useProvidersSection({
   announce,
   toNav,
   shown: open,
+  initialShown = null,
   onClose,
 }: {
   accounts: AccountsState;
@@ -49,17 +51,23 @@ export function useProvidersSection({
   toNav: ReactNode;
   /** The section is on screen: once it isn't, its page and its edit box close. */
   shown: boolean;
+  /** The subscription whose page it opens on, when opened from elsewhere. */
+  initialShown?: string | null;
   /** Closes Settings, for first run's page. */
   onClose: () => void;
 }): SectionView {
   const bridge = useBridge();
-  const [shown, setShown] = useState<string | null>(null);
+  const [shown, setShown] = useState<string | null>(initialShown);
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
+  // The subscription whose folder is being confirmed: its Confirm is off until the engine answers.
+  const [confirming, setConfirming] = useState<string | null>(null);
   const admin = connection.canAdmin;
+  // Only the owner's own app says a folder is still theirs.
+  const owner = connection.scopes.includes("owner");
   // Another section shown: back to the list, with nothing being edited or asked.
   if (!open && (shown !== null || editing || asking)) {
     setShown(null);
@@ -83,6 +91,38 @@ export function useProvidersSection({
     );
   };
 
+  const failed = (failure: unknown) => {
+    const message = failure instanceof Error ? failure.message : String(failure);
+    setError(message);
+    announce(message);
+  };
+  // One press, one write; refused, the page says why in its grey line.
+  const confirmHome = async (account: GatewayAccount) => {
+    setConfirming(account.id);
+    setError(null);
+    try {
+      await bridge.invoke({ type: "confirmAccountHome", profileId: account.id });
+    } catch (failure) {
+      if (shown !== account.id) go(account.id);
+      failed(failure);
+    } finally {
+      setConfirming(null);
+    }
+  };
+  const confirmButton = (account: GatewayAccount, describedBy?: string) =>
+    owner && (
+      <button
+        type="button"
+        className="button"
+        data-bs="confirm-home"
+        aria-describedby={describedBy}
+        disabled={confirming === account.id}
+        onClick={() => void confirmHome(account)}
+      >
+        {W.confirm}
+      </button>
+    );
+
   const account = shown === null ? undefined : accounts.accounts.find((each) => each.id === shown);
   if (account) return subscriptionPage(account);
 
@@ -104,6 +144,7 @@ export function useProvidersSection({
               account={each}
               bots={botsOn(each, accounts.bindings).length}
               onOpen={() => go(each.id)}
+              confirm={each.homeChanged ? confirmButton(each) : null}
             />
           ))}
         </ul>
@@ -162,11 +203,6 @@ export function useProvidersSection({
     };
     // Its bots move where new bots start, named before the press, in the same write as the removal.
     const to = on.length === 0 ? undefined : movesTo(account, accounts.accounts);
-    const failed = (failure: unknown) => {
-      const message = failure instanceof Error ? failure.message : String(failure);
-      setError(message);
-      announce(message);
-    };
     const remove = async () => {
       const shownOn = accounts.readOn ?? shownStamp(connection);
       setBusy(true);
@@ -259,6 +295,18 @@ export function useProvidersSection({
       ));
     const body = (
       <div className="settings-cards" data-testid="subscription">
+        {account.homeChanged && (
+          <div className="facts settings-card" data-testid="home-changed">
+            <div className="settings-card-row">
+              <span className="settings-card-text">
+                <small id="b-home-changed" data-tone="warn">
+                  {W.homeChanged}
+                </small>
+              </span>
+              {confirmButton(account, "b-home-changed")}
+            </div>
+          </div>
+        )}
         {(nameRow || plan) && (
           <dl className="facts settings-card">
             {nameRow}
@@ -371,35 +419,41 @@ export function useProvidersSection({
 
 /**
  * A subscription's row: its name, then its plan, how many bots are on it and whether new bots start
- * here, or signed out.
+ * here, or signed out, or that its folder moved or changed, with Confirm.
  */
 function ProviderRow({
   account,
   bots,
   onOpen,
+  confirm,
 }: {
   account: GatewayAccount;
   bots: number;
   onOpen: () => void;
+  /** Its folder moved or changed: the owner's Confirm, beside the row. */
+  confirm: ReactNode;
 }) {
   const self = useRef<HTMLButtonElement>(null);
   const logo = engineAgentLogo(account.provider);
   const name = subscriptionName(account);
   // Its agent's program couldn't be looked at: nothing is known of it but that, with Check again.
   const unchecked = isAgentsOwn(account) && account.status === "unchecked";
-  const out = signedOut(account) || unchecked;
+  const changed = account.homeChanged === true;
+  const out = signedOut(account) || unchecked || changed;
   const line = unchecked
     ? stateWord(account, 0, true).word
-    : out
-      ? signedOutLine(bots)
-      : // Its plan, unless that is already its name or it has none, then its bots.
-        [
-          planWord(account) !== ownName(account) ? planWord(account) : null,
-          botsWord(bots),
-          account.startsHere ? W.startsHere : null,
-        ]
-          .filter(Boolean)
-          .join(" · ");
+    : changed
+      ? W.homeChanged
+      : out
+        ? signedOutLine(bots)
+        : // Its plan, unless that is already its name or it has none, then its bots.
+          [
+            planWord(account) !== ownName(account) ? planWord(account) : null,
+            botsWord(bots),
+            account.startsHere ? W.startsHere : null,
+          ]
+            .filter(Boolean)
+            .join(" · ");
   return (
     <li>
       <button
@@ -424,6 +478,7 @@ function ProviderRow({
         <ChevronIcon />
       </button>
       {unchecked && <LookAgain account={account} row={() => self.current} />}
+      {confirm}
     </li>
   );
 }

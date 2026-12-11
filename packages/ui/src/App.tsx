@@ -11,6 +11,7 @@ import { Settings, type SettingsSection } from "./Settings.tsx";
 import { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { Shell } from "./Shell.tsx";
 import { ThisComputerStage } from "./this-computer.ts";
+import { setProvidersPageHandler } from "./bots/providers-page.ts";
 import { OpenOpenClawUpdates } from "./bots/UpdateOpenClaw.tsx";
 import { GetHelp, HelpProvider } from "./GetHelp.tsx";
 import { Brand, TitleBar, UpdateAnnouncer, UpdateButton } from "./TitleBar.tsx";
@@ -66,6 +67,8 @@ export function App({
   const updated = useDesktopUpdateSnapshot(desktopUpdates);
   const [openSection, setOpenSection] = useState<SettingsSection | null>(null);
   const [atOpenClaw, setAtOpenClaw] = useState(false);
+  // With Providers: the subscription whose page it opens on.
+  const [openAccount, setOpenAccount] = useState<string | null>(null);
   useInputAndMotion();
   useOpenOverWindow();
   // The theme applies on every screen; the gateway menu in the shell changes it.
@@ -77,6 +80,7 @@ export function App({
   const openSettings = useCallback((section?: SettingsSection, openClaw = false) => {
     setOpenSection(section ?? null);
     setAtOpenClaw(openClaw);
+    setOpenAccount(null);
     const active = document.activeElement as HTMLElement | null;
     settingsOpener.current = active && active !== document.body ? active : null;
     setSettingsOpen(true);
@@ -99,6 +103,15 @@ export function App({
       }
     });
   }, []);
+  // A chat's line about a subscription's moved folder opens Providers on that subscription.
+  useEffect(
+    () =>
+      setProvidersPageHandler((account) => {
+        openSettings("accounts");
+        setOpenAccount(account);
+      }),
+    [openSettings],
+  );
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key === ",") {
@@ -216,6 +229,7 @@ export function App({
                 waitingMessages={waitingMessages}
                 updateReading={updated}
                 initialSection={openSection}
+                initialAccount={openAccount}
                 atOpenClaw={atOpenClaw}
                 onClose={closeSettings}
                 onOpenRoutines={screen === "shell" ? openRoutines : null}

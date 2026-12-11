@@ -1105,6 +1105,7 @@ export function Settings({
   bots,
   waitingMessages,
   initialSection,
+  initialAccount = null,
   atOpenClaw = false,
   updateReading,
   onClose,
@@ -1119,6 +1120,8 @@ export function Settings({
   waitingMessages: string;
   /** The section to open on; otherwise the one shown last. */
   initialSection: Section | null;
+  /** With `initialSection` "accounts": the subscription whose page it opens on. */
+  initialAccount?: string | null;
   /** With `initialSection` "updates": open at its OpenClaw section, with focus on its heading. */
   atOpenClaw?: boolean;
   updateReading: ReturnType<typeof useDesktopUpdateSnapshot>;
@@ -1326,6 +1329,7 @@ export function Settings({
     announce,
     toNav,
     shown: section === "accounts",
+    initialShown: initialAccount,
     onClose,
   });
   const showGatewayBot = useClawtrateState().showGatewayBot === true;

@@ -3217,3 +3217,8 @@ pre.instructions-text {
 .b-subscription-moves {
   text-wrap: pretty;
 }
+
+/* A subscription whose folder moved or changed: its line on top of its page, amber as in its row. */
+.settings-card-text > small[data-tone="warn"] {
+  color: var(--warn);
+}
