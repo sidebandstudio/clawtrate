@@ -26,7 +26,6 @@ export const SUITE = "the iOS app";
  */
 export const JOBS: readonly (readonly string[])[] = [
   [
-    "F-001 F-009 F-263:", // 18 (10 to 23)
     "F-002 F-003 F-009:", // 17 (12 to 22), waits for a pairing request to expire
     "F-068 F-073 F-097 F-106:", // 16, on one run
     "F-675:", // launches fresh and stays offline
@@ -92,9 +91,9 @@ export const DUO_CHECKS = [
   "on the engine: F-667:",
   "F-675:",
   "F-678:",
-  "F-684:",
+  "on the engine: F-684:",
   "F-685:",
-  "F-686:",
+  "on the engine: F-686:",
   "on the engine: F-687:",
 ] as const;
 
@@ -134,13 +133,10 @@ export const PAIRING = "F-002 F-003 F-009:";
  */
 export const OWN_START: readonly string[] = [
   "F-685:", // pairs with write for New bot and a waiting task
-  "F-686:", // pairs with write to show both bot actions
   "F-235:", // pairs read-only through a relay that answers usage.status
   "F-678:", // opens setup before pairing with its own gateway
-  "F-684:", // visits sample bots before pairing with its own gateway
   "F-675:", // launches fresh and stays offline
-  "F-001 F-009 F-263:", // launches the app fresh
-  PAIRING, // starts on the address screen the welcome check leaves
+  PAIRING, // launches the app fresh and opens the address screen
   "on iPhone, a paired gateway that repeats",
   "on iPhone, a bot whose tasks the gateway failed",
   "on iPhone, long names:",
@@ -218,6 +214,9 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-423 F-090 F-429:", // runs on an engine, with no gateway
   "on the engine: F-020 F-323:", // runs on an engine, with no gateway
   "on the engine: F-081 F-084 F-089:", // runs on an engine, with no gateway
+  "on the engine: F-001 F-263:", // runs on an engine, with no gateway
+  "on the engine: F-684:", // runs on an engine, with no gateway
+  "on the engine: F-686:", // runs on an engine, with no gateway
   "on the engine: F-674:", // runs on an engine, with no gateway
   "on the engine: F-058:", // runs on an engine, with no gateway
   "on the engine: F-061 F-096 F-281 F-282:", // runs on an engine, with no gateway
@@ -225,9 +224,7 @@ export const OWN_START: readonly string[] = [
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */
-export const FOLLOWS: Readonly<Record<string, string>> = {
-  [PAIRING]: "F-001 F-009 F-263:",
-};
+export const FOLLOWS: Readonly<Record<string, string>> = {};
 
 /**
  * A check whose behaviour depends on the OpenClaw version it runs on: its title's start as JOBS

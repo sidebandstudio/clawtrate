@@ -7,7 +7,6 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import {
-  FOLLOWS,
   JOBS,
   PAIRING,
   PR_CHECKS,
@@ -115,9 +114,9 @@ describe("the iOS job lists", () => {
         expect.stringMatching(/^on the engine: F-667:/),
       ];
       const sample = expect.stringMatching(/^F-675:/);
-      const firstRun = expect.stringMatching(/^F-684:/);
+      const firstRun = expect.stringMatching(/^on the engine: F-684:/);
       const nameValue = expect.stringMatching(/^F-685:/);
-      const lists = expect.stringMatching(/^F-686:/);
+      const lists = expect.stringMatching(/^on the engine: F-686:/);
       const sentFiles = expect.stringMatching(/^on the engine: F-687:/);
       const frame = expect.stringMatching(/^F-678:/);
       expect(selected(duoPattern(), titles)).toEqual([
@@ -332,18 +331,13 @@ describe("the pattern for one check, by the start of its title (#1198)", () => {
   });
 
   it(
-    "picks each Simulator check by its title or its job list's entry, and the pairing check after the welcome",
+    "picks each Simulator check by its title or its job list's entry",
     async () => {
       const titles = (await listChecks()).map((path) => path[1]!);
-      const welcome = titles.find((title) => title.startsWith(FOLLOWS[PAIRING]!))!;
       for (const title of titles)
-        expect(selected(checkPattern(title, titles), titles)).toEqual(
-          title.startsWith(PAIRING) ? [welcome, title] : [title],
-        );
+        expect(selected(checkPattern(title, titles), titles)).toEqual([title]);
       for (const entry of JOBS.flat())
-        expect(selected(checkPattern(entry, titles), titles)).toHaveLength(
-          entry === PAIRING ? 2 : 1,
-        );
+        expect(selected(checkPattern(entry, titles), titles)).toHaveLength(1);
     },
     LISTING,
   );
