@@ -199,6 +199,19 @@ test.describe("The engine's first run at 1440", () => {
     await picture(page, "installing", "1440");
   });
 
+  test("Set up checks first: an agent already here is never installed", async ({ page }) => {
+    await firstRun(page, [row("claude", "not-found"), row("codex", "not-found")]);
+    await agentRow(page, "claude").getByRole("button", { name: "Set up" }).click();
+    const claude = agentRow(page, "claude");
+    await expect(claude).toContainText("Checking Claude Code…");
+    await expect(claude).not.toContainText("Installing");
+    await expect(claude.getByRole("button", { name: "Show command" })).toHaveCount(0);
+    await picture(page, "checking", "1440");
+    await agents(page, [row("claude", "ready"), row("codex", "not-found")]);
+    await expect(claude).toContainText("Ready");
+    expect(await calls(page)).toEqual([{ type: "installAgent", agent: "claude" }]);
+  });
+
   test("installed: step 2 waits for its press", async ({ page }) => {
     await firstRun(page, [row("claude", "not-found"), row("codex", "not-found")]);
     await agentRow(page, "claude").getByRole("button", { name: "Set up" }).click();

@@ -28,7 +28,6 @@ export const JOBS: readonly (readonly string[])[] = [
   [
     "F-001 F-009 F-263:", // 18 (10 to 23)
     "F-002 F-003 F-009:", // 17 (12 to 22), waits for a pairing request to expire
-    "on iPhone, the app switcher covers Settings", // 4 (3 to 6)
     "on iPhone, a dropped connection", // 6 (3 to 14)
     "F-068 F-073 F-097 F-106:", // 16, on one run
     "F-647:", // pairs with write and resends after a pre-run failure
@@ -37,7 +36,6 @@ export const JOBS: readonly (readonly string[])[] = [
   [
     "F-562:", // 2, on one run
     "on iPhone, Search opens", // new, not timed yet, in the job's pairing after F-562
-    "F-665:",
     "F-243:", // the long-message case split from F-063 F-065
     "F-020 F-323:", // 16 (9 to 20)
     "F-002:", // new, not timed yet
@@ -105,7 +103,7 @@ export const JOBS: readonly (readonly string[])[] = [
 
 export const DUO_CHECKS = [
   "on the engine: F-622:",
-  "F-622 F-665:",
+  "on the engine: F-622 F-665:",
   "on the engine: F-622 F-668:",
   "F-622 F-693:",
   "on the engine: F-666:",
@@ -220,17 +218,19 @@ export const OWN_START: readonly string[] = [
   "on the engine: New bot's set-up ask:", // runs on an engine, with no gateway
   "on the engine: the bot profile:", // runs on an engine, with no gateway
   "on the engine: skill lines and marks:", // runs on an engine, with no gateway
+  "on the engine: made and rename lines:", // runs on an engine, with no gateway
   "on the engine: F-666:", // runs on an engine, with no gateway
   "on the engine: F-667:", // runs on an engine, with no gateway
   "on the engine: F-064:", // runs on an engine, with no gateway
   "on the engine: F-017:", // runs on an engine, with no gateway
-  "on the engine: on iPhone, the app switcher shows the privacy cover", // runs on an engine, with no gateway
+  "on the engine: on iPhone, the app switcher shows Home", // runs on an engine, with no gateway
   "on the engine: F-427:", // runs on an engine, with no gateway
   "on the engine: on iPhone, a bot's Tasks list", // runs on an engine, with no gateway
   "on the engine: F-618:", // runs on an engine, with no gateway
   "on the engine: F-646:", // runs on an engine, with no gateway
   "on the engine: F-646 MENU:", // runs on an engine, with no gateway
   "on the engine: on iPhone at the largest text size", // runs on an engine, with no gateway
+  "on the engine: F-665:", // runs on an engine, with no gateway
   "on the engine: F-015 F-017 F-019:", // runs on an engine, with no gateway
   "on the engine: F-673:", // runs on an engine, with no gateway
   "on the engine: F-063 F-065:", // runs on an engine, with no gateway

@@ -6,7 +6,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Dialog } from "./bots/Dialog.tsx";
-import { copyText } from "./clipboard.ts";
+import { CopyFace, useCopied } from "./copied.tsx";
 import { PhoneQr } from "./ConnectPhone.tsx";
 import { CheckIcon, CloseIcon } from "./icons.tsx";
 
@@ -98,21 +98,11 @@ function useExpired(expiresAtMs: number): boolean {
 
 /** Copy code, with a check while it has just copied. */
 function CopyCode({ link }: { link: string }) {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1500);
-    return () => clearTimeout(timer);
-  }, [copied]);
+  const { copied, copy } = useCopied();
   return (
     <>
-      <button
-        type="button"
-        className="button"
-        onClick={() => void copyText(link).then((result) => setCopied(result === "copied"))}
-      >
-        {copied && <CheckIcon aria-hidden="true" />}
-        {W.copy}
+      <button type="button" className="button" onClick={() => void copy(link)}>
+        <CopyFace copied={copied}>{W.copy}</CopyFace>
       </button>
       <span className="visually-hidden" role="status" aria-live="polite">
         {copied ? W.copied : ""}

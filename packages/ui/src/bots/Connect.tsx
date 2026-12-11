@@ -33,7 +33,7 @@ import {
 } from "react";
 import { useBridge } from "../bridge.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
-import { copyText } from "../clipboard.ts";
+import { CopyFace, useCopied } from "../copied.tsx";
 import { ChevronIcon, CopyIcon, LockIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { recall, remember } from "./memory.ts";
@@ -295,6 +295,7 @@ export function useConnect({
   const firstMoreWayRef = useRef<HTMLButtonElement>(null);
   // Why the last Disconnect of a sign-in's account was refused, said under it.
   const [dropError, setDropError] = useState<string | null>(null);
+  const { copied: linkCopied, copy: copyLink } = useCopied();
   // Put back of the model a setup sign-in gave the bot (#932).
   const [putBack, setPutBack] = useState<{
     signInId: string;
@@ -1538,12 +1539,14 @@ export function useConnect({
               title="Copy the link, to open it on another device"
               onClick={(event) => {
                 toBrowser.current = { signInId: sign.id, control: event.currentTarget };
-                void copyText(url).then((done) => {
+                void copyLink(url).then((done) => {
                   if (done === "copied") announce("Link copied");
                 });
               }}
             >
-              <CopyIcon />
+              <CopyFace copied={linkCopied}>
+                <CopyIcon />
+              </CopyFace>
             </button>
             <span className="spacer" />
             {cancelButton}

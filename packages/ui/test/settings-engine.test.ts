@@ -115,11 +115,11 @@ const groups = (html: string) =>
 beforeAll(() => vi.stubGlobal("document", { activeElement: null }));
 
 describe("Settings on the engine", () => {
-  it("names the Gateway section Machines, and opens it for the machines' section; a gateway's list is unchanged", () => {
+  it("names the Gateway section Machines and Accounts Providers, and opens Machines for the machines' section; a gateway's list is unchanged", () => {
     const gateway = ["Accounts", "General", "Computer", "Usage", "Gateway", "Updates"];
     expect(nav(draw("general", false))).toEqual(gateway);
     expect(nav(draw("general", true))).toEqual([
-      "Accounts",
+      "Providers",
       "General",
       "Usage",
       "Machines",
@@ -195,7 +195,7 @@ describe("Settings on the engine", () => {
     expect(html).not.toContain("gateway");
   });
 
-  it("Accounts: an agent that couldn't be checked says so, with Check again and nothing else to do", () => {
+  it("Providers: an agent that couldn't be checked says so, with Check again and nothing else to do", () => {
     const html = draw("accounts", true, [{ ...CODEX, status: "unchecked" }]);
     expect(html).toContain("Couldn't check Codex.");
     expect(html).toContain(">Check again</button>");
@@ -212,7 +212,7 @@ describe("Settings on the engine", () => {
     expect(gateway).toBe(draw("accounts", false, [plain]));
   });
 
-  it("Accounts: no sign-in or Claude plan of the gateway's; connecting and the default model aren't available yet", () => {
+  it("Providers: no sign-in or Claude plan of the gateway's, no connecting or default model", () => {
     // A gateway's account carries no title or line of the engine's.
     const { title: _title, detail: _detail, ...plain } = CODEX;
     const gateway = draw("accounts", false, [plain]);
@@ -227,21 +227,17 @@ describe("Settings on the engine", () => {
     expect(html).not.toContain('data-testid="existing-sign-in"');
     expect(html).not.toContain('data-page="models"');
     expect(html).not.toContain("gateway");
-    expect(html).toContain("Adding another subscription isn't available yet.");
-    // The engine keeps no list of models: no default model, and no New bots card.
+    // Providers: no line about adding, no default model, no New bots card, no group label.
+    expect(html).not.toContain("isn't available yet");
     expect(html).not.toContain("Default model");
-    expect(groups(html)).toEqual(["Subscriptions"]);
-    // Each account in the engine's words, as New bot draws it.
-    expect(html).toContain('<span class="b-choice-name">Your ChatGPT plan</span>');
-    expect(html).toContain('<span class="b-choice-sub">Through Codex on this Mac.</span>');
-    expect(html).toContain(
-      'aria-label="Your ChatGPT plan, Through Codex on this Mac., Connected. Open."',
-    );
+    expect(groups(html)).toEqual([]);
+    // Each subscription by its agent and its own name: the agent alone with no plan reported.
+    expect(html).toContain('<span class="b-choice-name">Codex</span>');
+    expect(html).toContain('aria-label="Codex, No bots yet. Open."');
 
-    // With no accounts: the line still, and no empty card.
+    // With no subscriptions: no empty card.
     const none = draw("accounts", true, []);
-    expect(none).toContain("Adding another subscription isn't available yet.");
+    expect(none).not.toContain('data-testid="providers"');
     expect(none).not.toContain("No accounts yet");
-    expect(none).not.toMatch(/settings-more-rows">\s*<\/dl>/);
   });
 });

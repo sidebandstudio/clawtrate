@@ -137,8 +137,9 @@ const BUSY = "That bot is being changed or removed. Try again in a moment.";
 
 export const MAKE_DECIDERS: Record<string, Decider> = {
   /**
-   * The tool's: a new bot with the maker's agent, subscription, model, effort, speed and
-   * permissions, and the job given, with a line in the maker's task. Only from the maker's main
+   * The tool's: a new bot with the maker's agent, model, effort, speed and permissions, on the
+   * subscription its agent's new bots start on when the person chose one and the maker's
+   * otherwise, and the job given, with a line in the maker's task. Only from the maker's main
    * task, in a turn a client's message started, one a turn, within the chain and the ceiling.
    */
   "bot.make"(state, command, newId) {
@@ -162,8 +163,10 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
     if (typeof name === "string" && NOT_ONE_LINE.test(name)) {
       return { refused: "A bot's name is one line of text." };
     }
-    // Every setting is the maker's, so no default (permissions' "full" among them) applies.
-    const { agent, subscription, model, effort, fast, permissions } = maker;
+    // Every setting is the maker's, so no default (permissions' "full" among them) applies; only
+    // a subscription the person chose for new bots comes before the maker's.
+    const { agent, model, effort, fast, permissions } = maker;
+    const subscription = state.newBotSubscription(agent) ?? maker.subscription;
     const payload = { name, job, agent, subscription, model, effort, fast, permissions };
     const create = BOT_DECIDERS["bot.create"] as Decider;
     const created = create(state, { ...command, payload }, newId);

@@ -83,8 +83,8 @@ const components: Components = {
       <table>{children}</table>
     </div>
   ),
-  // A fenced block that names its language: highlighted, numbered past a few lines, cut when
-  // long, with Copy (#1370).
+  // A fenced block: named by its language and highlighted, or plain text with no name; never
+  // numbered, cut when long, with Copy (#1370). Markdown's Preview is drawn as a reply is.
   pre: ({ node, children }) => {
     const code = (node as Node | undefined)?.children?.find((child) => child.type === "element");
     if (code?.tagName !== "code") return <pre>{children}</pre>;
@@ -94,8 +94,7 @@ const components: Components = {
           (name): name is string => typeof name === "string" && name.startsWith("language-"),
         )
       : undefined;
-    // A block that names no language stays as it always was.
-    if (!named) return <pre>{children}</pre>;
+    if (!named) return <ReplyCodeBlock text={textOf(code)} language={null} />;
     // A diagram: drawn by the app's own reader, off the page's thread (F-639).
     if (named === "language-mermaid") {
       const index = code.properties?.dataDiagram;
@@ -114,11 +113,20 @@ const components: Components = {
         </DiagramBoundary>
       );
     }
-    return <ReplyCodeBlock text={textOf(code)} language={named.slice("language-".length)} />;
+    return (
+      <ReplyCodeBlock
+        text={textOf(code)}
+        language={named.slice("language-".length)}
+        preview={previewOf}
+      />
+    );
   },
   // Transcripts are untrusted; never load remote images from them.
   img: ({ alt }) => <span>{alt ? `[image: ${alt}]` : "[image]"}</span>,
 };
+
+/** Markdown's Preview in a reply's block: the source drawn as a reply's words are. */
+const previewOf = (source: string) => <Markdown text={source} />;
 
 /**
  * A selection copied from rendered Markdown, wholly inside one: its plain text as the browser

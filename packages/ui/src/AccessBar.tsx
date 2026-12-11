@@ -1,10 +1,10 @@
 import { UPGRADE_STOPPED, type ConnectionState, type HostInfo } from "@clawtrate/core";
-import { useEffect, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useCommand } from "./bridge.tsx";
-import { copyText } from "./clipboard.ts";
+import { CopyFace, useCopied } from "./copied.tsx";
 import { asksReadAtPlain } from "./access.ts";
 import { ASKS_READ_LINE, AsksReadNote, CommandLine } from "./ConnectScreen.tsx";
-import { CheckIcon, CopyIcon, EyeIcon } from "./icons.tsx";
+import { CopyIcon, EyeIcon } from "./icons.tsx";
 
 /**
  * What stands in the composer's place on the read tier (conversation.md,
@@ -176,23 +176,20 @@ export function AccessBar({
 
 /** A small copy button for one value, named for exactly what it copies. */
 export function CopyValue({ value, label }: { value: string; label: string }) {
-  const [state, setState] = useState<"idle" | "copied" | "manual">("idle");
-  useEffect(() => {
-    if (state === "idle") return;
-    const timer = setTimeout(() => setState("idle"), 1400);
-    return () => clearTimeout(timer);
-  }, [state]);
+  const { copied, copy } = useCopied();
   return (
     <button
       type="button"
       className="icon-button copy"
       data-variant="quiet"
       aria-label={label}
-      title={state === "copied" ? "Copied" : label}
-      data-copied={state === "copied" || undefined}
-      onClick={() => void copyText(value).then(setState)}
+      title={copied ? "Copied" : label}
+      data-copied={copied || undefined}
+      onClick={() => void copy(value)}
     >
-      {state === "copied" ? <CheckIcon /> : <CopyIcon />}
+      <CopyFace copied={copied}>
+        <CopyIcon />
+      </CopyFace>
     </button>
   );
 }

@@ -118,12 +118,16 @@ export const MACHINE_WORDS = {
   loadFailed: "Couldn't load your machines. Press Try again.",
 } as const;
 
-/** On the engine, the machine's name (`machineName`): its own once it let this phone in, else its code's. */
+/**
+ * On the engine, the machine's name (`machineName`): its own once it let this phone in, else the
+ * session's (the last hello's, or its code's host); "your machine" only with neither.
+ */
 export function phoneMachine(
   connection: Pick<ConnectionState, "computer">,
   session?: { computer: string },
 ): string {
-  return machineName({ computer: connection.computer ?? session?.computer });
+  const told = connection.computer === "this computer" ? undefined : connection.computer;
+  return machineName({ computer: told ?? session?.computer });
 }
 
 /** This phone reaches the machine at `url` over Tailscale, else on the same Wi-Fi. */

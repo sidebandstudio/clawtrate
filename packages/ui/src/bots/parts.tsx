@@ -12,7 +12,7 @@ import {
 import { JOB_EXAMPLE, JOB_PROMPT, jobGiven } from "./setup-ask.ts";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useCommand } from "../bridge.tsx";
-import { copyText } from "../clipboard.ts";
+import { CopyFace, useCopied } from "../copied.tsx";
 import { Menu, type MenuEntry } from "../Menu.tsx";
 import {
   CheckIcon,
@@ -126,14 +126,10 @@ export function CommandBlock({
   onCopied?: () => void;
 }) {
   const [state, setState] = useState<"idle" | "copied" | "manual">("idle");
+  const { copied, copy: copyNow } = useCopied();
   const codeRef = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (state === "idle") return;
-    const timer = setTimeout(() => setState("idle"), 1400);
-    return () => clearTimeout(timer);
-  }, [state]);
   const copy = async () => {
-    const result = await copyText(command);
+    const result = await copyNow(command);
     if (result === "manual" && codeRef.current) {
       const range = document.createRange();
       range.selectNodeContents(codeRef.current);
@@ -155,11 +151,13 @@ export function CommandBlock({
           className="icon-button copy"
           data-variant="quiet"
           aria-label={label}
-          title={state === "copied" ? "Copied" : label}
-          data-copied={state === "copied" || undefined}
+          title={copied ? "Copied" : label}
+          data-copied={copied || undefined}
           onClick={() => void copy()}
         >
-          {state === "copied" ? <CheckIcon /> : <CopyIcon />}
+          <CopyFace copied={copied}>
+            <CopyIcon />
+          </CopyFace>
         </button>
       </div>
       <p className="visually-hidden" role="status">

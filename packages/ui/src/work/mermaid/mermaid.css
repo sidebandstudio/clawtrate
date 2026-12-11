@@ -45,6 +45,12 @@
   cursor: pointer;
 }
 
+/* A closed Source is not laid out at all: the browser would still give its hidden text boxes,
+   which nothing can be scrolled to. Find opens it before it brings a match into view. */
+.md-diagram-source:not([open]) > :not(summary) {
+  display: none;
+}
+
 .md-diagram-drawing,
 .md-diagram-why {
   margin: 8px 0 4px;
