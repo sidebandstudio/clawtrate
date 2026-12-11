@@ -125,10 +125,47 @@ describe("the gateway's machine", () => {
     expect(rows.join("\n")).not.toContain("gateway is here");
   });
 
+  it("is matched by any of its machine's names, and is that machine's one row", () => {
+    const attic: FoundMachine = {
+      name: "attic",
+      names: ["attic", "loft", "attic.tailnet-example.ts.net", "100.70.0.2"],
+      from: ["ssh", "tailscale"],
+      windows: false,
+      online: true,
+    };
+    const found = [machine("studio"), attic];
+    for (const host of ["loft", "attic.tailnet-example.ts.net", "100.70.0.2", "Loft.lan"]) {
+      expect(gatewayMachine(host, found), host).toBe(attic);
+      const { rows } = list({ at: "host", host }, found);
+      expect(rows[0], host).toBe("attic Your OpenClaw gateway is here. [Use attic]");
+      expect(
+        rows.filter((row) => /attic|loft/.test(row)),
+        host,
+      ).toHaveLength(1);
+    }
+  });
+
   it("an install that never connected to one: the ordinary welcome", () => {
     const { rows, title } = list(undefined);
     expect(title).toBe("Welcome to Clawtrate");
     expect(rows[0]).toMatch(/^studio /);
     expect(rows.join("\n")).not.toContain("[");
+  });
+});
+
+describe("a machine's line", () => {
+  it("offline: Not online right now., its button kept; Windows: its own line", () => {
+    const offline = (name: string, windows = false): FoundMachine => ({
+      ...machine(name, windows),
+      online: false,
+    });
+    const { rows } = list(undefined, [
+      machine("studio"),
+      offline("old-mini"),
+      offline("garden-pc", true),
+    ]);
+    expect(rows).toContain("old-mini Not online right now. Use old-mini");
+    expect(rows).toContain("garden-pc Clawtrate can't run bots on Windows yet.");
+    expect(rows).toContain("studio Found on your Tailscale Use studio");
   });
 });
