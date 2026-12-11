@@ -24,6 +24,20 @@ export function tasksUnderBot<T extends { isMain?: boolean }>(tasks: readonly T[
   return tasks.filter((task) => task.isMain !== true);
 }
 
+/** The rows under an unfolded bot before "Show all": the first `cap`, always with the current one. */
+export function visibleTasks<T extends { key: string }>(
+  tasks: T[],
+  currentKey: string | null,
+  showAll: boolean,
+  cap: number,
+): T[] {
+  if (showAll || tasks.length <= cap) return tasks;
+  const top = tasks.slice(0, cap);
+  const current = tasks.find((task) => task.key === currentKey);
+  if (current && !top.includes(current)) top[cap - 1] = current;
+  return top;
+}
+
 /**
  * `botId`'s main conversation: its listed row, or, for a bot the gateway lists none for yet, a
  * stand-in at its key, empty until the person's first message makes it. Nothing is written to
