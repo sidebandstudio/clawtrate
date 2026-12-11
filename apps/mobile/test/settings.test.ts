@@ -1596,8 +1596,12 @@ describe("iPhone Settings on the engine", () => {
     expect(byRole(renderer, "button", "Garden Mac, Over Tailscale")).toHaveLength(1);
     expect(byRole(renderer, "button", "Back to Settings")).toHaveLength(1);
     expect(textOf(renderer.root)).not.toMatch(/gateway|Add a machine/i);
+    native.focus.mockClear();
     press(renderer, "machine-open");
     expect(named(renderer, "gateway-details-heading")).toBe("Garden Mac");
+    // VoiceOver goes to the machine's heading. It takes the Machines heading's place, so its native
+    // view is the same one and the mock still names it by the id it was made with.
+    expect(native.focus).toHaveBeenCalledExactlyOnceWith("machines-title", "focus");
     expect(byRole(renderer, "button", "Back to Machines")).toHaveLength(1);
     expect(named(renderer, "machine-reach")).toBe("Over Tailscale");
     expect(rows(renderer)).not.toContain("gateways-open");

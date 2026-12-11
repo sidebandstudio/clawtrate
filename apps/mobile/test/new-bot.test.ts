@@ -620,9 +620,15 @@ describe("New bot on iPhone", () => {
     };
     const home = { ...account, id: "openai:home", label: "Home" };
     const notHere = { ...home, status: "not-found" } as GatewayAccount;
-    const mixed = await opened([account, notHere]);
-    expect(mixed.radio("OpenAI · Work").props.accessibilityState.checked).toBe(true);
-    expect(mixed.radio("OpenAI · Home").props.accessibilityState.checked).toBe(false);
+    // In either order: the account that can answer is chosen, not the first one.
+    for (const order of [
+      [account, notHere],
+      [notHere, account],
+    ]) {
+      const mixed = await opened(order);
+      expect(mixed.radio("OpenAI · Work").props.accessibilityState.checked).toBe(true);
+      expect(mixed.radio("OpenAI · Home").props.accessibilityState.checked).toBe(false);
+    }
     for (const status of ["unchecked", "not-found", "missing"] as const) {
       const none = await opened([{ ...account, status } as GatewayAccount, notHere]);
       expect(none.radio("OpenAI · Work").props.accessibilityState.checked).toBe(false);

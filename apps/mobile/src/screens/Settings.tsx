@@ -391,7 +391,7 @@ export function Settings({
   const [page, setPage] = useState<Page | null>(null);
   const gatewayRow = useRef<ComponentRef<typeof Pressable>>(null);
   const gatewayHeading = useRef<ComponentRef<typeof Text>>(null);
-  const gatewayWasShown = useRef(false);
+  const headingWasShown = useRef<Page | null>(null);
   const [bubbleSaveFailed, setBubbleSaveFailed] = useState(false);
   const [usage, setUsage] = useState<{
     botId: string | null;
@@ -429,14 +429,18 @@ export function Settings({
   const split = layout?.kind === "split" && usage !== null ? layout : null;
   const leftCovered = usage !== null && !split;
   const settingsShown = page === null && !leftCovered;
-  // The page the Settings row opens: VoiceOver goes to its heading, and back to the row on Back.
-  const gatewayShown = visible && page === (engine ? "gateways" : "gateway") && !leftCovered;
+  // The page the Settings row opens, and on the engine the machine's page under it: VoiceOver goes
+  // to the page's heading, and back to the row on Back.
+  const headingShown =
+    visible && !leftCovered && (page === "gateway" || (engine && page === "gateways"))
+      ? page
+      : null;
   useEffect(() => {
-    if (gatewayWasShown.current === gatewayShown) return;
-    gatewayWasShown.current = gatewayShown;
-    const node = gatewayShown ? gatewayHeading.current : settingsShown ? gatewayRow.current : null;
+    if (headingWasShown.current === headingShown) return;
+    headingWasShown.current = headingShown;
+    const node = headingShown ? gatewayHeading.current : settingsShown ? gatewayRow.current : null;
     if (visible && node) AccessibilityInfo.sendAccessibilityEvent(node, "focus");
-  }, [gatewayShown, settingsShown, visible]);
+  }, [headingShown, settingsShown, visible]);
   const close = () => {
     setPage(null);
     setUsage(null);
