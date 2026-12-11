@@ -25,4 +25,5 @@
     - listitem:
       - heading "Clawtrate doesn't run bots as root." [level=2]
       - paragraph: Sign in to homelab as your own user, or add one.
+  - button "Choose another machine"
 - status

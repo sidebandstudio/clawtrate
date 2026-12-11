@@ -28,4 +28,5 @@
         - button "About The download on homelab wasn't the right file, so Clawtrate didn't install it."
       - paragraph: Press Try again.
       - button "Try again"
+  - button "Choose another machine"
 - status

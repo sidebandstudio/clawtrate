@@ -26,4 +26,5 @@
       - heading "Clawtrate can't run bots on homelab's system yet. About Clawtrate can't run bots on homelab's system yet." [level=2]:
         - text: Clawtrate can't run bots on homelab's system yet.
         - button "About Clawtrate can't run bots on homelab's system yet."
+  - button "Choose another machine"
 - status

@@ -105,6 +105,7 @@ async function open(
         machineRemove: removal,
         machineForget: undefined,
         machineUse: undefined,
+        machineAdd: undefined,
         machineConnectAgain: undefined,
         otherComputerPhoneCode: phone,
         machinePhoneRemove: { kind: "removed" },
@@ -410,3 +411,47 @@ for (const theme of ["dark", "light"] as const) {
     });
   }
 }
+
+test.describe("Settings › Machines › Add a machine, dark, at 1440", () => {
+  test.use(
+    contextFor(
+      SIZES.find(({ name }) => name === "1440")!,
+      "dark",
+    ),
+  );
+
+  test("a setup that stopped goes back to Add a machine, with the name still in it", async ({
+    page,
+  }) => {
+    const settings = await open(page, "dark");
+    await settings.getByRole("button", { name: /^Add a machine/ }).click();
+    const sheet = page.getByTestId("add-machine");
+    await sheet.getByRole("textbox").fill("homelab");
+    await sheet.getByRole("button", { name: "Add" }).click();
+    await page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+      };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: {
+          ...state.connection,
+          machine: {
+            kept: null,
+            run: {
+              name: "homelab",
+              step: "connected",
+              status: "stopped",
+              results: { reach: { state: "unreachable" } },
+            },
+          },
+        },
+      }));
+    });
+    const run = page.getByTestId("machine-run");
+    await expect(run.getByRole("heading", { name: "Can't reach homelab." })).toBeVisible();
+    await run.getByRole("button", { name: "Choose another machine" }).click();
+    await expect(run).toHaveCount(0);
+    await expect(page.getByTestId("add-machine").getByRole("textbox")).toHaveValue("homelab");
+  });
+});

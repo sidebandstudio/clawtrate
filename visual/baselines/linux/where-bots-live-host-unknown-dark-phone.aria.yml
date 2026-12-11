@@ -16,4 +16,5 @@
       - code: ssh homelab
       - button "Copy"
       - button "Try again"
+  - button "Choose another machine"
 - status

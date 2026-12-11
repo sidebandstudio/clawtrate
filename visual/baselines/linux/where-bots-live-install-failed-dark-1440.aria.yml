@@ -30,4 +30,5 @@
       - list:
         - listitem:
           - code: ssh -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o VerifyHostKeyDNS=no homelab 'sh -s -- 0.9.0 https://example.com/engine.tgz' < install.sh
+  - button "Choose another machine"
 - status

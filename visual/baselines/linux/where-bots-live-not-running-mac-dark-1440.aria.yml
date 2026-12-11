@@ -26,4 +26,5 @@
       - heading "Clawtrate isn't running on homelab." [level=2]
       - paragraph: It starts when you sign in on homelab. Sign in there, then press Try again.
       - button "Try again"
+  - button "Choose another machine"
 - status

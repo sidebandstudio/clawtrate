@@ -594,11 +594,25 @@ export function WhereBotsLive({
         >
           <div className="fr-page">
             {words ? (
-              <RunStopped
-                words={words}
-                titleId="machine-run-title"
-                onAgain={() => add(shown.name)}
-              />
+              <>
+                <RunStopped
+                  words={words}
+                  titleId="machine-run-title"
+                  onAgain={() => add(shown.name)}
+                />
+                {/* Settings' Add a machine opens again with the name, for another to be typed. */}
+                <div className="fr-foot">
+                  <button
+                    type="button"
+                    className="fr-quiet"
+                    onClick={() =>
+                      setView(adding ? { at: "add", name: shown.name } : { at: "list" })
+                    }
+                  >
+                    {W.otherMachine}
+                  </button>
+                </div>
+              </>
             ) : (
               <>
                 <div className="fr-part wbl-first">
@@ -608,6 +622,11 @@ export function WhereBotsLive({
                 </div>
                 <RunSteps run={shown} here={here} />
                 <p className="fr-line wbl-fine">{W.leave}</p>
+                <div className="fr-foot">
+                  <button type="button" className="fr-quiet" onClick={onClose}>
+                    {W.close}
+                  </button>
+                </div>
               </>
             )}
           </div>

@@ -24,4 +24,5 @@
   - list:
     - listitem:
       - heading "This build of Clawtrate can't set up other machines." [level=2]
+  - button "Choose another machine"
 - status

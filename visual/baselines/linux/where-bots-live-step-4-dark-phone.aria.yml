@@ -28,4 +28,5 @@
           - paragraph: Connecting this Mac…
           - button "Show what runs"
   - paragraph: You can leave this page. Setup carries on.
+  - button "Close"
 - status

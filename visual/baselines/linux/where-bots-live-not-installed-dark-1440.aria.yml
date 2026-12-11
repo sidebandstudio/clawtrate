@@ -25,4 +25,5 @@
     - listitem:
       - heading "Clawtrate isn't installed on homelab any more." [level=2]
       - button "Install again"
+  - button "Choose another machine"
 - status

@@ -17,4 +17,5 @@
         - code: ssh homelab
         - text: works in Terminal, then press Try again.
       - button "Try again"
+  - button "Choose another machine"
 - status
