@@ -6,7 +6,7 @@
 export const WAY_BACK_VERSION = "0.1.1-beta.20261209.1";
 
 /** The day the engine merges, as YYYY-MM-DD. The way back stays two weeks from it. */
-export const ENGINE_MERGE_DAY = "2026-12-16";
+export const ENGINE_MERGE_DAY = "2026-12-11";
 
 const KEPT_DAYS = 14;
 
