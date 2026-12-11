@@ -120,6 +120,9 @@ export interface StartEngineOptions {
   pushUnusable?: boolean;
 }
 
+/** The exit code when the port the engine kept is held by another program; any other failure exits with 1. */
+export const PORT_TAKEN_EXIT = 3;
+
 /** The port the engine kept is taken: it does not move, since a device or a tunnel points at it. */
 export class PortTakenError extends Error {
   readonly code = "PORT_TAKEN";

@@ -761,13 +761,18 @@ export function Shell({
   // refuses then is no longer held here, and the task shown says why, as for a refused open,
   // unless an open of it the Shell asked for since is still to answer.
   const bridge = useBridge();
-  // What the engine found to bring over, read when the first run opens; the run itself is held
-  // here, so it carries on after its sheet is closed.
+  // What the engine found to bring over, read when the first run opens, and again on each engine
+  // the app connects to (a machine set up from here is another); the run itself is held here, so it
+  // carries on after its sheet is closed.
   const {
     found,
     again: lookAgain,
     choose: chooseHome,
-  } = useFound(bridge, agentsPageOpen || bringOpen !== null);
+  } = useFound(
+    bridge,
+    agentsPageOpen || bringOpen !== null,
+    state.connection.status === "connected" ? engineOn : null,
+  );
   // Each opening reads what is there again: a bot brought over since is no longer new.
   const openBring = useCallback(() => {
     lookAgain();

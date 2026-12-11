@@ -13,6 +13,8 @@ import {
 export const FOUND_LIMIT = 64;
 /** A settings file longer than this many characters is not parsed. */
 export const SETTINGS_TEXT_LIMIT = 256 * 1024;
+/** The most names read from the settings; they are grouped into at most `FOUND_LIMIT` rows. */
+export const SETTINGS_NAMES_LIMIT = 256;
 /**
  * Tailscale's status longer than this many characters is not parsed: the transport's own bound
  * (`PEERS_LIMIT_BYTES`), since a text of that many bytes has no more characters.
@@ -21,35 +23,243 @@ export const PEERS_TEXT_LIMIT = PEERS_LIMIT_BYTES;
 /** How long each of the two texts may take. */
 export const FOUND_TIMEOUT_MS = 5_000;
 
+/** Code hosts: a name for one of these is not a machine, nor is one whose `User` is `git`. */
+export const CODE_HOSTS: ReadonlySet<string> = new Set([
+  "github.com",
+  "ssh.github.com",
+  "gitlab.com",
+  "bitbucket.org",
+  "codeberg.org",
+  "git.sr.ht",
+  "ssh.dev.azure.com",
+]);
+
+/** Tailscale's systems for phones and tablets: never a machine here. */
+const HANDHELD = new Set(["ios", "android", "tvos"]);
+
+/**
+ * One row a machine, not a name. Names lead to the same machine when their targets (`HostName`,
+ * else the name) are the same, are the same Tailscale device (its short name, full name or an
+ * address), or are a short name and that name on the tailnet (`‹short›.‹tailnet›.ts.net`). A row
+ * shows the first name the settings write for it, else Tailscale's short name. Left out: code
+ * hosts, phones and tablets, and this computer (Tailscale's `Self`, or a machine one of whose
+ * names is `here`, this computer's host name). Online first, then not known, then offline.
+ */
 export async function foundMachines(
   transport: Transport,
-  options: { signal?: StopSignal } = {},
+  options: { signal?: StopSignal; here?: string } = {},
 ): Promise<FoundMachine[]> {
   const call = callOptions(FOUND_TIMEOUT_MS, options.signal);
-  const [texts, peers] = await Promise.all([
+  const [texts, peersText] = await Promise.all([
     transport.settingsText(call),
     transport.peersText(call),
   ]);
-  const found = new Map<
-    string,
-    { name: string; from: FoundFrom[]; windows: boolean; online: boolean | null }
-  >();
-  for (const name of texts.flatMap((file) => settingsHosts(file.text))) {
-    const key = name.toLowerCase();
-    if (!found.has(key)) found.set(key, { name, from: ["ssh"], windows: false, online: null });
-  }
-  const tailscaleOnly: FoundMachine[] = [];
-  for (const peer of peers === null ? [] : tailscalePeers(peers)) {
-    const same = found.get(peer.name.toLowerCase());
-    if (same === undefined) {
-      tailscaleOnly.push({ ...peer, from: ["tailscale"] });
-    } else if (!same.from.includes("tailscale")) {
-      // A tailnet device that only shares a short name with an alias may not be that box: what
-      // Tailscale says of it is not carried onto the alias. The look says what the box is.
-      same.from.push("tailscale");
+  const settings = texts
+    .map((file) => file.text)
+    .filter((text) => text.length <= SETTINGS_TEXT_LIMIT);
+  const tailnet = peersText === null ? null : tailscalePeers(peersText);
+  const peers = tailnet?.peers ?? [];
+  const peerOf = new Map<string, TailscalePeer>();
+  for (const peer of peers) {
+    for (const key of [peer.short, peer.full, ...peer.addresses]) {
+      if (!peerOf.has(key)) peerOf.set(key, peer);
     }
   }
-  return [...found.values(), ...tailscaleOnly].slice(0, FOUND_LIMIT);
+
+  type Group = { names: string[]; targets: string[]; peer: TailscalePeer | null };
+  const groups = new Map<string, Group>();
+  // Each settings name's group, by the name in lower case.
+  const owner = new Map<string, Group>();
+  for (const name of settings.flatMap(settingsHosts)) {
+    const lower = name.toLowerCase();
+    if (owner.has(lower)) continue;
+    if (owner.size >= SETTINGS_NAMES_LIMIT) break;
+    const { target, user, port, proxied } = settingsOf(settings, name);
+    if (user === "git" || CODE_HOSTS.has(bare(name)) || (target && CODE_HOSTS.has(target))) {
+      continue;
+    }
+    // A name that only shares a short name with a device, while its HostName leads elsewhere,
+    // is not that device: only the target is looked up. Another port on it (a forward, a box
+    // behind it) is another machine, not the device itself, and so is a name reached through a
+    // jump host or a proxy command: each keeps a row of its own.
+    const direct = target !== null && port === SSH_PORT && !proxied;
+    const peer = direct ? (peerOf.get(target) ?? null) : null;
+    const key = peer
+      ? `peer:${peer.full}`
+      : target !== null && !proxied
+        ? `to:${onTailnet(target, tailnet?.suffix ?? null)}:${port}`
+        : `name:${lower}`;
+    let group = groups.get(key);
+    if (group === undefined) groups.set(key, (group = { names: [], targets: [], peer }));
+    group.names.push(name);
+    // Only a target reached directly on ssh's own port is a name of the machine.
+    if (direct) group.targets.push(target);
+    owner.set(lower, group);
+  }
+  for (const peer of peers) {
+    const key = `peer:${peer.full}`;
+    if (!groups.has(key)) groups.set(key, { names: [], targets: [], peer });
+  }
+
+  const here = options.here?.toLowerCase();
+  const machines: FoundMachine[] = [];
+  for (const group of groups.values()) {
+    const { peer } = group;
+    // A device's short name is left to the settings when they give it to another machine.
+    const short = peer && (owner.get(peer.short) ?? group) === group ? [peer.short] : [];
+    const names = unique([
+      ...group.names,
+      ...group.targets,
+      ...(peer ? [...short, peer.full, ...peer.addresses] : []),
+    ]);
+    // This computer: Tailscale's Self for a device it lists, else this computer's own host name
+    // (which another computer may share: Tailscale names them apart).
+    if (peer ? peer.self : names.some((each) => each.toLowerCase() === here)) continue;
+    const from: FoundFrom[] = [];
+    if (group.names.length > 0) from.push("ssh");
+    if (peer) from.push("tailscale");
+    machines.push({
+      name: names[0]!,
+      names,
+      from,
+      windows: peer?.windows ?? false,
+      online: peer?.online ?? null,
+    });
+  }
+  const rank = ({ online }: FoundMachine) => (online === true ? 0 : online === null ? 1 : 2);
+  // The bound first, so the settings' machines are kept before a large tailnet's; then a stable
+  // sort: within each state, the settings' order, then Tailscale's.
+  return machines.slice(0, FOUND_LIMIT).sort((a, b) => rank(a) - rank(b));
+}
+
+/** The port `ssh` uses when the settings name none. */
+const SSH_PORT = "22";
+
+/** Lower case, without a trailing dot: how two hosts are compared. */
+const bare = (host: string) => host.toLowerCase().replace(/\.$/, "");
+
+/** Each name once, compared without case, in order. */
+function unique(names: readonly string[]): string[] {
+  const seen = new Set<string>();
+  return names.filter((name) => {
+    const key = name.toLowerCase();
+    return !seen.has(key) && Boolean(seen.add(key));
+  });
+}
+
+/**
+ * A target's short name when it is that name on the tailnet: `‹short›.‹suffix›` for Tailscale's
+ * own suffix or, with no word from Tailscale, any `‹short›.‹tailnet›.ts.net`.
+ */
+function onTailnet(target: string, suffix: string | null): string {
+  if (suffix === null) return /^([^.]+)\.[^.]+\.ts\.net$/.exec(target)?.[1] ?? target;
+  const short = target.endsWith(`.${suffix}`) ? target.slice(0, -suffix.length - 1) : null;
+  return short && !short.includes(".") ? short : target;
+}
+
+/**
+ * What the settings say of `name`, as `ssh` reads them: the first `HostName`, `User` and `Port` of
+ * any block whose `Host` patterns match it, `Host *` among them, the texts in the order given,
+ * and whether it is reached through a `ProxyJump` or `ProxyCommand` (not `none`). The target is
+ * the `HostName` (`%h` in it is the name), else the name, in lower case without a trailing dot;
+ * null when the `HostName` holds another `%` token. The port is 22 when none is given. A `Match`
+ * block's conditions can't be read without `ssh`: its lines are passed over.
+ */
+function settingsOf(
+  texts: readonly string[],
+  name: string,
+): { target: string | null; user: string | null; port: string; proxied: boolean } {
+  let hostName: string | null = null;
+  let user: string | null = null;
+  let port: string | null = null;
+  let proxy: string | null = null;
+  for (const text of texts) {
+    let active = true; // the part before any Host line applies to every host
+    for (const raw of text.split("\n")) {
+      const line = splitLine(raw);
+      if (line === null) continue;
+      if (line.keyword === "host") active = hostLineMatches(words(line.value), name);
+      else if (line.keyword === "match") active = false;
+      else if (active && line.keyword === "hostname") hostName ??= words(line.value)[0] ?? null;
+      else if (active && line.keyword === "user") user ??= words(line.value)[0] ?? null;
+      else if (active && line.keyword === "port") port ??= words(line.value)[0] ?? null;
+      else if (active && (line.keyword === "proxyjump" || line.keyword === "proxycommand"))
+        proxy ??= words(line.value)[0] ?? null;
+    }
+  }
+  const to = {
+    user,
+    port: port ?? SSH_PORT,
+    proxied: proxy !== null && proxy.toLowerCase() !== "none",
+  };
+  if (hostName === null) return { target: bare(name), ...to };
+  const target = hostName.replaceAll("%h", name);
+  return { target: target.includes("%") ? null : bare(target), ...to };
+}
+
+/** A value's words, one in double quotes read without them, up to a comment. */
+function words(value: string): string[] {
+  const found: string[] = [];
+  for (const [word, quoted, plain] of value.matchAll(/"([^"]*)"|(\S+)/g)) {
+    if (word.startsWith("#")) break;
+    found.push(quoted ?? plain ?? "");
+  }
+  return found;
+}
+
+// `splitLine`, `hostLineMatches` and `globMatch` are ported from the desktop app's
+// `apps/desktop/src/main/ssh/person-config.ts`, which this package can't import. Here an
+// unreadable line is passed over rather than refused.
+
+/** One line as keyword and value, or null for a blank line, a comment or an unreadable line. */
+function splitLine(raw: string): { keyword: string; value: string } | null {
+  const line = raw.replace(/\r$/, "").trim();
+  if (line === "" || line.startsWith("#")) return null;
+  const match = /^([A-Za-z][A-Za-z0-9]*)(?:\s*=\s*|\s+)(.*)$/.exec(line);
+  return match ? { keyword: match[1]!.toLowerCase(), value: match[2]!.trim() } : null;
+}
+
+/** Whether a `Host` line's patterns apply to `name`: one positive match and no negated one. */
+function hostLineMatches(patterns: readonly string[], name: string): boolean {
+  let matched = false;
+  for (const pattern of patterns) {
+    if (pattern.startsWith("!")) {
+      if (globMatch(pattern.slice(1), name)) return false;
+    } else if (globMatch(pattern, name)) {
+      matched = true;
+    }
+  }
+  return matched;
+}
+
+/**
+ * OpenSSH's host pattern: `*` and `?`, compared without case. It walks the name once, going back
+ * only to just after the last `*` it passed, so its work is at most the pattern's length times the
+ * name's, whatever the wildcards.
+ */
+function globMatch(pattern: string, value: string): boolean {
+  const p = pattern.toLowerCase();
+  const v = value.toLowerCase();
+  let i = 0;
+  let j = 0;
+  let star = -1;
+  let resume = 0;
+  while (j < v.length) {
+    if (i < p.length && p[i] !== "*" && (p[i] === "?" || p[i] === v[j])) {
+      i++;
+      j++;
+    } else if (i < p.length && p[i] === "*") {
+      star = i++;
+      resume = j;
+    } else if (star !== -1) {
+      i = star + 1;
+      j = ++resume;
+    } else {
+      return false;
+    }
+  }
+  while (i < p.length && p[i] === "*") i++;
+  return i === p.length;
 }
 
 /**
@@ -72,42 +282,62 @@ export function settingsHosts(text: string): string[] {
   return names;
 }
 
+/** A device on the tailnet, as `tailscale status --json` says it. */
+export interface TailscalePeer {
+  /** The first label of its `DNSName`, in lower case. */
+  readonly short: string;
+  /** Its `DNSName` in lower case, without the trailing dot. */
+  readonly full: string;
+  /** Its `TailscaleIPs`, in lower case. */
+  readonly addresses: readonly string[];
+  readonly windows: boolean;
+  readonly online: boolean | null;
+  /** It is this computer (`Self`). */
+  readonly self: boolean;
+}
+
 /**
- * The peers in `tailscale status --json`'s text, this computer left out. For each value of `Peer`
- * it reads `DNSName` (the short name is its first label), `Online` and `OS`; of `Self`, only
- * `DNSName`. A peer whose short name is not a host (`HOST_PATTERN`) is left out; a text that is
- * not that shape gives none. Past `FOUND_LIMIT`, the first by name are kept, not the text's order.
+ * The devices in `tailscale status --json`'s text, `Self` first and then each value of `Peer` by
+ * short name, and the tailnet's `MagicDNSSuffix`. Of each it reads `DNSName`, `TailscaleIPs`, `OS`
+ * and `Online`. A phone or tablet (`OS` `iOS`, `android` or `tvOS`) and one whose short name is
+ * not a host (`HOST_PATTERN`) are left out; a text that is not that shape gives null.
  */
-export function tailscalePeers(text: string): Omit<FoundMachine, "from">[] {
-  if (text.length > PEERS_TEXT_LIMIT) return [];
+export function tailscalePeers(
+  text: string,
+): { peers: TailscalePeer[]; suffix: string | null } | null {
+  if (text.length > PEERS_TEXT_LIMIT) return null;
   let status: unknown;
   try {
     status = JSON.parse(text);
   } catch {
-    return [];
+    return null;
   }
-  if (!isRecord(status) || !isRecord(status.Peer)) return [];
-  const self = isRecord(status.Self) ? shortName(status.Self.DNSName) : null;
-  const peers: Omit<FoundMachine, "from">[] = [];
-  for (const peer of Object.values(status.Peer)) {
-    if (!isRecord(peer)) continue;
-    const name = shortName(peer.DNSName);
-    if (name === null || name === self) continue;
-    peers.push({
-      name,
-      windows: peer.OS === "windows",
-      online: typeof peer.Online === "boolean" ? peer.Online : null,
-    });
-  }
-  return peers
-    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
-    .slice(0, FOUND_LIMIT);
+  // `Peer` is null on a tailnet of one.
+  if (!isRecord(status) || !(status.Peer === null || isRecord(status.Peer))) return null;
+  const others = Object.values(status.Peer ?? {})
+    .map((value) => device(value, false))
+    .filter((peer) => peer !== null)
+    .sort((a, b) => (a.short < b.short ? -1 : a.short > b.short ? 1 : 0));
+  const self = device(status.Self, true);
+  const suffix = typeof status.MagicDNSSuffix === "string" ? bare(status.MagicDNSSuffix) : "";
+  return { peers: self ? [self, ...others] : others, suffix: suffix || null };
 }
 
-function shortName(dnsName: unknown): string | null {
-  if (typeof dnsName !== "string") return null;
-  const name = dnsName.split(".")[0] ?? "";
-  return isHost(name) ? name : null;
+function device(value: unknown, self: boolean): TailscalePeer | null {
+  if (!isRecord(value) || typeof value.DNSName !== "string") return null;
+  if (typeof value.OS === "string" && HANDHELD.has(value.OS.toLowerCase())) return null;
+  const full = bare(value.DNSName);
+  const short = full.split(".")[0] ?? "";
+  if (!isHost(short)) return null;
+  const ips: unknown[] = Array.isArray(value.TailscaleIPs) ? value.TailscaleIPs : [];
+  return {
+    short,
+    full,
+    addresses: ips.filter((ip) => typeof ip === "string").map((ip) => ip.toLowerCase()),
+    windows: value.OS === "windows",
+    online: typeof value.Online === "boolean" ? value.Online : null,
+    self,
+  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

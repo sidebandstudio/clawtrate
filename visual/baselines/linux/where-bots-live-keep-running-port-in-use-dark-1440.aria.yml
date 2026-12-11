@@ -1,0 +1,29 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "main, primary bot": main
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "main, no task selected. Show details.": main
+  - button "Show work panel"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - text: Bots on another machine? Use this Mac to work with them.
+  - button "Connect"
+  - status
+- dialog "Something else on homelab is using port 4790.":
+  - list:
+    - listitem:
+      - heading "Something else on homelab is using port 4790." [level=2]
+      - paragraph: Clawtrate needs that port there. Close what's using it, then press Try again.
+      - button "Try again"
+- status
