@@ -168,14 +168,6 @@ jobs:
             exit 1
           fi
           echo "pattern=$pattern" >> "$GITHUB_OUTPUT"
-      # The device boots while the app builds, which takes about as long; it once took 12 minutes
-      # after the build. check.ts waits for this boot and uses its device, or removes the device
-      # and boots another once more if this boot failed. A device left by an earlier run is cleaned
-      # up first, as the checks' own boot does.
-      - name: Boot the Simulator while the app builds
-        run: |
-          nohup node apps/mobile/scripts/check.ts --boot > "$RUNNER_TEMP/simulator-boot.log" 2>&1 &
-          echo "SIMULATOR_BOOT=$!" >> "$GITHUB_ENV"
       # The pull request's engine checks start no development gateway.
       - if: matrix.job != 'pr'
         env:
@@ -196,11 +188,12 @@ jobs:
           echo "MAESTRO=$RUNNER_TEMP/maestro/bin/maestro" >> "$GITHUB_ENV"
           echo "JAVA_HOME=$JAVA_HOME_21_arm64" >> "$GITHUB_ENV"
       - run: pnpm mobile:build
-      # This step's time is how much of the boot the build didn't cover.
-      - name: Wait for the Simulator
-        run: |
-          while kill -0 "$SIMULATOR_BOOT" 2>/dev/null; do sleep 2; done
-          cat "$RUNNER_TEMP/simulator-boot.log"
+      # The device boots after the build, in a step of its own so its time shows. Booting it during
+      # the build made the build take 30 minutes instead of about 10 on this runner. check.ts uses
+      # this device, or removes it and boots another once more if this boot failed. A device left
+      # by an earlier run is cleaned up first, as the checks' own boot does.
+      - name: Boot the Simulator
+        run: node apps/mobile/scripts/check.ts --boot || echo "::warning::The boot failed; the checks boot once more."
       - env:
           ONE_CHECK: ${{ steps.one.outputs.pattern }}
           CLAWTRATE_IOS_SHOTS: ${{ inputs.shots && format('{0}/ios-shots', runner.temp) || '' }}

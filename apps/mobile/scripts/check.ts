@@ -10,11 +10,12 @@
 // (check-run.ts). A device or an instance it cannot remove is reported, and the
 // record kept.
 //
-// `node apps/mobile/scripts/check.ts --boot` creates and boots the device alone, before the app is
-// built, and says in `build/check-boot.json` how that went. CI starts it in the background while
-// the app builds. The next `pnpm mobile:check` in the checkout then waits for it and uses that
-// device; when that boot failed, it removes the device and boots a new one once more itself. The
-// early boot starts no development gateway, so its record has no instance to reset.
+// `node apps/mobile/scripts/check.ts --boot` creates and boots the device alone, ahead of the
+// checks, and says in `build/check-boot.json` how that went. CI runs it as a step of its own after
+// the app builds (booting during the build made the build about three times as long). The next
+// `pnpm mobile:check` in the checkout then waits for it if it's still booting and uses that device;
+// when that boot failed, it removes the device and boots a new one once more itself. The early
+// boot starts no development gateway, so its record has no instance to reset.
 //
 // Set CLAWTRATE_IOS_SHOTS=<folder> to also save each screen in light and dark.
 // Arguments after the command go to Vitest (`pnpm mobile:check --bail=1`).
@@ -316,7 +317,7 @@ export function bootEarly(): number {
     DEVELOPER_DIR: findDeveloperDir(),
     ...SIMULATOR_ENV,
   };
-  // It starts before the app is built, which makes this folder too.
+  // It may run before the app is built, which makes this folder too.
   mkdirSync(BUILD_DIR, { recursive: true });
   const previous = readRecord(RECORD);
   if (previous && runnerAlive(previous))

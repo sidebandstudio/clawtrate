@@ -241,24 +241,20 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
     for (const entry of PR_CHECKS) expect(entry.startsWith("on the engine:"), entry).toBe(true);
   });
 
-  it("boots the Simulator in the background while the app builds, and waits for it after", () => {
+  it("boots the Simulator in a step of its own after the app builds, never during the build", () => {
     const at = (find: (step: Step) => boolean) => steps.findIndex(find);
     const duo = at((step) => step.name === "Select iPhone Duo on iOS 27.1");
-    const boot = at((step) => step.name === "Boot the Simulator while the app builds");
     const build = at((step) => step.run === "pnpm mobile:build");
-    const wait = at((step) => step.name === "Wait for the Simulator");
+    const boot = at((step) => step.name === "Boot the Simulator");
     const run = at((step) => step === checks);
     // The Duo's device type is chosen before the boot, which boots that kind.
-    expect([duo < boot, boot < build, build < wait, wait < run]).toEqual([true, true, true, true]);
+    expect([duo < build, build < boot, boot < run]).toEqual([true, true, true]);
     expect(steps[boot]!.if).toBeUndefined();
+    // A failed boot doesn't end the job: the checks boot once more.
     expect(steps[boot]!.run).toBe(
-      [
-        'nohup node apps/mobile/scripts/check.ts --boot > "$RUNNER_TEMP/simulator-boot.log" 2>&1 &',
-        'echo "SIMULATOR_BOOT=$!" >> "$GITHUB_ENV"',
-        "",
-      ].join("\n"),
+      'node apps/mobile/scripts/check.ts --boot || echo "::warning::The boot failed; the checks boot once more."',
     );
-    expect(steps[wait]!.run).toContain('while kill -0 "$SIMULATOR_BOOT" 2>/dev/null; do');
+    expect(steps.filter((step) => /nohup/.test(step.run ?? ""))).toEqual([]);
   });
 
   it("pass the check to a shell only as a quoted variable, after resolve checks its form", () => {
