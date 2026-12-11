@@ -3,6 +3,7 @@
 // brings them over in the engine, which carries on after Close. Then what came, Open and Undo, and
 // what stayed behind in plain groups. The sources are only read.
 import {
+  choiceFromPicture,
   defaultAvatar,
   type Bot,
   type EngineAgent,
@@ -89,23 +90,28 @@ function Head({
   );
 }
 
-/** A bot's face: its own once it is here, else the creature its source gives it. */
+/**
+ * A bot's face: the creature the engine says it comes as, then its own once it is here and its
+ * picture is read, so it never shows another creature in between.
+ */
 function Face({
-  source,
+  from,
   bot,
   landed,
 }: {
-  source: string;
+  from: ImportBotPreview;
   bot?: Bot | undefined;
   landed?: boolean;
 }) {
   return (
     <span className="bring-face" data-landed={landed ? "" : undefined}>
-      {bot ? (
+      {bot?.avatarUrl ? (
         <Avatar bot={bot} className="bring-avatar" />
       ) : (
         <span className="avatar bring-avatar" aria-hidden="true">
-          <Creature choice={defaultAvatar(source)} />
+          <Creature
+            choice={choiceFromPicture(from.creature ?? null) ?? defaultAvatar(from.source)}
+          />
         </span>
       )}
     </span>
@@ -264,7 +270,7 @@ function Choose({
                 aria-label={bot.name}
                 onChange={() => toggle(bot.source)}
               />
-              <Face source={bot.source} />
+              <Face from={bot} />
               <div className="fr-grow">
                 <p className="fr-name">{bot.name}</p>
                 <p className="fr-line">{chooseLine(bot, anyBefore)}</p>
@@ -360,7 +366,7 @@ function Bringing({
               data-testid="bring-landing"
             >
               <Face
-                source={bot.source}
+                from={bot}
                 bot={bots.find((each) => each.id === ids.get(bot.source))}
                 landed={here}
               />
@@ -445,7 +451,7 @@ function Landed({
             const botId = ids.get(bot.source)!;
             return (
               <li key={bot.source} className="fr-row bring-row" data-testid="bring-here">
-                <Face source={bot.source} bot={bots.find((each) => each.id === botId)} landed />
+                <Face from={bot} bot={bots.find((each) => each.id === botId)} landed />
                 <div className="fr-grow">
                   <p className="fr-name">{bot.name}</p>
                   <p className="fr-line">{cameLine(run, bot.source, bot)}</p>

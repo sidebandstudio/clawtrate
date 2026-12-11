@@ -22,6 +22,7 @@ import {
 } from "@clawtrate/agents";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { choiceFromPicture, defaultAvatar } from "@clawtrate/core/avatar";
 import type * as Import from "@clawtrate/import";
 import { readOpenClawHome, summarize } from "@clawtrate/import";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -312,7 +313,7 @@ describe("bringing bots over", () => {
     const bots = e.record.shell().bots;
     expect(bots.map((bot) => [bot.name, bot.agent, bot.picture])).toEqual([
       ["Pebble", "codex", "picture.png"],
-      ["Scout", "codex", null],
+      ["Scout", "codex", "picture.png"],
     ]);
     for (const [index, bot] of source.bots.entries()) {
       const id = bots[index]?.id as string;
@@ -1246,6 +1247,32 @@ describe("bringing bots over again after Undo", () => {
   /** The bots whose tasks hold a chat of `bot`: the one given, when it has chats. */
   const tasksHeldBy = (bot: ImportRow["bots"][number], id: string | null) =>
     (bot.came.chats ?? 0) > 0 ? [id] : [];
+
+  it("brings a bot without a picture of its own over as the creature the preview shows, again after Undo", async () => {
+    const { e, home } = await openclawEngine();
+    const listed = async () =>
+      (
+        (await ask(e.peer, "read", "import.preview", { home })) as {
+          bots: { creature: string }[];
+        }
+      ).bots.map((bot) => bot.creature);
+    const before = await listed();
+    // Pebble's picture isn't an image and Scout's is an address: each comes as the creature the
+    // earlier app drew for its id.
+    expect(before.map((creature) => choiceFromPicture(creature))).toEqual([
+      defaultAvatar("main"),
+      defaultAvatar("research"),
+    ]);
+    for (const run of ["first", "after Undo"]) {
+      expect(await listed(), run).toEqual(before);
+      const row = await importAll(e);
+      for (const [index, bot] of row.bots.entries()) {
+        const file = readFileSync(join(e.botsRoot, bot.botId as string, "picture.png"));
+        expect(file.toString("base64"), run).toBe(before[index]?.split(",")[1]);
+      }
+      await undo(e, row);
+    }
+  });
 
   it("makes fresh bots with their chats and routines again, and the preview counts them as new", async () => {
     const { e, home } = await openclawEngine();

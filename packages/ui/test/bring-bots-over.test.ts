@@ -5,7 +5,14 @@
 // the sentence for a source in the way. Then round 3: "this Mac", Bring them over leading wherever
 // bots are found, "Runs on" from plain model names, why a source is in the way, a chat from a newer
 // version, Choose folder, and where a paused routine came from.
-import type { EngineAgent, ImportBotPreview } from "@clawtrate/core";
+import {
+  AVATAR_COLORS,
+  pictureWithChoice,
+  type AvatarChoice,
+  type Bot,
+  type EngineAgent,
+  type ImportBotPreview,
+} from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ClawtrateBridge } from "@clawtrate/core";
@@ -94,6 +101,7 @@ function sheet(options: {
   folder?: boolean;
   folderNote?: "refused" | "empty";
   updates?: boolean;
+  bots?: Bot[];
 }) {
   return renderToStaticMarkup(
     createElement(BringBotsOver, {
@@ -101,7 +109,7 @@ function sheet(options: {
       over: { ...idle, run: options.run ?? null },
       agents: options.agents ?? ONE,
       running: undefined,
-      bots: [],
+      bots: options.bots ?? [],
       where: options.where ?? "this Mac",
       initial: options.choose
         ? { at: "choose", home: HOME }
@@ -589,5 +597,63 @@ describe("the desk's round 3", () => {
     expect(BRING_WORDS.routinePaused("openclaw")).toBe(
       "Paused when it came over. Turn it on once it's off in OpenClaw.",
     );
+  });
+});
+
+describe("a bot's creature", () => {
+  const BLANK =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=";
+  // No bot is given this one by its id, so it can only come from the engine's picture.
+  const choice: AvatarChoice = {
+    family: "lantern",
+    body: "bell",
+    lure: "wave",
+    eyes: "one",
+    color: "teal",
+  };
+  const creature = pictureWithChoice(BLANK, choice) as string;
+  const otto = { ...OTTO, creature };
+  const landed = (bot: Bot) =>
+    sheet({
+      bots: [bot],
+      run: {
+        home: HOME,
+        product: "openclaw",
+        bots: [{ ...otto, agent: "codex" }],
+        queue: [],
+        imports: ["i1"],
+        current: null,
+        stopped: false,
+        results: [
+          {
+            id: "i1",
+            status: "done",
+            bots: [
+              { source: OTTO.source, botId: "otto", came: { chats: 112 }, left: {}, paused: 0 },
+            ],
+          },
+        ],
+        undoing: false,
+      },
+    });
+  const bot: Bot = {
+    id: "otto",
+    name: "Otto",
+    emoji: null,
+    avatarUrl: null,
+    theme: null,
+    model: null,
+    isDefault: false,
+  };
+
+  it("is the one the engine gives it in the list, and stays until its own picture is read", () => {
+    // Its family and colour, which no bot is given by its id (always a Clawling).
+    const drawn = (html: string) =>
+      html.includes('data-family="lantern"') && html.includes(AVATAR_COLORS.teal);
+    expect(drawn(sheet({ choose: true, found: found([otto]) }))).toBe(true);
+    expect(drawn(sheet({ choose: true, found: found([OTTO]) }))).toBe(false);
+    expect(drawn(landed(bot))).toBe(true);
+    // Once read, the picture it arrived with draws the same creature.
+    expect(drawn(landed({ ...bot, avatarUrl: creature }))).toBe(true);
   });
 });

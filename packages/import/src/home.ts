@@ -23,6 +23,8 @@ import type {
 import { readPicture, readWorkspaceFiles } from "./workspace.ts";
 
 const MAX_IDENTITY_BYTES = 4 * 1024 * 1024;
+/** What a bot's chats that weren't read are counted under. */
+const CHATS_LEFT = new Set<LeftReason>(["unreadableChats", "unreadableStores", "storesFromNewer"]);
 
 /** `path` as it is on the disk, or as given when it can't be resolved. */
 const realOrSelf = (path: string): string => {
@@ -225,8 +227,9 @@ function readBots(
       });
     const bot = readBot(context, id, entry, "why" in workspace ? undefined : workspace);
     // The gateway's own bot, beside others, was never shown, so it isn't a bot to bring over;
-    // one with chats of its own still is.
-    if (id === gatewayBot && roster.size > 1 && bot.chats.length === 0) {
+    // one with chats of its own still is, read or not.
+    const chatsLeft = skipped.slice(mark).some((each) => each.left && CHATS_LEFT.has(each.left));
+    if (id === gatewayBot && roster.size > 1 && bot.chats.length === 0 && !chatsLeft) {
       skipped.splice(mark);
       continue;
     }

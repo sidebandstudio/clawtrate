@@ -685,6 +685,8 @@ export type ImportBotPreview = {
   name: string;
   /** The model it ran on there, when the engine names it. */
   model?: string;
+  /** The creature it comes as without a picture of its own: a PNG with the choice inside. */
+  creature?: string;
   skills: number;
   schedules: number;
   chats: number;

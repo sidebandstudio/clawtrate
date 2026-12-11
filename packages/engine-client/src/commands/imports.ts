@@ -88,6 +88,7 @@ export const IMPORT_COMMANDS = {
           source,
           name,
           ...(typeof bot.model === "string" ? { model: bot.model } : {}),
+          ...(typeof bot.creature === "string" ? { creature: bot.creature } : {}),
           skills,
           schedules,
           chats,

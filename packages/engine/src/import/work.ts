@@ -6,6 +6,7 @@ import { lstatSync, readdirSync, constants } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { cleanText } from "@clawtrate/agents";
+import { defaultAvatar, pictureWithChoice } from "@clawtrate/core/avatar";
 import {
   chosenHomeKind,
   findHermesHomes,
@@ -176,6 +177,17 @@ const modelOf = (bot: OpenClawBot): string | undefined => {
   const model = bot.model === undefined ? "" : cleanText(bot.model, MODEL_TEXT_MAX_CHARS);
   return model === "" ? undefined : model;
 };
+
+/** A 1×1 clear PNG, to carry a creature's choice: Clawtrate draws the creature, not the pixel. */
+const BLANK_PNG =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=";
+
+/**
+ * The creature a bot comes as when it brings no picture of its own, as a PNG with the choice
+ * inside: the one the earlier app drew for its id. The list shows it and the bot is made with it.
+ */
+const creatureOf = (bot: OpenClawBot): string =>
+  pictureWithChoice(BLANK_PNG, defaultAvatar(bot.id)) as string;
 
 const botSource = (product: Product, home: OpenClawHome, bot: OpenClawBot): string =>
   `${product}:${home.id}:${bot.id}`;
@@ -393,6 +405,7 @@ export function importReaders(options: {
           name: bot.name,
           ...(model === undefined ? {} : { model }),
           picture,
+          creature: creatureOf(bot),
           files,
           skills,
           schedules: schedules.made.length - removed,
@@ -832,7 +845,9 @@ export function importEffectHandlers(options: {
             name: cut(bot.name.trim(), TITLE_MAX_CHARS) || bot.id,
             label: labelOf(bot.theme),
             agent,
-            picture: await pictureOf(bot, result.left),
+            picture: (await pictureOf(bot, result.left)) ?? {
+              bytes: creatureOf(bot).split(",")[1],
+            },
           });
           botId = made.receipt.made[0];
           if (botId === undefined) return add(result.left, "botsRefused");
