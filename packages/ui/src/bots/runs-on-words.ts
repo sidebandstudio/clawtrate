@@ -180,12 +180,18 @@ export function carryOnWith(
 export const botsOn = (account: GatewayAccount, bindings: readonly BotBinding[]): string[] =>
   bindings.filter((each) => each.account === account.id).map((each) => each.botId);
 
-/** The limit with the least left, from the subscription's own limits; null with none read. */
+/**
+ * The limit with the least left, from the subscription's own limits; null with none read. A window
+ * whose reset has passed is left out: what it says was used is no longer so.
+ */
 export function tightest(
   account: GatewayAccount,
   limits: readonly ProviderLimit[] | undefined,
+  now: number,
 ): { left: number; resetAt: number | null } | null {
-  const windows = limits?.find((each) => each.account === account.id)?.windows ?? [];
+  const windows = (limits?.find((each) => each.account === account.id)?.windows ?? []).filter(
+    (window) => window.resetAt === null || window.resetAt > now,
+  );
   if (windows.length === 0) return null;
   const most = windows.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a));
   return {
@@ -224,7 +230,7 @@ export function limitLine(
   limits: readonly ProviderLimit[] | undefined,
   now: number,
 ): { text: string; low: boolean } | null {
-  const found = tightest(account, limits);
+  const found = tightest(account, limits, now);
   if (found === null) return null;
   const reset = found.resetAt === null ? null : resetWords(found.resetAt, now);
   return {

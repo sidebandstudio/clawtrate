@@ -34,6 +34,7 @@ const start = (options: { secretBox?: SecretBox; readOnly?: boolean }) =>
   startHostRuntime({
     kind: "desktop",
     displayName: "Clawtrate Test",
+    version: "0.2.0",
     dataDir: folder(),
     devGateway: null,
     resume: false,

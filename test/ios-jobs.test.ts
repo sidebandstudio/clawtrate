@@ -90,12 +90,12 @@ describe("the iOS job lists", () => {
     LISTING,
   );
 
-  it("runs the PDF preview check once, with its own protected pairing", () => {
-    const title = "F-115: on iPhone, tapping a PDF opens the system preview";
+  it("runs the PDF preview check once, on the engine", () => {
+    const title = "on the engine: F-115: on iPhone, tapping a PDF opens the system preview";
     const jobs = JOBS.flatMap((_, i) =>
       selected(jobPattern(i + 1), [title]).length ? [i + 1] : [],
     );
-    expect(jobs).toEqual([4]);
+    expect(jobs).toEqual([JOBS.length]);
     expect(startsOnItsOwn(title)).toBe(true);
   });
 
@@ -118,7 +118,7 @@ describe("the iOS job lists", () => {
       const firstRun = expect.stringMatching(/^F-684:/);
       const nameValue = expect.stringMatching(/^F-685:/);
       const lists = expect.stringMatching(/^F-686:/);
-      const sentFiles = expect.stringMatching(/^F-687:/);
+      const sentFiles = expect.stringMatching(/^on the engine: F-687:/);
       const frame = expect.stringMatching(/^F-678:/);
       expect(selected(duoPattern(), titles)).toEqual([
         expect.stringMatching(/^F-622 F-693:/),

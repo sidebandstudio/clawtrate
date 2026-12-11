@@ -34,8 +34,6 @@ import type { Identify } from "../../../../tools/dev-gateway/src/state-guard.ts"
 
 export { selectInstance } from "../../../../tools/dev-gateway/src/instance.ts";
 
-export const APP_VERSION = "0.1.0";
-
 export type DevGatewayConnection = {
   url: string;
   token: string;
@@ -126,6 +124,8 @@ export type HostRuntime = {
 export type EngineRuntimeOptions = {
   kind: HostInfo["kind"];
   displayName: string;
+  /** The version the app runs (`app.getVersion()` in the desktop app), as the host info says it. */
+  version: string;
   /**
    * Runs the engine in this process instead of connecting to a gateway, or connects to one the
    * host started in a process of its own and that already listens.
@@ -206,6 +206,8 @@ export function asksAccountFinder(packaged: boolean, env: NodeJS.ProcessEnv): bo
 type GatewayRuntimeOptions = {
   kind: HostInfo["kind"];
   displayName: string;
+  /** The version the app runs (`app.getVersion()` in the desktop app), as the host info says it. */
+  version: string;
   dataDir: string;
   devGateway: DevGatewayConnection | null;
   /** Connect to the development gateway at startup when nothing else is saved. */
@@ -282,7 +284,7 @@ export async function startHostRuntime(
     dataDir: options.dataDir,
     client: {
       displayName: options.displayName,
-      version: APP_VERSION,
+      version: options.version,
       platform: process.platform,
     },
     approvalInstructions: approvalInstructionsFor(options.devGateway),
@@ -296,7 +298,7 @@ export async function startHostRuntime(
     host.thisMac = {
       ...options.thisMac,
       signer: storedKeySigner(host.storage, THIS_MAC_NODE_KEY),
-      version: APP_VERSION,
+      version: options.version,
     };
   // A first pairing asks for full control once wherever this device's credentials are in secure
   // storage and the host allows writes; there is no switch for it (docs/decisions.md, 2026-11-25).
@@ -335,7 +337,7 @@ export async function startHostRuntime(
     client,
     info: {
       kind: options.kind,
-      version: APP_VERSION,
+      version: options.version,
       deviceName: options.displayName,
       // How a command reaches that instance on its machine, for the commands the app shows.
       devGateway: dev

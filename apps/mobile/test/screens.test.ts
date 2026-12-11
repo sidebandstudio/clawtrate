@@ -783,7 +783,19 @@ describe("the iPhone chat's rows", () => {
     expect(rows.some((row) => row.kind === "note")).toBe(false);
   });
 
-  it("says a message is shortened when the engine cut it or the gateway truncated it, and that earlier messages are not loaded", () => {
+  it("#2284: says nothing of earlier messages the chat can still read: they come as the reader nears the top", () => {
+    const more = { ...transcript(items), hasMore: true };
+    expect(
+      chatRows(task(KEY, NOW), more, "Otto", NOW, LIVE).some((row) => row.kind === "note"),
+    ).toBe(false);
+    for (const kept of [{ earlierLimit: true as const }, { startsInRun: true as const }])
+      expect(chatRows(task(KEY, NOW), { ...more, ...kept }, "Otto", NOW, LIVE)[0]).toMatchObject({
+        kind: "note",
+        id: "earlier",
+      });
+  });
+
+  it("says a message is shortened when the engine cut it or the gateway truncated it, and that earlier messages this chat keeps no more of are not loaded", () => {
     const long: TranscriptItem = {
       id: "a2",
       role: "assistant",
@@ -798,7 +810,7 @@ describe("the iPhone chat's rows", () => {
     };
     const bounded = enforceState({
       ...initialState,
-      transcripts: { [KEY]: { ...transcript([long]), hasMore: true } },
+      transcripts: { [KEY]: { ...transcript([long]), hasMore: true, earlierLimit: true } },
     }).transcripts[KEY]!;
     const rows = chatRows(task(KEY, at), bounded, "Otto", NOW, LIVE);
     expect(rows[0]).toEqual({

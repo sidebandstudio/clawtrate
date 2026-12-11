@@ -63,7 +63,7 @@ import {
   type useNewBotDraft,
 } from "../presentation/new-bot.ts";
 import { useRuntime } from "../runtime.ts";
-import { FONTS, stacked, useTheme } from "../theme/index.ts";
+import { accessibilitySize, FONTS, stacked, useTheme } from "../theme/index.ts";
 
 const announce = (text: string) =>
   AccessibilityInfo.announceForAccessibilityWithOptions(text, { queue: true });
@@ -665,7 +665,10 @@ function NewBot({
                 )}
                 {draft.account === null &&
                   !foot.busy &&
-                  (on === undefined || shared.length > 0) && (
+                  (on === undefined || shared.length > 0) &&
+                  // At the accessibility sizes the page's own sentence says to choose: only a
+                  // note that adds to it stays.
+                  (on === undefined || answering.length === 0 || !accessibilitySize(fontScale)) && (
                     <Txt size={13} color="text-muted" style={{ textAlign: "center" }}>
                       {on === undefined
                         ? "Choose an account, or let the gateway choose."
