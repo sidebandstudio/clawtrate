@@ -12623,7 +12623,7 @@ describe("the iOS app", () => {
           const tag = size === "large" ? "default" : "ax5";
           textSize(size);
           launch({ fresh: true, engine: "joined" });
-          const link = await engineLink(through.toString(), engine.credential);
+          const link = await engineLink(engine.url, engine.credential, through.host);
           await withSetupCode(`engine-machines-join-${tag}`, link, () =>
             steps(`engine-machines-join-${tag}`, [
               waitFor({ id: "welcome" }, 120_000),

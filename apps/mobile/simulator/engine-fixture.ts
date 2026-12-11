@@ -580,9 +580,15 @@ export function enginePicture(url: string, credential: string, botId: string) {
   });
 }
 
-/** The link the computer's Clawtrate shows for a new code, made as the owner makes one. */
-export function engineLink(url: string, credential: string): Promise<string> {
-  const host = new URL(url).host;
+/**
+ * The link the computer's Clawtrate shows for a new code, made as the owner makes one: for the
+ * engine's own address, or for `host`, an address that reaches it.
+ */
+export function engineLink(
+  url: string,
+  credential: string,
+  host = new URL(url).host,
+): Promise<string> {
   return asOwner(url, credential, async (client) => {
     const { code } = (await client.call("device.code.create", { host })) as { code: string };
     return pairLink(host, code);
