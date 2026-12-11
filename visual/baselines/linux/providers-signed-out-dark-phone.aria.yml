@@ -11,6 +11,7 @@
         - button "Claude Code · Work, Team · 1 bot. Open.": Claude Code · Work Team · 1 bot
       - listitem:
         - button "Codex · Plus, Signed out. Its bot waits. Open.": Codex · Plus Signed out. Its bot waits.
+        - button "Sign in"
       - listitem:
         - button "Codex · Side project, No bots yet. Open.": Codex · Side project No bots yet
   - status

@@ -454,12 +454,38 @@ describe("Settings › Providers", () => {
     expect(html).not.toContain('data-testid="providers"');
   });
 
+  it("offers Sign in on the signed-out row alone, first run's, to a connection that may", () => {
+    const html = settings();
+    const list = /data-testid="providers"[\s\S]*?<\/ul>/.exec(html)![0];
+    const rows = list.split("<li>").slice(1);
+    const signIns = rows.map((row) => /data-bs="sign-in"[^>]*>Sign in</.test(row));
+    // Codex's own is signed out; the rest are not.
+    expect(signIns).toEqual([false, false, true, false]);
+    const state = folded();
+    const readOnly = { ...connection, canAdmin: false };
+    const html2 = draw(
+      state,
+      createElement(Settings, {
+        connection: readOnly,
+        info,
+        accounts: state.accounts,
+        checkIns: undefined,
+        bots: BOTS,
+        waitingMessages: "",
+        initialSection: "accounts",
+        updateReading: {} as never,
+        onClose: () => {},
+      }),
+    );
+    expect(html2).toContain("Signed out. Its bot waits.");
+    expect(html2).not.toContain('data-bs="sign-in"');
+  });
+
   it("draws nothing the engine doesn't give yet", () => {
     const html = settings();
     for (const missing of [
       "See usage",
       "Add a subscription",
-      "Sign in",
       "isn't available yet",
       "Default model",
     ])

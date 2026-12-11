@@ -2,9 +2,16 @@
 // many bots are on it, amber when it is signed out, and the one new bots start on; and one
 // subscription's page, where new bots are started on it and a named one is renamed and removed, its
 // bots moved in the same write. One whose folder moved or changed says so, amber, in its row and on
-// top of its page, and the owner confirms it there. With none, first run's page is a press away.
+// top of its page, and the owner confirms it there. An agent's own that is signed out has Sign in,
+// which is first run's, on that agent's row. With none, first run's page is a press away.
 
-import type { AccountsState, Bot, ConnectionState, GatewayAccount } from "@clawtrate/core";
+import type {
+  AccountsState,
+  Bot,
+  ConnectionState,
+  EngineAgentKind,
+  GatewayAccount,
+} from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { engineAgentLogo } from "../agent-logos.ts";
@@ -143,6 +150,23 @@ export function useProvidersSection({
       </button>
     );
 
+  // Signed back in as first run signs it in: its page, at that agent's row, over the shell.
+  const signInButton = (account: GatewayAccount) =>
+    admin &&
+    (account.provider === "claude" || account.provider === "codex") && (
+      <button
+        type="button"
+        className="button"
+        data-variant="primary"
+        data-bs="sign-in"
+        onClick={() => {
+          if (requestAgentsPage(account.provider as EngineAgentKind)) onClose();
+        }}
+      >
+        {FIRST_RUN_WORDS.signIn}
+      </button>
+    );
+
   const account = shown === null ? undefined : accounts.accounts.find((each) => each.id === shown);
   if (account) return subscriptionPage(account);
 
@@ -164,7 +188,9 @@ export function useProvidersSection({
               account={each}
               bots={botsOn(each, accounts.bindings).length}
               onOpen={() => go(each.id)}
-              confirm={each.homeChanged ? confirmButton(each) : null}
+              beside={
+                each.homeChanged ? confirmButton(each) : signedOut(each) ? signInButton(each) : null
+              }
             />
           ))}
         </ul>
@@ -445,13 +471,13 @@ function ProviderRow({
   account,
   bots,
   onOpen,
-  confirm,
+  beside,
 }: {
   account: GatewayAccount;
   bots: number;
   onOpen: () => void;
-  /** Its folder moved or changed: the owner's Confirm, beside the row. */
-  confirm: ReactNode;
+  /** Beside the row: the owner's Confirm when its folder moved or changed, Sign in when signed out. */
+  beside: ReactNode;
 }) {
   const self = useRef<HTMLButtonElement>(null);
   const logo = engineAgentLogo(account.provider);
@@ -498,7 +524,7 @@ function ProviderRow({
         <ChevronIcon />
       </button>
       {unchecked && <LookAgain account={account} row={() => self.current} />}
-      {confirm}
+      {beside}
     </li>
   );
 }

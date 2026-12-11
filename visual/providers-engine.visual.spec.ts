@@ -323,8 +323,52 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "data-tone",
         "warn",
       );
-      await expect(settings.getByRole("button", { name: "Sign in" })).toHaveCount(0);
+      const signIn = settings.locator('li:has([data-account="codex:codex"]) [data-bs="sign-in"]');
+      await expect(settings.getByRole("button", { name: "Sign in" })).toHaveCount(1);
+      await expect(signIn).toHaveText("Sign in");
+      const under = await signIn.evaluate(
+        (pill) =>
+          pill.closest("li")!.getBoundingClientRect().bottom - pill.getBoundingClientRect().bottom,
+      );
+      expect(under).toBe(12);
       await picture(page, `providers-signed-out-dark-${size.name}.png`);
+    });
+
+    test("Sign in on a signed-out row opens first run's sign-in at that agent, adding nothing", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page, true);
+      // The engine's agent rows, as the record has them: Codex's own signed out.
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        const row = (agent: "claude" | "codex", state: "ready" | "not-signed-in") => ({
+          agent,
+          state,
+          canInstall: true,
+          canSignIn: true,
+          installCommand: null,
+          installing: false,
+          installUnfinished: false,
+          signingIn: false,
+          lastSignIn: null,
+        });
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, scopes: ["read", "operate", "manage", "owner"] },
+          engineAgents: [row("claude", "ready"), row("codex", "not-signed-in")],
+        }));
+      });
+      await keepCommands(page);
+      await settings.locator('li:has([data-account="codex:codex"]) [data-bs="sign-in"]').click();
+      await expect(settings).toHaveCount(0);
+      const firstRun = page.getByTestId("first-run");
+      await expect(firstRun).toBeVisible();
+      await expect(firstRun.locator('[data-agent="codex"].fr-agent')).toBeVisible();
+      // Opening it writes nothing: no subscription is added, and the sign-in is first run's own.
+      // It reads only what first run reads as it opens, the bots it could bring over.
+      expect((await commands(page)).map((each) => each.type)).toEqual(["importHomes"]);
     });
 
     test("one subscription: its name, plan and bots; renamed in one write", async ({ page }) => {
