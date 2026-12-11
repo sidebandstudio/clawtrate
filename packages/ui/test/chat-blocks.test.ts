@@ -31,7 +31,7 @@ describe("a reply's fenced block", () => {
   it("is Markdown only for a markdown fence, with Source and Preview, Source first", () => {
     for (const tag of ["markdown", "md"]) {
       const html = fence(tag, "## Lantern\n\nThe [backup notes](https://example.com/notes).");
-      expect(html).toContain('<span class="reply-code-name">Markdown</span>');
+      expect(html).toContain('<span class="reply-code-name" aria-hidden="true">Markdown</span>');
       expect(html).toMatch(/role="tab" aria-selected="true"[^>]*data-view="source">Source</);
       expect(html).toMatch(/role="tab" aria-selected="false"[^>]*data-view="preview">Preview</);
       // The source is what shows, as written.
@@ -47,15 +47,15 @@ describe("a reply's fenced block", () => {
   it("is Terminal for a shell's fence", () => {
     for (const tag of ["sh", "bash", "shell", "console"]) {
       const html = fence(tag, "du -sh /var/lib/lantern-cache");
-      expect(html).toContain('<span class="reply-code-name">Terminal</span>');
+      expect(html).toContain('<span class="reply-code-name" aria-hidden="true">Terminal</span>');
       expect(html).not.toContain('role="tablist"');
     }
   });
 
   it("names its language, or shows the tag as written", () => {
-    expect(fence("python", "print('hi')")).toContain('reply-code-name">Python<');
-    expect(fence("json", '{"a": 1}')).toContain('reply-code-name">JSON<');
-    expect(fence("Zig", "const a = 1;")).toContain('reply-code-name">Zig<');
+    expect(fence("python", "print('hi')")).toContain('aria-label="Python"');
+    expect(fence("json", '{"a": 1}')).toContain('aria-label="JSON"');
+    expect(fence("Zig", "const a = 1;")).toContain('aria-label="Zig"');
     expect(replyBlockOf("PY")).toEqual({ name: "Python", markdown: false });
     expect(replyBlockOf(null)).toEqual({ name: null, markdown: false });
     expect(replyBlockOf("md")).toEqual({ name: "Markdown", markdown: true });

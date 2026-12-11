@@ -264,14 +264,18 @@ export function ReplyCodeBlock({
     </button>
   );
   return (
+    // Named as a group for a reader; the name drawn is the app's, never part of a copied selection.
     <div
       className="reply-code"
       data-testid="reply-code"
       data-plain={block.name === null || undefined}
+      {...(block.name === null ? {} : { role: "group", "aria-label": block.name })}
     >
       {block.name !== null && (
         <div className="reply-code-head">
-          <span className="reply-code-name">{block.name}</span>
+          <span className="reply-code-name" aria-hidden="true">
+            {block.name}
+          </span>
           {block.markdown && preview !== undefined && <ViewSwitch view={view} onView={setView} />}
           {copyButton}
         </div>

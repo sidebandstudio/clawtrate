@@ -4377,11 +4377,12 @@ button.settings-card-open:hover {
 .md .reply-code[data-plain] > pre {
   padding-right: 44px;
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .reply-code-head {
   display: flex;
+  user-select: none;
   align-items: center;
   gap: 6px;
   min-height: 36px;
