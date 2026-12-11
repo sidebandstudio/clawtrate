@@ -12,7 +12,7 @@ const io = vi.hoisted(() => {
   const titles = [
     "the iOS app > F-535: bot pictures",
     "the iOS app > F-059: context use",
-    "the iOS app > F-557: sent picture",
+    "the iOS app > F-040 F-042 F-242: bot profile",
   ];
   const runtimes = JSON.stringify({
     runtimes: [

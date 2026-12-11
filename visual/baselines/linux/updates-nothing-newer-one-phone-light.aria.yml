@@ -6,8 +6,8 @@
     - heading "Clawtrate on this device" [level=4]
     - paragraph: This build can't install updates itself.
     - group "Update status":
-      - text: Clawtrate 0.1.0 No newer version was offered for this build by its update source. Checked at 5:41 PM.
+      - text: Clawtrate 0.1.0 Up to date. Checked at 5:41 PM.
       - button "Check for Updates"
     - group: Build details
     - button "Credits and licenses"
-    - status: No newer version was offered for this build by its update source. Checked at 5:41 PM. This build can't install updates itself.
+    - status: Up to date. Checked at 5:41 PM. This build can't install updates itself.

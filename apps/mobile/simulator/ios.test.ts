@@ -35,7 +35,6 @@ import {
   rangeFor,
   rangeParams,
   readModelConfig,
-  INBOUND_MEDIA_ROUTE,
   INTERACTIVE_SCOPES,
   pictureWithChoice,
   plainPreview,
@@ -88,7 +87,7 @@ import { ENSEMBLE } from "../src/presentation/ensemble.ts";
 import { noTasksBody, TASK_WORDS } from "../src/presentation/summary.ts";
 import { CONVERSATION_WORDS } from "../src/presentation/conversation-words.ts";
 import { DETAIL_TOGGLE_SLOP, STRIP_HEIGHT } from "../src/presentation/strip.ts";
-import { SENT_PICTURE_LINES, sentPictureAlt } from "../src/presentation/sent-files.ts";
+import { sentPictureAlt } from "../src/presentation/sent-files.ts";
 import { BOT_FILE_WORDS } from "../src/presentation/bot-files.ts";
 import {
   ATTACH_PDF_PATH,
@@ -171,8 +170,6 @@ import {
   env,
   expectNoLogTokens,
   expectWarning,
-  farPictureSteps,
-  farReadProblems,
   gatewayCall,
   gatewayLines,
   gatewayLog,
@@ -194,15 +191,12 @@ import {
   operator,
   relay,
   pasteboard,
-  pictureFailure,
-  pictureReasons,
   setPasteboard,
   simctlOnce,
   protectedFront,
   protocolFiveGateway,
   Proxy,
   quit,
-  readPictureFar,
   reconnecting,
   reduceMotion,
   reinstall,
@@ -233,10 +227,8 @@ import {
   textSize,
   timedAppLog,
   transcriptLinkTap,
-  triedPictureAgain,
   typeInto,
   until,
-  viewerFailure,
   waitFor,
   waitForLayout,
   waitGone,
@@ -244,7 +236,6 @@ import {
   withSetupCode,
   workspaceFor,
   type Device,
-  type FrontRequest,
   type RelayFrame,
   type ReportLine,
   type Selector,
@@ -256,6 +247,7 @@ import { MODEL_REFUSED_LINE } from "../../../packages/engine/src/turns/runner.ts
 import { serveScriptedDesktop } from "./desktop-fixture.ts";
 import { EngineProxy } from "./engine-proxy.ts";
 import {
+  ENGINE_CHANGER,
   ENGINE_ASKER,
   ENGINE_COMPUTER,
   ENGINE_DRAFTER,
@@ -288,6 +280,7 @@ import {
   engineReactions,
   engineRequests,
   engineSend,
+  engineSendFiles,
   engineSent,
   engineSkill,
   engineSkills,
@@ -3935,149 +3928,41 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-557: on iPhone, a picture you sent from another device shows in your message when the gateway's address is protected, read back with this device's token in one header and no cookie, and a redirect isn't followed; at a loopback ws:// address the message says this connection can't load it and nothing is asked for", async ({
-    annotate,
-  }) => {
-    // Pictures of the check's own, sent with a message as another device sends them.
-    const solid = (rgb: [number, number, number]) =>
-      encodePng({
+  it(
+    "on the engine: F-557: on iPhone, a picture you sent from another device shows in your message, read back on this device's own connection to the engine, whose requests name no credential and carry no cookie, and the credential shows nowhere on screen or in the app's log",
+    { tags: ["engine"] },
+    async ({ annotate }) => {
+      // A picture of the check's own, sent with a message from the owner's other client.
+      const SHOT_RGB: [number, number, number] = [38, 110, 196];
+      const shot = encodePng({
         width: 360,
         height: 240,
         data: Uint8Array.from({ length: 360 * 240 * 4 }, (_, i) =>
-          i % 4 === 3 ? 255 : rgb[i % 4]!,
+          i % 4 === 3 ? 255 : SHOT_RGB[i % 4]!,
         ),
       });
-    const SHOT_RGB: [number, number, number] = [38, 110, 196];
-    const shot = solid(SHOT_RGB);
-    const words = "Here is the shelf I mentioned.";
-    const own = await gatewayTask("pip", "Picture check");
-    // Everything made from here on is released at the end, whatever fails.
-    let loopback: Proxy | null = null;
-    let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
-    try {
-      await gatewayCall("chat.send", {
-        sessionKey: own.key,
-        message: words,
-        idempotencyKey: `ios-picture-${Date.now().toString(36)}`,
-        queueMode: "followup",
-        attachments: [
-          {
-            type: "image",
-            mimeType: "image/png",
-            fileName: "shot.png",
-            content: shot.toString("base64"),
-          },
-          {
-            type: "image",
-            mimeType: "image/png",
-            fileName: "moved.png",
-            content: solid([200, 120, 40]).toString("base64"),
-          },
-        ],
-      });
-      await until("the message's files in history", async () => {
-        const history = await gatewayCall<{ messages?: unknown[] }>("chat.history", {
-          sessionKey: own.key,
-          limit: 20,
-        });
-        const text = JSON.stringify(history.messages ?? []);
-        return text.includes("media://inbound/shot") && text.includes("media://inbound/moved");
-      });
-      const lineFor = (name: string, line: string = SENT_PICTURE_LINES["cannot-load"]) =>
-        `${lit(name)}, \\d+ KB\\. ${lit(line)}`;
-      const openTask = (name: string): Step[] => [
-        waitFor({ id: "bot-pip" }, 120_000),
-        ...openBotTasks("pip"),
-        waitFor({ id: `task-${lit(own.key)}` }, 60_000),
-        tap({ id: `task-${lit(own.key)}` }),
-        waitFor(lit(words), 60_000),
-        // The message's files under it, the last one in view.
-        scrollTo({ id: "sent-picture", text: name }, "DOWN"),
-      ];
-
-      // At a loopback ws:// address: each picture says this connection can't load it.
-      loopback = new Proxy(Number(new URL(env.gateway).port));
-      const nearUrl = await loopback.start();
-      const gatewayPort = Number(new URL(env.gateway).port);
-      const media = (url: string) => url.startsWith(INBOUND_MEDIA_ROUTE);
-      front = await protectedFront(gatewayPort, (url) =>
-        media(url.pathname) && url.searchParams.get("source")?.startsWith("media://inbound/moved")
-          ? { status: 302, headers: { location: "/elsewhere" } }
-          : null,
-      );
-      launch({ fresh: true, devGateway: nearUrl });
-      await steps("picture-near-connect", [
-        waitFor({ id: "welcome" }),
-        tap({ id: "connect-a-gateway" }),
-        ...typeAddress(nearUrl, env.token),
-        waitFor({ id: "pairing" }, 90_000),
-      ]);
-      devGateway("approve");
-      await steps("picture-near", [
-        ...openTask(lineFor("moved.png")),
-        see({ id: "sent-picture", text: lineFor("shot.png") }),
-        see({ id: "sent-picture", text: lineFor("moved.png") }),
-        notSee({
-          id: "sent-picture",
-          text: lit(
-            sentPictureAlt({ fileName: "shot.png", mimeType: "image/png", sizeBytes: null }),
-          ),
-        }),
-      ]);
-      await shoot("sent-picture-loopback");
-      // Every connection the app made there opened its gateway socket: nothing else was asked.
-      expect(loopback.requests.length).toBeGreaterThan(0);
-      expect(loopback.requests.filter((request) => !request.upgrade)).toEqual([]);
-
-      // At a protected address, a new device of this gateway: the picture is read back and drawn.
+      const words = "Here is the shelf I mentioned.";
       const alt = sentPictureAlt({ fileName: "shot.png", mimeType: "image/png", sizeBytes: null });
-      launch({ fresh: true, devGateway: front.url });
-      await steps("picture-far-connect", [
-        waitFor({ id: "welcome" }),
-        tap({ id: "connect-a-gateway" }),
-        ...typeAddress(front.url, env.token),
-        waitFor({ id: "pairing" }, 90_000),
+      // Through a proxy of the check's own, which keeps each connection's request head.
+      const { engine, link, launchThrough } = await cuttableEngine();
+      const [sedge] = await engineBots(engine.url, engine.credential, ["Sedge"], ENGINE_NOTER);
+      const key = await engineTask(engine.url, engine.credential, sedge!, "Picture check");
+      await engineSendFiles(engine.url, engine.credential, key, words, [
+        { name: "shot.png", type: "image/png", bytes: shot },
       ]);
-      devGateway("approve");
-      const farSince = Date.now();
-      // The picture, or its line saying it didn't load once the app's 30 s for the read have
-      // passed; then, when the gateway was only slow to answer it, one tap on Try again (#878).
-      const far = farPictureSteps(
-        lit(alt),
-        lineFor("shot.png", SENT_PICTURE_LINES.failed),
-        lineFor("moved.png"),
-      );
-      let slow: FrontRequest[] | null;
-      try {
-        slow = await readPictureFar(
-          steps,
-          front,
-          [...openTask(lineFor("moved.png")), ...far.first],
-          far.again,
-        );
-      } catch (error) {
-        // What the front was asked and answered, the gateway's side and its log's lines then, and
-        // the app's reason, each read in a minute at most; Maestro's failure is the one that stands.
-        // The front, and the gateway's log, as they were when the steps failed: what the gateway
-        // does during the reads below is told apart as later.
-        const failed = front!.snapshot();
-        const bound = 60_000;
-        throw await pictureFailure(
-          error,
-          {
-            screen: (signal, deadline) => screenText(signal, deadline),
-            front: () => front!.describe(failed),
-            log: () => appLog(Math.ceil((Date.now() - farSince) / 1000) + 30, bound),
-          },
-          bound,
-        );
-      }
-      // After a tap on Try again, the app's reason must be too-slow, read only now because its log
-      // is slow to read.
-      const since = Math.ceil((Date.now() - farSince) / 1000) + 30;
-      const tried =
-        slow && triedPictureAgain(slow, pictureReasons(appLog(since, APP_LOG_TOTAL_MS)));
-      // The exact picture sent, drawn from the bytes the gateway gave. The picture is named as
+      const since = Date.now();
+      launchThrough();
+      await steps("picture-engine", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${sedge}` }, 60_000),
+        ...openBotTasks(sedge!),
+        waitFor({ id: `task-${lit(key)}` }, 60_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor(lit(words), 60_000),
+        // The message's picture under it, read back from the engine and named once drawn.
+        scrollTo({ id: "sent-picture", text: lit(alt) }, "DOWN"),
+      ]);
+      // The exact picture sent, drawn from the bytes the engine gave. The picture is named as
       // soon as its bytes are in, before the image draws them and its frame takes their shape
       // (`SentFiles.tsx`), so its middle is read again until it is the shot (#878). Only the part
       // below the header's backdrop counts: the backdrop tints what scrolls under it, and fades
@@ -4104,47 +3989,36 @@ describe("the iOS app", () => {
         },
         20_000,
       );
-      await shoot("sent-picture-protected");
+      await shoot("sent-picture-engine");
 
-      // The gateway was asked only on its media route, by GET, with no cookie, although each
-      // answer set one: moved's ticket, and shot's ticket and bytes, each once, and after a tap on
-      // Try again the first read's requests too. The ticket requests, the redirected one too, carry
-      // this device's token in their one header, the bytes request none, and no address carries
-      // it. The redirect was not followed. The token is compared, never printed.
-      expect(farReadProblems(front.requests, front.issued(), slow)).toEqual([]);
-      // The run's report says it tapped, with the slow read's lines.
-      if (tried) await annotate(tried.message, tried.type);
+      // Each connection the app made was its engine socket: one request, upgraded at once, that
+      // names no credential and carries no cookie or Authorization. The picture was read on that
+      // socket, whose hello alone carries this device's credential (`packages/engine-client`).
+      // Only booleans are asserted: a head is never printed, since one that fails could hold
+      // the credential, raw or encoded.
+      expect(link.heads.length).toBeGreaterThan(0);
+      link.heads.forEach((head, n) => {
+        const at = `connection ${n + 1}'s request`;
+        expect(head.includes(engine.credential), `${at} names the credential`).toBe(false);
+        expect(/^GET \/ws HTTP\/1\.1\r\n/.test(head), `${at} is a GET of /ws`).toBe(true);
+        expect(/\r\nupgrade:[ \t]*websocket\b/i.test(head), `${at} upgrades`).toBe(true);
+        const sends = /\r\n(?:cookie|authorization):/i.test(head);
+        expect(sends, `${at} carries a cookie or Authorization`).toBe(false);
+      });
 
-      // A tap opens it larger, as on the desktop, and Close brings the chat back. On CI a tap now
-      // and then didn't open it, with the picture loaded and wholly on screen (#1106), so the check
-      // taps again while the viewer isn't up, as a person would, and never while it is: a tap at
-      // that point then lands on its backdrop and closes it.
+      // A tap opens it larger, and Close brings the chat back. On CI a tap now and then didn't
+      // open it, with the picture loaded and wholly on screen (#1106), so the check taps again
+      // while the viewer isn't up, as a person would, and never while it is.
       const openViewer = tapUntilShown(
         { id: "sent-picture", text: lit(alt) },
         { id: "picture-viewer" },
         "Tap the picture",
       );
-      const tapped = Date.now();
-      let opening: string;
-      try {
-        opening = await steps("picture-larger", [
-          ...openViewer,
-          waitFor({ id: "picture-viewer-close" }, 20_000),
-          see({ text: lit(alt) }),
-        ]);
-      } catch (error) {
-        // Maestro's failure, with how many taps ran and UIKit's lines about presenting a screen
-        // since the first, read in a minute at most.
-        const bound = 60_000;
-        throw await viewerFailure(
-          error,
-          openViewer,
-          () => appLog(Math.ceil((Date.now() - tapped) / 1000), bound),
-          bound,
-        );
-      }
-      // Which tap opened it, said in the run's report (a notice on CI). The first, on run after
-      // run, is the healthy baseline; a later tap often would point at the app.
+      const opening = await steps("picture-larger", [
+        ...openViewer,
+        waitFor({ id: "picture-viewer-close" }, 20_000),
+        see({ text: lit(alt) }),
+      ]);
       const opened = tapsTaken(openViewer, opening, "the picture viewer", "opened");
       await annotate(opened.message, opened.type);
       await shootPostures("picture-viewer");
@@ -4153,14 +4027,14 @@ describe("the iOS app", () => {
         waitGone({ id: "picture-viewer-close" }, 20_000),
         see({ id: "sent-picture", text: lit(alt) }),
       ]);
-    } finally {
-      await loopback?.stop();
-      await front?.close();
-      await gatewayCall("sessions.delete", { key: own.key, deleteTranscript: true }).catch(
-        () => {},
+      // The credential is nowhere on screen, nor in the app's log since it launched.
+      expect((await screenText()).includes(engine.credential)).toBe(false);
+      expectNoLogTokens(
+        appLog(Math.ceil((Date.now() - since) / 1000) + 30, APP_LOG_TOTAL_MS),
+        engine.credential,
       );
-    }
-  });
+    },
+  );
 
   it(
     "F-037 F-038: on iPhone, an admin edits a bot's name and creature from its profile",
@@ -7138,40 +7012,55 @@ describe("the iOS app", () => {
     );
   });
 
-  it("F-322 F-450: on iPhone, task info lists changed and read files, opens a workspace file with share actions, and Back restores the chat", async () => {
-    const key = "agent:otto:disk-space";
-    const file = { id: "task-file-row", text: "2026-transcode-cache\\.md, .*" };
-    const folder = { id: "task-folder-row", text: "changes, .*" };
-    await steps("task-files", [
-      ...openBotTasks("otto"),
-      waitFor({ id: "bot-tasks-otto" }, 20_000),
-      tap({ id: `task-${lit(key)}` }),
-      waitFor({ id: "title-pill" }, 60_000),
-      ...chatAction("Task details"),
-      waitFor({ id: "task-info-details" }),
-      waitFor(file, 60_000),
-      scrollTo({ text: "Read" }, "DOWN"),
-      scrollTo({ id: "task-folder-row", text: "Otto's workspace, .*" }, "DOWN"),
-      tap({ id: "task-folder-row", text: "Otto's workspace, .*" }),
-      waitFor(folder, 60_000),
-      tap(folder),
-      waitFor(file, 60_000),
-      tap(file),
-      waitFor({ id: "task-file-text" }, 60_000),
-      still,
-      see("Cleared transcode cache"),
-      see("Share"),
-      see("Save to Files"),
-      tap({ id: "back", text: "Back to changes" }),
-      tap({ id: "back", text: "Back to Otto's workspace" }),
-      tap({ id: "back", text: "Back to this task's files" }),
-      tap({ id: "back", text: "Back to chat" }),
-      see({ id: "transcript" }),
-      tap({ id: "back", text: "Back to Otto's tasks" }),
-      ...backToBots(),
-      waitFor({ id: "home" }),
-    ]);
-  });
+  it(
+    "on the engine: F-322 F-450: on iPhone, task info lists changed files, opens a workspace file with share actions, and Back restores the chat",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const [heath] = await engineBots(engine.url, engine.credential, ["Heath"], ENGINE_CHANGER);
+      // Heath's turn makes a file in its own folder and says so.
+      const key = await engineTask(engine.url, engine.credential, heath!, "Free some disk space");
+      await until("Heath's reply", async () => {
+        const tasks = await engineTasks(engine.url, engine.credential, heath!, 2);
+        return tasks.find((task) => task.key === key)?.status === "done" || null;
+      });
+      const file = { id: "task-file-row", text: "2026-transcode-cache\\.md, .*" };
+      const folder = { id: "task-folder-row", text: "changes, .*" };
+      launch({ fresh: true, engine: true });
+      await steps("task-files", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${heath}` }, 60_000),
+        ...openBotTasks(heath!),
+        waitFor({ id: `bot-tasks-${heath}` }, 20_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "title-pill" }, 60_000),
+        ...chatAction("Task details"),
+        waitFor({ id: "task-info-details" }),
+        waitFor(file, 60_000),
+        see({ text: "Changed" }),
+        scrollTo({ id: "task-folder-row", text: "Heath's workspace, .*" }, "DOWN"),
+        tap({ id: "task-folder-row", text: "Heath's workspace, .*" }),
+        waitFor(folder, 60_000),
+        tap(folder),
+        waitFor(file, 60_000),
+        tap(file),
+        waitFor({ id: "task-file-text" }, 60_000),
+        still,
+        see("Cleared transcode cache"),
+        see("Share"),
+        see("Save to Files"),
+        tap({ id: "back", text: "Back to changes" }),
+        tap({ id: "back", text: "Back to Heath's workspace" }),
+        tap({ id: "back", text: "Back to this task's files" }),
+        tap({ id: "back", text: "Back to chat" }),
+        see({ id: "transcript" }),
+        tap({ id: "back", text: "Back to Heath's tasks" }),
+        ...backToBots(),
+        waitFor({ id: "home" }),
+      ]);
+    },
+  );
 
   it(
     "F-660 F-661: on iPhone, Task Details signs in to the gateway computer, watches it and gives back control",
@@ -8694,115 +8583,106 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-687: iPhone sent files keep the file name and size together", async () => {
-    const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
-    const pictures = await shoot();
-    const picture = await gatewayTask("pip", "Sent picture");
-    onTestFinished(() =>
-      gatewayCall("sessions.delete", { key: picture.key, deleteTranscript: true }),
-    );
-    await gatewayCall("chat.send", {
-      sessionKey: picture.key,
-      message: "Here is the field map.",
-      idempotencyKey: picture.key,
-      attachments: [
+  it(
+    "on the engine: F-687: iPhone sent files keep the file name and size together",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
+      const pictures = await shoot();
+      const [vetch] = await engineBots(engine.url, engine.credential, ["Vetch"], ENGINE_NOTER);
+      const key = await engineTask(engine.url, engine.credential, vetch!, "Sent file");
+      // A file sent from the owner's other client, under the message that carried it.
+      await engineSendFiles(engine.url, engine.credential, key, "Here are the field notes.", [
         {
-          type: "image",
-          mimeType: "image/png",
-          fileName: "field-map.png",
-          content: scriptedPicture(360).toString("base64"),
+          name: "field-notes.md",
+          type: "text/markdown",
+          bytes: Buffer.from("# Field notes\n\nThe east bed floods after rain.\n"),
         },
-      ],
-    });
-    await until("the sent picture in history", async () => {
-      const history = await gatewayCall("chat.history", { sessionKey: picture.key, limit: 10 });
-      return JSON.stringify(history).includes("media://inbound/field-map");
-    });
+      ]);
 
-    if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
-    try {
-      launch({ fresh: true, devGateway: gateway });
-      await steps("value-picture-pair", [
-        waitFor({ id: "welcome" }),
-        tap({ id: "connect-a-gateway" }),
-        ...typeAddress(gateway, env.token),
-        waitFor({ id: "pairing" }, 90_000),
-      ]);
-      devGateway("approve");
-      const pictureRow = {
-        id: "sent-picture",
-        text: `${lit("field-map.png")}, [\\d.]+ (?:B|KB|MB)\\. ${lit(SENT_PICTURE_LINES["cannot-load"])}`,
-      };
-      await steps("value-blocked-picture", [
-        waitFor({ id: "home" }, 120_000),
-        ...openBotTasks("pip"),
-        ...tapUntilShown(
-          { id: `task-${lit(picture.key)}` },
-          { id: "transcript" },
-          "Open the sent picture task",
-        ),
-        ...scrollToChat(pictureRow, "DOWN", TRANSCRIPT_SCROLL_MS),
-      ]);
-      if (!pictures) return;
-      await shoot(`chat-picture-blocked-${duo ? "folded" : "iphone"}`, "dark");
-      if (canUnfold) {
-        try {
-          for (const posture of ["upright", "wide"] as const) {
-            await duoPosture(posture);
-            await pause(900);
-            await shoot(`chat-picture-blocked-${posture}`, "dark");
-          }
-        } finally {
-          await duoPosture("folded");
-        }
-      }
-      if (!duo) {
-        textSize("accessibility-extra-extra-extra-large");
-        const latest = { id: "jump-to-latest" };
-        await steps("value-picture-ax5", [
-          still,
-          { runFlow: { when: { visible: latest }, commands: [tap(latest), still] } },
-          ...scrollToChat(pictureRow, "UP", LARGEST_TEXT_SCROLL_MS),
+      if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        const fileRow = {
+          id: "sent-file",
+          text: `${lit("field-notes.md")}, [\\d.]+ (?:B|KB|MB)`,
+        };
+        await steps("value-sent-file", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `bot-${vetch}` }, 60_000),
+          ...openBotTasks(vetch!),
+          ...tapUntilShown(
+            { id: `task-${lit(key)}` },
+            { id: "transcript" },
+            "Open the sent file task",
+          ),
+          ...scrollToChat(fileRow, "DOWN", TRANSCRIPT_SCROLL_MS),
         ]);
-        // The name and size sit at the top of the attachment, above its explanation.
-        // Bring that top below the pinned chat header before taking the picture.
-        await until(
-          "the sent file row below the chat header",
-          async () => {
-            const boxes = await layout();
-            const card = boxes.get(pictureRow.id)?.[0];
-            const chat = boxes.get("transcript")?.[0];
-            const header =
-              boxes.get("chat-header-overlay")?.[0] ?? boxes.get("chat-header-compact")?.[0];
-            if (!card || !chat || !header) return false;
-            const top = Math.max(chat.y1, header.y2 + CHAT_HEADER_FADE);
-            const shift = top + 12 - card.y1;
-            if (Math.abs(shift) <= 16) return true;
-            const x = Math.round((chat.x1 + chat.x2) / 2);
-            const room = chat.y2 - top;
-            const travel = Math.sign(shift) * Math.min(Math.abs(shift) * 0.75, room / 2);
-            const center = (top + chat.y2) / 2;
-            await steps("value-picture-ax5-row", [
-              {
-                swipe: {
-                  start: `${x},${Math.round(center - travel / 2)}`,
-                  end: `${x},${Math.round(center + travel / 2)}`,
-                  duration: 1000,
+        if (!pictures) return;
+        await shoot(`chat-sent-file-${duo ? "folded" : "iphone"}`, "dark");
+        if (canUnfold) {
+          try {
+            for (const posture of ["upright", "wide"] as const) {
+              await duoPosture(posture);
+              await pause(900);
+              await shoot(`chat-sent-file-${posture}`, "dark");
+            }
+          } finally {
+            await duoPosture("folded");
+          }
+        }
+        if (!duo) {
+          textSize("accessibility-extra-extra-extra-large");
+          const latest = { id: "jump-to-latest" };
+          await steps("value-file-ax5", [
+            still,
+            { runFlow: { when: { visible: latest }, commands: [tap(latest), still] } },
+            ...scrollToChat(fileRow, "UP", LARGEST_TEXT_SCROLL_MS),
+          ]);
+          // The name and size sit together in the file's row.
+          // Bring its top below the pinned chat header before taking the picture.
+          await until(
+            "the sent file row below the chat header",
+            async () => {
+              const boxes = await layout();
+              const card = boxes.get(fileRow.id)?.[0];
+              const chat = boxes.get("transcript")?.[0];
+              const header =
+                boxes.get("chat-header-overlay")?.[0] ?? boxes.get("chat-header-compact")?.[0];
+              if (!card || !chat || !header) return false;
+              const top = Math.max(chat.y1, header.y2 + CHAT_HEADER_FADE);
+              const shift = top + 12 - card.y1;
+              if (Math.abs(shift) <= 16) return true;
+              const x = Math.round((chat.x1 + chat.x2) / 2);
+              const room = chat.y2 - top;
+              const travel = Math.sign(shift) * Math.min(Math.abs(shift) * 0.75, room / 2);
+              const center = (top + chat.y2) / 2;
+              await steps("value-file-ax5-row", [
+                {
+                  swipe: {
+                    start: `${x},${Math.round(center - travel / 2)}`,
+                    end: `${x},${Math.round(center + travel / 2)}`,
+                    duration: 1000,
+                  },
                 },
-              },
-              still,
-            ]);
-            return false;
-          },
-          LARGEST_TEXT_SCROLL_MS,
-        );
-        await shoot("chat-picture-blocked-iphone-ax5", "dark");
+                still,
+              ]);
+              return false;
+            },
+            // It takes four swipes or so. Each took about 20 s here and 90 s on a hosted runner,
+            // where three minutes ran out after two.
+            4 * LARGEST_TEXT_SCROLL_MS,
+          );
+          await shoot("chat-sent-file-iphone-ax5", "dark");
+        }
+      } finally {
+        if (pictures && !duo) textSize("large");
+        if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
       }
-    } finally {
-      if (pictures && !duo) textSize("large");
-      if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
-    }
-  });
+    },
+  );
 
   it(
     "F-678: iPhone frames center search and keep scroll bodies clear of the status items",

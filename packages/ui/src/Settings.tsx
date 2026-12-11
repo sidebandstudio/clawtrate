@@ -1852,12 +1852,8 @@ export function Settings({
   );
 
   // A Beta build numbered with three numbers shows its channel beside the number, as Updates
-  // does (F-561), by the track the update host read for this same version.
-  const running = updateReading.snapshot;
-  const footVersion = versionLabel(
-    info.version,
-    running?.runningVersion === info.version ? running.runningTrack : null,
-  );
+  // does (F-561).
+  const footVersion = versionLabel(info.version, info.runningTrack ?? null);
 
   return (
     <Dialog kind="settings" labelledBy="settings-title" onClose={onClose} testId="settings">
