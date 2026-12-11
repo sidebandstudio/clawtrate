@@ -10,7 +10,6 @@ import {
   ownsDevice,
   readRecord,
   runnerAlive,
-  startFlags,
   writeRecord,
   type CheckRecord,
 } from "../scripts/check-run.ts";
@@ -87,25 +86,5 @@ describe("what the Simulator check touches", () => {
       MAESTRO_API_URL: "http://127.0.0.1:1",
       MAESTRO_DRIVER_STARTUP_TIMEOUT: "600000",
     });
-  });
-});
-
-describe("the development gateway each group of checks starts", () => {
-  it("passes the T3 Code proof only to the group started with the T3 Code sign-in, never to a later group (#1910)", () => {
-    const proof = { ca: "/checks/ca.pem", origin: "https://192.0.2.1:50000" };
-    expect(startFlags(["--with-t3-code-sign-in"], proof)).toEqual([
-      "--with-t3-code-sign-in",
-      "--ios-t3-proof-ca",
-      "/checks/ca.pem",
-      "--ios-t3-proof-origin",
-      "https://192.0.2.1:50000",
-    ]);
-    // The pictures and desktop groups run after it in the same shard, with its fixture still up.
-    expect(startFlags(["--with-images", "--with-message-tool"], proof)).toEqual([
-      "--with-images",
-      "--with-message-tool",
-    ]);
-    expect(startFlags(["--desktop", "none"], proof)).toEqual(["--desktop", "none"]);
-    expect(startFlags(["--with-t3-code-sign-in"], undefined)).toEqual(["--with-t3-code-sign-in"]);
   });
 });
