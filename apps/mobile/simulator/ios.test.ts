@@ -12344,22 +12344,22 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-043: fast mode on a model the agent no longer lists is refused, and the line in the switch's place says where a model is chosen",
+    "on the engine: F-043: fast mode on a model the agent no longer lists is refused, the line in the switch's place says where a model is chosen, and another change of model ends it",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
       const { url, credential } = engine;
       const fern = (await engineBots(url, credential, ["Fern"]))[0]!;
-      // The phone knows nothing of the model, so it offers the switch; the engine runs fast only on
-      // a model its agent lists as fast.
-      await engineModel(url, credential, fern, "garden-retired");
       const fast = { id: "bot-fast-mode" };
       const refused = { id: "bot-fast-mode-refused" };
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
         for (const size of ["large", "accessibility-extra-extra-extra-large"] as const) {
           const tag = size === "large" ? "default" : "ax5";
+          // The phone knows nothing of the model, so it offers the switch; the engine runs fast only
+          // on a model its agent lists as fast.
+          await engineModel(url, credential, fern, "garden-retired");
           textSize(size);
           launch({ fresh: true, engine: true });
           await steps(`engine-fast-refused-open-${tag}`, [
@@ -12386,6 +12386,16 @@ describe("the iOS app", () => {
               text: lit(noFastModeWords("This model", "In Clawtrate on your computer")),
             }),
           ]);
+          // The line was for the model refused; Garden Small offers no fast mode, so nothing is
+          // left in the switch's place (#2293).
+          await engineModel(url, credential, fern, "garden-small");
+          await steps(`engine-fast-refused-ended-${tag}`, [
+            scrollTo({ id: "profile-model-value", text: "Garden Small" }, "UP", SETTINGS_SCROLL_MS),
+            scrollTo({ text: "Instructions" }, "DOWN", SETTINGS_SCROLL_MS),
+            still,
+          ]);
+          await shoot(`engine-fast-refused-ended-${tag}`, "dark");
+          await steps(`engine-fast-refused-gone-${tag}`, [notSee(refused), notSee(fast)]);
         }
       } finally {
         textSize("large");
