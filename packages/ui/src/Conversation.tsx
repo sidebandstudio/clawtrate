@@ -1182,6 +1182,7 @@ export function buildLive(
         bot={bot}
         view={status}
         onShow={running ? () => options.onShowAction(running) : null}
+        actions={active.steps.filter((step) => step.kind === "tool").length}
       />,
     );
   } else if (options.leaving) {

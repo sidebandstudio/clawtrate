@@ -28,6 +28,7 @@ import {
 } from "react";
 import { useBridge } from "./bridge.tsx";
 import { copyText } from "./clipboard.ts";
+import { arrivesWhole } from "./whole-reply.ts";
 import { ArrowUpIcon, CloseIcon, MoreIcon, ReplyIcon, SmileIcon } from "./icons.tsx";
 import { ShelfRow } from "./Composer.tsx";
 import { currentRun, questionPending, shelfMessages } from "./live.ts";
@@ -101,9 +102,19 @@ export function MessageUnit({
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  // A reply seen being written arrives whole, in one short fade (`whole-reply.ts`).
+  const [arrived] = useState(
+    () => message?.role === "assistant" && arrivesWhole(message.messageId),
+  );
   if (!message) return <>{children}</>;
   return (
-    <div className="msg-unit" data-message={message.messageId} data-testid="message" ref={ref}>
+    <div
+      className="msg-unit"
+      data-message={message.messageId}
+      data-testid="message"
+      data-arrived={arrived || undefined}
+      ref={ref}
+    >
       {children}
       <Reactions message={message} />
       <RepliesLink message={message} />

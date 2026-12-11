@@ -17,7 +17,7 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from "react";
-import { copyText } from "../clipboard.ts";
+import { CopyFace, useCopied } from "../copied.tsx";
 import { htmlTable } from "../rich-copy.ts";
 import { ArrowDownIcon, ArrowUpIcon, CopyIcon, SearchIcon } from "../icons.tsx";
 import { Menu, type MenuEntry } from "../Menu.tsx";
@@ -235,8 +235,16 @@ export function TableView({
     setSaid(next ? `${rangeWords(next)} selected` : "");
   };
 
-  const write = async (copied: string, done: string, html?: string | null) => {
-    const result = await copyText(copied, html);
+  // Each Copy shows its own check: the table's, after a choice from its menu, and the range's.
+  const tableCopy = useCopied();
+  const cellsCopy = useCopied();
+  const write = async (
+    via: ReturnType<typeof useCopied>,
+    copied: string,
+    done: string,
+    html?: string | null,
+  ) => {
+    const result = await via.copy(copied, html);
     setSaid(result === "copied" ? done : "Couldn't copy.");
   };
   const copyRange = () => {
@@ -245,6 +253,7 @@ export function TableView({
     if (tooManyCells(bottom - top + 1, right - left + 1)) return setSaid(TOO_MANY_CELLS);
     // Beside the tab-separated text, the same cells as a table, so they paste as one.
     void write(
+      cellsCopy,
       rangeText(shownRows, range),
       `Copied ${rangeWords(range)}`,
       htmlTable(
@@ -282,13 +291,14 @@ export function TableView({
   const copyMarkdown = () => {
     if (tooManyCells(shownRows.length + 1, width)) return setSaid(TOO_MANY_CELLS);
     void write(
+      tableCopy,
       markdownTable(head, shownRows),
       "Copied as Markdown table",
       htmlTable(head, shownRows),
     );
   };
   const copyCsv = () => {
-    if (text !== null) void write(text, "Copied as CSV");
+    if (text !== null) void write(tableCopy, text, "Copied as CSV");
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTableElement>) => {
@@ -479,7 +489,9 @@ export function TableView({
                 setMenu((now) => (now ? null : from));
               }}
             >
-              <CopyIcon />
+              <CopyFace copied={tableCopy.copied}>
+                <CopyIcon />
+              </CopyFace>
               Copy table
             </button>
             {menu && (
@@ -610,7 +622,7 @@ export function TableView({
                 moveTo(here);
               }}
             >
-              Copy cells
+              <CopyFace copied={cellsCopy.copied}>Copy cells</CopyFace>
             </button>
             {askCells && (
               <button

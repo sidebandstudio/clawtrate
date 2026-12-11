@@ -22,16 +22,20 @@ export function useNow(active: boolean): number {
  * name. With nothing to bring into view (no action running, or no card while
  * commands are hidden, 7.11) it is a plain line, not a tab stop, named by the
  * state and the phrase. Under it, without commands shown, is what the bot is
- * thinking. A new phrase rises in; under reduced motion it is replaced at once.
+ * thinking. A new phrase rises in; under reduced motion it is replaced at once. After the phrase,
+ * the run's actions so far.
  */
 export function StatusLine({
   bot,
   view,
   onShow,
+  actions = 0,
 }: {
   bot: Bot;
   view: StatusLineView;
   onShow: (() => void) | null;
+  /** The run's actions so far, said after the phrase as its run line will count them. */
+  actions?: number;
 }) {
   const now = useNow(view.startedAt !== null);
   const shown = view.startedAt !== null ? elapsed(now - view.startedAt) : null;
@@ -46,6 +50,11 @@ export function StatusLine({
       {view.nothingNew && (
         <span className="status-nothing-new" data-testid="status-nothing-new">
           · {view.nothingNew}
+        </span>
+      )}
+      {actions > 0 && (
+        <span className="status-actions" data-testid="status-actions">
+          · {actions} {actions === 1 ? "action" : "actions"}
         </span>
       )}
       {shown && (

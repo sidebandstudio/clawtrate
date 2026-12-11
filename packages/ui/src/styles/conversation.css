@@ -250,6 +250,15 @@
   color: var(--text-muted);
 }
 
+/* The run's actions so far, after the phrase, as its run line counts them when it ends. */
+.status-actions {
+  flex: none;
+  margin-left: -6px;
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
 .status-elapsed {
   flex: none;
   font-size: var(--text-xs);
@@ -294,6 +303,44 @@ div.status-line:hover {
 }
 
 /* Streaming text and captions ---------------------------------------------- */
+
+/* Whole replies (`whole-reply.ts`): while a reply is written, three dots in its place; when it is
+   done, the whole reply takes their place in one short fade. */
+.bubble.reply-writing {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 64px;
+  height: 38px;
+}
+
+.reply-writing > i {
+  display: block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.reply-writing > i:nth-child(1) {
+  opacity: 0.45;
+}
+
+.reply-writing > i:nth-child(2) {
+  opacity: 0.75;
+}
+
+[data-arrived] .bubble {
+  animation: reply-arrives var(--dur-base) var(--ease-out);
+}
+
+@keyframes reply-arrives {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
 
 .stream-caret {
   display: inline-block;
