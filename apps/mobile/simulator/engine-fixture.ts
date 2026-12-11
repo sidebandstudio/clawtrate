@@ -505,14 +505,6 @@ function settled<T>(client: EngineClient, what: string, pick: (state: ClawtrateS
   });
 }
 
-/** A task for the bot with no message yet, as the owner makes one: resolves with its key. */
-export function engineNewTask(url: string, credential: string, botId: string, label: string) {
-  return asOwner(url, credential, async (_client, session) => {
-    const { key } = await session.apply({ type: "newTask", botId, label });
-    return key;
-  });
-}
-
 /** Sends the task another message, as its owner. */
 export function engineSend(url: string, credential: string, key: string, text: string) {
   return asOwner(url, credential, async (_client, session) => {
