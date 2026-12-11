@@ -1411,6 +1411,72 @@ describe("the iOS app", () => {
     );
   }
 
+  it(
+    "on the engine: on iPhone, a dropped connection keeps Home on screen and says it is reconnecting, with Retry now; once the gateway is back the app reconnects by itself and the strip goes",
+    { tags: ["engine"] },
+    async ({ annotate }) => {
+      const { engine, link, launchThrough } = await cuttableEngine();
+      const [sorrel, tansy] = await engineBots(engine.url, engine.credential, ["Sorrel", "Tansy"]);
+      launchThrough();
+      await steps("before-drop", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${sorrel}` }, 60_000),
+        see({ id: "connection-dot-connected" }),
+      ]);
+      await link.cut();
+      await steps("dropped", [
+        waitFor(
+          // VoiceOver hears the whole state: it names the engine's computer.
+          { id: "status-strip-text", text: "(Reconnecting.*|Can't reach .*)" },
+          60_000,
+        ),
+        see({ id: "status-strip-action", text: "Retry now" }),
+        see({ id: `bot-${sorrel}` }),
+        see({ id: `bot-${tansy}` }),
+        see({ id: "settings-button", text: "Settings. Gateway (connecting|offline)\\." }),
+      ]);
+      await shoot("reconnecting");
+      // Retry now starts the waits again from the first even though the engine stays out of reach.
+      // The proxy's port takes each connection and drops it, so the check can count the app's
+      // attempts (#644).
+      const counted = await countAttempts(link.port);
+      onTestFinished(() => counted.close());
+      // From a wait this long, the backoff on its own spaces its attempts 16 s or more apart.
+      await steps("long-backoff", [
+        waitFor({
+          id: "status-strip-text",
+          text: `Reconnecting to ${lit(ENGINE_COMPUTER)} in (?:1[2-9]|[2-9][0-9])s.*`,
+        }),
+      ]);
+      const shown = Date.now();
+      await steps("retry-while-cut", [
+        tap({ id: "status-strip-action", text: "Retry now" }),
+        waitFor({ id: "status-strip-text", text: "Reconnecting.*" }),
+        see({ id: `bot-${sorrel}` }),
+      ]);
+      const tapped = Date.now();
+      // The tap's attempt fails, and the next comes after the engine's first wait, half a second.
+      const retried = () => retriedAtOnce(counted.attempts, shown, tapped);
+      await until(
+        "Retry now's attempts",
+        async () => retried() || Date.now() > tapped + RETRY_AT_ONCE_MS,
+        RETRY_AT_ONCE_MS + 2_000,
+      );
+      const settled = retried();
+      const asked = attemptsNotice(counted.attempts, shown, tapped);
+      await annotate(asked.message, asked.type);
+      expect(settled, `Retry now did not start the waits again. ${asked.message}`).toBe(true);
+      await counted.close();
+      await link.restore();
+      // The app reconnects on its own schedule; nothing is tapped that reconnecting takes away.
+      await steps("returns", [
+        waitFor({ id: "connection-dot-connected" }, 120_000),
+        waitGone({ id: "status-strip" }, 60_000),
+        see({ id: `bot-${sorrel}` }),
+      ]);
+    },
+  );
+
   it("F-243: on iPhone, Copy and Show all read the whole of a shortened reply", async () => {
     const holdLine = "Here is the end of the start.";
     const tail = "Here is the rest of the message.";
@@ -1505,58 +1571,6 @@ describe("the iOS app", () => {
     second.release();
     await steps("reopened-run-finished", runs.second.released["reopened-run-finished"]);
     await second.ended(annotate);
-  });
-
-  it("on iPhone, a dropped connection keeps Home on screen and says it is reconnecting, with Retry now; once the gateway is back the app reconnects by itself and the strip goes", async ({
-    annotate,
-  }) => {
-    await steps("before-drop", [waitFor({ id: "home" }), see({ id: "connection-dot-connected" })]);
-    await proxy.cut();
-    await steps("dropped", [
-      waitFor(
-        // VoiceOver hears the whole state: "Can't reach" names the gateway.
-        { id: "status-strip-text", text: "(Reconnecting.*|Can't reach .*)" },
-        60_000,
-      ),
-      see({ id: "status-strip-action", text: "Retry now" }),
-      see({ id: "bot-otto" }),
-      see({ id: `bot-${MAIN_BOT}` }),
-      see({ id: "settings-button", text: "Settings. Gateway (connecting|offline)\\." }),
-    ]);
-    await shoot("reconnecting");
-    // Retry now resets the backoff even though the gateway stays out of reach. The proxy's port
-    // takes each connection and drops it, so the check can count the app's attempts (#644).
-    const counted = await countAttempts(proxy.port);
-    onTestFinished(() => counted.close());
-    // From a wait this long, the backoff on its own spaces its attempts 25 s or more apart.
-    await steps("long-backoff", [
-      waitFor({ id: "status-strip-text", text: "Reconnecting in (?:1[2-9]|[2-9][0-9])s.*" }),
-    ]);
-    const shown = Date.now();
-    await steps("retry-while-cut", [
-      tap({ id: "status-strip-action", text: "Retry now" }),
-      waitFor({ id: "status-strip-text", text: "Reconnecting.*" }),
-      see({ id: "bot-otto" }),
-    ]);
-    const tapped = Date.now();
-    const retried = () => retriedAtOnce(counted.attempts, shown, tapped);
-    await until(
-      "Retry now's attempts",
-      async () => retried() || Date.now() > tapped + RETRY_AT_ONCE_MS,
-      RETRY_AT_ONCE_MS + 2_000,
-    );
-    const settled = retried();
-    const asked = attemptsNotice(counted.attempts, shown, tapped);
-    await annotate(asked.message, asked.type);
-    expect(settled, `Retry now did not reset the backoff at once. ${asked.message}`).toBe(true);
-    await counted.close();
-    await proxy.restore();
-    // The app reconnects on its own schedule; nothing is tapped that reconnecting takes away.
-    await steps("returns", [
-      waitFor({ id: "connection-dot-connected" }, 120_000),
-      waitGone({ id: "status-strip" }, 60_000),
-      see({ id: "bot-otto" }),
-    ]);
   });
 
   it("F-507: on iPhone, a device without a camera offers the paste field and clears it on Back", async () => {
