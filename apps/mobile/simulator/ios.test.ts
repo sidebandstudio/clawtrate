@@ -12627,6 +12627,7 @@ describe("the iOS app", () => {
           await withSetupCode(`engine-machines-join-${tag}`, link, () =>
             steps(`engine-machines-join-${tag}`, [
               waitFor({ id: "welcome" }, 120_000),
+              scrollTo({ id: "paste-setup-code" }, "DOWN"),
               tap({ id: "paste-setup-code" }),
               typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
               { pressKey: "Enter" },
