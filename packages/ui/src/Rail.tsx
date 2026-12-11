@@ -1688,7 +1688,7 @@ export function Rail({
       ? [
           {
             kind: "item",
-            label: "Import a bot…",
+            label: "Import a bot file…",
             icon: <FileIcon />,
             ...(importReason ? { disabled: true, note: importReason } : {}),
             onSelect: () => {
@@ -2752,7 +2752,7 @@ export function Rail({
               ? [
                   {
                     kind: "item" as const,
-                    label: "Import a bot…",
+                    label: "Import a bot file…",
                     icon: <FileIcon />,
                     ...(importReason ? { disabled: true, note: importReason } : {}),
                     onSelect: () => {

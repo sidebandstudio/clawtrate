@@ -73,7 +73,13 @@ describe("the way back", () => {
     const { html, title } = list({ at: "here" });
     expect(title).toBe("Clawtrate now runs your bots itself");
     expect(html).not.toContain("the old way");
-    expect(html).toContain("Bring your bots over with their chats. Your OpenClaw stays as it is.");
+    // Balanced, its "i" kept with the last word; the ordinary lead has neither.
+    expect(html).toMatch(
+      /<p class="fr-tipped">Bring your bots over with their chats\. Your OpenClaw stays as it <span class="fr-keep">is\.<button/,
+    );
+    const ordinary = list(undefined).html;
+    expect(ordinary).not.toContain("fr-tipped");
+    expect(ordinary).not.toContain("fr-keep");
     expect(html).toContain(
       `Clawtrate ${WAY_BACK_VERSION} still connects to an OpenClaw gateway, and stays available until ${wayBackUntil()}.`,
     );

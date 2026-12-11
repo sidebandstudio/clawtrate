@@ -20,6 +20,8 @@ export function Welcome({
   gateway?: boolean;
 }) {
   const infoId = useId();
+  // The "i" stays with the line's last word, so the words before them wrap balanced.
+  const cut = W.gatewayLead.lastIndexOf(" ") + 1;
   return (
     <div className="fr-hero">
       <Creature choice={HERO} />
@@ -28,9 +30,12 @@ export function Welcome({
       </h2>
       {gateway ? (
         <>
-          <p>
-            {W.gatewayLead}
-            <InfoTip id={infoId} about={W.gatewayTitle} />
+          <p className="fr-tipped">
+            {W.gatewayLead.slice(0, cut)}
+            <span className="fr-keep">
+              {W.gatewayLead.slice(cut)}
+              <InfoTip id={infoId} about={W.gatewayTitle} />
+            </span>
           </p>
           <InfoCard id={infoId}>
             {W.gatewayInfo(WAY_BACK_VERSION, wayBackUntil())}{" "}

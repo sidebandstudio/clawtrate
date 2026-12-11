@@ -44,6 +44,15 @@
   line-height: 1.45;
 }
 
+/* A lead that ends in an "i" wraps balanced, the "i" kept with its last word. */
+.fr-hero p.fr-tipped {
+  text-wrap: balance;
+}
+
+.fr-keep {
+  white-space: nowrap;
+}
+
 /* The welcome's "i", under its line: the card's own left-aligned text, the line's width. */
 .fr-hero .info-tip-card {
   margin: 8px auto 0;

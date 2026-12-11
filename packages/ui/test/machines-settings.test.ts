@@ -315,3 +315,13 @@ describe("an SSH machine's phone", () => {
     expect(joinedWith(iPhone, undefined)).toBeNull();
   });
 });
+
+describe("this computer with no name", () => {
+  it("is this Mac on a Mac, and this computer elsewhere", () => {
+    const unnamed = { ...base, computer: undefined } as ConnectionState;
+    expect(machinesOf(unnamed, [], "darwin")[0]!.name).toBe("this Mac");
+    expect(machinesOf(unnamed, [], "linux")[0]!.name).toBe("this computer");
+    expect(machinesOf(unnamed, [])[0]!.name).toBe("this computer");
+    expect(machinesOf(base, [], "linux")[0]!.name).toBe("this Mac");
+  });
+});
