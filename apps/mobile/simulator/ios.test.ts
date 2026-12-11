@@ -1407,6 +1407,8 @@ describe("the iOS app", () => {
       waitFor({ id: `task-${lit(key)}` }),
       tap({ id: `task-${lit(key)}` }),
       waitFor(lit(ENGINE_REPLY), 120_000),
+      // The turn has ended before the connection is cut.
+      waitGone({ id: "stop" }),
       see({ id: "turn-bot" }),
       notSee({ id: "status-strip" }),
       notSee({ id: "shortened-note" }),
