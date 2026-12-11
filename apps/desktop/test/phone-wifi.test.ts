@@ -413,6 +413,7 @@ describe("the phone that joined, on this Mac's own engine as the app runs it", (
     const runtime = await startHostRuntime({
       kind: "desktop",
       displayName: "Clawtrate Desktop",
+      version: "0.2.0",
       engine: { home: join(tempDir("phone-joined-"), "home"), agents: new Map(), env: {} },
     });
     onTestFinished(() => runtime.stop());

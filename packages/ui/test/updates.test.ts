@@ -62,12 +62,7 @@ function render(
 const cases: Array<[DesktopUpdateState, string, string[], boolean]> = [
   [{ kind: "not-checked" }, "Not checked yet.", ["Check for Updates"], false],
   [{ kind: "checking" }, "Checking stable.example…", [], false],
-  [
-    { kind: "nothing-newer" },
-    "No newer version was offered for this build by its update source.",
-    ["Check for Updates"],
-    false,
-  ],
+  [{ kind: "nothing-newer" }, "Up to date.", ["Check for Updates"], false],
   [
     { kind: "offered", version: "1.1.0", releaseDate: "2026-10-01", offerId: "opaque" },
     "Clawtrate 1.1.0 is available.",
@@ -205,7 +200,7 @@ it.each([
       { preferenceIssue, lastCheck: { track: "stable", readAt: "2026-11-16T22:41:00Z" } },
     );
     expect(r.html).toContain(line);
-    expect(r.html).toContain("Checked at ");
+    expect(r.html).toMatch(/Up to date\. Checked at \d{1,2}:\d{2}/);
     expect(r.footer).toBe(false);
   },
 );

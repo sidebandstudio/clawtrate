@@ -330,6 +330,7 @@ describe("the engine's process, from the main process", () => {
     const children: FakeChild[] = [];
     const channels: ReturnType<typeof fakeChannel>[] = [];
     const desktop = startDesktopEngine({
+      version: "0.2.0",
       home: "/data/engine",
       agents: "scripted",
       fork: () => {
@@ -601,7 +602,7 @@ async function newBot(runtime: EngineHostRuntime) {
 describe("the desktop app on its engine", () => {
   it("connects once the engine listens, takes a window's commands, and refuses its connect elsewhere", async () => {
     const engine = inProcessEngine(join(tempDir("engine-process-"), "home"));
-    const desktop = startDesktopEngine(engine);
+    const desktop = startDesktopEngine({ ...engine, version: "0.2.0" });
     onTestFinished(() => desktop.stop());
     const runtime = await desktop.started;
     expect(runtime.client.state.connection.status).toBe("connected");
@@ -633,7 +634,7 @@ describe("the desktop app on its engine", () => {
 
   it("a window's Try again brings the client back to the engine that listens", async () => {
     const engine = inProcessEngine(join(tempDir("engine-process-"), "home"));
-    const desktop = startDesktopEngine(engine);
+    const desktop = startDesktopEngine({ ...engine, version: "0.2.0" });
     onTestFinished(() => desktop.stop());
     const runtime = await desktop.started;
     const window = runtime.session({});
@@ -648,7 +649,7 @@ describe("the desktop app on its engine", () => {
 
   it("after the engine's process ends unasked, starts it again where it was and reconnects", async () => {
     const engine = inProcessEngine(join(tempDir("engine-process-"), "home"));
-    const desktop = startDesktopEngine(engine);
+    const desktop = startDesktopEngine({ ...engine, version: "0.2.0" });
     onTestFinished(() => desktop.stop());
     const runtime = await desktop.started;
     const url = runtime.client.state.connection.gatewayUrl;
@@ -666,7 +667,7 @@ describe("the desktop app on its engine", () => {
 
   it("after an unasked exit, dials nothing until the new start listens: not its old port, not its old secret", async () => {
     const engine = inProcessEngine(join(tempDir("engine-process-"), "home"));
-    const desktop = startDesktopEngine(engine);
+    const desktop = startDesktopEngine({ ...engine, version: "0.2.0" });
     onTestFinished(() => desktop.stop());
     const runtime = await desktop.started;
     const oldPort = Number(new URL(runtime.client.state.connection.gatewayUrl!).port);
@@ -733,7 +734,7 @@ describe("the desktop app on an engine whose kept port is taken", () => {
     const runtime = await startSayingWhy(
       async () => {
         await freed;
-        return (desktop = startDesktopEngine(engine)).started;
+        return (desktop = startDesktopEngine({ ...engine, version: "0.2.0" })).started;
       },
       dialog,
       () => false,
@@ -764,6 +765,7 @@ describe("the desktop's runtime on an engine it started", () => {
       startHostRuntime({
         kind: "desktop",
         displayName: "Clawtrate Desktop",
+        version: "0.2.0",
         engine: { ...engine, engineId, dropped: () => {} },
       });
     await expect(attach("another-engine")).rejects.toThrow("Another engine answered.");
