@@ -65,6 +65,12 @@ export const ENGINE_SKILLS = [
   { name: "review", kind: "command", description: "Reviews the changes." },
 ] as const;
 
+/** The job of a bot whose sessions answer with `ENGINE_DRAFT_REPLY`. */
+export const ENGINE_DRAFTER = "Drafts replies about the garden for other places.";
+/** A reply with a draft for X in it, marked as the guide teaches (`drafts.ts`). */
+export const ENGINE_DRAFT_REPLY =
+  "Here's one for the thread.\n\nDraft reply for X\n\nIn reply to Ivy Marsh (@ivy)\n\n> Raised beds aren't worth the wood. Change my mind.\n\nMine warm up a week sooner in spring, and the weeds gave up first.\n\nEnd draft\n\nWant it shorter?";
+
 /** A task's second message that has its bot hand over `HANDED`, a picture and a file. */
 export const ENGINE_HAND_OVER = "Send me the chart and the notes";
 /** A 1×1 PNG and a short Markdown file, by their paths in the turn's folder. */
@@ -136,7 +142,8 @@ async function handOver(cwd: string, server: ToolServer) {
 
 /**
  * A scripted agent whose program a look finds signed in, with its models. A session of a bot with
- * the talker's job runs the talker's script instead. A turn asked for `ENGINE_HAND_OVER` hands its
+ * the talker's job runs the talker's script instead, and one with the drafter's job the drafter's.
+ * A turn asked for `ENGINE_HAND_OVER` hands its
  * files over while its pause holds it, then goes on to its end. One asked for
  * `ENGINE_SET_UP_SKILLS` leaves the bot its skills (`leaveSkills`) and offers `OFFERED`.
  */
@@ -149,6 +156,9 @@ class LookedAgent extends ScriptedAgent {
       ],
     ],
   });
+  readonly #drafter = new ScriptedAgent({
+    turns: [[{ type: "say", pieces: [ENGINE_DRAFT_REPLY] }]],
+  });
 
   async look(): Promise<AgentLook> {
     return { found: true, signedIn: true, models: ENGINE_MODELS };
@@ -156,6 +166,7 @@ class LookedAgent extends ScriptedAgent {
 
   override async openSession(input?: OpenSessionInput): Promise<AgentSession> {
     if (input?.instructions.includes(ENGINE_TALKER)) return this.#talker.openSession(input);
+    if (input?.instructions.includes(ENGINE_DRAFTER)) return this.#drafter.openSession(input);
     const session = await super.openSession(input);
     const server = input?.toolServer;
     if (input === undefined || server === undefined) return session;
@@ -389,6 +400,16 @@ export function engineSkill(
   );
 }
 
+/** Commits one of the engine's commands as its owner: a bot's label, a routine and the like. */
+export function engineCommand(
+  url: string,
+  credential: string,
+  name: string,
+  payload: Record<string, unknown>,
+) {
+  return asOwner(url, credential, (client) => client.command(name, payload));
+}
+
 /**
  * Starts a task for the bot with its first message, as the owner, and resolves with its key. A
  * `label` is its title; without one the engine names it.
@@ -566,6 +587,19 @@ export function engineSent(url: string, credential: string, key: string) {
         files: (item.attachments ?? []).map((file) => file.fileName),
         links: (item.links ?? []).map((link) => link.key),
       }));
+  });
+}
+
+/** The emoji on the task's messages as the engine keeps them, message by message. */
+export function engineReactions(url: string, credential: string, key: string) {
+  return asOwner(url, credential, async (client, session) => {
+    await session.apply({ type: "openSession", key });
+    await settled(
+      client,
+      "the task's history",
+      (state) => state.transcripts[key]?.status === "ready",
+    );
+    return (client.record(key)?.messages ?? []).flatMap((message) => message.reactions);
   });
 }
 
