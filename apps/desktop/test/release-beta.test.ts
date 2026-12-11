@@ -2187,6 +2187,24 @@ describe("publishing", () => {
     ).toBe("Could not read the repository's releases from GitHub.");
   });
 
+  it("takes a Stable release, neither a prerelease nor a draft, for no earlier beta", async () => {
+    const stable = { ...earlier("v0.1.9"), prerelease: false, assets: [] };
+    const hub = github(dir, { earlier: [stable] });
+    await publish(hub.runner, VERSION, record, net, place.staging, null);
+    expect(output).toContain(
+      "GitHub has no earlier beta: this is the first, so there is no signer to match.",
+    );
+  });
+
+  it("takes a Stable release saved as a draft for no earlier beta", async () => {
+    const stable = { ...earlier("v0.1.9", true), prerelease: false, assets: [] };
+    const hub = github(dir, { earlier: [stable] });
+    await publish(hub.runner, VERSION, record, net, place.staging, null);
+    expect(output).toContain(
+      "GitHub has no earlier beta: this is the first, so there is no signer to match.",
+    );
+  });
+
   it("accepts the signer of every earlier beta when it is this one", async () => {
     const hub = github(dir, { earlier: [earlier("v0.1.1-beta.20261119.1")], teams: { 7: TEAM } });
     await publish(hub.runner, VERSION, record, net, place.staging, null);
@@ -2252,6 +2270,36 @@ describe("withdrawing", () => {
       `${older} is the beta the legacy Beta feed is pinned to, so it is never withdrawn: copies from before ${BETA_FEED_URL} update through it. Nothing was changed.`,
     );
     expect(made.calls).toEqual([]);
+  });
+
+  it("never turns a Stable release, one that isn't a prerelease, into a draft", async () => {
+    const made = github("/nowhere", { earlier: [{ ...row(VERSION, false), prerelease: false }] });
+    expect(
+      await stopped(() =>
+        withdraw(
+          made.runner,
+          VERSION,
+          serving(() => new Response("")),
+          null,
+        ),
+      ),
+    ).toBe(`v${VERSION} is not a prerelease, so it is not a beta. Nothing was changed.`);
+    expect(made.calls.some((call) => call.includes("edit"))).toBe(false);
+  });
+
+  it("stops before any change for a version GitHub doesn't list", async () => {
+    const made = github("/nowhere", { earlier: [row(older, false)] });
+    expect(
+      await stopped(() =>
+        withdraw(
+          made.runner,
+          VERSION,
+          serving(() => new Response("")),
+          null,
+        ),
+      ),
+    ).toBe(`GitHub doesn't list v${VERSION}. Nothing was changed.`);
+    expect(made.calls.some((call) => call.includes("edit"))).toBe(false);
   });
 
   it("F-559: after a withdrawal, the pinned legacy feed must still be the pinned beta's", async () => {
