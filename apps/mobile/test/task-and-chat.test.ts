@@ -153,6 +153,15 @@ const HISTORY = [
     __openclaw: { id: "b1", seq: 2 },
   },
 ];
+/** The page before `HISTORY`. */
+const EARLIER = [
+  { role: "user", content: "Pack the tent", __openclaw: { id: "u0" } },
+  {
+    role: "assistant",
+    content: [{ type: "text", text: "Tent packed." }],
+    __openclaw: { id: "b0" },
+  },
+];
 const record = {
   id: ASKED,
   questions: [
@@ -204,6 +213,8 @@ async function phone(
     archived?: () => Promise<void>;
     deleted?: () => Promise<void>;
     links?: { sent: string; reply: string };
+    /** The task has a page before its latest, given once this settles. */
+    earlier?: Promise<void>;
   } = {},
 ) {
   const deleted = options.deleted ?? (async () => {});
@@ -254,17 +265,22 @@ async function phone(
     gateway.emit("sessions.changed", { sessionKey: key, agentId: "otto", reason: "deleted" });
     return { ok: true };
   };
-  gateway.handlers["chat.history"] = () => ({
-    messages: options.links
-      ? [
-          { ...HISTORY[0], content: options.links.sent },
-          { ...HISTORY[1], content: [{ type: "text", text: options.links.reply }] },
-        ]
-      : options.empty
-        ? []
-        : HISTORY,
-    hasMore: false,
-  });
+  const { earlier } = options;
+  gateway.handlers["chat.history"] = (params) =>
+    earlier && (params as { cursor?: string }).cursor === "older-1"
+      ? earlier.then(() => ({ messages: EARLIER }))
+      : {
+          messages: options.links
+            ? [
+                { ...HISTORY[0], content: options.links.sent },
+                { ...HISTORY[1], content: [{ type: "text", text: options.links.reply }] },
+              ]
+            : options.empty
+              ? []
+              : HISTORY,
+          hasMore: earlier !== undefined,
+          ...(earlier && { olderCursor: "older-1" }),
+        };
   gateway.handlers["question.list"] = () => ({ questions: options.question ? [record] : [] });
   gateway.handlers["chat.abort"] = (params) => {
     const { runId } = params as { runId?: string };
@@ -533,6 +549,80 @@ it.each([true, false])(
     }
   },
 );
+
+describe("#2284: a task with history before its latest page", () => {
+  const history = (gateway: ReturnType<typeof grantingGateway>) =>
+    (gateway.calls("chat.history") as { cursor?: string }[]).filter((each) => each.cursor);
+  const said = (client: ClawtrateClient) =>
+    client.state.transcripts[KEY]!.items.map((item) =>
+      item.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join(""),
+    );
+
+  it("reads it with the top in view, says so meanwhile, and keeps the reader as far from the end", async () => {
+    const page = Promise.withResolvers<void>();
+    const { client, gateway } = await phone({ earlier: page.promise });
+    try {
+      const drawn = await draw(client);
+      // Nothing says messages may be missing: they come as the top is reached.
+      expect(all(drawn, "earlier-note")).toHaveLength(0);
+      const transcript = () => one(drawn, "transcript");
+      scroll.scrollTo.mockClear();
+      // The task opens at its start, so the top is in view: the page before is read by itself.
+      await act(async () => {
+        transcript().props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
+        transcript().props.onContentSizeChange(390, 1540);
+      });
+      expect(history(gateway)).toHaveLength(1);
+      expect(one(drawn, "earlier-loading").props.children).toBe("Loading earlier messages…");
+      // The line above the messages moves them down by its height: the reader moves with them.
+      await act(async () => transcript().props.onContentSizeChange(390, 1560));
+      expect(scroll.scrollTo).toHaveBeenLastCalledWith({ y: 20, animated: false });
+
+      page.resolve();
+      await settle(() => said(client)[0] === "Pack the tent");
+      expect(all(drawn, "earlier-loading")).toHaveLength(0);
+      await act(async () => transcript().props.onContentSizeChange(390, 1800));
+      expect(scroll.scrollTo).toHaveBeenLastCalledWith({ y: 260, animated: false });
+      // Nothing is before it now: no line, and no read again.
+      expect(client.state.transcripts[KEY]!.hasMore).toBe(false);
+      expect(all(drawn, "earlier-note")).toHaveLength(0);
+      expect(history(gateway)).toHaveLength(1);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("waits until the reader nears the top when it isn't in view", async () => {
+    const page = Promise.withResolvers<void>();
+    page.resolve();
+    const { client, gateway } = await phone({ earlier: page.promise });
+    try {
+      const drawn = await draw(client);
+      const transcript = () => one(drawn, "transcript");
+      const at = (y: number) =>
+        transcript().props.onScroll({
+          nativeEvent: {
+            contentOffset: { y },
+            contentSize: { height: 1540 },
+            layoutMeasurement: { height: 700 },
+          },
+        });
+      await act(async () => {
+        transcript().props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
+        at(840);
+        transcript().props.onContentSizeChange(390, 1540);
+      });
+      expect(history(gateway)).toHaveLength(0);
+      await act(async () => at(500));
+      expect(history(gateway)).toHaveLength(0);
+      await act(async () => at(300));
+      await settle(() => said(client)[0] === "Pack the tent");
+      expect(history(gateway)).toHaveLength(1);
+    } finally {
+      client.stop();
+    }
+  });
+});
 
 it("F-646 MENU: a choice for a replaced session does not open Task details", async () => {
   const { client, gateway } = await phone();
