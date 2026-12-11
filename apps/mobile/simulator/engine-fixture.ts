@@ -81,6 +81,10 @@ export const ENGINE_NOTER = "Notes down what it is told.";
 export const ENGINE_READER = "Reads its notes back, word for word.";
 /** The commands each of its turns shows it ran, before it answers. */
 export const ENGINE_READ_STEPS = ["cat AGENTS.md", "ls"];
+/** The job of a bot each of whose turns says it made `ENGINE_CHANGED` in its folder, then answers. */
+export const ENGINE_CHANGER = "Clears out old caches and notes what it cleared.";
+/** The file it says it made, by its path in its folder. */
+export const ENGINE_CHANGED = "changes/2026-transcode-cache.md";
 
 /** A task's second message that has its bot hand over `HANDED`, a picture and a file. */
 export const ENGINE_HAND_OVER = "Send me the chart and the notes";
@@ -190,6 +194,21 @@ class LookedAgent extends ScriptedAgent {
   readonly #drafter = new ScriptedAgent({
     turns: [[{ type: "say", pieces: [ENGINE_DRAFT_REPLY] }]],
   });
+  readonly #changer = new ScriptedAgent({
+    turns: [
+      [
+        {
+          type: "work",
+          id: "cache",
+          kind: "file_change",
+          title: ENGINE_CHANGED,
+          status: "completed",
+          changes: [{ path: ENGINE_CHANGED, kind: "made" }],
+        },
+        { type: "say", pieces: [ENGINE_REPLY] },
+      ],
+    ],
+  });
 
   async look(): Promise<AgentLook> {
     return { found: true, signedIn: true, models: ENGINE_MODELS };
@@ -200,6 +219,7 @@ class LookedAgent extends ScriptedAgent {
     const own = input?.instructions.split("The other bots here:")[0] ?? "";
     if (own.includes(ENGINE_TALKER)) return this.#talker.openSession(input);
     if (own.includes(ENGINE_DRAFTER)) return this.#drafter.openSession(input);
+    if (own.includes(ENGINE_CHANGER)) return this.#changer.openSession(input);
     if (input !== undefined && own.includes(ENGINE_NOTER)) return noter(input);
     if (input !== undefined && own.includes(ENGINE_READER)) return reader(input);
     const session = await super.openSession(input);
@@ -506,6 +526,36 @@ export function engineSend(url: string, credential: string, key: string, text: s
   return asOwner(url, credential, async (_client, session) => {
     await session.apply({ type: "openSession", key });
     await session.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
+  });
+}
+
+/**
+ * Sends the task a message with `files`, as the owner's own client: another device than the
+ * phone's. Each file is put in the task first, as a client puts a person's file.
+ */
+export function engineSendFiles(
+  url: string,
+  credential: string,
+  key: string,
+  text: string,
+  files: readonly { name: string; type: string; bytes: Uint8Array }[],
+) {
+  return asOwner(url, credential, async (client) => {
+    const ids: string[] = [];
+    for (const { name, type, bytes } of files) {
+      const begun = await client.call("file.put.begin", {
+        taskId: key,
+        name,
+        size: bytes.byteLength,
+        type,
+      });
+      const { uploadId } = begun as { uploadId: string };
+      const piece = Buffer.from(bytes).toString("base64");
+      await client.call("file.put.piece", { uploadId, offset: 0, bytes: piece });
+      const ended = (await client.call("file.put.end", { uploadId })) as { fileId: string };
+      ids.push(ended.fileId);
+    }
+    await client.command("message.send", { taskId: key, text, files: ids });
   });
 }
 
