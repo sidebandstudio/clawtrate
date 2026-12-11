@@ -84,7 +84,7 @@ export function ProfileFastMode({
   if (refused)
     return (
       <Txt testID="bot-fast-mode-refused" accessibilityRole="alert" color="text-muted">
-        {noFastModeWords(modelName ?? "This model", "in Clawtrate on your computer")}
+        {noFastModeWords(modelName ?? "This model", "In Clawtrate on your computer")}
       </Txt>
     );
   if (!offersFastMode(model)) return null;

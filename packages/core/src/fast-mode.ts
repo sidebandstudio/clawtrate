@@ -62,7 +62,9 @@ export const NO_FAST_MODE = "This model doesn't offer fast mode.";
  * with no model menu of its own says `where` the model is chosen.
  */
 export function noFastModeWords(model: string, where?: string): string {
-  return `${model} doesn't offer fast mode. To use fast mode, choose a model that offers it${where ? ` ${where}` : ""}.`;
+  return where
+    ? `${model} doesn't offer fast mode. ${where}, choose a model that offers fast mode.`
+    : `${model} doesn't offer fast mode. To use fast mode, choose a model that offers it.`;
 }
 
 export function fastModeFailure(reason: string): string {

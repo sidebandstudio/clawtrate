@@ -267,6 +267,6 @@ it("#2264: a press that raced a change to a model with no fast mode says so in t
   await act(async () => host("bot-fast-mode").props.onValueChange(true));
   expect(hosts("bot-fast-mode")).toHaveLength(0);
   expect(host("bot-fast-mode-refused").children).toEqual([
-    "Garden Large doesn't offer fast mode. To use fast mode, choose a model that offers it in Clawtrate on your computer.",
+    "Garden Large doesn't offer fast mode. In Clawtrate on your computer, choose a model that offers fast mode.",
   ]);
 });

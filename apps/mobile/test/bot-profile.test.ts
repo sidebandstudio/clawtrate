@@ -1253,12 +1253,12 @@ it("F-043 #2074 #2243: a fast-mode press that raced a change to a model without 
     expect(byId("bot-fast-mode")).toHaveLength(0);
     const refusal = () => byId("bot-fast-mode-refused")[0]?.props.children as string | undefined;
     expect(refusal()).toBe(
-      "This model doesn't offer fast mode. To use fast mode, choose a model that offers it in Clawtrate on your computer.",
+      "This model doesn't offer fast mode. In Clawtrate on your computer, choose a model that offers fast mode.",
     );
     await act(async () => named.resolve());
     await act(() => until(() => refusal()?.startsWith("Garden Small") === true));
     expect(refusal()).toBe(
-      "Garden Small doesn't offer fast mode. To use fast mode, choose a model that offers it in Clawtrate on your computer.",
+      "Garden Small doesn't offer fast mode. In Clawtrate on your computer, choose a model that offers fast mode.",
     );
     // A reconnect reads the profile again, and what it read before the refusal no longer holds.
     await act(async () =>

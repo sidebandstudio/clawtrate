@@ -12448,7 +12448,7 @@ describe("the iOS app", () => {
           await steps(`engine-fast-refused-words-${tag}`, [
             see({
               ...refused,
-              text: lit(noFastModeWords("This model", "in Clawtrate on your computer")),
+              text: lit(noFastModeWords("This model", "In Clawtrate on your computer")),
             }),
           ]);
         }
