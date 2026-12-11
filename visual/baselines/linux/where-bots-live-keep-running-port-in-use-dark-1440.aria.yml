@@ -21,6 +21,7 @@
   - button "Connect"
   - status
 - dialog "Something else on homelab is using port 4790.":
+  - button "Back"
   - list:
     - listitem:
       - heading "Something else on homelab is using port 4790." [level=2]
