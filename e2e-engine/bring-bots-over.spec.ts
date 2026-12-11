@@ -29,6 +29,7 @@ test("brings a home's two bots over, and the main chat ends in its line", async 
     const runtime = (await startHostRuntime({
       kind: "web",
       displayName: "Clawtrate Web",
+      version: "0.2.0",
       engine: {
         home: join(dir, "engine"),
         agents: signedIn(),

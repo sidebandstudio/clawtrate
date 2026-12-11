@@ -229,9 +229,12 @@ export const DROP_GRACE_MS = 1_000;
  * stopped from the moment it starts.
  */
 export function startDesktopEngine<Port>(
-  options: Omit<EngineProcessOptions<Port>, "listening" | "down">,
+  options: Omit<EngineProcessOptions<Port>, "listening" | "down"> & {
+    /** The version the app runs (`app.getVersion()`), as the host info says it. */
+    version: string;
+  },
 ): DesktopEngine {
-  const { clock = SYSTEM_CLOCK } = options;
+  const { clock = SYSTEM_CLOCK, version, ...processOptions } = options;
   let runtime: EngineHostRuntime | undefined;
   let stopping: Promise<void> | null = null;
   const reattach = (engine: ListeningEngine) =>
@@ -239,7 +242,8 @@ export function startDesktopEngine<Port>(
       console.error(`[engine] ${error instanceof Error ? error.message : String(error)}`);
     });
   const engine = startEngineProcess({
-    ...options,
+    ...processOptions,
+    clock,
     listening: reattach,
     down: () => runtime?.detach(),
   });
@@ -263,6 +267,7 @@ export function startDesktopEngine<Port>(
       const made = await startHostRuntime({
         kind: "desktop",
         displayName: "Clawtrate Desktop",
+        version,
         engine: { ...listening, dropped, retry },
       });
       if (stopping !== null) {

@@ -241,7 +241,7 @@ import {
   type Selector,
   type Step,
 } from "./harness.ts";
-import { f020Runs, startHeld, statusLineRun, triedAgain, type HeldRun } from "./held-runs.ts";
+import { f020Runs, loadOrTryAgain, startHeld, triedAgain, type HeldRun } from "./held-runs.ts";
 import { PAIRING, startsOnItsOwn } from "./jobs.ts";
 import { MODEL_REFUSED_LINE } from "../../../packages/engine/src/turns/runner.ts";
 import { serveScriptedDesktop } from "./desktop-fixture.ts";
@@ -286,9 +286,15 @@ import {
   engineSkills,
   engineSkipQuestions,
   engineSubscription,
+  engineGoOn,
+  engineHeld,
   engineTask,
   engineTasks,
+  ENGINE_HOLDER,
+  HELD_FIRST,
+  heldDone,
   engineModel,
+  engineNotes,
   engineSetPicture,
   engineStop,
   engineWorking,
@@ -1335,6 +1341,8 @@ describe("the iOS app", () => {
       waitFor({ id: `task-${lit(key)}` }),
       tap({ id: `task-${lit(key)}` }),
       waitFor(lit(ENGINE_REPLY), 120_000),
+      // The turn has ended before the connection is cut.
+      waitGone({ id: "stop" }),
       see({ id: "turn-bot" }),
       notSee({ id: "status-strip" }),
       notSee({ id: "shortened-note" }),
@@ -7541,36 +7549,6 @@ describe("the iOS app", () => {
     ]);
   });
 
-  it("F-081 F-084 F-089: on iPhone, while a bot works the chat ends in the status line, the bot's avatar moving beside the phrase, and the line goes only as the run ends", async ({
-    annotate,
-  }) => {
-    const { key } = await gatewayTask("marlow", "Status line check");
-    // Its steps, while the run is held and after its release, are in held-runs.ts.
-    const run = statusLineRun(key);
-    const held = runOnGateway(run, "marlow", key, "#stream 20");
-    try {
-      await until("the check's run on the gateway", async () =>
-        (await sessions()).find((r) => r.key === key && (r.hasActiveRun || r.status === "running")),
-      );
-      await steps("status-line", run.held["status-line"]);
-      await shoot("status-line");
-      // The avatar moves: frames of its own place differ, whatever the light across the phrase does.
-      const shown = await layout();
-      const avatar = shown.get("running-avatar-live")?.[0];
-      if (!avatar) throw new Error("The status line shows no working avatar.");
-      const look = await moves(avatar, shown.get("transcript")![0]!.x2);
-      void annotate(`The status line's avatar: ${lookWords(look)}`);
-      if (look.answer === "still")
-        throw new Error(stillWords(look, (await layout()).has("running-avatar-live")));
-      held.release();
-      await steps("status-line-ended", run.released["status-line-ended"]);
-      await held.ended(annotate);
-    } finally {
-      held.release();
-      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
-    }
-  });
-
   it("F-647: on iPhone, Try again shows the message once while its reply is on the way and once in history", async () => {
     const admin = await operator("Clawtrate resend check", ["operator.admin"]);
     onTestFinished(() => admin.close());
@@ -7956,7 +7934,6 @@ describe("the iOS app", () => {
         ...openSettings,
         see({ id: "gateway-details-open", text: "Sample bots" }),
         notSee({ id: "disconnect" }),
-        notSee({ id: "t3-code-row" }),
       ]);
       await take("settings");
       // As on the engine, Usage reads only the limits, which the sample doesn't have.
@@ -10433,7 +10410,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: hidden controls: a task has no Computer row, Settings no T3 Code row or Home and chats, Usage only the limits, and the composer no skill to attach",
+    "on the engine: hidden controls: a task has no Computer row, Settings no Home and chats, Usage only the limits, and the composer no skill to attach",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -10468,7 +10445,6 @@ describe("the iOS app", () => {
             waitFor({ id: "home" }, 120_000),
             ...openSettings,
             waitFor({ id: "usage-open" }),
-            notSee({ id: "t3-code-row" }),
             notSee({ id: "conversation-open" }),
             notSee({ text: "Chats" }),
           ]);
@@ -11499,6 +11475,41 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: a task past its first page reads its earlier messages at the top, with no line saying part of its history is missing (#2284)",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const [yarrow] = await engineBots(url, credential, ["Yarrow"], ENGINE_NOTER);
+      const main = (await engineTasks(url, credential, yarrow!)).find((task) => task.isMain)!;
+      // 110 messages: the first page is the newest 100, from "Note 6" on.
+      await engineNotes(url, credential, main.key, 55);
+      const missing = lit(CONVERSATION_WORDS.earlier);
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-earlier-open", [
+          waitFor({ id: "home" }, 120_000),
+          tap({ id: `bot-${yarrow}` }),
+          waitFor({ text: "Noted: Note 55" }, 60_000),
+        ]);
+        // The first page's top, then the chat's own: past the page read there, if one was.
+        await steps("engine-earlier-top", [
+          scrollTo({ text: "Note 6" }, "UP", 2 * TRANSCRIPT_SCROLL_MS),
+          still,
+          scrollTo({ text: `Note 1|${missing}` }, "UP", TRANSCRIPT_SCROLL_MS),
+          still,
+        ]);
+        await shoot("engine-earlier-top", "dark");
+        await steps("engine-earlier-read", [see({ text: "Note 1" }), notSee({ text: missing })]);
+      } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
     "on the engine: joins by a setup code: a pasted link joins with no owner secret, stays joined after a relaunch, names its computer in Settings, shows the ended session once removed there and never dials with the old token again, refuses the used code, and Forget this computer leaves it",
     { tags: ["engine"] },
     async () => {
@@ -12323,6 +12334,176 @@ describe("the iOS app", () => {
         see({ id: "action-tab-raw", selected: true }),
       ]);
       expect(await rawResult()).toContain(ENGINE_INSTRUCTIONS);
+    },
+  );
+  /** A bot of `name` on the check's engine whose turns hold their replies, and a way to let them go on. */
+  const holdingBot = async (name: string) => {
+    const engine = env.engine;
+    if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+    const { url, credential } = engine;
+    const [bot] = await engineBots(url, credential, [name], ENGINE_HOLDER);
+    /** The task's status as the engine says it. */
+    const status = async (key: string) =>
+      (await engineTasks(url, credential, bot!, 2)).find((each) => each.key === key)?.status;
+    /** Whether the engine says the bot works on the task. */
+    const working = async (key: string) => (await status(key)) === "running";
+    const task = async (text: string, title: string) => {
+      const key = await engineTask(url, credential, bot!, text, title);
+      // A check that fails leaves no held turn behind on the engine the checks share.
+      // A turn that ends meanwhile has nothing left to stop.
+      onTestFinished(async () => {
+        if (await working(key)) await engineStop(url, credential, key).catch(() => {});
+      });
+      return key;
+    };
+    /** Each of the task's held replies goes on `times` stages, once the engine holds the reply. */
+    const goOn = async (key: string, times = 1) => {
+      await engineHeld(url, credential, key);
+      for (let i = 0; i < times; i += 1) await engineGoOn(url, credential, bot!);
+    };
+    /** The engine says the task's turn finished: it runs no more, and it was not stopped or failed. */
+    const finished = async (key: string) => expect(await status(key)).toBe("done");
+    return { engine, bot: bot!, task, goOn, working, finished };
+  };
+
+  it(
+    "on the engine: F-020 F-323: on iPhone, a run started on the gateway shows its bot working on Home, its avatar moving, and in its open chat what it writes; quit while a run goes on, the app opened again shows it running, then how it ended",
+    { tags: ["engine"] },
+    async ({ annotate }) => {
+      const { engine, bot, task, goOn, working, finished } = await holdingBot("Rook");
+      const title = "Anything new";
+      const asked = "Anything new today?";
+      const again = "And what else?";
+      const key = await task(asked, title);
+      const row = { id: `bot-${bot}` };
+      const taskRow = `task-${lit(key)}`;
+      launch({ fresh: true, engine: true });
+      await steps("working", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ ...row, text: "Rook, working, .*" }, 90_000),
+        see({ id: "state-working", childOf: row }),
+        see({ id: "avatar-working", childOf: row }),
+        see({ id: `bot-time-${bot}`, text: "now" }),
+      ]);
+      // The working avatar moves: frames of its place on screen differ.
+      const home = await layout();
+      await expectMoving(
+        bot,
+        workingAvatar(home, bot)!,
+        home.get("home")![0]!.x2,
+        (line) => void annotate(line),
+      );
+      // The reply goes on to several screens, still being written.
+      await goOn(key);
+      const opened = await steps("open-run", [
+        ...openBotTasks(bot),
+        waitFor({ id: taskRow, text: `${lit(title)}, working, now` }, 30_000),
+        see({ id: "state-working", childOf: { id: taskRow } }),
+        tap({ id: taskRow }),
+        ...loadOrTryAgain(`${lit(HELD_FIRST)}.*`),
+        // Text streams with no tool call: the bot is writing, not thinking.
+        waitFor({ id: "jump-to-latest", text: "Writing\\. Jump to latest" }, 60_000),
+        tap({ id: "jump-to-latest" }),
+        waitFor({ id: "running-text", text: "Writing" }, 30_000),
+        see({ id: "running-avatar-live" }),
+      ]);
+      const retried = triedAgain(opened);
+      if (retried) await annotate(retried.message, retried.type);
+      await shoot("running");
+
+      // The engine's machine page has no Disconnect: F-665 covers the chat's connection notices.
+      await goOn(key);
+      await steps("run-finished", [
+        waitGone({ id: "running" }, 240_000),
+        // The reply's last words: the turn wrote it whole.
+        waitFor(lit(heldDone(asked)), 60_000),
+        {
+          scrollUntilVisible: {
+            element: { text: `${lit(HELD_FIRST)}.*` },
+            direction: "UP",
+            timeout: 60_000,
+          },
+        },
+      ]);
+
+      await finished(key);
+
+      // Quit while the next run goes on.
+      await engineSend(engine.url, engine.credential, key, again);
+      await until("the check's second run on the engine", () => working(key));
+      quit();
+      // Closing the app stopped nothing: the engine still runs it.
+      expect(await working(key)).toBe(true);
+      launch({ engine: true });
+      await steps("reopened", [
+        waitFor({ ...row, text: "Rook, working, .*" }, 90_000),
+        ...openBotTasks(bot),
+        waitFor({ id: taskRow, text: `${lit(title)}, working, now` }, 30_000),
+        tap({ id: taskRow }),
+        waitFor({ id: "turn-bot" }, 90_000),
+        scrollTo({ id: "running" }, "DOWN", 180_000),
+      ]);
+      await goOn(key, 2);
+      await steps("reopened-run-finished", [
+        waitGone({ id: "running" }, 300_000),
+        waitFor(lit(heldDone(again)), 60_000),
+        tap({ id: "back" }),
+        waitFor({ id: taskRow }),
+        notSee({ id: taskRow, text: `${lit(title)}, working, now` }),
+        ...backToBots(),
+        waitFor({ id: "home" }),
+      ]);
+      await finished(key);
+    },
+  );
+
+  it(
+    "on the engine: F-081 F-084 F-089: on iPhone, while a bot works the chat ends in the status line, the bot's avatar moving beside the phrase, and the line goes only as the run ends",
+    { tags: ["engine"] },
+    async ({ annotate }) => {
+      const { bot, task, goOn, finished } = await holdingBot("Nell");
+      const asked = "Write it all down";
+      const key = await task(asked, "Status line check");
+      // Several screens of it, still being written.
+      await goOn(key);
+      const taskRow = { id: `task-${lit(key)}` };
+      const reply = `${lit(HELD_FIRST)}.*`;
+      launch({ fresh: true, engine: true });
+      await steps("status-line", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${bot}`, text: "Nell, working, .*" }, 90_000),
+        ...openBotTasks(bot),
+        waitFor(taskRow, 30_000),
+        tap(taskRow),
+        waitFor(reply, 90_000),
+        scrollTo({ id: "running" }, "DOWN", 180_000),
+        // The bot's avatar beside the phrase, one element by the desktop's name.
+        waitFor({ id: "running", text: "Nell, thinking: Writing\\." }, 30_000),
+        see({ id: "running-text", text: "Writing" }),
+        see({ id: "running-avatar-live" }),
+      ]);
+      await shoot("status-line");
+      // The avatar moves: frames of its own place differ, whatever the light across the phrase does.
+      const shown = await layout();
+      const avatar = shown.get("running-avatar-live")?.[0];
+      if (!avatar) throw new Error("The status line shows no working avatar.");
+      const look = await moves(avatar, shown.get("transcript")![0]!.x2);
+      void annotate(`The status line's avatar: ${lookWords(look)}`);
+      if (look.answer === "still")
+        throw new Error(stillWords(look, (await layout()).has("running-avatar-live")));
+      await goOn(key);
+      await steps("status-line-ended", [
+        waitGone({ id: "running" }, 240_000),
+        // The reply's last words, below the screen once the chat shows the reply from its start:
+        // the turn wrote it whole.
+        scrollTo({ text: lit(heldDone(asked)) }, "DOWN", 180_000),
+        { scrollUntilVisible: { element: { text: reply }, direction: "UP", timeout: 60_000 } },
+        tap({ id: "back" }),
+        waitFor(taskRow, 20_000),
+        ...backToBots(),
+        waitFor({ id: "home" }, 20_000),
+      ]);
+      await finished(key);
     },
   );
 

@@ -1647,7 +1647,12 @@ function requireSameSigner(
   tag: string,
   teamId: string,
 ) {
-  const earlier = releases.filter((row) => row.tag_name !== tag && isBetaTag(row.tag_name));
+  // A beta is made a prerelease and stays one when it is withdrawn, which only makes it a draft
+  // again: a three-number release that isn't a prerelease is a Stable one, a draft one too, whose
+  // signer this doesn't check.
+  const earlier = releases.filter(
+    (row) => row.tag_name !== tag && isBetaTag(row.tag_name) && row.prerelease,
+  );
   if (earlier.length === 0) {
     console.log("GitHub has no earlier beta: this is the first, so there is no signer to match.");
     return;
@@ -1978,6 +1983,11 @@ export async function withdraw(
     stop(
       `${version} is the beta the legacy Beta feed is pinned to, so it is never withdrawn: copies from before ${BETA_FEED_URL} update through it. Nothing was changed.`,
     );
+  // Three numbers alone don't make a beta: a Stable release is never turned into a draft here.
+  const listed = githubReleases(runner).find((each) => each.tag_name === tag);
+  if (!listed) stop(`GitHub doesn't list ${tag}. Nothing was changed.`);
+  if (!listed.prerelease)
+    stop(`${tag} is not a prerelease, so it is not a beta. Nothing was changed.`);
   const edited =
     runner("gh", ["release", "edit", tag, "--repo", REPOSITORY, "--draft=true"], { inherit: true })
       .status === 0;

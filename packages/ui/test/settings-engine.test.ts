@@ -68,12 +68,12 @@ const connectionOf = (engine: boolean): ConnectionState => ({
 
 const info = { kind: "desktop", version: "1.0.0", readOnly: false } as HostInfo;
 
-function draw(section: SettingsSection, engine: boolean, list = [CODEX]): string {
+function draw(section: SettingsSection, engine: boolean, list = [CODEX], host = info): string {
   const connection = connectionOf(engine);
   const accounts: AccountsState = { ...ready, accounts: list };
   const state: ClawtrateState = { ...initialState, connection, accounts };
   const bridge = {
-    info,
+    info: host,
     getState: () => state,
     subscribe: () => () => {},
     send: () => new Promise(() => {}),
@@ -84,7 +84,7 @@ function draw(section: SettingsSection, engine: boolean, list = [CODEX]): string
       bridge,
       children: createElement(Settings, {
         connection,
-        info,
+        info: host,
         accounts,
         checkIns: undefined,
         bots: [],
@@ -239,5 +239,15 @@ describe("Settings on the engine", () => {
     const none = draw("accounts", true, []);
     expect(none).not.toContain('data-testid="providers"');
     expect(none).not.toContain("No accounts yet");
+  });
+
+  it("F-561: a Beta numbered with three numbers says Beta in the list's foot before any update reading", () => {
+    const foot = (html: string) => /data-testid="settings-version">([^<]+)</.exec(html)?.[1];
+    const beta = { ...info, version: "0.2.2", runningTrack: "nightly" } as const;
+    expect(foot(draw("general", true, [CODEX], beta))).toBe("Clawtrate Beta · 0.2.2");
+    expect(foot(draw("general", true, [CODEX], { ...beta, runningTrack: "stable" }))).toBe(
+      "Clawtrate 0.2.2",
+    );
+    expect(foot(draw("general", true))).toBe("Clawtrate 1.0.0");
   });
 });
