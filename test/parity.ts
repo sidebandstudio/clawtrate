@@ -85,12 +85,12 @@ export function playwrightChecks(json: string): CheckPath[] {
   return checks;
 }
 
-/** The ids at the start of each title in each check's path. */
+/** The ids at the start of each title in each check's path, or right after a leading "on the engine: ". */
 export function checkIds(checks: CheckPath[]): string[] {
   const ids: string[] = [];
   for (const path of checks) {
     for (const title of path) {
-      const lead = /^((?:F-\d{3}[ ,]*)+):/.exec(title);
+      const lead = /^(?:on the engine: )?((?:F-\d{3}[ ,]*)+):/.exec(title);
       if (lead) ids.push(...lead[1]!.match(/F-\d{3}/g)!);
     }
   }
@@ -140,8 +140,9 @@ export async function listPlaywright(root: string, config: string): Promise<Chec
   );
 }
 
-/** A check title that starts with a row id. */
-const PARITY_TITLE = /\b(?:test|it|describe)(?:\.\w+)*\(\s*[`'"](?:F-\d{3}[ ,]*)+:/;
+/** A check title that starts with a row id, or with "on the engine: " and a row id. */
+const PARITY_TITLE =
+  /\b(?:test|it|describe)(?:\.\w+)*\(\s*[`'"](?:on the engine: )?(?:F-\d{3}[ ,]*)+:/;
 /** `skip`, `fixme`, `todo` or `only` on a test or describe object, as a modifier or a call. */
 const SKIPPING = /\b(?:test|it|describe)(?:\.\w+)*\.(?:skip|fixme|todo|only)\b/;
 

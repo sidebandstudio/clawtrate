@@ -83,6 +83,11 @@ const STEPS: { step: string; uses: string[] }[] = [
       "apps/desktop/resources",
       "assets/brand/logo.png",
       "assets/brand/generated.json",
+      // The engine it bundles, and the packages the engine runs.
+      "packages/engine",
+      "packages/agents",
+      "packages/import",
+      "packages/machines",
     ],
   },
 ];
