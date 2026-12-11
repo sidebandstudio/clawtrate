@@ -15,15 +15,30 @@ import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import { trashFolder, type TrashPlace } from "../../src/bots/trash.ts";
 
-/** A rename the system refuses with `code` while it is set, as across volumes (`EXDEV`). */
-const refuse = vi.hoisted(() => ({ code: "" }));
+/**
+ * A rename the system refuses with `code` while it is set, as across volumes (`EXDEV`); and a look
+ * inside the folder `hidden` refused, as macOS refuses one inside `~/.Trash` without Full Disk
+ * Access.
+ */
+const refuse = vi.hoisted(() => ({ code: "", hidden: "" }));
 vi.mock("node:fs", async (importOriginal) => {
   const original = await importOriginal<typeof fs>();
   const renameSync = ((from: fs.PathLike, to: fs.PathLike) => {
     if (refuse.code !== "") throw Object.assign(new Error(refuse.code), { code: refuse.code });
     original.renameSync(from, to);
   }) as typeof fs.renameSync;
-  return { ...original, renameSync, default: { ...original, renameSync } };
+  const lstatSync = ((path: fs.PathLike, ...rest: unknown[]) => {
+    if (refuse.hidden !== "" && String(path).startsWith(`${refuse.hidden}/`)) {
+      throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+    }
+    return (original.lstatSync as (...args: unknown[]) => fs.Stats)(path, ...rest);
+  }) as typeof fs.lstatSync;
+  return {
+    ...original,
+    renameSync,
+    lstatSync,
+    default: { ...original, renameSync, lstatSync },
+  };
 });
 
 /** A bot's folder as `.removed` holds one, with a file of the person's in it. */
@@ -70,6 +85,19 @@ describe("a folder deleted for good on macOS", () => {
     }
     expect(readdirSync(trash).sort()).toEqual(["notes", "notes 2", "notes 3", "notes 4"]);
     expect(readFileSync(join(trash, "notes 3"), "utf8")).toBe("");
+  });
+
+  it("tries the next name when a file of that name is there but the Trash can't be looked into", () => {
+    const { trash, place } = mac();
+    writeFileSync(join(trash, "notes"), "the person's own");
+    refuse.hidden = trash;
+    try {
+      expect(trashFolder(removedFolder(), { place, name: "notes" })).toBe("trash");
+    } finally {
+      refuse.hidden = "";
+    }
+    expect(readFileSync(join(trash, "notes"), "utf8")).toBe("the person's own");
+    expect(readFileSync(join(trash, "notes 2", "MEMORY.md"), "utf8")).toBe("Mine.");
   });
 
   it("is deleted where there is no Trash folder, and none is made", () => {

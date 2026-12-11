@@ -26,6 +26,8 @@ export const TRASH_NAME_TRIES = 100;
 const trashNames = function* (name: string): Generator<string> {
   yield name;
   for (let n = 2; n <= TRASH_NAME_TRIES; n += 1) yield `${name} ${n}`;
+  // Every number taken: one last name with the time, so a full Trash still keeps the folder.
+  yield `${name} ${Date.now()}`;
 };
 
 /** A real folder, never a link to one. */
@@ -47,10 +49,14 @@ const taken = (path: string): boolean => {
   }
 };
 
-/** A rename refused only because its name was taken in the meantime: the next name is tried. */
+/**
+ * A rename refused only because its name was taken: the next name is tried. `ENOTDIR` and
+ * `EISDIR` are a file of that name, which a Trash the engine may not look into (macOS without Full
+ * Disk Access) hides from the look before the rename.
+ */
 const nameTaken = (error: unknown): boolean => {
   const code = codeOf(error);
-  return code === "EEXIST" || code === "ENOTEMPTY";
+  return code === "EEXIST" || code === "ENOTEMPTY" || code === "ENOTDIR" || code === "EISDIR";
 };
 
 /** Into `~/.Trash` with one rename. False when there is none or the rename fails. */
