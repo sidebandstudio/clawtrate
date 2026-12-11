@@ -12681,28 +12681,32 @@ describe("the iOS app", () => {
             tap({ id: "add-gateway-back" }),
             scrollTo({ id: "try-now" }, "DOWN"),
           ]);
-          // Try now itself reconnects: once the phone redials 30 s apart, the machine comes back
-          // just after one of them, and the first dial it takes is well before the next is due.
-          const redialed = await until(
+          // Try now dials at once: once the phone redials 30 s apart, a dial sooner than that is
+          // Try now's, however long the tap took to arrive.
+          await until(
             "the phone's redials 30 s apart",
             async () => {
-              const at = counted.attempts;
-              const [before, last] = at.slice(-2);
-              return before !== undefined && last! - before >= 25_000 && Date.now() - last! < 2_000
-                ? last
-                : null;
+              const [before, last] = counted.attempts.slice(-2);
+              return before !== undefined && last! - before >= 25_000;
             },
             180_000,
           );
+          const from = counted.attempts.length;
+          await steps(`engine-machines-try-now-${tag}`, [tap({ id: "try-now" })]);
+          await until("Try now's own dial", async () =>
+            counted.attempts
+              .slice(from)
+              .some((at, i) => at - counted.attempts[from + i - 1]! < 29_000),
+          );
+          // The machine is back, and Try now reconnects, unless the phone's own redial was first.
           await counted.close();
           await proxy.restore();
-          const from = proxy.requests.length;
-          await steps(`engine-machines-try-now-${tag}`, [
-            tap({ id: "try-now" }),
+          await steps(`engine-machines-reconnect-${tag}`, [
+            {
+              runFlow: { when: { visible: { id: "try-now" } }, commands: [tap({ id: "try-now" })] },
+            },
             waitFor({ id: `bot-${ada}` }, 60_000),
           ]);
-          const dialled = proxy.requests.slice(from).find((each) => each.upgrade);
-          expect(dialled!.openedAt - redialed!).toBeLessThan(25_000);
           await steps(`engine-machines-settings-${tag}`, [
             ...openSettings,
             see({ id: "settings-machine-line", text: lit(MACHINE_WORDS.line(computer, true)) }),
