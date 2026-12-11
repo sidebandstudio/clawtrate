@@ -3,7 +3,7 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Accounts"
+    - button "Providers"
     - button "General"
     - button "Usage"
     - button "Machines"
