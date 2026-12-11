@@ -1,18 +1,19 @@
 import type { ClawtrateState } from "@clawtrate/core";
-import { memo, useCallback, useState } from "react";
+import { memo, useCallback, useRef, useState } from "react";
 import {
   FlatList,
   Pressable,
   StyleSheet,
   useWindowDimensions,
   View,
+  type FlatListProps,
   type ListRenderItem,
 } from "react-native";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { Avatar } from "../components/Avatar.tsx";
 import { useBotActions } from "../components/BotActions.tsx";
-import { PlusIcon, SearchIcon } from "../components/icons.tsx";
+import { ChevronIcon, PlusIcon, SearchIcon } from "../components/icons.tsx";
 import { PriorityRow, TaskTitleRow } from "../components/PriorityRow.tsx";
 import { StateMark } from "../components/StateMark.tsx";
 import { Button, Name, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
@@ -102,7 +103,10 @@ const ConversationCell = memo(function ConversationCell({
       })}
     >
       {item.nested ? (
-        item.state && <StateMark state={item.state} />
+        // A fixed space whether or not it has a state, so its title lines up with its neighbours'.
+        <View style={{ width: 12, alignItems: "center" }}>
+          {item.state && <StateMark state={item.state} />}
+        </View>
       ) : (
         <Avatar
           bot={item.bot}
@@ -179,11 +183,14 @@ function MoreCell({ item, onToggle }: { item: MoreRow; onToggle: (botId: string)
             ? `Show fewer of ${item.bot.name}'s tasks`
             : `Show all ${item.count} of ${item.bot.name}'s tasks`,
         )}
+        accessibilityState={{ expanded: item.all }}
         onPress={() => onToggle(item.bot.id)}
         style={({ pressed }) => ({
           flex: 1,
           minHeight: TOUCH.taskRow,
-          justifyContent: "center",
+          flexDirection: "row",
+          alignItems: "center",
+          gap: S["space-1"],
           paddingHorizontal: S["space-2"],
           borderRadius: S["radius-sm"],
           backgroundColor: pressed ? c["bg-hover"] : "transparent",
@@ -192,6 +199,9 @@ function MoreCell({ item, onToggle }: { item: MoreRow; onToggle: (botId: string)
         <Txt size={S["text-md"]} color="text-muted">
           {item.all ? "Show fewer" : `Show all ${item.count}`}
         </Txt>
+        <View style={{ transform: [{ rotate: item.all ? "90deg" : "0deg" }] }}>
+          <ChevronIcon size={12} color={c["text-faint"]} />
+        </View>
       </Pressable>
     </View>
   );
@@ -224,15 +234,7 @@ export function ConversationList({
   const stack = stacked(useWindowDimensions().fontScale);
   const [showHidden, setShowHidden] = useState(false);
   const [showAll, setShowAll] = useState<ReadonlySet<string>>(() => new Set());
-  const toggleShowAll = useCallback(
-    (botId: string) =>
-      setShowAll((before) => {
-        const after = new Set(before);
-        if (!after.delete(botId)) after.add(botId);
-        return after;
-      }),
-    [],
-  );
+  const list = useRef<FlatList<ListRow>>(null);
   const actions = useBotActions({ state, kept, onNewTask, onProfile });
   const model = homeArrangement(state, kept, actions.arrangement);
   const [rowsFor] = useState(createConversationRows);
@@ -248,6 +250,27 @@ export function ConversationList({
     now,
     selectedKey,
     showAll,
+  );
+  // Show fewer takes away the rows between the bot and the press. A bot scrolled out of view comes
+  // back to the top, so the person isn't left among another bot's tasks.
+  const inView = useRef<ReadonlySet<string>>(new Set());
+  const onViewableItemsChanged = useCallback<
+    NonNullable<FlatListProps<ListRow>["onViewableItemsChanged"]>
+  >(({ viewableItems }) => {
+    inView.current = new Set(viewableItems.map(({ key }) => key));
+  }, []);
+  const toggleShowAll = useCallback(
+    (botId: string) => {
+      const index = rows.findIndex((row) => row.bot.id === botId);
+      if (showAll.has(botId) && !inView.current.has(rows[index]!.key))
+        list.current?.scrollToIndex({ index, viewPosition: 0 });
+      setShowAll((before) => {
+        const after = new Set(before);
+        if (!after.delete(botId)) after.add(botId);
+        return after;
+      });
+    },
+    [rows, showAll],
   );
   const renderItem = useCallback<ListRenderItem<ListRow>>(
     ({ item, index }) =>
@@ -284,12 +307,18 @@ export function ConversationList({
         )}
       </View>
       <FlatList
+        ref={list}
         testID="conversation-list"
         accessibilityLabel="Conversations"
         data={rows}
         keyExtractor={(row) => row.key}
         contentContainerStyle={{ paddingHorizontal: S["space-2"], paddingBottom: S["space-3"] }}
         renderItem={renderItem}
+        onViewableItemsChanged={onViewableItemsChanged}
+        // Rows far above aren't drawn, so their place is the average row's.
+        onScrollToIndexFailed={({ index, averageItemLength }) =>
+          list.current?.scrollToOffset({ offset: index * averageItemLength })
+        }
         ListFooterComponent={
           model.hidden.length > 0 ? (
             <Button
