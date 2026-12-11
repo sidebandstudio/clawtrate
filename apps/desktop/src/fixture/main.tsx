@@ -134,7 +134,7 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
 if (params.has("hold")) bridge.hold();
 // A Beta build numbered with three numbers runs that number, as its host says.
 if (params.get("buildTrack") === "nightly" && params.get("short") === "1")
-  bridge.info = { ...bridge.info, version: FIXTURE_SHORT_BETA };
+  bridge.info = { ...bridge.info, version: FIXTURE_SHORT_BETA, runningTrack: "nightly" };
 // System notifications as the desktop host has them (`notify=on`, `system-off`, `bot-off`,
 // `quiet`, `task-on`, `task-off`, `failing`).
 const notifications = fixtureNotifications(params.get("notify"), () => {

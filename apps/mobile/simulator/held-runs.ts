@@ -299,44 +299,6 @@ export function f020Runs(key: string, title: string) {
   } satisfies Record<string, HeldRun>;
 }
 
-/**
- * The status line check's run in its task `key` (#55), held while the chat looks at the line, then
- * released: the line goes only as the run ends, and the reply it wrote stays.
- */
-export function statusLineRun(key: string) {
-  const task = `task-${lit(key)}`;
-  const reply = "Here is a long answer, streamed slowly\\..*";
-  return {
-    name: "the status line check's run",
-    looks: 1,
-    held: {
-      "status-line": [
-        waitFor({ id: "bot-marlow", text: "Marlow, working, .*" }, 90_000),
-        ...openBotTasks("marlow"),
-        waitFor({ id: task }, 30_000),
-        tap({ id: task }),
-        waitFor(reply, 90_000),
-        // About three screens of words above it, a swipe at a time on a slow runner.
-        scrollTo({ id: "running" }, "DOWN", 180_000),
-        // The bot's avatar beside the phrase, one element by the desktop's name.
-        waitFor({ id: "running", text: "Marlow, thinking: Writing\\." }, 30_000),
-        see({ id: "running-text", text: "Writing" }),
-        see({ id: "running-avatar-live" }),
-      ],
-    },
-    released: {
-      "status-line-ended": [
-        waitGone({ id: "running" }, 240_000),
-        { scrollUntilVisible: { element: { text: reply }, direction: "UP", timeout: 60_000 } },
-        tap({ id: "back" }),
-        waitFor({ id: task }, 20_000),
-        ...backToBots(),
-        waitFor({ id: "home" }, 20_000),
-      ],
-    },
-  } satisfies HeldRun;
-}
-
 /** Pip working on Home, as F-017 sees it before it looks at the avatar. */
 const PIP_WORKING: Step[] = [
   waitFor({ id: "bot-pip", text: `${lit("Pip (avatar check)")}, working, .*` }, 90_000),

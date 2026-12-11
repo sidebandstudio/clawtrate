@@ -43,6 +43,7 @@ async function runtimeOn(engine: { port: number; engineId: string }) {
   const runtime = await startHostRuntime({
     kind: "desktop",
     displayName: "Clawtrate",
+    version: "0.2.0",
     engine: { port: engine.port, ownerSecret: SECRET, engineId: engine.engineId, dropped() {} },
   });
   onTestFinished(() => runtime.stop());

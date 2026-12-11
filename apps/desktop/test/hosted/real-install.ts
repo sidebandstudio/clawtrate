@@ -189,6 +189,7 @@ const secretBox = {
 const runtime = await startHostRuntime({
   kind: "desktop",
   displayName: "Clawtrate hosted install check",
+  version: "0.2.0",
   dataDir: deviceDir,
   devGateway: null,
   resume: false,

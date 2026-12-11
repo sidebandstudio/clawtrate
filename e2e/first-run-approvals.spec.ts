@@ -83,6 +83,7 @@ async function firstRun(
   const runtime = await startHostRuntime({
     kind: "desktop",
     displayName: "Clawtrate first run check",
+    version: "0.2.0",
     dataDir,
     secretBox: box,
     devGateway: null,
