@@ -1176,6 +1176,22 @@ export function engineBotSettings(url: string, credential: string, botId: string
   });
 }
 
+/** The task's own model, effort and fast mode as the engine keeps them, each null for its bot's. */
+export function engineTaskSettings(url: string, credential: string, botId: string, key: string) {
+  return asOwner(url, credential, (client) =>
+    settled(client, "the task", (state) => {
+      const task = state.tasksByBot[botId]?.find((each) => each.key === key);
+      return (
+        task && {
+          model: task.modelOverride ?? null,
+          effort: task.effort ?? null,
+          fast: task.fast?.from === "task" ? (task.fast.own ?? null) : null,
+        }
+      );
+    }),
+  );
+}
+
 /**
  * A task of the bot's whose second reply, `ENGINE_WORKING`, goes on until it is stopped: resolves
  * with its key once the bot works on it.
