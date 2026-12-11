@@ -1,6 +1,7 @@
 // The shell's behaviour on fixed state (visual-language.md, section 14, step 9).
 // These need no gateway; e2e/preview.spec.ts checks the same shell against one.
 import type { ClawtrateState } from "../packages/core/src/index.ts";
+import { STARTER_BOTS } from "../packages/core/src/starter-bots.ts";
 import { expect, test, type Page } from "@playwright/test";
 import { DOCK_FROM } from "../packages/ui/src/layout.ts";
 import { contextFor, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
@@ -156,6 +157,23 @@ test.describe("the rail", () => {
     await expect(
       page.locator('[data-testid="task"][data-key="agent:clawtrate-main-bot:main"]'),
     ).toHaveCount(0);
+  });
+
+  test("F-676: a starter's empty main conversation says what to ask it for while its job is the starter's", async ({
+    page,
+  }) => {
+    const scout = STARTER_BOTS.find((starter) => starter.id === "scout")!;
+    await openFixture(
+      page,
+      `scene=main&${OTTO_DISK}&job=${encodeURIComponent(scout.job)}`,
+      "light",
+    );
+    await bot(page, "Juniper").click();
+    await expect(page.getByRole("heading", { level: 1, name: "Nothing here yet" })).toBeVisible();
+    await expect(
+      page.getByText("Ask Juniper to research a question and cite its sources.", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText("Ask Juniper anything, or to put work in a task.")).toHaveCount(0);
   });
 
   test("arrow keys move through the rail, Right unfolds and Left folds", async ({ page }) => {

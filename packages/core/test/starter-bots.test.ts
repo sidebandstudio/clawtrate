@@ -15,6 +15,10 @@ describe("F-676: the starter bots", () => {
     }
   });
 
+  it('F-676: every starter\'s line opens with "Ask it", so its empty conversation can name it', () => {
+    for (const starter of STARTER_BOTS) expect(starter.line, starter.name).toMatch(/^Ask it\b/);
+  });
+
   it("F-676: starters have unique names and ids", () => {
     const names = STARTER_BOTS.map((starter) => starter.name.toLowerCase());
     const ids = STARTER_BOTS.map((starter) => starter.id);

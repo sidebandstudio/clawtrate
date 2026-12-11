@@ -594,6 +594,11 @@ test("F-676: first setup with two starter bots ends with three bots, each starte
       expect(history.messages).toEqual([]);
       expect(requests.filter((each) => each.session === `agent:${id}:main`)).toEqual([]);
     }
+    // Its job read back from the gateway is the starter's, so its empty conversation says what to ask.
+    await page.getByTestId("bot").filter({ hasText: "Keeper" }).first().click();
+    await expect(
+      page.getByText("Ask Keeper about its machine’s disks, logs and backups.", { exact: true }),
+    ).toBeVisible({ timeout: 30_000 });
   } catch (error) {
     keepGatewayLog(record, testInfo);
     throw error;
