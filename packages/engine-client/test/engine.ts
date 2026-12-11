@@ -13,7 +13,13 @@ import type {
   ClawtrateState,
   SendLimits,
 } from "@clawtrate/core";
-import { startEngine, type AgentSetUp, type Computer, type ImportFrom } from "@clawtrate/engine";
+import {
+  startEngine,
+  type AgentSetUp,
+  type Computer,
+  type ImportFrom,
+  type TrashPlace,
+} from "@clawtrate/engine";
 import { onTestFinished } from "vitest";
 import { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -54,7 +60,8 @@ export function manualClock(): EngineClock & { advance(ms: number): void } {
  * start one again where another was: the same engine with the same home, another with a new one.
  * `agent` gives the scripted agent more of its options, `look` how its program is found, and
  * `computer` the computer the engine says it runs on. `agents`, `env` and `setUp` replace the one
- * scripted `codex`, the agents' environment and the engine's installs and sign-ins.
+ * scripted `codex`, the agents' environment and the engine's installs and sign-ins. A bot deleted
+ * for good goes to `trash`, a test's own; without it, its folder is deleted.
  */
 export async function engine(
   turns: (readonly ScriptStep[])[],
@@ -68,6 +75,7 @@ export async function engine(
     env?: Record<string, string>;
     setUp?: AgentSetUp;
     importFrom?: ImportFrom;
+    trash?: TrashPlace;
   } = {},
 ) {
   const home = options.home ?? join(tempDir("engine-client-"), "home");
@@ -84,6 +92,7 @@ export async function engine(
     clock,
     ...(options.port === undefined ? {} : { port: options.port }),
     ...(options.computer === undefined ? {} : { computer: options.computer }),
+    ...(options.trash === undefined ? {} : { trash: options.trash }),
   });
   onTestFinished(() => started.close());
   return { ...started, home, agent, clock, address: `ws://127.0.0.1:${started.port}/ws` };
@@ -106,7 +115,10 @@ type Handler = ((event: unknown) => void) | null;
  * The socket as the client sees it, each event it receives handed over on a turn of the event
  * loop of its own: nothing may count on two frames arriving together.
  */
-function apart(socket: WebSocket): EngineSocket {
+function apart(
+  socket: WebSocket,
+  drop?: (frame: Record<string, unknown>) => boolean,
+): EngineSocket {
   const handlers: Record<"onopen" | "onmessage" | "onclose" | "onerror", Handler> = {
     onopen: null,
     onmessage: null,
@@ -114,7 +126,10 @@ function apart(socket: WebSocket): EngineSocket {
     onerror: null,
   };
   for (const name of Object.keys(handlers) as (keyof typeof handlers)[]) {
-    socket[name] = ((event: unknown) => setImmediate(() => handlers[name]?.(event))) as never;
+    socket[name] = ((event: unknown) => {
+      if (name === "onmessage" && drop?.(JSON.parse(String((event as MessageEvent).data)))) return;
+      setImmediate(() => handlers[name]?.(event));
+    }) as never;
   }
   const shown = {
     get readyState() {
@@ -133,14 +148,15 @@ function apart(socket: WebSocket): EngineSocket {
 }
 
 /**
- * A client connected to `address` with a session of its own; `rewrite` changes what it sends, and
- * `reconnect` is the client's own option.
+ * A client connected to `address` with a session of its own; `rewrite` changes what it sends,
+ * `drop` says which frames it is sent never reach it, and `reconnect` is the client's own option.
  */
 export async function peer(
   address: string,
   options: {
     credential?: string;
     rewrite?: (frame: Record<string, unknown>) => void;
+    drop?: (frame: Record<string, unknown>) => boolean;
     reconnect?: boolean;
     fileLimits?: SendLimits;
   } = {},
@@ -169,7 +185,7 @@ export async function peer(
           socket.terminate();
         }
       }) as typeof socket.send;
-      return apart(socket);
+      return apart(socket, options.drop);
     },
   });
   onTestFinished(() => client.stop());

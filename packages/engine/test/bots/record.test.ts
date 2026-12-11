@@ -130,6 +130,8 @@ async function engine(extraHandlers: Record<string, EffectHandler> = {}, trash?:
     peer.send(frame);
     for (;;) {
       const next = await peer.next();
+      // Where a purged bot's folder went is told on its own (`purged.test.ts`).
+      if (next.t === "bot.purged") continue;
       if (next.t !== "shell") return next;
       shells.push(next as unknown as Shell);
     }

@@ -22,7 +22,6 @@ vi.mock("react-native", async () => ({
   Pressable: "Pressable",
   TextInput: "TextInput",
   ActivityIndicator: "ActivityIndicator",
-  KeyboardAvoidingView: "KeyboardAvoidingView",
   Keyboard: { dismiss: () => {}, addListener: () => ({ remove: () => {} }) },
   useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
   AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
