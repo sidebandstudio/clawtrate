@@ -90,7 +90,7 @@ describe("iPhone gateway settings", () => {
       status: "reconnecting" as const,
     };
     const gateway = "Print studio (wss://studio.example.test/work)";
-    expect(setupSteps(connection, false)[0]?.label).toBe(`Connecting to ${gateway}`);
+    expect(setupSteps(connection, false, 0)[0]?.label).toBe(`Connecting to ${gateway}`);
     expect(pairingLede(connection.gatewayUrl, true, connection.gatewayName)).toContain(
       `${gateway} requires approval`,
     );
@@ -100,6 +100,55 @@ describe("iPhone gateway settings", () => {
       stripFor({ ...initialState, connection: { ...connection, status: "error" } }, "dropped", null)
         ?.text,
     ).toBe("Can't reach Print studio");
+  });
+
+  it("F-003: once the attempt has stopped, no step is under way and the one that was goes back to its name", () => {
+    const connection = {
+      ...initialState.connection,
+      gatewayUrl: "wss://gateway.example.test",
+      status: "error" as const,
+    };
+    expect(setupSteps(connection, false, 0, true)).toEqual([
+      { state: "pending", label: "Connect to gateway.example.test" },
+      { state: "pending", label: "Pair this device" },
+      { state: "pending", label: "Load bots" },
+    ]);
+    expect(setupSteps({ ...connection, status: "connected" }, true, 0, true)).toEqual([
+      { state: "done", label: "Connected to gateway.example.test" },
+      { state: "done", label: "This device is paired" },
+      { state: "pending", label: "Load bots" },
+    ]);
+    // A connection that hasn't stopped still says what is under way.
+    expect(setupSteps({ ...connection, status: "connecting" }, false, 0)[0]).toEqual({
+      state: "current",
+      label: "Connecting to gateway.example.test",
+    });
+    expect(setupSteps({ ...connection, status: "connected" }, true, 0)[2]).toEqual({
+      state: "current",
+      label: "Loading bots",
+    });
+  });
+
+  it("F-003: an attempt nobody answered stays under way while it dials again, and says when", () => {
+    const connection = {
+      ...initialState.connection,
+      gatewayUrl: "wss://gateway.example.test",
+      status: "connecting" as const,
+      error: {
+        code: "UNREACHABLE",
+        message: "Nothing answered at gateway.example.test.",
+        hint: null,
+      },
+      retryAt: 14_000,
+    };
+    expect(setupSteps(connection, false, 10_000)[0]).toEqual({
+      state: "current",
+      label: "Connecting to gateway.example.test, trying again in 4s",
+    });
+    expect(setupSteps({ ...connection, retryAt: null }, false, 10_000)[0]).toEqual({
+      state: "current",
+      label: "Connecting to gateway.example.test, trying again now",
+    });
   });
 
   it("shows a saved pairing only when the connection has confirmed one", () => {

@@ -776,4 +776,85 @@ describe("the engine's connection screens", () => {
     );
     expect(labels(list)).toContain("Add gateway");
   });
+
+  it("F-003: a join that dropped shows no step under way, and a connecting step is drawn in the text colour", async () => {
+    const none = { subscribe: () => () => {}, entries: () => [] };
+    const gateway = {
+      gateways: {
+        store: none,
+        subscribe: none.subscribe,
+        status: () => ({ busy: false, problem: null }),
+      },
+      client: { state: initialState },
+    } as unknown as Partial<Runtime>;
+    const { c } = themeFor("dark");
+    const steps = (renderer: ReactTestRenderer) =>
+      [0, 1, 2].map((index) => {
+        const row = renderer.root.findByProps({ testID: `setup-step-${index}` });
+        const glyph = row.findAll((node) => (node.type as unknown) === "View")[1]!;
+        return {
+          label: row.props.accessibilityLabel as string,
+          under: row.props.accessibilityState.selected as boolean,
+          fill: (glyph.props.style as { backgroundColor?: string }).backgroundColor,
+        };
+      });
+    const draws = (status: ConnectionState["status"], codeProblem?: SetupCodeProblem) =>
+      draw(
+        createElement(Setup, {
+          connection: { ...connection, status },
+          discovery: initialState.discovery,
+          onAnother: () => {},
+          onNewCode: () => {},
+          ...(codeProblem && { codeProblem }),
+        }),
+        gateway,
+      );
+    const connecting = steps(await draws("connecting"));
+    expect(connecting[0]).toMatchObject({ under: true, fill: c.text });
+    const dropped = steps(await draws("error", "join-dropped"));
+    expect(dropped.map((step) => step.under)).toEqual([false, false, false]);
+    expect(dropped[0]!.label).toMatch(/^Connect to /);
+    expect(dropped.map((step) => step.fill)).not.toContain(c.warn);
+  });
+
+  it("F-003: a typed address nobody answers keeps its step under way while it dials again, and says what happened", async () => {
+    const gateway = {
+      gateways: {
+        store: { subscribe: () => () => {}, entries: () => [] },
+        subscribe: () => () => {},
+        status: () => ({ busy: false, problem: null }),
+      },
+      client: { state: initialState },
+    } as unknown as Partial<Runtime>;
+    const unanswered = {
+      code: "UNREACHABLE",
+      message: `Nothing answered at ${tailnet}.`,
+      hint: "Check that the gateway is running and that the address is right.",
+    };
+    const draws = (status: ConnectionState["status"]) =>
+      draw(
+        createElement(Setup, {
+          connection: { ...connection, status, error: unanswered, retryAt: null },
+          discovery: initialState.discovery,
+          onAnother: () => {},
+        }),
+        gateway,
+      );
+    const first = (renderer: ReactTestRenderer) =>
+      renderer.root.findByProps({ testID: "setup-step-0" }).props as {
+        accessibilityLabel: string;
+        accessibilityState: { selected: boolean };
+      };
+    const dialling = await draws("connecting");
+    expect(first(dialling)).toMatchObject({
+      accessibilityLabel: `Connecting to ${tailnet}, trying again now`,
+      accessibilityState: { selected: true },
+    });
+    expect(texts(dialling).join(" ")).toContain(`Nothing answered at ${tailnet}.`);
+    const stopped = await draws("error");
+    expect(first(stopped)).toMatchObject({
+      accessibilityLabel: `Connect to ${tailnet}`,
+      accessibilityState: { selected: false },
+    });
+  });
 });
