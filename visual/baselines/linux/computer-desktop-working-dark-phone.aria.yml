@@ -21,7 +21,7 @@
       - text: ", then choose"
       - code: Add a library
       - text: if it asks twice.
-    - 'group "Juniper, working: Using the computer."': Using the computer
+    - 'group "Juniper, working: Using the computer."': Using the computer · 1 action
     - status
   - button "Attach files"
   - textbox "Message Juniper"

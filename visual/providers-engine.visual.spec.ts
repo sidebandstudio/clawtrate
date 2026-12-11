@@ -1,9 +1,10 @@
 // On the engine, what a bot runs on, dark, at 1440 and at phone width: its Runs on row with the
 // tightest limit, the sheet that moves it in one press, Settings › Providers with each
-// subscription's plan and bots (and amber when signed out), and one subscription's page, where a
-// name is changed in one write. The subscriptions are made up, as the engine's client folds them
+// subscription's plan and bots (and amber when signed out) and the one new bots start on, and one
+// subscription's page, where a name is changed, new bots are started on it, and it is removed with
+// its bots moved, each in one write. The subscriptions are made up, as the engine's client folds them
 // (packages/engine-client/src/fold).
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import type { BotBinding, ClawtrateState, GatewayAccount } from "../packages/core/src/index.ts";
 import { SUBSCRIPTION_NAME_MAX_CHARS } from "../packages/engine/src/wire/frames.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
@@ -13,7 +14,8 @@ const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
 
 /**
  * Otto on Claude Code's own (Max, 62% left), Marlow on an added Claude Code "Work" (Team, 94%
- * left), Pip on Codex's own (Plus, 12% left); an added Codex "Side project" with no bot.
+ * left), Pip on Codex's own (Plus, 12% left); an added Codex "Side project" with no bot. New
+ * bots start on Claude Code's own.
  * `signedOut`: Codex's own is signed out. `none`: no subscription at all. An added one carries
  * the engine's longest name, as the engine's client folds it.
  */
@@ -39,7 +41,7 @@ async function providers(page: Page, signedOut = false, none = false) {
     const accounts = none
       ? []
       : [
-          account("claude:claude", { plan: "max" }),
+          account("claude:claude", { plan: "max", startsHere: true }),
           account("codex:codex", { plan: "plus", status: signedOut ? "missing" : "ok" }),
           account("claude:work", { label: "Work", plan: "team", nameMax }),
           account("codex:side", { label: "Side project", nameMax }),
@@ -141,6 +143,23 @@ async function keepCommands(page: Page) {
     };
   });
 }
+/** Every bridge command from here on refused with the engine's `sentence`. */
+async function refuseCommands(page: Page, sentence: string) {
+  await page.evaluate((sentence) => {
+    const fixture = (
+      window as unknown as {
+        clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+      }
+    ).clawtrateFixture;
+    fixture.invoke = () => Promise.reject(new Error(sentence));
+  }, sentence);
+}
+/** The engine's refusal in the page's alert line, grey as a hint is, never amber or red. */
+async function expectGreyRefusal(page8: Locator, sentence: string) {
+  const line = page8.getByRole("alert");
+  await expect(line).toHaveText(sentence);
+  await expect(line).toHaveClass("b-hint");
+}
 const commands = (page: Page) =>
   page.evaluate(() => (window as unknown as { commands: Record<string, unknown>[] }).commands);
 
@@ -224,12 +243,13 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const settings = await openProviders(page);
       const rows = settings.getByTestId("providers").locator(".b-choice");
       await expect(rows).toHaveText([
-        "Claude Code · Max1 bot",
+        "Claude Code · Max1 bot · New bots start here",
         "Claude Code · WorkTeam · 1 bot",
         "Codex · Plus1 bot",
         "Codex · Side projectNo bots yet",
       ]);
-      for (const gone of ["New bots start here", "See usage", "Add a subscription", "Sign in"])
+      await expect(settings.getByText("New bots start here")).toHaveCount(1);
+      for (const gone of ["See usage", "Add a subscription", "Sign in"])
         await expect(settings.getByText(gone)).toHaveCount(0);
       await picture(page, `providers-list-dark-${size.name}.png`);
     });
@@ -254,9 +274,6 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page8.locator('[data-bs="rename"]')).toContainText("Work");
       await expect(page8.getByText("Team")).toBeVisible();
       await expect(page8.locator("dd").filter({ hasText: "Marlow" })).toHaveText("Marlow");
-      // A bot is on it: the engine doesn't remove it, and moves no bot for it yet.
-      await expect(page8.locator('[data-bs="remove-subscription"]')).toHaveCount(0);
-      await picture(page, `providers-subscription-dark-${size.name}.png`);
 
       await keepCommands(page);
       await page8.locator('[data-bs="rename"]').click();
@@ -275,7 +292,83 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       ]);
     });
 
-    test("one with no bot on it is removed in one press; an agent's own is never", async ({
+    test("New bots start here: one press, one write; a refusal shown", async ({ page }) => {
+      const settings = await openProviders(page);
+      await settings.locator('[data-account="codex:side"]').click();
+      const page8 = settings.getByTestId("subscription");
+      const control = page8.getByRole("switch", { name: "New bots start here" });
+      await expect(control).toHaveAttribute("aria-checked", "false");
+      await picture(page, `providers-starts-here-dark-${size.name}.png`);
+
+      await keepCommands(page);
+      await control.click();
+      await expect(control).toBeEnabled();
+      expect(await commands(page)).toEqual([{ type: "setNewBotsStart", profileId: "codex:side" }]);
+
+      await refuseCommands(page, "That subscription does not exist.");
+      await control.click();
+      await expectGreyRefusal(page8, "That subscription does not exist.");
+
+      // The one they start on: on, and it stays on.
+      await settings.getByRole("button", { name: "Back to Providers" }).click();
+      await settings.locator('[data-account="claude:claude"]').click();
+      const own = settings.getByRole("switch", { name: "New bots start here" });
+      await expect(own).toHaveAttribute("aria-checked", "true");
+      await expect(own).toBeDisabled();
+    });
+
+    test("Remove names where its bots move, asks once, and moves them in one write", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page);
+      await settings.locator('[data-account="claude:work"]').click();
+      const page8 = settings.getByTestId("subscription");
+      const remove = page8.locator('[data-bs="remove-subscription"]');
+      await expect(remove).toHaveText("Remove…");
+      await expect(remove).toHaveAccessibleDescription("Marlow moves to Claude Code · Max.");
+      await picture(page, `providers-remove-dark-${size.name}.png`);
+
+      // Asked once; Cancel sends nothing.
+      await keepCommands(page);
+      await remove.click();
+      const ask = page.getByRole("alertdialog", { name: "Remove Claude Code · Work?" });
+      await expect(ask).toHaveAccessibleDescription(
+        "Marlow moves to Claude Code · Max. Adding it back means signing in again.",
+      );
+      await expect(ask.getByRole("button")).toHaveText(["Cancel", "Remove"]);
+      await picture(page, `providers-remove-confirm-dark-${size.name}.png`);
+      await ask.getByRole("button", { name: "Cancel" }).click();
+      await expect(ask).toHaveCount(0);
+      expect(await commands(page)).toEqual([]);
+
+      // A refusal, only in a race: the engine's sentence, grey.
+      await refuseCommands(
+        page,
+        "Its bots can move only to another subscription of the same agent.",
+      );
+      await remove.click();
+      await ask.getByRole("button", { name: "Remove" }).click();
+      await expect(ask).toHaveCount(0);
+      await expectGreyRefusal(
+        page8,
+        "Its bots can move only to another subscription of the same agent.",
+      );
+
+      // The confirm's Remove: one write, its bots moved with it.
+      await keepCommands(page);
+      await remove.click();
+      await ask.getByRole("button", { name: "Remove" }).click();
+      await expect(settings.locator("#b-section-title")).toHaveText("Providers");
+      expect(await commands(page)).toEqual([
+        expect.objectContaining({
+          type: "disconnectAccount",
+          profileId: "claude:work",
+          moveBotsTo: "claude:claude",
+        }),
+      ]);
+    });
+
+    test("one with no bot on it asks once, then is removed in one write; an agent's own is never", async ({
       page,
     }) => {
       const settings = await openProviders(page);
@@ -284,13 +377,31 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(settings.locator('[data-bs="remove-subscription"]')).toHaveCount(0);
       await settings.getByRole("button", { name: "Back to Providers" }).click();
       await settings.locator('[data-account="codex:side"]').click();
-      await expect(settings.getByTestId("subscription").locator("dd")).toHaveText("None yet");
+      await expect(settings.getByTestId("subscription").locator("dd.b-wrap-value")).toHaveText(
+        "None yet",
+      );
+      // The lone Remove… sits 12px under the card above it, touching nothing.
+      const gap = await settings
+        .locator(".b-subscription-remove")
+        .evaluate(
+          (row) =>
+            row.getBoundingClientRect().top -
+            row.previousElementSibling!.getBoundingClientRect().bottom,
+        );
+      expect(gap).toBe(12);
       await keepCommands(page);
       await settings.locator('[data-bs="remove-subscription"]').click();
+      const ask = page.getByRole("alertdialog", { name: "Remove Codex · Side project?" });
+      await expect(ask).toHaveAccessibleDescription("Adding it back means signing in again.");
+      await picture(page, `providers-remove-confirm-none-dark-${size.name}.png`);
+      expect(await commands(page)).toEqual([]);
+      await ask.getByRole("button", { name: "Remove" }).click();
       await expect(settings.locator("#b-section-title")).toHaveText("Providers");
-      expect(await commands(page)).toEqual([
+      const sent = await commands(page);
+      expect(sent).toEqual([
         expect.objectContaining({ type: "disconnectAccount", profileId: "codex:side" }),
       ]);
+      expect(sent[0]).not.toHaveProperty("moveBotsTo");
     });
   });
 }

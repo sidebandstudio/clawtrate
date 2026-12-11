@@ -1589,6 +1589,7 @@ const account = object<GatewayAccount>()({
   detail: NAME,
   plan: ID,
   nameMax: NUMBER,
+  startsHere: FLAG,
 });
 const signInMethod = object<SignInMethod>()({
   id: ID,

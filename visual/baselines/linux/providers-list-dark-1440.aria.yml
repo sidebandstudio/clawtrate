@@ -14,7 +14,7 @@
     - heading "Providers" [level=3]
     - list:
       - listitem:
-        - button "Claude Code · Max, 1 bot. Open.": Claude Code · Max 1 bot
+        - button "Claude Code · Max, 1 bot · New bots start here. Open.": Claude Code · Max 1 bot · New bots start here
       - listitem:
         - button "Claude Code · Work, Team · 1 bot. Open.": Claude Code · Work Team · 1 bot
       - listitem:
@@ -119,6 +119,7 @@
       - code: transcode-cache.old
       - text: "instead of deleting it. To undo:"
     - code: mv /var/lib/transcode-cache.old /var/lib/transcode-cache
+    - button "Copy the text"
     - paragraph:
       - text: I will remove it in a week unless you say otherwise. The size check (
       - code: du

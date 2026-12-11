@@ -599,7 +599,7 @@ test.describe("the status line", () => {
     expect(await shimmer(page)).not.toContain("shimmer");
   });
 
-  test("F-291 F-086: with reduced motion nothing loops: the avatar, the phrase and the caret keep still forms", async ({
+  test("F-291 F-086: with reduced motion nothing loops or moves: the avatar, the phrase, and a reply arriving whole", async ({
     page,
   }) => {
     await open(page, "run-working", "&motion=reduce");
@@ -619,16 +619,12 @@ test.describe("the status line", () => {
         .locator(".status-line .presence")
         .evaluate((el) => getComputedStyle(el, "::before").opacity),
     ).toBe("1");
+    // A reply that arrives whole takes the dots' place at once: no fade.
     await open(page, "run-streaming", "&motion=reduce");
-    expect(
-      await page.locator(".stream-caret").evaluate((el) => getComputedStyle(el).animationName),
-    ).toBe("none");
-    expect(
-      await page
-        .locator("[data-testid=live-turn] .md > p")
-        .last()
-        .evaluate((p) => getComputedStyle(p, "::after").animationName),
-    ).toBe("none");
+    await expect(page.getByTestId("reply-writing")).toBeVisible();
+    await setRun(page, { textComplete: true });
+    const arrived = page.locator("[data-testid=live-turn][data-arrived] .bubble").first();
+    expect(await arrived.evaluate((el) => getComputedStyle(el).animationName)).toBe("none");
   });
 
   test("F-292: a pending card reads Waiting for you, and the running phrase returns when it settles", async ({
@@ -963,31 +959,39 @@ test.describe("the status line", () => {
     await expect(page.getByTestId("stop-note")).toHaveCount(0);
   });
 
-  test("F-095 F-433: the reply streams with a caret and aria-busy until the gateway says it is complete", async ({
+  test("F-095 F-433: a reply waits behind three dots until the gateway says it is complete, then shows whole", async ({
     page,
   }) => {
     await open(page, "run-streaming");
-    const bubble = page.getByTestId("live-turn").locator(".bubble");
-    await expect(bubble).toHaveAttribute("aria-busy", "true");
-    await expect(bubble.locator(".stream-caret")).toHaveCount(1);
+    const turn = page.getByTestId("live-turn");
+    await expect(turn.getByTestId("reply-writing")).toBeVisible();
+    await expect(turn).not.toContainText("The backup finished");
     await setRun(page, { text: "The backup finished at 02:14 and wrote 41 GB in all." });
-    await expect(bubble).toContainText("wrote 41 GB in all.");
+    await expect(turn).not.toContainText("41 GB");
     await setRun(page, { textComplete: true });
-    await expect(bubble).toHaveAttribute("aria-busy", "false");
-    await expect(bubble.locator(".stream-caret")).toHaveCount(0);
+    await expect(turn.getByTestId("reply-writing")).toHaveCount(0);
+    await expect(turn).toContainText("wrote 41 GB in all.");
+    // It takes the dots' place in one short fade.
+    await expect(turn).toHaveAttribute("data-arrived", "true");
+    expect(
+      await turn
+        .locator(".bubble")
+        .first()
+        .evaluate((el) => getComputedStyle(el).animationName),
+    ).toBe("reply-arrives");
   });
 
-  test("F-433: the streaming marker lasts until the gateway says the reply is complete, through Stopping…", async ({
+  test("F-433: the dots last until the gateway says the reply is complete, through Stopping…", async ({
     page,
   }) => {
     await open(page, "run-streaming");
-    const bubble = page.getByTestId("live-turn").locator(".bubble");
+    const turn = page.getByTestId("live-turn");
     await setRun(page, { state: "stopping", stopRequestedAt: Date.now() });
     await expect(page.getByTestId("status-phrase")).toHaveText("Stopping…");
-    await expect(bubble).toHaveAttribute("aria-busy", "true");
-    await expect(bubble).toHaveAttribute("data-streaming", "true");
+    await expect(turn.getByTestId("reply-writing")).toBeVisible();
     await setRun(page, { state: "stopped", endedAt: Date.now() });
-    await expect(bubble).toHaveAttribute("aria-busy", "false");
+    await expect(turn.getByTestId("reply-writing")).toHaveCount(0);
+    await expect(turn).toContainText("Two folders were skipped because they were");
     await expect(page.getByTestId("incomplete")).toHaveText("Incomplete");
   });
 
@@ -1003,33 +1007,6 @@ test.describe("the status line", () => {
     });
     await expect(page.getByTestId("turn-error")).toBeVisible();
     await expect(page.getByTestId("incomplete")).toHaveCount(0);
-  });
-
-  test("F-433: the caret follows the last character when the reply ends with a list", async ({
-    page,
-  }) => {
-    await open(page, "run-streaming");
-    await setRun(page, { text: "Two folders were skipped:\n\n- photos\n- videos" });
-    const bubble = page.getByTestId("live-turn").locator(".bubble");
-    await expect(bubble.locator("li").last()).toHaveText("videos");
-    const caret = await bubble
-      .locator("li")
-      .last()
-      .evaluate((li) => {
-        const after = getComputedStyle(li, "::after");
-        return { content: after.content, width: after.width, display: after.display };
-      });
-    expect(caret).toEqual({ content: '""', width: "2px", display: "inline-block" });
-    // The stand-in caret after the block is not drawn.
-    await expect(bubble.locator(".stream-caret")).toBeHidden();
-    // A paragraph ending carries it the same way.
-    await setRun(page, { text: "The backup finished at 02:14." });
-    expect(
-      await bubble
-        .locator(".md > p")
-        .last()
-        .evaluate((p) => getComputedStyle(p, "::after").width),
-    ).toBe("2px");
   });
 
   test("F-433: a reply cut off by a stop or a failure keeps its text, captioned Incomplete", async ({

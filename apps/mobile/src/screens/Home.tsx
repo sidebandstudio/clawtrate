@@ -271,10 +271,12 @@ export function Home({
   const actions = useBotActions({ state, kept, onNewTask, onProfile });
   const vertical = useVerticalBar();
   const model = homeModel(state, seen, now, kept, actions.arrangement);
+  // The engine has no Main Bot: there Home starts with the list, as the sample bots' Home does.
+  const mainId = state.connection.engine === true ? null : "clawtrate-main-bot";
   const mainGroup = [model.pinned, model.rows, ...model.sections.map(({ rows }) => rows)].find(
-    (group) => group.some(({ bot }) => bot.id === "clawtrate-main-bot"),
+    (group) => group.some(({ bot }) => bot.id === mainId),
   );
-  const main = mainGroup?.find(({ bot }) => bot.id === "clawtrate-main-bot");
+  const main = mainGroup?.find(({ bot }) => bot.id === mainId);
   const [visible, setVisible] = useState<Set<string>>(() => new Set());
   const onViewableItemsChanged = useCallback<
     NonNullable<FlatListProps<Entry>["onViewableItemsChanged"]>

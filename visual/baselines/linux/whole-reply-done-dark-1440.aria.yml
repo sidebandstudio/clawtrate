@@ -1,24 +1,5 @@
 - banner: Clawtrate
 - status
-- dialog "Settings":
-  - navigation "Settings":
-    - heading "Settings" [level=2]
-    - button "Providers"
-    - button "General"
-    - button "Usage"
-    - button "Machines"
-    - button "Updates"
-    - paragraph: Clawtrate 0.1.0
-  - region "Claude Code · Work":
-    - button "Close settings"
-    - button "Back to Providers"
-    - heading "Claude Code · Work" [level=3]
-    - button "Name Work"
-    - term: Plan
-    - definition: Team
-    - term: Bots on it
-    - definition: Marlow
-  - status
 - navigation "Bots":
   - button "Routines"
   - 'button "Sort bots: Recent activity"'
@@ -116,14 +97,18 @@
       - code: transcode-cache.old
       - text: "instead of deleting it. To undo:"
     - code: mv /var/lib/transcode-cache.old /var/lib/transcode-cache
+    - button "Copy the text"
     - paragraph:
       - text: I will remove it in a week unless you say otherwise. The size check (
       - code: du
       - text: ) did not report back, so the figures above come from the disk's own counters.
     - group: 2 actions · 1 unknown
+    - paragraph: Can you check the backup log from last night too?
+    - paragraph: Done. The backup finished at 02:14 and wrote 41 GB.
+    - group: Worked for 42s 1 action
     - status
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
-  - status
+  - status: Otto finished
 - status

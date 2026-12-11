@@ -1,7 +1,8 @@
 import type { DesktopUpdateSnapshot, UpdateInspectionFailure, UpdateTrack } from "@clawtrate/core";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import { copyText, selectContents, type CopyResult } from "./clipboard.ts";
+import { selectContents, type CopyResult } from "./clipboard.ts";
+import { CopyFace, useCopied } from "./copied.tsx";
 import { Confirm } from "./bots/Dialog.tsx";
 import {
   downloadBlocked,
@@ -210,6 +211,7 @@ function FailureDetails({
   runningVersion: string | null;
 }) {
   const [copied, setCopied] = useState<CopyResult | null>(null);
+  const { copied: checked, copy } = useCopied();
   const record = useRef<HTMLPreElement>(null);
   const details = inspectionFailureDetails(failure, runningVersion);
   useEffect(() => {
@@ -219,12 +221,8 @@ function FailureDetails({
     <div className="update-failure">
       <p>{inspectionFailureLine(failure)}</p>
       <div className="b-actions">
-        <button
-          type="button"
-          className="button"
-          onClick={() => void copyText(details).then(setCopied)}
-        >
-          Copy details
+        <button type="button" className="button" onClick={() => void copy(details).then(setCopied)}>
+          <CopyFace copied={checked}>Copy details</CopyFace>
         </button>
       </div>
       {copied === "copied" && (
