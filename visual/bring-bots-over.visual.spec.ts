@@ -528,6 +528,33 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("left-newer"));
       });
 
+      // The desk's group for routines that can't run here, pictured dark at 1440 only.
+      if (theme === "dark" && size.name === "1440") {
+        test("6: routines that can't run here yet, each on its bot", async ({ page }) => {
+          const [first, ...rest] = DONE.bots;
+          const opened = await landed(page, theme, {
+            ...DONE,
+            bots: [
+              {
+                ...first!,
+                left: { ...first!.left, scheduleKinds: 2 },
+                routinesNotRun: ["Morning brief", "Heartbeat"],
+              },
+              ...rest,
+            ],
+          });
+          await opened.getByRole("button", { name: "176 things stayed behind" }).click();
+          const group = opened.getByTestId("bring-left").last();
+          await expect(group).toContainText("Routines that can't run here yet");
+          await expect(opened.getByTestId("bring-left-routine")).toHaveText([
+            "Morning brief on OttoIts kind of schedule isn't supported yet. It stays in OpenClaw.",
+            "Heartbeat on OttoIts kind of schedule isn't supported yet. It stays in OpenClaw.",
+          ]);
+          await opened.getByTestId("bring-left-routine").last().scrollIntoViewIfNeeded();
+          await picture(page, name("left-routines"));
+        });
+      }
+
       test("10: the conversation, then the line where it ends", async ({ page }) => {
         await openFixture(page, OPEN, theme);
         await onEngine(page);
