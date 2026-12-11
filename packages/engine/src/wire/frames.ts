@@ -898,6 +898,15 @@ export interface DevicePaired {
   pairedAt: number;
 }
 
+/**
+ * A bot deleted for good has gone: its id, and where its folder went, the person's Trash or
+ * deleted, as its `bot.purged` event says (none for a bot that had no folder).
+ */
+export interface BotPurged {
+  botId: string;
+  folder?: "trash" | "deleted";
+}
+
 /** The most characters of a device's name. */
 export const DEVICE_NAME_MAX_CHARS = 60;
 
@@ -1005,6 +1014,11 @@ export type ServerFrame =
    * connected then reads `devices.list`.
    */
   | ({ t: "device.paired" } & DevicePaired)
+  /**
+   * A bot's purge has settled, sent to the connections `device.paired` goes to, before the shell
+   * that no longer lists the bot. Not kept: a client not connected then learns only that it went.
+   */
+  | ({ t: "bot.purged" } & BotPurged)
   | { t: "pong" };
 
 export class MalformedFrameError extends Error {

@@ -49,7 +49,11 @@ function deleteRead(client: EngineClient, botId: string): BotDeleteRead {
   };
 }
 
-const answered = (deleteFiles: boolean, purgeFailed: boolean): BotDeleteOutcome => ({
+const answered = (
+  deleteFiles: boolean,
+  purgeFailed: boolean,
+  folder?: "trash" | "deleted",
+): BotDeleteOutcome => ({
   kind: "answered",
   deleteFiles,
   removedBindings: 0,
@@ -59,6 +63,7 @@ const answered = (deleteFiles: boolean, purgeFailed: boolean): BotDeleteOutcome 
   failed: [],
   failedOmitted: 0,
   purgeFailed,
+  ...(folder !== undefined && { folder }),
   listed: false,
 });
 
@@ -108,10 +113,23 @@ export const BOT_ADMIN_COMMANDS = {
       return { kind: "unconfirmed", message, deleteFiles, listed: true };
     }
     if (!deleteFiles) return answered(false, false);
-    const purged = await removal(client, "bot.purge", botId);
-    if (purged !== "done") return purged;
-    const gone = await untilBot(client, botId, (bot) => bot === undefined || bot.failure !== null);
-    return answered(true, gone !== undefined);
+    // Where its folder went comes in `bot.purged`, before the shell that drops the bot.
+    let folder: "trash" | "deleted" | undefined;
+    const unpurged = client.onBotPurged((purged) => {
+      if (purged.botId === botId) folder = purged.folder;
+    });
+    try {
+      const purged = await removal(client, "bot.purge", botId);
+      if (purged !== "done") return purged;
+      const gone = await untilBot(
+        client,
+        botId,
+        (bot) => bot === undefined || bot.failure !== null,
+      );
+      return answered(true, gone !== undefined, folder);
+    } finally {
+      unpurged();
+    }
   },
 
   async readBotPicture(command, { client }) {

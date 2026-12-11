@@ -118,7 +118,6 @@ vi.mock("react-native", async () => ({
   FlatList: (await import("./flat-list-native.ts")).FlatList,
   View: "View",
   ScrollView: "ScrollView",
-  KeyboardAvoidingView: "KeyboardAvoidingView",
   useWindowDimensions: () => WINDOW,
 }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));

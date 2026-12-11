@@ -59,7 +59,6 @@ vi.mock("react-native", async () => ({
   View: "View",
   ScrollView: "ScrollView",
   useWindowDimensions: () => ({ fontScale: 1 }),
-  KeyboardAvoidingView: "KeyboardAvoidingView",
 }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
