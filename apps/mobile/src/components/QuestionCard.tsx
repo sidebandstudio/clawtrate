@@ -54,7 +54,12 @@ import {
   typedDraft,
   unanswerableTitle,
 } from "../../../../packages/ui/src/cards/question-draft.ts";
-import { COMPOSER_WORDS, refusalWords, type SendWait } from "../presentation/composer.ts";
+import {
+  COMPOSER_WORDS,
+  refusalWords,
+  waitWords,
+  type SendWait,
+} from "../presentation/composer.ts";
 import { CONVERSATION_WORDS } from "../presentation/conversation-words.ts";
 import {
   ASKED_WORDS,
@@ -720,7 +725,7 @@ function Pending({
       {entry.waiting && wait !== null ? (
         <View testID="question-waits" style={{ gap: S["space-2"] }}>
           <Txt size={S["text-sm"]} color="text-muted">
-            {COMPOSER_WORDS[wait]}
+            {waitWords(wait, connection)}
           </Txt>
           {wait === "naming" && (
             <Button

@@ -91,6 +91,7 @@ const sheet = (
   render(
     createElement(PhoneCodeSheet, {
       code,
+      machine: "this Mac",
       joined,
       making,
       onNewCode() {},
@@ -195,7 +196,7 @@ describe("a phone on the same Wi-Fi as this Mac", () => {
     expect(joinedWith(undefined, "code-1")).toBeNull();
     const html = sheet(wifiCode, { deviceId: "device-1", name: "iPhone" });
     expect(html).toContain("iPhone is connected");
-    expect(html).toContain("It can do everything in Clawtrate on this computer.");
+    expect(html).toContain("It can do everything in Clawtrate on this Mac.");
     expect(html).toContain("If that wasn't your phone, remove it.");
     expect(html).toContain(">Remove</button>");
     expect(html).toContain(">Done</button>");
@@ -254,6 +255,7 @@ describe("a phone on the same Wi-Fi as this Mac", () => {
       render(
         createElement(JoinedPanel, {
           phone: { deviceId: "device-1", name: "iPhone" },
+          machine: "this Mac",
           removal,
           onRemove() {},
           onDone() {},
@@ -331,6 +333,7 @@ describe("a phone on the same Wi-Fi as this Mac", () => {
     const removal = render(
       createElement(JoinedPanel, {
         phone: { deviceId: "device-1", name: "iPhone" },
+        machine: "this Mac",
         removal: "failed",
         onRemove() {},
         onDone() {},

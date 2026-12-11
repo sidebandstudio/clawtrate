@@ -46,6 +46,7 @@ export const ACTION_DETAIL_WORDS = {
   collapsed: "collapsed",
   /** Raw, while the connection is on another gateway than the one the chat was opened on. */
   elsewhere: "This chat was opened on another gateway. What it sent is read only from that one.",
+  elsewhereHere: "This chat was opened on another machine. What it sent can only be read there.",
 } as const;
 
 // Scrubbing ---------------------------------------------------------------------------

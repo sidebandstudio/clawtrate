@@ -23,7 +23,7 @@
       - button "Close"
       - status:
         - paragraph: iPhone is connected
-        - paragraph: It can do everything in Clawtrate on this computer.
+        - paragraph: It can do everything in Clawtrate on this Mac.
       - paragraph: If that wasn't your phone, remove it.
       - button "Remove"
       - button "Done"

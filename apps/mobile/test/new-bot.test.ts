@@ -165,6 +165,7 @@ async function sheet(
       gatewayUrl: "wss://gateway.example",
       canWrite: true,
       canAdmin: admin,
+      ...(options?.engine && { engine: true, computer: "Garden Mac" }),
     },
     accounts: {
       ...initialAccountsState,
@@ -594,6 +595,22 @@ describe("New bot on iPhone", () => {
     }
   });
 
+  it("on the engine: the one account that can answer is chosen with no line, several ask to choose one, and the gateway's choice is gone", async () => {
+    const opened = async (accounts: GatewayAccount[]) => {
+      const ui = await sheet(null, true, { engine: true, accounts });
+      await ui.job();
+      await ui.press("new-bot-next");
+      expect(ui.text()).not.toMatch(/Let the gateway choose|on your gateway|gateway's default/);
+      return ui;
+    };
+    const one = await opened([account]);
+    expect(one.radio("OpenAI · Work").props.accessibilityState.checked).toBe(true);
+    expect(one.text()).not.toContain("Choose an account");
+    const two = await opened([account, { ...account, id: "openai:home", label: "Home" }]);
+    expect(two.radio("OpenAI · Work").props.accessibilityState.checked).toBe(false);
+    expect(two.text()).toContain("Choose an account.");
+  });
+
   it("F-472: chooses the shared account named by the gateway and sends its model and effort", async () => {
     const ui = await sheet("openai/model@openai:work");
     await ui.job();
@@ -628,7 +645,8 @@ describe("New bot on iPhone", () => {
     await ui.type("Test bot");
     await ui.job(long);
     await ui.press("new-bot-next");
-    await ui.press("new-bot-gateway-choice");
+    // On the engine its one account is chosen already, and there is no gateway to choose.
+    if (!engine) await ui.press("new-bot-gateway-choice");
     await ui.press("new-bot-create");
     const [, ask] = ui.created.mock.lastCall!;
     if (engine) {

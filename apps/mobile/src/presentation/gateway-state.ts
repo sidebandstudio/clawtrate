@@ -78,6 +78,9 @@ export function gatewayProblem(
   };
 }
 
+/** That the phone isn't connected: on the engine (`on`), to its machine. */
+export const notConnected = (on?: string) => `Not connected to ${on ?? "the gateway"}.`;
+
 /** The words used in Gateway and Conversation settings. */
 export const SETTINGS_WORDS = {
   title: "Settings",
