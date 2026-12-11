@@ -50,10 +50,10 @@ pnpm lint        # ESLint and Prettier
 pnpm typecheck
 pnpm test        # unit tests
 pnpm e2e         # end-to-end tests against a development gateway of their own
-pnpm visual:linux  # screenshots and behavior of the fixture mode, in the pinned Linux image (needs Docker)
+pnpm visual       # the fixture mode's screens: their words, rule checks and behavior (no Docker)
 ```
 
-Run `pnpm scenarios` too when you change the development gateway or its scenarios. The screenshot baselines that gate a change are Linux ones, and `pnpm visual:linux` draws them the same way on any system. A small macOS set also has macOS baselines: on a Mac, `pnpm visual` runs it, and elsewhere CI's `macos` job checks it. [Testing](docs/development/testing.md) explains what each check covers and what CI runs.
+Run `pnpm scenarios` too when you change the development gateway or its scenarios. The screenshot tests gate on each screen's text record and rule checks, with no picture: `pnpm visual:update <spec>` writes the records, and the `pictures` label on a pull request makes pictures to look at. [Testing](docs/development/testing.md) explains what each check covers and what CI runs.
 
 ## Signing and releases
 
