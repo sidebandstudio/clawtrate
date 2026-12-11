@@ -56,10 +56,6 @@ import {
   parseSidebar,
   SIDEBAR_PREF_KEY,
   setupMessage,
-  connectT3Code,
-  loadT3Code,
-  openClawAtLeast,
-  T3_SERVER,
   taskLinkMarkdown,
   threadLinkHref,
   threadLinkMarkdown,
@@ -97,11 +93,8 @@ import { DETAIL_TOGGLE_SLOP, STRIP_HEIGHT } from "../src/presentation/strip.ts";
 import { SENT_PICTURE_LINES, sentPictureAlt } from "../src/presentation/sent-files.ts";
 import { BOT_FILE_WORDS } from "../src/presentation/bot-files.ts";
 import { ATTACH_TEXT, reviewsDraftPdf } from "../../../tools/dev-gateway/src/scripted-files.ts";
-import { T3_STATE_WORDS } from "../../../packages/ui/src/bots/t3-code-words.ts";
 import { JOB_ROW, MADE_SETUP_ASK } from "../../../packages/ui/src/bots/setup-ask.ts";
 import { DESKTOP_WORDS, desktopAccountLabel } from "../../../packages/ui/src/work/desktop-words.ts";
-import { devT3CodeAddress } from "../../desktop/src/host/runtime.ts";
-import { T3_APPROVE_LABEL, type T3HttpLog } from "../../../tools/dev-gateway/src/t3-code-http.ts";
 import { rowTime } from "../../../packages/ui/src/format.ts";
 import { costValue, deviceTimeZone, full } from "../../../packages/ui/src/usage/words.ts";
 import { reactionName } from "../../../packages/ui/src/message-words.ts";
@@ -3044,7 +3037,6 @@ describe("the iOS app", () => {
       waitFor(lit("Use another gateway?")),
       tap(lit("Cancel")),
       waitFor(summary),
-      waitFor({ id: "t3-code-row" }),
       scrollTo({ id: "usage-open" }, "DOWN", SETTINGS_SCROLL_MS),
       scrollTo(
         { id: "bubbles-open", text: lit("Your messages, Accent") },
@@ -4279,296 +4271,6 @@ describe("the iOS app", () => {
       }
     },
   );
-
-  it("F-655 F-656 F-657 F-659: on iPhone, T3 Code tries the gateway's host first, then asks for an address, returns through the sheet, cancels and disconnects", async ({
-    skip,
-  }) => {
-    const admin = await operator("Clawtrate T3 Code check", [
-      "operator.admin",
-      "operator.read",
-      "operator.pairing",
-    ]);
-    onTestFinished(() => admin.close());
-    skip(
-      !openClawAtLeast(admin.serverVersion, 2026, 12, 1),
-      "Sign-in by link needs OpenClaw 2026.12.1",
-    );
-    const loopback = devT3CodeAddress(join(import.meta.dirname, "../../.."), env.instance);
-    const standIn = process.env.CLAWTRATE_IOS_T3_HTTPS;
-    if (!loopback || !standIn)
-      throw new Error("Start the iPhone development gateway with the T3 Code sign-in fixtures.");
-    const observed = join(openInstance(env.instance).stateDir, "t3-http-callbacks");
-    const callbacks = () => readFileSync(observed, "utf8");
-    // Prove the counter is on the gateway's own HTTP listener. This probe has no query.
-    const httpGateway = new URL(env.gateway);
-    httpGateway.protocol = "http:";
-    await fetch(new URL("/oauth/mcp/callback", httpGateway), { method: "OPTIONS" });
-    expect(callbacks()).toBe("OPTIONS /oauth/mcp/callback\n");
-    writeFileSync(observed, "");
-    const request = (method: string, params: Record<string, unknown>) =>
-      admin.request(method, params);
-    const read = () => loadT3Code(request);
-    expect(await connectT3Code({ request, answered: () => false }, loopback)).toMatchObject({
-      status: "done",
-      view: { entry: "ours", url: loopback, on: false },
-    });
-    const standInLog = async (): Promise<T3HttpLog> =>
-      (await fetch(new URL("/stand-in/log", standIn))).json() as Promise<T3HttpLog>;
-    const approvalPages = async (): Promise<number> =>
-      (await fetch(new URL("/stand-in/approval-pages", standIn))).json() as Promise<number>;
-    // WebKit can paint the page after Maestro has taken the sheet's accessibility snapshot.
-    const waitForApprovalPage = (previous: number) =>
-      until("the fixture's approval page", async () => (await approvalPages()) > previous, 120_000);
-    const before = await standInLog();
-
-    let waitingForUpgrade: unknown;
-    let configWrites = 0;
-    let loginAsked = 0;
-    const returns = new Map<string, boolean>();
-    const takeApproving = await shoot();
-    const discovery = Promise.withResolvers<void>();
-    const through = takeApproving
-      ? await relay(env.gateway, {
-          async fromPhone(frame) {
-            // Keep the Settings row visible after the gateway confirms the server is on
-            // and before the first discovery finishes and another screen takes its place.
-            if (frame.method === "mcp.authLogin") await discovery.promise;
-            return null;
-          },
-        })
-      : null;
-    if (through) onTestFinished(() => through.close());
-    const front = await protectedFront(
-      Number(new URL(through?.url ?? env.gateway).port),
-      undefined,
-      undefined,
-      {
-        fromPhone(frame) {
-          if (frame.method === "device.scopes.waitUpgrade")
-            waitingForUpgrade = frame.params?.requestId;
-          if (frame.method === "config.patch") configWrites += 1;
-          if (frame.method === "mcp.authLogin" && frame.params?.serverName === T3_SERVER)
-            loginAsked += 1;
-          // Keep only the RPC id. The callback URL and its code never enter a test record.
-          if (
-            frame.id &&
-            frame.method === "mcp.authLogin" &&
-            frame.params?.serverName === T3_SERVER &&
-            typeof frame.params?.callbackUrl === "string"
-          )
-            returns.set(frame.id, false);
-          return null;
-        },
-        fromGateway(frame) {
-          if (frame.id && returns.has(frame.id))
-            returns.set(frame.id, frame.ok === true && frame.payload?.status === "authorized");
-        },
-      },
-    );
-    onTestFinished(() => front.close());
-    const phone = await pairWritingPhone(front.url);
-    const inferred = `https://${new URL(front.url).hostname}/mcp`;
-    const row = { id: "t3-code-row" };
-    const connect = { id: "t3-code-connect" };
-    const disconnect = { id: "t3-code-disconnect", text: lit("Disconnect T3 Code") };
-    const sheet = { id: "t3-code-approval" };
-    const status = (id: string, action: string, text: string) => ({
-      id,
-      text: lit(`${action} T3 Code, ${text}`),
-    });
-    const notConnected = status(connect.id, "Connect", T3_STATE_WORDS["not-connected"]);
-    const connected = { id: "t3-code-status", text: lit(`T3 Code, ${T3_STATE_WORDS.connected}`) };
-    const access = { id: "t3-code-access-ask" };
-    const approve = lit(T3_APPROVE_LABEL);
-    const settings = [
-      waitFor({ id: "home" }, 120_000),
-      tap({ id: "settings-button" }),
-      waitFor({ id: "settings" }),
-      scrollTo(row, "DOWN"),
-    ];
-
-    await steps("t3-code-open-access", [
-      ...settings,
-      waitFor(connect, 120_000),
-      tap(connect),
-      waitGone(connect),
-      {
-        scrollUntilVisible: {
-          element: access,
-          direction: "DOWN",
-          timeout: 120_000,
-          centerElement: true,
-        },
-      },
-      still,
-    ]);
-    await steps("t3-code-request-admin", [
-      ...tapUntilShown(access, { id: "t3-code-access-wait" }, "Request admin access", {
-        ms: 20_000,
-      }),
-    ]);
-    const requestId = await until("the phone's live admin request", async () => {
-      const { pending } = await admin.request<{ pending: Device[] }>("device.pair.list", {});
-      return pending.find(
-        (request) =>
-          request.deviceId === phone.deviceId &&
-          request.requestId === waitingForUpgrade &&
-          request.scopes?.includes("operator.admin"),
-      )?.requestId;
-    });
-    await admin.request("device.pair.approve", { requestId });
-    const address = { id: "t3-code-address" };
-    const submit = { id: "t3-code-submit", text: "Connect" };
-    // On a loaded runner the gateway may take a minute per config write.
-    const gatewayChangeTimeout = 240_000;
-    const hint = {
-      id: "t3-code-address-hint",
-      text: lit("Enter the address of T3 Code on the gateway's computer."),
-    };
-    await steps("t3-code-ready", [
-      scrollTo(connect, "UP", 120_000),
-      waitFor(notConnected),
-      notSee(address),
-    ]);
-    await shoot("t3-code-one-press");
-    // The fixture is on an unprivileged port, so discovery on HTTPS's default port misses it.
-    if (takeApproving) {
-      simctlOnce(["ui", env.device, "appearance", "dark"]);
-      try {
-        await steps("t3-code-approving-row", [
-          tap(connect),
-          waitFor(
-            {
-              id: "t3-code-status",
-              text: lit("T3 Code, On at this gateway for the sign-in"),
-              enabled: false,
-            },
-            gatewayChangeTimeout,
-          ),
-          notSee(sheet),
-          see({ id: "usage-open", enabled: true }),
-        ]);
-        await shoot(
-          `t3-code-approving-${process.env.CLAWTRATE_IOS_FORM === "duo" ? "folded" : "iphone"}`,
-          "dark",
-        );
-      } finally {
-        discovery.resolve();
-      }
-    }
-    await steps("t3-code-find", [
-      ...(takeApproving ? [] : [tap(connect)]),
-      waitFor(
-        { id: "t3-code-not-found", text: lit("Couldn't find T3 Code") },
-        gatewayChangeTimeout,
-      ),
-      scrollTo(hint, "DOWN"),
-      see(hint),
-      scrollTo(address, "DOWN"),
-      see({ ...address, text: lit(inferred) }),
-      notSee(sheet),
-    ]);
-    expect(loginAsked).toBe(1);
-    expect(await read()).toMatchObject({ entry: "ours", url: inferred, on: false });
-    await shoot("t3-code-address-fallback");
-    const writesBefore = configWrites;
-    await steps("t3-code-loopback", [
-      typeInto(address.id, loopback),
-      { pressKey: "Enter" },
-      scrollTo({ id: "t3-code-problem" }, "DOWN"),
-      waitFor({ id: "t3-code-problem", text: lit("Enter a reachable HTTPS address.") }),
-      notSee(sheet),
-    ]);
-    expect(configWrites).toBe(writesBefore);
-    expect(await read()).toMatchObject({ entry: "ours", url: inferred, on: false });
-    const pagesBeforeConnect = await approvalPages();
-    await steps("t3-code-address", [
-      scrollTo(address, "UP"),
-      typeInto(address.id, standIn),
-      { pressKey: "Enter" },
-      waitFor(sheet, gatewayChangeTimeout),
-    ]);
-    await waitForApprovalPage(pagesBeforeConnect);
-    await steps("t3-code-approval-page", [waitFor(approve, 120_000)]);
-    expect(await read()).toMatchObject({ entry: "ours", on: true, signedInAt: null });
-    await shoot("t3-code-approval");
-    await steps("t3-code-cancel", [
-      tap({ id: "t3-code-cancel" }),
-      waitGone(sheet, gatewayChangeTimeout),
-      scrollTo(connect, "UP", 90_000),
-      see(notConnected),
-    ]);
-    expect(returns.size).toBe(0);
-    expect(await read()).toMatchObject({
-      entry: "ours",
-      on: false,
-      windowAt: null,
-      signedInAt: null,
-    });
-    await shoot("t3-code-cancelled");
-
-    const pagesBeforeRetry = await approvalPages();
-    await steps("t3-code-retry", [
-      tap(connect),
-      scrollTo(address, "DOWN", 90_000),
-      see({ ...address, text: lit(standIn) }),
-      scrollTo(submit, "DOWN", 90_000),
-      tap(submit),
-      waitFor(sheet, gatewayChangeTimeout),
-    ]);
-    await waitForApprovalPage(pagesBeforeRetry);
-    await steps("t3-code-approve", [
-      waitFor(approve, 120_000),
-      tap(approve),
-      waitGone(sheet, gatewayChangeTimeout),
-      waitFor(disconnect, 120_000),
-      see(connected),
-    ]);
-    // The gateway accepts the callback URL only while its OAuth state is pending. A browser
-    // completing the gateway's HTTP callback would consume that state and this RPC would expire.
-    expect([...returns.values()]).toEqual([true]);
-    expect(callbacks()).toBe("");
-    expect((await standInLog()).tokens - before.tokens).toBe(1);
-    expect(await read()).toMatchObject({
-      entry: "ours",
-      on: false,
-      windowAt: null,
-      signedInAt: expect.any(Number),
-    });
-    await shootPostures("t3-code-connected");
-
-    await steps("t3-code-disconnect", [
-      tap(disconnect),
-      waitFor(connect, gatewayChangeTimeout),
-      see(notConnected),
-    ]);
-    expect(await read()).toMatchObject({ entry: "none", on: false, signedInAt: null });
-  });
-
-  it("F-658: on iPhone, an older gateway shows that OpenClaw needs an update for T3 Code", async ({
-    skip,
-  }) => {
-    const reader = await operator("Clawtrate T3 Code version check", ["operator.read"]);
-    onTestFinished(() => reader.close());
-    skip(
-      openClawAtLeast(reader.serverVersion, 2026, 12, 1),
-      "Use an OpenClaw version before 2026.12.1",
-    );
-    const update = { id: "t3-code-status", text: lit("T3 Code, Update needed") };
-    await steps("t3-code-update", [
-      tap({ id: "settings-button" }),
-      waitFor({ id: "settings" }),
-      scrollTo({ id: "t3-code-row" }, "DOWN", 120_000),
-      waitFor(update, 120_000),
-      notSee({ id: "t3-code-connect" }),
-      tap(update),
-      waitFor({ id: "t3-code-status-detail", text: lit(T3_STATE_WORDS["needs-update"]) }),
-      tap({ id: "t3-code-setup-close" }),
-      waitFor(update),
-    ]);
-    await shoot("t3-code-update");
-    await steps("t3-code-update-back", [tap({ id: "settings-close" }), waitFor({ id: "home" })]);
-  });
 
   it("F-043: on iPhone, only an admin changes a bot's effort and its profile reads it back", async ({
     annotate,
@@ -9929,23 +9631,9 @@ describe("the iOS app", () => {
         onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
         // Also capture the other screens that use the frame when pictures were requested.
         if (pictures) {
-          await open("t3-code", [
+          await open("gateways", [
             tap({ id: "search-cancel" }),
             ...openSettings,
-            scrollTo({ id: "t3-code-row" }, "DOWN", SETTINGS_SCROLL_MS),
-            waitFor({ id: "t3-code-status", text: lit("T3 Code, Update needed") }),
-            tap({ id: "t3-code-status" }),
-            waitFor({ id: "t3-code-setup-close" }),
-          ]);
-          await open("gateways", [
-            // Switching between the rail and native Settings modal can dismiss its child sheet.
-            {
-              runFlow: {
-                when: { visible: { id: "t3-code-setup-close" } },
-                commands: [tap({ id: "t3-code-setup-close" })],
-              },
-            },
-            scrollTo({ id: "gateway-details-open" }, "UP", SETTINGS_SCROLL_MS),
             ...gatewayDetails,
             tap({ id: "gateways-open" }),
             waitFor({ id: "gateways" }),
