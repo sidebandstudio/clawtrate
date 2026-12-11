@@ -163,6 +163,14 @@ const ASKER_TURNS: readonly (readonly [ScriptStep, string])[] = [
   [ROUTE_ASK, "I'll plan without it."],
 ];
 
+/**
+ * The job of a bot whose first turn asks `ENGINE_ROUTE` with the engine's own question tool, stops
+ * waiting for the answer, says `ENGINE_LATE_WAIT` and ends; its next turn says `ENGINE_LATE_REPLY`.
+ */
+export const ENGINE_LATE_ASKER = "Plans the routes, and asks when it has to.";
+export const ENGINE_LATE_WAIT = "I'll wait for your answer before I plan the route.";
+export const ENGINE_LATE_REPLY = "Got it. Planning that now.";
+
 /** The job of a bot whose first turn writes `ENGINE_ITINERARY`, and whose next asks the trip's name. */
 export const ENGINE_LONG_ASKER = "Writes out the trips day by day, then asks their names.";
 export const ENGINE_ITINERARY = Array.from(
@@ -228,6 +236,45 @@ async function makeAndRename(server: ToolServer) {
 }
 
 /**
+ * Has each turn that pauses ask `ENGINE_ROUTE` with the engine's `ask_question` while its pause holds
+ * it, as the turn's agent; the call stops waiting after a while, and the pause then ends.
+ */
+function askingLate(session: AgentSession, server: ToolServer): AgentSession {
+  const start = session.startTurn.bind(session);
+  session.startTurn = async (turn) => {
+    const before = pauses.length;
+    await start(turn);
+    const wake = pauses.length > before ? pauses[pauses.length - 1] : undefined;
+    if (wake === undefined) return;
+    const call = new AbortController();
+    const asked = fetch(server.url, {
+      method: "POST",
+      signal: call.signal,
+      headers: {
+        authorization: `Bearer ${server.bearerToken}`,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "ask_question",
+          arguments: { question: ENGINE_ROUTE, options: ENGINE_ROUTES },
+        },
+      }),
+    }).catch(() => {});
+    // Long enough for the engine to open the question, which then stays open.
+    setTimeout(() => {
+      call.abort();
+      void asked.finally(wake);
+    }, 5_000).unref();
+  };
+  return session;
+}
+
+/**
  * A scripted agent whose program a look finds signed in, with its models. A session of a bot with
  * the talker's job runs the talker's script instead, and one with the drafter's job the drafter's:
  * its own job, not another bot's the engine names to it, and an asker's that asker's. A turn asked
@@ -257,6 +304,16 @@ class LookedAgent extends ScriptedAgent {
   readonly #longAsker = new ScriptedAgent({
     turns: [[{ type: "say", pieces: [ENGINE_ITINERARY] }], [TRIP_NAME_ASK]],
   });
+  readonly #lateAsker = new ScriptedAgent({
+    clock,
+    turns: [
+      [
+        { type: "say", pieces: [ENGINE_LATE_WAIT] },
+        { type: "pause", ms: WAIT_MS },
+      ],
+      [{ type: "say", pieces: [ENGINE_LATE_REPLY] }],
+    ],
+  });
   readonly #drafter = new ScriptedAgent({
     turns: [[{ type: "say", pieces: [ENGINE_DRAFT_REPLY] }]],
   });
@@ -276,6 +333,8 @@ class LookedAgent extends ScriptedAgent {
     if (input !== undefined && own.includes(ENGINE_FILER)) return filer(input);
     if (own.includes(ENGINE_ASKER)) return this.#asker.openSession(input);
     if (own.includes(ENGINE_LONG_ASKER)) return this.#longAsker.openSession(input);
+    if (own.includes(ENGINE_LATE_ASKER) && input?.toolServer)
+      return askingLate(await this.#lateAsker.openSession(input), input.toolServer);
     const session = await super.openSession(input);
     const server = input?.toolServer;
     if (input === undefined || server === undefined) return session;
@@ -902,6 +961,21 @@ export function engineRequests(url: string, credential: string, key: string) {
       (state) => state.transcripts[key]?.status === "ready",
     );
     return client.record(key)?.requests ?? [];
+  });
+}
+
+/** Resolves once the task's turn has ended and left a question open, as its owner sees it. */
+export function engineQuestionOpen(url: string, credential: string, key: string) {
+  return asOwner(url, credential, async (client, session) => {
+    await session.apply({ type: "openSession", key });
+    await settled(client, "an open question after the turn", (state) => {
+      const record = client.record(key);
+      return (
+        state.transcripts[key]?.status === "ready" &&
+        record?.requests.some((each) => each.status === "open") &&
+        record.turns.every((turn) => turn.status !== "queued" && turn.status !== "running")
+      );
+    });
   });
 }
 

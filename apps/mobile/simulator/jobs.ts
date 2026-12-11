@@ -90,7 +90,6 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-081 F-084 F-089:", // new, not timed yet
     "F-662:",
     "F-663:",
-    "F-674:",
     "F-235:", // new, not timed yet, pairs through a relay that answers usage.status
   ],
 ];
@@ -156,7 +155,6 @@ export const OWN_START: readonly string[] = [
   "F-662:", // pairs with write to check activity and a pending question
   "F-663:", // pairs with write to start a run that waits for approval
   "F-423 F-090 F-429:", // pairs with write to send the scripted turn
-  "F-674:", // pairs with write to send a late answer
   PAIRING, // starts on the address screen the welcome check leaves
   "on iPhone, a paired gateway that repeats",
   "on iPhone, a bot whose tasks the gateway failed",
@@ -229,6 +227,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-115: on iPhone, tapping a PDF", // runs on an engine, with no gateway
   "on the engine: F-112 F-113 F-292 F-302 F-303:", // runs on an engine, with no gateway
   "on the engine: F-668:", // runs on an engine, with no gateway
+  "on the engine: F-674:", // runs on an engine, with no gateway
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */
