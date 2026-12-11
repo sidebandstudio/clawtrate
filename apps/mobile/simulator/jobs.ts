@@ -93,7 +93,7 @@ export const DUO_CHECKS = [
   "on the engine: F-666:",
   "on the engine: F-667:",
   "F-675:",
-  "F-678:",
+  "on the engine: F-678:",
   "on the engine: F-684:",
   "on the engine: F-685:",
   "on the engine: F-686:",
@@ -136,7 +136,6 @@ export const PAIRING = "F-002 F-003 F-009:";
  */
 export const OWN_START: readonly string[] = [
   "F-235:", // pairs read-only through a relay that answers usage.status
-  "F-678:", // opens setup before pairing with its own gateway
   "F-675:", // launches fresh and stays offline
   PAIRING, // launches the app fresh and opens the address screen
   "on iPhone, a paired gateway that repeats",
@@ -219,6 +218,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-423 F-090 F-429:", // runs on an engine, with no gateway
   "on the engine: F-020 F-323:", // runs on an engine, with no gateway
   "on the engine: F-081 F-084 F-089:", // runs on an engine, with no gateway
+  "on the engine: F-678:", // runs on an engine, with no gateway
   "on the engine: F-685:", // runs on an engine, with no gateway
   "on the engine: F-001 F-263:", // runs on an engine, with no gateway
   "on the engine: F-684:", // runs on an engine, with no gateway

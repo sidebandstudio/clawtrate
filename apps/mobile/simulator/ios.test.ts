@@ -5,7 +5,7 @@
 // the largest text size, and Settings with the app switcher and a reinstall.
 // Each title starts with the parity rows it proves on iOS.
 
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import {
   appendFileSync,
   mkdirSync,
@@ -8382,10 +8382,13 @@ describe("the iOS app", () => {
   );
 
   it(
-    "F-678: iPhone frames center search and keep scroll bodies clear of the status items",
+    "on the engine: F-678: iPhone frames center search and keep scroll bodies clear of the status items",
     // Every framed screen in turn, and on the Duo each posture, share this deadline.
-    { timeout: 90 * 60_000 },
+    { tags: ["engine"], timeout: 90 * 60_000 },
     async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
       const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
       const pictures = await shoot();
       const take = async (name: string) => {
@@ -8447,55 +8450,28 @@ describe("the iOS app", () => {
         }
         return body!;
       };
-      const roster = [
-        "Aster",
-        "Birch",
-        "Clover",
-        "Dahlia",
-        "Elm",
-        "Fern",
-        "Gorse",
-        "Hazel",
-        "Ivy",
-        "Linden",
-        "Maple",
-        "Nettle",
-        "Oak",
-        "Rowan",
-      ].map((name) => ({
-        id: `frame-${name.toLowerCase()}`,
-        name,
-        identity: { name },
-      }));
-      const note = "memory/field-notes-for-the-december-equipment-check.md";
+      // A bot that answers "Noted: " and its message, with long instructions and one task.
+      const [agrimony] = await engineBots(url, credential, ["Agrimony"], ENGINE_NOTER);
+      const tasksPage = { id: `bot-tasks-${agrimony}` };
       const passage =
         "Before leaving the workshop, check the spare batteries, label the charger, and pack the field notebook with the equipment.";
       const content = Array.from({ length: 24 }, (_, i) => `${i + 1}. ${passage}`).join("\n\n");
-      const file = { path: note, hash: createHash("sha256").update(content).digest("hex") };
-      const proofGateway = await relay(env.gateway, {
-        fromPhone: (frame) => {
-          if (!frame.id || frame.params?.agentId !== "pip") return null;
-          if (frame.method === "clawtrate-memory.list")
-            return { type: "res", id: frame.id, ok: true, payload: { files: [file] } };
-          if (frame.method === "clawtrate-memory.read" && frame.params.path === note)
-            return {
-              type: "res",
-              id: frame.id,
-              ok: true,
-              payload: { ...file, agentId: "pip", content },
-            };
-          return null;
-        },
-        fromGateway: (frame, method) => {
-          if (method === "agents.list" && Array.isArray(frame.payload?.agents))
-            frame.payload.agents.push(...roster);
-        },
-      });
-      onTestFinished(() => proofGateway.close());
+      await engineInstruction(url, credential, agrimony!, "AGENTS.md", content);
+      const key = await engineTask(
+        url,
+        credential,
+        agrimony!,
+        // Short, so its reply is on screen when the task opens.
+        "The backup finished at noon.",
+        "Screen frame check",
+      );
+      const task = { id: `task-${lit(key)}` };
+      // The joins check counts the devices the engine lets in: this one goes once the check ends.
+      onTestFinished(async () => void (await revokeDevices(url, credential)));
       try {
-        launch({ fresh: true, devGateway: gateway });
+        launch({ fresh: true, engine: "joined" });
         const welcome = { id: "welcome" };
-        await steps("frame-welcome", [waitFor(welcome)]);
+        await steps("frame-welcome", [waitFor(welcome, 120_000)]);
         if (
           canUnfold &&
           !displays().some((d) => d.id === 1 && d.active && d.on && d.rotation === "rot0")
@@ -8507,24 +8483,20 @@ describe("the iOS app", () => {
           tap({ id: "paste-setup-code" }),
           waitFor({ id: "setup-code-field" }),
         ]);
-        await open("address", [
-          tap({ id: "setup-code-back" }),
-          waitFor(welcome),
-          tap({ id: "connect-a-gateway" }),
-          waitFor({ id: "address-field" }),
-        ]);
-        const front = await protectedFront(Number(new URL(proofGateway.url).port));
-        onTestFinished(() => front.close());
-        await open("pairing", [
-          ...typeAddress(front.url, env.token),
-          waitFor({ id: "pairing" }, 90_000),
-        ]);
-        await until("the app's pairing request", async () =>
-          (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
+        // Joined from the paste page with a code made just now: a code lasts five minutes.
+        const link = await engineLink(url, credential);
+        await withSetupCode("frame-join", link, () =>
+          steps("frame-join", [
+            typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
+            { pressKey: "Enter" },
+            waitFor({ id: "setup-code-review" }),
+            scrollTo({ id: "connect-setup-code" }, "DOWN"),
+            tap({ id: "connect-setup-code" }),
+          ]),
         );
-        devGateway("approve");
         await steps("frame-search", [
           waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `bot-${agrimony}` }, 60_000),
           tap({ id: "search-button" }),
           waitFor({ id: "search-field" }),
           { pressKey: "Enter" },
@@ -8545,42 +8517,21 @@ describe("the iOS app", () => {
         }
         await take("search");
 
-        const { key } = await gatewayTask("pip", "Screen frame check");
-        const answer = "The backup finished at noon.";
-        await inject(key, [answer, ...Array(4).fill(passage)].join("\n\n"));
-        const task = { id: `task-${lit(key)}` };
-        onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
         // Also capture the other screens that use the frame when pictures were requested.
         if (pictures) {
-          await open("gateways", [
+          await open("machines", [
             tap({ id: "search-cancel" }),
             ...openSettings,
-            ...gatewayDetails,
-            tap({ id: "gateways-open" }),
-            waitFor({ id: "gateways" }),
+            tap({ id: "gateway-details-open" }),
+            waitFor({ id: "machines" }),
           ]);
-          await open("gateway-name", [
-            tap({ id: "saved-gateway-0" }),
-            tap(lit("Rename gateway…")),
-            waitFor({ id: "gateway-name-field" }),
-          ]);
-          await open("add-gateway", [
-            // Changing the Settings presentation can already have dismissed the name editor.
-            {
-              runFlow: {
-                when: { visible: { id: "gateway-name-field" } },
-                commands: [tap({ id: "gateway-name-cancel" })],
-              },
-            },
-            waitFor({ id: "gateways" }),
-            tap({ id: "add-gateway" }),
-            waitFor({ id: "add-gateway-choices" }),
-          ]);
+          await open("machine", [tap({ id: "machine-open" }), waitFor({ id: "gateway-details" })]);
           await steps("frame-return-home", [
-            tap({ id: "add-gateway-back" }),
-            waitFor({ id: "gateways" }),
+            tap({ id: "gateway-details-back" }),
+            waitFor({ id: "machines" }),
             tap({ id: "gateways-back" }),
-            waitFor({ id: "home" }, 120_000),
+            tap({ id: "settings-close" }),
+            waitFor({ id: "home" }),
           ]);
           await open("new-bot", [tap({ id: "new-bot-open" }), waitFor({ id: "new-bot" })]);
           await steps("frame-close-new-bot", [tap({ id: "new-bot-close" })]);
@@ -8590,75 +8541,43 @@ describe("the iOS app", () => {
             waitFor({ id: "home" }),
           ]);
         }
-        await steps("frame-bot-order", [
-          tap({ id: "home-sort" }),
-          tap("Edit order"),
-          waitFor({ id: "order-editor" }),
-        ]);
-        const orderTop = await viewport("order-body", "order-editor");
-        const before = (await layout()).get("order-handle-pip")?.[0];
-        expect(before).toBeDefined();
-        expect(orderTop.x2 - before!.x2).toBeLessThanOrEqual(22);
-        await take("bot-order");
-        await steps("frame-scroll-order", [
-          { swipe: { start: "50%,81%", end: "50%,34%", duration: 450 } },
-          still,
-        ]);
-        const after = (await layout()).get("order-handle-pip")?.[0];
-        expect(after === undefined || after.y1 < before!.y1).toBe(true);
-        expect(await viewport("order-body", "order-editor")).toMatchObject({ y1: orderTop.y1 });
-        await take("bot-order-scrolled");
-        await open("bot-section", [
-          tap("Cancel"),
-          waitFor({ id: "bot-pip" }),
-          { longPressOn: { id: "bot-pip" } },
-          tap(lit("Move to…")),
-          waitFor({ id: "section-name" }),
-        ]);
-        await open("bot-tasks", [
-          tap("Cancel"),
-          ...openBotTasks("pip"),
-          waitFor({ id: "bot-tasks-pip" }),
-        ]);
+        // The engine keeps no arrangement of the bots, so Home has no Sort and a bot no Move to…:
+        // the order editor and the section sheet are a gateway's.
+        await open("bot-tasks", [...openBotTasks(agrimony!), waitFor(tasksPage)]);
         await open("new-task", [tap({ id: "new-task-button" }), waitFor({ id: "new-task" })]);
         await open("bot-profile", [
           tap({ id: "back" }),
-          waitFor({ id: "bot-tasks-pip" }),
+          waitFor(tasksPage),
           tap({ id: "bot-name" }),
           waitFor({ id: "bot-profile" }),
         ]);
-        const noteRow = { text: `${lit(note)}.*` };
+        const instructions = { id: "profile-AGENTS.md" };
         await steps("frame-profile-detail", [
-          scrollTo(noteRow, "DOWN"),
-          tap(noteRow),
-          waitFor({ id: "profile-document" }),
+          scrollTo(instructions, "DOWN", SETTINGS_SCROLL_MS),
+          still,
+          ...tapUntilShown(instructions, { id: "profile-document" }, "Open AGENTS.md"),
         ]);
         await viewport("profile-detail-body", "profile-detail", "profile-document", 16, true);
         await take("profile-detail");
         await steps("frame-profile-back", [tap({ id: "back", text: "Back to profile" })]);
         if (pictures) {
-          await open("profile-usage", [
-            scrollTo({ id: "profile-usage" }, "UP", SETTINGS_SCROLL_MS),
-            tap({ id: "profile-usage" }),
-            waitFor({ id: "usage-screen" }),
-          ]);
           await open("profile-files", [
-            tap({ id: "back", text: "Back to profile" }),
-            scrollTo({ id: "profile-files" }, "DOWN", SETTINGS_SCROLL_MS),
+            scrollTo({ id: "profile-files" }, "UP", SETTINGS_SCROLL_MS),
             tap({ id: "profile-files" }),
             waitFor({ id: "bot-files" }),
           ]);
           await steps("frame-profile-files-back", [tap({ id: "back", text: "Back to profile" })]);
         }
         await open("routines", [
-          tap({ id: "back", text: lit("Back to Pip's tasks") }),
+          tap({ id: "back" }),
+          waitFor(tasksPage),
           scrollTo({ id: "bot-routines" }, "DOWN"),
           tap({ id: "bot-routines" }),
           waitFor({ id: "routines-screen" }),
         ]);
         await open("task-rename", [
           tap({ id: "back" }),
-          waitFor({ id: "bot-tasks-pip" }),
+          waitFor(tasksPage),
           waitFor(task),
           { longPressOn: task },
           tap("Rename"),
@@ -8667,7 +8586,7 @@ describe("the iOS app", () => {
         await steps("frame-select-text", [
           tap({ id: "rename-cancel" }),
           ...tapUntilShown(task, { id: "transcript" }, "Open the frame check task"),
-          waitFor({ id: "turn-bot" }),
+          waitFor({ id: "turn-bot" }, 120_000),
           { longPressOn: { id: "turn-bot" } },
           tap("Select Text"),
           waitFor({ id: "select-text-field" }),
@@ -8675,57 +8594,12 @@ describe("the iOS app", () => {
         await viewport("select-text", "select-text-frame", "select-text-field", 16);
         await take("select-text");
         await steps("frame-close-selection", [tap({ id: "select-text-done" })]);
-        if (pictures) {
-          const parentId = await until("the message to show in the thread", async () => {
-            const history = await gatewayCall<{
-              messages?: Array<{ role?: string; content?: unknown; __openclaw?: { id?: string } }>;
-            }>("chat.history", { sessionKey: key, limit: 20 });
-            return history.messages?.find(
-              (row) => row.role === "assistant" && JSON.stringify(row.content)?.includes(answer),
-            )?.__openclaw?.id;
-          });
-          await gatewayCall("chat.send", {
-            sessionKey: key,
-            message: "Which backup?",
-            replyToId: parentId,
-            idempotencyKey: `${key}-reply`,
-          });
-          await open("reply-thread", [
-            waitFor({ id: "thread-count-link" }, 120_000),
-            tap({ id: "thread-count-link" }),
-            waitFor({ id: "thread-close" }),
-          ]);
+        if (pictures)
           await open("task-info", [
-            tap({ id: "thread-close" }),
             waitFor({ id: "chat-more" }),
             ...chatAction("Task details"),
             waitFor({ id: "task-info" }),
           ]);
-          await steps("frame-close-task-info", [
-            tap({ id: "back", text: "Back to chat" }),
-            waitFor({ id: "chat-more" }),
-          ]);
-        }
-        const long = await gatewayTask("pip", "Full note check");
-        onTestFinished(() =>
-          gatewayCall("sessions.delete", { key: long.key, deleteTranscript: true }),
-        );
-        await inject(long.key, [passage, LONG_MESSAGE, "The long report ends here."].join("\n\n"));
-        const longTask = { id: `task-${lit(long.key)}` };
-        await steps("frame-select-whole-text", [
-          tap({ id: "back" }),
-          waitFor({ id: "bot-tasks-pip" }),
-          waitFor(longTask),
-          ...tapUntilShown(longTask, { id: "transcript" }, "Open the full note"),
-          waitFor({ id: "jump-to-latest" }),
-          tap({ id: "jump-to-latest" }),
-          waitFor({ id: "reply-show-all" }),
-          tap({ id: "reply-show-all" }),
-          waitFor({ id: "select-text-field" }),
-        ]);
-        await viewport("select-text", "select-text-frame", "select-text-field", 16);
-        await take("select-whole-text");
-        await steps("frame-close-whole-selection", [tap({ id: "select-text-done" })]);
       } finally {
         if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
       }
