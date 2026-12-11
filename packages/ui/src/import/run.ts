@@ -101,13 +101,13 @@ export function foundByProduct(found: Found): { product: ImportProduct; bots: nu
 
 /**
  * A home listed, then its bots read: none when it can't be read, saying why when the engine does.
- * `unanswered` hears of a read of its bots that failed or got no answer.
+ * `unanswered` hears of a read of its bots that failed or got no answer, by the home's id.
  */
 async function previewed(
   bridge: ClawtrateBridge,
   home: ImportHome,
   path?: string,
-  unanswered?: () => void,
+  unanswered?: (home: string) => void,
 ): Promise<FoundHome> {
   const { id, product, name, readable, why } = home;
   const at = { id, product, name, ...(path === undefined ? {} : { path }) };
@@ -120,7 +120,7 @@ async function previewed(
     });
     return { ...at, bots: preview.bots };
   } catch {
-    unanswered?.();
+    unanswered?.(id);
     return { ...at, bots: null };
   }
 }
@@ -132,8 +132,9 @@ export type ChosenNote = "refused" | "empty";
  * Reads what the engine found once `enabled` and connected to it (`engine`: the engine the app is
  * connected to now, null while it isn't), again on each other engine it connects to, and again on
  * `again`, with the folders the person chose (`choose`), each read again as found ones are; one the
- * engine refuses is not kept. A read that failed or got no answer is not "nothing found": what this
- * engine showed stays, and it is read again once the app is connected again.
+ * engine refuses is not kept. Nothing is read while the app isn't connected. A read that failed or
+ * got no answer is not "nothing found": what this engine showed stays, a home whose bots didn't
+ * answer keeps the bots it showed, and the engine is read again once the app is connected again.
  */
 export function useFound(bridge: ClawtrateBridge, enabled: boolean, engine: string | null) {
   const [found, setFound] = useState<Found>({ status: "idle", homes: [] });
@@ -144,14 +145,17 @@ export function useFound(bridge: ClawtrateBridge, enabled: boolean, engine: stri
   /** The engine last read whole; null after a read that failed or a home that didn't answer. */
   const readOn = useRef<string | null>(null);
   const read = useCallback(
-    async (on: string | null) => {
+    async (on: string) => {
       const at = ++reads.current;
-      // Another engine's homes are not this one's, nor are the folders chosen on it.
-      if (shownOn.current !== null && on !== shownOn.current) chosen.current = [];
-      let whole = true;
-      const unanswered = () => {
-        whole = false;
-      };
+      if (on !== shownOn.current) {
+        // Another engine's homes are not this one's, nor are the folders chosen on it: none shows
+        // while this one is read.
+        if (shownOn.current !== null) chosen.current = [];
+        shownOn.current = on;
+        setFound({ status: "looking", homes: [] });
+      }
+      const missed = new Set<string>();
+      const unanswered = (home: string) => missed.add(home);
       let homes: FoundHome[];
       try {
         const listed = await bridge.invoke({ type: "importHomes" });
@@ -162,12 +166,8 @@ export function useFound(bridge: ClawtrateBridge, enabled: boolean, engine: stri
         // Nowhere to look, or no answer: not "nothing found". What this engine showed stays.
         if (at !== reads.current) return;
         readOn.current = null;
-        const same = on === shownOn.current;
-        shownOn.current = on;
         setFound((was) =>
-          same && was.homes.length > 0
-            ? { ...was, status: "ready" }
-            : { status: "idle", homes: [] },
+          was.homes.length > 0 ? { ...was, status: "ready" } : { status: "idle", homes: [] },
         );
         return;
       }
@@ -181,9 +181,14 @@ export function useFound(bridge: ClawtrateBridge, enabled: boolean, engine: stri
         }
       }
       if (at !== reads.current) return;
-      shownOn.current = on;
-      readOn.current = whole ? on : null;
-      setFound({ status: "ready", homes });
+      readOn.current = missed.size === 0 ? on : null;
+      // A home whose bots didn't answer keeps the bots this engine showed for it.
+      setFound((was) => ({
+        status: "ready",
+        homes: homes.map((home) =>
+          missed.has(home.id) ? (was.homes.find((each) => each.id === home.id) ?? home) : home,
+        ),
+      }));
     },
     [bridge],
   );
@@ -193,6 +198,7 @@ export function useFound(bridge: ClawtrateBridge, enabled: boolean, engine: stri
    */
   const choose = useCallback(
     async (path: string): Promise<{ home: string } | ChosenNote> => {
+      if (engine === null) return "refused";
       let home: ImportHome | undefined;
       try {
         home = (await bridge.invoke({ type: "importHomes", path }))[0];
@@ -208,6 +214,7 @@ export function useFound(bridge: ClawtrateBridge, enabled: boolean, engine: stri
     [bridge, read, engine],
   );
   const again = useCallback(() => {
+    if (engine === null) return;
     setFound((was) => ({ ...was, status: "looking" }));
     void read(engine);
   }, [read, engine]);

@@ -655,6 +655,18 @@ test.describe("Bring your bots over, on a machine set up from the first run", ()
     await picture(page, "bring-bots-over-machine-connected-dark-1440.png");
   });
 
+  test("this Mac's bots never show as the machine's while the machine is read", async ({
+    page,
+  }) => {
+    const shown = await firstRun(page, "dark", { hermes: false });
+    await expect(shown.getByTestId("bring-found")).toContainText("Found 4 in OpenClaw");
+    // The machine's engine is slow to answer.
+    await answers(page, { importHomes: "hold" });
+    await onTheMachine(page);
+    await expect(shown.getByText("On homelab", { exact: true })).toBeVisible();
+    await expect(shown.getByTestId("bring-found")).toHaveCount(0);
+  });
+
   test("a look that got no answer isn't nothing found: it looks again once connected", async ({
     page,
   }) => {
