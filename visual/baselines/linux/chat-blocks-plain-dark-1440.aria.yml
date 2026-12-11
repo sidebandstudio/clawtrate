@@ -41,7 +41,7 @@
 - separator "Sidebar width"
 - region "Conversation":
   - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
-  - button "Hide work panel" [pressed]
+  - button "Show work panel"
   - region "Transcript":
     - heading "Disk almost full on the media box" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
@@ -97,42 +97,22 @@
       - code: transcode-cache.old
       - text: "instead of deleting it. To undo:"
     - code: mv /var/lib/transcode-cache.old /var/lib/transcode-cache
+    - button "Copy the text"
     - paragraph:
       - text: I will remove it in a week unless you say otherwise. The size check (
       - code: du
       - text: ) did not report back, so the figures above come from the disk's own counters.
     - group: 2 actions · 1 unknown
+    - paragraph: make it copyable
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - code: Lantern notes What went well? The restore drill for the Lantern backups (https://example.com/lantern/41) worked on the first try.
+    - button "Copy the text"
     - status
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
   - status
-- complementary "Work":
-  - separator "Work pane width"
-  - button "Close work panel"
-  - button "Change Otto's picture"
-  - heading "Otto" [level=2]:
-    - button "Otto. Rename": Otto
-  - button "Change Otto's label, home server operations": home server operations
-  - tablist "Work":
-    - tab "Details"
-    - tab "Files"
-    - tab "Settings" [selected]
-  - tabpanel "Settings":
-    - button "Back to account"
-    - heading "Change account" [level=3]
-    - paragraph: Choose the account Otto runs on.
-    - radiogroup "Accounts for Otto":
-      - heading "Subscriptions" [level=4]
-      - list:
-        - listitem:
-          - radio "Your ChatGPT plan, Through Codex on this Mac.": Your ChatGPT plan Through Codex on this Mac.
-        - listitem:
-          - radio "Work, Through Codex on this Mac." [checked]: Work Through Codex on this Mac.
-        - listitem:
-          - radio "Your Claude plan, Through Claude Code on this Mac., Not on this Mac" [disabled]: Your Claude plan Through Claude Code on this Mac. Not on this Mac
-    - paragraph: A run in progress finishes on your ChatGPT plan. The next run uses Work.
-    - button "Save"
-    - button "Cancel"
-  - status: Otto is no longer locked
 - status

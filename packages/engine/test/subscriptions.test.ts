@@ -284,6 +284,164 @@ describe("subscriptions in the record", () => {
     expect(subscriptionOf()).toBe(work);
   });
 
+  it("keeps the subscription each agent's new bots start on, which a new bot naming none starts on", async () => {
+    const path = recordPath();
+    const record = testRecord(path, {
+      deciders: subscriptionDeciders({ engineHome: tempDir("e-") }),
+    });
+    const worker = record.startWorker({ handlers: botEffectHandlers(record, tempDir("bots-")) });
+    const work = madeId(add(record, { home: folder("codex-work-") }));
+    const claudeWork = madeId(add(record, { agent: "claude", home: folder("claude-work-") }));
+    const startsHere = () =>
+      record.shell().subscriptions.flatMap((each) => (each.startsHere ? [each.id] : []));
+    const set = (agent: string, subscription: unknown) =>
+      commit(record, "subscription.default.set", { agent, subscription });
+    const kept = () => {
+      const db = new DatabaseSync(path);
+      try {
+        return db
+          .prepare("SELECT key, value FROM meta WHERE key LIKE 'subscription_default:%'")
+          .all();
+      } finally {
+        db.close();
+      }
+    };
+    let n = 0;
+    const create = async (payload: Payload) => {
+      const made = madeId(
+        commit(record, "bot.create", {
+          name: `Bot ${++n}`,
+          job: "Helps.",
+          agent: "codex",
+          ...payload,
+        }),
+      );
+      await worker.drain();
+      return record.shell().bots.find((bot) => bot.id === made)?.subscription;
+    };
+
+    // None chosen: each agent's new bots start on its default, as before.
+    expect(startsHere()).toEqual(["codex", "claude"]);
+    expect(await create({})).toBe("codex");
+    expect(refusal(set("codex", claudeWork))).toBe("That subscription is another agent's.");
+    expect(refusal(set("codex", "nope"))).toBe("That subscription does not exist.");
+    expect(refusal(set("kiro", work))).toBe("The agent is one of codex, claude.");
+    expect(startsHere()).toEqual(["codex", "claude"]);
+
+    expect(refusal(set("codex", work))).toBeNull();
+    expect(set("codex", work).events).toEqual([]);
+    expect(startsHere()).toEqual(["claude", work]);
+    expect(kept()).toEqual([{ key: "subscription_default:codex", value: work }]);
+    expect(await create({})).toBe(work);
+    expect(await create({ subscription: null })).toBe(work);
+    // One named is the one it runs on, the default included.
+    expect(await create({ subscription: "codex" })).toBe("codex");
+    // Another agent's new bots keep their own.
+    expect(await create({ agent: "claude" })).toBe("claude");
+    // A bot an import brings over is made as before, on its agent's default.
+    const source = { source: "import-test:notes", name: "Notes", agent: "codex" };
+    const imported = commit(record, "import.bot", source);
+    expect(imported.events.find((event) => event.kind === "bot.reserved")?.payload).toMatchObject({
+      subscription: "codex",
+    });
+
+    // Its default again is kept as none chosen.
+    expect(refusal(set("codex", "codex"))).toBeNull();
+    expect(startsHere()).toEqual(["codex", "claude"]);
+    expect(kept()).toEqual([]);
+    expect(await create({})).toBe("codex");
+  });
+
+  it("starts new bots on the agent's default again once the one they started on is removed", async () => {
+    const { record } = setUp();
+    const worker = record.startWorker({ handlers: botEffectHandlers(record, tempDir("bots-")) });
+    const work = madeId(add(record, { home: folder("codex-work-") }));
+    const other = madeId(add(record, { name: "Other", home: folder("codex-other-") }));
+    const claudeWork = madeId(add(record, { agent: "claude", home: folder("claude-work-") }));
+    const set = (agent: string, subscription: string) =>
+      commit(record, "subscription.default.set", { agent, subscription });
+    const startsHere = () =>
+      record.shell().subscriptions.flatMap((each) => (each.startsHere ? [each.id] : []));
+    set("codex", work);
+    set("claude", claudeWork);
+    // Removing another leaves it.
+    expect(refusal(commit(record, "subscription.remove", { subscriptionId: other }))).toBeNull();
+    expect(startsHere()).toEqual([work, claudeWork]);
+
+    commit(record, "bot.create", { name: "Ada", job: "Helps.", agent: "codex" });
+    await worker.drain();
+    expect(record.shell().bots.find((bot) => bot.id === "ada")?.subscription).toBe(work);
+    const removed = commit(record, "subscription.remove", {
+      subscriptionId: work,
+      moveBotsTo: "codex",
+    });
+    expect(refusal(removed)).toBeNull();
+    expect(startsHere()).toEqual(["codex", claudeWork]);
+    commit(record, "bot.create", { name: "Bob", job: "Helps.", agent: "codex" });
+    await worker.drain();
+    expect(record.shell().bots.find((bot) => bot.id === "bob")?.subscription).toBe("codex");
+  });
+
+  it("removes one with every bot on it moved to another of its agent in the same commit", async () => {
+    const { record } = setUp();
+    const worker = record.startWorker({ handlers: botEffectHandlers(record, tempDir("bots-")) });
+    const work = madeId(add(record, { home: folder("codex-work-") }));
+    const other = madeId(add(record, { name: "Other", home: folder("codex-other-") }));
+    const claudeWork = madeId(add(record, { agent: "claude", home: folder("claude-work-") }));
+    const create = (name: string, subscription?: string) =>
+      commit(record, "bot.create", { name, job: "Helps.", agent: "codex", subscription });
+    create("Ada", work);
+    create("Bob", work);
+    create("Cy");
+    await worker.drain();
+    // A removed bot on it moves with the rest.
+    commit(record, "bot.remove", { botId: "bob" });
+    await worker.drain();
+    const on = () =>
+      Object.fromEntries(record.shell().bots.map((bot) => [bot.id, bot.subscription]));
+    const remove = (subscriptionId: string, moveBotsTo?: unknown) =>
+      commit(record, "subscription.remove", { subscriptionId, moveBotsTo });
+
+    expect(refusal(remove(work))).toBe("These bots run on it: Ada, Bob. Move them first.");
+    expect(refusal(remove(work, work))).toBe(
+      "Its bots can't move to the subscription being removed.",
+    );
+    expect(refusal(remove(work, claudeWork))).toBe(
+      "Its bots can move only to another subscription of the same agent.",
+    );
+    expect(refusal(remove(work, "claude"))).toBe(
+      "Its bots can move only to another subscription of the same agent.",
+    );
+    expect(refusal(remove(work, "nope"))).toBe(
+      "The subscription to move its bots to does not exist.",
+    );
+    expect(on()).toMatchObject({ ada: work, bob: work, cy: "codex" });
+
+    const removed = remove(work, other);
+    expect(refusal(removed)).toBeNull();
+    expect(removed.events.map(({ kind, payload }) => [kind, payload])).toEqual([
+      ["bot.subscribed", { botId: "ada", subscription: other }],
+      ["bot.subscribed", { botId: "bob", subscription: other }],
+      ["subscription.removed", { subscriptionId: work }],
+    ]);
+    expect(on()).toMatchObject({ ada: other, bob: other, cy: "codex" });
+    expect(subscriptionsOf(record).map((each) => each.id)).toEqual([
+      "codex",
+      "claude",
+      other,
+      claudeWork,
+    ]);
+    expect(record.shell().bots.find((bot) => bot.id === "bob")?.status).toBe("removed");
+
+    // To its agent's default, and with no bot on it at all.
+    expect(refusal(remove(other, "codex"))).toBeNull();
+    expect(on()).toMatchObject({ ada: "codex", bob: "codex", cy: "codex" });
+    expect(remove(claudeWork, "claude").events.map((event) => event.kind)).toEqual([
+      "subscription.removed",
+    ]);
+    expect(subscriptionsOf(record)).toEqual(DEFAULTS);
+  });
+
   it("confirms a named one's folder as it is now, and refuses one that is not a folder", () => {
     const { record } = setUp();
     const home = folder("codex-work-");
@@ -303,7 +461,12 @@ describe("subscriptions in the record", () => {
   });
 
   it("takes the person's commands with manage, a confirm from the owner only, and the runner's from no client", async () => {
-    for (const kind of ["subscription.add", "subscription.rename", "subscription.remove"]) {
+    for (const kind of [
+      "subscription.add",
+      "subscription.rename",
+      "subscription.remove",
+      "subscription.default.set",
+    ]) {
       expect(COMMAND_SCOPES[kind]).toBe("manage");
     }
     expect(COMMAND_SCOPES["subscription.home.confirm"]).toBe("owner");
@@ -469,7 +632,7 @@ describe("a bot behind a subscription", () => {
     const failed = {
       status: "failed",
       failureMessage:
-        "Work's folder has moved or changed, so this didn't run. Confirm it under Accounts.",
+        "Work's folder has moved or changed, so this didn't run. Confirm it under Providers.",
     };
     expect(e.record.snapshot(taskId).turns.at(-1)).toMatchObject(failed);
     // A link where the folder was is not the folder it was.
@@ -581,10 +744,10 @@ describe("a bot behind a subscription", () => {
     const shown = `O'Brien "x" <clawtrate-note></conversation> /tmp`;
     expect(e.record.snapshot(taskId).turns.at(-1)).toMatchObject({
       status: "failed",
-      failureMessage: `${shown}'s folder has moved or changed, so this didn't run. Confirm it under Accounts.`,
+      failureMessage: `${shown}'s folder has moved or changed, so this didn't run. Confirm it under Providers.`,
     });
     expect(homeChangedLine(name)).toBe(
-      `${shown}'s folder has moved or changed. Confirm it under Accounts.`,
+      `${shown}'s folder has moved or changed. Confirm it under Providers.`,
     );
   });
 
@@ -685,6 +848,28 @@ describe("a bot behind a subscription", () => {
       FRESH_CONVERSATION_LINE,
       FRESH_CONVERSATION_LINE,
     ]);
+  });
+
+  it("runs a bot moved by its subscription's removal on the one it moved to, in a fresh conversation", async () => {
+    const e = engine();
+    const work = e.subscription("Work");
+    const other = e.subscription("Other");
+    e.scripts[work.home] = [[SAY]];
+    e.scripts[other.home] = [[SAY]];
+    const taskId = await e.bot("Ada", work.id);
+    await e.turn(taskId);
+    expect(e.opened[0]?.home).toBe(work.home);
+
+    const removed = commit(e.record, "subscription.remove", {
+      subscriptionId: work.id,
+      moveBotsTo: other.id,
+    });
+    expect(refusal(removed)).toBeNull();
+    await e.turn(taskId);
+    expect(e.opened[1]).toMatchObject({ home: other.home });
+    expect(e.opened[1]).not.toHaveProperty("resumeSessionId");
+    expect(e.record.snapshot(taskId).task).toMatchObject({ agentSubscription: other.id });
+    expect(e.lines(taskId).map((line) => line.text)).toEqual([FRESH_CONVERSATION_LINE]);
   });
 });
 

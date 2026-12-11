@@ -54,10 +54,7 @@
     - button "legs.json, JSON, 695 B. Open in the Work pane.": legs.json JSON · 695 B
     - button "Save legs.json": Save
     - status
-    - text: "{ \"route\": \"Ridge loop\", \"km\": 12.4, \"legs\": [ { \"from\": \"Lake car park\", \"to\": \"Fern gully\", \"km\": 3.1, \"climb_m\": 120, \"note\": \"Muddy after rain\" }, { \"from\": \"Fern gully\", \"to\": \"Ridge top\", \"km\": 2.9,"
-    - button "Show all 39 lines"
-    - button "Copy the text of legs.json": Copy
-    - button "Open legs.json in the Work pane": Open in the pane
+    - text: Loading legs.json…
     - toolbar "Message actions":
       - button "More"
     - paragraph: And the atlas and the photos?
@@ -90,8 +87,9 @@
     - toolbar "Message actions":
       - button "More"
     - paragraph: "Import it and ask for three parts:"
-    - code: "from legs import STOPS, legs for leg in legs(STOPS, parts=3): print(\" → \".join(stop.name for stop in leg))"
-    - button "Copy the code"
+    - group "Python":
+      - button "Copy the code"
+      - code: "from legs import STOPS, legs for leg in legs(STOPS, parts=3): print(\" → \".join(stop.name for stop in leg))"
     - toolbar "Message actions":
       - button "More"
     - status

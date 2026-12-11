@@ -120,6 +120,15 @@ export function engineUrl(host: string): string {
 /** What the phone calls the computer at a host: its name or address, without the port. */
 export const computerOf = (host: string): string => host.replace(/:\d+$/, "");
 
+/**
+ * The machine at a host, as the phone names it before its hello: a Tailscale name by its first
+ * part, as the Mac's machine list names it; any other host or address as written, with no port.
+ */
+export function machineOf(host: string): string {
+  const computer = computerOf(host);
+  return /\.ts\.net$/i.test(computer) ? computer.slice(0, computer.indexOf(".")) : computer;
+}
+
 /** iPhone models by machine identifier, as Apple names them. */
 const MODELS: Readonly<Record<string, string>> = {
   "iPhone12,8": "iPhone SE",

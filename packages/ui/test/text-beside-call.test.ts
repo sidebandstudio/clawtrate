@@ -4,6 +4,7 @@
 
 import {
   applyAgentEvent,
+  echoesRunError,
   applyChatEvent,
   emptyActivity,
   endsRead,
@@ -21,7 +22,7 @@ import {
   type TaskActivity,
   type Transcript,
 } from "@clawtrate/core";
-import { createElement } from "react";
+import { createElement, Fragment } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { ActionScope, ItemFeed, RunFeed } from "../src/actions/feed.tsx";
@@ -110,7 +111,8 @@ function draw(transcript: Transcript, live = true): string {
         createElement(RunFeed, {
           key: "run",
           runId: RUN,
-          reply: (each: Run) => createElement(RunReply, { run: each }),
+          reply: (each: Run) =>
+            createElement(Fragment, null, createElement(RunReply, { run: each }), held(each)),
         }),
     ],
   });
@@ -120,6 +122,16 @@ function draw(transcript: Transcript, live = true): string {
       children: createElement(CardScope, { taskKey: KEY, transcript, children: scope }),
     }),
   );
+}
+
+/**
+ * A reply being written waits behind dots, its words kept until it is whole; they are drawn here
+ * beside it, so where and how often a reply's words are drawn reads as it does once it is whole.
+ */
+function held(run: Run) {
+  const writing = !run.textComplete && !isTerminal(run.state);
+  if (!writing || !run.text || echoesRunError(run.text, run)) return null;
+  return createElement("p", { "data-held": "" }, run.text);
 }
 
 const count = (html: string, text: string) => html.split(text).length - 1;
@@ -405,7 +417,10 @@ describe("F-088: text beside a call is known by its item, never by its words", (
     ]) {
       expect(count(html, "All clean.")).toBe(1);
       expect(html).not.toMatch(/<div class="bubble"[^>]*>\s*<\/div>/);
-      expect(count(html, 'class="bubble"')).toBe(count(html, "All clean."));
+      // Each bubble holds words; the reply being written, its dots in their place.
+      expect(count(html, 'class="bubble"') + count(html, 'class="bubble reply-writing"')).toBe(
+        count(html, "All clean."),
+      );
     }
   });
 });

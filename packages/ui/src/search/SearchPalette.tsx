@@ -167,10 +167,16 @@ function middleCut(name: string, max = 48): string {
 /** Hidden on the engine: the Computer section (its machines and device approval). */
 const ENGINE_HIDDEN: ReadonlySet<SettingsSection> = new Set(["computer"]);
 /**
- * Found by name alone on the engine, with no line: each line names something hidden there (other
- * chats, bot voice, the skill library, usage counts and budgets, OpenClaw's update).
+ * Found by name alone on the engine, with no line: each line names something hidden there (the
+ * default model, other chats, bot voice, the skill library, usage counts and budgets, OpenClaw's
+ * update).
  */
-const ENGINE_NAME_ONLY: ReadonlySet<SettingsSection> = new Set(["general", "usage", "updates"]);
+const ENGINE_NAME_ONLY: ReadonlySet<SettingsSection> = new Set([
+  "accounts",
+  "general",
+  "usage",
+  "updates",
+]);
 
 /**
  * The Settings sections search offers, each with the line it shows and matches, if any, and the

@@ -13,7 +13,8 @@ import {
   type ReactNode,
   type SVGProps,
 } from "react";
-import { copyText, selectContents } from "../clipboard.ts";
+import { selectContents } from "../clipboard.ts";
+import { COPIED_MS, CopyFace, useCopied } from "../copied.tsx";
 import { useShowCommands } from "../preferences.ts";
 import type { Row } from "./model.ts";
 import type { RawContent } from "./raw.ts";
@@ -170,19 +171,22 @@ export function CopyButton({
   note?: string;
 }) {
   const announce = useAnnounce();
-  const [result, setResult] = useState<"copied" | "failed" | null>(null);
+  // A refused copy shows its warning as long as a copy shows its check.
+  const [failed, setFailed] = useState(0);
+  const { copied, copy } = useCopied();
+  const [failedEnded, setFailedEnded] = useState(0);
   useEffect(() => {
-    if (!result) return;
-    const timer = setTimeout(() => setResult(null), 1400);
+    if (failed === 0) return;
+    const timer = setTimeout(() => setFailedEnded(failed), COPIED_MS);
     return () => clearTimeout(timer);
-  }, [result]);
+  }, [failed]);
+  const refused = failed !== failedEnded && !copied;
   const onClick = async () => {
-    const outcome = await copyText(text);
+    const outcome = await copy(text);
     if (outcome === "copied") {
-      setResult("copied");
       announce(copiedWords(what, note));
     } else {
-      setResult("failed");
+      setFailed((count) => count + 1);
       const target = selectTarget?.() ?? null;
       if (target) selectContents(target);
       announce(target ? RAW_WORDS.notCopiedSelected : RAW_WORDS.notCopied);
@@ -194,10 +198,16 @@ export function CopyButton({
       className="copy"
       aria-label={`Copy ${what}`}
       title={`Copy ${what}`}
-      data-copied={result === "copied" ? "true" : result === "failed" ? "failed" : undefined}
+      data-copied={copied ? "true" : refused ? "failed" : undefined}
       onClick={() => void onClick()}
     >
-      {result === "copied" ? <CheckIcon /> : result === "failed" ? <WarningIcon /> : <CopyIcon />}
+      {refused ? (
+        <WarningIcon />
+      ) : (
+        <CopyFace copied={copied}>
+          <CopyIcon />
+        </CopyFace>
+      )}
     </button>
   );
 }

@@ -47,6 +47,7 @@ describe("usage limits on the engine", () => {
         displayName: agent === "codex" ? "Codex" : "Claude Code",
         windows: [],
         error: null,
+        account: `${agent}:${agent}`,
         subscription: agent,
         plan: null,
         seenAt: null,
@@ -86,6 +87,7 @@ describe("usage limits on the engine", () => {
         { label: "Weekly", usedPercent: 40, resetAt: null, windowMinutes: 10080 },
       ],
       error: null,
+      account: "codex:codex",
       subscription: "codex",
       plan: "plus",
       seenAt,
@@ -97,6 +99,7 @@ describe("usage limits on the engine", () => {
     const usage = me.client.state.usage!;
     expect(limits).toMatchObject(usage.limits);
     expect(Object.keys(usage.limits.providers[0]!).sort()).toEqual([
+      "account",
       "displayName",
       "error",
       "provider",

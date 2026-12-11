@@ -56,6 +56,7 @@ export const FIRST_RUN_WORDS = {
   hideCommand: "Hide command",
   step: (n: number) => `Step ${n} of 2`,
   installing: (name: string) => `Installing ${name}…`,
+  checking: (name: string) => `Checking ${name}…`,
   installingLine: (maker: string) =>
     `With ${maker}'s own installer. It keeps going if you leave this page.`,
   installed: "Installed",

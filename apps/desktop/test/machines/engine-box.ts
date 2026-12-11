@@ -167,9 +167,10 @@ export type Say = {
   down?: boolean;
   /**
    * `pair --tailscale --json`'s answer; by default a code for `PHONE_HOST`. `wait` holds it until an
-   * abort; `real` is a code the box's engine made, with its `codeId`, which a phone can redeem.
+   * abort; `real` is a code the box's engine made, with its `codeId`, which a phone can redeem; a
+   * promise holds the default code until it settles.
    */
-  phone?: Partial<Answer> | "wait" | "real";
+  phone?: Partial<Answer> | "wait" | "real" | Promise<void>;
 };
 
 /** The box's Tailscale address for a phone, and the code its engine makes for one. */
@@ -272,7 +273,8 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
               const signal = options.signal!;
               signal.addEventListener("abort", () => reject(signal.reason), { once: true });
             });
-          if (say.phone === "real") {
+          if (say.phone instanceof Promise) await say.phone;
+          else if (say.phone === "real") {
             const made = (await box.owner.call("device.code.create", { host: null })) as {
               code: string;
               expiresAt: number;
@@ -285,7 +287,7 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
               codeId: made.codeId,
             });
           }
-          return say.phone
+          return say.phone && !(say.phone instanceof Promise)
             ? answer(say.phone)
             : json({
                 code: PHONE_CODE,
