@@ -229,10 +229,18 @@ function createRuntime(
   const letGo = async (drop: () => Promise<void>) => {
     ended = true;
     if (engine && dials && joined)
-      // One that failed let go of nothing: the session's own end still clears it then.
-      return forgetEngine(engine, joined.id, drop, dials).catch((error: unknown) => {
-        ended = false;
-        throw error;
+      return forgetEngine(engine, joined.id, drop, dials).catch(async (error: unknown) => {
+        // One that failed let go of nothing: the session's own end still clears it then.
+        if (client.state.connection.error?.code !== DEVICE_SESSION_ENDED) {
+          ended = false;
+          throw error;
+        }
+        // The engine ended it while `drop` was pending, a change the store's listener skipped: no
+        // revoke is owed and nothing more is dialled, and `drop` once more says what was let go
+        // of (#2242).
+        dials(0);
+        await drop();
+        engine.stop();
       });
     await drop();
     client.stop();
@@ -343,11 +351,11 @@ function createRuntime(
           computer: machineOf(joined.host),
           host: joined.host,
           name: joined.name,
-          forget: () =>
-            letGo(async () => {
-              await ios.engineSessions.forget();
-              show(createRuntime(ios, null));
-            }),
+          // The next runtime is shown once let go of, so a throw in showing it can't undo that.
+          forget: async () => {
+            await letGo(() => ios.engineSessions.forget());
+            show(createRuntime(ios, null));
+          },
         },
       }),
     t3Return: t3Return.navigation,

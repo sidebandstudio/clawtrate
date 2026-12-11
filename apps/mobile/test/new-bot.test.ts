@@ -58,7 +58,7 @@ vi.mock("react-native", () => ({
     addEventListener: () => ({ remove: () => {} }),
     isReduceMotionEnabled: async () => false,
   },
-  Keyboard: { addListener: () => ({ remove: () => {} }) },
+  Keyboard: { addListener: () => ({ remove: () => {} }), metrics: () => undefined },
   Animated: {
     View: "AnimatedView",
     Value: class {
