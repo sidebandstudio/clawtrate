@@ -1,9 +1,19 @@
 // Every Copy in the app shows a check for 1.5 seconds after a press that copied, then goes back
-// (`copied.tsx`). The hook's own clock, drawn by a small stand-in for React's: a state and an
-// effect, re-run on each change, so the check can be read against fake time.
+// (`copied.tsx`), first run's too. The hook's own clock, drawn by a small stand-in for React's: a
+// state and an effect, re-run on each change, so the check can be read against fake time.
 
+import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { COPIED_MS, useCopied } from "../src/copied.tsx";
+import { COPIED_MS, CopyFace, useCopied } from "../src/copied.tsx";
+import { Code } from "../src/setup/FirstRun.tsx";
+
+const copied: string[] = [];
+vi.mock("../src/clipboard.ts", () => ({
+  copyText: (text: string) => {
+    copied.push(text);
+    return Promise.resolve("copied");
+  },
+}));
 
 const harness = vi.hoisted(() => {
   const slots: unknown[] = [];
@@ -15,7 +25,12 @@ const harness = vi.hoisted(() => {
     slots,
     deps,
     cleanups,
+    /** Draw `hook` from a fresh start, and again on every change of its state. */
     run(hook: () => void) {
+      for (const cleanup of cleanups.values()) cleanup();
+      slots.length = 0;
+      deps.clear();
+      cleanups.clear();
       draw = () => {
         at = 0;
         const effects: Array<() => void> = [];
@@ -82,5 +97,50 @@ describe("every Copy", () => {
     expect(now.copied).toBe(true);
     vi.advanceTimersByTime(500);
     expect(now.copied).toBe(false);
+  });
+});
+
+/** The first element in `node`'s tree that `pick` takes. */
+function find(node: ReactNode, pick: (element: ReactElement) => boolean): ReactElement | null {
+  if (!isValidElement(node)) return null;
+  if (pick(node)) return node;
+  const { children } = node.props as { children?: ReactNode };
+  for (const child of [children].flat()) {
+    const found = find(child, pick);
+    if (found) return found;
+  }
+  return null;
+}
+
+describe("first run's Copy", () => {
+  afterEach(() => vi.useRealTimers());
+
+  const COMMAND = "sudo loginctl enable-linger sam";
+
+  it("copies a command as its own string, and shows the check for 1.5 seconds", async () => {
+    vi.useFakeTimers();
+    copied.length = 0;
+    let tree: ReactNode = null;
+    harness.run(() => {
+      tree = Code({ line: COMMAND });
+    });
+    const press = () =>
+      (
+        find(
+          tree,
+          (element) => typeof (element.props as { onClick?: unknown }).onClick === "function",
+        )!.props as { onClick: () => void }
+      ).onClick();
+    const checked = () =>
+      (find(tree, (element) => element.type === CopyFace)!.props as { copied: boolean }).copied;
+    expect(checked()).toBe(false);
+    press();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(copied).toEqual([COMMAND]);
+    expect(checked()).toBe(true);
+    await vi.advanceTimersByTimeAsync(COPIED_MS - 1);
+    expect(checked()).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(checked()).toBe(false);
   });
 });
