@@ -102,23 +102,23 @@ describe("the gateway's machine", () => {
     // The settings' "attic" leads elsewhere; the tailnet's attic, offline, is the gateway's.
     const alias: FoundMachine = {
       ...machine("attic"),
-      names: ["attic", "192.168.1.20"],
+      names: ["attic", "203.0.113.20"],
       from: ["ssh"],
     };
     const device: FoundMachine = {
       ...machine("attic.tailnet.example"),
-      names: ["attic.tailnet.example", "100.70.0.2"],
+      names: ["attic.tailnet.example", "198.51.100.2"],
       online: false,
     };
     expect(gatewayMachine("attic.tailnet.example", [alias, device])).toBe(device);
     // At one name, a machine Tailscale lists comes before one only the settings name.
     const named: FoundMachine = {
       ...machine("loft"),
-      names: ["loft", "100.70.0.5"],
+      names: ["loft", "198.51.100.5"],
       from: ["ssh"],
     };
-    const listed: FoundMachine = { ...machine("attic"), names: ["attic", "100.70.0.5"] };
-    expect(gatewayMachine("100.70.0.5", [named, listed])).toBe(listed);
+    const listed: FoundMachine = { ...machine("attic"), names: ["attic", "198.51.100.5"] };
+    expect(gatewayMachine("198.51.100.5", [named, listed])).toBe(listed);
   });
 
   it("on this Mac: This Mac first, the one main button", () => {
@@ -151,13 +151,13 @@ describe("the gateway's machine", () => {
   it("is matched by any of its machine's names, and is that machine's one row", () => {
     const attic: FoundMachine = {
       name: "attic",
-      names: ["attic", "loft", "attic.tailnet-example.ts.net", "100.70.0.2"],
+      names: ["attic", "loft", "attic.tailnet-example.ts.net", "198.51.100.2"],
       from: ["ssh", "tailscale"],
       windows: false,
       online: true,
     };
     const found = [machine("studio"), attic];
-    for (const host of ["loft", "attic.tailnet-example.ts.net", "100.70.0.2", "Loft.lan"]) {
+    for (const host of ["loft", "attic.tailnet-example.ts.net", "198.51.100.2", "Loft.lan"]) {
       expect(gatewayMachine(host, found), host).toBe(attic);
       const { rows } = list({ at: "host", host }, found);
       expect(rows[0], host).toBe("attic Your OpenClaw gateway is here. [Use attic]");

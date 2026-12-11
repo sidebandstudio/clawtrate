@@ -35,7 +35,7 @@ Host github.com
 Host old-mini old-mini.tailnet-example.ts.net
 Host garden-pc
 Host pc
-  HostName 100.70.0.9
+  HostName 198.51.100.9
 Host attic
 Host loft
   HostName attic.tailnet-example.ts.net
@@ -50,13 +50,13 @@ const device = (short: string, address: string, OS: string, Online: boolean) => 
 });
 const STATUS = JSON.stringify({
   MagicDNSSuffix: "tailnet-example.ts.net",
-  Self: device("this-mac", "100.70.0.1", "macOS", true),
+  Self: device("this-mac", "198.51.100.1", "macOS", true),
   Peer: {
-    "nodekey:1": device("studio", "100.70.0.2", "macOS", true),
-    "nodekey:2": device("old-mini", "100.70.0.3", "macOS", false),
-    "nodekey:3": device("garden-pc", "100.70.0.9", "windows", true),
-    "nodekey:4": device("attic", "100.70.0.4", "linux", true),
-    "nodekey:5": device("pocket", "100.70.0.5", "iOS", true),
+    "nodekey:1": device("studio", "198.51.100.2", "macOS", true),
+    "nodekey:2": device("old-mini", "198.51.100.3", "macOS", false),
+    "nodekey:3": device("garden-pc", "198.51.100.9", "windows", true),
+    "nodekey:4": device("attic", "198.51.100.4", "linux", true),
+    "nodekey:5": device("pocket", "198.51.100.5", "iOS", true),
   },
 });
 const grouped = () =>
