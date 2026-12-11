@@ -38,6 +38,8 @@ import type { IosHost } from "../src/host/index.ts";
 import { codeProblemWords, SETUP_CODE_WORDS } from "../src/presentation/connect-words.ts";
 import type { Runtime } from "../src/runtime.ts";
 import { setupCodeSelection, type SetupCodes } from "../src/setup-code.ts";
+import { keptMachine } from "../src/kept-machine.ts";
+import { READS_STORE } from "../src/reads-store.ts";
 
 /** A dotted address from its parts: test spellings, never a real computer's. */
 const dotted = (...parts: (string | number)[]) => parts.join(".");
@@ -49,9 +51,18 @@ const host = vi.hoisted(() => ({
   forgetFails: false,
   /** What the next Keychain delete waits on, once. */
   forgetHeld: undefined as Promise<void> | undefined,
+  /** The phone's settings (UserDefaults). */
+  settings: new Map<string, unknown>(),
 }));
 
-vi.mock("react-native", () => ({ Settings: { get: () => undefined, set: () => {} } }));
+vi.mock("react-native", () => ({
+  Settings: {
+    get: (key: string) => host.settings.get(key),
+    set: (values: Record<string, unknown>) => {
+      for (const [key, value] of Object.entries(values)) host.settings.set(key, value);
+    },
+  },
+}));
 vi.mock("../src/host/index.ts", () => {
   const storage: KeyValueStore = {
     get: async () => null,
@@ -543,6 +554,46 @@ describe("joining an engine by its link", () => {
       ios.simulator = true;
       host.session = null;
       host.opened = [];
+      vi.resetModules();
+    }
+  });
+
+  it("names the machine on a relaunch as its last hello did; an old session with nothing kept goes by its host; Forget lets go of the name", async () => {
+    const first = codes();
+    expect(await redeem(first.setup, await newLink())).toBe("paired");
+    host.session = first.joined[0]!;
+    const launch = async () => (await import("../src/runtime.ts")).startRuntime();
+    const connected = (runtime: Runtime) =>
+      whenState(runtime.client.store, (state) => state.connection.status === "connected");
+    const runtime = await launch();
+    try {
+      expect(runtime.engineSession?.computer).toBe("127.0.0.1");
+      await connected(runtime);
+      await vi.waitFor(() => expect(keptMachine(READS_STORE, host.session!.id)).toBe("Garden Mac"));
+      // The Keychain keeps the session as it was: no name goes into it.
+      expect(Object.keys(host.session!).sort()).toEqual(["host", "id", "name", "token"]);
+      runtime.client.stop();
+
+      vi.resetModules();
+      const relaunched = await launch();
+      expect(relaunched.engineSession?.computer).toBe("Garden Mac");
+      relaunched.client.stop();
+
+      // Saved before names were kept: it loads, goes by its host, and connects.
+      host.settings.clear();
+      vi.resetModules();
+      const old = await launch();
+      expect(old.engineSession?.computer).toBe("127.0.0.1");
+      await connected(old);
+      await vi.waitFor(() => expect(keptMachine(READS_STORE, host.session!.id)).toBe("Garden Mac"));
+      const id = host.session!.id;
+      await old.engineSession!.forget();
+      expect(keptMachine(READS_STORE, id)).toBeNull();
+      (await import("../src/runtime.ts")).shownRuntime.get().client.stop();
+    } finally {
+      runtime.client.stop();
+      host.opened = [];
+      host.settings.clear();
       vi.resetModules();
     }
   });

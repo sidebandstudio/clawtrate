@@ -7,7 +7,7 @@ import {
   type ClawtrateState,
   type Transcript,
 } from "@clawtrate/core";
-import { engineMachine, gatewayTitle } from "../../../../packages/ui/src/format.ts";
+import { gatewayTitle } from "../../../../packages/ui/src/format.ts";
 import { detailText } from "../../../../packages/ui/src/strip-detail.ts";
 import { SIZE_TOKENS as S } from "../theme/tokens.ts";
 import { CONVERSATION_WORDS } from "./conversation-words.ts";
@@ -128,6 +128,8 @@ export function stripFor(
   state: ClawtrateState,
   phase: SyncPhase,
   taskKey: string | null,
+  /** On the engine, its machine's name (`phoneMachine`), told before any welcome. */
+  on?: string,
 ): Strip | null {
   const { connection, discovery } = state;
   const transcript = taskKey ? state.transcripts[taskKey] : undefined;
@@ -144,8 +146,8 @@ export function stripFor(
     case "error":
       return {
         tone: "danger",
-        text: `Can't reach ${engineMachine(connection) ?? gatewayTitle(connection)}`,
-        ...(!connection.gatewayName && !connection.engine && { short: "Can't reach the gateway" }),
+        text: `Can't reach ${on ?? gatewayTitle(connection)}`,
+        ...(!connection.gatewayName && on === undefined && { short: "Can't reach the gateway" }),
         more: connection.error?.message ?? "showing saved messages",
         action: "retry",
         countdown: false,

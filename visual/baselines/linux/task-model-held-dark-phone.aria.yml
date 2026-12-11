@@ -9,7 +9,6 @@
     - text: Today 5:37 PM
     - paragraph: Rotate the logs on every machine in the rack before the disks fill up again.
     - paragraph: Rotating logs on rack-2
-    - paragraph: Rack-1 is done. Rotating logs on rack-2 now.
     - group "Otto, thinking.": Thinking
     - status
   - button "Attach files"
