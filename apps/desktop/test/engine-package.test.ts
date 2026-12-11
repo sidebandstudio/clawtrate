@@ -76,7 +76,9 @@ import {
   signFeed,
 } from "../packaging/engine-sign.ts";
 import { gzipFixed, readAr, readTarGz, writeTar, type ReadEntry } from "../packaging/engine-tar.ts";
+import { engineDefines, enginePackage } from "../packaging/update-defines.ts";
 import {
+  engineFiles,
   SECRET_NAMES,
   SECURITY,
   Stop,
@@ -771,6 +773,31 @@ describe("an unsigned package", () => {
     // The desktop beta's own names on the same release stay its own.
     for (const name of ["feed.json", "SHA256SUMS", SIGNATURE_FILE])
       expect(existsSync(join(out, name)), name).toBe(false);
+  });
+
+  it("#438: packages a three-numbered version, which the app's build takes as its engine package", async () => {
+    const { root, deps } = world({ platform: "linux" });
+    await packageEngine(parseOptions(["--version", "0.2.0", "--unsigned"], root), deps);
+    const path = join(root, ".release/engine", "0.2.0", FEED_FILE);
+    const text = readFileSync(path, "utf8");
+    // The check the app's build makes of the staged feed (update-defines.ts).
+    const pkg = enginePackage(path, text, "0.2.0");
+    expect(pkg.version).toBe("0.2.0");
+    for (const target of TARGETS)
+      expect(pkg.files[target].url).toBe(
+        `https://github.com/sidebandstudio/clawtrate/releases/download/v0.2.0/clawtrate-engine-0.2.0-${target}.tar.gz`,
+      );
+    // What the main bundle carries, and what the release names beside the app's files.
+    const defined = engineDefines({
+      CLAWTRATE_ENGINE_VERSION: "0.2.0",
+      CLAWTRATE_ENGINE_FEED: path,
+    });
+    expect(defined.__CLAWTRATE_ENGINE_VERSION__).toBe('"0.2.0"');
+    expect(JSON.parse(JSON.parse(defined.__CLAWTRATE_ENGINE_PACKAGE__!))).toEqual(pkg);
+    expect(engineFiles("0.2.0").slice(0, 4)).toEqual(
+      TARGETS.map((target) => `clawtrate-engine-0.2.0-${target}.tar.gz`),
+    );
+    expect(() => enginePackage(path, text, "0.2.1")).toThrow("is not for version 0.2.1");
   });
 });
 

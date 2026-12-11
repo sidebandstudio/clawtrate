@@ -54,6 +54,9 @@ export const FIXTURE_BUILD = {
   commit: "0123456789abcdef0123456789abcdef01234567",
 } as const;
 
+/** The Beta build numbered with three numbers that `buildTrack=nightly&short=1` runs (F-561). */
+export const FIXTURE_SHORT_BETA = "0.2.2";
+
 /** A fixed host reading for the screenshot fixture. No transfer or clock runs here. */
 export function fixtureUpdates(params: URLSearchParams): DesktopUpdates {
   const runningTrack = params.get("buildTrack") === "nightly" ? "nightly" : "stable";
@@ -61,7 +64,7 @@ export function fixtureUpdates(params: URLSearchParams): DesktopUpdates {
   const short = params.get("short") === "1";
   const notes = short ? FIXTURE_SHORT_NOTES : FIXTURE_BETA_NOTES;
   const runningVersion =
-    runningTrack === "nightly" ? (short ? "0.2.2" : "0.1.0-beta.20261115.1") : "0.1.0";
+    runningTrack === "nightly" ? (short ? FIXTURE_SHORT_BETA : "0.1.0-beta.20261115.1") : "0.1.0";
   const selection = params.get("track") ?? runningTrack;
   const selectedTrack =
     params.get("tracks") === "nightly"
