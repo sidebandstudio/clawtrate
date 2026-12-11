@@ -2,7 +2,7 @@
 // instead of a development gateway. The real engine in a home of its own, its bots' agent
 // scripted, and an owner's secret made for this run alone.
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { WebSocket } from "ws";
@@ -74,6 +74,13 @@ export const ENGINE_DRAFT_REPLY =
 
 /** The job of a bot that answers each message with "Noted: " and the message. */
 export const ENGINE_NOTER = "Notes down what it is told.";
+/**
+ * The job of a bot whose every reply is a note in its folder's `memory`, the one its message names
+ * (`notes.md`, say), after `ENGINE_READ_STEPS`.
+ */
+export const ENGINE_READER = "Reads its notes back, word for word.";
+/** The commands each of its turns shows it ran, before it answers. */
+export const ENGINE_READ_STEPS = ["cat AGENTS.md", "ls"];
 
 /** A task's second message that has its bot hand over `HANDED`, a picture and a file. */
 export const ENGINE_HAND_OVER = "Send me the chart and the notes";
@@ -125,8 +132,8 @@ export const ENGINE_WORKER = "Shows its work in the garden.";
 export const ENGINE_WORKED =
   "I listed my folder and read my instructions. Both steps are shown above.";
 /** The job of a bot whose agent reads its instructions, then says so. */
-export const ENGINE_READER = "Reads up before it digs.";
-export const ENGINE_READ = "I read my instructions.";
+export const ENGINE_LOOKER = "Reads up before it digs.";
+export const ENGINE_LOOKED = "I read my instructions.";
 /** The job of a bot whose agent reads its instructions, then asks `ENGINE_BED` and waits. */
 export const ENGINE_WORK_ASKER = "Reads up, then asks which bed comes first.";
 export const ENGINE_BED = "Which bed should I water first?";
@@ -146,7 +153,7 @@ const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map
       ],
     ],
   ],
-  [ENGINE_READER, [[ran("read", "cat AGENTS.md", ENGINE_INSTRUCTIONS), say(ENGINE_READ)]]],
+  [ENGINE_LOOKER, [[ran("read", "cat AGENTS.md", ENGINE_INSTRUCTIONS), say(ENGINE_LOOKED)]]],
   [
     ENGINE_WORK_ASKER,
     [
@@ -274,6 +281,7 @@ class LookedAgent extends ScriptedAgent {
     if (own.includes(ENGINE_TALKER)) return this.#talker.openSession(input);
     if (own.includes(ENGINE_DRAFTER)) return this.#drafter.openSession(input);
     if (input !== undefined && own.includes(ENGINE_NOTER)) return noter(input);
+    if (input !== undefined && own.includes(ENGINE_READER)) return reader(input);
     const script = [...SCRIPTS].find(([job]) => own.includes(job));
     if (script) return new ScriptedAgent({ turns: script[1] }).openSession(input);
     const session = await super.openSession(input);
@@ -321,6 +329,29 @@ async function noter(input: OpenSessionInput): Promise<AgentSession> {
   const start = session.startTurn.bind(session);
   session.startTurn = (turn) => {
     turns.push([{ type: "say", pieces: [`Noted: ${turn.text.trim().split("\n").pop()}`] }]);
+    return start(turn);
+  };
+  return session;
+}
+
+/** A reader's session: each turn's script is made as the turn starts, from the file it names. */
+async function reader(input: OpenSessionInput): Promise<AgentSession> {
+  const turns: ScriptStep[][] = [];
+  const session = await new ScriptedAgent({ turns }).openSession(input);
+  const start = session.startTurn.bind(session);
+  session.startTurn = (turn) => {
+    const name = /[\w-]+\.md\b/.exec(turn.text)?.[0] ?? "notes.md";
+    const steps = ENGINE_READ_STEPS.map((title, i): ScriptStep => ({
+      type: "work",
+      id: `read-${turns.length}-${i}`,
+      kind: "command",
+      title,
+      status: "completed",
+    }));
+    turns.push([
+      ...steps,
+      { type: "say", pieces: [readFileSync(join(input.cwd, "memory", name), "utf8")] },
+    ]);
     return start(turn);
   };
   return session;
@@ -539,6 +570,27 @@ export function engineCommand(
   return asOwner(url, credential, (client) => client.command(name, payload));
 }
 
+/** Writes a new file in the bot's own folder, as the owner does on the computer. */
+export function engineFile(
+  url: string,
+  credential: string,
+  botId: string,
+  name: string,
+  text: string,
+) {
+  return asOwner(url, credential, (client) =>
+    client.call("bot.file.write", { botId, name, text, hash: null }),
+  );
+}
+
+/** Sends the task a message as its owner. */
+export function engineSend(url: string, credential: string, key: string, text: string) {
+  return asOwner(url, credential, async (_client, session) => {
+    await session.apply({ type: "openSession", key });
+    await session.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
+  });
+}
+
 /**
  * Starts a task for the bot with its first message, as the owner, and resolves with its key. A
  * `label` is its title; without one the engine names it.
@@ -599,6 +651,11 @@ export function engineSetPicture(url: string, credential: string, botId: string,
     });
     if (!confirmed) throw new Error("The engine didn't keep the bot's picture.");
   });
+}
+
+/** Sets the bot's model to `model`, which the engine takes whether or not its agent lists it. */
+export function engineModel(url: string, credential: string, botId: string, model: string) {
+  return asOwner(url, credential, (client) => client.command("bot.update", { botId, model }));
 }
 
 /**

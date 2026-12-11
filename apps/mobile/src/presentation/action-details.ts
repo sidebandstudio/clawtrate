@@ -28,6 +28,7 @@ import {
   formatJson,
   MAX_INDENT_DEPTH,
   moreWords,
+  rawPlace,
   RAW_WORDS,
 } from "../../../../packages/ui/src/cards/raw-format.ts";
 import { viewKeys } from "../../../../packages/ui/src/actions/view-state.ts";
@@ -439,12 +440,13 @@ export type ShownRaw =
 /**
  * What Raw shows, as the desktop's panel lays it out, from the scrubbed call and payload
  * (`rawContentOf` over `redactCall`, `redactRaw`, `redactStep`). The ids and times it adds of its
- * own are scrubbed too.
+ * own are scrubbed too. On the engine, its loading and failed words name the machine (`on`).
  */
-export function rawShown(raw: RawContent, redact: Redact): ShownRaw {
-  if (raw.state === "loading") return { state: "loading", text: RAW_WORDS.loading };
+export function rawShown(raw: RawContent, redact: Redact, on?: string): ShownRaw {
+  const place = rawPlace(on);
+  if (raw.state === "loading") return { state: "loading", text: place.loading };
   if (raw.state === "unavailable") return { state: "unavailable", text: redact(raw.reason) };
-  if (raw.state === "failed") return { state: "failed", text: RAW_WORDS.failed, retry: raw.retry };
+  if (raw.state === "failed") return { state: "failed", text: place.failed, retry: raw.retry };
   const parts: RawPart[] = [];
   const block = (label: string, value: unknown, danger = false, truncated = false) =>
     parts.push({ type: "block", label, text: formatJson(value), danger, truncated });

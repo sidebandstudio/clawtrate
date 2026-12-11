@@ -4,6 +4,7 @@ import { Pressable, View } from "react-native";
 import { thoughtRaw } from "../../../../packages/ui/src/actions/raw-content.ts";
 import { useView, viewKeys } from "../../../../packages/ui/src/actions/view-state.ts";
 import { rawShown } from "../presentation/action-details.ts";
+import { useMachine } from "../machine.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import type { ChatRow } from "../transcript.ts";
@@ -13,6 +14,7 @@ import { Button, Txt } from "./ui.tsx";
 
 function ThoughtRaw({ thought, cards }: { thought: Thought; cards: ActionCards }) {
   const { redact } = useRuntime();
+  const on = useMachine();
   // One reader per segment, so two missing payloads can be fetched and released independently.
   const [panels] = useState(() => new Map<string, RawPanel>());
   const raw = thoughtRaw(thought, {
@@ -32,7 +34,7 @@ function ThoughtRaw({ thought, cards }: { thought: Thought; cards: ActionCards }
     },
     [cards, panels],
   );
-  return <RawPanel raw={rawShown(raw.content, redact)} />;
+  return <RawPanel raw={rawShown(raw.content, redact, on)} />;
 }
 
 function RawDisclosure({

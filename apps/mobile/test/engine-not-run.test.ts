@@ -6,7 +6,14 @@
 // Every name and text is invented.
 
 import { randomUUID } from "node:crypto";
-import { AttachmentStore, validateAttachmentMeta } from "@clawtrate/core";
+import {
+  AttachmentStore,
+  emptyActivity,
+  newRun,
+  validateAttachmentMeta,
+  type Run,
+  type Transcript,
+} from "@clawtrate/core";
 import { createEngineSession } from "@clawtrate/engine-client";
 import { describe, expect, it } from "vitest";
 import {
@@ -17,6 +24,7 @@ import {
   until,
   type Peer,
 } from "../../../packages/engine-client/test/engine.ts";
+import { MODEL_REFUSED_LINE } from "../../../packages/engine/src/turns/runner.ts";
 import { endingRows, type TurnErrorRow } from "../src/presentation/endings.ts";
 
 type ScriptStep = Parameters<typeof engine>[0][number][number];
@@ -25,6 +33,9 @@ const FAIL: ScriptStep[] = [
   { type: "end", outcome: "failed", failure: { kind: "other", message: "It broke." } },
 ];
 const ANSWER: ScriptStep[] = [{ type: "say", pieces: ["Done."] }];
+const REFUSED: ScriptStep[] = [
+  { type: "end", outcome: "failed", failure: { kind: "model_refused" } },
+];
 
 /** The phone's store of a person's files, as its attach button keeps them. */
 class PhoneStore extends AttachmentStore {
@@ -128,5 +139,64 @@ describe("a failed turn's card on the engine, on iPhone", () => {
     expect(frames(me, "message.delete")).toEqual([]);
     await session.apply({ ...dismiss, stamp: stamp(me.client) });
     await until(me.client, () => persons(me, key).length === 0);
+  });
+});
+
+describe("a failed turn's card in the engine's words, on iPhone", () => {
+  it("says the engine's words for a model its agent wouldn't run, once, with no Details", async () => {
+    const { me, key, turn } = await failed([REFUSED], true);
+    const row = card(me, key, turn.id)!;
+    expect(row).toMatchObject({ reason: MODEL_REFUSED_LINE, details: null, raw: false });
+    // A gateway's card keeps its own reason, and the sentence behind Details.
+    expect(card(me, key, turn.id, false)).toMatchObject({
+      reason: "The model's provider refused the request.",
+      details: MODEL_REFUSED_LINE,
+    });
+  });
+
+  /** The card for `run` alone, on the engine or a gateway. */
+  const alone = (run: Run, engine: boolean) => {
+    const transcript = {
+      ...emptyActivity,
+      sessionKey: "task-1",
+      status: "ready",
+      items: [],
+      runs: [run],
+      error: null,
+      hasMore: false,
+    } as unknown as Transcript;
+    return endingRows(run, transcript, "Ada", true, [], engine ? "Garden Mac" : undefined).find(
+      (row): row is TurnErrorRow => row.kind === "turn-error",
+    )!;
+  };
+  const ended = (fields: Partial<Run>): Run => ({
+    ...newRun("run-1", { state: "running", origin: "local", bound: true }, 1_000),
+    outcomeKnown: true,
+    reportedStartAt: 1_000,
+    endedAt: 1_300,
+    ...fields,
+  });
+
+  it("words a turn stopped at the time limit as the engine's, and a gateway's as its own", () => {
+    const run = ended({ state: "stopped", turnLimit: 30 });
+    expect(alone(run, true)).toMatchObject({
+      title: "Ada's turn reached the time limit",
+      reason:
+        "Clawtrate stopped it at the turn time limit in Settings. Send a message to pick up where it left off.",
+    });
+    expect(alone(run, false)).toMatchObject({
+      title: "Ada's turn reached its 30 minute limit",
+      reason:
+        "Clawtrate stopped it at the Turn time limit in Settings, and the gateway confirmed. Send a message to pick up where it left off.",
+    });
+  });
+
+  it("offers no Raw on the engine; a gateway's card keeps it", () => {
+    const run = ended({
+      state: "failed",
+      error: { message: "", kind: "failed", raw: { holds: "chat-event", chars: 120 } },
+    });
+    expect(alone(run, true)).toMatchObject({ raw: false, rawEvent: false });
+    expect(alone(run, false)).toMatchObject({ raw: true, rawEvent: true });
   });
 });
