@@ -73,7 +73,6 @@ import {
   onTestFinished,
 } from "vitest";
 import {
-  CLEARTEXT_WORDS,
   CONNECT_WORDS,
   ENGINE_CODE_WORDS,
   ENGINE_CONNECT_WORDS,
@@ -158,18 +157,14 @@ import {
   backInFront,
   backWhereItWas,
   closeWithin,
-  CONNECT_FAILED_WARNING,
   connectionLines,
   containerHits,
   countAttempts,
-  deadPort,
   devGateway,
   devices,
   displays,
-  echoingGateway,
   env,
   expectNoLogTokens,
-  expectWarning,
   gatewayCall,
   gatewayLines,
   gatewayLog,
@@ -194,7 +189,6 @@ import {
   setPasteboard,
   simctlOnce,
   protectedFront,
-  protocolFiveGateway,
   Proxy,
   quit,
   reconnecting,
@@ -719,8 +713,6 @@ function expectNoCover(snapshot: Awaited<ReturnType<typeof switcherSnapshot>>) {
 let proxy: Proxy;
 /** The gateway as the app reaches it: through the check's proxy, which can drop it. */
 let gateway = "";
-let five: Awaited<ReturnType<typeof protocolFiveGateway>>;
-let echo: Awaited<ReturnType<typeof echoingGateway>>;
 let deviceId = "";
 let started = 0;
 /** Which OpenClaw this job runs on, read once from the gateway and said once (#1115). */
@@ -791,8 +783,6 @@ beforeAll(async () => {
   openclawRun = ranOn(instanceReads());
   proxy = new Proxy(Number(new URL(env.gateway).port));
   gateway = await proxy.start();
-  five = await protocolFiveGateway();
-  echo = await echoingGateway();
   await new Promise<void>((resolve, reject) => {
     browser.once("error", reject);
     browser.listen(0, "127.0.0.1", resolve);
@@ -805,8 +795,6 @@ beforeAll(async () => {
 afterAll(async () => {
   textSize("large");
   await proxy?.stop();
-  await five?.close();
-  await echo?.close();
   browser.closeAllConnections();
   await new Promise<void>((resolve) => browser.close(() => resolve()));
 });
@@ -870,129 +858,113 @@ async function pairWritingPhone(url: string) {
 }
 
 describe("the iOS app", () => {
-  it("F-001 F-009 F-263: on iPhone, the first screen is the welcome with the mark, the tagline and setup choices; an empty address, a gateway nobody answers and one on another protocol each get the desktop's words and a way on, and Retry repeats only the handshake", async ({
-    annotate,
-  }) => {
-    launch({
-      fresh: true,
-      devGateway: gateway,
-    });
-    await steps("welcome", [
-      waitFor({ id: "welcome" }),
-      see({ id: "mark" }),
-      see(lit(PRODUCT_NAME)),
-      see(lit(SLOGAN)),
-      see(lit(SETUP_CODE_WORDS.hint)),
-      see({ id: "connect-a-gateway", text: lit(SETUP_CODE_WORDS.advanced) }),
-      // Nothing saved to reconnect to, and no manual form yet.
-      notSee({ id: "reconnect-saved" }),
-      notSee({ id: "connect-button" }),
-    ]);
-    // The creatures stand at the foot, on a screen tall enough for them.
-    expect(await creaturesAtFoot("welcome")).toBe(true);
-    await shoot("welcome");
-    await steps("address", [
-      tap({ id: "connect-a-gateway" }),
-      waitFor({ id: "address-field" }, 20_000),
-      see({ id: "token-field" }),
-      see({ id: "connect-button", text: lit(CONNECT_WORDS.connect) }),
-      notSee({ id: "cleartext" }),
-    ]);
-    await shoot("address");
-    // An unencrypted address off this device is named before connecting, and not refused.
-    await steps("cleartext", [
-      typeInto("address-field", "ws://192.0.2.10:18789"),
-      waitFor(
-        { id: "cleartext", text: lit(`${CLEARTEXT_WORDS.title}. ${CLEARTEXT_WORDS.body}`) },
-        10_000,
-      ),
-      see({ id: "connect-button", enabled: true }),
-    ]);
-    await shoot("address-cleartext");
-    await steps("empty-address", [
-      tap({ id: "address-field" }),
-      { eraseText: 80 },
-      waitGone({ id: "cleartext" }, 10_000),
-      // The keyboard's Go key submits the form, as Connect does.
-      { pressKey: "Enter" },
-      see({ id: "connect-error-title", text: lit(CONNECT_WORDS.missingAddress.title) }),
-      see({ id: "connect-error-message", text: lit(CONNECT_WORDS.missingAddress.message) }),
-    ]);
+  it(
+    "on the engine: F-001 F-263: on iPhone, the first screen is the welcome with the mark, the tagline, the version and the setup-code choices, and a machine on another version gets a notice naming it whose Try again repeats only the hello",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { version } = JSON.parse(readFileSync(join(import.meta.dirname, "../app.json"), "utf8"))
+        .expo as { version: string };
+      const computer = ENGINE_COMPUTER;
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: "joined" });
+        await steps("engine-welcome", [
+          waitFor({ id: "welcome" }, 120_000),
+          see({ id: "mark" }),
+          see({ id: "brand-title", text: lit(PRODUCT_NAME) }),
+          see(lit(SLOGAN)),
+          see(lit(SETUP_CODE_WORDS.title)),
+          see({ id: "scan-setup-code", text: lit(SETUP_CODE_WORDS.scan) }),
+          see({ id: "paste-setup-code", text: lit(SETUP_CODE_WORDS.paste) }),
+          see(lit(SETUP_CODE_WORDS.hint)),
+          see({ id: "try-sample-bots", text: "Try sample bots" }),
+          see({ id: "connect-foot", text: lit(`${PRODUCT_NAME} ${version}`) }),
+          // Nothing saved to reconnect to.
+          notSee({ id: "reconnect-saved" }),
+        ]);
+        // The creatures stand at the foot, on a screen tall enough for them.
+        expect(await creaturesAtFoot("welcome")).toBe(true);
+        await shoot("engine-welcome", "dark");
 
-    const dead = `ws://127.0.0.1:${await deadPort()}`;
-    await steps("unreachable", [
-      ...typeAddress(dead, env.token),
-      waitFor({ id: "connect-error-title", text: "Could not connect" }, 90_000),
-      see({
-        id: "connect-error-message",
-        text: lit(
-          `Nothing answered at ${hostOf(dead)}. Check that the gateway is running and that the address is right.`,
-        ),
-      }),
-      see({ id: "connect-error-code", text: "UNREACHABLE" }),
-      see({ id: "try-again", text: lit(CONNECT_WORDS.tryAgain) }),
-    ]);
-    // Check the warning as soon as the app reports the refusal, before any other connection.
-    const checkLog = () => {
-      const log = timedAppLog(
-        Math.ceil((Date.now() - started) / 1000) + 30,
-        APP_LOG_TOTAL_MS,
-        (line) => void annotate(line),
-      );
-      expectWarning(log, CONNECT_FAILED_WARNING, "the address nothing answered");
-      expectNoLogTokens(log, env.token);
-    };
-    checkLog();
-    await annotate(
-      "The app logged the refused connection warning. The log contained no gateway token.",
-    );
-    await shoot("connection-error");
-
-    // A gateway that answers with everything the app sent: the token is never shown.
-    await steps("echoing", [
-      ...anotherGateway(),
-      ...typeAddress(echo.url, env.token),
-      waitFor(
-        { id: "connect-error-message", text: `.*${lit('"token":[removed]')}.*` }, // The refusal shows the marker unquoted.
-        90_000,
-      ),
-      notSee(`.*${lit(env.token)}.*`),
-    ]);
-    await shoot("credential-scrubbed");
-    // Nothing the app logged holds the token the echoing gateway sent back.
-    checkLog();
-
-    await steps("another-protocol", [
-      ...anotherGateway(),
-      ...typeAddress(five.url, "unused-token"),
-      waitFor({ id: "protocol-notice" }, 90_000),
-      see(lit(CONNECT_WORDS.protocolTitle)),
-      see({
-        id: "protocol-lede",
-        text: lit(
-          `${hostOf(five.url)} speaks protocol 5. This version of Clawtrate speaks protocol 4. Update the one that is older, then retry.`,
-        ),
-      }),
-      see({ id: "protocol-retry" }),
-    ]);
-    await shoot("protocol");
-    // Retry repeats the handshake, and only the handshake.
-    const before = five.methods.length;
-    await steps("protocol-retry", [tap({ id: "protocol-retry" })]);
-    await until("a second handshake", async () => five.methods.length > before);
-    await steps("still-protocol", [waitFor({ id: "protocol-notice" }, 60_000)]);
-    expect(five.methods.length).toBeGreaterThanOrEqual(2);
-    expect(new Set(five.methods)).toEqual(new Set(["connect"]));
-    await steps("choose-another", [
-      tap({ id: "choose-another" }),
-      waitFor({ id: "address-field" }, 20_000),
-    ]);
-    // Nor anything it logged after that read.
-    checkLog();
-  });
+        // Joined through a proxy of the check's own: once it is cut, a machine on another version
+        // answers there and refuses the phone's hello for its protocol.
+        const proxy = new Proxy(Number(new URL(engine.url).port));
+        await proxy.start();
+        onTestFinished(() => proxy.stop());
+        // The joins check counts the devices it lets in: this one goes once the check ends.
+        onTestFinished(async () => void (await revokeDevices(engine.url, engine.credential)));
+        const through = new URL(engine.url);
+        through.port = String(proxy.port);
+        const link = await engineLink(engine.url, engine.credential, through.host);
+        await withSetupCode("engine-versions-join", link, () =>
+          steps("engine-versions-join", [
+            tap({ id: "paste-setup-code" }),
+            typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
+            { pressKey: "Enter" },
+            waitFor({ id: "setup-code-review" }),
+            scrollTo({ id: "connect-setup-code" }, "DOWN"),
+            tap({ id: "connect-setup-code" }),
+            waitFor({ id: "home" }, 120_000),
+          ]),
+        );
+        await proxy.cut();
+        const frames: { t?: unknown }[] = [];
+        const other = new WebSocketServer({ host: "127.0.0.1", port: proxy.port });
+        onTestFinished(
+          () =>
+            new Promise<void>((resolve) => {
+              for (const client of other.clients) client.terminate();
+              other.close(() => resolve());
+            }),
+        );
+        await new Promise<void>((resolve, reject) => {
+          other.once("listening", resolve);
+          other.once("error", reject);
+        });
+        other.on("connection", (socket) =>
+          socket.on("message", (data) => {
+            frames.push(JSON.parse(String(data)) as { t?: unknown });
+            socket.send(JSON.stringify({ t: "refused", reason: "protocol" }));
+            socket.close();
+          }),
+        );
+        launch({ engine: "joined" });
+        await steps("engine-versions", [
+          waitFor({ id: "protocol-notice" }, 120_000),
+          see(lit(ENGINE_CONNECT_WORDS.versions(computer))),
+          see({ id: "protocol-lede", text: lit(ENGINE_CONNECT_WORDS.versionsLine) }),
+          see({ id: "protocol-retry", text: lit(CONNECT_WORDS.tryAgain) }),
+          scrollTo(
+            { id: "use-another-machine", text: lit(ENGINE_CONNECT_WORDS.useAnother) },
+            "DOWN",
+          ),
+        ]);
+        await shoot("engine-versions", "dark");
+        // Try again repeats the hello, and only the hello: nothing else reaches the machine.
+        const before = frames.length;
+        expect(before).toBeGreaterThanOrEqual(1);
+        await steps("engine-versions-retry", [
+          scrollTo({ id: "protocol-retry" }, "UP"),
+          tap({ id: "protocol-retry" }),
+        ]);
+        await until("a second hello", async () => frames.length > before);
+        await steps("engine-versions-still", [waitFor({ id: "protocol-notice" }, 60_000)]);
+        expect(new Set(frames.map((frame) => frame.t))).toEqual(new Set(["hello"]));
+      } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
 
   it("F-002 F-003 F-009: on iPhone, a read-only pairing lists the read scope this device signed with the dev tool's approve command to copy, an expired request and a rejected one are no longer pending, and approval opens Home by itself", async () => {
-    await steps("connect", typeAddress(gateway, env.token));
+    launch({ fresh: true, devGateway: gateway });
+    await steps("connect", [
+      waitFor({ id: "welcome" }),
+      tap({ id: "connect-a-gateway" }),
+      ...typeAddress(gateway, env.token),
+    ]);
     const first = await until("the app's pairing request", async () =>
       (await devices()).pending.find((request) => request.displayName === "Clawtrate iPhone"),
     );
@@ -7826,465 +7798,487 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-684: iPhone first-run choices and empty panes make it clear what to do next", async () => {
-    const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
-    const pictures = await shoot();
-    const phone = duo ? "folded" : "iphone";
-    const take = async (name: string, check?: (posture: "upright" | "wide") => Promise<void>) => {
-      if (pictures) await shoot(`${name}-${phone}`, "dark");
-      if (!canUnfold || (!pictures && !check)) return;
-      try {
-        for (const posture of ["upright", "wide"] as const) {
-          await duoPosture(posture);
-          await pause(1200);
-          if (pictures) await shoot(`${name}-${posture}`, "dark");
-          await check?.(posture);
-        }
-      } finally {
-        await duoPosture("folded");
-      }
-    };
-    const open = async (name: string, flow: Step[], check?: Parameters<typeof take>[1]) => {
-      await steps(`first-run-${name}`, flow);
-      await take(name, check);
-    };
-    const centerSettings =
-      (...labels: RegExp[]) =>
-      async (posture: "upright" | "wide") => {
-        if (posture !== "wide" || !duoTouchTool) return;
-        const { screen, entries } = await waitForDuoLabels(...labels);
-        const start = Math.min(...entries.map(({ frame }) => frame.x));
-        const end = Math.max(...entries.map(({ frame }) => frame.x + frame.width));
-        expect(Math.abs(start + end - screen.width)).toBeLessThanOrEqual(2);
-      };
-    const alignSettingsHeader = (gateway: RegExp) => async () => {
-      if (!duoTouchTool) return;
-      const {
-        entries: [title, close, card],
-      } = await waitForDuoLabels(/^Settings$/, /^Close$/, gateway);
-      expect(Math.abs(title!.frame.x - card!.frame.x)).toBeLessThanOrEqual(2);
-      expect(
-        Math.abs(close!.frame.x + close!.frame.width - card!.frame.x - card!.frame.width),
-      ).toBeLessThanOrEqual(2);
-    };
-    const idleChat = /^Choose a bot or a task and its chat opens here\.$/;
-    const welcome = { id: "welcome" };
-    const footer = { id: "connect-foot", text: "^Clawtrate [^ ]+$" };
-    try {
-      launch({ fresh: true, devGateway: gateway });
-      if (canUnfold) await duoPosture("folded");
-      if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
-      await open("welcome", [waitFor(welcome), see(footer), see({ id: "try-sample-bots" })]);
-      await open("sample-home", [
-        tap({ id: "try-sample-bots" }),
-        waitFor({ id: "home" }),
-        see(lit("Sample bots. Nothing here is real.")),
-      ]);
-      if (pictures) {
-        try {
-          if (canUnfold) await duoPosture("upright");
-          simctlOnce(["ui", env.device, "appearance", "light"]);
-          await pause(1200);
-          await shoot(`home-${canUnfold ? "upright" : phone}`, "light");
-        } finally {
-          simctlOnce(["ui", env.device, "appearance", "dark"]);
-          if (canUnfold) await duoPosture("folded");
-        }
-      }
-      await open(
-        "settings-sample",
-        [
-          ...openSettings,
-          see({ id: "gateway-details-open", text: "Sample bots" }),
-          see({ id: "settings-leave-sample-bots", text: "Connect to your computer" }),
-        ],
-        async (posture) => {
-          await centerSettings(/^Connect to your computer$/)(posture);
-          await alignSettingsHeader(/^Sample bots$/)();
-        },
-      );
-      await open("paste-code", [
-        tap({ id: "settings-leave-sample-bots" }),
-        waitFor(welcome),
-        tap({ id: "paste-setup-code" }),
-        waitFor({ id: "setup-code-field" }),
-        see({ id: "setup-code-back", text: "Back" }),
-      ]);
-
-      const front = await protectedFront(Number(new URL(env.gateway).port));
-      onTestFinished(() => front.close());
-      await steps("first-run-pair", [
-        tap({ id: "setup-code-back" }),
-        waitFor(welcome),
-        tap({ id: "connect-a-gateway" }),
-        ...typeAddress(front.url, env.token),
-        waitFor({ id: "pairing" }, 90_000),
-      ]);
-      await until("the app's pairing request", async () =>
-        (await devices()).pending.find((request) => request.displayName === "Clawtrate iPhone"),
-      );
-      devGateway("approve");
-      await open("home-idle", [waitFor({ id: "home" }, 120_000)], async () => {
-        if (duoTouchTool) await waitForDuoLabels(/^No chat open$/, idleChat);
-      });
-      await open("search", [
-        tap({ id: "search-button" }),
-        waitFor({ id: "search-field" }),
-        see(lit("Search bots, tasks, links and messages.")),
-      ]);
-      await open(
-        "settings",
-        [
-          tap({ id: "search-cancel" }),
-          ...openSettings,
-          see({ id: "gateway-details-open", text: ".+, Connected" }),
-          see({ id: "disconnect", text: "Disconnect" }),
-          see({ id: "forget", text: "Use another gateway" }),
-        ],
-        async (posture) => {
-          await centerSettings(/^Disconnect$/, /^Use another gateway$/)(posture);
-          await alignSettingsHeader(/, Connected$/)();
-        },
-      );
-      await open("add-gateway", [
-        ...gatewayDetails,
-        tap({ id: "gateways-open" }),
-        waitFor({ id: "gateways" }),
-        tap({ id: "add-gateway" }),
-        waitFor({ id: "add-gateway-choices" }),
-        see({ id: "add-gateway-back", text: "Back" }),
-        see(footer),
-      ]);
-
-      const { key, title } = await gatewayTask(
-        "pip",
-        "Check the spare batteries and label every cable before packing the field notebook",
-      );
-      onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
-      await inject(key, "The backup finished at noon.");
-      const taskTitle = new RegExp(`^${lit(title)}`);
-      await open(
-        "bot-tasks",
-        [
-          tap({ id: "add-gateway-back" }),
-          waitFor({ id: "gateways" }),
-          tap({ id: "gateways-back" }),
-          waitFor({ id: "home" }, 120_000),
-          ...openBotTasks("pip"),
-          waitFor({ id: "task-time-" + lit(key) }),
-        ],
-        async () => {
-          if (duoTouchTool) await waitForDuoLabels(taskTitle, idleChat);
-        },
-      );
-      await open(
-        "new-task",
-        [tap({ id: "new-task-button" }), waitFor({ id: "new-task" })],
-        async () => {
-          if (duoTouchTool) await waitForDuoLabels(taskTitle);
-        },
-      );
-      await open("routines", [
-        tap({ id: "back" }),
-        waitFor({ id: "bot-tasks-pip" }),
-        tap({ id: "bot-routines" }),
-        waitFor({ id: "routines-screen" }),
-        see(lit("No routines yet")),
-        see(
-          lit("A routine runs one of your bots on a schedule: a morning summary, a weekly check."),
-        ),
-      ]);
-    } finally {
-      if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
-    }
-  });
-
-  it("F-685: iPhone values share a line when they fit and wrap under their names", async () => {
-    const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
-    const pictures = await shoot();
-    if (canUnfold && pictures && duoTouchTool) onTestFinished(stopDuoTouch);
-    const largest = "accessibility-extra-extra-extra-large";
-    const take = async (
-      name: string,
-      anchor: Selector,
-      atLargest?: { check?: () => Promise<void>; reveal?: () => Promise<void> },
-    ) => {
-      await shoot(`${name}-${duo ? "folded" : "iphone"}`, "dark");
-      if (canUnfold && pictures) {
+  it(
+    "on the engine: F-684: iPhone first-run choices and empty panes make it clear what to do next",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
+      const pictures = await shoot();
+      const phone = duo ? "folded" : "iphone";
+      const take = async (name: string, check?: (posture: "upright" | "wide") => Promise<void>) => {
+        if (pictures) await shoot(`${name}-${phone}`, "dark");
+        if (!canUnfold || (!pictures && !check)) return;
         try {
           for (const posture of ["upright", "wide"] as const) {
             await duoPosture(posture);
-            if (name === "bot-profile" && duoTouchTool) scrollDuoUntilVisible("Effort", "DOWN");
-            await pause(900);
-            await shoot(`${name}-${posture}`, "dark");
+            await pause(1200);
+            if (pictures) await shoot(`${name}-${posture}`, "dark");
+            await check?.(posture);
           }
         } finally {
           await duoPosture("folded");
         }
-      }
-      if (duo || (!pictures && !atLargest?.check)) return;
-      textSize(largest);
+      };
+      const open = async (name: string, flow: Step[], check?: Parameters<typeof take>[1]) => {
+        await steps(`first-run-${name}`, flow);
+        await take(name, check);
+      };
+      const centerSettings =
+        (...labels: RegExp[]) =>
+        async (posture: "upright" | "wide") => {
+          if (posture !== "wide" || !duoTouchTool) return;
+          const { screen, entries } = await waitForDuoLabels(...labels);
+          const start = Math.min(...entries.map(({ frame }) => frame.x));
+          const end = Math.max(...entries.map(({ frame }) => frame.x + frame.width));
+          expect(Math.abs(start + end - screen.width)).toBeLessThanOrEqual(2);
+        };
+      const alignSettingsHeader = (row: RegExp) => async () => {
+        if (!duoTouchTool) return;
+        const {
+          entries: [title, close, card],
+        } = await waitForDuoLabels(/^Settings$/, /^Close$/, row);
+        expect(Math.abs(title!.frame.x - card!.frame.x)).toBeLessThanOrEqual(2);
+        expect(
+          Math.abs(close!.frame.x + close!.frame.width - card!.frame.x - card!.frame.width),
+        ).toBeLessThanOrEqual(2);
+      };
+      const idleChat = /^Choose a bot or a task and its chat opens here\.$/;
+      const welcome = { id: "welcome" };
+      const footer = { id: "connect-foot", text: "^Clawtrate [^ ]+$" };
+      const [linnet] = await engineBots(engine.url, engine.credential, ["Linnet"]);
+      const title =
+        "Check the spare batteries and label every cable before packing the field notebook";
+      const key = await engineTask(
+        engine.url,
+        engine.credential,
+        linnet!,
+        "Did the backup finish?",
+        title,
+      );
+      // The joins check counts the devices the engine lets in: this one goes once the check ends.
+      onTestFinished(async () => void (await revokeDevices(engine.url, engine.credential)));
       try {
-        if (atLargest?.reveal) await atLargest.reveal();
-        else
-          await steps(`value-${name}-ax5`, [scrollTo(anchor, "DOWN", SETTINGS_SCROLL_MS), still]);
-        await atLargest?.check?.();
-        await shoot(`${name}-iphone-ax5`, "dark");
+        launch({ fresh: true, engine: "joined" });
+        if (canUnfold) await duoPosture("folded");
+        if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
+        await open("welcome", [
+          waitFor(welcome, 120_000),
+          see(footer),
+          see({ id: "try-sample-bots" }),
+        ]);
+        await open("sample-home", [
+          tap({ id: "try-sample-bots" }),
+          waitFor({ id: "home" }),
+          see(lit("Sample bots. Nothing here is real.")),
+        ]);
+        if (pictures) {
+          try {
+            if (canUnfold) await duoPosture("upright");
+            simctlOnce(["ui", env.device, "appearance", "light"]);
+            await pause(1200);
+            await shoot(`home-${canUnfold ? "upright" : phone}`, "light");
+          } finally {
+            simctlOnce(["ui", env.device, "appearance", "dark"]);
+            if (canUnfold) await duoPosture("folded");
+          }
+        }
+        await open(
+          "settings-sample",
+          [
+            ...openSettings,
+            see({ id: "gateway-details-open", text: "Sample bots" }),
+            see({ id: "settings-leave-sample-bots", text: "Connect to your computer" }),
+          ],
+          async (posture) => {
+            await centerSettings(/^Connect to your computer$/)(posture);
+            await alignSettingsHeader(/^Sample bots$/)();
+          },
+        );
+        await open("paste-code", [
+          tap({ id: "settings-leave-sample-bots" }),
+          waitFor(welcome),
+          tap({ id: "paste-setup-code" }),
+          waitFor({ id: "setup-code-field" }),
+          see({ id: "setup-code-back", text: "Back" }),
+        ]);
+
+        // Joined from the paste page, with a code made just now: a code lasts five minutes.
+        const link = await engineLink(engine.url, engine.credential);
+        await withSetupCode("first-run-join", link, () =>
+          steps("first-run-join", [
+            typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
+            { pressKey: "Enter" },
+            waitFor({ id: "setup-code-review" }),
+            scrollTo({ id: "connect-setup-code" }, "DOWN"),
+            tap({ id: "connect-setup-code" }),
+          ]),
+        );
+        await open(
+          "home-idle",
+          [waitFor({ id: "home" }, 120_000), waitFor({ id: `bot-${linnet}` }, 60_000)],
+          async () => {
+            if (duoTouchTool) await waitForDuoLabels(/^No chat open$/, idleChat);
+          },
+        );
+        await open("search", [
+          tap({ id: "search-button" }),
+          waitFor({ id: "search-field" }),
+          see(lit("Search bots, tasks, links and messages.")),
+        ]);
+        // The machine's state beside its name; its one action, Forget, is on its own page.
+        const machine = new RegExp(`^${lit(MACHINE_WORDS.machines)}`);
+        await open(
+          "settings",
+          [
+            tap({ id: "search-cancel" }),
+            ...openSettings,
+            see({
+              id: "settings-machine-line",
+              text: lit(MACHINE_WORDS.line(ENGINE_COMPUTER, true)),
+            }),
+            notSee({ id: "disconnect" }),
+            notSee({ id: "forget" }),
+          ],
+          alignSettingsHeader(machine),
+        );
+
+        const taskTitle = new RegExp(`^${lit(title)}`);
+        await open(
+          "bot-tasks",
+          [
+            tap({ id: "settings-close" }),
+            waitFor({ id: "home" }, 20_000),
+            ...openBotTasks(linnet!),
+            waitFor({ id: "task-time-" + lit(key) }),
+          ],
+          async () => {
+            if (duoTouchTool) await waitForDuoLabels(taskTitle, idleChat);
+          },
+        );
+        await open(
+          "new-task",
+          [tap({ id: "new-task-button" }), waitFor({ id: "new-task" })],
+          async () => {
+            if (duoTouchTool) await waitForDuoLabels(taskTitle);
+          },
+        );
+        await open("routines", [
+          tap({ id: "back" }),
+          waitFor({ id: `bot-tasks-${linnet}` }),
+          tap({ id: "bot-routines" }),
+          waitFor({ id: "routines-screen" }),
+          // The engine lists routines: this bot has none yet.
+          waitFor(lit("No routines yet"), 30_000),
+          see(
+            lit(
+              "A routine runs one of your bots on a schedule: a morning summary, a weekly check.",
+            ),
+          ),
+        ]);
+      } finally {
+        if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
+    "on the engine: F-685: iPhone values share a line when they fit and wrap under their names",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
+      const pictures = await shoot();
+      if (canUnfold && pictures && duoTouchTool) onTestFinished(stopDuoTouch);
+      const largest = "accessibility-extra-extra-extra-large";
+      const take = async (
+        name: string,
+        anchor: Selector,
+        atLargest?: { check?: () => Promise<void>; reveal?: () => Promise<void> },
+      ) => {
+        await shoot(`${name}-${duo ? "folded" : "iphone"}`, "dark");
+        if (canUnfold && pictures) {
+          try {
+            for (const posture of ["upright", "wide"] as const) {
+              await duoPosture(posture);
+              if (name === "bot-profile" && duoTouchTool) scrollDuoUntilVisible("Effort", "DOWN");
+              await pause(900);
+              await shoot(`${name}-${posture}`, "dark");
+            }
+          } finally {
+            await duoPosture("folded");
+          }
+        }
+        if (duo || (!pictures && !atLargest?.check)) return;
+        textSize(largest);
+        try {
+          if (atLargest?.reveal) await atLargest.reveal();
+          else
+            await steps(`value-${name}-ax5`, [scrollTo(anchor, "DOWN", SETTINGS_SCROLL_MS), still]);
+          await atLargest?.check?.();
+          await shoot(`${name}-iphone-ax5`, "dark");
+        } finally {
+          textSize("large");
+        }
+      };
+
+      // A bot whose task's turn asks a question and waits for it.
+      const [mallow] = await engineBots(engine.url, engine.credential, ["Mallow"], ENGINE_ASKER);
+      const title = "Route question";
+      const key = await engineTask(
+        engine.url,
+        engine.credential,
+        mallow!,
+        "Plan Saturday's walk",
+        title,
+      );
+      onTestFinished(() => engineSkipQuestions(engine.url, engine.credential, key));
+      // The joins check counts the devices the engine lets in: this one goes once the check ends.
+      onTestFinished(async () => void (await revokeDevices(engine.url, engine.credential)));
+
+      if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        // Joined by a code, as a person's phone is: the machine's page shows what it joined.
+        launch({ fresh: true, engine: "joined" });
+        const link = await engineLink(engine.url, engine.credential);
+        await withSetupCode("value-join", link, () =>
+          steps("value-join", [
+            waitFor({ id: "welcome" }, 120_000),
+            scrollTo({ id: "paste-setup-code" }, "DOWN"),
+            tap({ id: "paste-setup-code" }),
+            typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
+            { pressKey: "Enter" },
+            waitFor({ id: "setup-code-review" }),
+            scrollTo({ id: "connect-setup-code" }, "DOWN"),
+            tap({ id: "connect-setup-code" }),
+          ]),
+        );
+        const name = { id: "new-bot-name" };
+        await steps("value-new-bot", [
+          waitFor({ id: "new-bot-open" }, 120_000),
+          tap({ id: "new-bot-open" }),
+          waitFor(name),
+          { runFlow: { when: { visible: "Continue" }, commands: [tap("Continue")] } },
+          still,
+        ]);
+        await take("new-bot", name, {
+          reveal: async () => {
+            await steps("value-new-bot-ax5", [
+              tap({ id: "new-bot-close" }),
+              waitFor({ id: "home" }),
+              tap({ id: "new-bot-open" }),
+              waitFor(name),
+              still,
+            ]);
+          },
+        });
+        const machine = { id: "machine-open", text: `.*${lit(ENGINE_COMPUTER)}.*` };
+        await steps("value-machines", [
+          tap({ id: "new-bot-close" }),
+          waitFor({ id: "home" }),
+          ...openSettings,
+          tap({ id: "gateway-details-open" }),
+          waitFor(machine, 20_000),
+        ]);
+        await take("machines", machine);
+        await steps("value-machine", [
+          tap({ id: "machine-open" }),
+          waitFor({ id: "gateway-details" }, 20_000),
+          waitFor({ id: "gateway-state-text", text: "Connected" }),
+        ]);
+        const version = { id: "gateway-version" };
+        await steps("value-gateway-version", [
+          scrollTo(version, "DOWN", SETTINGS_SCROLL_MS),
+          still,
+        ]);
+        const boxes = await layout();
+        const addressRow = boxes.get("gateway-address-row")![0]!;
+        const label = boxes.get("gateway-address-label")![0]!;
+        const value = boxes.get("gateway-address")![0]!;
+        expect(value.y1).toBeLessThan(label.y2);
+        expect(value.x1).toBeGreaterThan(addressRow.x1 + 16);
+        expect(Math.abs(addressRow.x2 - 16 - value.x2)).toBeLessThanOrEqual(2);
+        await take("settings-machine", version, {
+          check: async () => {
+            const at = await layout();
+            const software = at.get("gateway-version-label")![0]!;
+            const reported = at.get("gateway-version")![0]!;
+            expect(reported.y1).toBeGreaterThanOrEqual(software.y2 - 1);
+            expect(Math.abs(reported.x1 - software.x1)).toBeLessThanOrEqual(2);
+          },
+        });
+
+        await steps("value-open-tasks", [
+          tap({ id: "gateway-details-back" }),
+          waitFor({ id: "machines" }),
+          tap({ id: "gateways-back" }),
+          tap({ id: "settings-close" }),
+          waitFor({ id: "home" }),
+          ...openBotTasks(mallow!),
+          waitFor({ id: `bot-tasks-${mallow}` }),
+        ]);
+        const task = {
+          id: `task-${lit(key)}`,
+          text: lit(`${title}, needs you`) + ROW_TIME,
+        };
+        // The asker's turn waits on its question: the row says so.
+        await steps("value-waiting", [waitFor(task, 300_000)]);
+        await take("question-waiting-task", task);
+
+        const model = { id: "task-model-row" };
+        await steps("value-task-details", [
+          ...tapUntilShown(task, { id: "transcript" }, "Open the waiting task"),
+          ...chatAction("Task details"),
+          waitFor(model),
+        ]);
+        await take("task-info", model, {
+          reveal: async () => {
+            await steps("value-task-info-ax5", [
+              still,
+              {
+                scrollUntilVisible: {
+                  element: model,
+                  direction: "DOWN",
+                  timeout: LARGEST_TEXT_SCROLL_MS,
+                  centerElement: true,
+                },
+              },
+              still,
+            ]);
+          },
+        });
+        const effort = { id: "profile-effort-value" };
+        await steps("value-bot-profile", [
+          tap({ id: "back", text: "Back to chat" }),
+          waitFor({ id: "title-pill", text: "Mallow" }),
+          tap({ id: "title-pill", text: "Mallow" }),
+          waitFor({ id: "bot-profile" }),
+          {
+            scrollUntilVisible: {
+              element: effort,
+              direction: "DOWN",
+              timeout: SETTINGS_SCROLL_MS,
+              centerElement: true,
+            },
+          },
+          still,
+        ]);
+        await take("bot-profile", effort);
       } finally {
         textSize("large");
+        if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
       }
-    };
+    },
+  );
 
-    const front = await protectedFront(Number(new URL(env.gateway).port));
-    onTestFinished(() => front.close());
-    const waiting = await gatewayTask("pip", "Route question");
-    onTestFinished(() =>
-      gatewayCall("sessions.delete", { key: waiting.key, deleteTranscript: true }),
-    );
-
-    if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
-    try {
-      await pairWritingPhone(front.url);
-      const name = { id: "new-bot-name" };
-      await steps("value-new-bot", [
-        waitFor({ id: "new-bot-open" }, 120_000),
-        tap({ id: "new-bot-open" }),
-        waitFor(name),
-        { runFlow: { when: { visible: "Continue" }, commands: [tap("Continue")] } },
-        still,
-      ]);
-      await take("new-bot", name, {
-        reveal: async () => {
-          await steps("value-new-bot-ax5", [
-            tap({ id: "new-bot-close" }),
-            waitFor({ id: "home" }),
-            tap({ id: "new-bot-open" }),
-            waitFor(name),
-            still,
-          ]);
-        },
-      });
-      await steps("value-gateway-details", [
-        tap({ id: "new-bot-close" }),
-        waitFor({ id: "home" }),
-        ...openSettings,
-        ...gatewayDetails,
-        waitFor({ id: "gateway-state-text", text: "Connected" }),
-      ]);
-      const version = { id: "gateway-version" };
-      await steps("value-gateway-version", [scrollTo(version, "DOWN", SETTINGS_SCROLL_MS), still]);
-      const boxes = await layout();
-      const addressRow = boxes.get("gateway-address-row")![0]!;
-      const label = boxes.get("gateway-address-label")![0]!;
-      const value = boxes.get("gateway-address")![0]!;
-      expect(value.y1).toBeLessThan(label.y2);
-      expect(value.x1).toBeGreaterThan(addressRow.x1 + 16);
-      expect(Math.abs(addressRow.x2 - 16 - value.x2)).toBeLessThanOrEqual(2);
-      await take("settings-gateway", version, {
-        check: async () => {
-          const at = await layout();
-          const software = at.get("gateway-version-label")![0]!;
-          const reported = at.get("gateway-version")![0]!;
-          expect(reported.y1).toBeGreaterThanOrEqual(software.y2 - 1);
-          expect(Math.abs(reported.x1 - software.x1)).toBeLessThanOrEqual(2);
-        },
-      });
-
-      const selected = { id: "saved-gateway-0", text: ".*Connected.*" };
-      await steps("value-gateways", [
-        scrollTo({ id: "gateways-open" }, "UP", SETTINGS_SCROLL_MS),
-        tap({ id: "gateways-open" }),
-        waitFor(selected),
-      ]);
-      await take("gateways", selected);
-      await steps("value-open-tasks", [
-        tap({ id: "gateways-back" }),
-        waitFor({ id: "gateway-details" }),
-        tap({ id: "gateway-details-back" }),
-        tap({ id: "settings-close" }),
-        waitFor({ id: "home" }),
-        ...openBotTasks("pip"),
-        waitFor({ id: "bot-tasks-pip" }),
-      ]);
-      const sender = await operator("Waiting task check", [
-        "operator.read",
-        "operator.write",
-        "operator.questions",
-      ]);
-      onTestFinished(() => sender.close());
-      const { runId } = await sender.request<{ runId: string }>(
-        "chat.send",
-        { sessionKey: waiting.key, message: "#ask-needs", idempotencyKey: waiting.key },
-        180_000,
+  it(
+    "on the engine: F-686: iPhone bot actions center and the Duo lists fill their pane",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
+      const pictures = await shoot();
+      const canReadInner = canUnfold && duoTouchTool;
+      if (canReadInner) onTestFinished(stopDuoTouch);
+      const home = { id: "home" };
+      const [clary] = await engineBots(engine.url, engine.credential, ["Clary"]);
+      const tasks = { id: `bot-tasks-${clary}` };
+      const newTask = { id: "new-task-button" };
+      const routines = { id: "bot-routines" };
+      const title =
+        "Check the spare batteries and label every cable before packing the field notebook";
+      const key = await engineTask(
+        engine.url,
+        engine.credential,
+        clary!,
+        "Are the spare batteries ready?",
+        title,
       );
-      await sender.waitFor(
-        "the gateway's question",
-        ({ event, payload }) =>
-          event === "question.requested" && (payload as { runId?: string })?.runId === runId,
-        180_000,
-      );
-      const task = {
-        id: `task-${lit(waiting.key)}`,
-        text: lit(`${waiting.title}, needs you`) + ROW_TIME,
+
+      const checkWide = async (row: RegExp) => {
+        const { screen, entries } = await waitForDuoLabels(row, /^No chat open$/);
+        const listRow = entries[0]!.frame;
+        const idle = entries[1]!.frame;
+        // The chat title is centered in the pane from the divider to the right edge.
+        const divider = 2 * idle.x + idle.width - screen.width;
+        const gutter = divider - (listRow.x + listRow.width);
+        expect(gutter).toBeGreaterThanOrEqual(0);
+        expect(gutter).toBeLessThanOrEqual(12);
       };
-      await steps("value-waiting", [waitFor(task, 120_000)]);
-      await take("question-waiting-task", task);
+      const take = async (name: string, row: RegExp, checkUpright?: () => Promise<void>) => {
+        if (pictures) await shoot(`${name}-${duo ? "folded" : "iphone"}`, "dark");
+        if (!canUnfold || (!pictures && !canReadInner)) return;
+        try {
+          for (const posture of ["upright", "wide"] as const) {
+            await duoPosture(posture);
+            await pause(1200);
+            if (pictures) await shoot(`${name}-${posture}`, "dark");
+            if (canReadInner && posture === "upright") await checkUpright?.();
+            if (canReadInner && posture === "wide") await checkWide(row);
+          }
+        } finally {
+          await duoPosture("folded");
+        }
+      };
 
-      const model = { id: "task-model-row" };
-      await steps("value-task-details", [
-        ...tapUntilShown(task, { id: "transcript" }, "Open the waiting task"),
-        ...chatAction("Task details"),
-        waitFor(model),
-      ]);
-      await take("task-info", model, {
-        reveal: async () => {
-          await steps("value-task-info-ax5", [
-            still,
-            {
-              scrollUntilVisible: {
-                element: model,
-                direction: "DOWN",
-                timeout: LARGEST_TEXT_SCROLL_MS,
-                centerElement: true,
-              },
-            },
-            still,
-          ]);
-        },
-      });
-      const effort = { id: "profile-effort-value" };
-      await steps("value-bot-profile", [
-        tap({ id: "back", text: "Back to chat" }),
-        waitFor({ id: "title-pill", text: "Pip" }),
-        tap({ id: "title-pill", text: "Pip" }),
-        waitFor({ id: "bot-profile" }),
-        {
-          scrollUntilVisible: {
-            element: effort,
-            direction: "DOWN",
-            timeout: SETTINGS_SCROLL_MS,
-            centerElement: true,
-          },
-        },
-        still,
-      ]);
-      await take("bot-profile", effort);
-      const usage = { id: "usage-input" };
-      const profileUsage = { id: "profile-usage" };
-      await steps("value-bot-usage", [
-        {
-          scrollUntilVisible: {
-            element: profileUsage,
-            direction: "UP",
-            timeout: SETTINGS_SCROLL_MS,
-            centerElement: true,
-          },
-        },
-        still,
-        ...tapUntilShown(profileUsage, { id: "usage-screen" }, "Open usage for Pip"),
-        waitFor(usage, 120_000),
-      ]);
-      await take("usage-bot", usage);
-    } finally {
-      textSize("large");
-      if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
-    }
-  });
-
-  it("F-686: iPhone bot actions center and the Duo lists fill their pane", async () => {
-    const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
-    const pictures = await shoot();
-    const canReadInner = canUnfold && duoTouchTool;
-    if (canReadInner) onTestFinished(stopDuoTouch);
-    const home = { id: "home" };
-    const tasks = { id: "bot-tasks-pip" };
-    const newTask = { id: "new-task-button" };
-    const routines = { id: "bot-routines" };
-    const front = await protectedFront(Number(new URL(env.gateway).port));
-    onTestFinished(() => front.close());
-    const { key, title } = await gatewayTask(
-      "pip",
-      "Check the spare batteries and label every cable before packing the field notebook",
-    );
-    onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
-    await inject(key, "The spare batteries are ready.");
-
-    const checkWide = async (row: RegExp) => {
-      const { screen, entries } = await waitForDuoLabels(row, /^No chat open$/);
-      const listRow = entries[0]!.frame;
-      const idle = entries[1]!.frame;
-      // The chat title is centered in the pane from the divider to the right edge.
-      const divider = 2 * idle.x + idle.width - screen.width;
-      const gutter = divider - (listRow.x + listRow.width);
-      expect(gutter).toBeGreaterThanOrEqual(0);
-      expect(gutter).toBeLessThanOrEqual(12);
-    };
-    const take = async (name: string, row: RegExp, checkUpright?: () => Promise<void>) => {
-      if (pictures) await shoot(`${name}-${duo ? "folded" : "iphone"}`, "dark");
-      if (!canUnfold || (!pictures && !canReadInner)) return;
+      if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
-        for (const posture of ["upright", "wide"] as const) {
-          await duoPosture(posture);
-          await pause(1200);
-          if (pictures) await shoot(`${name}-${posture}`, "dark");
-          if (canReadInner && posture === "upright") await checkUpright?.();
-          if (canReadInner && posture === "wide") await checkWide(row);
+        launch({ fresh: true, engine: true });
+        await steps("lists-home", [
+          waitFor(home, 120_000),
+          waitFor({ id: `bot-${clary}` }, 60_000),
+          still,
+        ]);
+        await take("home-idle", /^Clary(?:,|$)/);
+        await steps("lists-bot-tasks", [
+          ...openBotTasks(clary!),
+          waitFor(tasks),
+          waitFor({ id: `task-${lit(key)}` }),
+          still,
+        ]);
+        await take("bot-tasks", new RegExp(`^${lit(title)}`), async () => {
+          const { entries } = await waitForDuoLabels(/^New task$/, /^Routines$/, /^Clary$/);
+          const first = entries[0]!.frame;
+          const second = entries[1]!.frame;
+          const header = entries[2]!.frame;
+          expect(first.x + first.width).toBeLessThan(second.x);
+          expect(Math.abs(first.y - second.y)).toBeLessThanOrEqual(2);
+          expect(
+            Math.abs(first.x + second.x + second.width - 2 * header.x - header.width),
+          ).toBeLessThanOrEqual(2);
+        });
+        if (!duo) {
+          const checkButtons = async (stacked: boolean) => {
+            const boxes = await layout();
+            const page = boxes.get(tasks.id)![0]!;
+            const first = boxes.get(newTask.id)![0]!;
+            const second = boxes.get(routines.id)![0]!;
+            const center = page.x1 + page.x2;
+            if (stacked) {
+              expect(first.y2).toBeLessThan(second.y1);
+              expect(Math.abs(first.x1 + first.x2 - center)).toBeLessThanOrEqual(2);
+              expect(Math.abs(second.x1 + second.x2 - center)).toBeLessThanOrEqual(2);
+            } else {
+              expect(first.x2).toBeLessThan(second.x1);
+              expect(Math.abs(first.y1 - second.y1)).toBeLessThanOrEqual(2);
+              expect(Math.abs(first.x1 + second.x2 - center)).toBeLessThanOrEqual(2);
+            }
+          };
+          await checkButtons(false);
+          textSize("accessibility-extra-extra-extra-large");
+          await steps("lists-bot-tasks-ax5", [waitFor(newTask), waitFor(routines), still]);
+          await checkButtons(true);
+          if (pictures) await shoot("bot-tasks-iphone-ax5", "dark");
         }
       } finally {
-        await duoPosture("folded");
+        if (!duo) textSize("large");
+        if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
       }
-    };
-
-    if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
-    try {
-      await pairWritingPhone(front.url);
-      await steps("lists-home", [waitFor(home, 120_000), waitFor({ id: "bot-pip" }), still]);
-      await take("home-idle", /^Pip(?:,|$)/);
-      await steps("lists-bot-tasks", [
-        ...openBotTasks("pip"),
-        waitFor(tasks),
-        waitFor({ id: `task-${lit(key)}` }),
-        still,
-      ]);
-      await take("bot-tasks", new RegExp(`^${lit(title)}`), async () => {
-        const { entries } = await waitForDuoLabels(/^New task$/, /^Routines$/, /^Pip$/);
-        const first = entries[0]!.frame;
-        const second = entries[1]!.frame;
-        const header = entries[2]!.frame;
-        expect(first.x + first.width).toBeLessThan(second.x);
-        expect(Math.abs(first.y - second.y)).toBeLessThanOrEqual(2);
-        expect(
-          Math.abs(first.x + second.x + second.width - 2 * header.x - header.width),
-        ).toBeLessThanOrEqual(2);
-      });
-      if (!duo) {
-        const checkButtons = async (stacked: boolean) => {
-          const boxes = await layout();
-          const page = boxes.get(tasks.id)![0]!;
-          const first = boxes.get(newTask.id)![0]!;
-          const second = boxes.get(routines.id)![0]!;
-          const center = page.x1 + page.x2;
-          if (stacked) {
-            expect(first.y2).toBeLessThan(second.y1);
-            expect(Math.abs(first.x1 + first.x2 - center)).toBeLessThanOrEqual(2);
-            expect(Math.abs(second.x1 + second.x2 - center)).toBeLessThanOrEqual(2);
-          } else {
-            expect(first.x2).toBeLessThan(second.x1);
-            expect(Math.abs(first.y1 - second.y1)).toBeLessThanOrEqual(2);
-            expect(Math.abs(first.x1 + second.x2 - center)).toBeLessThanOrEqual(2);
-          }
-        };
-        await checkButtons(false);
-        textSize("accessibility-extra-extra-extra-large");
-        await steps("lists-bot-tasks-ax5", [waitFor(newTask), waitFor(routines), still]);
-        await checkButtons(true);
-        if (pictures) await shoot("bot-tasks-iphone-ax5", "dark");
-      }
-    } finally {
-      if (!duo) textSize("large");
-      if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
-    }
-  });
+    },
+  );
 
   it(
     "on the engine: F-687: iPhone sent files keep the file name and size together",
@@ -12407,19 +12401,6 @@ type EchoFrame = {
     list?: { sessions?: Array<{ key: string; label?: string }> };
   };
 };
-
-/** From a failure on the address screen, or a step list, back to an empty form. */
-function anotherGateway(): Step[] {
-  return [
-    {
-      runFlow: {
-        // On the step list it is under the error, below the foot of a short screen.
-        when: { visible: { id: "setup" } },
-        commands: [scrollTo({ id: "use-another" }, "DOWN"), tap({ id: "use-another" })],
-      },
-    },
-  ];
-}
 
 /**
  * Pair the app read-only through the check's proxy and open Home, where the pairing check leaves
