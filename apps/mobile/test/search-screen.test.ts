@@ -50,8 +50,7 @@ vi.mock("react-native", async () => {
     Text: "Text",
     ScrollView: "ScrollView",
     Pressable: "Pressable",
-    KeyboardAvoidingView: "KeyboardAvoidingView",
-    Keyboard: { addListener: () => ({ remove: () => {} }) },
+    Keyboard: { addListener: () => ({ remove: () => {} }), metrics: () => undefined },
     TextInput: forwardRef<unknown, object>((props, ref) =>
       createElement("TextInput", { ...props, ref }),
     ),
@@ -349,6 +348,9 @@ describe("the search screen", () => {
     expect(all(renderer, "search-empty")).toEqual([]);
     // The phone's own groups at once, and the gateway not asked yet.
     expect(options(renderer)).toEqual(["Bot Otto"]);
+    // With a query typed, the results keep the keyboard's room too (#2209).
+    const padding = renderer.root.findByType(KeyboardPadding);
+    expect(padding.findAll((node) => node === one(renderer, "search-results"))).toHaveLength(1);
     expect(gateway.calls("sessions.search")).toEqual([]);
     expect(textOf(one(renderer, "search-status"))).toBe("Searching…");
     await act(() => sleep(PAUSE_MS + 50));

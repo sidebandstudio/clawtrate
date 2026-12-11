@@ -25,6 +25,7 @@ const LIMIT = `${MAX_CHAT_FILE_BYTES / 1_048_576} MB`;
 
 export const BOT_FILE_WORDS = {
   unreadable: "The gateway didn't hand this file over, so it can't be saved.",
+  unreadableHere: "This file didn't come through, so it can't be saved.",
   tooLarge: `Too large to save here: Clawtrate saves files up to ${LIMIT}.`,
   /** The iPhone reads a gateway's files only over https (`host/fetch.ts`). */
   cannotLoad: "This connection can't load the file from the gateway. A wss:// address can.",
@@ -57,7 +58,12 @@ export const canLoadHere = (engine: boolean, gatewayUrl: string | null): boolean
   engine || canLoadFiles(gatewayUrl);
 
 /** The row for `file` in `phase`, at a connection that can (or can't) load files. */
-export function botFileView(file: ChatFile, phase: BotFilePhase, canLoad: boolean): BotFileView {
+export function botFileView(
+  file: ChatFile,
+  phase: BotFilePhase,
+  canLoad: boolean,
+  engine = false,
+): BotFileView {
   const W = BOT_FILE_WORDS;
   const still = (state: BotFileView["state"], note: string): BotFileView => ({
     state,
@@ -65,7 +71,8 @@ export function botFileView(file: ChatFile, phase: BotFilePhase, canLoad: boolea
     action: null,
     busy: false,
   });
-  if (file.artifactId === null) return still("unreadable", W.unreadable);
+  if (file.artifactId === null)
+    return still("unreadable", engine ? W.unreadableHere : W.unreadable);
   if (phase.status === "too-large" || isTooLargeToSave(file.sizeBytes))
     return still("too-large", W.tooLarge);
   if (!canLoad) return still("cannot-load", W.cannotLoad);

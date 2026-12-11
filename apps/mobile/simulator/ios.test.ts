@@ -81,6 +81,7 @@ import {
   CLEARTEXT_WORDS,
   CONNECT_WORDS,
   ENGINE_CODE_WORDS,
+  ENGINE_CONNECT_WORDS,
   pairingLede,
   PRODUCT_NAME,
   scopeWords,
@@ -103,7 +104,7 @@ import { rowTime } from "../../../packages/ui/src/format.ts";
 import { costValue, deviceTimeZone, full } from "../../../packages/ui/src/usage/words.ts";
 import { reactionName } from "../../../packages/ui/src/message-words.ts";
 import { DETAIL_SHOWN_CHARS, detailText } from "../../../packages/ui/src/strip-detail.ts";
-import { addressWords, SETTINGS_WORDS } from "../src/presentation/gateway-state.ts";
+import { addressWords, MACHINE_WORDS, SETTINGS_WORDS } from "../src/presentation/gateway-state.ts";
 import { WebSocket, WebSocketServer } from "ws";
 import { decodePng, encodePng } from "../../../tools/brand/src/png.ts";
 import { checkPicture, pictureInHistory } from "./bot-pictures.ts";
@@ -193,7 +194,6 @@ import {
   moves,
   near,
   notSee,
-  openSystemSettings,
   openclaw,
   operator,
   relay,
@@ -288,7 +288,6 @@ import {
 } from "./engine-fixture.ts";
 import { linkOnSimulator, opensInSafari, SAFARI } from "./link-tap.ts";
 import { instanceReads, ranOn } from "./openclaw-version.ts";
-import { coverWhileBlocked } from "./switcher-block.ts";
 import { checkNameSaves } from "./profile-rename.ts";
 import { checkPictureSaves, pictureRelay } from "./profile-picture.ts";
 
@@ -629,33 +628,33 @@ const openConversationSettings = [
  */
 const SHARE_SHEET_MS = 180_000;
 
-function expectSwitcherCover({
-  data,
-  width,
-  height,
-}: Awaited<ReturnType<typeof switcherSnapshot>>) {
+/**
+ * How far a switcher snapshot is from the privacy cover: its pixels off the background, at the
+ * mark's rounded edge and inside the mark. Null when its corner is neither cover background.
+ */
+function fromCover({ data, width, height }: Awaited<ReturnType<typeof switcherSnapshot>>) {
   // SplashBoard can save either appearance's snapshot.
   const corner = [data[0]!, data[1]!, data[2]!];
   const bg = [rgb(LIGHT.bg), rgb(DARK.bg)].find((color) => near(corner, color, 4));
-  if (!bg) throw new Error("The snapshot corner does not match either cover background.");
+  if (!bg) return null;
   const mark = decodePng(readFileSync(join(import.meta.dirname, "../assets/logo-mark.png")));
   const left = Math.floor((width - mark.width) / 2);
   const top = Math.floor((height - mark.height) / 2);
   // UIKit rounds the 56-point mark with a 16-point corner radius.
   const radius = (16 / 56) * mark.width;
-  let backgroundMismatch = 0;
-  let edgeMismatch = 0;
-  let markMismatch = 0;
+  let background = 0;
+  let edge = 0;
+  let inMark = 0;
   for (let i = 0; i < data.length; i += 4) {
     const color = [data[i]!, data[i + 1]!, data[i + 2]!];
     const x = ((i / 4) % width) - left;
     const y = Math.floor(i / 4 / width) - top;
     if (data[i + 3] !== 255) {
-      backgroundMismatch += 1;
+      background += 1;
       continue;
     }
     if (x < 0 || y < 0 || x >= mark.width || y >= mark.height) {
-      if (!near(color, bg, 4)) backgroundMismatch += 1;
+      if (!near(color, bg, 4)) background += 1;
       continue;
     }
     const offset = (y * mark.width + x) * 4;
@@ -663,10 +662,10 @@ function expectSwitcherCover({
     const cornerY = Math.max(radius - y - 0.5, y + 0.5 - (mark.height - radius), 0);
     const distance = Math.hypot(cornerX, cornerY) - radius;
     if (distance >= 2) {
-      if (!near(color, bg, 4)) backgroundMismatch += 1;
+      if (!near(color, bg, 4)) background += 1;
       continue;
     }
-    const delta = bg.map((background, channel) => mark.data[offset + channel]! - background);
+    const delta = bg.map((value, channel) => mark.data[offset + channel]! - value);
     const alpha = mark.data[offset + 3]! / 255;
     if (distance > -2) {
       // UIKit varies the coverage of antialiased edges. Fit one alpha for all
@@ -677,17 +676,29 @@ function expectSwitcherCover({
         0,
       );
       const coverage = contrast === 0 ? 0 : Math.max(0, Math.min(alpha, projection / contrast));
-      const blended = bg.map((background, channel) => background + delta[channel]! * coverage);
-      if (!near(color, blended, 16)) edgeMismatch += 1;
+      const blended = bg.map((value, channel) => value + delta[channel]! * coverage);
+      if (!near(color, blended, 16)) edge += 1;
       continue;
     }
-    const blended = bg.map((background, channel) => background + delta[channel]! * alpha);
-    if (!near(color, blended, 16)) markMismatch += 1;
+    const blended = bg.map((value, channel) => value + delta[channel]! * alpha);
+    if (!near(color, blended, 16)) inMark += 1;
   }
-  expect(backgroundMismatch).toBe(0);
-  expect(edgeMismatch).toBe(0);
+  return { background, edge, inMark, markPixels: mark.width * mark.height };
+}
+
+function expectSwitcherCover(snapshot: Awaited<ReturnType<typeof switcherSnapshot>>) {
+  const off = fromCover(snapshot);
+  if (!off) throw new Error("The snapshot corner does not match either cover background.");
+  expect(off.background).toBe(0);
+  expect(off.edge).toBe(0);
   // The snapshot's colour conversion can change a few pixels inside the mark.
-  expect(markMismatch).toBeLessThan(mark.width * mark.height * 0.002);
+  expect(off.inMark).toBeLessThan(off.markPixels * 0.002);
+}
+
+/** The snapshot shows the app, not the cover: far more than the mark differs from a blank page. */
+function expectNoCover(snapshot: Awaited<ReturnType<typeof switcherSnapshot>>) {
+  const off = fromCover(snapshot);
+  if (off) expect(off.background).toBeGreaterThan(snapshot.width * snapshot.height * 0.01);
 }
 
 let proxy: Proxy;
@@ -760,7 +771,6 @@ const browser = createServer((req, res) => {
   res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
   res.end("Clawtrate link check");
 });
-const switcherProbe = new WebSocketServer({ server: browser });
 
 beforeAll(async () => {
   keepAppWarnings();
@@ -789,8 +799,6 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  for (const socket of switcherProbe.clients) socket.terminate();
-  await new Promise<void>((resolve) => switcherProbe.close(() => resolve()));
   textSize("large");
   await proxy?.stop();
   await five?.close();
@@ -864,7 +872,6 @@ describe("the iOS app", () => {
     launch({
       fresh: true,
       devGateway: gateway,
-      switcherProbePort: Number(new URL(browserUrl).port),
     });
     await steps("welcome", [
       waitFor({ id: "welcome" }),
@@ -1134,69 +1141,6 @@ describe("the iOS app", () => {
     });
     return tap({ point });
   };
-
-  it("on iPhone, the app switcher covers Settings: gateway details stay private while JavaScript is blocked", async ({
-    annotate,
-  }) => {
-    await steps("settings-before-block", [
-      waitFor({ id: "home" }, 30_000),
-      ...openSettings,
-      ...gatewayDetails,
-      see({ id: "gateway-address", text: lit(addressWords(gateway)) }),
-    ]);
-
-    /** Block JavaScript for `holdMs`, send the app to the background, and read the snapshot. */
-    const blockAndLeave = async (holdMs: number) => {
-      // The newest socket: the app opens another when one closes while it is away.
-      const js = await until("the Simulator JS probe", async () =>
-        [...switcherProbe.clients].at(-1),
-      );
-      let blocked: { startedAt: number; unblockAt: number } | undefined;
-      let resumed = false;
-      js.on("message", (message) => {
-        const text = String(message);
-        if (text === "resumed") resumed = true;
-        else blocked = JSON.parse(text) as typeof blocked;
-      });
-      js.send(`block ${holdMs}`);
-      const { startedAt, unblockAt } = await until("the JS callback to block", async () => blocked);
-      const backgroundedAt = Date.now();
-      expect(backgroundedAt).toBeGreaterThanOrEqual(startedAt);
-      openSystemSettings();
-      // A snapshot is in time until the block ends, and one up to a minute after that, or after the
-      // launch returns if that is later, is still read, to say how late it was.
-      const snapshotMs = Math.max(0, unblockAt - Date.now()) + 60_000;
-      const snapshot = await switcherSnapshot(backgroundedAt, snapshotMs);
-      return { startedAt, unblockAt, snapshot, resumed: () => resumed };
-    };
-    /** Bring the app back to the front and wait for its block to end. */
-    const backAfter = async ({ unblockAt, resumed }: Awaited<ReturnType<typeof blockAndLeave>>) => {
-      activate();
-      const resumeTimeout = Math.max(0, unblockAt - Date.now()) + 30_000;
-      await until(
-        "the blocked JS callback to return",
-        async () => resumed() || null,
-        resumeTimeout,
-      );
-    };
-
-    const compared = await coverWhileBlocked(blockAndLeave, {
-      again: async (late) => {
-        await backAfter(late);
-        await steps("settings-before-block-again", [waitFor({ id: "gateway-details" }, 20_000)]);
-      },
-      cover: expectSwitcherCover,
-      annotate,
-    });
-
-    await backAfter(compared);
-    await steps("settings-after-block", [
-      waitFor({ id: "gateway-details" }, 20_000),
-      see({ id: "gateway-address", text: lit(addressWords(gateway)) }),
-      tap({ id: "settings-close" }),
-      waitFor({ id: "home" }, 20_000),
-    ]);
-  });
 
   it("F-015 F-017 F-019 F-562: on iPhone, Home lists the Main Bot first, then other bots by latest activity with their avatar, name, label, preview and time", async () => {
     const listed = await gatewayCall<{
@@ -3282,7 +3226,7 @@ describe("the iOS app", () => {
         ...gatewayDetails,
         waitFor({ id: "reconnect", text: "Reconnect" }),
       ]);
-      launch({ devGateway: gateway, switcherProbePort: Number(new URL(browserUrl).port) });
+      launch({ devGateway: gateway });
       await steps("gateway-name-relaunch", [
         waitFor({ id: "reconnect-saved", text: lit(`Reconnect to ${name}`) }),
         tap({ id: "connect-gateways" }),
@@ -10762,23 +10706,52 @@ describe("the iOS app", () => {
   };
 
   it(
-    "on the engine: on iPhone, the app switcher shows the privacy cover after leaving Home",
+    "on the engine: on iPhone, the app switcher shows Home and covers a setup code",
     { tags: ["engine"] },
     async ({ annotate }) => {
       if (!env.engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
-      launch({ fresh: true, engine: true });
-      await steps("engine-switcher-home", [waitFor({ id: "home" }, 120_000)]);
-      // The app switcher's picture of the app is the cover: the background and the mark.
-      const left = leaving();
-      await steps("engine-to-home-screen", [{ pressKey: "home" }]);
-      expectSwitcherCover(await switcherSnapshot(left.since));
-      const noProcess = activate({ checked: true });
-      // When Home doesn't show, the device is asked why, and a running app is launched once more.
-      await backInFront((name) => steps(name, [waitFor({ id: "home" }, 30_000)]), {
-        ...left,
-        noProcess,
-        annotate,
-      });
+      const shots = await shoot();
+      try {
+        for (const appearance of shots ? (["light", "dark"] as const) : (["light"] as const)) {
+          if (shots) simctlOnce(["ui", env.device, "appearance", appearance]);
+          launch({ fresh: true, engine: true });
+          await steps(`engine-switcher-home-${appearance}`, [waitFor({ id: "home" }, 120_000)]);
+          // Home holds nothing private, so the switcher's picture is Home itself (#2185).
+          const fromHome = leaving();
+          await steps(`engine-switcher-leave-home-${appearance}`, [{ pressKey: "home" }]);
+          const home = await switcherSnapshot(fromHome.since);
+          expectNoCover(home);
+          await shoot("switcher-home", appearance, home.path);
+          // When Home doesn't show, the device is asked why, and a running app is launched once more.
+          await backInFront((name) => steps(name, [waitFor({ id: "home" }, 30_000)]), {
+            ...fromHome,
+            noProcess: activate({ checked: true }),
+            annotate,
+          });
+          // A phone that hasn't joined yet pastes its code on Welcome's paste page.
+          launch({ fresh: true, engine: "joined" });
+          await steps(`engine-switcher-code-open-${appearance}`, [
+            waitFor({ id: "welcome" }, 120_000),
+            scrollTo({ id: "paste-setup-code" }, "DOWN"),
+            tap({ id: "paste-setup-code" }),
+            waitFor({ id: "setup-code-field" }),
+          ]);
+          // A setup code is a credential, so its page is covered before iOS saves the picture.
+          const fromCode = leaving();
+          await steps(`engine-switcher-code-${appearance}`, [{ pressKey: "home" }]);
+          const code = await switcherSnapshot(fromCode.since);
+          expectSwitcherCover(code);
+          await shoot("switcher-setup-code", appearance, code.path);
+          // Leaving ends the code attempt, so the app comes back to Welcome.
+          await backInFront((name) => steps(name, [waitFor({ id: "welcome" }, 30_000)]), {
+            ...fromCode,
+            noProcess: activate({ checked: true }),
+            annotate,
+          });
+        }
+      } finally {
+        if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
     },
   );
 
@@ -11926,6 +11899,11 @@ describe("the iOS app", () => {
           // Its look is on this page too: the starter creature is kept.
           tap({ id: "new-bot-next" }),
           waitFor({ id: "new-bot-create", text: "Create and set up" }, 60_000),
+          // The engine has no gateway to choose an account.
+          notSee({ id: "new-bot-gateway-choice" }),
+        ]);
+        await shoot("engine-new-bot-account-default", "dark");
+        await steps("engine-new-bot-create", [
           tap(".*Codex.*"),
           tap({ id: "new-bot-create", text: "Create and set up" }),
           waitGone({ id: "new-bot" }, 120_000),
@@ -12516,20 +12494,19 @@ describe("the iOS app", () => {
           ]);
           await steps(`engine-join-settings-${tag}`, [
             ...openSettings,
-            see({ text: SETTINGS_WORDS.computer }),
-            see({ id: "gateway-details-open", text: `.*${lit(computer)}.*` }),
-            scrollTo({ id: "forget-computer", text: lit(ENGINE_CODE_WORDS.forget) }, "DOWN"),
-            see({ id: "disconnect" }),
+            see({ id: "settings-machine-line", text: lit(MACHINE_WORDS.line(computer, true)) }),
+            notSee({ id: "disconnect" }),
             notSee({ id: "forget" }),
           ]);
           if (tag === "default") await shoot("engine-settings-computer", "dark");
-          // The page behind the row, in the computer's own words.
+          // Machines, then the machine's own page, named for it.
           await steps(`engine-join-settings-page-${tag}`, [
-            scrollTo({ id: "gateway-details-open" }, "UP"),
             tap({ id: "gateway-details-open" }),
+            waitFor({ id: "machine-open", text: `.*${lit(computer)}.*` }, 20_000),
+            tap({ id: "machine-open" }),
             waitFor({ id: "gateway-details" }, 20_000),
-            see({ id: "gateway-details-heading", text: lit(SETTINGS_WORDS.computer) }),
-            see({ id: "gateways-open", text: `.*${lit(SETTINGS_WORDS.computers)}.*` }),
+            see({ id: "gateway-details-heading", text: lit(computer) }),
+            notSee({ id: "gateways-open" }),
           ]);
           await shoot(`engine-settings-computer-page-${tag}`, "dark");
           await steps(`engine-join-settings-facts-${tag}`, [
@@ -12537,7 +12514,7 @@ describe("the iOS app", () => {
             scrollTo({ id: "gateway-version-label", text: lit(SETTINGS_WORDS.version) }, "DOWN"),
             scrollTo({ id: "gateway-device", text: "iPhone 17" }, "DOWN"),
             scrollTo({ id: "engine-access", text: "Everything" }, "DOWN"),
-            scrollTo({ id: "forget-computer", text: lit(ENGINE_CODE_WORDS.forget) }, "DOWN"),
+            scrollTo({ id: "forget-computer", text: lit(MACHINE_WORDS.forget(computer)) }, "DOWN"),
             notSee({ id: "granted-scopes" }),
           ]);
           // Removed on the computer: the phone says so and dials no more.
@@ -12629,6 +12606,128 @@ describe("the iOS app", () => {
       }
     },
   );
+
+  it(
+    "on the engine: connecting, can't reach and Machines: the phone names its machine while it connects and while it can't reach it, Use another machine opens a code's screen and keeps it, Try now reconnects, and Settings › Machines lists it with Forget's confirm",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const [ada] = await engineBots(engine.url, engine.credential, ["Ada"]);
+      const computer = ENGINE_COMPUTER;
+      // Joined through a proxy of the check's own: cut, the machine can't be reached.
+      const proxy = new Proxy(Number(new URL(engine.url).port));
+      await proxy.start();
+      onTestFinished(() => proxy.stop());
+      const through = new URL(engine.url);
+      through.port = String(proxy.port);
+      // Named by its code until the engine says its name. `silent` never answers: connecting.
+      const named = through.hostname;
+      const silent = createServer();
+      onTestFinished(() => void silent.close());
+      const release = () => {
+        silent.closeAllConnections();
+        return new Promise((resolve) => silent.close(resolve));
+      };
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        for (const size of ["large", "accessibility-extra-extra-extra-large"] as const) {
+          const tag = size === "large" ? "default" : "ax5";
+          textSize(size);
+          launch({ fresh: true, engine: "joined" });
+          const link = await engineLink(engine.url, engine.credential, through.host);
+          await withSetupCode(`engine-machines-join-${tag}`, link, () =>
+            steps(`engine-machines-join-${tag}`, [
+              waitFor({ id: "welcome" }, 120_000),
+              scrollTo({ id: "paste-setup-code" }, "DOWN"),
+              tap({ id: "paste-setup-code" }),
+              typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
+              { pressKey: "Enter" },
+              waitFor({ id: "setup-code-review" }),
+              scrollTo({ id: "connect-setup-code" }, "DOWN"),
+              tap({ id: "connect-setup-code" }),
+              waitFor({ id: `bot-${ada}` }, 120_000),
+            ]),
+          );
+          await proxy.cut();
+          await new Promise<void>((resolve) => silent.listen(proxy.port, "127.0.0.1", resolve));
+          launch({ engine: "joined" });
+          await steps(`engine-machines-connecting-${tag}`, [
+            waitFor(lit(ENGINE_CONNECT_WORDS.connecting(named)), 120_000),
+            scrollTo(
+              { id: "use-another-machine", text: lit(ENGINE_CONNECT_WORDS.useAnother) },
+              "DOWN",
+            ),
+          ]);
+          await shoot(`engine-machines-connecting-${tag}`, "dark");
+          await release();
+          await steps(`engine-machines-cant-reach-${tag}`, [
+            waitFor(
+              { id: "cant-reach-title", text: lit(ENGINE_CONNECT_WORDS.cantReach(named)) },
+              120_000,
+            ),
+            scrollTo(
+              { id: "cant-reach-check", text: lit(ENGINE_CONNECT_WORDS.check(named, false)) },
+              "DOWN",
+            ),
+            scrollTo({ id: "use-another-machine" }, "DOWN"),
+          ]);
+          await shoot(`engine-machines-cant-reach-${tag}`, "dark");
+          // Another machine's code: its screen, and Back to this one, which nothing forgot.
+          await steps(`engine-machines-another-${tag}`, [
+            tap({ id: "use-another-machine" }),
+            waitFor({ id: "add-gateway-choices" }, 20_000),
+            see(lit(ENGINE_CONNECT_WORDS.anotherTitle)),
+            scrollTo({ text: lit(SETUP_CODE_WORDS.hint) }, "DOWN"),
+          ]);
+          await shoot(`engine-machines-another-${tag}`, "dark");
+          await proxy.restore();
+          await steps(`engine-machines-try-now-${tag}`, [
+            scrollTo({ id: "add-gateway-back" }, "UP"),
+            tap({ id: "add-gateway-back" }),
+            // The phone may have dialled again by itself first.
+            {
+              runFlow: {
+                when: { visible: { id: "try-now" } },
+                commands: [tap({ id: "try-now" })],
+              },
+            },
+            waitFor({ id: `bot-${ada}` }, 120_000),
+          ]);
+          await steps(`engine-machines-settings-${tag}`, [
+            ...openSettings,
+            see({ id: "settings-machine-line", text: lit(MACHINE_WORDS.line(computer, true)) }),
+          ]);
+          await shoot(`engine-machines-settings-${tag}`, "dark");
+          await steps(`engine-machines-list-${tag}`, [
+            tap({ id: "gateway-details-open" }),
+            waitFor({ id: "machine-open", text: `.*${lit(computer)}.*On your Wi-Fi.*` }, 20_000),
+            notSee({ id: "add-gateway" }),
+          ]);
+          await shoot(`engine-machines-list-${tag}`, "dark");
+          await steps(`engine-machines-machine-${tag}`, [
+            tap({ id: "machine-open" }),
+            waitFor({ id: "gateway-details-heading", text: lit(computer) }, 20_000),
+            scrollTo({ id: "forget-computer", text: lit(MACHINE_WORDS.forget(computer)) }, "DOWN"),
+          ]);
+          await shoot(`engine-machines-machine-${tag}`, "dark");
+          await steps(`engine-machines-forget-${tag}`, [
+            tap({ id: "forget-computer" }),
+            waitFor(lit(MACHINE_WORDS.forgetMessage(computer)), 20_000),
+            see(lit(MACHINE_WORDS.forgetTitle(computer))),
+          ]);
+          await shoot(`engine-machines-forget-${tag}`, "dark");
+          await steps(`engine-machines-kept-${tag}`, [
+            tap("Cancel"),
+            see({ id: "forget-computer" }),
+          ]);
+        }
+      } finally {
+        textSize("large");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
 });
 
 /** A gateway frame, as far as the echoing relay reads and changes it. */
@@ -12664,7 +12763,6 @@ async function pairedSession(): Promise<void> {
   launch({
     fresh: true,
     devGateway: gateway,
-    switcherProbePort: Number(new URL(browserUrl).port),
   });
   await steps("session-connect", [
     waitFor({ id: "welcome" }),

@@ -74,7 +74,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await pasteSheet(page);
       const sheet = page.getByTestId("other-computer");
       await expect(
-        sheet.getByRole("heading", { name: "Connect to another computer" }),
+        sheet.getByRole("heading", { name: "Connect to another machine" }),
       ).toBeVisible();
       await sheet.getByRole("textbox", { name: "Setup code" }).fill(LINK);
       await expect(
@@ -88,7 +88,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await pasteSheet(page);
       const sheet = page.getByTestId("other-computer");
       await sheet.getByRole("button", { name: "Where do I get one?" }).click();
-      await expect(sheet.getByText("Clawtrate is open on that computer")).toBeVisible();
+      await expect(sheet.getByText("Clawtrate is open on that machine")).toBeVisible();
       await expect(sheet.getByText("It runs there with no window")).toBeVisible();
       await picture(page, `other-computer-where-dark-${size.name}.png`);
     });
@@ -174,7 +174,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await sheet.getByRole("button", { name: "Connect" }).click();
       await expect(
         sheet.getByText(
-          "This code couldn't be used. It may have been used already. Make a new one on that computer.",
+          "This code couldn't be used. It may have been used already. Make a new one on that machine.",
         ),
       ).toBeVisible();
       await picture(page, `other-computer-used-dark-${size.name}.png`);

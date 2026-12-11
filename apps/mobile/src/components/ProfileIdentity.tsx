@@ -18,6 +18,7 @@ import { ClockRow, ScreenFrame } from "./ScreenFrame.tsx";
 import { useSheetAnimation } from "./motion.ts";
 import type Svg from "react-native-svg";
 import { editStamp, sameShown, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
+import { atStart, engineMachine } from "../../../../packages/ui/src/format.ts";
 import { drawBotPicture, PICTURE_FAILED } from "../presentation/new-bot.ts";
 import { useRuntime, type ProfilePictureSave } from "../runtime.ts";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
@@ -140,13 +141,16 @@ function Editor({
     };
   }, []);
 
+  // On the engine, its machine's name, said where the gateway was.
+  const machine = () => engineMachine(client.store.get().connection);
+  const who = () => atStart(machine() ?? "The gateway");
   const checkedProfile = () => {
     const state = client.store.get();
     if (!currentShown) throw new Error(CONNECTION_CHANGED);
     const stamp = editStamp(state, currentShown);
     if (!state.connection.canAdmin) throw new Error("Editing this profile needs admin access.");
     const listed = state.bots.find((each) => each.id === bot.id);
-    if (!listed) throw new Error("This bot is no longer on the gateway.");
+    if (!listed) throw new Error(`This bot is no longer on ${machine() ?? "the gateway"}.`);
     return { stamp, picture: listed.avatarUrl };
   };
   const savePicture = async () => {
@@ -167,11 +171,13 @@ function Editor({
     if (current.picture !== (submitted ? submitted.before : opened.avatarBefore))
       throw new Error(
         submitted
-          ? "The picture changed. The gateway hasn't confirmed your picture."
+          ? machine() === undefined
+            ? "The picture changed. The gateway hasn't confirmed your picture."
+            : `The picture changed. ${who()} hasn't confirmed yours.`
           : "The picture changed. Open it again to edit the current picture.",
       );
     if (submitted)
-      throw new Error("The gateway still shows the previous picture. You can check again.");
+      throw new Error(`${who()} still shows the previous picture. You can check again.`);
     const attempt: ProfilePictureSave = {
       gatewayId: current.stamp.gatewayId!,
       botId: bot.id,
@@ -190,7 +196,7 @@ function Editor({
         // The engine saves only while its file is still the picture checked above.
         ...(engine ? { read: pictureDigest(current.picture) } : {}),
       });
-      if (!result.confirmed) throw new Error("The gateway hasn't confirmed this picture yet.");
+      if (!result.confirmed) throw new Error(`${who()} hasn't confirmed this picture yet.`);
       profilePictures.update((saves) => saves.filter((entry) => entry !== attempt));
     } catch (error) {
       profilePictures.update((saves) =>

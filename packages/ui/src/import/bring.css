@@ -42,9 +42,9 @@
   line-height: 1.4;
 }
 
-/* Only a refused folder's line is amber; a stop is a grey sentence and its button. */
-p.fr-line.bring-warn {
-  color: var(--warn);
+/* What a chosen folder brought, refused or empty: grey, and set apart as Choose folder's answer. */
+p.fr-line.bring-folder-note {
+  margin-top: 6px;
 }
 
 /* At phone width, a stop's sentence past two lines puts its button under it, left-aligned. */

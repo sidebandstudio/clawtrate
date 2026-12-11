@@ -71,7 +71,6 @@ vi.mock("react-native", async () => {
     TextInput: forwardRef<unknown, object>((props, ref) =>
       createElement("TextInput", { ...props, ref }),
     ),
-    KeyboardAvoidingView: "KeyboardAvoidingView",
     useWindowDimensions: () => native.window,
     AccessibilityInfo: {
       ...motion.AccessibilityInfo,
@@ -1205,7 +1204,7 @@ describe("the list and the chip, on the phone", () => {
     client.stop();
   });
 
-  it("leave the keyboard, the reply bar and the files attached their room: the list takes at most half of what is left", async () => {
+  it("leave the keyboard, the reply bar and the files attached their room: the list takes at most half of what is left, as the keyboard changes size while up (#2265)", async () => {
     native.keyboard = 336;
     const gateway = grantingGateway();
     lists(gateway);
@@ -1252,10 +1251,21 @@ describe("the list and the chip, on the phone", () => {
     });
     await measureAttachments(300);
     expect(tallest()).toBe((844 - 336 - 200 - 100) / 2);
+    // A keyboard that changes size while up, as an iPhone Duo unfolding gives it: a frame change
+    // and no show.
+    const frame = (height: number) =>
+      act(async () =>
+        native.keyboardListeners.get("keyboardWillChangeFrame")!({ endCoordinates: { height } }),
+      );
+    await frame(260);
+    expect(tallest()).toBe((844 - 260 - 200 - 100) / 2);
     // The keyboard put away: the room comes back, to a quarter of the window.
     await act(async () =>
       native.keyboardListeners.get("keyboardWillHide")!({ endCoordinates: { height: 0 } }),
     );
+    expect(tallest()).toBe(menuMaxHeight(844));
+    // A frame change while it is away raises nothing.
+    await frame(336);
     expect(tallest()).toBe(menuMaxHeight(844));
     client.stop();
   });

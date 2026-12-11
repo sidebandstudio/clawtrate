@@ -66,7 +66,11 @@ vi.mock("react-native", async () => {
   return {
     ...motion,
     View: "View",
-    Keyboard: { dismiss: () => {}, addListener: () => ({ remove: () => {} }) },
+    Keyboard: {
+      dismiss: () => {},
+      addListener: () => ({ remove: () => {} }),
+      metrics: () => undefined,
+    },
     StyleSheet: { absoluteFill: {} },
     PanResponder: { create: (panHandlers: object) => ({ panHandlers }) },
     Text: "Text",
@@ -79,7 +83,6 @@ vi.mock("react-native", async () => {
     TextInput: forwardRef<unknown, object>((props, ref) =>
       createElement("TextInput", { ...props, ref }),
     ),
-    KeyboardAvoidingView: "KeyboardAvoidingView",
     Linking: { openURL: async () => {} },
     useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
     ActionSheetIOS: { showActionSheetWithOptions: () => {}, dismissActionSheet: () => {} },

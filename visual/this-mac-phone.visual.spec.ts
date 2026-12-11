@@ -99,7 +99,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await shown.getByRole("button", { name: "Turn on" }).click();
         await expect(shown.getByText("iPhone is connected")).toBeVisible();
         await expect(
-          shown.getByText("It can do everything in Clawtrate on this computer."),
+          shown.getByText("It can do everything in Clawtrate on this Mac."),
         ).toBeVisible();
         await expect(shown.getByText("If that wasn't your phone, remove it.")).toBeVisible();
         await expect(shown.getByRole("button", { name: "Done" })).toBeVisible();

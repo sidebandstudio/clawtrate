@@ -78,7 +78,7 @@ async function failed(turns: ScriptStep[][], start: boolean) {
 function card(me: Peer, key: string, runId: string, engine = true): TurnErrorRow | undefined {
   const transcript = me.client.state.transcripts[key]!;
   const run = transcript.runs.find((each) => each.id === runId)!;
-  return endingRows(run, transcript, "Ada", true, [], engine).find(
+  return endingRows(run, transcript, "Ada", true, [], engine ? "Garden Mac" : undefined).find(
     (row): row is TurnErrorRow => row.kind === "turn-error",
   );
 }
@@ -106,7 +106,7 @@ describe("a failed turn's card on the engine, on iPhone", () => {
     const { me, session, key, messageId, turn } = await failed([ANSWER], false);
     expect(turn.handed).toBe(false);
     const row = card(me, key, turn.id)!;
-    expect(row.title).toBe("The gateway couldn't run this message");
+    expect(row.title).toBe("This message didn't run");
     expect(row).toMatchObject({ tryAgain: "offered", releases: true, notes: "" });
     // A gateway's card reads what this device still holds of the file: none, so no Try again.
     expect(card(me, key, turn.id, false)).toMatchObject({ tryAgain: null, releases: false });

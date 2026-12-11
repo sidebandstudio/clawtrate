@@ -14,6 +14,7 @@ import {
 import {
   createEngineClient,
   createEngineSession,
+  DEVICE_SESSION_ENDED,
   ENGINE_SEND_LIMITS,
   NotAvailable,
   type EngineClient,
@@ -101,6 +102,12 @@ export function settled(engine: Pick<EngineClient, "store">, done: () => boolean
   });
 }
 
+/** The engine refused this client (its version, or its key), and not because its session ended. */
+function refused(engine: EngineClient): boolean {
+  const { status, error } = engine.state.connection;
+  return status === "error" && error?.code !== DEVICE_SESSION_ENDED;
+}
+
 /**
  * The engine at `url` alone hears the credential, the owner's or a device session's: a connect to
  * any other address, typed or saved, is refused before the engine's client sees it. `dials` limits
@@ -133,6 +140,10 @@ export function engineClient(
     ...engineSession,
     apply: async (command) => {
       if (elsewhere(command)) throw new NotAvailable();
+      // A refused client keeps no address, so its `retry` dials nothing: Try again dials this engine
+      // afresh, with what it was let in with, and the retry after it finds that dial under way. A
+      // session the engine ended is never dialled again.
+      if (command.type === "retry" && refused(engine)) await engine.connect({ url });
       const answer = await engineSession.apply(command);
       // The engine answers a change before its list of bots shows it: the read after a fast
       // switch's save is taken once the list does, so it reads what was saved.

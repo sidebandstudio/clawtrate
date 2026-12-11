@@ -14,7 +14,12 @@ import {
   type GatewayStamp,
   type Transcript,
 } from "@clawtrate/core";
-import { composerFor, type ComposerView } from "../../../../packages/ui/src/live.ts";
+import { engineMachine } from "../../../../packages/ui/src/format.ts";
+import {
+  composerFor,
+  type ComposerView,
+  type EngineConnection,
+} from "../../../../packages/ui/src/live.ts";
 import { TOUCH } from "../theme/tokens.ts";
 
 export const COMPOSER_WORDS = {
@@ -78,6 +83,15 @@ export function sendWait(
   if (sameStamp(opened, now) && sameStamp(state.discovery.tasksRead, now)) return null;
   if (elsewhere(opened, now)) return "elsewhere";
   return state.connection.status === "connected" && now.gatewayId === null ? "naming" : "waiting";
+}
+
+/** What a waiting Send says (`sendWait`): on the engine, its machine's name. */
+export function waitWords(wait: SendWait, connection: EngineConnection): string {
+  const on = engineMachine(connection);
+  if (on === undefined) return COMPOSER_WORDS[wait];
+  return wait === "elsewhere"
+    ? "This chat is from another machine. Go back and open the task again to send there."
+    : `Waiting for ${on}. Your words stay here.`;
 }
 
 /** Whether another gateway is named now than `opened`; one still saying who it is isn't another. */

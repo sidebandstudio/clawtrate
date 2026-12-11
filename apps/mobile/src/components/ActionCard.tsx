@@ -162,7 +162,7 @@ export function useActionCards(
   /** The chat's opening of its task has settled: a read of it may go. */
   taskOpen = true,
 ): ActionCards | null {
-  const { send, redact } = useRuntime();
+  const { send, redact, engine } = useRuntime();
   const [reads, setReads] = useState<ReadonlyMap<string, Read>>(NO_READS);
   // Reads asked for and not answered yet, waiting their turn or on their way.
   const [pending, setPending] = useState<ReadonlySet<string>>(NO_KEYS);
@@ -301,7 +301,10 @@ export function useActionCards(
             if (!here)
               return {
                 state: "pending",
-                content: { state: "unavailable", reason: W.elsewhere },
+                content: {
+                  state: "unavailable",
+                  reason: engine ? W.elsewhereHere : W.elsewhere,
+                },
                 load: () => {},
               };
             const found = index.get(stepId);

@@ -77,8 +77,11 @@ vi.mock("react-native", async () => ({
   ScrollView: "ScrollView",
   Pressable: "Pressable",
   TextInput: "TextInput",
-  KeyboardAvoidingView: "KeyboardAvoidingView",
-  Keyboard: { dismiss: () => {}, addListener: () => ({ remove: () => {} }) },
+  Keyboard: {
+    dismiss: () => {},
+    addListener: () => ({ remove: () => {} }),
+    metrics: () => undefined,
+  },
   ActionSheetIOS: { showActionSheetWithOptions: () => {}, dismissActionSheet: () => {} },
   Image: "Image",
   useWindowDimensions: () => native.window,

@@ -562,10 +562,10 @@ describe("the desk's round 3", () => {
     }
   });
 
-  it("a refused folder says so in amber under Choose folder, the same for every refusal", () => {
+  it("a refused folder says so in grey under Choose folder, the same for every refusal", () => {
     const html = sheet({ folder: true, folderNote: "refused" });
     const note = /<p class="([^"]*)" data-testid="bring-folder-note">([^<]*)</.exec(html);
-    expect(note?.[1]).toContain("bring-warn");
+    expect(note?.[1]).toBe("fr-line bring-folder-note");
     expect(note?.[2]?.replaceAll("&#x27;", "'")).toBe(
       "That folder can't be used. Choose an OpenClaw or Hermes folder your user owns.",
     );
@@ -575,7 +575,7 @@ describe("the desk's round 3", () => {
   it("a folder with no bots says so in grey, and Choose folder stays", () => {
     const html = sheet({ folder: true, folderNote: "empty" });
     const note = /<p class="([^"]*)" data-testid="bring-folder-note">([^<]*)</.exec(html);
-    expect(note?.[1]).not.toContain("bring-warn");
+    expect(note?.[1]).toBe("fr-line bring-folder-note");
     expect(note?.[2]).toBe("No OpenClaw or Hermes bots in that folder.");
     expect(html).toMatch(/<button[^>]*>Choose folder<\/button>/);
     expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*>Choose folder/);

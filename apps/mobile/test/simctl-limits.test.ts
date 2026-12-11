@@ -544,7 +544,7 @@ describe("the launch that brings the app back (#1216)", () => {
     );
   });
 
-  it("fails at once on it where no return check follows: activate() alone, and simctlOnce, which launch() and openSystemSettings() run", () => {
+  it("fails at once on it where no return check follows: activate() alone, and simctlOnce, which launch() runs", () => {
     const error = new Error(`simctl launch booted com.example.app: ${NO_PROCESS}`);
     expect(() => activate({ run: standIn(failure(NO_PROCESS)).run })).toThrow(error);
     expect(() => simctlOnce(LAUNCH, standIn(failure(NO_PROCESS)).run)).toThrow(error);

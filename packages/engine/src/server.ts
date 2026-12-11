@@ -24,7 +24,7 @@ import {
   type Scope,
   type ServerFrame,
 } from "./wire/protocol.ts";
-import type { DevicePaired, Sharing, ShellLan, ShellTunnel } from "./wire/frames.ts";
+import type { BotPurged, DevicePaired, Sharing, ShellLan, ShellTunnel } from "./wire/frames.ts";
 import {
   callScope,
   commandScope,
@@ -502,13 +502,29 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
    * shell, but only those that hold `manage` (what `devices.list` needs), so never a device that
    * may only read or operate, nor the one that paired, which follows nothing yet.
    */
-  const paired = (notice: DevicePaired): void => {
+  const paired = (notice: DevicePaired): void =>
+    toManagers({ t: "device.paired", ...notice }, notice.deviceId);
+
+  /**
+   * A bot's purge settled: told to the same connections, with where its folder went. Sent as its
+   * event is announced, so before the shell that drops the bot, which `queueShell` sends a
+   * microtask later.
+   */
+  const purged = (payload: Payload): void => {
+    const { botId, folder } = payload;
+    const went: Pick<BotPurged, "folder"> =
+      folder === "trash" || folder === "deleted" ? { folder } : {};
+    toManagers({ t: "bot.purged", botId: String(botId), ...went });
+  };
+
+  /** Sends `frame` to each connection that follows the shell and holds `manage`, but `except`. */
+  const toManagers = (frame: ServerFrame, except?: string): void => {
     let text: string | undefined;
     for (const connection of connections) {
       const { shell, refused, scopes, deviceId } = connection;
       if (!shell || refused || scopes?.includes("manage") !== true) continue;
-      if (deviceId === notice.deviceId) continue;
-      text ??= JSON.stringify({ t: "device.paired", ...notice } satisfies ServerFrame);
+      if (except !== undefined && deviceId === except) continue;
+      text ??= JSON.stringify(frame);
       sendText(connection, text);
     }
   };
@@ -854,6 +870,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   schedulePing();
 
   const unsubscribe = record.subscribe((event) => {
+    if (event.kind === "bot.purged") purged(event.payload);
     queueShell();
     markUnread(event);
     notify(event);

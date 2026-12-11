@@ -37,7 +37,7 @@ async function openImport(page: Page) {
     .getByRole("button", { name: /Open the gateway menu\.$/ })
     .last()
     .click();
-  await page.getByRole("menuitem", { name: "Import a bot…" }).click();
+  await page.getByRole("menuitem", { name: "Import a bot file…" }).click();
   const dialog = page.getByTestId("import-bot");
   await expect(dialog.getByRole("heading", { name: "Import a bot" })).toBeVisible();
   // The UI looks the bridge's calls up when it makes them, so each is seen before it answers.

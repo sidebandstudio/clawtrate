@@ -571,8 +571,8 @@ export type Ends = {
   showThinking?: boolean;
   writes?: boolean;
   bots?: readonly Pick<Bot, "id" | "name">[];
-  /** The chat is on the engine: its failed turn's card follows the engine's rule. */
-  engine?: boolean;
+  /** On the engine, its machine's name: its failed turn's card follows the engine's rule. */
+  on?: string | undefined;
   modelChanges?: readonly ModelChange[];
 };
 
@@ -604,11 +604,10 @@ export function chatRows(
   const places = endPlaces(transcript);
   const ended = (runs: readonly Run[] | undefined) =>
     (runs ?? []).flatMap((run) =>
-      endingRows(run, transcript, botName, ends.writes ?? false, ends.bots, ends.engine).map(
-        (row) =>
-          row.kind === "run-line" && effortChanges.length > 0
-            ? { ...row, effort: requestedTaskEffort(effortChanges, run.startedAt, task.effort) }
-            : row,
+      endingRows(run, transcript, botName, ends.writes ?? false, ends.bots, ends.on).map((row) =>
+        row.kind === "run-line" && effortChanges.length > 0
+          ? { ...row, effort: requestedTaskEffort(effortChanges, run.startedAt, task.effort) }
+          : row,
       ),
     );
   if (transcript.hasMore)

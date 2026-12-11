@@ -4,7 +4,12 @@
 // machines and each step's result are the test's, as the host would put them on the connection.
 // Every name and command is made up.
 import { test, type Page } from "@playwright/test";
-import type { ClawtrateState, EngineAgent, MachineRun } from "../packages/core/src/index.ts";
+import type {
+  ClawtrateState,
+  EngineAgent,
+  GatewayBefore,
+  MachineRun,
+} from "../packages/core/src/index.ts";
 import { contextFor, expect, openFixture, picture, SIZES, type Theme } from "./fixture.ts";
 
 const FIRST = "scene=first-bot&access=admin&accounts=none&other=connected";
@@ -73,8 +78,11 @@ const run = (
 const machineRun = (page: Page, value: MachineRun) =>
   setState(page, { machine: { kept: null, run: value } });
 
-/** The first run on this Mac's engine, owner's, with `found` listed; it opens on its machines. */
-async function open(page: Page, found: unknown[] = FOUND, theme?: Theme) {
+/**
+ * The first run on this Mac's engine, owner's, with `found` listed; it opens on its machines.
+ * `before`: the install connected to an OpenClaw gateway there, as the host read it.
+ */
+async function open(page: Page, found: unknown[] = FOUND, theme?: Theme, before?: GatewayBefore) {
   await openFixture(page, FIRST, theme);
   await page.getByTestId("new-bot").waitFor();
   await page.keyboard.press("Escape");
@@ -121,13 +129,21 @@ async function open(page: Page, found: unknown[] = FOUND, theme?: Theme) {
     },
     { found, shown: SHOWN },
   );
+  if (before)
+    await page.evaluate((before) => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { info: { gatewayBefore?: GatewayBefore } };
+      };
+      clawtrateFixture.info.gatewayBefore = before;
+    }, before);
   await setState(page, {
     engine: true,
     computer: "this Mac",
     scopes: ["read", "operate", "manage", "owner"],
   });
   const shown = page.getByTestId("where-bots-live");
-  await expect(shown.getByRole("heading", { name: "Welcome to Clawtrate" })).toBeVisible();
+  const title = before ? "Clawtrate now runs your bots itself" : "Welcome to Clawtrate";
+  await expect(shown.getByRole("heading", { name: title })).toBeVisible();
   return shown;
 }
 
@@ -519,5 +535,85 @@ test.describe("Where your bots live: each other stopped state, dark, at 1440", (
       page.getByTestId("first-run").getByRole("heading", { name: "Welcome to Clawtrate" }),
     ).toBeVisible();
     expect(await calls(page)).toEqual([{ type: "machinesFound" }]);
+  });
+});
+
+test.describe("Where your bots live, after an OpenClaw gateway", () => {
+  const firstRow = (page: Page) =>
+    page.getByTestId("where-bots-live").locator("li[data-machine]").first();
+  const mainButtons = (page: Page) =>
+    page.getByTestId("where-bots-live").locator("ul [data-variant='primary']");
+
+  for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+    test.describe(`at ${size.name}`, () => {
+      test.use(contextFor(size));
+
+      test("on this Mac: the welcome block, and This Mac first, ready to press", async ({
+        page,
+      }) => {
+        const shown = await open(page, FOUND, "dark", { at: "here" });
+        await expect(
+          shown.getByText("Bring your bots over with their chats. Your OpenClaw stays as it is."),
+        ).toBeVisible();
+        await expect(firstRow(page)).toHaveAttribute("data-machine", "here");
+        await expect(firstRow(page)).toContainText("Your OpenClaw gateway is here. Ready now.");
+        await expect(mainButtons(page)).toHaveText(["Use this Mac"]);
+        await picture(page, `where-bots-live-gateway-here-dark-${size.name}.png`);
+      });
+    });
+  }
+
+  test.describe("at 1440", () => {
+    test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
+
+    test("on a machine found: that machine first, by its name", async ({ page }) => {
+      await open(page, FOUND, "dark", { at: "host", host: "studio.tailnet.example" });
+      await expect(firstRow(page)).toHaveAttribute("data-machine", "studio");
+      await expect(firstRow(page)).toContainText("Your OpenClaw gateway is here.");
+      await expect(mainButtons(page)).toHaveText(["Use studio"]);
+      await picture(page, "where-bots-live-gateway-there-dark-1440.png");
+    });
+
+    test("on a host not found: named by it, and Use goes to Add a machine with it", async ({
+      page,
+    }) => {
+      await open(page, FOUND, "dark", { at: "host", host: "2001:db8::9" });
+      await expect(firstRow(page)).toHaveAttribute("data-machine", "2001:db8::9");
+      await expect(mainButtons(page)).toHaveText(["Use 2001:db8::9"]);
+      await picture(page, "where-bots-live-gateway-unmatched-dark-1440.png");
+      await mainButtons(page).click();
+      await expect(page.getByTestId("add-machine").getByRole("textbox")).toHaveValue("2001:db8::9");
+      expect(await calls(page)).toEqual([{ type: "machinesFound" }]);
+    });
+
+    test('the welcome\'s "i" open: the way back, and Download ‹version›', async ({ page }) => {
+      const shown = await open(page, FOUND, "dark", { at: "here" });
+      await shown
+        .getByRole("button", { name: "About Clawtrate now runs your bots itself" })
+        .click();
+      const card = shown.locator(".info-tip-card");
+      await expect(card).toBeVisible();
+      await expect(card).toContainText(
+        /Clawtrate \S+ still connects to an OpenClaw gateway, and stays available until /,
+      );
+      await expect(card.getByRole("link", { name: /^Download / })).toHaveAttribute(
+        "href",
+        /^https:\/\/github\.com\/sidebandstudio\/clawtrate\/releases\/tag\/v/,
+      );
+      await picture(page, "where-bots-live-gateway-info-dark-1440.png");
+    });
+
+    test("on a Windows machine: This Mac first and ready to press, the Windows row as it is", async ({
+      page,
+    }) => {
+      const shown = await open(page, FOUND, "dark", { at: "host", host: "gamebox" });
+      await expect(firstRow(page)).toHaveAttribute("data-machine", "here");
+      await expect(mainButtons(page)).toHaveText(["Use this Mac"]);
+      const windows = shown.locator('[data-machine="gamebox"]');
+      await expect(windows).toHaveAttribute("data-off", "");
+      await expect(windows).toContainText("Clawtrate can't run bots on Windows yet.");
+      await expect(shown.getByText("Your OpenClaw gateway is here.")).toHaveCount(0);
+      await picture(page, "where-bots-live-gateway-windows-dark-1440.png");
+    });
   });
 });
