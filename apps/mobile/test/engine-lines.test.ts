@@ -76,11 +76,11 @@ describe("the engine's lines on iPhone", () => {
     });
   });
 
-  it("draws nothing for a bot's made or rename line, or a kind this build doesn't know", () => {
+  it("has no plain words for a bot's made or rename line, drawn with its buttons, or a kind this build doesn't know", () => {
     for (const line of [MADE, RENAMED, UNKNOWN]) expect(shownEngineLine(line, "Ada")).toBeNull();
   });
 
-  it("puts a line in the chat where the engine wrote it, and leaves out the rest with no words of its own", () => {
+  it("puts a line in the chat where the engine wrote it, a bot's own with its maker, and leaves out a kind it doesn't know", () => {
     const task: Task = {
       key: "agent:ada:beds",
       botId: "ada",
@@ -123,6 +123,8 @@ describe("the engine's lines on iPhone", () => {
     );
     expect(rows).toEqual([
       { kind: "engine-line", id: "a", ...shownEngineLine(IN_THE_WAY, "Ada") },
+      { kind: "bot-line", id: "b", line: MADE, maker: "Ada" },
+      { kind: "bot-line", id: "c", line: RENAMED, maker: "Ada" },
       { kind: "engine-line", id: "e", ...shownEngineLine(MORE, "Ada") },
     ]);
   });
