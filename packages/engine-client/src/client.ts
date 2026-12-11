@@ -463,6 +463,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       if (address === null || socket !== null) return;
       cancelRetry?.();
       cancelRetry = null;
+      // A try the person asked for starts the waits again from the first.
+      attempt = 0;
       connection({ status: "connecting", retryAt: null });
       openSocket();
     },
