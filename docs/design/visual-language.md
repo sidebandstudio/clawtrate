@@ -531,7 +531,7 @@ One centred column, 360 px wide, on the bare stage. No card, no border, no shado
 - "Waiting for approval, checking again in 4s" with a pulsing `--warn` dot, in a live region; the count is the host's own retry time. After "Check now" finds nothing it reads "Not approved yet, checking again in 5s".
 - What the device asks for, in plain words, as a chip: "Read bots, tasks and conversations". One chip per scope requested.
 - A default button "Check now" ("Checking…" and disabled while it checks) and a quiet button "Use another gateway".
-- A footer line (12, faint) with the request id and the device id, for support.
+- A footer line (12, faint) with the app and its version. The request id and the device id, for support, are one level down (standard.md, rule 18): a quiet "Details" under the line, with a small chevron that turns, opens them. A setup code's pairing has no request of its own, so there it names only the device. Connect's footer is the same, with the device id alone.
 
 **The bots.** A row of creatures from all three families stands along the foot of both screens, cropped by the bottom edge, at different sizes and tilts. They are decoration: `aria-hidden`, not interactive, and they do not move. They are in the page's flow, after the form with 24 px between, so they can never sit over it; when the form is tall, the page scrolls and they follow it. Below 640 px of height they are not shown at all, so the command, the waiting line and the way out always fit by themselves.
 

@@ -40,7 +40,7 @@ import { CopyFace, useCopied } from "./copied.tsx";
 import { useForget } from "./forget.ts";
 import { FullControlConsent } from "./FullControl.tsx";
 import { gatewayLabel, gatewayTitle } from "./format.ts";
-import { BackIcon, CopyIcon } from "./icons.tsx";
+import { BackIcon, ChevronIcon, CopyIcon } from "./icons.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { SetupFlow, type SetupView } from "./setup/Setup.tsx";
 import { PROFILE_LINE, TAILSCALE_COMMAND, tailscaleAddress } from "./tailscale.ts";
@@ -1119,10 +1119,13 @@ export function ConnectScreen({
               onForgot={clearDraft}
               codeAttempt={!!setup?.code}
             />
-            <p className="connect-foot">
-              Request {pairing.requestId.slice(0, 8)} · this device{" "}
-              {(connection.deviceId ?? pairing.deviceId).slice(0, 8)} · {host}
-            </p>
+            <ConnectFoot
+              lead={host}
+              ids={
+                // A setup code's pairing has no request of its own (core's `requestId: ""`).
+                `${pairing.requestId ? `Request ${pairing.requestId.slice(0, 8)} · this device` : "This device"} ${(connection.deviceId ?? pairing.deviceId).slice(0, 8)}`
+              }
+            />
           </>
         ) : showSetup ? (
           <SetupFlow
@@ -1171,17 +1174,35 @@ export function ConnectScreen({
                 onThisComputer={info.setup?.local === true ? stageLook : undefined}
               />
             )}
-            <p className="connect-foot">
-              {connection.deviceId
-                ? `This device ${connection.deviceId.slice(0, 8)}`
-                : "Preparing device identity…"}
-              {" · "}
-              {host}
-            </p>
+            <ConnectFoot
+              lead={connection.deviceId ? host : `Preparing device identity… · ${host}`}
+              ids={connection.deviceId ? `This device ${connection.deviceId.slice(0, 8)}` : null}
+            />
           </>
         )}
       </div>
       <Ensemble />
     </main>
+  );
+}
+
+/**
+ * The connection screens' foot (section 10): the host and its version. This device's ids, which
+ * support asks for, are one level down (standard.md, rule 18), behind Details.
+ */
+function ConnectFoot({ lead, ids }: { lead: string; ids: string | null }) {
+  return (
+    <div className="connect-foot">
+      <p>{lead}</p>
+      {ids && (
+        <details className="b-disclosure connect-ids">
+          <summary>
+            <ChevronIcon />
+            Details
+          </summary>
+          <p className="b-disclosure-body">{ids}</p>
+        </details>
+      )}
+    </div>
   );
 }

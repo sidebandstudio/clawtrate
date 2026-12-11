@@ -498,7 +498,12 @@ test("F-002 F-003 F-009: pairs with the development gateway in steps, says when 
   );
   const request = (listed.pending ?? []).find((r) => r.displayName?.startsWith("Clawtrate"))!;
   expect(request.scopes).toEqual(["operator.read"]);
-  await expect(page.locator(".connect-foot")).toContainText(request.requestId.slice(0, 8));
+  // The ids are one level down, behind Details (standard.md, rule 18).
+  const foot = page.locator(".connect-foot");
+  await expect(foot.locator("p").first()).not.toContainText(request.requestId.slice(0, 8));
+  await foot.getByText("Details", { exact: true }).click();
+  await expect(foot.locator(".b-disclosure-body")).toBeVisible();
+  await expect(foot).toContainText(request.requestId.slice(0, 8));
 
   // F-009: the gateway's owner rejects the request. The gateway tells this
   // client only that its request is gone, so the app says it was rejected or
