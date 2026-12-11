@@ -115,9 +115,9 @@ describe("the iOS job lists", () => {
         expect.stringMatching(/^on the engine: F-667:/),
       ];
       const sample = expect.stringMatching(/^F-675:/);
-      const firstRun = expect.stringMatching(/^F-684:/);
+      const firstRun = expect.stringMatching(/^on the engine: F-684:/);
       const nameValue = expect.stringMatching(/^F-685:/);
-      const lists = expect.stringMatching(/^F-686:/);
+      const lists = expect.stringMatching(/^on the engine: F-686:/);
       const sentFiles = expect.stringMatching(/^on the engine: F-687:/);
       const frame = expect.stringMatching(/^F-678:/);
       expect(selected(duoPattern(), titles)).toEqual([
