@@ -11718,7 +11718,19 @@ describe("the iOS app", () => {
           await steps(`engine-join-welcome-${tag}`, [
             waitFor({ id: "welcome" }, 120_000),
             see(lit(SETUP_CODE_WORDS.title)),
-            scrollTo({ text: lit(SETUP_CODE_WORDS.hint) }, "DOWN"),
+            // At the largest size the hint is about seven lines, so one swipe can pass the place
+            // where all of it shows: found in part, it is brought to the middle and seen there.
+            {
+              scrollUntilVisible: {
+                element: { text: lit(SETUP_CODE_WORDS.hint) },
+                direction: "DOWN",
+                timeout: 30_000,
+                visibilityPercentage: 50,
+                centerElement: true,
+              },
+            },
+            still,
+            see(lit(SETUP_CODE_WORDS.hint)),
           ]);
           await shoot(`engine-join-welcome-${tag}`, "dark");
           // Made just before it is pasted: a code lasts five minutes, and a first launch is slow.
