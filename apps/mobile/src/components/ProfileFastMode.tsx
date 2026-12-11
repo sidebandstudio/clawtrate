@@ -29,8 +29,8 @@ export function ProfileFastMode({
   onRefused,
 }: {
   botId: string;
-  /** The model's name as the profile shows it. */
-  modelName: string;
+  /** The model's name once its details give one; null until then, never its id (rule 18). */
+  modelName: string | null;
   shown: ShownStamp | null;
   setting: Setting;
   model: Pick<CatalogModel, "supportsFast"> | null;
@@ -83,7 +83,7 @@ export function ProfileFastMode({
   if (refused)
     return (
       <Txt testID="bot-fast-mode-refused" accessibilityRole="alert" color="text-muted">
-        {noFastModeWords(modelName)}
+        {noFastModeWords(modelName ?? "This model")}
       </Txt>
     );
   if (!offersFastMode(model)) return null;
