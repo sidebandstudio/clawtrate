@@ -7,8 +7,8 @@
 // version, Choose folder, and where a paused routine came from.
 import {
   AVATAR_COLORS,
-  pictureWithChoice,
-  type AvatarChoice,
+  choiceFromPicture,
+  defaultAvatar,
   type Bot,
   type EngineAgent,
   type ImportBotPreview,
@@ -22,6 +22,7 @@ import { EngineLine } from "../src/EngineLine.tsx";
 import { engineLineWords } from "../src/engine-lines.ts";
 import { BringBotsOver, BringNotice, BringOverRow } from "../src/import/BringBotsOver.tsx";
 import {
+  creatureOf,
   noticeOf,
   runsOn,
   type BringOver,
@@ -601,43 +602,8 @@ describe("the desk's round 3", () => {
 });
 
 describe("a bot's creature", () => {
-  const BLANK =
-    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=";
-  // No bot is given this one by its id, so it can only come from the engine's picture.
-  const choice: AvatarChoice = {
-    family: "lantern",
-    body: "bell",
-    lure: "wave",
-    eyes: "one",
-    color: "teal",
-  };
-  const creature = pictureWithChoice(BLANK, choice) as string;
-  const otto = { ...OTTO, creature };
-  const landed = (bot: Bot) =>
-    sheet({
-      bots: [bot],
-      run: {
-        home: HOME,
-        product: "openclaw",
-        bots: [{ ...otto, agent: "codex" }],
-        queue: [],
-        imports: ["i1"],
-        current: null,
-        stopped: false,
-        results: [
-          {
-            id: "i1",
-            status: "done",
-            bots: [
-              { source: OTTO.source, botId: "otto", came: { chats: 112 }, left: {}, paused: 0 },
-            ],
-          },
-        ],
-        undoing: false,
-      },
-    });
   const bot: Bot = {
-    id: "otto",
+    id: "otto-2",
     name: "Otto",
     emoji: null,
     avatarUrl: null,
@@ -645,15 +611,99 @@ describe("a bot's creature", () => {
     model: null,
     isDefault: false,
   };
+  const run = (routinesNotRun?: string[], left: Record<string, number> = {}): BringRun => ({
+    home: HOME,
+    product: "openclaw",
+    bots: [{ ...OTTO, agent: "codex" }],
+    queue: [],
+    imports: ["i1"],
+    current: null,
+    stopped: false,
+    results: [
+      {
+        id: "i1",
+        status: "done",
+        bots: [
+          {
+            source: OTTO.source,
+            botId: bot.id,
+            came: { chats: 112 },
+            left,
+            paused: 0,
+            ...(routinesNotRun ? { routinesNotRun } : {}),
+          },
+        ],
+      },
+    ],
+    undoing: false,
+  });
+  /** The creature drawn, by its family and colour: none other is drawn in the sheet. */
+  const drawn = (html: string) => {
+    const choice = defaultAvatar("otto");
+    return (
+      html.includes(`data-family="${choice.family}"`) && html.includes(AVATAR_COLORS[choice.color])
+    );
+  };
 
-  it("is the one the engine gives it in the list, and stays until its own picture is read", () => {
-    // Its family and colour, which no bot is given by its id (always a Clawling).
-    const drawn = (html: string) =>
-      html.includes('data-family="lantern"') && html.includes(AVATAR_COLORS.teal);
-    expect(drawn(sheet({ choose: true, found: found([otto]) }))).toBe(true);
-    expect(drawn(sheet({ choose: true, found: found([OTTO]) }))).toBe(false);
-    expect(drawn(landed(bot))).toBe(true);
-    // Once read, the picture it arrived with draws the same creature.
-    expect(drawn(landed({ ...bot, avatarUrl: creature }))).toBe(true);
+  it("is the one the earlier app drew for its id, listed and sent with it", () => {
+    // Its id there, not its source or the id it gets here.
+    expect(
+      choiceFromPicture(creatureOf("openclaw:openclaw-0123456789abcdef:clawtrate-main-bot")),
+    ).toEqual(defaultAvatar("clawtrate-main-bot"));
+    expect(defaultAvatar("otto")).not.toEqual(defaultAvatar(bot.id));
+    expect(drawn(sheet({ choose: true, found: found([OTTO]) }))).toBe(true);
+  });
+
+  it("stays on a bot that is here until its own picture is read, which draws the same", () => {
+    expect(drawn(sheet({ bots: [bot], run: run() }))).toBe(true);
+    const picture = creatureOf(OTTO.source);
+    expect(drawn(sheet({ bots: [{ ...bot, avatarUrl: picture }], run: run() }))).toBe(true);
+  });
+});
+
+describe("routines that can't run here yet", () => {
+  it("is their own group before \"Couldn't be read\", a row each with the bot's name", () => {
+    expect(
+      leftGroups({ scheduleKinds: 2, unreadableChats: 1 }, "openclaw").groups.map((g) => g.title),
+    ).toEqual(["Routines that can't run here yet", "Couldn't be read"]);
+    // A routine kind left behind never reads "Couldn't be read".
+    expect(leftGroups({ scheduleKinds: 1 }, "openclaw").groups).toEqual([
+      expect.objectContaining({ title: "Routines that can't run here yet", count: 1 }),
+    ]);
+    const html = text(
+      sheet({
+        left: true,
+        run: {
+          home: HOME,
+          product: "openclaw",
+          bots: [{ ...OTTO, agent: "codex" }],
+          queue: [],
+          imports: ["i1"],
+          current: null,
+          stopped: false,
+          undoing: false,
+          results: [
+            {
+              id: "i1",
+              status: "done",
+              bots: [
+                {
+                  source: OTTO.source,
+                  botId: "otto",
+                  came: {},
+                  left: { scheduleKinds: 2 },
+                  paused: 0,
+                  routinesNotRun: ["Morning brief", "Heartbeat"],
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+    expect(html).toContain(
+      "\nRoutines that can't run here yet\n2\nMorning brief on Otto\nIts kind of schedule isn't supported yet. It stays in OpenClaw.\nHeartbeat on Otto\nIts kind of schedule isn't supported yet. It stays in OpenClaw.\n",
+    );
+    expect(html).not.toContain("Couldn't be read");
   });
 });

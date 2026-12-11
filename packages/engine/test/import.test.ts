@@ -22,7 +22,6 @@ import {
 } from "@clawtrate/agents";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { choiceFromPicture, defaultAvatar } from "@clawtrate/core/avatar";
 import type * as Import from "@clawtrate/import";
 import { readOpenClawHome, summarize } from "@clawtrate/import";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -313,7 +312,7 @@ describe("bringing bots over", () => {
     const bots = e.record.shell().bots;
     expect(bots.map((bot) => [bot.name, bot.agent, bot.picture])).toEqual([
       ["Pebble", "codex", "picture.png"],
-      ["Scout", "codex", "picture.png"],
+      ["Scout", "codex", null],
     ]);
     for (const [index, bot] of source.bots.entries()) {
       const id = bots[index]?.id as string;
@@ -342,6 +341,11 @@ describe("bringing bots over", () => {
     expect(readdirSync(join(e.botsRoot, pebble, "skills/brew"))).toEqual(["SKILL.md"]);
     expect(row.bots[0]?.left).toMatchObject({ skillSecretFiles: 1, messagePictures: 1 });
     expect(row.bots[1]?.left).toMatchObject({ pictureAddress: 1 });
+    // The routines whose kind of schedule doesn't run here, by name, on the bot they were for.
+    expect(row.bots.map((bot) => bot.routinesNotRun)).toEqual([
+      ["Nudge", "Backup", "Tidy", "On mail", "Tail"],
+      undefined,
+    ]);
 
     // The chats: the main chat in the bot's main task, its messages in order and a line after
     // them, a tool call and its result as one item; the other chat a finished task.
@@ -1248,27 +1252,31 @@ describe("bringing bots over again after Undo", () => {
   const tasksHeldBy = (bot: ImportRow["bots"][number], id: string | null) =>
     (bot.came.chats ?? 0) > 0 ? [id] : [];
 
-  it("brings a bot without a picture of its own over as the creature the preview shows, again after Undo", async () => {
+  it("makes a bot with no picture of its own with the one the list showed, again after Undo", async () => {
     const { e, home } = await openclawEngine();
-    const listed = async () =>
-      (
-        (await ask(e.peer, "read", "import.preview", { home })) as {
-          bots: { creature: string }[];
-        }
-      ).bots.map((bot) => bot.creature);
-    const before = await listed();
-    // Pebble's picture isn't an image and Scout's is an address: each comes as the creature the
-    // earlier app drew for its id.
-    expect(before.map((creature) => choiceFromPicture(creature))).toEqual([
-      defaultAvatar("main"),
-      defaultAvatar("research"),
-    ]);
+    const preview = (await ask(e.peer, "read", "import.preview", { home })) as Preview;
+    const bots = preview.bots.map((bot) => bot.source);
+    const shown = Buffer.from([...PNG, 7]).toString("base64");
+    const pictures = Object.fromEntries(bots.map((source) => [source, shown]));
+    // A picture for a bot not brought, or one that isn't a picture, is refused whole.
+    for (const bad of [{ "openclaw:other:bot": shown }, { [bots[0] as string]: "bm90IGEgcG5n" }]) {
+      expect(
+        await ask(e.peer, "command", "import.start", { home, bots, agent: "codex", pictures: bad }),
+      ).toEqual({ refused: "A bot's picture isn't one." });
+    }
     for (const run of ["first", "after Undo"]) {
-      expect(await listed(), run).toEqual(before);
-      const row = await importAll(e);
-      for (const [index, bot] of row.bots.entries()) {
+      const made = (await ask(e.peer, "command", "import.start", {
+        home,
+        bots,
+        agent: "codex",
+        pictures,
+      })) as string[];
+      await e.worker.drain();
+      const row = e.record.view((state) => state.importRow(made[0] as string)) as ImportRow;
+      // Pebble's own picture isn't an image and Scout's is an address: each gets the one shown.
+      for (const bot of row.bots) {
         const file = readFileSync(join(e.botsRoot, bot.botId as string, "picture.png"));
-        expect(file.toString("base64"), run).toBe(before[index]?.split(",")[1]);
+        expect(file.toString("base64"), run).toBe(shown);
       }
       await undo(e, row);
     }

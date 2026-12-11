@@ -7,6 +7,8 @@ export type Skipped = {
   left?: LeftReason;
   count?: number;
   bot?: string;
+  /** A routine's own name, for one left behind. */
+  name?: string;
 };
 
 /** Why something counted in the summary stayed behind. */

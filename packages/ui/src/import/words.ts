@@ -172,6 +172,19 @@ const newerGroup = (product: ImportProduct) => ({
   update: true as const,
 });
 
+/** Routines read fine whose kind of schedule doesn't run here: a row each, under this group. */
+const ROUTINES_GROUP = {
+  title: "Routines that can't run here yet",
+  line: null,
+  codes: ["scheduleKinds"],
+  routines: true as const,
+};
+
+/** One routine that stayed behind under `ROUTINES_GROUP`, and its line. */
+export const routineNotRun = (routine: string, bot: string): string => `${routine} on ${bot}`;
+export const routineNotRunLine = (product: ImportProduct): string =>
+  `Its kind of schedule isn't supported yet. It stays in ${PRODUCT_NAMES[product]}.`;
+
 /** The group every other code goes under, `unreadableChats` among them. */
 const unreadGroup = (product: ImportProduct) => ({
   title: "Couldn't be read",
@@ -185,7 +198,8 @@ const KEPT = new Set(["filesKept", "schedulesRemoved"]);
 export function leftGroups(left: Readonly<Record<string, number>>, product: ImportProduct) {
   const newer = newerGroup(product);
   // As drawn, the newer version's group goes after pictures and files inside messages.
-  const drawn = [...LEFT_GROUPS.slice(0, 2), newer, ...LEFT_GROUPS.slice(2)];
+  // Routines that can't run here go last, right before "Couldn't be read".
+  const drawn = [...LEFT_GROUPS.slice(0, 2), newer, ...LEFT_GROUPS.slice(2), ROUTINES_GROUP];
   const named = new Set(drawn.flatMap((group) => group.codes));
   const sum = (codes: (code: string) => boolean) =>
     Object.entries(left).reduce((total, [code, n]) => (codes(code) ? total + n : total), 0);
@@ -195,8 +209,12 @@ export function leftGroups(left: Readonly<Record<string, number>>, product: Impo
       line: group.line,
       count: sum((code) => group.codes.includes(code)),
       ...("update" in group ? { update: true as const } : {}),
+      ...("routines" in group ? { routines: true as const } : {}),
     })),
-    { ...unreadGroup(product), count: sum((code) => !named.has(code) && !KEPT.has(code)) },
+    {
+      ...unreadGroup(product),
+      count: sum((code) => !named.has(code) && !KEPT.has(code)),
+    },
   ].filter((group) => group.count > 0);
   return { groups, total: groups.reduce((total, group) => total + group.count, 0) };
 }

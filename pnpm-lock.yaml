@@ -245,9 +245,6 @@ importers:
       '@clawtrate/agents':
         specifier: workspace:*
         version: link:../agents
-      '@clawtrate/core':
-        specifier: workspace:*
-        version: link:../core
       '@clawtrate/import':
         specifier: workspace:*
         version: link:../import

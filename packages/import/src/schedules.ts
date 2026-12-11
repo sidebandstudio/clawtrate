@@ -162,6 +162,7 @@ export function readSchedules(
         left: "scheduleKinds",
         count: 1,
         ...(agentId === undefined ? {} : { bot: agentId }),
+        name,
       });
     const schedule = when(definition.schedule);
     if (typeof schedule === "string") {
