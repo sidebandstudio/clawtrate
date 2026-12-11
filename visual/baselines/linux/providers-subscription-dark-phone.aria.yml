@@ -1,14 +1,14 @@
 - status
 - dialog "Settings":
-  - region "Accounts":
+  - region "Claude Code · Work":
     - button "Close settings"
-    - button "Back to settings"
-    - heading "Accounts" [level=3]
-    - heading "Subscriptions" [level=4]
-    - list:
-      - listitem:
-        - button "Your ChatGPT plan, Through Codex on this Mac., Connected. Open.": Your ChatGPT plan Through Codex on this Mac. Connected
-    - text: Adding another subscription isn't available yet.
+    - button "Back to Providers"
+    - heading "Claude Code · Work" [level=3]
+    - button "Name Work"
+    - term: Plan
+    - definition: Team
+    - term: Bots on it
+    - definition: Marlow
   - status
 - region "Conversation":
   - button "Back to bots"

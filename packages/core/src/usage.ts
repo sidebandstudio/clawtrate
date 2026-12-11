@@ -523,6 +523,8 @@ export type ProviderLimit = {
   windows: LimitWindow[];
   /** The provider's own error, as the gateway reports it ("Timeout", "Auth failed"). */
   error: string | null;
+  /** On the engine: the id of the account these limits are of (`GatewayAccount.id`). */
+  account?: string;
 };
 
 export type ProviderLimits = {

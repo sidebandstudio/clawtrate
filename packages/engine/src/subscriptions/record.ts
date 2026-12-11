@@ -9,10 +9,15 @@ import type { DatabaseSync } from "node:sqlite";
 import { shownList } from "../agents/models.ts";
 import { AGENTS, type BotAgent } from "../bots/bot.ts";
 import type { Command, Decider, Decision, Payload, Projector } from "../types.ts";
-import type { LimitWindow, ShellSubscription, SubscriptionLimits } from "../wire/frames.ts";
+import {
+  SUBSCRIPTION_NAME_MAX_CHARS,
+  type LimitWindow,
+  type ShellSubscription,
+  type SubscriptionLimits,
+} from "../wire/frames.ts";
 
+export { SUBSCRIPTION_NAME_MAX_CHARS };
 export const DEFAULT_SUBSCRIPTION_NAME = "Default";
-export const SUBSCRIPTION_NAME_MAX_CHARS = 60;
 
 /**
  * Why nothing started on a subscription whose home is no longer the folder it was, and what to do,

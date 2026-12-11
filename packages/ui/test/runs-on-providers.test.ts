@@ -1,0 +1,440 @@
+// On the engine, a bot's Runs on row, the sheet that moves it, and Settings › Providers, drawn from
+// the shell as the engine's client folds it: each subscription by its agent and its name or plan,
+// the tightest limit and its reset, amber when signed out or nearly used up, and nothing drawn for
+// what the engine does not say (who new bots start on, the account's address, Add, Sign in, Usage).
+import {
+  initialState,
+  type Bot,
+  type ClawtrateBridge,
+  type ClawtrateState,
+  type ConnectionState,
+  type GatewayAccount,
+  type HostInfo,
+} from "@clawtrate/core";
+import type * as React from "react";
+import { createElement, type ReactElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
+import { foldUsage } from "../../engine-client/src/fold/usage.ts";
+import { SUBSCRIPTION_NAME_MAX_CHARS } from "../../engine/src/subscriptions/record.ts";
+import { BridgeProvider } from "../src/bridge.tsx";
+import { RunsOnSheet } from "../src/bots/RunsOnSubscription.tsx";
+import {
+  botNames,
+  botsWord,
+  limitLine,
+  nameProblem,
+  resetWords,
+  signedOutLine,
+  subscriptionGroups,
+  subscriptionName,
+} from "../src/bots/runs-on-words.ts";
+import { Settings } from "../src/Settings.tsx";
+import { BotSettingsWithUsage } from "../src/usage/BotUsage.tsx";
+
+// Drawn once on the server: a store's snapshot is its current one.
+vi.mock("react", async (importOriginal) => {
+  const react = await importOriginal<typeof React>();
+  return {
+    ...react,
+    useSyncExternalStore: <T>(
+      subscribe: (listener: () => void) => () => void,
+      get: () => T,
+      server?: () => T,
+    ) => react.useSyncExternalStore(subscribe, get, server ?? get),
+  };
+});
+
+const NOW = Date.parse("2026-12-10T12:00:00Z");
+const MIN = 60_000;
+const at = (ms: number) => new Date(NOW + ms).toISOString();
+
+const info = { kind: "desktop", version: "1.0.0", readOnly: false } as HostInfo;
+const connection: ConnectionState = {
+  ...initialState.connection,
+  status: "connected",
+  gatewayUrl: "ws://127.0.0.1:1/ws",
+  gatewayId: "gw",
+  target: 1,
+  connectedAt: 9,
+  canWrite: true,
+  canAdmin: true,
+  engine: true,
+  computer: "this Mac",
+};
+
+const shellBot = (id: string, name: string, agent: string, subscription: string) => ({
+  id,
+  name,
+  picture: null,
+  agent,
+  model: null,
+  effort: null,
+  subscription,
+  createdAt: 1,
+  status: "ready",
+  failure: null,
+  nameBy: null,
+});
+const sub = (id: string, agent: string, name: string, limits: unknown) => ({
+  id,
+  agent,
+  name,
+  isDefault: id === agent,
+  homeChanged: false,
+  limits,
+  out: null,
+  models: [],
+  modelsListed: false,
+  modelsAt: null,
+});
+
+/**
+ * Otto on Claude Code's own (Max, 62% left), Juniper on an added Claude Code "Work" (Team, 94%
+ * left), Marlow on Codex's own, signed out, and an added Codex "Side" nearly used up.
+ */
+const SHELL = {
+  sequence: 1,
+  tasks: [],
+  bots: [
+    shellBot("otto", "Otto", "claude", "claude"),
+    shellBot("juniper", "Juniper", "claude", "work"),
+    shellBot("marlow", "Marlow", "codex", "codex"),
+  ],
+  subscriptions: [
+    sub("claude", "claude", "Default", {
+      windows: [
+        { id: "five_hour", usedPercent: 38, resetsAt: at(134 * MIN) },
+        { id: "seven_day", usedPercent: 29, resetsAt: at(3 * 24 * 60 * MIN) },
+      ],
+      seenAt: 1,
+    }),
+    sub("codex", "codex", "Default", null),
+    sub("work", "claude", "Work", {
+      windows: [{ id: "five_hour", usedPercent: 6 }],
+      plan: "team",
+      seenAt: 1,
+    }),
+    sub("side", "codex", "Side", {
+      windows: [{ id: "primary", usedPercent: 88, resetsAt: at(38 * MIN), windowMinutes: 300 }],
+      plan: "plus",
+      seenAt: 1,
+    }),
+  ],
+  agents: [
+    { agent: "claude", state: "ready", plan: "max" },
+    { agent: "codex", state: "not-signed-in" },
+  ],
+} as unknown as Parameters<typeof foldAccounts>[1];
+
+const BOTS: Bot[] = ["Otto", "Juniper", "Marlow"].map((name) => ({
+  id: name.toLowerCase(),
+  name,
+  emoji: null,
+  avatarUrl: null,
+  theme: null,
+  model: null,
+  isDefault: false,
+}));
+
+function folded(): ClawtrateState {
+  const start = { ...initialState, connection, bots: BOTS };
+  const read = { gatewayId: "gw", target: 1, connectedAt: 9 };
+  return foldUsage(foldAccounts(start, SHELL, read, NOW), SHELL.subscriptions);
+}
+
+function draw(state: ClawtrateState, child: ReactElement): string {
+  const bridge = {
+    info,
+    getState: () => state,
+    subscribe: () => () => {},
+    send: () => new Promise(() => {}),
+    invoke: () => new Promise(() => {}),
+  } as unknown as ClawtrateBridge;
+  return renderToStaticMarkup(
+    createElement(BridgeProvider, { bridge, children: child }),
+  ).replaceAll("&#x27;", "'");
+}
+
+const byId = (state: ClawtrateState, id: string) =>
+  state.accounts.accounts.find((each) => each.id === id)!;
+
+const tab = (state: ClawtrateState, bot: Bot) =>
+  draw(
+    state,
+    createElement(BotSettingsWithUsage, {
+      bot,
+      accounts: state.accounts,
+      bots: BOTS,
+      tasks: [],
+      transcripts: {},
+      connection,
+      info,
+      visible: true,
+      announce: () => {},
+      task: null,
+    }),
+  );
+
+beforeAll(() => {
+  vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
+  vi.stubGlobal("document", { activeElement: null });
+  vi.stubGlobal("innerHeight", 900);
+});
+afterAll(() => {
+  vi.useRealTimers();
+});
+
+describe("a subscription's words", () => {
+  it("names it by its agent and its name, the agent's own by its plan, else the agent alone", () => {
+    const state = folded();
+    expect(subscriptionName(byId(state, "claude:claude"))).toBe("Claude Code · Max");
+    expect(subscriptionName(byId(state, "claude:work"))).toBe("Claude Code · Work");
+    expect(subscriptionName(byId(state, "codex:codex"))).toBe("Codex");
+    // A plan this app doesn't know is not shown.
+    const odd: GatewayAccount = { ...byId(state, "claude:claude"), plan: "self_serve_x" };
+    expect(subscriptionName(odd)).toBe("Claude Code");
+  });
+
+  it("says the tightest limit with its reset, amber at 20% left or less", () => {
+    const state = folded();
+    const limits = state.usage!.limits.providers;
+    expect(limitLine(byId(state, "claude:claude"), limits, NOW)).toEqual({
+      text: "62% left, resets in 2 h 14 min",
+      low: false,
+    });
+    expect(limitLine(byId(state, "claude:work"), limits, NOW)).toEqual({
+      text: "94% left",
+      low: false,
+    });
+    expect(limitLine(byId(state, "codex:side"), limits, NOW)).toEqual({
+      text: "12% left, resets in 38 min",
+      low: true,
+    });
+    // None read: nothing.
+    expect(limitLine(byId(state, "codex:codex"), limits, NOW)).toBeNull();
+  });
+
+  it("says when it resets: minutes, hours and minutes, then the day", () => {
+    expect(resetWords(NOW + 38 * MIN, NOW)).toBe("resets in 38 min");
+    expect(resetWords(NOW + 242 * MIN, NOW)).toBe("resets in 4 h 02 min");
+    const later = NOW + 3 * 24 * 60 * MIN;
+    expect(resetWords(later, NOW)).toBe(
+      `resets ${new Date(later).toLocaleDateString("en-US", { weekday: "long" })}`,
+    );
+    expect(resetWords(NOW - MIN, NOW)).toBeNull();
+  });
+
+  it("counts bots and says a signed-out one's bots wait", () => {
+    expect([0, 1, 3].map(botsWord)).toEqual(["No bots yet", "1 bot", "3 bots"]);
+    expect([0, 1, 2].map(signedOutLine)).toEqual([
+      "Signed out.",
+      "Signed out. Its bot waits.",
+      "Signed out. Its bots wait.",
+    ]);
+  });
+
+  it("names the bots on it: three at most, then how many more; none yet", () => {
+    expect(botNames([])).toBe("None yet");
+    expect(botNames(["Marlow"])).toBe("Marlow");
+    expect(botNames(["Marlow", "Otto"])).toBe("Marlow, Otto");
+    expect(botNames(["Marlow", "Otto", "Pip"])).toBe("Marlow, Otto, Pip");
+    expect(botNames(["Marlow", "Otto", "Pip", "Juniper", "Scout"])).toBe(
+      "Marlow, Otto, Pip and 2 more",
+    );
+  });
+
+  it("refuses a name in its own words, up to the engine's own limit, which an added one carries", () => {
+    const state = folded();
+    const work = byId(state, "claude:work");
+    expect(work.nameMax).toBe(SUBSCRIPTION_NAME_MAX_CHARS);
+    // An agent's own is never renamed: it carries no limit.
+    expect(byId(state, "claude:claude").nameMax).toBeUndefined();
+    expect(nameProblem("   ", work.nameMax)).toBe("Give it a name.");
+    expect(nameProblem("x".repeat(SUBSCRIPTION_NAME_MAX_CHARS + 1), work.nameMax)).toBe(
+      `Up to ${SUBSCRIPTION_NAME_MAX_CHARS} characters.`,
+    );
+    expect(nameProblem(` ${"x".repeat(SUBSCRIPTION_NAME_MAX_CHARS)} `, work.nameMax)).toBeNull();
+    expect(nameProblem("Studio", work.nameMax)).toBeNull();
+  });
+
+  it("leaves out an agent's own whose program isn't on the computer", () => {
+    const state = folded();
+    const gone = state.accounts.accounts.map((each) =>
+      each.id === "codex:codex" ? { ...each, status: "not-found" } : each,
+    );
+    expect(subscriptionGroups(gone).map((g) => g.accounts.map((each) => each.id))).toEqual([
+      ["claude:claude", "claude:work"],
+      ["codex:side"],
+    ]);
+  });
+});
+
+describe("a bot's Runs on row", () => {
+  it("shows the agent, the subscription and the tightest limit, in place of Account", () => {
+    const html = tab(folded(), BOTS[0]!);
+    const row = /<button[^>]*data-bs="subscription"[\s\S]*?<\/button>/.exec(html)![0];
+    expect(row).toContain(
+      'aria-label="Runs on, Claude Code · Max, 62% left, resets in 2 h 14 min. Open."',
+    );
+    // In this order, so a narrow panel stacks them: "Runs on", what it runs on, then the limit.
+    const shown = row.replace(/<span class="agent-tile[^"]*"[^>]*>.*?<\/span>/, "");
+    expect(shown).toContain(
+      '<span class="b-open-body b-runs-on"><span class="b-row-main"><span>Runs on</span></span>' +
+        '<span class="b-open-value"><span>Claude Code · Max</span></span>' +
+        '<small class="b-runs-on-line">62% left, resets in 2 h 14 min</small></span>',
+    );
+    expect(html).not.toContain('data-bs="account"');
+    expect(html).not.toContain(">Account<");
+  });
+
+  it("is amber when the subscription is signed out", () => {
+    const html = tab(folded(), BOTS[2]!);
+    expect(html).toContain(
+      '<small class="b-runs-on-line" data-tone="warn">Signed out. Its bot waits.</small>',
+    );
+    expect(html).toContain('aria-label="Runs on, Codex, Signed out. Its bot waits. Open."');
+  });
+});
+
+describe("the sheet a bot moves from", () => {
+  it("lists every subscription by agent, with what's left, the bot's own checked", () => {
+    const state = folded();
+    const html = draw(
+      state,
+      createElement(RunsOnSheet, {
+        botId: "otto",
+        botName: "Otto",
+        binding: state.accounts.bindings.find((each) => each.botId === "otto")!,
+        accounts: state.accounts,
+        connection,
+        admin: true,
+        announce: () => {},
+        onClose: () => {},
+      }),
+    );
+    expect(html).toContain("Otto runs on");
+    const groups = [...html.matchAll(/<h4 class="b-group"[^>]*>([^<]+)<\/h4>/g)].map((m) => m[1]);
+    expect(groups).toEqual(["Claude Code", "Codex"]);
+    const rows = [
+      ...html.matchAll(/<button[^>]*role="radio"[^>]*aria-checked="(\w+)"[\s\S]*?<\/button>/g),
+    ];
+    expect(rows.map((m) => m[1])).toEqual(["true", "false", "false", "false"]);
+    const text = rows.map((m) => m[0].replace(/<[^>]+>/g, "|").replace(/\|+/g, "|"));
+    // Its name, then its plan unless that is its name, then what is left.
+    expect(text).toEqual([
+      "|Max|62% left, resets in 2 h 14 min|",
+      "|Work|Team · 94% left|",
+      "|Codex|Signed out. Its bot waits.|",
+      "|Side|Plus · |12% left, resets in 38 min|",
+    ]);
+    expect(rows[3]![0]).toContain('<span data-tone="warn">12% left, resets in 38 min</span>');
+    expect(html).toContain(
+      "Otto moves from its next task. A task that's running finishes where it started.",
+    );
+    // Adding one is a later piece: no row for it yet.
+    expect(html).not.toContain("Add a subscription");
+  });
+});
+
+describe("Settings › Providers", () => {
+  const settings = () => {
+    const state = folded();
+    return draw(
+      state,
+      createElement(Settings, {
+        connection,
+        info,
+        accounts: state.accounts,
+        checkIns: undefined,
+        bots: BOTS,
+        waitingMessages: "",
+        initialSection: "accounts",
+        updateReading: {
+          snapshot: null,
+          localChoice: null,
+          working: false,
+          message: null,
+          pending: null,
+        } as never,
+        onClose: () => {},
+      }),
+    );
+  };
+
+  it("is titled Providers, a row each subscription with its plan and bots, amber signed out", () => {
+    const html = settings();
+    expect(html).toMatch(/<h3 id="b-section-title"[^>]*>Providers<\/h3>/);
+    expect(html).toMatch(/class="b-nav-item"[^>]*>Providers</);
+    expect(html).not.toMatch(/class="b-nav-item"[^>]*>Accounts</);
+    const list = /data-testid="providers"[\s\S]*?<\/ul>/.exec(html)![0];
+    const rows = [...list.matchAll(/aria-label="([^"]+)"/g)].map((m) => m[1]);
+    expect(rows).toEqual([
+      "Claude Code · Max, 1 bot. Open.",
+      "Claude Code · Work, Team · 1 bot. Open.",
+      "Codex, Signed out. Its bot waits. Open.",
+      "Codex · Side, Plus · No bots yet. Open.",
+    ]);
+    expect(list).toContain('<span data-tone="warn">Signed out. Its bot waits.</span>');
+  });
+
+  it("names an agent's own login with no plan by its agent, its line just its bots", () => {
+    const state = folded();
+    const noPlan = state.accounts.accounts.map((each) =>
+      each.id === "claude:claude" ? { ...each, plan: undefined } : each,
+    ) as GatewayAccount[];
+    const html = draw(
+      { ...state, accounts: { ...state.accounts, accounts: noPlan } },
+      createElement(Settings, {
+        connection,
+        info,
+        accounts: { ...state.accounts, accounts: noPlan },
+        checkIns: undefined,
+        bots: BOTS,
+        waitingMessages: "",
+        initialSection: "accounts",
+        updateReading: {} as never,
+        onClose: () => {},
+      }),
+    );
+    expect(html).toContain('aria-label="Claude Code, 1 bot. Open."');
+  });
+
+  it("with no subscriptions: one grey line, and first run's page a press away", () => {
+    const state = folded();
+    const none = { ...state.accounts, accounts: [] };
+    const html = draw(
+      { ...state, accounts: none },
+      createElement(Settings, {
+        connection,
+        info,
+        accounts: none,
+        checkIns: undefined,
+        bots: BOTS,
+        waitingMessages: "",
+        initialSection: "accounts",
+        updateReading: {} as never,
+        onClose: () => {},
+      }),
+    );
+    expect(html).toContain(
+      '<p class="b-hint" data-testid="no-subscriptions">No subscriptions yet.</p>',
+    );
+    expect(html).toMatch(/data-page="agents"[\s\S]*?What your bots run on/);
+    expect(html).not.toContain('data-testid="providers"');
+  });
+
+  it("draws nothing the engine doesn't give yet", () => {
+    const html = settings();
+    for (const missing of [
+      "New bots start here",
+      "See usage",
+      "Add a subscription",
+      "Sign in",
+      "isn't available yet",
+      "Default model",
+    ])
+      expect(html, missing).not.toContain(missing);
+  });
+});
