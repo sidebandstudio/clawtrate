@@ -18,6 +18,7 @@ import {
 export const THIS_MAC_NODE_KEY = `deviceToken:${encodeURIComponent("this-mac")}:node:key`;
 import { createNodeHost, storedKeySigner, type SecretBox } from "@clawtrate/core/node";
 import type { AgentAdapter } from "@clawtrate/agents";
+import type { ImportFrom } from "@clawtrate/engine";
 import type { EngineClient, HostClient } from "@clawtrate/engine-client";
 import { randomUUID } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
@@ -137,6 +138,8 @@ export type EngineRuntimeOptions = {
         agents: ReadonlyMap<string, AgentAdapter>;
         /** The whole environment the agents' programs get: nothing else of this process reaches them. */
         env: Readonly<Record<string, string>>;
+        /** Where bots are brought over from; without it, the engine doesn't look anywhere. */
+        importFrom?: ImportFrom;
       }
     | {
         /** The loopback port it listens on. */

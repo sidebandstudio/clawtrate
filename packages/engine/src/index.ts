@@ -131,6 +131,7 @@ export {
   createBotResolver,
   type DirectRequest,
 } from "./bots/work.ts";
+export { trashFolder, type FolderGone, type TrashPlace } from "./bots/trash.ts";
 export {
   CHAT_BATCH_BYTES,
   CHAT_BATCH_MESSAGES,

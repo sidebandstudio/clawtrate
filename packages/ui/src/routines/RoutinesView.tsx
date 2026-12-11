@@ -6,6 +6,7 @@
 // without it nothing that writes is offered, and the access bar at the foot
 // says how to ask for admin.
 
+import { BRING_WORDS } from "../import/words.ts";
 import { GetHelpButton } from "../GetHelp.tsx";
 import {
   botIdFromSessionKey,
@@ -590,7 +591,11 @@ function Page({
             Running since {when(routine.runningAt, now, zoneOf(routine))}
           </>
         ) : !routine.enabled ? (
-          "Paused. It won't run until resumed."
+          routine.pausedReason === "imported" ? (
+            BRING_WORDS.routinePaused(routine.importedFrom)
+          ) : (
+            "Paused. It won't run until resumed."
+          )
         ) : routine.lastStatus === "error" ? (
           <>
             <span className="glyph" data-state="failed" aria-hidden="true" />

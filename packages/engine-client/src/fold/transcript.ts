@@ -84,6 +84,8 @@ function handedOf(message: Message): Pick<TranscriptItem, "pictures" | "files"> 
  */
 function drawnLine(line: NonNullable<Message["line"]>): EngineLine | null {
   switch (line.kind) {
+    case "fresh-start":
+      return { kind: line.kind, product: line.product, at: line.at };
     case "skill-left":
       return { kind: line.kind, reason: line.reason, name: line.name, path: line.path };
     case "skills-left":

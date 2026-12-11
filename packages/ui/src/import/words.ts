@@ -1,0 +1,202 @@
+// The words of bringing bots over, for any screen: plain text, no React and no DOM.
+import type { ImportProduct } from "@clawtrate/core";
+import { PRODUCT_NAMES } from "../engine-lines.ts";
+
+export { PRODUCT_NAMES };
+
+/** `n thing` or `n things`. */
+const many = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
+
+/** "Found 4 in OpenClaw and 2 in Hermes": each product's bots, joined. */
+export function foundWords(found: readonly { product: ImportProduct; bots: number }[]): string {
+  const parts = found.map(({ product, bots }) => `${bots} in ${PRODUCT_NAMES[product]}`);
+  const joined =
+    parts.length <= 1 ? (parts[0] ?? "") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+  return `Found ${joined}`;
+}
+
+/** What one bot holds or brought, zeros left out: "112 chats · 3 routines, paused · 5 skills". */
+export function countsWords(
+  counts: { chats: number; routines: number; skills: number },
+  paused = 0,
+): string {
+  const parts: string[] = [];
+  if (counts.chats > 0) parts.push(many(counts.chats, "chat"));
+  if (counts.routines > 0) {
+    const routines = many(counts.routines, "routine");
+    parts.push(paused > 0 ? `${routines}, paused` : routines);
+  }
+  if (counts.skills > 0) parts.push(many(counts.skills, "skill"));
+  return parts.join(" · ");
+}
+
+export const BRING_WORDS = {
+  title: "Bring your bots over",
+  lede: "Bringing bots over copies them here. Nothing changes where they are now.",
+  bringOver: "Bring over",
+  bringThemOver: "Bring them over",
+  onThisComputer: (n: number, where: string) => `${many(n, "bot")} on ${where}`,
+  keysNever: "Sign-ins and keys never come over.",
+  from: (product: ImportProduct) => `From ${PRODUCT_NAMES[product]}`,
+  runsOn: "Runs on",
+  footnote: (product: ImportProduct) =>
+    product === "hermes"
+      ? "Chats arrive as finished tasks. Routines arrive paused. Sign-ins and keys stay behind."
+      : "Each bot's main chat arrives in its conversation; its other chats as finished tasks. Routines arrive paused. Sign-ins and keys stay behind.",
+  /** Behind the "i" after the footnote. */
+  footnoteMore: (where: string) =>
+    `A bot's memory, skills and files come with it. It hasn't read its earlier chats; its memory carries what it knew. Sign-ins and keys are never opened: bots here use the Claude Code or Codex signed in on ${where}.`,
+  bring: (n: number) => `Bring ${many(n, "bot")} over`,
+  bringNew: "Bring over what's new",
+  bringing: (n: number) => `Bringing ${many(n, "bot")} over`,
+  here: "Here",
+  next: "Next",
+  chatsOf: (done: number, total: number) => `${done} of ${many(total, "chat")}`,
+  canClose: "You can close this. It carries on and tells you when it's done.",
+  stop: "Stop",
+  areHere: (n: number) => (n === 1 ? "1 bot is here" : `${n} bots are here`),
+  open: "Open",
+  undo: "Undo",
+  done: "Done",
+  stayedBehind: (n: number) => `${many(n, "thing")} stayed behind`,
+  pausedNote: (product: ImportProduct) =>
+    `Routines are paused so nothing runs twice. Turn them on here once they're off in ${PRODUCT_NAMES[product]}.`,
+  whatStayed: "What stayed behind",
+  alreadyHere: "Already here",
+  nothingNew: "nothing new",
+  newChats: (n: number) => many(n, "new chat"),
+  isNew: "New",
+  keptHere: "Changes you made to a bot here are kept.",
+  /** A source in the way: why, when the engine says (`folder`, `settings`), else the plain one. */
+  cantRead: (product: ImportProduct, where: string, why?: "folder" | "settings") => {
+    const name = PRODUCT_NAMES[product];
+    if (why === "folder")
+      return `Your user can't open ${name}'s folder on ${where}. Fix its owner or permissions, then press Try again.`;
+    if (why === "settings")
+      return `${name}'s settings file on ${where} couldn't be read. Check that ${name} starts there, then press Try again.`;
+    return `Couldn't read ${name} on ${where}. Press Try again.`;
+  },
+  /** After Undo, under the sources' title until the sheet closes. */
+  removed: (n: number, product: ImportProduct) =>
+    `Removed the ${many(n, "bot")} brought over. Nothing changed in ${PRODUCT_NAMES[product]}.`,
+  /** The notice when a run ends with the sheet closed. */
+  noticeDone: (n: number, product: ImportProduct, left: number) =>
+    `${n === 1 ? "1 bot is here" : `${n} bots are here`} from ${PRODUCT_NAMES[product]}.${left > 0 ? ` ${many(left, "thing")} stayed behind.` : ""}`,
+  noticePartway: (here: number, total: number) =>
+    `Bringing bots over stopped partway. ${here} of ${total} are here.`,
+  show: "Show",
+  /** The row on a machine's page, its grey line when nothing is found. */
+  noneYet: (name: string) => `None found on ${name} yet`,
+  tryAgain: "Try again",
+  close: "Close",
+  back: "Back",
+  makeANewBot: "Make a new bot",
+  copiesHere: "Copies them here. Nothing changes where they are now.",
+  comeOverOn: (name: string) => `They come over on ${name}. Nothing changes where they are now.`,
+  afterOneIsReady: "After one is ready.",
+  noneFoundOn: (name: string) => `No bots found in OpenClaw on ${name}.`,
+  /** A routine paused because it came over, on its own settings, naming where it came from. */
+  routinePaused: (from: ImportProduct = "openclaw") =>
+    `Paused when it came over. Turn it on once it's off in ${PRODUCT_NAMES[from]}.`,
+  /** Choose folder, under the sources on this Mac's engine. */
+  folderTitle: "A folder Clawtrate didn't find",
+  folderLine: "OpenClaw or Hermes kept somewhere unusual, or copied from another computer.",
+  chooseFolder: "Choose folder",
+  folderRefused: "That folder can't be used. Choose an OpenClaw or Hermes folder your user owns.",
+  folderEmpty: "No OpenClaw or Hermes bots in that folder.",
+  checkForUpdates: "Check for updates",
+} as const;
+
+/**
+ * A home as its row names it: the default home by its product alone; a profile by its folder's
+ * suffix; the OpenClaw Clawtrate set up as such; any other folder by its name.
+ */
+export function homeName(product: ImportProduct, folder: string): string {
+  const name = PRODUCT_NAMES[product];
+  if (product === "hermes")
+    return folder === ".hermes" || folder === "hermes" ? name : `${name} · ${folder}`;
+  if ([".openclaw", ".clawdbot", ".moltbot"].includes(folder)) return name;
+  if (folder === ".openclaw-clawtrate") return `${name} · set up by Clawtrate`;
+  const profile = /^\.openclaw-(.+)$/.exec(folder)?.[1];
+  return `${name} · ${profile ?? folder}`;
+}
+
+/**
+ * What stayed behind, in plain groups, each by the engine's codes. A code no group names is
+ * counted under "Couldn't be read", last; what a person changed here, kept, is not something left
+ * behind.
+ */
+export const LEFT_GROUPS: readonly { title: string; line: string | null; codes: string[] }[] = [
+  {
+    title: "Sign-ins and keys",
+    line: "Never opened. Your bots use the Codex or Claude Code signed in here.",
+    codes: ["skillSecretFiles"],
+  },
+  {
+    title: "Pictures and files inside messages",
+    line: "The messages came over without them.",
+    codes: ["messagePictures", "messageFiles"],
+  },
+  {
+    title: "Links to files kept elsewhere",
+    line: "Not followed.",
+    codes: ["linkedFiles", "skillLinks", "filesNotPlain", "skillFilesNotPlain", "pictureNotPlain"],
+  },
+  {
+    title: "Messages not read this time",
+    line: "OpenClaw was writing while they were read. Bring over again to fetch them.",
+    codes: ["messagesNotReadYet", "chatsCutShort"],
+  },
+  {
+    title: "Skills not finished copying",
+    line: "Bring over again to finish them.",
+    codes: ["skillsIncomplete"],
+  },
+  {
+    title: "The oldest messages of very long chats",
+    line: "Past what one bring-over carries. The newest came over.",
+    codes: ["eventsOverLimit"],
+  },
+  {
+    title: "Files not found",
+    line: "Not where OpenClaw said they were. The bot and its chats came over.",
+    codes: ["workspacesNotFound"],
+  },
+];
+
+/** A bot's database a newer version wrote: its own group, with Check for updates for its count. */
+const newerGroup = (product: ImportProduct) => ({
+  title: `A chat from a newer ${PRODUCT_NAMES[product]}`,
+  line: "Update Clawtrate, then bring over what's new.",
+  codes: ["storesFromNewer"],
+  update: true as const,
+});
+
+/** The group every other code goes under, `unreadableChats` among them. */
+const unreadGroup = (product: ImportProduct) => ({
+  title: "Couldn't be read",
+  line: `They stay as they are in ${PRODUCT_NAMES[product]}.`,
+});
+
+/** Codes that are a person's own changes here, kept: never counted as left behind. */
+const KEPT = new Set(["filesKept", "schedulesRemoved"]);
+
+/** The groups with a count, in order, zeros left out; then the total. */
+export function leftGroups(left: Readonly<Record<string, number>>, product: ImportProduct) {
+  const newer = newerGroup(product);
+  // As drawn, the newer version's group goes after pictures and files inside messages.
+  const drawn = [...LEFT_GROUPS.slice(0, 2), newer, ...LEFT_GROUPS.slice(2)];
+  const named = new Set(drawn.flatMap((group) => group.codes));
+  const sum = (codes: (code: string) => boolean) =>
+    Object.entries(left).reduce((total, [code, n]) => (codes(code) ? total + n : total), 0);
+  const groups = [
+    ...drawn.map((group) => ({
+      title: group.title,
+      line: group.line,
+      count: sum((code) => group.codes.includes(code)),
+      ...("update" in group ? { update: true as const } : {}),
+    })),
+    { ...unreadGroup(product), count: sum((code) => !named.has(code) && !KEPT.has(code)) },
+  ].filter((group) => group.count > 0);
+  return { groups, total: groups.reduce((total, group) => total + group.count, 0) };
+}

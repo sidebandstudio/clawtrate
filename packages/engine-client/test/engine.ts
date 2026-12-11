@@ -13,7 +13,7 @@ import type {
   ClawtrateState,
   SendLimits,
 } from "@clawtrate/core";
-import { startEngine, type AgentSetUp, type Computer } from "@clawtrate/engine";
+import { startEngine, type AgentSetUp, type Computer, type ImportFrom } from "@clawtrate/engine";
 import { onTestFinished } from "vitest";
 import { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -67,6 +67,7 @@ export async function engine(
     agents?: ReadonlyMap<string, AgentAdapter>;
     env?: Record<string, string>;
     setUp?: AgentSetUp;
+    importFrom?: ImportFrom;
   } = {},
 ) {
   const home = options.home ?? join(tempDir("engine-client-"), "home");
@@ -79,6 +80,7 @@ export async function engine(
     agents: options.agents ?? new Map([["codex", agent]]),
     env: options.env ?? {},
     ...(options.setUp === undefined ? {} : { setUp: options.setUp }),
+    ...(options.importFrom === undefined ? {} : { importFrom: options.importFrom }),
     clock,
     ...(options.port === undefined ? {} : { port: options.port }),
     ...(options.computer === undefined ? {} : { computer: options.computer }),

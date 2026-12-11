@@ -1,0 +1,76 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "main, primary bot": main
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "main, no task selected. Show details.": main
+  - button "Show work panel"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - status
+- dialog "Welcome to Clawtrate":
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Your bots run on Claude Code or Codex, on a plan you already pay for.
+  - heading "What your bots run on" [level=3]
+  - list:
+    - listitem:
+      - paragraph: Claude Code
+      - paragraph: Your Claude plan
+      - status: Ready
+    - listitem:
+      - paragraph: Codex
+      - paragraph: Not on this Mac.
+      - button "Set up"
+  - heading "Bring your bots over" [level=3]
+  - paragraph: Found 4 in OpenClaw
+  - paragraph: Copies them here. Nothing changes where they are now.
+  - button "Bring them over"
+  - button "Make a new bot"
+- dialog "What stayed behind":
+  - button "Back"
+  - heading "What stayed behind" [level=2]
+  - button "Close"
+  - list:
+    - listitem:
+      - paragraph: Sign-ins and keys
+      - paragraph: Never opened. Your bots use the Codex or Claude Code signed in here.
+      - text: "6"
+    - listitem:
+      - paragraph: Pictures and files inside messages
+      - paragraph: The messages came over without them.
+      - text: "38"
+    - listitem:
+      - paragraph: A chat from a newer OpenClaw
+      - paragraph: Update Clawtrate, then bring over what's new.
+      - button "Check for updates"
+    - listitem:
+      - paragraph: Links to files kept elsewhere
+      - paragraph: Not followed.
+      - text: "3"
+    - listitem:
+      - paragraph: Messages not read this time
+      - paragraph: OpenClaw was writing while they were read. Bring over again to fetch them.
+      - text: "4"
+    - listitem:
+      - paragraph: Skills not finished copying
+      - paragraph: Bring over again to finish them.
+      - text: "1"
+    - listitem:
+      - paragraph: The oldest messages of very long chats
+      - paragraph: Past what one bring-over carries. The newest came over.
+      - text: "120"
+    - listitem:
+      - paragraph: Files not found
+      - paragraph: Not where OpenClaw said they were. The bot and its chats came over.
+      - text: "2"
+- status
