@@ -79,7 +79,6 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-119 F-121 F-122 F-123 F-124 F-125 F-440:", // new, not timed yet, pairs read-only first, after Pip's and Marlow's first runs
   ],
   [
-    "F-423 F-090 F-429:",
     "F-070 F-071:", // new, not timed yet
     "F-071:",
     "F-061 F-096 F-281 F-282:", // new, not timed yet
@@ -145,7 +144,6 @@ export const OWN_START: readonly string[] = [
   "F-684:", // visits sample bots before pairing with its own gateway
   "F-675:", // launches fresh and stays offline
   "F-001 F-009 F-263:", // launches the app fresh
-  "F-423 F-090 F-429:", // pairs with write to send the scripted turn
   "F-674:", // pairs with write to send a late answer
   PAIRING, // starts on the address screen the welcome check leaves
   "on iPhone, a paired gateway that repeats",
@@ -225,6 +223,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-662:", // runs on an engine, with no gateway
   "on the engine: F-663:", // runs on an engine, with no gateway
   "on the engine: F-091 F-093 F-293 F-429 F-430 F-431:", // runs on an engine, with no gateway
+  "on the engine: F-423 F-090 F-429:", // runs on an engine, with no gateway
   "on the engine: F-020 F-323:", // runs on an engine, with no gateway
   "on the engine: F-081 F-084 F-089:", // runs on an engine, with no gateway
 ];
