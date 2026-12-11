@@ -36,14 +36,15 @@ export function useCopied(): {
 }
 
 /**
- * What a Copy shows: its own face, and while `copied`, a check in its place. The face keeps its
- * room, so the control never changes size.
+ * What a Copy shows: its own face, as it is; while `copied`, a check in its place. The face keeps
+ * its room, so the control never changes size.
  */
 export function CopyFace({ copied, children }: { copied: boolean; children: ReactNode }) {
+  if (!copied) return <>{children}</>;
   return (
-    <span className="copy-face" data-copied={copied || undefined}>
+    <span className="copy-face" data-copied="">
       <span className="copy-face-was">{children}</span>
-      {copied && <CheckIcon className="copy-face-check" aria-hidden="true" />}
+      <CheckIcon className="copy-face-check" aria-hidden="true" />
     </span>
   );
 }

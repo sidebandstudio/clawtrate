@@ -236,7 +236,9 @@ export function ReplyCodeBlock({
   const cut = !all && lines.length > CODE_CUT_LINES;
   const shown = cut ? lines.slice(0, CODE_CUT_LINES) : lines;
   const copy = async () => {
-    if ((await copyNow(text)) === "copied") say("Copied");
+    // The block's own text, without the line end the fence adds: a command pasted into a terminal
+    // waits for Return.
+    if ((await copyNow(text.endsWith("\n") ? text.slice(0, -1) : text)) === "copied") say("Copied");
     else {
       // The source, drawn whole first, so the selection holds all of it.
       flushSync(() => {

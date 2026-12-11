@@ -515,7 +515,8 @@ for (const state of STATES) {
 }
 CASES["a task with one run, not run"] = () => oneRun("not run", 0);
 
-// Recorded with this file run against the merge base's `Conversation.tsx` and `live.ts`.
+// Recorded with this file run against the merge base's `Conversation.tsx` and `live.ts`; the status
+// line has counted the run's actions since.
 const BEFORE: Record<string, Drawing> = {
   "the latest run's calls, then a person's message no run answers": {
     pieces: [
@@ -1015,7 +1016,7 @@ const BEFORE: Record<string, Drawing> = {
   "a task with one run, running, its message on the page": {
     pieces: [
       ["foot", "feed-run-x", ""],
-      ["foot", "status-run-x", "Thinking"],
+      ["foot", "status-run-x", "Thinking · 2 actions"],
     ],
     incomplete: [],
     echoes: [],
@@ -1026,7 +1027,7 @@ const BEFORE: Record<string, Drawing> = {
   "a task with one run, running, the page starting inside it": {
     pieces: [
       ["foot", "feed-run-x", ""],
-      ["foot", "status-run-x", "Thinking"],
+      ["foot", "status-run-x", "Thinking · 2 actions"],
     ],
     incomplete: [],
     echoes: [],
@@ -1037,7 +1038,7 @@ const BEFORE: Record<string, Drawing> = {
   "a task with one run, waiting, its message on the page": {
     pieces: [
       ["foot", "feed-run-x", ""],
-      ["foot", "status-run-x", "Thinking"],
+      ["foot", "status-run-x", "Thinking · 2 actions"],
     ],
     incomplete: [],
     echoes: [],
@@ -1048,7 +1049,7 @@ const BEFORE: Record<string, Drawing> = {
   "a task with one run, waiting, the page starting inside it": {
     pieces: [
       ["foot", "feed-run-x", ""],
-      ["foot", "status-run-x", "Thinking"],
+      ["foot", "status-run-x", "Thinking · 2 actions"],
     ],
     incomplete: [],
     echoes: [],
@@ -1059,7 +1060,7 @@ const BEFORE: Record<string, Drawing> = {
   "a task with one run, stopping, its message on the page": {
     pieces: [
       ["foot", "feed-run-x", ""],
-      ["foot", "status-run-x", "Stopping…"],
+      ["foot", "status-run-x", "Stopping… · 2 actions"],
     ],
     incomplete: [],
     echoes: [],
@@ -1070,7 +1071,7 @@ const BEFORE: Record<string, Drawing> = {
   "a task with one run, stopping, the page starting inside it": {
     pieces: [
       ["foot", "feed-run-x", ""],
-      ["foot", "status-run-x", "Stopping…"],
+      ["foot", "status-run-x", "Stopping… · 2 actions"],
     ],
     incomplete: [],
     echoes: [],

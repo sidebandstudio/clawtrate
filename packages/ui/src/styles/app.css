@@ -137,7 +137,7 @@ textarea {
   place-items: center;
 }
 
-.copy-face[data-copied] > .copy-face-was {
+.copy-face > .copy-face-was {
   visibility: hidden;
 }
 
