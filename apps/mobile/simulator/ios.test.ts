@@ -12687,8 +12687,15 @@ describe("the iOS app", () => {
         // draft's keyboard up, that line alone fills the chat, which keeps it in view; a drag in the
         // transcript puts the keyboard away, and the field's own keyboard then comes up under it.
         await steps("engine-ax5-focus-answer", [
-          { swipe: { from: { id: "transcript" }, direction: "DOWN" } },
-          still,
+          {
+            repeat: {
+              times: 4,
+              // The keyboard's own key.
+              while: { visible: { id: "delete" } },
+              commands: [{ swipe: { from: { id: "transcript" }, direction: "DOWN" } }, still],
+            },
+          },
+          notSee({ id: "delete" }),
           {
             scrollUntilVisible: {
               element: { id: "question-own" },
