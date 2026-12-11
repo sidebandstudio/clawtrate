@@ -46,6 +46,7 @@ test("an install that used a gateway on this Mac brings its bot over at its firs
     const runtime = (await startHostRuntime({
       kind: "web",
       displayName: "Clawtrate Web",
+      version: "0.2.0",
       engine: {
         home: join(dir, "engine"),
         agents: signedIn(),

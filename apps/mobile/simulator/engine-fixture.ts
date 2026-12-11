@@ -827,6 +827,25 @@ export function engineTask(
   });
 }
 
+/**
+ * Sends a noter's task "Note 1" to "Note `count`", one at a time, each once the one before is noted:
+ * past the engine's first page (`FOLLOW_PAGE`, 100 messages) once `count` is over 50.
+ */
+export function engineNotes(url: string, credential: string, key: string, count: number) {
+  return asOwner(url, credential, async (client, session) => {
+    await session.apply({ type: "openSession", key });
+    for (let n = 1; n <= count; n++) {
+      const text = `Note ${n}`;
+      await session.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
+      await settled(client, `"Noted: ${text}"`, (state) =>
+        state.transcripts[key]?.items.some((item) =>
+          item.blocks.some((block) => block.kind === "text" && block.text === `Noted: ${text}`),
+        ),
+      );
+    }
+  });
+}
+
 /** Resolves once `pick` finds what it waits for in the owner's client, or rejects after a while. */
 function settled<T>(client: EngineClient, what: string, pick: (state: ClawtrateState) => T) {
   return new Promise<Exclude<T, false | null | undefined>>((resolve, reject) => {

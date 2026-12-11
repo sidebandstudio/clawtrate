@@ -95,7 +95,12 @@ describe("the engine's home", () => {
       });
       const home = engineHome(launch.kind, startup.userData, () => ordinary);
       expect(home).toBe(join(run, "private", "engine"));
-      const desktop = startDesktopEngine({ home, agents: "scripted", ...inProcess() });
+      const desktop = startDesktopEngine({
+        home,
+        agents: "scripted",
+        version: "0.2.0",
+        ...inProcess(),
+      });
       try {
         await desktop.started;
       } finally {

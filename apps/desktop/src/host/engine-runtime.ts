@@ -20,7 +20,7 @@ import {
 } from "@clawtrate/engine-client";
 import { randomBytes, randomUUID } from "node:crypto";
 import { WebSocket } from "ws";
-import { APP_VERSION, type EngineHostRuntime, type EngineRuntimeOptions } from "./runtime.ts";
+import type { EngineHostRuntime, EngineRuntimeOptions } from "./runtime.ts";
 
 /**
  * What a window may not send: the one client holds the owner's secret and is every window's, so
@@ -157,7 +157,7 @@ export async function startEngineRuntime(
     client,
     info: {
       kind: options.kind,
-      version: APP_VERSION,
+      version: options.version,
       deviceName: options.displayName,
       devGateway: null,
       engine: true,
