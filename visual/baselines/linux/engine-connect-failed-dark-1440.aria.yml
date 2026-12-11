@@ -1,0 +1,8 @@
+- status
+- main:
+  - heading "Clawtrate" [level=1]
+  - paragraph: Your OpenClaw agents, orchestrated.
+  - region "Couldn't start Clawtrate on this Mac.":
+    - heading "Couldn't start Clawtrate on this Mac." [level=2]
+    - paragraph: Press Try again.
+    - button "Try again"

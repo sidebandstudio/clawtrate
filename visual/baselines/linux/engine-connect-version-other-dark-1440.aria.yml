@@ -1,0 +1,8 @@
+- status
+- main:
+  - heading "Clawtrate" [level=1]
+  - paragraph: Your OpenClaw agents, orchestrated.
+  - region "studio runs another version of Clawtrate":
+    - heading "studio runs another version of Clawtrate" [level=2]
+    - paragraph: Update it there, then press Try again.
+    - button "Try again"
