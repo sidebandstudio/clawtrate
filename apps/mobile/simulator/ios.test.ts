@@ -12723,7 +12723,7 @@ describe("the iOS app", () => {
   };
 
   it(
-    "on the engine: F-020 F-323: on iPhone, a run started on the gateway shows its bot working on Home, its avatar moving, and in its open chat what it writes; disconnected, the chat says so; quit while a run goes on, the app opened again shows it running, then how it ended",
+    "on the engine: F-020 F-323: on iPhone, a run started on the gateway shows its bot working on Home, its avatar moving, and in its open chat what it writes; quit while a run goes on, the app opened again shows it running, then how it ended",
     { tags: ["engine"] },
     async ({ annotate }) => {
       const { engine, bot, task, goOn, working } = await holdingBot("Rook");
@@ -12765,36 +12765,7 @@ describe("the iOS app", () => {
       if (retried) await annotate(retried.message, retried.type);
       await shoot("running");
 
-      // Disconnected by the person while the run goes on: the chat says so, in the off colour.
-      await steps("disconnect-during-run", [
-        tap({ id: "back" }),
-        waitFor({ id: taskRow }, 20_000),
-        ...backToBots(),
-        waitFor({ id: "home" }, 20_000),
-        tap({ id: "settings-button" }),
-        waitFor({ id: "settings" }, 20_000),
-        tap({ id: "disconnect" }),
-        waitFor({ id: "settings-gateway-state", text: "Disconnected" }, 30_000),
-        tap({ id: "settings-close" }),
-        waitFor({ id: "home" }, 20_000),
-        notSee({ id: "connection-dot-connected" }),
-        see({ id: "connection-dot-disconnected" }),
-        ...openBotTasks(bot),
-        waitFor({ id: taskRow }, 30_000),
-        tap({ id: taskRow }),
-        // Reopened offline, nothing is loaded; the line still says what was last seen.
-        waitFor({ id: "running-text", text: "Disconnected\\. Last seen .*" }, 30_000),
-        see({ id: "running-avatar-off" }),
-        notSee({ id: "running-avatar-live" }),
-        see({ id: "status-strip-text", text: "Disconnected.*" }),
-      ]);
-      await shoot("running-disconnected");
-      await steps("reconnect-during-run", [
-        tap({ id: "status-strip-action", text: "Reconnect" }),
-        waitGone({ id: "status-strip" }, 120_000),
-        waitFor({ id: "turn-bot" }, 90_000),
-        scrollTo({ id: "running-avatar-live" }, "DOWN", 180_000),
-      ]);
+      // The engine's machine page has no Disconnect: F-665 covers the chat's connection notices.
       await goOn();
       await steps("run-finished", [
         waitGone({ id: "running" }, 240_000),
