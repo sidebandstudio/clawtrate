@@ -168,7 +168,7 @@ export function useProvidersSection({
         data-variant={filled ? "primary" : undefined}
         data-bs="sign-in"
         onClick={() => {
-          if (requestAgentsPage(account.provider as EngineAgentKind)) onClose();
+          if (requestAgentsPage(account.provider as EngineAgentKind, "providers")) onClose();
         }}
       >
         {FIRST_RUN_WORDS.signIn}
@@ -218,7 +218,7 @@ export function useProvidersSection({
                   className="b-open settings-card-row"
                   data-page="agents"
                   onClick={() => {
-                    if (requestAgentsPage()) onClose();
+                    if (requestAgentsPage(null, "providers")) onClose();
                   }}
                 >
                   <span className="settings-card-text">

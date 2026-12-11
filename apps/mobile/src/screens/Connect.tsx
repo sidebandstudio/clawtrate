@@ -51,7 +51,7 @@ import { BackIcon, EyeIcon } from "../components/icons.tsx";
 import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { SwipeBack } from "../components/SwipeBack.tsx";
 import { HEADER_FONT_SCALE_LIMIT } from "../components/Top.tsx";
-import { Button, Dot, RoundButton, Txt } from "../components/ui.tsx";
+import { Button, Dot, PageTitle, RoundButton, Txt } from "../components/ui.tsx";
 import { savedConnectAddress } from "../host/gateways.ts";
 import { checkPairing } from "../gateway-actions.ts";
 import { APP_VERSION, SetupCodeScanner } from "../host/index.ts";
@@ -204,14 +204,10 @@ function Brand() {
       }}
     >
       <Mark named={false} />
-      <Txt
-        size={S["text-title"]}
-        weight="strong"
-        accessibilityRole="header"
-        style={{ letterSpacing: -0.28 }}
-      >
+      {/* The app's name never breaks: one line, smaller where it wouldn't fit. */}
+      <PageTitle testID="brand-title" size={S["text-title"]} style={{ letterSpacing: -0.28 }}>
         {PRODUCT_NAME}
-      </Txt>
+      </PageTitle>
       <Txt size={S["text-base"]} color="text-muted" style={{ textAlign: "center" }}>
         {SLOGAN}
       </Txt>

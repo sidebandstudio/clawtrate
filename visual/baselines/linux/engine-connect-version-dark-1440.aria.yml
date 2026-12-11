@@ -1,6 +1,7 @@
 - status
 - main:
   - heading "Clawtrate" [level=1]
+  - paragraph: Your agents, orchestrated.
   - region "Clawtrate's engine is from another version":
     - heading "Clawtrate's engine is from another version" [level=2]
     - paragraph: Quit Clawtrate and open it again.

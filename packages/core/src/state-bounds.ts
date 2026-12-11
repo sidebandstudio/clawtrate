@@ -549,6 +549,7 @@ const runError = object<RunError>()({
   beforeReply: FLAG,
   quiet: FLAG,
   reason: ENUM,
+  resetsAt: NUMBER,
 });
 const runEnding = object<RunEnding>()({
   stopReason: NAME,
@@ -1591,6 +1592,7 @@ const account = object<GatewayAccount>()({
   nameMax: NUMBER,
   startsHere: FLAG,
   homeChanged: FLAG,
+  out: object<NonNullable<GatewayAccount["out"]>>()({ until: NUMBER }),
 });
 const signInMethod = object<SignInMethod>()({
   id: ID,

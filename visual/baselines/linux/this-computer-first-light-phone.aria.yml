@@ -1,7 +1,7 @@
 - status
 - main:
   - heading "Clawtrate" [level=1]
-  - paragraph: Your OpenClaw agents, orchestrated.
+  - paragraph: Your agents, orchestrated.
   - heading "Where does OpenClaw run?" [level=2]
   - list "Where does OpenClaw run?":
     - listitem:
