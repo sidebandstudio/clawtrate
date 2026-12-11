@@ -1,6 +1,5 @@
 import {
   botIdFromSessionKey,
-  ClawtrateClient,
   createStore,
   gatewayStamp,
   initialState,
@@ -9,59 +8,78 @@ import {
   parseBridgeCommand,
   type BridgeCommand,
   type BridgeResultFor,
-  type ClawtrateHost,
+  type BridgeSession,
+  type ClawtrateState,
+  type KeyValueStore,
   type MessageSearch,
+  type Store,
 } from "@clawtrate/core";
 import { createDrafts } from "./drafts.ts";
+import { linkedOn, type PhoneClient } from "./engine.ts";
 import { sampleJob, sampleMessage, sampleState } from "./sample-bot-data.ts";
 
 export const SAMPLE_READ_ONLY =
-  "Sample bots can't be changed. Connect your gateway to make your own.";
+  "Sample bots can't be changed. Connect to your computer to make your own.";
 export const SAMPLE_REPLY =
-  "I'm a sample bot, so I can't do real work here. Connect your OpenClaw gateway and a bot of your own will take this on.";
+  "I'm a sample bot, so I can't do real work here. Connect to your computer and a bot of your own will take this on.";
 const SAMPLE_HISTORY_ITEMS = 100;
 
 const unavailable = (): never => {
   throw new Error(SAMPLE_READ_ONLY);
 };
-
-const host: ClawtrateHost = {
-  client: { displayName: "Clawtrate iPhone", version: "", platform: "ios" },
-  storage: {
-    get: async () => null,
-    set: async () => {},
-    delete: async () => {},
-  },
-  createWebSocket: unavailable,
-  signer: { loadIdentity: unavailable, sign: unavailable },
+const unavailableRead = async (): Promise<never> => unavailable();
+const unsupported = async (): Promise<never> => {
+  throw new Error("Unsupported method");
 };
 
-/** Profile reads that use the client directly, with no files or model configured. */
-class SampleClient extends ClawtrateClient {
-  // Every sample chat is already loaded. The gateway client only keeps a few
-  // transcripts open at once, and looks up names by the gateway's address.
-  override readonly store = createStore(initialState);
+const storage: KeyValueStore = {
+  get: async () => null,
+  set: async () => {},
+  delete: async () => {},
+};
 
-  override async refreshProfileBot() {}
-  override async readProfileSettings() {
-    const empty = { text: "", cut: false };
-    return { model: empty, hasOwnModel: false, fast: null, gatewayFast: null, effort: empty };
-  }
-  override async readProfileInstruction() {
-    return null;
-  }
-  override async readProfileSkills() {
-    return { rows: [], truncated: false };
-  }
+/**
+ * The sample's client, in the shape the engine's client gives the app (`engine.ts`): every chat is
+ * already in its store, and nothing is dialled. Profile reads answer with no files or model.
+ */
+function sampleClient(store: Store<ClawtrateState>): PhoneClient {
+  return {
+    store,
+    get state() {
+      return store.get();
+    },
+    start: async () => {},
+    stop: () => {},
+    connect: unavailableRead,
+    savedSettings: async () => null,
+    disconnect: async () => {},
+    refreshProfileBot: async () => {},
+    readProfileSettings: async () => {
+      const empty = { text: "", cut: false };
+      return { model: empty, hasOwnModel: false, fast: null, gatewayFast: null, effort: empty };
+    },
+    readProfileInstruction: async () => null,
+    readProfileSkills: async () => ({ rows: [], truncated: false }),
+    readProfileSkillCard: unavailableRead,
+    readProfileSkillFile: unavailableRead,
+    readProfileModel: unavailableRead,
+    readComposerMenu: unavailableRead,
+    readUsage: unsupported,
+    linkTasks: (keys) => linkedOn({ state: store.get() }, keys),
+    peekTakeBack: unavailable,
+    requireNoPendingGatewayMessages: () => {},
+    eraseDevicePairing: unavailableRead,
+    eraseDesktopSignIn: unavailableRead,
+  };
 }
 
 let visits = 0;
 
-/** One visit owns its own state and drafts, with no real gateway host or storage. */
+/** One visit owns its own state and drafts, with no real host or storage. */
 export function createSampleBots(now = Date.now, rowProof = false) {
-  const client = new SampleClient(host, { readOnly: true });
-  client.store.set(sampleState(now(), ++visits, rowProof));
-  const drafts = createDrafts(host.storage, client.store);
+  const store = createStore<ClawtrateState>(sampleState(now(), ++visits, rowProof));
+  const client = sampleClient(store);
+  const drafts = createDrafts(storage, store);
   let message = 0;
   let left = false;
 
@@ -105,7 +123,7 @@ export function createSampleBots(now = Date.now, rowProof = false) {
 
   function apply(command: BridgeCommand) {
     if (left) return unavailable();
-    // This allowlist never forwards a command to core's gateway methods.
+    // This allowlist answers every command here: nothing is forwarded or dialled.
     switch (command.type) {
       case "openSession":
       case "closeSession":
@@ -128,9 +146,9 @@ export function createSampleBots(now = Date.now, rowProof = false) {
         ];
         const listedAs = { updatedAt: at, preview: SAMPLE_REPLY };
         const botId = botIdFromSessionKey(key)!;
-        client.store.update((state) => ({
+        store.update((state) => ({
           ...state,
-          // As a gateway lists a task after its reply, so Home and the task list show it.
+          // As the engine lists a task after its reply, so Home and the task list show it.
           tasksByBot: {
             ...state.tasksByBot,
             [botId]: state.tasksByBot[botId]!.map((task) =>
@@ -183,17 +201,26 @@ export function createSampleBots(now = Date.now, rowProof = false) {
     }
   }
 
+  const send = async <C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>> =>
+    apply(parseBridgeCommand(command)) as BridgeResultFor<C>;
+  /** The engine session's shape: the sample answers or refuses each command itself. */
+  const session: BridgeSession = {
+    apply: send,
+    openTasks: () => new Set(),
+    computerViewer: () => null,
+    dispose: () => {},
+  };
+
   return {
     client,
+    session,
     drafts,
-    storage: host.storage,
-    async send<C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>> {
-      return apply(parseBridgeCommand(command)) as BridgeResultFor<C>;
-    },
+    storage,
+    send,
     leave() {
       left = true;
       void drafts.forget();
-      client.store.set(initialState);
+      store.set(initialState);
     },
   };
 }

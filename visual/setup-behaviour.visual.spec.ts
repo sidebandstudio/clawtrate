@@ -33,7 +33,7 @@ test("F-491: the first screen asks where OpenClaw runs, with two answers and Adv
 }) => {
   await openFixture(page, "setup=first", "light");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Clawtrate");
-  await expect(page.getByText("Your OpenClaw agents, orchestrated.")).toBeVisible();
+  await expect(page.getByText("Your agents, orchestrated.")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Where does OpenClaw run?" })).toBeVisible();
   await expect(rows(page)).toHaveText([
     "This computerClawtrate looks for OpenClaw here.",

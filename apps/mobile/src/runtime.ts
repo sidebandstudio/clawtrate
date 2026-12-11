@@ -49,7 +49,6 @@ import { createSampleBots, SAMPLE_READ_ONLY } from "./sample-bots.ts";
 import { SAMPLE_ROW_PROOF_ARG } from "./sample-bot-data.ts";
 import { createSetupCodes, type SetupCodes } from "./setup-code.ts";
 import { createSwitchSaves, type SwitchSaves } from "./switch-saves.ts";
-import { createT3Return, type T3ReturnNavigation } from "./host/t3-return.ts";
 
 export type ProfilePictureSave = {
   gatewayId: string;
@@ -77,7 +76,6 @@ export type Runtime = {
    * computer is called until the engine says its name: its host.
    */
   engineSession?: { computer: string; host: string; name: string; forget(): Promise<void> };
-  t3Return: () => T3ReturnNavigation | null;
   send: <C extends BridgeCommand>(
     command: C,
     current?: () => boolean,
@@ -194,7 +192,6 @@ function createRuntime(
   } = ios;
   // A gateway saved by an earlier install of the app is kept, not reopened: the
   // welcome screen offers it as a choice.
-  const t3Return = createT3Return();
   // Files a message is about to take, read into core's store as it is sent (`attached.ts`); on an
   // engine, to its limits and in its words.
   const attachments = new AttachmentStore({
@@ -206,7 +203,6 @@ function createRuntime(
     : new ClawtrateClient(host, {
         ...PHONE_CLIENT,
         devBuild: __DEV__ || devGateway !== null,
-        catchT3Return: t3Return.catchReturn,
         readQuietTail: (gatewayId, key) => hasRead(READS_STORE, gatewayId, key),
       });
   const { client, session, engine, dials } = gateway
@@ -373,7 +369,6 @@ function createRuntime(
           },
         },
       }),
-    t3Return: t3Return.navigation,
     send,
     handOver: holds.handOver,
     redact: secrets.redact,
@@ -402,10 +397,10 @@ function createRuntime(
   return shown;
 }
 
-/** Give the same screens a runtime that cannot reach the real gateway or keep a draft. */
+/** Give the same screens a runtime on the engine's shape that dials nothing and keeps no draft. */
 export function sampleRuntime(base: Runtime, close: () => void): Runtime {
   const rowProof = !!base.devGateway && Settings.get(SAMPLE_ROW_PROOF_ARG) === "1";
-  const { client, send, drafts, storage, leave } = createSampleBots(Date.now, rowProof);
+  const { client, session, send, drafts, leave } = createSampleBots(Date.now, rowProof);
   const kept = new Map<string, string>();
   const readsStore: ReadsStore = {
     get: (key) => kept.get(key) ?? null,
@@ -430,8 +425,7 @@ export function sampleRuntime(base: Runtime, close: () => void): Runtime {
       throw new Error(SAMPLE_READ_ONLY);
     },
   });
-  const session = createBridgeSession(client, { attachments });
-  const { setupCodes: _setupCodes, ...shell } = base;
+  const { setupCodes: _setupCodes, engineSession: _engineSession, ...shell } = base;
   return {
     ...shell,
     sample: {
@@ -445,9 +439,16 @@ export function sampleRuntime(base: Runtime, close: () => void): Runtime {
     client,
     session,
     send,
+    engine: true,
     devGateway: null,
-    t3Return: () => null,
-    gateways: manageGateways(createGatewayStore(storage), client, false, () => {}, unavailable),
+    // As on the engine, no gateway is saved or offered.
+    gateways: manageGateways(
+      createGatewayStore(NOTHING_KEPT),
+      client,
+      false,
+      () => {},
+      unavailable,
+    ),
     handOver: () => () => {},
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
     drafts,

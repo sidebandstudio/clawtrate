@@ -1277,7 +1277,7 @@ it("F-043 #2074 #2243: a fast-mode press that raced a change to a model without 
   }
 });
 
-it("F-043 #2264: a fast-mode refusal that reached the phone before the change of model holds through that change and a rename, and goes when the bot's model offers fast mode", async () => {
+it("F-043 #2264 #2293: a fast-mode refusal names only the model it was for, holds through a rename, goes when the bot's model changes even if that model's read fails, and a change back doesn't bring it back", async () => {
   const { client, open } = fixture(true);
   let view: ReactTestRenderer | undefined;
   try {
@@ -1294,27 +1294,28 @@ it("F-043 #2264: a fast-mode refusal that reached the phone before the change of
     const readModel = vi.spyOn(client, "readProfileModel");
     readModel.mockImplementation(async (_bot, _stamp, ref) => {
       if (ref.model === "two") await named.promise;
+      if (ref.model === "three") throw new Error("The engine didn't answer.");
       return {
         provider: "demo",
         id: ref.model,
-        name:
-          ref.model === "one"
-            ? "Garden Large"
-            : ref.model === "two"
-              ? "Garden Small"
-              : "Garden Quick",
+        name: ref.model === "one" ? "Garden Large" : "Garden Small",
         available: true,
         levels: [],
         defaultLevel: null,
-        supportsFast: ref.model !== "two",
+        supportsFast: ref.model === "one",
       };
     });
     vi.spyOn(client, "readProfileInstruction").mockResolvedValue(null);
     vi.spyOn(client, "readProfileSkills").mockResolvedValue({ rows: [], truncated: false });
     const session = createBridgeSession(client);
-    // The engine refuses before the frame with another device's change of model reaches the phone.
+    // The engine client refuses from the bot's model as its store holds it: another device's change
+    // has reached the store, and the profile still shows the model it replaced.
     const send = vi.fn(async (command: BridgeCommand) => {
       if (command.type !== "setBotFastMode") return session.apply(command);
+      client.store.update((state) => ({
+        ...state,
+        bots: state.bots.map((bot) => (bot.id === botId ? { ...bot, model: "demo/two" } : bot)),
+      }));
       throw new Error(NO_FAST_MODE);
     });
     runtime.mockReturnValue({ client, send, redact: String, redactExcerpt: String });
@@ -1352,8 +1353,7 @@ it("F-043 #2264: a fast-mode refusal that reached the phone before the change of
     await act(() => until(() => byId("bot-fast-mode").length > 0));
     await act(async () => byId("bot-fast-mode")[0]!.props.onValueChange(true));
     await act(() => until(() => byId("bot-fast-mode-refused").length > 0));
-    await change({ model: "demo/two" });
-    // While the new model's details load the line stays, with no switch in its place.
+    // While the refused model's details load the line names no model, never the one it replaced.
     await act(() => until(() => readModel.mock.calls.some(([, , ref]) => ref.model === "two")));
     expect(byId("bot-fast-mode")).toHaveLength(0);
     expect(refusal()).toMatch(/^This model doesn't offer fast mode\./);
@@ -1362,9 +1362,16 @@ it("F-043 #2264: a fast-mode refusal that reached the phone before the change of
     await change({ name: "Otto Two", avatarUrl: "https://example.invalid/otto.png" });
     expect(refusal()).toMatch(/^Garden Small doesn't offer fast mode\./);
     expect(byId("bot-fast-mode")).toHaveLength(0);
+    // Another change of model ends it, though that model's read fails.
     await change({ model: "demo/three" });
-    await act(() => until(() => byId("bot-fast-mode").length > 0));
+    await act(() => until(() => readModel.mock.calls.some(([, , ref]) => ref.model === "three")));
+    await act(async () => {});
     expect(byId("bot-fast-mode-refused")).toHaveLength(0);
+    // Back on the refused model, with no press since, the profile reads it and offers nothing.
+    await change({ model: "demo/two" });
+    await act(() => until(() => view!.root.findAllByProps({ value: "Garden Small" }).length > 0));
+    expect(byId("bot-fast-mode-refused")).toHaveLength(0);
+    expect(byId("bot-fast-mode")).toHaveLength(0);
   } finally {
     await act(async () => view?.unmount());
     client.stop();

@@ -1,7 +1,7 @@
 - status
 - main:
   - heading "Clawtrate" [level=1]
-  - paragraph: Your OpenClaw agents, orchestrated.
+  - paragraph: Your agents, orchestrated.
   - heading "Found your OpenClaw settings on this Mac" [level=2]
   - paragraph: What is listening at the port they name matches them.
   - paragraph:

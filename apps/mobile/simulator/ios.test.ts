@@ -56,10 +56,6 @@ import {
   parseSidebar,
   SIDEBAR_PREF_KEY,
   setupMessage,
-  connectT3Code,
-  loadT3Code,
-  openClawAtLeast,
-  T3_SERVER,
   taskLinkMarkdown,
   threadLinkHref,
   threadLinkMarkdown,
@@ -77,7 +73,6 @@ import {
   expect,
   it,
   onTestFinished,
-  type TestContext,
 } from "vitest";
 import {
   CLEARTEXT_WORDS,
@@ -97,11 +92,8 @@ import { DETAIL_TOGGLE_SLOP, STRIP_HEIGHT } from "../src/presentation/strip.ts";
 import { SENT_PICTURE_LINES, sentPictureAlt } from "../src/presentation/sent-files.ts";
 import { BOT_FILE_WORDS } from "../src/presentation/bot-files.ts";
 import { ATTACH_TEXT, reviewsDraftPdf } from "../../../tools/dev-gateway/src/scripted-files.ts";
-import { T3_STATE_WORDS } from "../../../packages/ui/src/bots/t3-code-words.ts";
 import { JOB_ROW, MADE_SETUP_ASK } from "../../../packages/ui/src/bots/setup-ask.ts";
 import { DESKTOP_WORDS, desktopAccountLabel } from "../../../packages/ui/src/work/desktop-words.ts";
-import { devT3CodeAddress } from "../../desktop/src/host/runtime.ts";
-import { T3_APPROVE_LABEL, type T3HttpLog } from "../../../tools/dev-gateway/src/t3-code-http.ts";
 import { rowTime } from "../../../packages/ui/src/format.ts";
 import { costValue, deviceTimeZone, full } from "../../../packages/ui/src/usage/words.ts";
 import { reactionName } from "../../../packages/ui/src/message-words.ts";
@@ -260,15 +252,19 @@ import { PAIRING, startsOnItsOwn } from "./jobs.ts";
 import { serveScriptedDesktop } from "./desktop-fixture.ts";
 import { EngineProxy } from "./engine-proxy.ts";
 import {
+  ENGINE_ASKER,
   ENGINE_COMPUTER,
   ENGINE_DRAFTER,
   ENGINE_DRAFT_REPLY,
   ENGINE_NOTER,
   ENGINE_READER,
+  ENGINE_LONG_ASKER,
   ENGINE_LONG_END,
   ENGINE_LONG_REPLY,
   ENGINE_REPLY,
+  ENGINE_ROUTE,
   ENGINE_TALKER,
+  ENGINE_TRIP_NAME,
   ENGINE_WORKING,
   ENGINE_HAND_OVER,
   engineBots,
@@ -282,10 +278,12 @@ import {
   ENGINE_RENAMED,
   enginePicture,
   engineReactions,
+  engineRequests,
   engineSend,
   engineSent,
   engineSkill,
   engineSkills,
+  engineSkipQuestions,
   engineSubscription,
   engineGoOn,
   engineHeld,
@@ -3051,7 +3049,6 @@ describe("the iOS app", () => {
       waitFor(lit("Use another gateway?")),
       tap(lit("Cancel")),
       waitFor(summary),
-      waitFor({ id: "t3-code-row" }),
       scrollTo({ id: "usage-open" }, "DOWN", SETTINGS_SCROLL_MS),
       scrollTo(
         { id: "bubbles-open", text: lit("Your messages, Accent") },
@@ -4286,296 +4283,6 @@ describe("the iOS app", () => {
       }
     },
   );
-
-  it("F-655 F-656 F-657 F-659: on iPhone, T3 Code tries the gateway's host first, then asks for an address, returns through the sheet, cancels and disconnects", async ({
-    skip,
-  }) => {
-    const admin = await operator("Clawtrate T3 Code check", [
-      "operator.admin",
-      "operator.read",
-      "operator.pairing",
-    ]);
-    onTestFinished(() => admin.close());
-    skip(
-      !openClawAtLeast(admin.serverVersion, 2026, 12, 1),
-      "Sign-in by link needs OpenClaw 2026.12.1",
-    );
-    const loopback = devT3CodeAddress(join(import.meta.dirname, "../../.."), env.instance);
-    const standIn = process.env.CLAWTRATE_IOS_T3_HTTPS;
-    if (!loopback || !standIn)
-      throw new Error("Start the iPhone development gateway with the T3 Code sign-in fixtures.");
-    const observed = join(openInstance(env.instance).stateDir, "t3-http-callbacks");
-    const callbacks = () => readFileSync(observed, "utf8");
-    // Prove the counter is on the gateway's own HTTP listener. This probe has no query.
-    const httpGateway = new URL(env.gateway);
-    httpGateway.protocol = "http:";
-    await fetch(new URL("/oauth/mcp/callback", httpGateway), { method: "OPTIONS" });
-    expect(callbacks()).toBe("OPTIONS /oauth/mcp/callback\n");
-    writeFileSync(observed, "");
-    const request = (method: string, params: Record<string, unknown>) =>
-      admin.request(method, params);
-    const read = () => loadT3Code(request);
-    expect(await connectT3Code({ request, answered: () => false }, loopback)).toMatchObject({
-      status: "done",
-      view: { entry: "ours", url: loopback, on: false },
-    });
-    const standInLog = async (): Promise<T3HttpLog> =>
-      (await fetch(new URL("/stand-in/log", standIn))).json() as Promise<T3HttpLog>;
-    const approvalPages = async (): Promise<number> =>
-      (await fetch(new URL("/stand-in/approval-pages", standIn))).json() as Promise<number>;
-    // WebKit can paint the page after Maestro has taken the sheet's accessibility snapshot.
-    const waitForApprovalPage = (previous: number) =>
-      until("the fixture's approval page", async () => (await approvalPages()) > previous, 120_000);
-    const before = await standInLog();
-
-    let waitingForUpgrade: unknown;
-    let configWrites = 0;
-    let loginAsked = 0;
-    const returns = new Map<string, boolean>();
-    const takeApproving = await shoot();
-    const discovery = Promise.withResolvers<void>();
-    const through = takeApproving
-      ? await relay(env.gateway, {
-          async fromPhone(frame) {
-            // Keep the Settings row visible after the gateway confirms the server is on
-            // and before the first discovery finishes and another screen takes its place.
-            if (frame.method === "mcp.authLogin") await discovery.promise;
-            return null;
-          },
-        })
-      : null;
-    if (through) onTestFinished(() => through.close());
-    const front = await protectedFront(
-      Number(new URL(through?.url ?? env.gateway).port),
-      undefined,
-      undefined,
-      {
-        fromPhone(frame) {
-          if (frame.method === "device.scopes.waitUpgrade")
-            waitingForUpgrade = frame.params?.requestId;
-          if (frame.method === "config.patch") configWrites += 1;
-          if (frame.method === "mcp.authLogin" && frame.params?.serverName === T3_SERVER)
-            loginAsked += 1;
-          // Keep only the RPC id. The callback URL and its code never enter a test record.
-          if (
-            frame.id &&
-            frame.method === "mcp.authLogin" &&
-            frame.params?.serverName === T3_SERVER &&
-            typeof frame.params?.callbackUrl === "string"
-          )
-            returns.set(frame.id, false);
-          return null;
-        },
-        fromGateway(frame) {
-          if (frame.id && returns.has(frame.id))
-            returns.set(frame.id, frame.ok === true && frame.payload?.status === "authorized");
-        },
-      },
-    );
-    onTestFinished(() => front.close());
-    const phone = await pairWritingPhone(front.url);
-    const inferred = `https://${new URL(front.url).hostname}/mcp`;
-    const row = { id: "t3-code-row" };
-    const connect = { id: "t3-code-connect" };
-    const disconnect = { id: "t3-code-disconnect", text: lit("Disconnect T3 Code") };
-    const sheet = { id: "t3-code-approval" };
-    const status = (id: string, action: string, text: string) => ({
-      id,
-      text: lit(`${action} T3 Code, ${text}`),
-    });
-    const notConnected = status(connect.id, "Connect", T3_STATE_WORDS["not-connected"]);
-    const connected = { id: "t3-code-status", text: lit(`T3 Code, ${T3_STATE_WORDS.connected}`) };
-    const access = { id: "t3-code-access-ask" };
-    const approve = lit(T3_APPROVE_LABEL);
-    const settings = [
-      waitFor({ id: "home" }, 120_000),
-      tap({ id: "settings-button" }),
-      waitFor({ id: "settings" }),
-      scrollTo(row, "DOWN"),
-    ];
-
-    await steps("t3-code-open-access", [
-      ...settings,
-      waitFor(connect, 120_000),
-      tap(connect),
-      waitGone(connect),
-      {
-        scrollUntilVisible: {
-          element: access,
-          direction: "DOWN",
-          timeout: 120_000,
-          centerElement: true,
-        },
-      },
-      still,
-    ]);
-    await steps("t3-code-request-admin", [
-      ...tapUntilShown(access, { id: "t3-code-access-wait" }, "Request admin access", {
-        ms: 20_000,
-      }),
-    ]);
-    const requestId = await until("the phone's live admin request", async () => {
-      const { pending } = await admin.request<{ pending: Device[] }>("device.pair.list", {});
-      return pending.find(
-        (request) =>
-          request.deviceId === phone.deviceId &&
-          request.requestId === waitingForUpgrade &&
-          request.scopes?.includes("operator.admin"),
-      )?.requestId;
-    });
-    await admin.request("device.pair.approve", { requestId });
-    const address = { id: "t3-code-address" };
-    const submit = { id: "t3-code-submit", text: "Connect" };
-    // On a loaded runner the gateway may take a minute per config write.
-    const gatewayChangeTimeout = 240_000;
-    const hint = {
-      id: "t3-code-address-hint",
-      text: lit("Enter the address of T3 Code on the gateway's computer."),
-    };
-    await steps("t3-code-ready", [
-      scrollTo(connect, "UP", 120_000),
-      waitFor(notConnected),
-      notSee(address),
-    ]);
-    await shoot("t3-code-one-press");
-    // The fixture is on an unprivileged port, so discovery on HTTPS's default port misses it.
-    if (takeApproving) {
-      simctlOnce(["ui", env.device, "appearance", "dark"]);
-      try {
-        await steps("t3-code-approving-row", [
-          tap(connect),
-          waitFor(
-            {
-              id: "t3-code-status",
-              text: lit("T3 Code, On at this gateway for the sign-in"),
-              enabled: false,
-            },
-            gatewayChangeTimeout,
-          ),
-          notSee(sheet),
-          see({ id: "usage-open", enabled: true }),
-        ]);
-        await shoot(
-          `t3-code-approving-${process.env.CLAWTRATE_IOS_FORM === "duo" ? "folded" : "iphone"}`,
-          "dark",
-        );
-      } finally {
-        discovery.resolve();
-      }
-    }
-    await steps("t3-code-find", [
-      ...(takeApproving ? [] : [tap(connect)]),
-      waitFor(
-        { id: "t3-code-not-found", text: lit("Couldn't find T3 Code") },
-        gatewayChangeTimeout,
-      ),
-      scrollTo(hint, "DOWN"),
-      see(hint),
-      scrollTo(address, "DOWN"),
-      see({ ...address, text: lit(inferred) }),
-      notSee(sheet),
-    ]);
-    expect(loginAsked).toBe(1);
-    expect(await read()).toMatchObject({ entry: "ours", url: inferred, on: false });
-    await shoot("t3-code-address-fallback");
-    const writesBefore = configWrites;
-    await steps("t3-code-loopback", [
-      typeInto(address.id, loopback),
-      { pressKey: "Enter" },
-      scrollTo({ id: "t3-code-problem" }, "DOWN"),
-      waitFor({ id: "t3-code-problem", text: lit("Enter a reachable HTTPS address.") }),
-      notSee(sheet),
-    ]);
-    expect(configWrites).toBe(writesBefore);
-    expect(await read()).toMatchObject({ entry: "ours", url: inferred, on: false });
-    const pagesBeforeConnect = await approvalPages();
-    await steps("t3-code-address", [
-      scrollTo(address, "UP"),
-      typeInto(address.id, standIn),
-      { pressKey: "Enter" },
-      waitFor(sheet, gatewayChangeTimeout),
-    ]);
-    await waitForApprovalPage(pagesBeforeConnect);
-    await steps("t3-code-approval-page", [waitFor(approve, 120_000)]);
-    expect(await read()).toMatchObject({ entry: "ours", on: true, signedInAt: null });
-    await shoot("t3-code-approval");
-    await steps("t3-code-cancel", [
-      tap({ id: "t3-code-cancel" }),
-      waitGone(sheet, gatewayChangeTimeout),
-      scrollTo(connect, "UP", 90_000),
-      see(notConnected),
-    ]);
-    expect(returns.size).toBe(0);
-    expect(await read()).toMatchObject({
-      entry: "ours",
-      on: false,
-      windowAt: null,
-      signedInAt: null,
-    });
-    await shoot("t3-code-cancelled");
-
-    const pagesBeforeRetry = await approvalPages();
-    await steps("t3-code-retry", [
-      tap(connect),
-      scrollTo(address, "DOWN", 90_000),
-      see({ ...address, text: lit(standIn) }),
-      scrollTo(submit, "DOWN", 90_000),
-      tap(submit),
-      waitFor(sheet, gatewayChangeTimeout),
-    ]);
-    await waitForApprovalPage(pagesBeforeRetry);
-    await steps("t3-code-approve", [
-      waitFor(approve, 120_000),
-      tap(approve),
-      waitGone(sheet, gatewayChangeTimeout),
-      waitFor(disconnect, 120_000),
-      see(connected),
-    ]);
-    // The gateway accepts the callback URL only while its OAuth state is pending. A browser
-    // completing the gateway's HTTP callback would consume that state and this RPC would expire.
-    expect([...returns.values()]).toEqual([true]);
-    expect(callbacks()).toBe("");
-    expect((await standInLog()).tokens - before.tokens).toBe(1);
-    expect(await read()).toMatchObject({
-      entry: "ours",
-      on: false,
-      windowAt: null,
-      signedInAt: expect.any(Number),
-    });
-    await shootPostures("t3-code-connected");
-
-    await steps("t3-code-disconnect", [
-      tap(disconnect),
-      waitFor(connect, gatewayChangeTimeout),
-      see(notConnected),
-    ]);
-    expect(await read()).toMatchObject({ entry: "none", on: false, signedInAt: null });
-  });
-
-  it("F-658: on iPhone, an older gateway shows that OpenClaw needs an update for T3 Code", async ({
-    skip,
-  }) => {
-    const reader = await operator("Clawtrate T3 Code version check", ["operator.read"]);
-    onTestFinished(() => reader.close());
-    skip(
-      openClawAtLeast(reader.serverVersion, 2026, 12, 1),
-      "Use an OpenClaw version before 2026.12.1",
-    );
-    const update = { id: "t3-code-status", text: lit("T3 Code, Update needed") };
-    await steps("t3-code-update", [
-      tap({ id: "settings-button" }),
-      waitFor({ id: "settings" }),
-      scrollTo({ id: "t3-code-row" }, "DOWN", 120_000),
-      waitFor(update, 120_000),
-      notSee({ id: "t3-code-connect" }),
-      tap(update),
-      waitFor({ id: "t3-code-status-detail", text: lit(T3_STATE_WORDS["needs-update"]) }),
-      tap({ id: "t3-code-setup-close" }),
-      waitFor(update),
-    ]);
-    await shoot("t3-code-update");
-    await steps("t3-code-update-back", [tap({ id: "settings-close" }), waitFor({ id: "home" })]);
-  });
 
   it("F-043: on iPhone, only an admin changes a bot's effort and its profile reads it back", async ({
     annotate,
@@ -6210,135 +5917,6 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-668: at the largest text size a pending question stays reachable above the keyboard", async () => {
-    const { key } = await gatewayTask("pip", "Trip questions");
-    const front = await protectedFront(Number(new URL(env.gateway).port));
-    onTestFinished(async () => {
-      await front.close();
-      await gatewayCall("sessions.delete", { key, deleteTranscript: true });
-    });
-    await inject(
-      key,
-      Array.from(
-        { length: 12 },
-        (_, i) =>
-          `Day ${i + 1}. The itinerary leaves time for a walk and a stop for lunch before we check in.`,
-      ).join("\n\n"),
-    );
-    await pairWritingPhone(front.url);
-    const sender = await operator("Question check", [
-      "operator.read",
-      "operator.write",
-      "operator.questions",
-    ]);
-    onTestFinished(() => sender.close());
-    // A loaded runner can take several minutes between Simulator interactions.
-    const { runId } = await sender.request<{ runId: string }>(
-      "chat.send",
-      { sessionKey: key, message: "#ask-text 2700", idempotencyKey: key },
-      180_000,
-    );
-    await sender.waitFor(
-      "the pending typed-answer question",
-      (event) => {
-        const question = event.payload as { sessionKey?: string; runId?: string } | undefined;
-        return (
-          event.event === "question.requested" &&
-          question?.sessionKey === key &&
-          question.runId === runId
-        );
-      },
-      300_000,
-    );
-    await answered("ax5-open-question-task", key, [
-      waitFor({ id: "home" }, 120_000),
-      ...openBotTasks("pip"),
-      waitFor({ id: `task-${lit(key)}` }),
-      tap({ id: `task-${lit(key)}` }),
-      waitFor({ id: "composer-field" }),
-      waitFor({ id: "question-card" }, 180_000),
-    ]);
-    const jump = { id: "jump-to-latest" };
-    textSize("accessibility-extra-extra-extra-large");
-    try {
-      await steps("ax5-read-back", [
-        {
-          repeat: {
-            times: 4,
-            while: { notVisible: jump },
-            // A drag in the transcript dismisses the multiline composer's keyboard.
-            commands: [{ swipe: { from: { id: "transcript" }, direction: "DOWN" } }, still],
-          },
-        },
-        see(jump),
-      ]);
-      const resting = (await layout()).get("composer")?.[0];
-      expect(resting).toBeDefined();
-      await steps("ax5-focus-draft", [typeInto("composer-field", "Friday\nSaturday\nSunday")]);
-      expect(front.dropPhones()).toBeGreaterThan(0);
-      const hold = setInterval(() => front.dropPhones(), 750);
-      try {
-        await steps("ax5-jump-while-reconnecting", [
-          waitFor({ id: "status-strip" }),
-          waitFor({ id: "chat-header-compact" }),
-          see(jump),
-        ]);
-        const at = await layout();
-        const notices = at.get("status-strip") ?? [];
-        expect(notices).toHaveLength(1);
-        const notice = at.get("chat-notice")![0]!;
-        expect(notices[0]!.y1).toBeLessThan(notice.y2);
-        expect(notice.y2).toBeLessThanOrEqual(at.get("transcript")![0]!.y1);
-        await steps("ax5-jump-to-question", [tap(jump), waitGone(jump)]);
-      } finally {
-        clearInterval(hold);
-      }
-      await steps("ax5-focus-answer", [
-        waitGone({ id: "status-strip" }, 90_000),
-        {
-          scrollUntilVisible: {
-            element: { id: "question-own" },
-            direction: "DOWN",
-            timeout: LARGEST_TEXT_SCROLL_MS,
-            centerElement: true,
-          },
-        },
-        still,
-        typeInto("question-own", "Weekend by the coast"),
-      ]);
-      await until("the entire typed-answer field and Send inside the transcript", async () => {
-        const boxes = await layout();
-        const transcript = boxes.get("transcript")?.[0];
-        const field = boxes.get("question-own")?.[0];
-        const send = boxes.get("question-send-own")?.[0];
-        const composer = boxes.get("composer")?.[0];
-        const header = boxes.get("chat-header-overlay")?.[0];
-        const top = header ? header.y2 + CHAT_HEADER_FADE : transcript?.y1;
-        return (
-          top !== undefined &&
-          resting &&
-          field &&
-          send &&
-          composer &&
-          composer.y2 < resting.y2 - resting.y2 * 0.15 &&
-          Math.min(field.y1, send.y1) >= top - 1 &&
-          Math.max(field.y2, send.y2) <= composer.y1 + 1
-        );
-      });
-      await shoot("chat-ax5-typed-answer");
-      if (canUnfold) {
-        try {
-          await duoPosture("wide");
-          await shoot("chat-ax5-open-wide-keyboard");
-        } finally {
-          await duoPosture("folded");
-        }
-      }
-    } finally {
-      textSize("large");
-    }
-  });
-
   it("F-674: iPhone keeps a question open after its wait and sends a late answer", async () => {
     const needs = await gatewayTask("pip", "Route question");
     const fallback = await gatewayTask("pip", "Cache question");
@@ -6497,184 +6075,6 @@ describe("the iOS app", () => {
     ]);
     await shootPostures("question-timeout");
   });
-
-  const questionAnswers = async ({ annotate }: TestContext) => {
-    await firstRun("pip", annotate);
-    const { key } = await gatewayTask("pip", "Question check");
-    const route = "Which route should I plan for Saturday?";
-    let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
-    /** Pip asks: the card comes, and its title is brought into view. */
-    const ask = (directive: string): Step[] => [
-      typeInto("composer-field", directive),
-      tap({ id: "send" }),
-      // A loaded hosted runner can take more than three minutes to deliver the question.
-      waitFor({ id: "question-card" }, 300_000),
-      // Send keeps the field focused, so the keyboard stays up and lifts the card, and each later
-      // scroll to it has to swipe the keyboard away first: on a hosted runner that swipe and its
-      // settle took 21 s of the scroll's 30 s (#1954). A short drag at the transcript's right
-      // edge, beside the card, puts it away; hideKeyboard drags from the middle of the screen,
-      // which is the card's own answer field.
-      { swipe: { start: "98%,35%", end: "98%,40%", duration: 800 } },
-      scrollTo({ id: "question-title" }, "UP"),
-      still,
-      // The keyboard's own key.
-      notSee({ id: "delete" }),
-    ];
-    try {
-      // Paired with write at a protected address of its own, as F-002 pairs.
-      front = await protectedFront(Number(new URL(env.gateway).port));
-      launch({ fresh: true, devGateway: front.url });
-      await steps("questions-connect", [
-        waitFor({ id: "welcome" }),
-        tap({ id: "connect-a-gateway" }),
-        ...typeAddress(front.url, env.token),
-        waitFor({ id: "pairing" }, 90_000),
-      ]);
-      await until("the app's pairing request", async () =>
-        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
-      );
-      devGateway("approve");
-      await steps("questions-open", [
-        waitFor({ id: "home" }, 120_000),
-        waitFor({ id: "bot-pip" }, 60_000),
-        ...openBotTasks("pip"),
-        waitFor({ id: "bot-tasks-pip" }, 20_000),
-        waitFor({ id: `task-${lit(key)}` }, 60_000),
-        tap({ id: `task-${lit(key)}` }),
-        waitFor({ id: "composer-field" }, 120_000),
-      ]);
-      // Where the composer rests with no keyboard, before the first message opens one: once the
-      // keyboard is up, the composer sits on it, well above this.
-      const resting = (await layout()).get("composer")?.[0];
-      expect(resting).toBeDefined();
-
-      // One question that takes one answer: shown in full, and the chat waits for you.
-      await answered("questions-ask", key, [
-        ...ask("#ask"),
-        see({ id: "question-title", text: lit(route) }),
-        see({ id: "question-dismiss", text: "Dismiss Pip's question" }),
-        scrollTo(
-          { id: "question-option-A", text: lit("A, Lake loop, 3 miles, mostly flat") },
-          "DOWN",
-        ),
-        scrollTo(
-          { id: "question-option-B", text: lit("B, Ridge trail, 6 miles, one steep climb") },
-          "DOWN",
-        ),
-        scrollTo({ id: "question-option-C", text: "C, Town walk" }, "DOWN"),
-        scrollTo({ id: "question-own" }, "DOWN"),
-        scrollTo({ id: "running-text", text: "Waiting for you" }, "DOWN"),
-      ]);
-      if (await shoot()) {
-        await steps("questions-pending-picture", [see({ id: "question-dismiss" }), still]);
-        await shootPostures("question-pending");
-      }
-
-      // A tap answers it: the card folds to the letter and the answer, and the run goes on to its end.
-      await steps("questions-answer", [
-        ...scrollToChat({ id: "question-option-A" }, "UP"),
-        tap({ id: "question-option-A" }),
-        waitFor({ id: "question-folded", text: lit(`${route} Answered A, Lake loop.`) }, 60_000),
-        notSee({ id: "question-card" }),
-        waitGone({ id: "running" }, 180_000),
-        scrollTo({ id: "question-folded", text: lit(`${route} Answered A, Lake loop.`) }, "UP"),
-      ]);
-      await shoot("question-answered");
-
-      // Several answers: two chosen, then sent together.
-      await answered("questions-multi", key, [
-        ...ask("#ask-multi"),
-        scrollTo({ id: "question-hint", text: lit("Choose all that apply.") }, "DOWN"),
-        ...scrollToChat({ id: "question-option-A", text: "A, Rain shell" }, "DOWN"),
-        tap({ id: "question-option-A" }),
-        scrollTo({ id: "question-progress", text: "1 chosen" }, "DOWN"),
-        ...scrollToChat({ id: "question-option-D", text: "D, Map" }, "UP"),
-        tap({ id: "question-option-D" }),
-        scrollTo({ id: "question-progress", text: "2 chosen" }, "DOWN"),
-        ...scrollToChat({ id: "question-send", text: "Send answer" }, "DOWN"),
-      ]);
-      await shoot("question-multi");
-      await steps("questions-multi-send", [
-        tap({ id: "question-send" }),
-        waitFor(
-          {
-            id: "question-folded",
-            text: lit("What should go on the packing list? Answered A, Rain shell; D, Map."),
-          },
-          60_000,
-        ),
-        waitGone({ id: "running" }, 180_000),
-      ]);
-
-      // A typed answer goes as typed, from the keyboard's Send. While the keyboard is up, the
-      // field and its round Send are above it, over the composer, which sits on the keyboard.
-      await answered("questions-typed-ask", key, [
-        ...ask("#ask-text"),
-        ...scrollToChat({ id: "question-own" }, "DOWN"),
-      ]);
-      await steps("questions-typed", [typeInto("question-own", "Coast weekend")]);
-      let seen = "";
-      await until(
-        () => `the card's field and Send above the keyboard: ${seen}`,
-        async () => {
-          const at = await layout();
-          seen = `${whereAre(at, "question-own", "composer")} ${whereAre(at, "question-send-own", "composer")}`;
-          const field = at.get("question-own")?.[0];
-          const send = at.get("question-send-own")?.[0];
-          const composer = at.get("composer")?.[0];
-          const keyboard = composer && resting!.y2 - composer.y2 > resting!.y2 * 0.2;
-          return keyboard && field && send && Math.max(field.y2, send.y2) <= composer.y1
-            ? true
-            : null;
-        },
-      );
-      await shoot("question-typing");
-      await steps("questions-typed-send", [
-        { pressKey: "Enter" },
-        waitFor(
-          {
-            id: "question-folded",
-            text: lit("What should I call this trip? Type any name. Answered Coast weekend."),
-          },
-          60_000,
-        ),
-        waitGone({ id: "running" }, 180_000),
-      ]);
-
-      // Dismissed: no answer is sent, the card folds to Dismissed, and the run goes on.
-      await answered("questions-dismiss", key, [
-        ...ask("#ask"),
-        ...scrollToChat({ id: "question-dismiss" }, "UP"),
-        tap({ id: "question-dismiss" }),
-        waitFor({ id: "question-folded", text: lit(`${route} Dismissed.`) }, 60_000),
-        waitGone({ id: "running" }, 180_000),
-      ]);
-      await shoot("question-dismissed");
-
-      // The gateway took each answer as given.
-      const history = await gatewayCall<{ messages?: unknown[] }>("chat.history", {
-        sessionKey: key,
-        limit: 80,
-      });
-      const text = JSON.stringify(history.messages ?? []);
-      for (const answer of [
-        "route: Lake loop",
-        "packing: Rain shell, Map",
-        "trip_name: Coast weekend",
-      ])
-        expect(text).toContain(answer);
-    } finally {
-      await front?.close();
-      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
-    }
-  };
-
-  // The four gateway turns and their Maestro steps can take most of an hour on a hosted runner.
-  it(
-    "F-112 F-113 F-114 F-292 F-302 F-303: on iPhone, paired with write, a bot's question is a card with its lettered options, their grey second lines, Dismiss and Type your own answer while the chat says Waiting for you; a tap answers it and the card folds to the letter and the answer, several answers go together, a typed answer goes as typed with the field and its Send above the keyboard, and Dismiss folds the card to Dismissed",
-    questionAnswers,
-    60 * 60_000,
-  );
 
   it("F-067 F-243 F-260 F-283: on iPhone, a reply opens its thread from the quote and the parent's reply count, and holding a message can reply, react, copy or add selected text to the composer", async ({
     annotate,
@@ -9052,7 +8452,7 @@ describe("the iOS app", () => {
         tap(entry),
         waitFor({ id: "home" }),
         see(lit("Sample bots. Nothing here is real.")),
-        see({ id: "leave-sample-bots", text: "Connect your gateway" }),
+        see({ id: "leave-sample-bots", text: "Connect to your computer" }),
         see({ id: "bot-otto" }),
         see({ id: "bot-marlow" }),
         see({ id: "bot-pip" }),
@@ -9079,6 +8479,14 @@ describe("the iOS app", () => {
       // The chat started with one bot bubble and a send should add just one.
       expect((await layout()).get("turn-bot")).toHaveLength(2);
       await take("chat");
+      if (pictures && !duo) {
+        textSize("accessibility-extra-extra-extra-large");
+        // The reply is taller than the screen at this size: the chat opens on its end.
+        await steps("sample-chat-ax5", [still]);
+        await shoot("sample-chat-iphone-ax5", "dark");
+        textSize("large");
+        await steps("sample-chat-large", [still]);
+      }
       await steps("sample-task-send", [
         tap({ id: "back", text: "Back to bots" }),
         waitFor({ id: "home" }),
@@ -9126,9 +8534,11 @@ describe("the iOS app", () => {
         notSee({ id: "t3-code-row" }),
       ]);
       await take("settings");
+      // As on the engine, Usage reads only the limits, which the sample doesn't have.
       await steps("sample-usage", [
         tap({ id: "usage-open" }),
-        waitFor(lit("This gateway doesn't report usage.")),
+        waitFor(lit("No limits reported on your machine.")),
+        notSee(lit("This gateway doesn't report usage.")),
       ]);
       launch({ devGateway: gateway });
       await steps("sample-relaunch-and-leave", [
@@ -9225,10 +8635,10 @@ describe("the iOS app", () => {
         [
           ...openSettings,
           see({ id: "gateway-details-open", text: "Sample bots" }),
-          see({ id: "settings-leave-sample-bots", text: "Connect your gateway" }),
+          see({ id: "settings-leave-sample-bots", text: "Connect to your computer" }),
         ],
         async (posture) => {
-          await centerSettings(/^Connect your gateway$/)(posture);
+          await centerSettings(/^Connect to your computer$/)(posture);
           await alignSettingsHeader(/^Sample bots$/)();
         },
       );
@@ -9896,23 +9306,9 @@ describe("the iOS app", () => {
         onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
         // Also capture the other screens that use the frame when pictures were requested.
         if (pictures) {
-          await open("t3-code", [
+          await open("gateways", [
             tap({ id: "search-cancel" }),
             ...openSettings,
-            scrollTo({ id: "t3-code-row" }, "DOWN", SETTINGS_SCROLL_MS),
-            waitFor({ id: "t3-code-status", text: lit("T3 Code, Update needed") }),
-            tap({ id: "t3-code-status" }),
-            waitFor({ id: "t3-code-setup-close" }),
-          ]);
-          await open("gateways", [
-            // Switching between the rail and native Settings modal can dismiss its child sheet.
-            {
-              runFlow: {
-                when: { visible: { id: "t3-code-setup-close" } },
-                commands: [tap({ id: "t3-code-setup-close" })],
-              },
-            },
-            scrollTo({ id: "gateway-details-open" }, "UP", SETTINGS_SCROLL_MS),
             ...gatewayDetails,
             tap({ id: "gateways-open" }),
             waitFor({ id: "gateways" }),
@@ -12623,22 +12019,22 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-043: fast mode on a model the agent no longer lists is refused, and the line in the switch's place says where a model is chosen",
+    "on the engine: F-043: fast mode on a model the agent no longer lists is refused, the line in the switch's place says where a model is chosen, and another change of model ends it",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
       const { url, credential } = engine;
       const fern = (await engineBots(url, credential, ["Fern"]))[0]!;
-      // The phone knows nothing of the model, so it offers the switch; the engine runs fast only on
-      // a model its agent lists as fast.
-      await engineModel(url, credential, fern, "garden-retired");
       const fast = { id: "bot-fast-mode" };
       const refused = { id: "bot-fast-mode-refused" };
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
         for (const size of ["large", "accessibility-extra-extra-extra-large"] as const) {
           const tag = size === "large" ? "default" : "ax5";
+          // The phone knows nothing of the model, so it offers the switch; the engine runs fast only
+          // on a model its agent lists as fast.
+          await engineModel(url, credential, fern, "garden-retired");
           textSize(size);
           launch({ fresh: true, engine: true });
           await steps(`engine-fast-refused-open-${tag}`, [
@@ -12665,6 +12061,16 @@ describe("the iOS app", () => {
               text: lit(noFastModeWords("This model", "In Clawtrate on your computer")),
             }),
           ]);
+          // The line was for the model refused; Garden Small offers no fast mode, so nothing is
+          // left in the switch's place (#2293).
+          await engineModel(url, credential, fern, "garden-small");
+          await steps(`engine-fast-refused-ended-${tag}`, [
+            scrollTo({ id: "profile-model-value", text: "Garden Small" }, "UP", SETTINGS_SCROLL_MS),
+            scrollTo({ text: "Instructions" }, "DOWN", SETTINGS_SCROLL_MS),
+            still,
+          ]);
+          await shoot(`engine-fast-refused-ended-${tag}`, "dark");
+          await steps(`engine-fast-refused-gone-${tag}`, [notSee(refused), notSee(fast)]);
         }
       } finally {
         textSize("large");
@@ -13012,6 +12418,243 @@ describe("the iOS app", () => {
       } finally {
         textSize("large");
         simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  /** The engine the check runs on, which `pnpm mobile:check` starts for checks tagged `engine`. */
+  const ownEngine = () => {
+    if (!env.engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+    return env.engine;
+  };
+
+  // Three turns that each wait on a question, and their Maestro steps: most of an hour on a hosted
+  // runner, as the gateway's version took.
+  it(
+    "on the engine: F-112 F-113 F-292 F-302 F-303: on iPhone, a bot's question is a card with its lettered options, Dismiss and Type your own answer while the chat says Waiting for you; a tap answers it and the card folds to the letter and the answer, a typed answer goes as typed with the field and its Send above the keyboard, and Dismiss folds the card to Dismissed",
+    { tags: ["engine"], timeout: 60 * 60_000 },
+    async () => {
+      const { url, credential } = ownEngine();
+      const [sage] = await engineBots(url, credential, ["Sage"], ENGINE_ASKER);
+      // Its first message starts the turn that asks the route.
+      const key = await engineTask(
+        url,
+        credential,
+        sage!,
+        "Plan Saturday's walk",
+        "Question check",
+      );
+      onTestFinished(() => engineSkipQuestions(url, credential, key));
+      /** The card's title, brought into view with the keyboard put away. */
+      const toTitle: Step[] = [
+        waitFor({ id: "question-card" }, 300_000),
+        // A short drag at the transcript's right edge, beside the card, puts the keyboard away;
+        // hideKeyboard drags from the middle of the screen, which is the card's own answer field.
+        { swipe: { start: "98%,35%", end: "98%,40%", duration: 800 } },
+        scrollTo({ id: "question-title" }, "UP"),
+        still,
+        // The keyboard's own key.
+        notSee({ id: "delete" }),
+      ];
+      /** Sage is asked again: the next turn's question comes. */
+      const ask = (text: string): Step[] => [
+        typeInto("composer-field", text),
+        tap({ id: "send" }),
+        ...toTitle,
+      ];
+      launch({ fresh: true, engine: true });
+      await steps("engine-questions-open", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${sage}` }, 60_000),
+        ...openBotTasks(sage!),
+        waitFor({ id: `task-${key}` }, 60_000),
+        tap({ id: `task-${key}` }),
+        waitFor({ id: "composer-field" }, 120_000),
+      ]);
+      // Where the composer rests with no keyboard: once the keyboard is up, it sits on it.
+      const resting = (await layout()).get("composer")?.[0];
+      expect(resting).toBeDefined();
+
+      // One question: shown in full, and the chat waits for you.
+      await steps("engine-questions-ask", [
+        ...toTitle,
+        see({ id: "question-title", text: lit(ENGINE_ROUTE) }),
+        see({ id: "question-dismiss", text: "Dismiss Sage's question" }),
+        scrollTo({ id: "question-option-A", text: lit("A, Lake loop") }, "DOWN"),
+        scrollTo({ id: "question-option-B", text: lit("B, Ridge trail") }, "DOWN"),
+        scrollTo({ id: "question-option-C", text: lit("C, Town walk") }, "DOWN"),
+        scrollTo({ id: "question-own" }, "DOWN"),
+        scrollTo({ id: "running-text", text: "Waiting for you" }, "DOWN"),
+      ]);
+      if (await shoot()) {
+        await steps("engine-questions-pending-picture", [see({ id: "question-dismiss" }), still]);
+        await shootPostures("engine-question-pending");
+      }
+
+      // A tap answers it: the card folds to the letter and the answer, and the turn goes on.
+      const route = `${lit(ENGINE_ROUTE)} Answered A, Lake loop\\.`;
+      await steps("engine-questions-answer", [
+        ...scrollToChat({ id: "question-option-A" }, "UP"),
+        tap({ id: "question-option-A" }),
+        waitFor({ id: "question-folded", text: route }, 60_000),
+        notSee({ id: "question-card" }),
+        waitGone({ id: "running" }, 180_000),
+        scrollTo({ id: "question-folded", text: route }, "UP"),
+      ]);
+      await shoot("engine-question-answered");
+
+      // A typed answer goes as typed, from the keyboard's Send. While the keyboard is up, the
+      // field and its round Send are above it, over the composer, which sits on the keyboard.
+      await steps("engine-questions-typed-ask", [
+        ...ask("And a name for it?"),
+        ...scrollToChat({ id: "question-own" }, "DOWN"),
+        typeInto("question-own", "Coast weekend"),
+      ]);
+      let seen = "";
+      await until(
+        () => `the card's field and Send above the keyboard: ${seen}`,
+        async () => {
+          const at = await layout();
+          seen = `${whereAre(at, "question-own", "composer")} ${whereAre(at, "question-send-own", "composer")}`;
+          const field = at.get("question-own")?.[0];
+          const send = at.get("question-send-own")?.[0];
+          const composer = at.get("composer")?.[0];
+          const keyboard = composer && resting!.y2 - composer.y2 > resting!.y2 * 0.2;
+          return keyboard && field && send && Math.max(field.y2, send.y2) <= composer.y1
+            ? true
+            : null;
+        },
+      );
+      await shoot("engine-question-typing");
+      await steps("engine-questions-typed-send", [
+        { pressKey: "Enter" },
+        waitFor(
+          { id: "question-folded", text: `${lit(ENGINE_TRIP_NAME)} Answered Coast weekend\\.` },
+          60_000,
+        ),
+        waitGone({ id: "running" }, 180_000),
+      ]);
+
+      // Dismissed: no answer is sent, the card folds to Dismissed, and the turn goes on.
+      await steps("engine-questions-dismiss", [
+        ...ask("Plan it once more"),
+        ...scrollToChat({ id: "question-dismiss" }, "UP"),
+        tap({ id: "question-dismiss" }),
+        waitFor({ id: "question-folded", text: `${lit(ENGINE_ROUTE)} Dismissed\\.` }, 60_000),
+        waitGone({ id: "running" }, 180_000),
+      ]);
+      await shoot("engine-question-dismissed");
+
+      // The engine took each answer as given.
+      expect(
+        (await engineRequests(url, credential, key)).map(({ status, answer }) => ({
+          status,
+          answer,
+        })),
+      ).toEqual([
+        { status: "answered", answer: { optionId: "route-1" } },
+        { status: "answered", answer: { text: "Coast weekend" } },
+        { status: "skipped", answer: null },
+      ]);
+    },
+  );
+
+  it(
+    "on the engine: F-668: at the largest text size a pending question stays reachable above the keyboard",
+    { tags: ["engine"] },
+    async () => {
+      const { url, credential } = ownEngine();
+      const [flint] = await engineBots(url, credential, ["Flint"], ENGINE_LONG_ASKER);
+      // Its first turn writes a long itinerary; the next asks the trip's name and waits.
+      const key = await engineTask(url, credential, flint!, "Plan the trip", "Trip questions");
+      await engineSend(url, credential, key, "And what should we call it?");
+      onTestFinished(() => engineSkipQuestions(url, credential, key));
+      launch({ fresh: true, engine: true });
+      await steps("engine-ax5-open-question-task", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${flint}` }, 60_000),
+        ...openBotTasks(flint!),
+        waitFor({ id: `task-${key}` }, 60_000),
+        tap({ id: `task-${key}` }),
+        waitFor({ id: "composer-field" }),
+        waitFor({ id: "question-card" }, 180_000),
+      ]);
+      const jump = { id: "jump-to-latest" };
+      textSize("accessibility-extra-extra-extra-large");
+      try {
+        await steps("engine-ax5-read-back", [
+          {
+            repeat: {
+              times: 4,
+              while: { notVisible: jump },
+              // A drag in the transcript dismisses the multiline composer's keyboard.
+              commands: [{ swipe: { from: { id: "transcript" }, direction: "DOWN" } }, still],
+            },
+          },
+          see(jump),
+        ]);
+        const resting = (await layout()).get("composer")?.[0];
+        expect(resting).toBeDefined();
+        await steps("engine-ax5-jump-to-question", [
+          typeInto("composer-field", "Friday\nSaturday\nSunday"),
+          see(jump),
+          tap(jump),
+          waitGone(jump),
+        ]);
+        // The newest line is the bot's status line, under the card: its field is above. With the
+        // draft's keyboard up, that line alone fills the chat, which keeps it in view; a drag in the
+        // transcript puts the keyboard away, and the field's own keyboard then comes up under it.
+        await steps("engine-ax5-focus-answer", [
+          {
+            repeat: {
+              times: 4,
+              // The keyboard's own key.
+              while: { visible: { id: "delete" } },
+              commands: [{ swipe: { from: { id: "transcript" }, direction: "DOWN" } }, still],
+            },
+          },
+          notSee({ id: "delete" }),
+          {
+            scrollUntilVisible: {
+              element: { id: "question-own" },
+              direction: "UP",
+              timeout: LARGEST_TEXT_SCROLL_MS,
+              centerElement: true,
+            },
+          },
+          still,
+          typeInto("question-own", "Weekend by the coast"),
+        ]);
+        await until("the entire typed-answer field and Send inside the transcript", async () => {
+          const boxes = await layout();
+          const transcript = boxes.get("transcript")?.[0];
+          const field = boxes.get("question-own")?.[0];
+          const send = boxes.get("question-send-own")?.[0];
+          const composer = boxes.get("composer")?.[0];
+          const header = boxes.get("chat-header-overlay")?.[0];
+          const top = header ? header.y2 + CHAT_HEADER_FADE : transcript?.y1;
+          return (
+            top !== undefined &&
+            resting &&
+            field &&
+            send &&
+            composer &&
+            composer.y2 < resting.y2 - resting.y2 * 0.15 &&
+            Math.min(field.y1, send.y1) >= top - 1 &&
+            Math.max(field.y2, send.y2) <= composer.y1 + 1
+          );
+        });
+        await shoot("engine-chat-ax5-typed-answer");
+        if (canUnfold) {
+          try {
+            await duoPosture("wide");
+            await shoot("engine-chat-ax5-open-wide-keyboard");
+          } finally {
+            await duoPosture("folded");
+          }
+        }
+      } finally {
+        textSize("large");
       }
     },
   );
