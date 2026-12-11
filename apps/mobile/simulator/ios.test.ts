@@ -11874,6 +11874,27 @@ describe("the iOS app", () => {
         expect(field!.y1).toBeGreaterThanOrEqual(typing.get("new-bot-close")![0]!.y2);
         expect(field!.y2).toBeLessThanOrEqual(typingFoot!.y1);
         expect(typing.get("new-bot-next")![0]!.y2).toBeLessThanOrEqual(typingFoot!.y2);
+        // A job taller than the room the keyboard leaves: as it grows a line at a time, the line
+        // being typed stays above the foot.
+        for (const [at, more] of [
+          ["long", " It sorts new books by topic and reminds me each Sunday."],
+          ["longer", " Then"],
+          ["longest", " one more."],
+        ] as const) {
+          await steps(`engine-new-bot-job-ax5-${at}`, [{ inputText: more }]);
+          const grown = await layout();
+          const [tall] = grown.get("new-bot-job")!;
+          expect(tall!.y2, `the job's last line, ${at}`).toBeLessThanOrEqual(
+            grown.get("new-bot-foot")![0]!.y1,
+          );
+        }
+        await shoot("engine-new-bot-job-ax5-long", "dark");
+        // Back to the job the rest of the check sends.
+        await steps("engine-new-bot-job-ax5-short", [
+          { eraseText: 200 },
+          { inputText: job },
+          see({ id: "new-bot-job", text: lit(job) }),
+        ]);
         await steps("engine-new-bot-account-ax5", [
           // The job field's Done puts the keyboard away.
           { pressKey: "Enter" },

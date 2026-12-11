@@ -69,24 +69,29 @@ const announce = (text: string) =>
   AccessibilityInfo.announceForAccessibilityWithOptions(text, { queue: true });
 
 /**
- * The focused job field, scrolled into the part of `view` the keyboard leaves, as a chat's answer
- * field is (Chat.tsx, `revealField`). `scrollY`: where `view` is scrolled to now.
+ * The focused job field and its question above it, scrolled into the part of `view` the keyboard
+ * leaves, as a chat's answer field is (Chat.tsx, `revealField`). A field taller than that room
+ * keeps its last line, the one being typed, in view. `scrollY`: where `view` is scrolled to now.
  */
 function reveal(
   field: ComponentRef<typeof TextInput> | null,
+  group: ComponentRef<typeof View> | null,
   view: ComponentRef<typeof ScrollView> | null,
   scrollY: number,
 ) {
   if (!field?.isFocused() || !view) return;
   view.measureInWindow((_vx, viewY, _vw, viewHeight) =>
-    field.measureInWindow((_x, y, _w, height) => {
-      if (viewHeight <= 0) return;
-      const gap = 12;
-      const above = y - (viewY + gap);
-      const below = y + height + gap - (viewY + viewHeight);
-      const shift = above < 0 ? above : Math.max(0, below);
-      if (shift !== 0) view.scrollTo({ y: Math.max(0, scrollY + shift), animated: true });
-    }),
+    (group ?? field).measureInWindow((_gx, top) =>
+      field.measureInWindow((_x, y, _w, height) => {
+        if (viewHeight <= 0) return;
+        const gap = 12;
+        const above = top - (viewY + gap);
+        const below = y + height + gap - (viewY + viewHeight);
+        const fits = y + height - top + 2 * gap <= viewHeight;
+        const shift = !fits ? below : above < 0 ? above : Math.max(0, below);
+        if (shift !== 0) view.scrollTo({ y: Math.max(0, scrollY + shift), animated: true });
+      }),
+    ),
   );
 }
 
@@ -148,11 +153,13 @@ function NewBot({
   const jobField = useRef<ComponentRef<typeof TextInput>>(null);
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
   const scrollY = useRef(0);
-  const revealJob = () => reveal(jobField.current, scroller.current, scrollY.current);
+  const jobGroup = useRef<ComponentRef<typeof View>>(null);
+  const revealJob = () =>
+    reveal(jobField.current, jobGroup.current, scroller.current, scrollY.current);
   // At the largest text sizes the keyboard leaves little room: the job field stays in it.
   useEffect(() => {
     const shown = Keyboard.addListener("keyboardDidShow", () =>
-      reveal(jobField.current, scroller.current, scrollY.current),
+      reveal(jobField.current, jobGroup.current, scroller.current, scrollY.current),
     );
     return () => shown.remove();
   }, []);
@@ -555,7 +562,7 @@ function NewBot({
                     paddingHorizontal: 16,
                   }}
                 />
-                <View style={{ gap: 6 }}>
+                <View ref={jobGroup} style={{ gap: 6 }}>
                   <Txt weight="medium" accessibilityElementsHidden>
                     {JOB_PROMPT}
                   </Txt>
