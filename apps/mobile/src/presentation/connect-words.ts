@@ -120,6 +120,9 @@ export const ENGINE_CODE_WORDS = {
   forgetMessage: "This iPhone will need a new setup code to connect again.",
   forgetChoice: "Forget",
   forgetting: "Forgetting…",
+  forgetFailed: "Could not forget this computer",
+  forgetAgain: (computer: string, label: string) =>
+    `${computer} is still saved on this iPhone. Tap ${label} to try again.`,
 } as const;
 
 /** On the engine, the connection screens' words, naming the machine (`phoneMachine`). */
