@@ -11284,6 +11284,8 @@ describe("the iOS app", () => {
           120_000,
         );
       await answered("Most of it");
+      // The app counts a pause from the last message, Rue's reply, which is stored by now.
+      const repliedAt = Date.now();
       // Joined through a proxy of the check's own, so the connection can be cut.
       const proxy = new Proxy(Number(new URL(url).port));
       await proxy.start();
@@ -11365,8 +11367,8 @@ describe("the iOS app", () => {
         ...backHome,
       ]);
 
-      // A pause of ten minutes since the first message, then the table and the links.
-      const wait = askedTo + 10 * 60_000 + 30_000 - Date.now();
+      // A pause of ten minutes since Rue's reply, then the table and the links.
+      const wait = repliedAt + 10 * 60_000 + 30_000 - Date.now();
       if (wait > 0) await pause(wait);
       const laterFrom = Date.now();
       await engineSend(url, credential, key, LATER);
