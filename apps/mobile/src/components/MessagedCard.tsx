@@ -22,7 +22,7 @@ import {
 import { useView } from "../../../../packages/ui/src/actions/view-state.ts";
 import { callRaw } from "../../../../packages/ui/src/cards/model.ts";
 import type { RawContent } from "../../../../packages/ui/src/cards/raw.ts";
-import { copiedWords, RAW_WORDS } from "../../../../packages/ui/src/cards/raw-format.ts";
+import { copiedWords, rawPlace, RAW_WORDS } from "../../../../packages/ui/src/cards/raw-format.ts";
 import { rawShown } from "../presentation/action-details.ts";
 import {
   MESSAGED_WORDS as W,
@@ -30,6 +30,7 @@ import {
   type MessagedView,
   type RawSource,
 } from "../presentation/messaged.ts";
+import { useMachine } from "../machine.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import {
@@ -137,10 +138,18 @@ function Item({
   );
 }
 
-/** Raw as the card shows it, from the call's payload as the action cards read it, or as kept. */
-function rawContent(source: RawSource, cards: ActionCards | null, panel: Panel): RawContent {
+/**
+ * Raw as the card shows it, from the call's payload as the action cards read it, or as kept. On the
+ * engine, its words name the machine (`on`).
+ */
+function rawContent(
+  source: RawSource,
+  cards: ActionCards | null,
+  panel: Panel,
+  on: string | undefined,
+): RawContent {
   if (source.kind === "incoming") return source.content;
-  if (!cards) return { state: "unavailable", reason: RAW_WORDS.failed };
+  if (!cards) return { state: "unavailable", reason: rawPlace(on).failed };
   return callRaw(
     cards.rawState(source.stepId, panel),
     { toolName: source.toolName, startedAt: source.startedAt, endedAt: source.endedAt },
@@ -177,12 +186,13 @@ export function MessagedCard({
 }) {
   const { c } = useTheme();
   const { redact, engine } = useRuntime();
+  const on = useMachine();
   const { fontScale } = useWindowDimensions();
   const [open, setOpen] = useView<boolean>(taskKey, viewKey, false);
   const [rawOpen, setRawOpen] = useView<boolean>(taskKey, `raw:${viewKey}`, false);
   // This card's Raw, while it stays open: what it asked for by itself is asked once.
   const [panel] = useState<Panel>(() => ({ asked: null }));
-  const raw = () => rawShown(rawContent(view.raw, cards, panel), redact);
+  const raw = () => rawShown(rawContent(view.raw, cards, panel, on), redact, on);
   const shown = rawOpen ? raw() : null;
   // While Raw shows and nothing is kept for it, it is asked for, as an action's Raw is.
   const loading = shown?.state === "loading";

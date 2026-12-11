@@ -24,6 +24,7 @@ import {
   PROBLEM_WORDS,
   SCHEDULE,
   SHORT_WORDS,
+  SHORT_WORDS_MANY,
   STATE_WORDS,
   VERBS,
   count,
@@ -2468,7 +2469,7 @@ export function foldLineOf(calls: ActionCall[], ctx: ReadingContext = {}): FoldL
   const countWords = counts.map(([p, n]) => `${n} ${PROBLEM_WORDS[p]}`).join(" · ");
   const allWords = [
     ...counts.map(([p, n]) => `${n} ${PROBLEM_WORDS[p]}`),
-    ...shorts.map(([s, n]) => `${n} ${SHORT_WORDS[s]}`),
+    ...shorts.map(([s, n]) => `${n} ${(n > 1 && SHORT_WORDS_MANY[s]) || SHORT_WORDS[s]}`),
   ].join(" · ");
   const danger = counts.some(([p]) => p === "failed" || p === "notRun");
   const busy = waiting !== null || live !== null;
