@@ -23,6 +23,7 @@ import { ARRANGEMENTS_KEY, createArrangements, type Arrangements } from "../src/
 import { BOT_ACTION_WORDS as W } from "../src/presentation/bot-actions.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
+import { ConversationList } from "../src/screens/ConversationList.tsx";
 import { Home } from "../src/screens/Home.tsx";
 import { VerticalBarHost, type BarProps } from "../src/components/VerticalBar.tsx";
 import type { WindowShape } from "../src/presentation/panes.ts";
@@ -54,6 +55,8 @@ const native = vi.hoisted(() => ({
   reduceMotion: false,
   /** What moved a swiped row: set at once, or a spring. */
   moves: [] as Array<{ how: "set" | "spring"; to: number }>,
+  /** Where Home's list was asked to scroll. */
+  scrolls: [] as Array<{ index: number; viewPosition?: number }>,
 }));
 
 vi.mock("react-native", async () => {
@@ -96,6 +99,7 @@ vi.mock("react-native", async () => {
       dismissActionSheet: () => void (native.dismissed += 1),
     },
     Alert: { alert: () => {} },
+    StyleSheet: { hairlineWidth: 0.5 },
     AccessibilityInfo: {
       announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
       addEventListener: () => ({ remove: () => {} }),
@@ -139,6 +143,7 @@ beforeEach(() => {
   native.dismissed = 0;
   native.reduceMotion = false;
   native.moves = [];
+  native.scrolls = [];
 });
 const shown: ReactTestRenderer[] = [];
 const clients: ClawtrateClient[] = [];
@@ -152,7 +157,14 @@ afterEach(async () => {
   }
 });
 
-type GatewayOptions = { prefs?: unknown; identity?: boolean; extras?: string[]; main?: boolean };
+type GatewayOptions = {
+  prefs?: unknown;
+  identity?: boolean;
+  extras?: string[];
+  main?: boolean;
+  /** More of Otto's tasks, older than Disk space. */
+  ottoTasks?: number;
+};
 
 /**
  * A gateway with Otto and Pip, and the gateway's own bot, that keeps the person's preferences as
@@ -178,6 +190,13 @@ function prefsGateway(options: GatewayOptions = {}) {
     { key: OTTO_TASK, agentId: "otto", sessionId: "s-disk", label: "Disk space", updatedAt: 20 },
     { key: "agent:pip:plan", agentId: "pip", sessionId: "s-plan", label: "Plan", updatedAt: 10 },
     ...(options.main ? [OTTO_MAIN] : []),
+    ...Array.from({ length: options.ottoTasks ?? 0 }, (_, n) => ({
+      key: `agent:otto:more-${n}`,
+      agentId: "otto",
+      sessionId: `s-more-${n}`,
+      label: `Errand ${n + 1}`,
+      updatedAt: 19 - n,
+    })),
   ];
   gateway.handlers["sessions.subscribe"] = () => ({
     subscribed: true,
@@ -300,12 +319,16 @@ type Drawn = {
   profiles: string[];
 };
 
-/** Home, drawn from the client's state; with `engine`, as a phone on the engine draws it. */
+/**
+ * Home, drawn from the client's state; with `engine`, as a phone on the engine draws it; with
+ * `list`, the list iPhone Duo shows beside an open chat instead.
+ */
 async function draw(
   client: ClawtrateClient,
   arrangements: Arrangements = createArrangements(settings()),
   shape: WindowShape | null = null,
   engine = false,
+  list = false,
 ): Promise<Drawn> {
   const session = createBridgeSession(client);
   const commands: BridgeCommand[] = [];
@@ -329,6 +352,18 @@ async function draw(
     const state = engine
       ? { ...live, connection: { ...live.connection, engine: true as const } }
       : live;
+    if (list)
+      return createElement(ConversationList, {
+        state,
+        seen: {},
+        now: Date.now(),
+        kept: null,
+        selectedKey: null,
+        onOpen: () => {},
+        onSearch: () => {},
+        onNewTask: (botId: string) => void newTasks.push(botId),
+        onProfile: (botId: string) => void profiles.push(botId),
+      });
     return createElement(Home, {
       state,
       seen: {},
@@ -358,6 +393,12 @@ async function draw(
           ),
         ),
       ),
+      {
+        createNodeMock: (element) =>
+          (element.props as { testID?: string }).testID === "conversation-list"
+            ? { scrollToIndex: (to: (typeof native.scrolls)[number]) => native.scrolls.push(to) }
+            : null,
+      },
     );
   });
   shown.push(renderer);
@@ -717,6 +758,47 @@ describe("pinning and hiding a bot on Home, on a connection that writes", () => 
     expect(prefsSet(made)).toEqual([]);
     expect(textOf(one(drawn, "task-notice-text"))).toMatch(/^The connection changed/);
     expect(where(drawn)).toEqual({ pinned: [], rows: ["otto", "pip"] });
+  });
+});
+
+describe("a bot's tasks in the list beside a chat", () => {
+  it("F-667: beside a chat, Show fewer folds a bot's tasks and goes back to its row when that row is scrolled away", async () => {
+    const { client } = await phone({ ottoTasks: 4 });
+    const drawn = await draw(client, undefined, null, false, true);
+    const more = () => one(drawn, "pane-more-otto");
+    const rows = one(drawn, "conversation-list").props.data as Array<{
+      key: string;
+      bot: { id: string };
+    }>;
+    // Otto's own row is its main conversation, with Disk space and the errands under it.
+    const ottoAt = rows.findIndex((row) => row.bot.id === "otto");
+    const otto = rows[ottoAt]!.key;
+    expect(textOf(more())).toContain("Show all 5");
+    expect(more().props.accessibilityState).toEqual({ expanded: false });
+
+    await press(more());
+    expect(textOf(more())).toContain("Show fewer");
+    expect(more().props.accessibilityState).toEqual({ expanded: true });
+    expect(native.scrolls).toEqual([]);
+
+    // Otto's row is in view: the list stays where it is.
+    const seen = (keys: string[]) =>
+      act(() =>
+        one(drawn, "conversation-list").props.onViewableItemsChanged({
+          viewableItems: keys.map((key) => ({ key })),
+          changed: [],
+        }),
+      );
+    seen([otto, OTTO_TASK]);
+    await press(more());
+    expect(native.scrolls).toEqual([]);
+
+    // Scrolled down to Show fewer, past Otto's row: it comes back to the top.
+    await press(more());
+    seen(["agent:otto:more-3", "more:otto"]);
+    await press(more());
+    expect(native.scrolls).toEqual([{ index: ottoAt, viewPosition: 0 }]);
+    expect(textOf(more())).toContain("Show all 5");
   });
 });
 
