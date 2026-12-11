@@ -579,6 +579,52 @@ describe("joining an engine, on screen", () => {
     await act(async () => sheets.shown[1]!.chosen(0));
     expect(forget).toHaveBeenCalledOnce();
   });
+
+  it.each([
+    ["the ended session's", false, "Forget this computer"],
+    ["the machine's page's", true, "Forget Garden Mac"],
+  ])(
+    "says a refused Forget left the computer saved, and %s Forget tries again (#2242)",
+    async (_, destructive, label) => {
+      let forgotten!: () => void;
+      const forget = vi
+        .fn<() => Promise<void>>()
+        .mockRejectedValueOnce(new Error("The Keychain refused the delete."))
+        .mockImplementationOnce(() => new Promise((resolve) => (forgotten = resolve)));
+      const renderer = await draw(
+        createElement(ForgetComputer, { computer: "Garden Mac", destructive }),
+        {
+          engine: true,
+          engineSession: {
+            computer: "Garden Mac",
+            host: "garden.example.com:443",
+            name: "iPhone 17",
+            forget,
+          },
+        },
+      );
+      const failure = () => renderer.root.findAll((node) => node.props.testID === "forget-error");
+      expect(failure()).toEqual([]);
+      await press(renderer, "forget-computer");
+      await act(async () => sheets.shown[0]!.chosen(0));
+      expect(failure()).not.toEqual([]);
+      expect(texts(renderer)).toEqual(
+        expect.arrayContaining([
+          "Could not forget this computer",
+          `Garden Mac is still saved on this iPhone. Tap ${label} to try again.`,
+        ]),
+      );
+      const again = buttons(renderer).find((button) => button.props.testID === "forget-computer");
+      expect(again?.props.accessibilityLabel).toBe(label);
+      await press(renderer, "forget-computer");
+      await act(async () => sheets.shown[1]!.chosen(0));
+      expect(forget).toHaveBeenCalledTimes(2);
+      // The line goes while Forget tries again, and stays gone once it has forgotten.
+      expect(failure()).toEqual([]);
+      await act(async () => forgotten());
+      expect(failure()).toEqual([]);
+    },
+  );
 });
 
 describe("the engine's connection screens", () => {
