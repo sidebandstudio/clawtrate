@@ -3,7 +3,7 @@
 // machine whose bots would stop at sign-out). The host is the desktop app on this Mac's engine; the
 // machines and each step's result are the test's, as the host would put them on the connection.
 // Every name and command is made up.
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import type {
   ClawtrateState,
   EngineAgent,
@@ -400,7 +400,15 @@ for (const theme of ["dark", "light"] as const) {
         await expect(shown.getByRole("button", { name: "Use this Mac" })).toBeVisible();
         await expect(shown.getByText("Clawtrate can't run bots on Windows yet.")).toBeVisible();
         await expect(shown.getByRole("button", { name: "Use gamebox" })).toHaveCount(0);
-        await expect(shown.getByRole("button", { name: "Start" })).toBeDisabled();
+        // Each machine's own button goes on, so the page has no Start that could never turn on.
+        await expect(shown.getByRole("button", { name: "Start", exact: true })).toHaveCount(0);
+        // Rule 8: Skip for now, alone, is the page's lesser choice, centred under the card.
+        const middle = async (box: Locator) => {
+          const { x, width } = (await box.boundingBox())!;
+          return x + width / 2;
+        };
+        const skip = await middle(shown.getByRole("button", { name: "Skip for now" }));
+        expect(Math.abs(skip - (await middle(shown.locator(".fr-card"))))).toBeLessThan(1);
         // Listed only: nothing was dialled.
         expect(await calls(page)).toEqual([{ type: "machinesFound" }]);
         await picture(page, name("found"));

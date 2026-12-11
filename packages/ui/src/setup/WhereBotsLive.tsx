@@ -249,13 +249,9 @@ export function MachinesList({
           </button>
         </li>
       </ul>
-      <div className="fr-foot">
+      <div className="fr-foot wbl-skip">
         <button type="button" className="fr-quiet" onClick={onSkip}>
           {W.skip}
-        </button>
-        <span className="fr-sp" />
-        <button type="button" className="button" data-variant="primary" disabled>
-          {W.start}
         </button>
       </div>
     </div>
