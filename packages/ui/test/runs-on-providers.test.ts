@@ -736,7 +736,7 @@ describe("a bot whose subscription is used up", () => {
     const shell = {
       ...SHELL,
       subscriptions: SHELL.subscriptions.map((each) =>
-        Object.hasOwn(out, each.id) ? { ...each, out: { until: out[each.id] } } : each,
+        Object.hasOwn(out, each.id) ? { ...each, out: { until: out[each.id] ?? null } } : each,
       ),
     };
     const start = { ...initialState, connection, bots: BOTS };
