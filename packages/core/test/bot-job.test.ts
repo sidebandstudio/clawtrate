@@ -117,6 +117,26 @@ describe("F-627: a bot made with a job", () => {
     client.stop();
   });
 
+  it("F-676: a creation keeps the job its create sent, from Create through Finish (#2385)", async () => {
+    const { client, fake, accounts } = await accountsClient();
+    fake.failFileSet = null;
+    const set = fake.gateway.handlers["agents.files.set"]!;
+    fake.gateway.handlers["agents.files.set"] = (params) => {
+      if ((params as { name: string }).name === "AGENTS.md")
+        throw new GatewayError({ code: "UNAVAILABLE", message: "files unavailable" });
+      return set(params);
+    };
+    const made = client.createBot({ ...input, job: `  ${JOB}\n` });
+    await until(() => accounts().creation !== null);
+    expect(accounts().creation).toMatchObject({ job: JOB });
+    await made;
+    expect(accounts().creation).toMatchObject({ status: "partial", job: JOB });
+    fake.gateway.handlers["agents.files.set"] = set;
+    await client.finishBot("viral");
+    expect(accounts().creation).toMatchObject({ status: "created", job: JOB });
+    client.stop();
+  });
+
   it("F-627: a read-back that differs is a refusal in plain words, never saved", async () => {
     const files = new Map([["AGENTS.md", TEMPLATE]]);
     let hash = 0;

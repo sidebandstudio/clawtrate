@@ -3473,6 +3473,7 @@ export class AccountsEngine {
                     : left
                       ? {
                           name: left.name,
+                          ...(a.creation.job ? { job: a.creation.job } : {}),
                           status: "partial",
                           slow: false,
                           botId: left.botId,
@@ -3590,6 +3591,7 @@ export class AccountsEngine {
       ...a,
       creation: {
         name,
+        ...(job ? { job } : {}),
         status: "creating",
         slow: false,
         botId: null,
@@ -4149,6 +4151,7 @@ export class AccountsEngine {
       ...a,
       creation: {
         name,
+        ...(a.creation?.job ? { job: a.creation.job } : {}),
         status: missing.length > 0 ? "partial" : "created",
         slow: false,
         botId,
