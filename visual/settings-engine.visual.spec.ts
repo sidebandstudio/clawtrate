@@ -439,7 +439,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       }, NO_FAST_MODE);
       await tab.getByRole("switch", { name: "Fast mode" }).click();
       await expect(tab.getByTestId("bot-fast-mode-refused")).toHaveText(
-        "Codex's default doesn't offer fast mode.",
+        "Codex's default doesn't offer fast mode. To use fast mode, choose a model that offers it.",
       );
       await expect(tab.getByRole("switch", { name: "Fast mode" })).toHaveCount(0);
       await expect(tab).not.toContainText("Couldn't change fast mode");
