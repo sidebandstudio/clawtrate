@@ -21,6 +21,7 @@
   - button "Connect"
   - status
 - dialog "Clawtrate couldn't use your SSH setup.":
+  - button "Back"
   - list:
     - listitem:
       - heading "Clawtrate couldn't use your SSH setup." [level=2]

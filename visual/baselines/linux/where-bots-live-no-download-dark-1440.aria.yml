@@ -21,6 +21,7 @@
   - button "Connect"
   - status
 - dialog "homelab can't reach Clawtrate's download.":
+  - button "Back"
   - list:
     - listitem:
       - heading "homelab can't reach Clawtrate's download." [level=2]

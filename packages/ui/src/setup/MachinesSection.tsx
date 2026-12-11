@@ -745,6 +745,8 @@ export function useEngineMachines({
   }
   const [removing, setRemoving] = useState(false);
   const [adding, setAdding] = useState(false);
+  // A setup closed while it ran: Add a machine opens on it again, still running or stopped.
+  const [left, setLeft] = useState<string | null>(null);
   const [found, setFound] = useState<readonly FoundMachine[]>([]);
   const kept = connection.machine?.kept ?? null;
   const keptName = kept?.name ?? null;
@@ -798,7 +800,12 @@ export function useEngineMachines({
           here={here}
           run={connection.machine?.run ?? null}
           adding
-          onClose={() => setAdding(false)}
+          left={left}
+          onClose={() => {
+            const run = connection.machine?.run;
+            setLeft(run?.status === "running" ? run.name : null);
+            setAdding(false);
+          }}
         />
       )}
     </>

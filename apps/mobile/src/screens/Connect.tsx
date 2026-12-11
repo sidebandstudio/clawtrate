@@ -1215,7 +1215,7 @@ function StepGlyph({ state }: { state: "done" | "current" | "pending" }) {
         borderWidth: state === "pending" ? 1.6 : 0,
         borderColor: c["text-faint"],
         backgroundColor:
-          state === "done" ? c["accent-line"] : state === "current" ? c.warn : "transparent",
+          state === "done" ? c["accent-line"] : state === "current" ? c.text : "transparent",
       }}
     />
   );
@@ -1224,16 +1224,20 @@ function StepGlyph({ state }: { state: "done" | "current" | "pending" }) {
 function Steps({
   connection,
   loadingBots,
+  failed,
   pairingText,
 }: {
   connection: ConnectionState;
   loadingBots: boolean;
+  /** The attempt has stopped: no step is under way. */
+  failed?: boolean;
   pairingText?: string;
 }) {
   const { redact } = useRuntime();
+  const now = useNow();
   return (
     <View accessibilityLabel={W.setupLabel} testID="setup-steps" style={{ gap: S["space-3"] }}>
-      {setupSteps(connection, loadingBots).map((step, index) => (
+      {setupSteps(connection, loadingBots, now, failed).map((step, index) => (
         <View
           key={index}
           testID={`setup-step-${index}`}
@@ -1278,10 +1282,13 @@ export function Setup({
   const problem = codeProblem ?? setupCodeConnectionProblem(error?.code ?? "");
   const savedPairing = problem === "pairing-appeared";
   const showFailure = codeProblem !== undefined || (!loadingBots && error !== null);
+  // A code works once, so its problem ends the attempt. An address nobody answered is dialled
+  // again by itself until the connection stops.
+  const stopped = codeProblem !== undefined || connection.status === "error";
   return (
     <Column testID="setup">
       <Brand />
-      {!blocked && <Steps connection={connection} loadingBots={loadingBots} />}
+      {!blocked && <Steps connection={connection} loadingBots={loadingBots} failed={stopped} />}
       {showFailure && (
         <Failure
           {...(codeProblem || onNewCode
