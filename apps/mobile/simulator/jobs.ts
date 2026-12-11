@@ -96,7 +96,6 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-662:",
     "F-663:",
     "F-674:",
-    "F-090 F-102:", // new, not timed yet, with the status line check's pairing
     "F-235:", // new, not timed yet, pairs through a relay that answers usage.status
   ],
 ];
@@ -235,6 +234,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-673:", // runs on an engine, with no gateway
   "on the engine: F-063 F-065:", // runs on an engine, with no gateway
   "on the engine: on iPhone, long names:", // runs on an engine, with no gateway
+  "on the engine: F-090 F-102:", // runs on an engine, with no gateway
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */
