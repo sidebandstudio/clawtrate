@@ -12,6 +12,7 @@ import type {
   TaskModelTarget,
 } from "./task-model.ts";
 import { MAX_GATEWAY_URL_CHARS } from "./gateway-url.ts";
+import { MAX_PICTURE_CHARS } from "./avatar.ts";
 import { utf8Length } from "./encoding.ts";
 import {
   skillSlugProblem,
@@ -652,7 +653,15 @@ export type BridgeCommand =
    */
   | { type: "importHomes"; path?: string }
   | { type: "importPreview"; home: string; path?: string }
-  | { type: "importStart"; home: string; path?: string; bots: string[]; agent: EngineAgentKind }
+  | {
+      type: "importStart";
+      home: string;
+      path?: string;
+      bots: string[];
+      agent: EngineAgentKind;
+      /** For some of `bots`, by source: the picture the list showed, base64 of a PNG. */
+      pictures?: Record<string, string>;
+    }
   | { type: "importStop"; importId: string }
   | { type: "importResult"; importId: string }
   | { type: "importUndo"; importId: string; sources: string[] }
@@ -1909,6 +1918,19 @@ function importSources(value: unknown): string[] {
   return value.map((each) => shortText(each, 512, "bot"));
 }
 
+/** The pictures a bringing over gives its bots, by source: short base64 texts. */
+function importPictures(value: unknown): Record<string, string> {
+  const given = record(value, "pictures");
+  const entries = Object.entries(given);
+  if (entries.length > MAX_IMPORT_BOTS) throw new Error("invalid pictures");
+  return Object.fromEntries(
+    entries.map(([source, bytes]) => [
+      shortText(source, 512, "bot"),
+      shortText(bytes, MAX_PICTURE_CHARS, "picture"),
+    ]),
+  );
+}
+
 function flag(value: unknown): boolean {
   if (typeof value !== "boolean") throw new Error("invalid flag");
   return value;
@@ -2562,6 +2584,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...importPath(command.path),
         bots: importSources(command.bots),
         agent: command.agent,
+        ...(command.pictures === undefined ? {} : { pictures: importPictures(command.pictures) }),
       };
     case "importStop":
     case "importResult":

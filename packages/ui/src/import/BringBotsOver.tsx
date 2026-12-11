@@ -3,7 +3,6 @@
 // brings them over in the engine, which carries on after Close. Then what came, Open and Undo, and
 // what stayed behind in plain groups. The sources are only read.
 import {
-  defaultAvatar,
   type Bot,
   type EngineAgent,
   type EngineAgentKind,
@@ -21,6 +20,7 @@ import { AGENT_FACTS } from "../setup/first-run-words.ts";
 import { requestBringOver } from "./door.ts";
 import {
   botStates,
+  listedCreature,
   foundByProduct,
   noticeOf,
   readyAgents,
@@ -89,7 +89,10 @@ function Head({
   );
 }
 
-/** A bot's face: its own once it is here, else the creature its source gives it. */
+/**
+ * A bot's face: the creature it is listed and brought over as, then its own once it is here and its
+ * picture is read, so it never shows another creature in between.
+ */
 function Face({
   source,
   bot,
@@ -101,11 +104,11 @@ function Face({
 }) {
   return (
     <span className="bring-face" data-landed={landed ? "" : undefined}>
-      {bot ? (
+      {bot?.avatarUrl ? (
         <Avatar bot={bot} className="bring-avatar" />
       ) : (
         <span className="avatar bring-avatar" aria-hidden="true">
-          <Creature choice={defaultAvatar(source)} />
+          <Creature choice={listedCreature(source)} />
         </span>
       )}
     </span>

@@ -26,6 +26,8 @@ export type HomeConfig = {
   /** `agents.defaults.model`: the model of a bot whose entry names none. */
   defaultModel?: string;
   explicitOwnership: boolean;
+  /** `agents.defaults.systemAgent.agentId`: the bot an explicit roster names as the gateway's own. */
+  systemAgent?: string;
   /** `cron.store`: the schedule store the settings choose. */
   cronStore?: string;
 };
@@ -130,12 +132,14 @@ export function readConfig(dir: string, skipped: Skipped[]): HomeConfig | undefi
   const defaultWorkspace = text(record(agents.defaults).workspace);
   const defaultModel = modelOf(record(agents.defaults).model);
   const cronStore = text(record(record(raw).cron).store);
+  const systemAgent = text(record(record(agents.defaults).systemAgent).agentId);
   return {
     ...(version === undefined ? {} : { version }),
     ...(entries === undefined ? {} : { entries }),
     ...(defaultWorkspace === undefined ? {} : { defaultWorkspace }),
     ...(defaultModel === undefined ? {} : { defaultModel }),
     explicitOwnership: agents.ownership === "explicit",
+    ...(systemAgent === undefined ? {} : { systemAgent }),
     ...(cronStore === undefined ? {} : { cronStore }),
   };
 }

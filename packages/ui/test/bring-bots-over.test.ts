@@ -5,7 +5,14 @@
 // the sentence for a source in the way. Then round 3: "this Mac", Bring them over leading wherever
 // bots are found, "Runs on" from plain model names, why a source is in the way, a chat from a newer
 // version, Choose folder, and where a paused routine came from.
-import type { EngineAgent, ImportBotPreview } from "@clawtrate/core";
+import {
+  AVATAR_COLORS,
+  choiceFromPicture,
+  defaultAvatar,
+  type Bot,
+  type EngineAgent,
+  type ImportBotPreview,
+} from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ClawtrateBridge } from "@clawtrate/core";
@@ -15,6 +22,7 @@ import { EngineLine } from "../src/EngineLine.tsx";
 import { engineLineWords } from "../src/engine-lines.ts";
 import { BringBotsOver, BringNotice, BringOverRow } from "../src/import/BringBotsOver.tsx";
 import {
+  creatureOf,
   noticeOf,
   runsOn,
   type BringOver,
@@ -94,6 +102,7 @@ function sheet(options: {
   folder?: boolean;
   folderNote?: "refused" | "empty";
   updates?: boolean;
+  bots?: Bot[];
 }) {
   return renderToStaticMarkup(
     createElement(BringBotsOver, {
@@ -101,7 +110,7 @@ function sheet(options: {
       over: { ...idle, run: options.run ?? null },
       agents: options.agents ?? ONE,
       running: undefined,
-      bots: [],
+      bots: options.bots ?? [],
       where: options.where ?? "this Mac",
       initial: options.choose
         ? { at: "choose", home: HOME }
@@ -589,5 +598,105 @@ describe("the desk's round 3", () => {
     expect(BRING_WORDS.routinePaused("openclaw")).toBe(
       "Paused when it came over. Turn it on once it's off in OpenClaw.",
     );
+  });
+});
+
+describe("a bot's creature", () => {
+  const bot: Bot = {
+    id: "otto-2",
+    name: "Otto",
+    emoji: null,
+    avatarUrl: null,
+    theme: null,
+    model: null,
+    isDefault: false,
+  };
+  const run = (left: Record<string, number> = {}): BringRun => ({
+    home: HOME,
+    product: "openclaw",
+    bots: [{ ...OTTO, agent: "codex" }],
+    queue: [],
+    imports: ["i1"],
+    current: null,
+    stopped: false,
+    results: [
+      {
+        id: "i1",
+        status: "done",
+        bots: [
+          {
+            source: OTTO.source,
+            botId: bot.id,
+            came: { chats: 112 },
+            left,
+            paused: 0,
+          },
+        ],
+      },
+    ],
+    undoing: false,
+  });
+  /** The creature drawn, by its family and colour: none other is drawn in the sheet. */
+  const drawn = (html: string) => {
+    const choice = defaultAvatar("otto");
+    return (
+      html.includes(`data-family="${choice.family}"`) && html.includes(AVATAR_COLORS[choice.color])
+    );
+  };
+
+  it("is the one the earlier app drew for its id, listed and sent with it", () => {
+    // Its id there, not its source or the id it gets here.
+    expect(
+      choiceFromPicture(creatureOf("openclaw:openclaw-0123456789abcdef:clawtrate-main-bot")),
+    ).toEqual(defaultAvatar("clawtrate-main-bot"));
+    expect(defaultAvatar("otto")).not.toEqual(defaultAvatar(bot.id));
+    expect(drawn(sheet({ choose: true, found: found([OTTO]) }))).toBe(true);
+  });
+
+  it("stays on a bot that is here until its own picture is read, which draws the same", () => {
+    expect(drawn(sheet({ bots: [bot], run: run() }))).toBe(true);
+    const picture = creatureOf(OTTO.source) as string;
+    expect(drawn(sheet({ bots: [{ ...bot, avatarUrl: picture }], run: run() }))).toBe(true);
+  });
+});
+
+describe("routines that can't run here yet", () => {
+  const sheetWith = (left: Record<string, number>) =>
+    text(
+      sheet({
+        left: true,
+        run: {
+          home: HOME,
+          product: "openclaw",
+          bots: [{ ...OTTO, agent: "codex" }],
+          queue: [],
+          imports: ["i1"],
+          current: null,
+          stopped: false,
+          undoing: false,
+          results: [
+            {
+              id: "i1",
+              status: "done",
+              bots: [{ source: OTTO.source, botId: "otto", came: {}, left, paused: 0 }],
+            },
+          ],
+        },
+      }),
+    );
+
+  it('is one row with its line and count, before "Couldn\'t be read"', () => {
+    expect(
+      leftGroups({ scheduleKinds: 2, unreadableChats: 1 }, "openclaw").groups.map((g) => g.title),
+    ).toEqual(["Routines that can't run here yet", "Couldn't be read"]);
+    expect(sheetWith({ scheduleKinds: 2 })).toContain(
+      "\nRoutines that can't run here yet\nClawtrate can't run their schedule yet. They stay in OpenClaw.\n2\n",
+    );
+    const one = sheetWith({ scheduleKinds: 1 });
+    expect(one).toContain(
+      "\nRoutines that can't run here yet\nClawtrate can't run its schedule yet. It stays in OpenClaw.\n1\n",
+    );
+    // A routine kind left behind never reads "Couldn't be read".
+    expect(one).not.toContain("Couldn't be read");
   });
 });
