@@ -252,6 +252,7 @@ import {
 } from "./harness.ts";
 import { f020Runs, startHeld, statusLineRun, triedAgain, type HeldRun } from "./held-runs.ts";
 import { PAIRING, startsOnItsOwn } from "./jobs.ts";
+import { MODEL_REFUSED_LINE } from "../../../packages/engine/src/turns/runner.ts";
 import { serveScriptedDesktop } from "./desktop-fixture.ts";
 import { EngineProxy } from "./engine-proxy.ts";
 import {
@@ -266,6 +267,7 @@ import {
   ENGINE_LONG_ASKER,
   ENGINE_LONG_END,
   ENGINE_LONG_REPLY,
+  ENGINE_REFUSER,
   ENGINE_REPLY,
   ENGINE_ROUTE,
   ENGINE_TALKER,
@@ -7836,65 +7838,6 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-090 F-102: on iPhone, a turn that fails ends in its card, the triangle, the bot couldn't finish it and the gateway's reason beside the run's closed activity line; Dismiss folds the card to its line, which opens it again", async () => {
-    const { key } = await gatewayTask("otto", "Endings check");
-    try {
-      // One file read, then the model request fails (the scripted model's `#model-error`).
-      await gatewayCall("chat.send", {
-        sessionKey: key,
-        message: "#read #model-error",
-        idempotencyKey: `ios-endings-${Date.now().toString(36)}`,
-      });
-      await until(
-        "the check's run to end",
-        async () => {
-          const row = (await sessions()).find((each) => each.key === key);
-          return row && !row.hasActiveRun && row.status !== "running" ? row : null;
-        },
-        180_000,
-      );
-      const gatewayReason = lit("LLM request rejected: The scripted model was asked to fail.");
-      const details = { id: "turn-error-details", text: gatewayReason };
-      const toggle = { id: "turn-error-raw-toggle", text: "Details" };
-      const latest = { id: "jump-to-latest" };
-      await steps("endings-card", [
-        ...openBotTasks("otto"),
-        waitFor({ id: `task-${lit(key)}` }, 60_000),
-        tap({ id: `task-${lit(key)}` }),
-        scrollTo({ id: "run-line" }, "DOWN", 120_000),
-        still,
-        see({ id: "turn-error-title", text: "Otto couldn't finish (this|an earlier) turn" }),
-        see({ id: "turn-error-reason", text: lit("The model's provider refused the request.") }),
-        notSee({ text: ".*LLM request rejected.*" }),
-        notSee({ id: "turn-error-details" }),
-        see({ id: "run-line", text: "Failed.* · 1 action.*" }),
-        notSee({ id: "action-line" }),
-      ]);
-      await shootPostures("turn-error");
-      await steps("endings-details", [
-        tap(toggle),
-        waitFor(details),
-        still,
-        { runFlow: { when: { visible: latest }, commands: [tap(latest), waitGone(latest)] } },
-      ]);
-      await shootPostures("turn-error-details");
-      await steps("endings-dismiss", [
-        tap(toggle),
-        tap({ id: "turn-error-dismiss" }),
-        waitFor({ id: "turn-error-line" }, 10_000),
-        notSee({ id: "turn-error" }),
-        tap({ id: "turn-error-line" }),
-        waitFor({ id: "turn-error" }, 10_000),
-        tap({ id: "back" }),
-        waitFor({ id: `task-${lit(key)}` }, 20_000),
-        ...backToBots(),
-        waitFor({ id: "home" }, 20_000),
-      ]);
-    } finally {
-      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
-    }
-  });
-
   it("F-647: on iPhone, Try again shows the message once while its reply is on the way and once in history", async () => {
     const admin = await operator("Clawtrate resend check", ["operator.admin"]);
     onTestFinished(() => admin.close());
@@ -11110,7 +11053,8 @@ describe("the iOS app", () => {
           ["longer", " Then"],
           ["longest", " one more."],
         ] as const) {
-          await steps(`engine-new-bot-job-ax5-${at}`, [{ inputText: more }]);
+          // Measured once the reveal's scroll has settled, as a person sees it.
+          await steps(`engine-new-bot-job-ax5-${at}`, [{ inputText: more }, still]);
           const grown = await layout();
           const [tall] = grown.get("new-bot-job")!;
           expect(tall!.y2, `the job's last line, ${at}`).toBeLessThanOrEqual(
@@ -11129,6 +11073,8 @@ describe("the iOS app", () => {
           { pressKey: "Enter" },
           tap({ id: "new-bot-next" }),
           waitFor({ id: "new-bot-back" }, 60_000),
+          // The page's own sentence says to choose; the foot's note to choose is left out here.
+          notSee(lit("Choose an account.")),
         ]);
         await shoot("engine-new-bot-account-ax5", "dark");
         // The foot keeps to its share of the sheet, and the accounts scroll into reach above it.
@@ -12153,6 +12099,16 @@ describe("the iOS app", () => {
             scrollTo({ id: "forget-computer", text: lit(MACHINE_WORDS.forget(computer)) }, "DOWN"),
           ]);
           await shoot(`engine-machines-machine-${tag}`, "dark");
+          if (tag === "ax5") {
+            // The name takes two lines here: Back and Close sit level with its first, not between.
+            const page = await layout();
+            const [title] = page.get("gateway-details-heading")!;
+            for (const id of ["settings-close", "gateway-details-back"]) {
+              const [button] = page.get(id)!;
+              expect(button!.y1, id).toBeGreaterThanOrEqual(title!.y1);
+              expect((button!.y1 + button!.y2) / 2, id).toBeLessThan((title!.y1 + title!.y2) / 2);
+            }
+          }
           await steps(`engine-machines-forget-${tag}`, [
             tap({ id: "forget-computer" }),
             waitFor(lit(MACHINE_WORDS.forgetMessage(computer)), 20_000),
@@ -12168,6 +12124,44 @@ describe("the iOS app", () => {
         textSize("large");
         simctlOnce(["ui", env.device, "appearance", "light"]);
       }
+    },
+  );
+
+  it(
+    "on the engine: F-090 F-102: on iPhone, a turn that fails ends in its card, the triangle, the bot couldn't finish it and the engine's reason beside the run's closed activity line; Dismiss folds the card to its line, which opens it again",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      // Its agent reads, then won't run on the bot's model: the turn fails.
+      const [bramble] = await engineBots(url, credential, ["Bramble"], ENGINE_REFUSER);
+      const key = await engineTask(url, credential, bramble!, "Plan the beds", "Endings check");
+      launch({ fresh: true, engine: true });
+      await steps("engine-endings-card", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${bramble}` }, 60_000),
+        ...openBotTasks(bramble!),
+        waitFor({ id: `task-${key}` }, 60_000),
+        tap({ id: `task-${key}` }),
+        scrollTo({ id: "run-line" }, "DOWN", 120_000),
+        still,
+        see({ id: "turn-error-title", text: "Bramble couldn't finish (this|an earlier) turn" }),
+        see({ id: "turn-error-reason", text: lit(MODEL_REFUSED_LINE) }),
+        // The engine keeps the turn's sentence alone: no Details and no Raw.
+        notSee({ id: "turn-error-raw-toggle" }),
+        notSee({ id: "turn-error-details" }),
+        see({ id: "run-line", text: "Failed.* · 1 action.*" }),
+        notSee({ id: "action-line" }),
+      ]);
+      await shootPostures("engine-turn-error");
+      await steps("engine-endings-dismiss", [
+        tap({ id: "turn-error-dismiss" }),
+        waitFor({ id: "turn-error-line" }, 10_000),
+        notSee({ id: "turn-error" }),
+        tap({ id: "turn-error-line" }),
+        waitFor({ id: "turn-error" }, 10_000),
+      ]);
     },
   );
 
