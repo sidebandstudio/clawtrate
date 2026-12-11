@@ -18,7 +18,7 @@ import {
   type ConnectionState,
   type Task,
 } from "@clawtrate/core";
-import { gatewayLabel, rowTime } from "../../../../packages/ui/src/format.ts";
+import { gatewayLabel, engineMachine, rowTime } from "../../../../packages/ui/src/format.ts";
 import { findIn, indexLinks } from "../../../../packages/ui/src/search/match.ts";
 import {
   announcement,
@@ -199,6 +199,8 @@ const action = (key: string, label: string, open: SearchOpen): SearchRow => ({
 });
 
 export function searchView(input: SearchInput): SearchView {
+  // On the engine, the machine searched.
+  const engine = engineMachine(input.state.connection);
   const { query, scope, state, kept, on, redact, redactExcerpt, now } = input;
   const from = state.connection;
   // Another gateway's search starts empty, from the moment core's connection names it.
@@ -261,7 +263,9 @@ export function searchView(input: SearchInput): SearchView {
     });
     facts("bots", {
       count: rows.length,
-      lines: discoveryFailed ? [SEARCH_WORDS.botsStale] : [],
+      lines: discoveryFailed
+        ? [engine === undefined ? SEARCH_WORDS.botsStale : SEARCH_WORDS.botsStaleOn(engine)]
+        : [],
       sections: [{ line: null, rows }],
       actions: [],
     });

@@ -17,6 +17,7 @@ import {
   type ThreadRow,
 } from "../presentation/reply-thread.ts";
 import { useRuntime } from "../runtime.ts";
+import { useMachine } from "../machine.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import type { ChatShownRow } from "../presentation/questions.ts";
 import type { ReplyTarget } from "../presentation/message-actions.ts";
@@ -108,6 +109,7 @@ export function ReplyThread({
 }) {
   const { c } = useTheme();
   const { redact, redactExcerpt = redact, threadReads } = useRuntime();
+  const machine = useMachine();
   const busy = useSyncExternalStore(threadReads.subscribe, () =>
     threadReads.get().includes(taskReadKey),
   );
@@ -234,7 +236,7 @@ export function ReplyThread({
           )}
           {thread?.replies.map((row) => line(row, "thread-reply"))}
           {thread?.pending.map((message) => {
-            const row = outgoingRow(message, connected);
+            const row = outgoingRow(message, connected, true, false, false, machine);
             return (
               <Message
                 key={message.id}

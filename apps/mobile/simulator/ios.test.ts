@@ -11891,6 +11891,11 @@ describe("the iOS app", () => {
           // Its look is on this page too: the starter creature is kept.
           tap({ id: "new-bot-next" }),
           waitFor({ id: "new-bot-create", text: "Create and set up" }, 60_000),
+          // The engine has no gateway to choose an account.
+          notSee({ id: "new-bot-gateway-choice" }),
+        ]);
+        await shoot("engine-new-bot-account-default", "dark");
+        await steps("engine-new-bot-create", [
           tap(".*Codex.*"),
           tap({ id: "new-bot-create", text: "Create and set up" }),
           waitGone({ id: "new-bot" }, 120_000),

@@ -47,6 +47,7 @@ import {
 import { notAvailable } from "../not-available.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
+import { engineMachine } from "../../../../packages/ui/src/format.ts";
 
 function useRoutineRead<T>(
   key: string | null,
@@ -116,7 +117,11 @@ export function Routines({
       : null,
     () => {
       if (!sameRoutineConnection(drawn, client.store.get()))
-        return Promise.reject(new Error("The connection to the gateway changed."));
+        return Promise.reject(
+          new Error(
+            `The connection to ${engineMachine(client.store.get().connection) ?? "the gateway"} changed.`,
+          ),
+        );
       return send({ type: "readBotRoutines", botId: bot.id });
     },
     covered,
@@ -130,6 +135,7 @@ export function Routines({
     bot.id,
     botRead,
     keptList?.key === listConnection ? keptList.value : undefined,
+    engineMachine(connection),
   );
   const confirmed =
     connection.gatewayId !== null &&
@@ -226,7 +232,7 @@ export function Routines({
       {list.loading && <Txt>Loading routines…</Txt>}
       {list.empty && <EmptyPane testID="routines-empty" {...ROUTINES_EMPTY} />}
       {list.rows.map((row, index) => {
-        const words = routineRow(row, now, redact, redactExcerpt);
+        const words = routineRow(row, now, redact, redactExcerpt, engineMachine(connection));
         const hasNextTime = words.status === null && row.nextRunAt !== null;
         return (
           <ClockRow key={row.id} clear={index === 0}>
@@ -318,7 +324,7 @@ function RoutineDetail({
   const { client, send, redact, redactExcerpt, engine } = useRuntime();
   const { id } = routine;
   const { connection } = state;
-  const words = routineRow(routine, now, redact, redactExcerpt);
+  const words = routineRow(routine, now, redact, redactExcerpt, engineMachine(connection));
   const target = listed && confirmed ? routineActionTarget(state, routine) : null;
   const drawn = shownStamp(connection);
   const [change, setChange] = useState<{
@@ -367,7 +373,11 @@ function RoutineDetail({
     connection.status === "connected" && listed && confirmed && !gone ? readKey : null,
     () => {
       if (!sameRoutineConnection(drawn, client.store.get()))
-        return Promise.reject(new Error("The connection to the gateway changed."));
+        return Promise.reject(
+          new Error(
+            `The connection to ${engineMachine(client.store.get().connection) ?? "the gateway"} changed.`,
+          ),
+        );
       return send({ type: "readRoutineRuns", id, offset: 0 });
     },
     covered,

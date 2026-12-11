@@ -210,6 +210,7 @@ function lifecycleSaid(
   name: string,
   transcript: Transcript,
   followed: string | null,
+  on: string | undefined,
 ): { words: string | null; follows: string | null; ended: boolean; failed?: boolean; card?: true } {
   const run = activeRun(transcript);
   if (run) {
@@ -221,7 +222,7 @@ function lifecycleSaid(
   }
   const ended = transcript.runs.find((each) => each.id === followed);
   const said = ended && lifecycleWords({ name }, undefined, ended);
-  const card = said && ended.state === "failed" ? failedSaid(ended, transcript, name) : null;
+  const card = said && ended.state === "failed" ? failedSaid(ended, transcript, name, on) : null;
   return {
     words: card ?? said ?? null,
     follows: followed,
@@ -243,6 +244,8 @@ export function useRunAnnouncement(
   /** For the failed turn's card's words, whose reason core may have cut (`redactExcerpt`). */
   excerpt: (text: string) => string = redact,
   covered = false,
+  /** On the engine, its machine's name. */
+  on?: string,
 ) {
   // What was last said, or shown once the history first loaded; undefined until then.
   const heard = useRef<string | null | undefined>(undefined);
@@ -253,7 +256,7 @@ export function useRunAnnouncement(
   const loaded = transcript !== undefined && transcript.status === "ready";
   useEffect(() => {
     if (!transcript || !loaded) return;
-    const said = lifecycleSaid(name, transcript, followed.current);
+    const said = lifecycleSaid(name, transcript, followed.current, on);
     followed.current = said.follows;
     if (
       said.ended &&
@@ -268,5 +271,5 @@ export function useRunAnnouncement(
     if (said.ended && words) endHeard.current = { id: said.follows, failed: said.failed === true };
     if (words && !opened && !covered)
       AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
-  }, [name, transcript, loaded, redact, excerpt, covered]);
+  }, [name, transcript, loaded, redact, excerpt, covered, on]);
 }

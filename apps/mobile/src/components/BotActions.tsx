@@ -26,6 +26,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AccessibilityInfo, AppState, Modal } from "react-native";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { NOTICE_MS } from "../../../../packages/ui/src/task-menu.ts";
+import { engineMachine } from "../../../../packages/ui/src/format.ts";
 import { homeArrangement } from "../lists.ts";
 import {
   arrangementPlace,
@@ -367,7 +368,7 @@ export function useBotActions({
       if (!sameStamp(offer.at, gatewayStamp(client.store.get().connection))) return;
       if (error instanceof Error && error.message === CONNECTION_CHANGED_AFTER_SEND)
         return tell(
-          "Couldn't confirm the new order. Home shows what the gateway kept once it reconnects.",
+          `Couldn't confirm the new order. Home shows what ${engineMachine(client.store.get().connection) ?? "the gateway"} kept once it reconnects.`,
         );
       tell(`Couldn't save the order. ${refusalWords(error, redact)}`);
     });

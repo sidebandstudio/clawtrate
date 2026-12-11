@@ -158,7 +158,7 @@ afterEach(async () => {
 async function drawn(handed: boolean, on?: typeof OPENED) {
   const state = stateWith(handed, on);
   const transcript = state.transcripts[KEY]!;
-  const row = endingRows(transcript.runs[0]!, transcript, "Ada", true, [], true).find(
+  const row = endingRows(transcript.runs[0]!, transcript, "Ada", true, [], "Garden Mac").find(
     (each): each is TurnErrorRow => each.kind === "turn-error",
   )!;
   const sent: BridgeCommand[] = [];

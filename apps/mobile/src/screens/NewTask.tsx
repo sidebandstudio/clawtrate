@@ -30,6 +30,7 @@ import { COMPOSER_WORDS, newTaskBody, refusalWords, sendWait } from "../presenta
 import { CONVERSATION_WORDS } from "../presentation/conversation-words.ts";
 import { creationRow } from "../presentation/outbox.ts";
 import { useRuntime } from "../runtime.ts";
+import { engineMachine } from "../../../../packages/ui/src/format.ts";
 import { S, useTheme } from "../theme/index.ts";
 
 export function NewTask({
@@ -93,7 +94,12 @@ export function NewTask({
             </Txt>
           </View>
           {creations.map((each) => {
-            const row = creationRow(each, connected, writes && wait === null);
+            const row = creationRow(
+              each,
+              connected,
+              writes && wait === null,
+              engineMachine(state.connection),
+            );
             return (
               <Outgoing
                 key={each.id}

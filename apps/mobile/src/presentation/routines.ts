@@ -30,6 +30,8 @@ export function routineList(
   botId: string,
   read: Read<BotRoutines>,
   kept?: BotRoutines,
+  /** On the engine, its machine's name. */
+  on?: string,
 ) {
   const scoped = state.omitted > 0;
   const confirmed = read.status === "ready" ? read.value : kept;
@@ -54,7 +56,7 @@ export function routineList(
     loading: loading && error === null,
     error,
     empty: !loading && error === null && rows.length === 0 && omitted === 0,
-    omitted: omitted > 0 ? omittedWords(omitted) : null,
+    omitted: omitted > 0 ? omittedWords(omitted, on) : null,
   };
 }
 
@@ -63,16 +65,17 @@ export function routineRow(
   now: number,
   redact: (text: string) => string,
   redactExcerpt: (text: string) => string,
+  on?: string,
 ) {
   const title = redactExcerpt(routine.name);
-  const schedule = redact(scheduleLine(routine).text);
+  const schedule = redact(scheduleLine(routine, on).text);
   const next = redact(nextRunWords(routine, now));
   const status = !routine.enabled ? "Paused" : null;
   return {
     title,
     schedule,
     next,
-    nextZone: nextRunZoneWords(routine, now),
+    nextZone: nextRunZoneWords(routine, now, on),
     status,
     spoken: [title, status, schedule, routine.enabled ? `Next run, ${next}` : next]
       .filter(Boolean)
