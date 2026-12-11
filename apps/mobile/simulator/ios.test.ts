@@ -12537,8 +12537,14 @@ describe("the iOS app", () => {
           await shoot(`engine-join-refused-${tag}`, "dark");
           await steps(`engine-join-forget-${tag}`, [
             scrollTo({ id: "setup-code-back" }, "UP"),
-            tap({ id: "setup-code-back" }),
-            waitFor({ id: "engine-session-ended" }, 20_000),
+            // At the largest size a hosted runner's tap here once took nothing, after the screen
+            // had settled: a tap that didn't take is made again.
+            ...tapUntilShown(
+              { id: "setup-code-back" },
+              { id: "engine-session-ended" },
+              "Back to the ended session",
+              { tries: 2, ms: 10_000 },
+            ),
             scrollTo({ id: "forget-computer" }, "DOWN"),
             tap({ id: "forget-computer" }),
             waitFor(lit(ENGINE_CODE_WORDS.forgetMessage), 20_000),
