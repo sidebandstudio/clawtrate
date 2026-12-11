@@ -65,6 +65,7 @@ export const LIVE_SCENES = [
   "not-run-computer-use",
   "not-run-computer-use-repeat",
   "not-run-computer-use-off",
+  "not-run-computer-use-off-request",
   "not-run-computer-use-access",
   "not-run-computer-use-unreceipted",
   "not-run-computer-use-unreceipted-access",
@@ -1133,6 +1134,7 @@ export function liveScene(
     case "not-run-computer-use":
     case "not-run-computer-use-repeat":
     case "not-run-computer-use-off":
+    case "not-run-computer-use-off-request":
     case "not-run-computer-use-access":
     case "not-run-computer-use-unreceipted":
     case "not-run-computer-use-unreceipted-access": {
@@ -1152,6 +1154,9 @@ export function liveScene(
         error,
         ...(name.startsWith("not-run-computer-use-unreceipted")
           ? { computerUseReadback: "already-off" as const }
+          : {}),
+        ...(name === "not-run-computer-use-off-request"
+          ? { requestId: "b3f0c2a1-4d5e-4f60-8a71-92c3d4e5f607" }
           : {}),
       });
       const state = earlier
@@ -1181,7 +1186,7 @@ export function liveScene(
         initial: {
           ...state,
           connection: { ...state.connection, canAdmin },
-          ...(name === "not-run-computer-use-off"
+          ...(name.startsWith("not-run-computer-use-off")
             ? {
                 computerUseUndo: {
                   taskKey: OPEN_TASK,

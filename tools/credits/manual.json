@@ -388,6 +388,23 @@
           "shipsIn": []
         }
       ]
+    },
+    {
+      "id": "rune-icons-machines",
+      "name": "Rune Icons: server, laptop and plus",
+      "sourceUrl": "https://github.com/Runeicons/runeicons",
+      "version": "commit 0da26cdcd739",
+      "license": "Apache-2.0",
+      "copyright": "Copyright (c) 2026 Rune Icons Team",
+      "note": "packages/ui/src/setup/machine-icons.tsx draws three of Rune Icons' outline icons (public/normal/code/server.svg, public/normal/gadgets/laptop.svg and public/normal/indicators/plus.svg at commit 0da26cdcd739), their paths unchanged and their stroke scaled to the app's. Rune Icons publishes its icons under the Apache License 2.0 (its LICENSE, Part 1). Built with Rune Icons by the Rune Icons Team (https://runeicons.com).",
+      "shipsIn": ["desktop"],
+      "files": [
+        {
+          "repoPath": "packages/ui/src/setup/machine-icons.tsx",
+          "upstream": "public/normal/code/server.svg, public/normal/gadgets/laptop.svg, public/normal/indicators/plus.svg (commit 0da26cdcd739)",
+          "shipsIn": ["desktop"]
+        }
+      ]
     }
   ],
   "logos": [
@@ -434,6 +451,72 @@
       "license": "CC0 1.0 (MiniMax under MiniMax's own terms, simple-icons PR 13982)",
       "note": "Simple Icons distributes its icon paths under CC0 1.0, except where an upstream mark carries its own terms (MiniMax, recorded in simple-icons PR 13982). Brand marks remain trademarks of their respective owners.",
       "shipsIn": ["desktop"]
+    },
+    {
+      "id": "rune-icons-claude-code",
+      "name": "Claude Code logo, from Rune Icons",
+      "sourceUrl": "https://github.com/Runeicons/runeicons",
+      "sourceDetail": "public/brand-logos/claude-code.svg at 0da26cdcd739, licence as constants/brand-logos.ts lists it: MIT",
+      "repoPath": "packages/ui/src/agent-logos.ts",
+      "marks": ["Claude Code"],
+      "license": "MIT",
+      "note": "Rune Icons lists this logo as published under MIT (constants/brand-logos.ts). It is not covered by Rune Icons' own licence, and it remains a mark of its owner, shown only to identify the program.",
+      "shipsIn": ["desktop"]
+    },
+    {
+      "id": "rune-icons-codex",
+      "name": "Codex logo, from Rune Icons",
+      "sourceUrl": "https://github.com/Runeicons/runeicons",
+      "sourceDetail": "public/brand-logos/codex-openai.svg at 0da26cdcd739, licence as constants/brand-logos.ts lists it: MIT",
+      "repoPath": "packages/ui/src/agent-logos.ts",
+      "marks": ["Codex"],
+      "license": "MIT",
+      "note": "Rune Icons lists this logo as published under MIT (constants/brand-logos.ts). It is not covered by Rune Icons' own licence, and it remains a mark of its owner, shown only to identify the program.",
+      "shipsIn": ["desktop"]
+    },
+    {
+      "id": "rune-icons-hermes",
+      "name": "Hermes logo, from Rune Icons",
+      "sourceUrl": "https://github.com/Runeicons/runeicons",
+      "sourceDetail": "public/brand-logos/nousresearch-hermes.svg at 0da26cdcd739, licence as constants/brand-logos.ts lists it: MIT",
+      "repoPath": "packages/ui/src/agent-logos.ts",
+      "marks": ["Hermes"],
+      "license": "MIT",
+      "note": "Rune Icons lists this logo as published under MIT (constants/brand-logos.ts). It is not covered by Rune Icons' own licence, and it remains a mark of its owner, shown only to identify the program.",
+      "shipsIn": ["desktop"]
+    },
+    {
+      "id": "rune-icons-tailscale",
+      "name": "Tailscale logo, from Rune Icons",
+      "sourceUrl": "https://github.com/Runeicons/runeicons",
+      "sourceDetail": "public/brand-logos/tailscale.svg at 0da26cdcd739, licence as constants/brand-logos.ts lists it: CC0-1.0",
+      "repoPath": "packages/ui/src/agent-logos.ts",
+      "marks": ["Tailscale"],
+      "license": "CC0 1.0",
+      "note": "Rune Icons lists this logo as published under CC0 1.0 (constants/brand-logos.ts). It is not covered by Rune Icons' own licence, and it remains a mark of its owner, shown only to identify the program.",
+      "shipsIn": ["desktop"]
+    },
+    {
+      "id": "rune-icons-anthropic",
+      "name": "Anthropic logo, from Rune Icons",
+      "sourceUrl": "https://github.com/Runeicons/runeicons",
+      "sourceDetail": "public/brand-logos/anthropic.svg at 0da26cdcd739, licence as constants/brand-logos.ts lists it: CC0-1.0",
+      "repoPath": "packages/ui/src/agent-logos.ts",
+      "marks": ["Anthropic"],
+      "license": "CC0 1.0",
+      "note": "Rune Icons lists this logo as published under CC0 1.0 (constants/brand-logos.ts). It is not covered by Rune Icons' own licence, and it remains a mark of its owner, shown only to identify the program.",
+      "shipsIn": ["desktop"]
+    },
+    {
+      "id": "openclaw-mark",
+      "name": "OpenClaw logo",
+      "sourceUrl": "https://github.com/openclaw/openclaw",
+      "sourceDetail": "ui/public/favicon.svg at e44c89bdee5f, drawn at rest with its gradient as one colour",
+      "repoPath": "packages/ui/src/agent-logos.ts",
+      "marks": ["OpenClaw"],
+      "license": "MIT",
+      "copyright": "Copyright (c) 2026 OpenClaw Foundation",
+      "shipsIn": ["desktop"]
     }
   ],
   "runtimeNotes": [
@@ -443,6 +526,13 @@
       "license": "MIT and Chromium open-source licenses",
       "shipsIn": ["desktop"],
       "text": "The desktop app runs on Electron (MIT, Copyright (c) Electron contributors) and Chromium, with Squirrel.Mac for macOS updates. Packaged builds include LICENSE.electron.txt and LICENSES.chromium.html beside the app binary."
+    },
+    {
+      "name": "libatomic, the GCC runtime library",
+      "sourceUrl": "https://gcc.gnu.org/",
+      "license": "GPL-3.0-or-later WITH GCC-exception-3.1",
+      "shipsIn": ["desktop"],
+      "text": "The engine's Linux packages (linux-x64 and linux-arm64) carry lib/libatomic.so.1, which their Node.js needs, from Ubuntu 22.04's libatomic1 package (gcc-12 12-20220319-1ubuntu1). libatomic is part of GCC, Copyright (C) Free Software Foundation, Inc., licensed under the GNU General Public License version 3 or later with version 3.1 of the GCC Runtime Library Exception. The package's copyright file ships beside it as LICENSES/libatomic-copyright, and the GNU General Public License version 3 it names as LICENSES/GPL-3."
     }
   ],
   "creditsSections": [
@@ -453,13 +543,13 @@
           "name": "OpenClaw",
           "url": "https://github.com/openclaw/openclaw",
           "license": "MIT",
-          "credit": "The OpenClaw Foundation builds the agent gateway Clawtrate connects to, the official gateway client and protocol packages, and the macOS computer-use and view-only RFB code ported into Clawtrate. Clawtrate is an independent project and is not affiliated with OpenClaw."
+          "credit": "The OpenClaw Foundation builds OpenClaw. Clawtrate brings bots over from it, and includes its gateway client and protocol packages and the macOS computer-use and view-only RFB code ported into Clawtrate. Clawtrate is an independent project and is not affiliated with OpenClaw."
         },
         {
           "name": "T3 Code",
           "url": "https://github.com/pingdotgg/t3code",
           "license": "MIT",
-          "credit": "T3 Tools Inc. builds T3 Code, which Clawtrate integrates with optionally through the gateway, and authored the DPoP register-proof code, thread title regeneration rules, and T3 Code card mark ported into Clawtrate."
+          "credit": "T3 Tools Inc. builds T3 Code, and authored the DPoP register-proof code, thread title regeneration rules, and T3 Code card mark ported into Clawtrate."
         }
       ]
     },
@@ -470,7 +560,7 @@
           "name": "noVNC",
           "url": "https://github.com/novnc/noVNC",
           "license": "MPL-2.0",
-          "credit": "The noVNC authors build the VNC viewer used to watch and control a gateway's computer on desktop and iPhone, including its bundled DES cipher attributions (AT&T Laboratories Cambridge, Widget Workshop / Dave Zimmerman, Jef Poskanzer) and pako (Vitaly Puzrin, MIT)."
+          "credit": "The noVNC authors build the VNC viewer used to watch and control a computer from the desktop and iPhone apps, including its bundled DES cipher attributions (AT&T Laboratories Cambridge, Widget Workshop / Dave Zimmerman, Jef Poskanzer) and pako (Vitaly Puzrin, MIT)."
         },
         {
           "name": "pdf.js",

@@ -1,6 +1,6 @@
 // Bots on another computer, as drawn: the sheet says where a link leads before Connect; Settings ›
-// Computer says which computer, can't reach it, or was let go, in the design's words; a gateway
-// and a host other than the desktop app are drawn as before.
+// Machines lists it, and the window says it can't reach it, or was let go, in the design's words;
+// a gateway is drawn as before.
 import {
   initialAccountsState,
   initialState,
@@ -15,7 +15,14 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { connectProblem, ConnectOtherBody, OTHER_WORDS } from "../src/OtherComputer.tsx";
+import {
+  connectProblem,
+  ConnectOtherBody,
+  isTailscaleHost,
+  OTHER_WORDS,
+  OtherComputerCover,
+  WayInRow,
+} from "../src/OtherComputer.tsx";
 import { Settings } from "../src/Settings.tsx";
 
 vi.mock("react", async (importOriginal) => {
@@ -116,7 +123,7 @@ function sheet(read: OtherComputerRead | null, where = false, text = "") {
 const connectButton = (html: string) =>
   /<button[^>]*data-variant="primary"[^>]*>Connect<\/button>/.exec(html)?.[0] ?? "";
 
-describe("Connect to another computer", () => {
+describe("Connect to another machine", () => {
   it("says where a link leads before anything connects, and Connect waits for a link it can read", () => {
     const empty = sheet(null);
     expect(empty).toContain(OTHER_WORDS.lede);
@@ -135,12 +142,30 @@ describe("Connect to another computer", () => {
     expect(connectButton(invalid)).toContain('aria-disabled="true"');
   });
 
+  it("calls where the bots live a machine", () => {
+    const empty = sheet(null);
+    expect(empty).toContain(">Connect to another machine</h2>");
+    expect(empty).toContain("<p>Paste the setup code from the machine your bots run on.</p>");
+    expect(empty).not.toMatch(/computer/i);
+    const wayIn = unescape(
+      renderToStaticMarkup(
+        createElement(BridgeProvider, {
+          bridge: bridgeOf({ ...initialState, connection: thisMac }),
+          children: createElement(WayInRow, { connection: thisMac }),
+        }),
+      ),
+    );
+    expect(wayIn).toContain("Bots on another machine?");
+    expect(wayIn).toContain("Use this Mac to work with them.");
+    expect(wayIn).not.toMatch(/computer/i);
+  });
+
   it("unfolds Where do I get one? to the two places, in the design's words", () => {
     expect(sheet(null)).toContain("Where do I get one?");
     const open = sheet(null, true);
     expect(open).not.toContain("Where do I get one?");
-    expect(open).toContain("Clawtrate is open on that computer");
-    expect(open).toContain("There: Settings, Computer, Connect a phone, then Copy code.");
+    expect(open).toContain("Clawtrate is open on that machine");
+    expect(open).toContain("There: Settings, Machines, Connect a phone, then Copy code.");
     expect(open).toContain("It runs there with no window");
     expect(open).toContain(
       "In a terminal there, run <code>clawtrate-engine pair</code> and copy the link it prints.",
@@ -149,10 +174,10 @@ describe("Connect to another computer", () => {
 
   it("says an expired code, a used code and an address that doesn't answer in the design's words", () => {
     expect(connectProblem({ kind: "expired" }, "this Mac").line).toBe(
-      "This code has expired. Make a new one on that computer.",
+      "This code has expired. Make a new one on that machine.",
     );
     expect(connectProblem({ kind: "used" }, "this Mac").line).toBe(
-      "This code couldn't be used. It may have been used already. Make a new one on that computer.",
+      "This code couldn't be used. It may have been used already. Make a new one on that machine.",
     );
     expect(connectProblem({ kind: "unreachable", name: "studio" }, "this PC").line).toBe(
       "Could not reach studio from this PC.",
@@ -168,13 +193,8 @@ describe("Connect to another computer", () => {
   });
 });
 
-describe("Settings › Computer", () => {
-  it("offers the way in on this Mac's engine, in the desktop app only", () => {
-    const html = computerSection(thisMac);
-    expect(html).toContain("Bots on another computer?");
-    expect(html).toContain("Use this Mac to work with them.");
-    expect(computerSection(thisMac, "web")).not.toContain("Bots on another computer?");
-    // Remembered, the way back to it.
+describe("Settings › Machines", () => {
+  it("lists a computer added with a setup code with Switch, and where the bots live with its state", () => {
     const remembered = computerSection({
       ...thisMac,
       otherComputer: {
@@ -184,45 +204,83 @@ describe("Settings › Computer", () => {
         here: "this Mac",
       },
     });
-    expect(remembered).toContain("Bots on studio");
+    expect(remembered).toContain("With a setup code");
+    expect(remembered).toContain(">Switch<");
+    const there = computerSection(studio({}));
+    expect(there).toContain('studio<span class="mh-tag">Your bots</span>');
+    expect(there).toContain(">Connected<");
+    expect(there).toContain("Bots here work while this Mac is on.");
+    expect(computerSection(studio({ status: "reconnecting" }))).toContain(">Reconnecting…<");
   });
 
-  it("says which computer the bots run on, with the way back, Forget and a phone's code there", () => {
-    const html = computerSection(studio({}));
-    expect(html).toContain("Your bots run on studio");
-    expect(html).toContain("studio.example.net");
-    expect(html).toContain(">Connected<");
-    expect(html).toContain("Use this Mac instead");
-    expect(html).toContain("Forget studio…");
-    expect(html).toContain("Phones and other apps");
-    expect(html).toContain("Makes a setup code for studio.");
-    expect(html).toContain("Make a code");
-    expect(html).toContain("Turning sharing off is done on studio itself.");
-    expect(html).not.toContain("Bots on another computer?");
-  });
-
-  it("says it can't reach that computer, and that it was let go there", () => {
-    const trying = computerSection(studio({ status: "reconnecting" }));
-    expect(trying).toContain("Can't reach studio");
-    expect(trying).toContain("Clawtrate keeps trying. Your bots carry on there meanwhile.");
-    expect(trying).toContain(">Reconnecting…<");
-    expect(trying).toContain("Use this Mac instead");
-    const ended = computerSection(
+  it("covers the window with one thing to do, and no way back to an empty Mac", () => {
+    const cover = (connection: ConnectionState) =>
+      unescape(
+        renderToStaticMarkup(
+          createElement(BridgeProvider, {
+            bridge: bridgeOf({ ...initialState, connection }),
+            children: createElement(OtherComputerCover, { connection }),
+          }),
+        ),
+      );
+    const trying = cover(studio({ status: "reconnecting" }));
+    expect(trying).toContain(">Try now<");
+    expect(trying).not.toContain("Use this Mac instead");
+    const tailnet = cover(
+      studio({
+        status: "reconnecting",
+        otherComputer: {
+          name: "studio",
+          host: "studio.example-tailnet.ts.net",
+          current: true,
+          here: "this Mac",
+        },
+      }),
+    );
+    expect(tailnet).toContain("Check that studio is on and connected to Tailscale.");
+    const ended = cover(
       studio({
         status: "error",
         error: { code: "DEVICE_SESSION_ENDED", message: "", hint: null },
       }),
     );
-    expect(ended).toContain("This Mac is no longer connected to studio");
-    expect(ended).toContain(
-      "It was removed there, or went unused for 30 days. To use it again, paste a new setup code.",
-    );
-    expect(ended).toContain("Paste a setup code");
+    expect(ended).toContain(">Paste a setup code<");
+    expect(ended).not.toContain("Use this Mac instead");
+    expect(ended.match(/<button/g)).toHaveLength(1);
+  });
+
+  it("knows a Tailscale address by its name or its range, and nothing else", () => {
+    // Private-range addresses are built from their parts: no tracked file carries one.
+    const v4 = (...parts: number[]) => parts.join(".");
+    const v6 = (...groups: string[]) => groups.join(":");
+    for (const host of [
+      "studio.example-tailnet.ts.net",
+      "Studio.Example-Tailnet.TS.NET:443",
+      v4(100, 64, 0, 1),
+      `${v4(100, 127, 255, 254)}:4410`,
+      `[${v6("fd7a", "115c", "a1e0", "", "1")}]:443`,
+      `[${v6("FD7A", "115C", "A1E0", "", "1")}]`,
+    ])
+      expect(isTailscaleHost(host), host).toBe(true);
+    for (const host of [
+      "studio.example.net",
+      "ts.net.example.com",
+      v4(100, 63, 255, 255),
+      v4(100, 128, 0, 1),
+      `${v4(10, 0, 0, 5)}:4410`,
+      `[${v6("fd7a", "115c", "a1e1", "", "1")}]:443`,
+    ])
+      expect(isTailscaleHost(host), host).toBe(false);
   });
 
   it("leaves a gateway's Computer as it was", () => {
     const html = computerSection(base);
-    for (const words of ["Bots on another computer?", "Your bots run on", "Can't reach"])
+    for (const words of [
+      "Bots on another machine?",
+      "Bots on another computer?",
+      "Your bots",
+      "Can't reach",
+    ])
       expect(html).not.toContain(words);
   });
 });

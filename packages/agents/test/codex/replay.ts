@@ -140,12 +140,14 @@ export function heldClock() {
   return { clock, passAll: () => waiting.splice(0).forEach((wake) => wake()) };
 }
 
+/** `name`: a recording's folder, or a recording made from one in the test. */
 export function playCodex(
-  name: string,
+  name: string | Recording,
   options: Omit<ReplayOptions, "clock"> = {},
   clock: Clock = heldClock().clock,
 ) {
-  const recording = forOurClient(loadRecording(`${name}/codex_transcript.ndjson`));
+  const loaded = typeof name === "string" ? loadRecording(`${name}/codex_transcript.ndjson`) : name;
+  const recording = forOurClient(loaded);
   const player = playRecording(recording, { normalize, ...options });
   const sent: { method?: string; params?: Record<string, unknown> }[] = [];
   const launches: CodexLaunch[] = [];

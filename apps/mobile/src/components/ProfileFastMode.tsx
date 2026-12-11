@@ -13,6 +13,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { AccessibilityInfo } from "react-native";
 import { Txt } from "./ui.tsx";
 import { editStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
+import { atStart, engineMachine } from "../../../../packages/ui/src/format.ts";
 import { refusalWords } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
 import { FastModeRow } from "./FastModeRow.tsx";
@@ -25,21 +26,24 @@ export function ProfileFastMode({
   shown,
   setting,
   model,
+  refused,
+  onRefused,
 }: {
   botId: string;
-  /** The model's name as the profile shows it. */
-  modelName: string;
+  /** The model's name once its details give one; null until then, never its id (rule 18). */
+  modelName: string | null;
   shown: ShownStamp | null;
   setting: Setting;
   model: Pick<CatalogModel, "supportsFast"> | null;
+  /** A press raced a change of model to one that can't run fast: one line in the switch's place. */
+  refused: boolean;
+  onRefused: () => void;
 }) {
   const { client, send, redactExcerpt } = useRuntime();
   const mounted = useRef(false);
   const pressing = useRef(false);
   const [pending, setPending] = useState<boolean | null>(null);
   const [failure, setFailure] = useState<string>();
-  // A press that raced a change of model to one that can't run fast: one line in its place.
-  const [refused, setRefused] = useState(false);
   const [saved, setSaved] = useState<{ from: Setting; read: Setting }>();
   const current = saved?.from === setting ? saved.read : setting;
   const value = pending ?? isFast(current.fast ?? current.gatewayFast);
@@ -63,13 +67,16 @@ export function ProfileFastMode({
       const read = await client.readProfileSettings(botId, stamp);
       editStamp(client.store.get(), shown);
       setSaved({ from: setting, read });
-      if (read.fast !== on) throw new Error("The gateway didn't confirm the change.");
+      if (read.fast !== on)
+        throw new Error(
+          `${atStart(engineMachine(client.store.get().connection) ?? "The gateway")} didn't confirm the change.`,
+        );
       if (mounted.current)
         AccessibilityInfo.announceForAccessibilityWithOptions(fastModeStateWords(read.fast), {
           queue: true,
         });
     } catch (error) {
-      if (error instanceof Error && error.message === NO_FAST_MODE) setRefused(true);
+      if (error instanceof Error && error.message === NO_FAST_MODE) onRefused();
       else setFailure(fastModeFailure(refusalWords(error, redactExcerpt)));
     } finally {
       pressing.current = false;
@@ -77,13 +84,13 @@ export function ProfileFastMode({
     }
   };
 
-  if (!offersFastMode(model)) return null;
   if (refused)
     return (
       <Txt testID="bot-fast-mode-refused" accessibilityRole="alert" color="text-muted">
-        {noFastModeWords(modelName)}
+        {noFastModeWords(modelName ?? "This model")}
       </Txt>
     );
+  if (!offersFastMode(model)) return null;
   return (
     <FastModeRow
       id="bot-fast-mode"

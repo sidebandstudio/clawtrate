@@ -6,20 +6,11 @@ name: OpenClaw latest
 # drift before a person meets it. It reports and never gates: it is not a required check, and no
 # release step reads its runs. Keep its jobs out of ci.yml.
 #
-# A run started by hand can name another version or dist-tag. A pull request runs it only when it
-# changes this file or the script that installs the browser for its jobs. A failed run on main,
-# from a push or the schedule, is kept in one open issue, found by its label, until a later run on
-# main passes.
+# A run started by hand can name another version or dist-tag. By hand only: OpenClaw is the
+# gateway's path, and the app runs on its engine (apps/desktop/src/engine/mode.ts), so the report
+# job, which answers a run on main from a push or the schedule, does not run.
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    paths:
-      - .github/workflows/openclaw-latest.yml
-      - .github/scripts/install-browser.sh
-  schedule:
-    - cron: "41 3 * * *"
   workflow_dispatch:
     inputs:
       openclaw:

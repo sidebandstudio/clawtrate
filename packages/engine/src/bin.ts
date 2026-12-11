@@ -2,10 +2,11 @@
 // `clawtrate-engine --home <folder> --secret-fd <n>`: runs the engine for the app that starts it.
 // Standard output carries one line, `{"port":…,"engineId":…}`, once it listens; the engine closes
 // when its standard input ends or it is asked to stop.
-// `clawtrate-engine serve`, `pair`, `status`, `sharing off` and `tunnel on|off`: the engine with no
+// `clawtrate-engine serve`, `pair`, `status`, `sharing off`, `tunnel on|off` and `lan on|off`: the engine with no
 // app (`serve.ts`). `clawtrate-engine service install`, `uninstall` and `status`: `serve` kept
-// running (`service.ts`). `clawtrate-engine --version` (or `version`): the engine's version, the wire's
-// protocol and the record's schema, with `--json` as one JSON object.
+// running (`service.ts`). `clawtrate-engine update [--back]`: a packaged engine brought to the newest
+// release, or back to the one before (`update.ts`). `clawtrate-engine --version` (or `version`): the
+// engine's version, the wire's protocol and the record's schema, with `--json` as one JSON object.
 import { createReadStream } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -21,6 +22,8 @@ import { realEngineOptions } from "./real.ts";
 import { Refusal, refusalJson } from "./refusal.ts";
 import {
   personCommandUnavailable,
+  runLanOff,
+  runLanOn,
   runPair,
   runServe,
   runSharingOff,
@@ -28,11 +31,17 @@ import {
   runTunnelOff,
   runTunnelOn,
 } from "./serve.ts";
-import { runBounded, runService } from "./service.ts";
+import { runBounded, runService, type ServiceStarter } from "./service.ts";
+import type { TrashPlace } from "./bots/trash.ts";
 import type { Computer } from "./situation.ts";
 import { tailscaleStarter } from "./tunnel/tunnel.ts";
+import { ciaoBonjour } from "./lan/ciao.ts";
+import { findOpenssl } from "./lan/key.ts";
+import type { LanSetUp } from "./lan/lan.ts";
 import { PortTakenError, startEngine, type Engine } from "./start.ts";
-import { ENGINE_VERSION } from "./version.ts";
+import { runUpdate, UPDATE_FEED } from "./update.ts";
+import { UPDATE_KEYS } from "./update-keys.ts";
+import { DEFAULT_FEED, ENGINE_FEED, ENGINE_TEAM_ID, ENGINE_VERSION } from "./version.ts";
 import { ENGINE_PROTOCOL } from "./wire/frames.ts";
 
 /** The owner's secret is refused past this many bytes. */
@@ -114,6 +123,12 @@ export interface RunEngineOptions {
   stdin: Readable;
   stdout: Writable;
   computer?: Computer;
+  /** The notifications' sender; none sends nothing. */
+  pushUrl?: string;
+  /** What lets the engine listen on the local network once the owner's app turns it on. */
+  lan?: LanSetUp;
+  /** The person's Trash, where a bot deleted for good goes; without it, its folder is deleted. */
+  trash?: TrashPlace;
 }
 
 export interface RunningEngine {
@@ -126,7 +141,7 @@ export interface RunningEngine {
 export async function runEngine(options: RunEngineOptions): Promise<RunningEngine> {
   const { home, secretFd } = parseEngineArgs(options.argv);
   const ownerSecret = await readSecret(secretFd);
-  const { agents, env, importFrom, stdin, computer } = options;
+  const { agents, env, importFrom, stdin, computer, pushUrl, lan, trash } = options;
   const engine = await startEngine({
     home,
     ownerSecret,
@@ -134,6 +149,9 @@ export async function runEngine(options: RunEngineOptions): Promise<RunningEngin
     env,
     ...(importFrom === undefined ? {} : { importFrom }),
     ...(computer && { computer }),
+    ...(pushUrl === undefined ? {} : { pushUrl }),
+    ...(lan && { lan }),
+    ...(trash && { trash }),
   });
   const { port, engineId } = engine;
   options.stdout.write(`${JSON.stringify({ port, engineId })}\n`);
@@ -167,6 +185,16 @@ const failFor =
     process.exit(exitCodeOf(error));
   };
 
+/**
+ * The local network, listened on and published only once a person turns it on; `openssl` is looked
+ * for, and run, only when a certificate must be made then.
+ */
+const realLan = (platform: NodeJS.Platform): LanSetUp => ({
+  openssl: () => findOpenssl(process.env.PATH ?? "", platform),
+  bonjour: ciaoBonjour(),
+  platform,
+});
+
 /** `serve`, `pair`, `status` or `sharing off`, run for the person at this computer. */
 async function personCommand(command: string, argv: readonly string[]): Promise<void> {
   const { platform } = process;
@@ -187,6 +215,7 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
       ...real,
       // The person's own tunnel program, looked at and changed only when they ask.
       tunnel: tailscaleStarter(real.env),
+      lan: realLan(platform),
       personHome,
       platform,
       setUp: { start: spawnSetUpProgram, home: personHome },
@@ -201,8 +230,12 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
     process.exit(await runStatus({ argv, personHome, platform, stdout }).catch(fail));
   } else if (command === "tunnel" && argv[0] === "on") {
     await runTunnelOn({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
+  } else if (command === "lan" && argv[0] === "on") {
+    await runLanOn({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
+  } else if (command === "lan" && argv[0] === "off") {
+    await runLanOff({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
   } else if (argv[0] !== "off") {
-    const which = command === "tunnel" ? "on|off" : "off";
+    const which = command === "tunnel" || command === "lan" ? "on|off" : "off";
     fail(new Refusal(`Use: clawtrate-engine ${command} ${which} [--home <folder>]`, "usage"));
   } else if (command === "tunnel") {
     await runTunnelOff({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
@@ -212,14 +245,25 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
   process.exit(0);
 }
 
+/** Where the service's unit is kept: `~/Library/LaunchAgents` on macOS, systemd's user folder else. */
+function unitFolderOf(platform: NodeJS.Platform, personHome: string): string {
+  const config = process.env.XDG_CONFIG_HOME?.startsWith("/")
+    ? process.env.XDG_CONFIG_HOME
+    : join(personHome, ".config");
+  return platform === "darwin"
+    ? join(personHome, "Library", "LaunchAgents")
+    : join(config, "systemd", "user");
+}
+
+/** The system's own service programs: run here alone, never in a test. */
+const systemStarter: ServiceStarter = (command, deadline) =>
+  runBounded(command, deadline === undefined ? {} : { deadline });
+
 /** `service install`, `uninstall` or `status`, with this computer's own folders and programs. */
 async function serviceCommand(argv: readonly string[]): Promise<void> {
   const { platform, env } = process;
   const personHome = homedir();
   const fail = failFor(argv);
-  const config = env.XDG_CONFIG_HOME?.startsWith("/")
-    ? env.XDG_CONFIG_HOME
-    : join(personHome, ".config");
   await runService({
     argv,
     platform,
@@ -228,25 +272,64 @@ async function serviceCommand(argv: readonly string[]): Promise<void> {
     entry: import.meta.filename,
     version: ENGINE_VERSION,
     path: env.PATH ?? "",
-    unitFolder:
-      platform === "darwin"
-        ? join(personHome, "Library", "LaunchAgents")
-        : join(config, "systemd", "user"),
+    env,
+    unitFolder: unitFolderOf(platform, personHome),
     uid: process.getuid?.() ?? -1,
     euid: process.geteuid?.() ?? -1,
     user: userInfo().username,
-    // The system's own service programs: run here alone, never in a test.
-    starter: (command, deadline) => runBounded(command, deadline === undefined ? {} : { deadline }),
+    starter: systemStarter,
     ask: (home) => askControl(home, { request: "status" }, platform),
     stdout: process.stdout,
   }).catch(fail);
   process.exit(0);
 }
 
-/** What `--version` prints: one line a person reads, or with `json` one JSON object. */
-export function versionText(json: boolean): string {
+/**
+ * `update [--back]`. The feed's address and its keys are the build's constants, and the fetch is
+ * Node's own: nothing in the arguments or the environment can name another.
+ */
+async function updateCommand(argv: readonly string[]): Promise<void> {
+  const { platform, arch } = process;
+  await runUpdate({
+    argv,
+    platform,
+    arch,
+    euid: process.geteuid?.() ?? -1,
+    node: process.execPath,
+    entry: import.meta.filename,
+    version: ENGINE_VERSION,
+    team: ENGINE_TEAM_ID,
+    feed: UPDATE_FEED,
+    keys: UPDATE_KEYS,
+    fetch: (url, init) => fetch(url, init),
+    run: runBounded,
+    service: {
+      unitFolder: unitFolderOf(platform, homedir()),
+      uid: process.getuid?.() ?? -1,
+      starter: systemStarter,
+    },
+    ask: (home) => askControl(home, { request: "status" }, platform),
+    stdout: process.stdout,
+  }).catch(failFor(argv));
+  process.exit(0);
+}
+
+/**
+ * What `--version` prints: one line a person reads, or with `json` one JSON object. Its `team` is
+ * the signing team `update` checks on macOS, or null for a build given none, which skips that check.
+ * A build given a feed other than the release's says it: `feed` in the object, and in the line.
+ */
+export function versionText(json: boolean, feed: string = ENGINE_FEED): string {
+  const otherFeed = feed === DEFAULT_FEED ? undefined : feed;
   if (json) {
-    return `${JSON.stringify({ version: ENGINE_VERSION, protocol: ENGINE_PROTOCOL, schema: SCHEMA_VERSION })}\n`;
+    const team = ENGINE_TEAM_ID ?? null;
+    const said = {
+      version: ENGINE_VERSION,
+      protocol: ENGINE_PROTOCOL,
+      schema: SCHEMA_VERSION,
+      team,
+    };
+    return `${JSON.stringify(otherFeed === undefined ? said : { ...said, feed: otherFeed })}\n`;
   }
   const which =
     ENGINE_VERSION === "source"
@@ -254,10 +337,11 @@ export function versionText(json: boolean): string {
       : ENGINE_VERSION === "unversioned"
         ? ", an unversioned build"
         : ` ${ENGINE_VERSION}`;
-  return `clawtrate-engine${which}, protocol ${ENGINE_PROTOCOL}, record schema ${SCHEMA_VERSION}\n`;
+  const updates = otherFeed === undefined ? "" : `, updates from ${otherFeed}`;
+  return `clawtrate-engine${which}, protocol ${ENGINE_PROTOCOL}, record schema ${SCHEMA_VERSION}${updates}\n`;
 }
 
-const PERSON_COMMANDS = new Set(["serve", "pair", "status", "sharing", "tunnel"]);
+const PERSON_COMMANDS = new Set(["serve", "pair", "status", "sharing", "tunnel", "lan"]);
 
 async function main(): Promise<void> {
   const [command, ...rest] = process.argv.slice(2);
@@ -270,6 +354,7 @@ async function main(): Promise<void> {
   }
   if (command !== undefined && PERSON_COMMANDS.has(command)) return personCommand(command, rest);
   if (command === "service") return serviceCommand(rest);
+  if (command === "update") return updateCommand(rest);
   const started: { running?: Promise<RunningEngine> } = {};
   // First, so a stop asked for while the engine starts still closes what it started.
   const stop = (): void =>
@@ -279,6 +364,8 @@ async function main(): Promise<void> {
   const running = (started.running = runEngine({
     argv: process.argv.slice(2),
     ...realEngineOptions(process.env),
+    // As `serve` has it: the owner's app turns it on from its own socket.
+    lan: realLan(process.platform),
     stdin: process.stdin,
     stdout: process.stdout,
   }));

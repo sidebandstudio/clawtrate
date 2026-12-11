@@ -60,7 +60,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { hostname } from "node:os";
+import { hostname, userInfo } from "node:os";
 import { join } from "node:path";
 import { WebSocket } from "ws";
 import { pathToFileURL } from "node:url";
@@ -88,6 +88,11 @@ import {
   isOtherComputerCommand,
   pastedSetupLink,
 } from "./other-computer-commands.ts";
+import { answerMachineCommand, isMachineCommand } from "./machine-commands.ts";
+import { answerPhoneWifiCommand, isPhoneWifiCommand } from "./phone-wifi-commands.ts";
+import { phoneWifiHost, type OwnerEngine, type PhoneWifiHost } from "../host/phone-wifi.ts";
+import { ENGINE_PACKAGE } from "./engine-package.ts";
+import { machineTransport } from "./machines/transport.ts";
 import {
   answerClaudeCodeCommand,
   ClaudeCodeMoves,
@@ -144,13 +149,10 @@ import {
   startHostRuntime,
   type HostRuntime,
 } from "../host/runtime.ts";
-import {
-  deviceNameOf,
-  sealedComputerStore,
-  withOtherComputer,
-  type OtherComputerRuntime,
-} from "../host/other-computer.ts";
+import { deviceNameOf, sealedComputerStore, withOtherComputer } from "../host/other-computer.ts";
+import { sealedMachineStore, withMachines, type MachinesRuntime } from "../host/machines.ts";
 import { engineAgents, engineHome, engineReachesHome, ON_ENGINE } from "../engine/mode.ts";
+import { markGatewayWelcomeSeen, readGatewayBefore } from "../host/gateway-before.ts";
 import {
   startDesktopEngine,
   startSayingWhy,
@@ -221,8 +223,13 @@ function openExternally(raw: string): void {
 let runtime: HostRuntime | null = null;
 /** The engine's process and its client, from the moment it starts: what a quit stops. */
 let engineProcess: DesktopEngine | null = null;
-/** The engine, in a process of its own, or another computer's, and its client, once it listens. */
-let engine: OtherComputerRuntime | null = null;
+/**
+ * The engine, in a process of its own, another computer's or a machine's reached over SSH, and its
+ * client, once it listens.
+ */
+let engine: MachinesRuntime | null = null;
+/** A phone on the same Wi-Fi, on this computer's own engine, whichever computer's bots show. */
+let thisMacPhone: PhoneWifiHost | null = null;
 
 /** This Mac for the bot (`computer.ts`): the helper, the prompts and the pill; null off a Mac. */
 const thisMacHost = computerHost(
@@ -848,17 +855,29 @@ async function startOnEngine(): Promise<boolean> {
     if (!quitting) app.exit(1);
     return false;
   }
-  // Another computer's engine, paired by its setup link: its session sealed as this device's
-  // credentials are, else kept only while the app runs.
-  engine = await withOtherComputer({
-    local: started,
-    store: sealedComputerStore(
-      join(app.getPath("userData"), "other-computer"),
-      usesSecureStorage(SETUP, process.platform, KEYCHAIN_CHECK, hasSwitch(MOCK_KEYCHAIN_SWITCH))
-        ? safeStorageBox(safeStorage, process.platform)
-        : null,
-    ),
-    open: (url) => new WebSocket(url) as unknown as EngineSocket,
+  // Another computer's engine, paired by its setup link, or a machine's reached over SSH: each
+  // session sealed as this device's credentials are, else kept only while the app runs.
+  const box = usesSecureStorage(
+    SETUP,
+    process.platform,
+    KEYCHAIN_CHECK,
+    hasSwitch(MOCK_KEYCHAIN_SWITCH),
+  )
+    ? safeStorageBox(safeStorage, process.platform)
+    : null;
+  thisMacPhone = phoneWifiHost(started.client as unknown as OwnerEngine);
+  engine = await withMachines({
+    computers: await withOtherComputer({
+      local: started,
+      store: sealedComputerStore(join(app.getPath("userData"), "other-computer"), box),
+      open: (url) => new WebSocket(url) as unknown as EngineSocket,
+      deviceName: deviceNameOf(hostname()),
+    }),
+    // The person's own `ssh`, settings and agent; the home as the system has it.
+    transport: machineTransport({ env: process.env, home: userInfo().homedir }),
+    store: sealedMachineStore(join(app.getPath("userData"), "machine"), box),
+    // The engine package this build's release ships; a build given none answers `no-package`.
+    pkg: ENGINE_PACKAGE,
     deviceName: deviceNameOf(hostname()),
   });
   return true;
@@ -1027,6 +1046,15 @@ async function main(): Promise<void> {
     code: runtime?.takesSetupCodes === true,
     phone: true,
   };
+  // An install that connected to an OpenClaw gateway: its first launch on the engine says so, on a
+  // person's own launch only, until its first run is skipped or its bots are brought over.
+  const gatewayBefore =
+    ON_ENGINE && SETUP.kind === "production" ? readGatewayBefore(userDir) : null;
+  if (gatewayBefore !== null) info.gatewayBefore = gatewayBefore;
+  ipcMain.handle("clawtrate:gatewayWelcomeSeen", (event) => {
+    if (!fromAppPage(event)) throw new Error("not the app's page");
+    if (gatewayBefore !== null) markGatewayWelcomeSeen(userDir);
+  });
   // With local connect, the look only reads files and proves a socket, so it runs before the
   // person is asked anything: a gateway found here is offered on the first screen.
   if (LOCAL_CONNECT && client.state.connection.gatewayUrl === null) void setup?.lookAtStart();
@@ -1064,6 +1092,12 @@ async function main(): Promise<void> {
     // Another computer's setup link is a credential: the same guard, and only values come back.
     if (isOtherComputerCommand(command))
       return answerOtherComputerCommand(command, engine, stillAppPage(event));
+    // A machine reached over SSH: what runs there runs only for the app's own page.
+    if (isMachineCommand(command))
+      return answerMachineCommand(command, engine, stillAppPage(event));
+    // This computer on the same Wi-Fi, and Turn off sharing: the same guard, on its own engine.
+    if (isPhoneWifiCommand(command))
+      return answerPhoneWifiCommand(command, thisMacPhone, stillAppPage(event));
     // A pasted setup code is a credential too: the same guard, and only kinds come back (F-508).
     if (isSetupCodeCommand(command))
       return answerSetupCodeCommand(command, gateway().setup, stillAppPage(event));
@@ -1203,6 +1237,23 @@ async function main(): Promise<void> {
     if (!still()) return null;
     const link = pastedSetupLink(await clipboard.readText());
     return still() ? link : null;
+  });
+  // Choose folder in Bring your bots over: the system's folder picker, hidden folders shown, as
+  // homes are. Only the chosen path goes back; the engine checks it is a home of the person's.
+  ipcMain.handle("clawtrate:chooseFolder", async (event) => {
+    const still = stillAppPage(event);
+    if (!still()) return null;
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const options = {
+      defaultPath: app.getPath("home"),
+      properties: ["openDirectory", "showHiddenFiles"] as Array<
+        "openDirectory" | "showHiddenFiles"
+      >,
+    };
+    const chosen = owner
+      ? await dialog.showOpenDialog(owner, options)
+      : await dialog.showOpenDialog(options);
+    return still() && !chosen.canceled ? (chosen.filePaths[0] ?? null) : null;
   });
   ipcMain.handle("clawtrate:openPicture", (event, raw: unknown) => {
     if (!fromAppPage(event)) throw new Error("not the app's page");
@@ -1376,6 +1427,8 @@ let programsEnded = false;
 let thisMacClosed = false;
 /** Set once the engine has closed and its process has ended: quitting then goes ahead. */
 let engineStopped = false;
+/** The longest a quit waits for a machine's forward to close. */
+const MACHINES_CLOSE_MS = 5_000;
 app.on("before-quit", (event) => {
   quitting = true;
   if (!mayQuit(event)) return;
@@ -1414,13 +1467,21 @@ app.on("before-quit", (event) => {
     });
     return;
   }
-  // The engine stops with the app: asked first, its process ended only past the deadline.
+  // The engine stops with the app: asked first, its process ended only past the deadline. A
+  // machine's forward, an `ssh` of its own, closes before it, waited for at most 5 seconds (past
+  // the transport's own grace before it kills one).
   if (!engineStopped && engineProcess) {
     event.preventDefault();
-    void engineProcess.stop().finally(() => {
-      engineStopped = true;
-      app.quit();
-    });
+    const stopping = engineProcess;
+    void Promise.race([
+      Promise.resolve(engine?.close()).catch(() => {}),
+      new Promise<void>((done) => setTimeout(done, MACHINES_CLOSE_MS)),
+    ])
+      .then(() => stopping.stop())
+      .finally(() => {
+        engineStopped = true;
+        app.quit();
+      });
     return;
   }
   void closeSetup();

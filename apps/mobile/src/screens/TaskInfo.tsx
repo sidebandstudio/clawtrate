@@ -23,13 +23,13 @@ import {
 import {
   AccessibilityInfo,
   Image,
-  KeyboardAvoidingView,
   Pressable,
   ScrollView,
   View,
   type ViewStyle,
 } from "react-native";
 import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
+import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { NameValueRow } from "../components/NameValueRow.tsx";
 import { contextValue, stampTime } from "../../../../packages/ui/src/format.ts";
 import { folderOf, formatSize } from "../../../../packages/ui/src/work/files-format.ts";
@@ -48,6 +48,8 @@ import { createViewer } from "../host/share.ts";
 import { canLoadHere } from "../presentation/bot-files.ts";
 import { isNotAvailable, NOT_YET } from "../not-available.ts";
 import { useRuntime, type Runtime } from "../runtime.ts";
+import { useMachine } from "../machine.ts";
+import { notConnected } from "../presentation/gateway-state.ts";
 import {
   changeMarks,
   fileConnection,
@@ -279,6 +281,7 @@ function ListingControls({
   refresh: () => void;
   command: boolean;
 }) {
+  const machine = useMachine();
   return (
     <>
       <View style={styles.controls}>
@@ -303,7 +306,7 @@ function ListingControls({
             ? `${online ? "Checked" : "Last checked"} ${stampTime(checkedAt)}`
             : online
               ? "Checking…"
-              : "Not connected to the gateway."}
+              : notConnected(machine)}
       </Txt>
       {command && (
         <Txt color="text-muted">Commands ran since then. Refresh to see what they changed.</Txt>
@@ -449,6 +452,7 @@ function Reader({
   transcript: Transcript | undefined;
 }) {
   const { redact, send, shareFile, previews } = useRuntime();
+  const machine = useMachine();
   const load = useCallback<Loader<Preview>>(
     (current) => readPreview(send, file, taskKey, bot.id, current),
     [send, file, taskKey, bot.id],
@@ -619,7 +623,7 @@ function Reader({
         />
       )}
       {read.loading && <Txt color="text-muted">Opening…</Txt>}
-      {!value && !online && <Txt color="text-muted">Not connected to the gateway.</Txt>}
+      {!value && !online && <Txt color="text-muted">{notConnected(machine)}</Txt>}
       {body?.kind === "note" && value?.status !== "failed" && value?.status !== "missing" && (
         <Txt>{redact(body.text)}</Txt>
       )}
@@ -947,9 +951,7 @@ export function TaskInfo({
         )}
         {!preview && status}
         {computerSignIn ? (
-          <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-            {content}
-          </KeyboardAvoidingView>
+          <KeyboardPadding style={{ flex: 1 }}>{content}</KeyboardPadding>
         ) : (
           <>
             {!scrollComputerRow && computerRow}

@@ -442,10 +442,12 @@ div.status-line:hover {
   margin-top: 10px;
 }
 
-/* Keep Get help and Details/Raw together so Details does not drop alone onto a second line. */
+/* Details/Raw wraps with a partner so it never drops alone onto a line: Copy request ID when the run
+   has one, since a button with no fill never stands alone on a card, and Get help otherwise. The
+   pair needs 198 px of the 200 px column at 320, so it never wraps inside itself either. */
 .turn-error-actions-group {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: inherit;
   max-width: 100%;
@@ -2382,4 +2384,26 @@ button.reaction {
 
 [data-motion="reduce"] .looked-at-pictures {
   animation: none;
+}
+
+/* Where a conversation brought over ends: a rule across, then two quiet centred lines. */
+.fresh-start {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  margin: 16px 0 4px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  text-align: center;
+  font-size: var(--text-sm);
+}
+
+.fresh-start > span {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.fresh-start > small {
+  font-size: inherit;
+  color: var(--text-faint);
 }

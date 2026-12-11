@@ -60,6 +60,8 @@ export interface EngineProcess {
   running(): ListeningEngine | null;
   /** Asks the engine to stop, and ends its process only when it hasn't by `STOP_WAIT_MS`. */
   stop(): Promise<void>;
+  /** A start waiting for its timer begins now (the person's Try again); any other is left as it is. */
+  startNow(): void;
 }
 
 /** How long a stop waits for the engine to close itself; past it, the process is ended. */
@@ -184,6 +186,12 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
   return {
     ready,
     running: () => up,
+    startNow: () => {
+      if (stopping !== null || cancelRestart === null) return;
+      cancelRestart();
+      cancelRestart = null;
+      start();
+    },
     stop: () =>
       (stopping ??= (async () => {
         cancelRestart?.();
@@ -243,13 +251,19 @@ export function startDesktopEngine<Port>(
       if (listening !== null && runtime?.client.state.connection.status !== "connected")
         reattach(listening);
     });
+  // A window's Try again: back to the engine listening now, or its process started again at once.
+  const retry = () => {
+    const listening = engine.running();
+    if (listening !== null) reattach(listening);
+    else engine.startNow();
+  };
   const started = (async () => {
     try {
       const listening = await engine.ready;
       const made = await startHostRuntime({
         kind: "desktop",
         displayName: "Clawtrate Desktop",
-        engine: { ...listening, dropped },
+        engine: { ...listening, dropped, retry },
       });
       if (stopping !== null) {
         await made.stop();

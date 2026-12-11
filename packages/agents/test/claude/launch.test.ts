@@ -58,6 +58,8 @@ describe("how Claude Code is started", () => {
       includePartialMessages: true,
     });
     expect(typeof options!.canUseTool).toBe("function");
+    // The settings files' hook is only for asking.
+    expect(options).not.toHaveProperty("hooks");
     expect(typeof options!.stderr).toBe("function");
     expect(JSON.stringify(options)).not.toMatch(/CLAUDE_CONFIG_DIR|\.claude/);
   });

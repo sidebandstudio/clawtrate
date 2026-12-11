@@ -48,6 +48,7 @@ import {
 } from "./index.ts";
 import { BotError } from "./files.ts";
 import { heldBot, pictureInput, sentence, type BotWork } from "./record.ts";
+import type { TrashPlace } from "./trash.ts";
 
 const text = (payload: Payload, key: string): string => String(payload[key]);
 const entryOf = (payload: Payload): string | null =>
@@ -101,12 +102,14 @@ function madeBefore(root: string, payload: Payload): Bot | undefined {
 
 /**
  * The worker's handlers for the bots' effects, over the folders under `botsRoot`. A removal waits
- * for `closeBot` to close the bot's open sessions before it moves the folder.
+ * for `closeBot` to close the bot's open sessions before it moves the folder. A bot deleted for
+ * good goes to the person's Trash in `trash`; without it, or with no Trash there, it is deleted.
  */
 export function botEffectHandlers(
   record: EngineRecord,
   botsRoot: string,
   closeBot: (botId: string) => Promise<void> = async () => {},
+  trash?: TrashPlace,
 ): Record<string, EffectHandler> {
   /** The bot as the record holds it when its file is written: what `bot.json` gets. */
   const heldNow = (botId: string): Bot => {
@@ -178,8 +181,8 @@ export function botEffectHandlers(
     })),
     "bot.purge": report("purge", (payload) => {
       const entry = entryOf(payload);
-      if (entry !== null) purgeRemovedBot(botsRoot, entry);
-      return {};
+      // Where its folder went; a bot whose create left no folder says nothing.
+      return entry === null ? {} : { folder: purgeRemovedBot(botsRoot, entry, trash) };
     }),
   };
 }

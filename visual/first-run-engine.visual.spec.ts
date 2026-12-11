@@ -4,7 +4,16 @@
 // as the engine last looked at them, and the engine's answers to the page's calls are the test's.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState, EngineAgent } from "../packages/core/src/index.ts";
-import { contextFor, expect, NOW, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  NOW,
+  openFixture,
+  OTTO_DISK,
+  settle,
+  SIZES,
+  type Theme,
+} from "./fixture.ts";
 
 const FIRST = "scene=first-bot&access=admin&accounts=none";
 const COMMANDS = {
@@ -79,8 +88,14 @@ const calls = (page: Page) =>
   page.evaluate(() => (window as unknown as { agentCalls: unknown[] }).agentCalls);
 
 /** The page, open by itself on the engine owner's first run, over New bot's own. */
-async function firstRun(page: Page, rows: EngineAgent[], computer?: string, owner = true) {
-  await openFixture(page, FIRST);
+async function firstRun(
+  page: Page,
+  rows: EngineAgent[],
+  computer?: string,
+  owner = true,
+  theme?: Theme,
+) {
+  await openFixture(page, FIRST, theme);
   await page.getByTestId("new-bot").waitFor();
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("new-bot")).toHaveCount(0);
@@ -99,10 +114,10 @@ async function firstRun(page: Page, rows: EngineAgent[], computer?: string, owne
 const agentRow = (page: Page, agent: string) =>
   page.getByTestId("first-run").locator(`[data-agent="${agent}"].fr-agent`);
 
-async function picture(page: Page, name: string, size: string) {
+async function picture(page: Page, name: string, size: string, theme: Theme = "dark") {
   await page.mouse.move(0, 0);
   await settle(page);
-  await expect(page).toHaveScreenshot(`engine-first-run-${name}-dark-${size}.png`);
+  await expect(page).toHaveScreenshot(`engine-first-run-${name}-${theme}-${size}.png`);
 }
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
@@ -116,6 +131,28 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(shown.getByRole("button", { name: "Start" })).toBeEnabled();
       await expect(shown.getByRole("button", { name: "Skip for now" })).toHaveCount(0);
       await picture(page, "ready", size.name);
+    });
+  });
+
+  test.describe(`The engine's first run, light, at ${size.name}`, () => {
+    test.use(contextFor(size, "light"));
+
+    test("one is ready, each agent beside its own logo", async ({ page }) => {
+      await firstRun(
+        page,
+        [row("claude", "ready"), row("codex", "not-found")],
+        undefined,
+        true,
+        "light",
+      );
+      for (const [agent, logo] of [
+        ["claude", "claude-code"],
+        ["codex", "codex"],
+      ] as const)
+        await expect(
+          agentRow(page, agent).locator(`.fr-mark[data-logo="${logo}"] svg`),
+        ).toBeVisible();
+      await picture(page, "ready", size.name, "light");
     });
   });
 }
@@ -535,7 +572,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       });
       const claude = agentRow(page, "claude");
       await expect(claude).toContainText(
-        "This computer won't let Clawtrate reach Claude Code's sign-in.",
+        "This Mac won't let Clawtrate reach Claude Code's sign-in.",
       );
       await claude.getByRole("button", { name: "Sign in" }).click();
       await expect(claude.getByRole("textbox", { name: "Paste the code" })).toBeVisible();
@@ -629,9 +666,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.keyboard.press("ControlOrMeta+,");
       const settings = page.getByRole("dialog", { name: "Settings" });
       await settings
-        .getByRole("button", { name: /^Computer/ })
+        .getByRole("button", { name: /^Machines/ })
         .first()
         .click();
+      await settings.locator('[data-machine="here"] .mh-open').click();
       await settings.getByRole("button", { name: "What your bots run on" }).click();
       const shown = page.getByTestId("first-run");
       await expect(shown.getByRole("heading", { name: "What your bots run on" })).toBeVisible();

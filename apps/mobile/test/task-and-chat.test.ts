@@ -84,8 +84,11 @@ vi.mock("react-native", async () => {
     TextInput: forwardRef<unknown, object>((props, ref) =>
       createElement("TextInput", { ...props, ref }),
     ),
-    KeyboardAvoidingView: "KeyboardAvoidingView",
-    Keyboard: { dismiss: () => {}, addListener: () => ({ remove: () => {} }) },
+    Keyboard: {
+      dismiss: () => {},
+      addListener: () => ({ remove: () => {} }),
+      metrics: () => undefined,
+    },
     Linking: { openURL: async () => {} },
     useWindowDimensions: () => ({ width: 720, height: 844, fontScale: 1, scale: 3 }),
     ActionSheetIOS: {

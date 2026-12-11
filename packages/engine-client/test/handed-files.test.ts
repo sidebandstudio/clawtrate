@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   fromBase64,
-  GATEWAY_CHANGED_MESSAGE,
+  CHANGED_WHILE_CHOOSING,
   type ChatFile,
   type ChatPicture,
   type FileTransferStart,
@@ -169,12 +169,12 @@ describe("a file a bot hands over, on the engine", () => {
     const [picture] = pictures(me, key);
     await expect(
       me.apply({ type: "readChatFile", key, artifactId: file!.artifactId!, stamp: earlier }),
-    ).rejects.toThrow(GATEWAY_CHANGED_MESSAGE);
+    ).rejects.toThrow(CHANGED_WHILE_CHOOSING);
     await expect(
       me.apply({ type: "readChatPicture", key, artifactId: picture!.artifactId, stamp: earlier }),
-    ).rejects.toThrow(GATEWAY_CHANGED_MESSAGE);
+    ).rejects.toThrow(CHANGED_WHILE_CHOOSING);
     await expect(me.apply({ type: "listHandedFiles", key, stamp: earlier })).rejects.toThrow(
-      GATEWAY_CHANGED_MESSAGE,
+      CHANGED_WHILE_CHOOSING,
     );
     expect(fileReads(me).length).toBe(before);
   });
@@ -202,7 +202,7 @@ describe("a file a bot hands over, on the engine", () => {
     const before = fileReads(me).length;
     await expect(
       me.apply({ type: "readChatPicture", key, artifactId: picture!.artifactId, stamp: drawn }),
-    ).rejects.toThrow(GATEWAY_CHANGED_MESSAGE);
+    ).rejects.toThrow(CHANGED_WHILE_CHOOSING);
     expect(fileReads(me).length).toBe(before);
   });
 
@@ -281,7 +281,7 @@ describe("a handed file read for a save, a piece at a time", () => {
     const before = fileReads(me).length;
     const earlier = { ...stamp(me.client), gatewayId: "0f0e0d0c-0b0a-4908-8706-050403020100" };
     expect(() => handedForSave(me.client, earlier, key, file!.artifactId!)).toThrow(
-      GATEWAY_CHANGED_MESSAGE,
+      CHANGED_WHILE_CHOOSING,
     );
     expect(() => handedForSave(me.client, stamp(me.client), key, "no-such-file")).toThrow(
       "The file didn't load.",
@@ -338,7 +338,7 @@ describe("a handed file read for a save, a piece at a time", () => {
     const pieces = save.pieces();
     expect((await pieces.next()).value).toEqual(Uint8Array.from([1, 2, 3]));
     connection.gatewayId = "engine-b";
-    await expect(pieces.next()).rejects.toThrow(GATEWAY_CHANGED_MESSAGE);
+    await expect(pieces.next()).rejects.toThrow(CHANGED_WHILE_CHOOSING);
     expect(asked).toHaveLength(1);
   });
 });

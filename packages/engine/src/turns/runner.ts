@@ -11,6 +11,7 @@ import {
   type MessageEvent,
   type NoticeEvent,
   type PermissionMode,
+  type EngineToolCard,
   type RequestAnswer,
   type SessionEvent,
   type ToolServer,
@@ -140,7 +141,10 @@ export interface ToolGrants {
    * A new token for one agent session of the bot's task, with the endpoint's address; undefined
    * when the endpoint has no address. `revoke` ends it.
    */
-  grant(botId: string, taskId: string): { toolServer: ToolServer; revoke(): void } | undefined;
+  grant(
+    botId: string,
+    taskId: string,
+  ): { toolServer: ToolServer; revoke(): void; card?: EngineToolCard } | undefined;
   /** Gives a person's answer to a tool call waiting on that request; false when none waits. */
   answer(turnId: string, requestId: string, answer: RequestAnswer): boolean;
 }
@@ -280,8 +284,8 @@ interface Held {
   revoke?: () => void;
   /** What its program was last told to run on. */
   choice: TurnChoice;
-  /** The tool servers it said did not start, each said once. */
-  readonly failedServers: Set<string>;
+  /** Stands for its agent session's id in a report's id while the program has named none. */
+  readonly unnamed: string;
 }
 
 /** A turn its handler is running. */
@@ -615,10 +619,19 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return;
     }
     const id = event.agentSessionId;
-    if (id === undefined || id === held.sessionId) return;
+    if (id === undefined) return;
+    // The same session again tells only of a model: Claude Code says the one that answered with
+    // its first reply. One report a session carries a model, whichever process says it first, so
+    // the record keeps one through resumes and restarts.
+    const again = id === held.sessionId;
+    if (again && event.model === undefined) return;
     held.sessionId = id;
     const { model, effort, tier } = event;
-    commitAs(taskId, `session:${taskId}:${held.subscription}:${id}`, "turn.session", {
+    const key =
+      model === undefined
+        ? `session:${taskId}:${held.subscription}:${id}`
+        : `session-model:${taskId}:${id}`;
+    commitAs(taskId, key, "turn.session", {
       taskId,
       agentSessionId: id,
       subscriptionId: held.subscription,
@@ -626,7 +639,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(effort === undefined ? {} : { effort }),
       ...(tier === undefined ? {} : { tier }),
     });
-    if (event.conversationGone || held.moved) {
+    if (!again && (event.conversationGone || held.moved)) {
       held.moved = false;
       commitAs(taskId, `fresh:${taskId}:${id}`, "turn.line", {
         taskId,
@@ -638,16 +651,19 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   /**
    * What the program said of itself, as a line in the task: a warning, at most
    * `WARNING_LINES_A_TURN` a turn and the rest counted at its end, and only while a turn of the
-   * session runs; a tool server that did not start, once a session. Its words, a path in them named
-   * only as one, cut.
+   * session runs; a tool server that did not start, once an agent session by its report's id, so a
+   * resume or a restart does not say it again. Its words, a path in them named only as one, cut.
    */
   const onNotice = (taskId: string, held: Held, event: NoticeEvent): void => {
     const { notice } = event;
     if (notice.kind === "tool_server_failed") {
       const name = failureText(notice.name, LINE_TOOL_SERVER_CHARS);
-      if (name === null || held.failedServers.has(name)) return;
-      held.failedServers.add(name);
-      commitAs(taskId, `tool-server:${randomUUID()}`, "turn.notice", { taskId, toolServer: name });
+      if (name === null) return;
+      const session = held.sessionId ?? held.unnamed;
+      commitAs(taskId, `tool-server:${taskId}:${session}:${name}`, "turn.notice", {
+        taskId,
+        toolServer: name,
+      });
       return;
     }
     const turn = active.get(taskId);
@@ -784,6 +800,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(bot.permissions === undefined ? {} : { permissionMode: bot.permissions }),
       ...(files === undefined ? {} : { filesFolder: files.folder(task.id) }),
       ...(granted === undefined ? {} : { toolServer: granted.toolServer }),
+      ...(granted?.card === undefined ? {} : { engineToolCard: granted.card }),
       ...(secrets.length === 0 ? {} : { secrets }),
     });
     const gone = () => closing || deleted(task.id);
@@ -808,7 +825,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           moved,
           sessionId,
           choice,
-          failedServers: new Set(),
+          unnamed: randomUUID(),
         };
         if (granted !== undefined) kept.revoke = granted.revoke;
         // A resumed conversation keeps what it was told when it began: it is told everything again.

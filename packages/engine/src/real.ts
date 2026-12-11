@@ -3,7 +3,9 @@
 import { arch, homedir, hostname, release, type } from "node:os";
 import { ClaudeAdapter, CodexAdapter, type AgentAdapter } from "@clawtrate/agents";
 import { withInstallerFolders } from "./agents/installers.ts";
+import { pushUrlFrom } from "./devices/push.ts";
 import type { ImportFrom } from "./import/work.ts";
+import type { TrashPlace } from "./bots/trash.ts";
 import type { Computer } from "./situation.ts";
 import { ENGINE_VERSION } from "./version.ts";
 
@@ -51,6 +53,12 @@ export interface RealEngineOptions {
   env: Record<string, string>;
   importFrom: ImportFrom;
   computer: Computer;
+  /** The notifications' sender: `CLAWTRATE_ENGINE_PUSH_URL`, else the build's; none sends nothing. */
+  pushUrl?: string;
+  /** `CLAWTRATE_ENGINE_PUSH_URL` is set but can't be used: notifications are off. */
+  pushUnusable?: true;
+  /** The person's Trash on this computer, where a bot deleted for good goes. */
+  trash: TrashPlace;
 }
 
 /**
@@ -58,11 +66,16 @@ export interface RealEngineOptions {
  * process's environment. It reads no file and starts nothing: it only names the home folder.
  */
 export function realEngineOptions(env: NodeJS.ProcessEnv): RealEngineOptions {
+  const push = pushUrlFrom(env);
+  // The only place the person's own home folder is named.
+  const home = homedir();
   return {
     agents: realAgents(),
     env: ownEnvironment(env),
-    // The only place the person's own home folder is named.
-    importFrom: { home: homedir(), env: { ...env } },
+    importFrom: { home, env: { ...env } },
     computer: thisComputer(),
+    trash: { platform: process.platform, home, env: { ...env } },
+    ...(push.url === undefined ? {} : { pushUrl: push.url }),
+    ...(push.unusable && { pushUnusable: true }),
   };
 }

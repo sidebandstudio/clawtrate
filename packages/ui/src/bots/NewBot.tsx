@@ -18,6 +18,7 @@ import {
   cleanJob,
   firstChoice,
   MAX_BOT_JOB_CHARS,
+  nameTaken,
   NEEDS_A_JOB,
   STARTER_BOTS,
   type StarterBot,
@@ -187,6 +188,10 @@ export function NewBot({
       : "look",
   );
   const [jobMissing, setJobMissing] = useState(false);
+  // On the engine, its refusal of Create, said under the name until the name is edited.
+  const [nameRefused, setNameRefused] = useState<string | null>(null);
+  // On the engine, any other refusal of Create: said above Create, until the next press.
+  const [createRefused, setCreateRefused] = useState<string | null>(null);
   const jobRef = useRef<HTMLTextAreaElement>(null);
   const [announcer, announce] = useAnnouncer();
   const [pictureFailed, setPictureFailed] = useState(false);
@@ -342,7 +347,8 @@ export function NewBot({
 
   // Past the look only with a job: the bot is never made without one by this path.
   const toAccount = () => {
-    if (pictureBusy) return;
+    // Not on with a name the engine refused, until it is edited.
+    if (pictureBusy || nameRefused !== null) return;
     if (!jobGiven(draft.job)) {
       setJobMissing(true);
       jobRef.current?.focus();
@@ -765,6 +771,7 @@ export function NewBot({
     pending.current = true;
     setPreparing(true);
     setFirstRequestFailed(false);
+    setCreateRefused(null);
     try {
       // A picture the person chose must be drawn to be sent; if it can't be, nothing is created.
       const avatar = sent.picture
@@ -848,9 +855,18 @@ export function NewBot({
         onCreated(botId, undefined, engine && ask ? { ...ask, text: MADE_SETUP_ASK } : ask);
       }
       return made;
-    } catch {
+    } catch (error) {
       if (stands()) {
         if (first) setFirstRequestFailed(true);
+        else if (engine) {
+          const said = error instanceof Error ? error.message : String(error);
+          // A name another bot has, by the list the app holds, is said under the name, which
+          // takes focus on its step. Anything else stays above Create, where it was pressed.
+          if (nameTaken(bots, "", sent.name)) {
+            setNameRefused(said);
+            setStep("look");
+          } else setCreateRefused(said);
+        }
         announce("Could not create the bot");
       }
       return null;
@@ -1664,7 +1680,13 @@ export function NewBot({
           maxLength={40}
           placeholder="Name"
           value={draft.name}
-          onChange={(event) => setDraft((was) => ({ ...was, name: event.target.value }))}
+          aria-invalid={nameRefused ? true : undefined}
+          data-refused={nameRefused ? "" : undefined}
+          aria-describedby={nameRefused ? "b-name-error" : undefined}
+          onChange={(event) => {
+            setDraft((was) => ({ ...was, name: event.target.value }));
+            setNameRefused(null);
+          }}
           onKeyDown={(event) => {
             if (event.key === "Enter") {
               event.preventDefault();
@@ -1674,6 +1696,11 @@ export function NewBot({
             }
           }}
         />
+        {nameRefused && (
+          <p className="b-field-error" id="b-name-error" role="alert">
+            {nameRefused}
+          </p>
+        )}
         <label className="b-label b-job-label" htmlFor="b-job">
           {JOB_PROMPT}
         </label>
@@ -1713,7 +1740,7 @@ export function NewBot({
         className="button"
         data-variant="primary"
         data-size="lg"
-        disabled={pictureBusy}
+        disabled={pictureBusy || nameRefused !== null}
         onClick={toAccount}
       >
         {pictureBusy ? "Reading the picture…" : "Next"}
@@ -2001,6 +2028,13 @@ export function NewBot({
                 </button>
               )}
             </div>
+          </Note>
+        )}
+        {createRefused && !busy && !preparing && (
+          <Note tone="danger" testId="create-not-sent">
+            <p>
+              Couldn&apos;t create {name}. {createRefused}
+            </p>
           </Note>
         )}
         <button

@@ -31,6 +31,18 @@ textarea {
   color: inherit;
 }
 
+/* Body text wraps pretty, so a short paragraph doesn't end on one word alone either (rule 26).
+   Before the titles' rule: a title that is a paragraph stays balanced. */
+:where(p, li) {
+  text-wrap: pretty;
+}
+
+/* Titles wrap balanced, so none leaves one word alone on its last line (UI standard rule 26):
+   headings, the sheets' and dialogs' titles among them, and cards' titles. */
+:where(h1, h2, h3, h4, .settings-card-title, .turn-error-title) {
+  text-wrap: balance;
+}
+
 :focus-visible {
   outline: 2px solid var(--accent-line);
   outline-offset: 2px;
@@ -246,7 +258,14 @@ textarea {
   outline: none;
   box-shadow:
     0 0 0 2px var(--bg),
-    0 0 0 4px var(--accent-line);
+    0 0 0 4px var(--ring, var(--accent-line));
+}
+
+/* A value that was refused, under its field: every field draws its focus ring in the error colour
+   (`--ring`) until it is edited. A field marks itself, or the box that draws its ring. */
+[aria-invalid="true"][data-refused],
+[data-refused]:has(> [aria-invalid="true"]) {
+  --ring: var(--danger);
 }
 
 /* Avatars ------------------------------------------------------------------ */
@@ -2208,6 +2227,13 @@ button.thread-link:hover {
   overflow-wrap: anywhere;
 }
 
+/* A command's word (CommandText): kept whole, unless it alone is longer than the line. */
+.command-word {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 /* The shell's .copy-status, a live region: "Copied." after a real copy, or how
    to copy the selected command when the clipboard refused. */
 .copy-status {
@@ -3703,8 +3729,14 @@ button.settings-card-open:hover {
 }
 
 .in-place-input:focus-visible {
-  outline: 2px solid var(--accent-line);
+  outline: 2px solid var(--ring, var(--accent-line));
   outline-offset: 0;
+}
+
+/* A value that was refused: its edge in the error colour too (its ring is the shared rule's),
+   until it is edited. Not a label changed elsewhere, which keeps the focus colour. */
+.in-place-input[aria-invalid="true"][data-refused] {
+  border-color: var(--danger);
 }
 
 .in-place-input::placeholder {

@@ -51,6 +51,9 @@ export function openRecord(path: string, options: RecordOptions = {}): EngineRec
 
 /** The meta key of the port kept between starts. */
 const PORT = "port";
+/** The meta keys of whether the local network is on ("1") and of its port, kept once it had one. */
+const LAN_ON = "lan_on";
+const LAN_PORT = "lan_port";
 
 const toReceipt = (row: Record<string, unknown>): Receipt => ({
   commandId: String(row.command_id),
@@ -190,6 +193,21 @@ export class EngineRecord {
   /** Nothing points at the engine's port any more: the next start picks one as before. */
   forgetPort(): void {
     this.#db.prepare("DELETE FROM meta WHERE key = ?").run(PORT);
+  }
+
+  /** Whether the engine listens on the local network, and the port it keeps there, never moved. */
+  lanKept(): { on: boolean; port: number | undefined } {
+    const port = Number(readMeta(this.#db, LAN_PORT));
+    const valid = Number.isInteger(port) && port > 0 && port <= 65_535;
+    return { on: readMeta(this.#db, LAN_ON) === "1", port: valid ? port : undefined };
+  }
+
+  /** Keeps whether the local network is on, and its port when one is given. */
+  keepLan(on: boolean, port?: number): void {
+    transaction(this.#db, () => {
+      writeMeta(this.#db, LAN_ON, on ? "1" : "0");
+      if (port !== undefined) writeMeta(this.#db, LAN_PORT, port);
+    });
   }
 
   /** Reads the state as a decider sees it, in one read. */

@@ -5,6 +5,7 @@ import { chmodSync, lstatSync, unlinkSync } from "node:fs";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import type { ServerOwner } from "./server.ts";
+import { OPENSSL_MS } from "./lan/key.ts";
 import { TUNNEL_REQUEST_MS } from "./tunnel/tunnel.ts";
 import { ENGINE_VERSION } from "./version.ts";
 
@@ -41,11 +42,16 @@ export function checkControlPath(path: string, platform: NodeJS.Platform): void 
 }
 
 export type ControlRequest =
-  | { request: "code"; host?: string }
+  /** With `host` null, a code for this computer itself, which `pair --here` asks for. */
+  /** With `lan` true, a code for the local network, refused when the engine does not listen there. */
+  | { request: "code"; host?: string | null; lan?: true }
   | { request: "status" }
   | { request: "sharing-off" }
   | { request: "tunnel-on" }
-  | { request: "tunnel-off" };
+  | { request: "tunnel-off" }
+  /** `port`, a port to listen on and keep, in place of the kept one. */
+  | { request: "lan-on"; port?: number }
+  | { request: "lan-off" };
 
 /**
  * How long a client waits for the answer to each kind: past the longest the engine takes to answer
@@ -58,6 +64,9 @@ export const CONTROL_WAIT_MS: Readonly<Record<ControlRequest["request"], number>
   "tunnel-off": TUNNEL_REQUEST_MS + CONTROL_DEADLINE_MS * 2,
   status: CONTROL_DEADLINE_MS * 2,
   "sharing-off": CONTROL_DEADLINE_MS * 2,
+  // Turning the local network on may wait for `openssl` to make the certificate.
+  "lan-on": OPENSSL_MS + CONTROL_DEADLINE_MS * 2,
+  "lan-off": CONTROL_DEADLINE_MS * 2,
 };
 
 export type ControlAnswer =
@@ -92,10 +101,13 @@ export async function answerControl(
   const { request: kind, ...rest } = request as Record<string, unknown>;
   const keys = Object.keys(rest);
   const owner = engine.owner;
-  if (kind === "code" && keys.every((key) => key === "host")) {
+  const lanAsked = rest.lan === true && rest.host === undefined;
+  if (kind === "code" && keys.every((key) => key === "host" || key === "lan")) {
+    if (rest.lan !== undefined && !lanAsked) return { ok: false, reason: "malformed" };
     let payload = rest;
-    if (rest.host === undefined) {
-      // The address the engine's own tunnel serves it at: a code no device could reach is never made.
+    if (rest.host === undefined && !lanAsked) {
+      // The address the engine's own tunnel serves it at, which reaches it from anywhere; else the
+      // local network while it listens there. A code no device could reach is never made.
       let cancel = (): void => {};
       const late = new Promise<"slow">((resolve) => {
         cancel = clock.after(TUNNEL_REQUEST_MS, () => resolve("slow"));
@@ -103,15 +115,20 @@ export async function answerControl(
       const found = await Promise.race([owner.tunnelHost().then((host) => ({ host })), late]);
       cancel();
       if (found === "slow") return { ok: false, reason: "slow" };
-      if (found.host === undefined) return { ok: false, reason: "no-address" };
-      payload = { host: found.host };
+      const lan = owner.lan();
+      const onLan = lan?.listening === true && (lan.addresses?.length ?? 0) > 0;
+      if (found.host === undefined && !onLan) return { ok: false, reason: "no-address" };
+      // The choice is passed on as made: a local network gone meanwhile refuses the code.
+      payload = found.host === undefined ? { lan: true } : { host: found.host };
     }
     // A caller gone while the host was looked for is made no code.
     if (signal.aborted) return { ok: false, reason: "gone" };
     const answered = await owner.call("device.code.create", payload, signal);
     if ("refused" in answered) return { ok: false, reason: answered.refused };
-    const { code, expiresAt, host } = answered.value as Record<string, unknown>;
-    return { ok: true, code, expiresAt, host };
+    const { code, codeId, expiresAt, host, pin } = answered.value as Record<string, unknown>;
+    // The engine's own port and id with the code, so a caller knows which engine made it.
+    const made = { code, codeId, expiresAt, host, port: engine.port, engineId: engine.engineId };
+    return { ok: true, ...made, ...(typeof pin === "string" && { pin }) };
   }
   if (kind === "status" && keys.length === 0) {
     const sharing = owner.sharing();
@@ -128,11 +145,18 @@ export async function answerControl(
       sharing: sharing.on,
       devices: sharing.devices,
       tunnel,
+      lan: owner.lan() ?? null,
     };
   }
   if ((kind === "tunnel-on" || kind === "tunnel-off") && keys.length === 0) {
     const call = kind === "tunnel-on" ? "tunnel.on" : "tunnel.off";
     const answered = await owner.call(call, {}, signal);
+    if ("refused" in answered) return { ok: false, reason: answered.refused };
+    return { ok: true, ...(answered.value as Record<string, unknown>) };
+  }
+  const lanOn = kind === "lan-on" && keys.every((key) => key === "port");
+  if (lanOn || (kind === "lan-off" && keys.length === 0)) {
+    const answered = await owner.call(kind === "lan-on" ? "lan.on" : "lan.off", rest, signal);
     if ("refused" in answered) return { ok: false, reason: answered.refused };
     return { ok: true, ...(answered.value as Record<string, unknown>) };
   }

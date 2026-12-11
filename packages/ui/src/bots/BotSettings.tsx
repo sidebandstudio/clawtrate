@@ -27,6 +27,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { AgentLogo } from "../AgentLogo.tsx";
+import { engineAgentLogo } from "../agent-logos.ts";
 import { useBridge } from "../bridge.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
@@ -47,6 +49,7 @@ import { ClaudePlanOffer } from "./ClaudePlanOffer.tsx";
 import { Connect } from "./Connect.tsx";
 import { ModelAllowedLine } from "./ModelAllowedLine.tsx";
 import { BotFastMode } from "./FastModeSwitch.tsx";
+import { BotAskFirst } from "./AskFirstSwitch.tsx";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { UpdateOpenClawNote } from "./UpdateOpenClaw.tsx";
 import { copyOffer, copyUnavailable } from "./copy-words.ts";
@@ -77,6 +80,7 @@ import {
   providerName,
   stateWord,
 } from "./words.ts";
+import { engineMachine } from "../format.ts";
 
 /** How often the Account page reads the order: 4 s after the lock command was copied, else 30 s. */
 export const WATCH_MS = 4_000;
@@ -595,7 +599,11 @@ export function BotSettings({
           onDelete={onDeleteBot}
           onDuplicate={onDuplicateBot}
           onExport={onExportBot}
-          duplicateReason={copyUnavailable(name, copyOffer(connection, info))}
+          duplicateReason={copyUnavailable(
+            name,
+            copyOffer(connection, info),
+            engineMachine(connection),
+          )}
         />
       </div>
     );
@@ -648,6 +656,8 @@ export function BotSettings({
           ? who
           : "";
     const wordText = bindingWord(binding, age);
+    // On the engine, the logo of the agent the bot's account runs through, beside its name.
+    const agent = engine ? engineAgentLogo(account?.provider ?? binding.provider ?? "") : null;
     const model =
       binding.mode === "waiting" ? null : (binding.model ?? defaultRef(accounts)?.model ?? null);
     // Where the page shown was read: a restored copy has the same bot ids.
@@ -715,6 +725,7 @@ export function BotSettings({
                   <span>Account</span>
                   {label && (
                     <span className="b-open-value">
+                      {agent && <AgentLogo logo={agent} className="b-value-logo" />}
                       <span>{label}</span>
                     </span>
                   )}
@@ -819,6 +830,22 @@ export function BotSettings({
             }}
           />
         )}
+        {engine && (
+          <BotAskFirst
+            name={name}
+            permissions={bot.permissions}
+            admin={admin}
+            save={async (permissions) => {
+              await bridge.invoke({
+                type: "setBotPermissions",
+                botId: bot.id,
+                permissions,
+                stamp: await screenStamp(bridge, shownOn),
+              });
+              announce(permissions === "ask" ? "Ask before changes on" : "Ask before changes off");
+            }}
+          />
+        )}
         {/* The model and the list that limits it (#799): what was added, or why tasks can't start. */}
         <ModelAllowedLine botId={bot.id} botName={name} />
         <MemoryRow onOpen={() => go("memory")} />
@@ -832,7 +859,11 @@ export function BotSettings({
           onDelete={onDeleteBot}
           onDuplicate={onDuplicateBot}
           onExport={onExportBot}
-          duplicateReason={copyUnavailable(name, copyOffer(connection, info))}
+          duplicateReason={copyUnavailable(
+            name,
+            copyOffer(connection, info),
+            engineMachine(connection),
+          )}
         />
         {foot}
       </div>

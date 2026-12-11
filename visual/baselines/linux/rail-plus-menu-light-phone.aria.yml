@@ -43,5 +43,5 @@
   - menu "New":
     - menuitem "New task for Otto"
     - menuitem "New bot"
-    - menuitem "Import a bot…" [disabled]: Import a bot… Importing a bot needs admin access.
+    - menuitem "Import a bot file…" [disabled]: Import a bot file… Importing a bot needs admin access.
 - status

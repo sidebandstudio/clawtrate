@@ -8,7 +8,6 @@
   - list
   - status
   - text: This Mac is no longer connected to studio It was removed there, or went unused for 30 days. To use it again, paste a new setup code.
-  - button "Use this Mac instead"
   - button "Paste a setup code"
   - button "studio, not connected."
   - button "Settings"

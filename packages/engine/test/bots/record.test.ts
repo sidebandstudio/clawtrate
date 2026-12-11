@@ -38,10 +38,12 @@ import {
   SKILL_MAX_BYTES,
   SOUL_MAX_BYTES,
   type EffectHandler,
+  type EffectReport,
   type EngineRecord,
   type Shell,
   type ShellBot,
   type StoredEvent,
+  type TrashPlace,
 } from "../../src/index.ts";
 import { checkInstructions } from "../../src/bots/index.ts";
 import type * as Scopes from "../../src/wire/scopes.ts";
@@ -90,19 +92,26 @@ function filesUnder(folder: string): Record<string, string> {
   return files;
 }
 
-/** A record, its worker over a bots folder, a server and an owner following the shell. */
-async function engine(extraHandlers: Record<string, EffectHandler> = {}) {
+/**
+ * A record, its worker over a bots folder, a server and an owner following the shell. A bot
+ * deleted for good goes to `trash`, a test's own, or is deleted.
+ */
+async function engine(extraHandlers: Record<string, EffectHandler> = {}, trash?: TrashPlace) {
   const path = recordPath();
   const record = testRecord(path);
   const root = tempDir("bots-");
   const calls: string[] = [];
+  /** The reports of the file work, in order. */
+  const reports: EffectReport[] = [];
   const handlers = Object.fromEntries(
-    Object.entries(botEffectHandlers(record, root)).map(
+    Object.entries(botEffectHandlers(record, root, undefined, trash)).map(
       ([kind, handle]): [string, EffectHandler] => [
         kind,
-        (effect) => {
+        async (effect) => {
           calls.push(kind);
-          return handle(effect);
+          const report = await handle(effect);
+          if (report !== undefined) reports.push(report);
+          return report;
         },
       ],
     ),
@@ -121,6 +130,8 @@ async function engine(extraHandlers: Record<string, EffectHandler> = {}) {
     peer.send(frame);
     for (;;) {
       const next = await peer.next();
+      // Where a purged bot's folder went is told on its own (`purged.test.ts`).
+      if (next.t === "bot.purged") continue;
       if (next.t !== "shell") return next;
       shells.push(next as unknown as Shell);
     }
@@ -132,6 +143,7 @@ async function engine(extraHandlers: Record<string, EffectHandler> = {}) {
     record,
     root,
     calls,
+    reports,
     shells,
     command: (kind: string, payload: Frame) => ask({ t: "command", id: `c-${++n}`, kind, payload }),
     read: (kind: string, payload: Frame) => ask({ t: "read", id: `r-${++n}`, kind, payload }),
@@ -167,6 +179,75 @@ async function engine(extraHandlers: Record<string, EffectHandler> = {}) {
 const commit = (record: EngineRecord, kind: string, payload: Frame, id = `${kind}-1`) =>
   record.commit({ id, kind, payload, at: 1000 });
 
+describe("a bot's name", () => {
+  const taken = (name: string) => ({ ok: false, reason: `Another bot is already called ${name}.` });
+
+  it("is one no other bot has: a person's rename, a new bot and a copy are refused", async () => {
+    const e = await engine();
+    await e.ready();
+    await e.ready({ ...NOTES, name: "Ada" });
+    // Another case of the same letters is the same name, as message_bot finds a bot.
+    expect(await e.command("bot.rename", { botId: "notes", name: "ADA" })).toMatchObject(
+      taken("Ada"),
+    );
+    expect(await e.command("bot.create", { ...NOTES, name: "ada" })).toMatchObject(taken("Ada"));
+    expect(await e.command("bot.duplicate", { botId: "notes", name: "Ada" })).toMatchObject(
+      taken("Ada"),
+    );
+    expect((await e.settle("notes"))?.name).toBe("Notes");
+    // Its own name in another case is its own.
+    expect(await e.command("bot.rename", { botId: "notes", name: "NOTES" })).toMatchObject({
+      ok: true,
+    });
+    expect((await e.settle("notes"))?.name).toBe("NOTES");
+  });
+
+  it("refuses an undo whose old name another bot has taken since", async () => {
+    const e = await engine();
+    await e.ready();
+    await e.command("bot.rename", { botId: "notes", name: "Journal" });
+    const { renameId } = (await e.settle("notes")) as ShellBot & { renameId: string };
+    await e.ready({ ...NOTES, name: "notes" });
+    expect(await e.command("bot.rename.undo", { botId: "notes", renameId })).toMatchObject(
+      taken("notes"),
+    );
+    expect((await e.settle("notes"))?.name).toBe("Journal");
+  });
+
+  it("is free again once its bot is removed", async () => {
+    const e = await engine();
+    await e.ready();
+    await e.command("bot.remove", { botId: "notes" });
+    await e.settle("notes");
+    expect(await e.command("bot.create", NOTES)).toMatchObject({ ok: true });
+  });
+
+  it("is never changed for bots that already share it: an import comes in with it", async () => {
+    const e = await engine();
+    await e.ready();
+    const source = { source: "import-test:notes", name: "Notes", agent: "codex" };
+    const imported = commit(e.record, "import.bot", source, "import-bot-1");
+    expect(imported.receipt.status).toBe("accepted");
+    const reserved = imported.events.find((event) => event.kind === "bot.reserved");
+    const twin = (reserved?.payload.bot as { id: string }).id;
+    await e.settle(twin);
+    const names = e.record.shell().bots.map((bot) => `${bot.id}=${bot.name}`);
+    expect(names).toEqual(expect.arrayContaining(["notes=Notes", `${twin}=Notes`]));
+    // Both work, and either can take a name no one has; a name the other has is still refused.
+    expect(await e.command("bot.rename", { botId: twin, name: "notes" })).toMatchObject(
+      taken("Notes"),
+    );
+    expect(await e.command("bot.rename", { botId: twin, name: "Diary" })).toMatchObject({
+      ok: true,
+    });
+    expect((await e.settle(twin))?.name).toBe("Diary");
+    expect(await e.command("bot.rename", { botId: "notes", name: "Notebook" })).toMatchObject({
+      ok: true,
+    });
+    expect((await e.settle("notes"))?.name).toBe("Notebook");
+  });
+});
+
 describe("bots in the record", () => {
   it("creates a bot through the socket: creating, then ready with its folder", async () => {
     const e = await engine();
@@ -179,12 +260,16 @@ describe("bots in the record", () => {
     expect(readFileSync(join(e.root, "notes", "SOUL.md"), "utf8")).toBe("Keeps notes.\n");
   });
 
-  it("gives two creates of one name two ids", async () => {
+  it("gives two names of one folder two ids, and refuses a name another bot has", async () => {
     const e = await engine();
     expect(await e.command("bot.create", NOTES)).toMatchObject({
       made: ["notes", expect.any(String)],
     });
-    expect(await e.command("bot.create", NOTES)).toMatchObject({
+    expect(await e.command("bot.create", { ...NOTES, name: "NOTES" })).toMatchObject({
+      ok: false,
+      reason: "Another bot is already called Notes.",
+    });
+    expect(await e.command("bot.create", { ...NOTES, name: "Notes!" })).toMatchObject({
       made: ["notes-2", expect.any(String)],
     });
     await e.settle("notes");
@@ -689,7 +774,7 @@ describe("bots in the record", () => {
       error: "The picture is too large.",
     });
     const job = "x".repeat(JOB_MAX_BYTES + 1);
-    const long = commit(record, "bot.create", { ...NOTES, job }, "create-2");
+    const long = commit(record, "bot.create", { ...NOTES, name: "Notes!", job }, "create-2");
     expect(long.receipt).toMatchObject({ status: "refused", error: "The job is too long." });
     expect(record.shell().bots.map((bot) => bot.id)).toEqual(["bot-1", "notes"]);
   });
@@ -1164,7 +1249,8 @@ describe("a bot made with its instructions", () => {
     expect(statSync(join(e.root, "notes", "AGENTS.md")).size).toBe(INSTRUCTIONS_MAX_BYTES);
     // A character of two bytes that crosses the limit.
     const past = `${"x".repeat(INSTRUCTIONS_MAX_BYTES - 1)}é`;
-    expect(await e.command("bot.create", { ...NOTES, instructions: past })).toMatchObject({
+    const named = { ...NOTES, name: "Notes!" };
+    expect(await e.command("bot.create", { ...named, instructions: past })).toMatchObject({
       ok: false,
       reason: "The instructions are too long.",
     });
@@ -1523,7 +1609,7 @@ describe("a bot made with its instructions", () => {
     picture.set(PNG);
     const bytes = Buffer.from(picture).toString("base64");
     const left = BOT_CREATE_CONTENT_MAX_BYTES - bytes.length - 10;
-    const fits = { ...SOULED, picture: { bytes }, instructions: "i".repeat(10) };
+    const fits = { ...SOULED, name: "Notes!", picture: { bytes }, instructions: "i".repeat(10) };
     const over = { ...fits, soul: "s".repeat(left + 1) };
     expect(await e.command("bot.create", over)).toMatchObject({
       ok: false,
@@ -1958,5 +2044,51 @@ describe("a copy of a bot", () => {
     await second.startWorker({ handlers: botEffectHandlers(second, root) }).drain();
     expect(status(second)).toBe("ready");
     expect(readFileSync(join(root, "copy", "skills/plan/SKILL.md"), "utf8")).toBe("Plans.");
+  });
+});
+
+describe("a bot deleted for good", () => {
+  /** Removes and purges `notes`, and gives what its report and `bot.purged` said of its folder. */
+  const purge = async (e: Awaited<ReturnType<typeof engine>>) => {
+    const purged: StoredEvent[] = [];
+    e.record.subscribe((event) => {
+      if (event.kind === "bot.purged") purged.push(event);
+    });
+    await e.command("bot.remove", { botId: "notes" });
+    await e.settle("notes");
+    await e.command("bot.purge", { botId: "notes" });
+    expect(await e.settle("notes")).toBeUndefined();
+    const report = e.reports.at(-1);
+    expect(report).toMatchObject({ kind: "bot.settle", payload: { work: "purge", ok: true } });
+    expect(purged).toHaveLength(1);
+    return { report: report?.payload.folder, event: purged[0]?.payload };
+  };
+
+  it("goes to the person's Trash, under its id, and says so in its report and its event", async () => {
+    const home = tempDir("home-");
+    mkdirSync(join(home, ".Trash"));
+    const e = await engine({}, { platform: "darwin", home, env: {} });
+    await e.ready();
+    writeFileSync(join(e.root, "notes", "mine.md"), "Mine.");
+    expect(await purge(e)).toEqual({
+      report: "trash",
+      event: { botId: "notes", folder: "trash" },
+    });
+    expect(readFileSync(join(home, ".Trash", "notes", "mine.md"), "utf8")).toBe("Mine.");
+    expect(readdirSync(join(e.root, ".removed"))).toEqual([]);
+  });
+
+  it("is deleted, and says so, with no Trash named or none in the home", async () => {
+    const home = tempDir("home-");
+    for (const trash of [undefined, { platform: "darwin" as const, home, env: {} }]) {
+      const e = await engine({}, trash);
+      await e.ready();
+      expect(await purge(e)).toEqual({
+        report: "deleted",
+        event: { botId: "notes", folder: "deleted" },
+      });
+      expect(readdirSync(join(e.root, ".removed"))).toEqual([]);
+    }
+    expect(readdirSync(home)).toEqual([]);
   });
 });

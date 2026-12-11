@@ -1,0 +1,33 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "main, primary bot": main
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "main, no task selected. Show details.": main
+  - button "Show work panel"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - text: Bots on another machine? Use this Mac to work with them.
+  - button "Connect"
+  - status
+- dialog "Couldn't install Clawtrate on homelab.":
+  - list:
+    - listitem:
+      - heading "Couldn't install Clawtrate on homelab." [level=2]
+      - paragraph: Press Try again.
+      - button "Try again"
+      - button "Show what runs" [expanded]
+      - list:
+        - listitem:
+          - code: ssh -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o VerifyHostKeyDNS=no homelab 'sh -s -- 0.9.0 https://example.com/engine.tgz' < install.sh
+- status

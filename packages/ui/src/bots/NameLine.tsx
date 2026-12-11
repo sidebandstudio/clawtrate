@@ -18,6 +18,7 @@ import { useEffect, useRef, useState } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { useNow } from "../StatusLine.tsx";
 import { CloseIcon } from "../icons.tsx";
+import { canChangeBots, renameLineShows, UNDO_BACK_TO, UNDO_REFUSED } from "./line-words.ts";
 
 const SOURCE: Record<string, string> = {
   web: " after reading a web page",
@@ -46,7 +47,7 @@ export function undoneText(line: Pick<Line, "from" | "after" | "error">): string
 function useCanRename(): boolean {
   const { connection } = useClawtrateState();
   const { info } = useBridge();
-  return connection.status === "connected" && connection.canAdmin && !info.readOnly;
+  return canChangeBots(connection, info.readOnly);
 }
 
 /** What the line says, by what happened; `from` and `to` are plain text, shown isolated. */
@@ -285,11 +286,16 @@ export function OwnRenameLine({ line }: { line: Extract<EngineLine, { kind: "bot
   const canRename = useCanRename();
   // What this view's Undo of this line came to: running, or refused in the engine's words.
   const [pressed, setPressed] = useState<{ renameId: string; refused: string | null } | null>(null);
-  const mine = pressed?.renameId === line.renameId ? pressed : null;
-  const undoing = !line.undone && mine !== null && mine.refused === null;
-  const refused = line.undone ? null : (mine?.refused ?? null);
-  const latest = state.bots.find((bot) => bot.id === line.botId)?.renameId === line.renameId;
-  const undoable = canRename && latest && !line.undone && !undoing && refused === null;
+  const {
+    undoing,
+    refused,
+    undo: undoable,
+  } = renameLineShows(
+    line,
+    pressed?.renameId === line.renameId ? pressed : null,
+    state.bots,
+    canRename,
+  );
   const from = <bdi>{line.from}</bdi>;
   const undo = () => {
     setPressed({ renameId: line.renameId, refused: null });
@@ -327,14 +333,20 @@ export function OwnRenameLine({ line }: { line: Extract<EngineLine, { kind: "bot
             {from} renamed itself to <bdi className="name-line-name">{line.to}</bdi>.
           </>
         )}
-        {refused !== null && <span> Undo didn't go through: {refused}</span>}
+        {refused !== null && (
+          <span>
+            {` ${UNDO_REFUSED} `}
+            {refused}
+          </span>
+        )}
       </p>
       {undoable && (
         <div className="name-line-actions">
           <button type="button" className="button" data-size="sm" onClick={undo}>
             {/* One run of text: the button lays out its children apart. */}
             <span>
-              Undo: back to <bdi>{line.from}</bdi>
+              {UNDO_BACK_TO}
+              <bdi>{line.from}</bdi>
             </span>
           </button>
         </div>

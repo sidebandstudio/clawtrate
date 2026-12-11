@@ -4,12 +4,12 @@ Clawtrate builds on open-source software, specifications, typefaces, and icon se
 
 ## Core upstream projects
 
-- **[OpenClaw](https://github.com/openclaw/openclaw)** (MIT). The OpenClaw Foundation builds the agent gateway Clawtrate connects to, the official gateway client and protocol packages, and the macOS computer-use and view-only RFB code ported into Clawtrate. Clawtrate is an independent project and is not affiliated with OpenClaw.
-- **[T3 Code](https://github.com/pingdotgg/t3code)** (MIT). T3 Tools Inc. builds T3 Code, which Clawtrate integrates with optionally through the gateway, and authored the DPoP register-proof code, thread title regeneration rules, and T3 Code card mark ported into Clawtrate.
+- **[OpenClaw](https://github.com/openclaw/openclaw)** (MIT). The OpenClaw Foundation builds OpenClaw. Clawtrate brings bots over from it, and includes its gateway client and protocol packages and the macOS computer-use and view-only RFB code ported into Clawtrate. Clawtrate is an independent project and is not affiliated with OpenClaw.
+- **[T3 Code](https://github.com/pingdotgg/t3code)** (MIT). T3 Tools Inc. builds T3 Code, and authored the DPoP register-proof code, thread title regeneration rules, and T3 Code card mark ported into Clawtrate.
 
 ## Viewers, parsers, and cryptography
 
-- **[noVNC](https://github.com/novnc/noVNC)** (MPL-2.0). The noVNC authors build the VNC viewer used to watch and control a gateway's computer on desktop and iPhone, including its bundled DES cipher attributions (AT&T Laboratories Cambridge, Widget Workshop / Dave Zimmerman, Jef Poskanzer) and pako (Vitaly Puzrin, MIT).
+- **[noVNC](https://github.com/novnc/noVNC)** (MPL-2.0). The noVNC authors build the VNC viewer used to watch and control a computer from the desktop and iPhone apps, including its bundled DES cipher attributions (AT&T Laboratories Cambridge, Widget Workshop / Dave Zimmerman, Jef Poskanzer) and pako (Vitaly Puzrin, MIT).
 - **[pdf.js](https://github.com/mozilla/pdf.js)** (Apache-2.0). Mozilla Foundation builds the PDF renderer used in the desktop and web Work pane.
 - **[highlight.js and lowlight](https://github.com/highlightjs/highlight.js)** (BSD-3-Clause / MIT). Ivan Sagalaev and highlight.js contributors, together with Titus Wormer's lowlight, provide syntax highlighting for code blocks and source files.
 - **[unified, remark, mdast, micromark, and react-markdown](https://github.com/remarkjs/react-markdown)** (MIT). Titus Wormer, Espen Hovlandsdal, and the unified collective build the Markdown and GitHub Flavored Markdown parsers used for transcripts, file previews, and formatted copy.

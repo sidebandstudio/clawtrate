@@ -57,16 +57,17 @@ describe("a followed task an import writes into", () => {
     expect(folded.items).toEqual(fresh.items);
     expect(folded.sequence).toBe(fresh.sequence);
 
-    // The fresh-start line is drawn from its fields, which a transcript item has no place for:
-    // the transcript leaves it out rather than show its fallback text.
+    // The fresh-start line is drawn from its fields, never its fallback text: an item with no
+    // blocks, so it is no message.
     const line = folded.messages.find((each) => each.line !== null);
-    expect(line?.line).toEqual({
-      kind: "fresh-start",
-      product: "openclaw",
-      at: expect.any(Number),
-    });
+    const startLine = { kind: "fresh-start", product: "openclaw", at: expect.any(Number) };
+    expect(line?.line).toEqual(startLine);
     const items = transcriptOf(taskId, folded, null).items;
-    expect(items.map((item) => item.id)).not.toContain(line?.id);
+    expect(items.find((item) => item.id === line?.id)).toMatchObject({
+      role: "system",
+      blocks: [],
+      engineLine: startLine,
+    });
     expect(items.map((item) => item.blocks[0])).toContainEqual({
       kind: "text",
       text: "Standup at ten.",

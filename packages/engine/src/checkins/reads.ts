@@ -9,6 +9,7 @@ import {
   type ListedCheckIn,
   type ListedRun,
   type RunTurn,
+  type ShownCheckIn,
 } from "./state.ts";
 
 const text = (payload: Payload, key: string): string | undefined => {
@@ -16,9 +17,21 @@ const text = (payload: Payload, key: string): string | undefined => {
   return typeof value === "string" && value !== "" ? value : undefined;
 };
 
-/** A check-in as a client sees it: no next run while it is off. */
-const listed = (checkIn: CheckIn): CheckIn =>
-  checkIn.enabled ? checkIn : { ...checkIn, nextRunAt: null };
+/** The product an imported check-in came from: the first part of the source the import gave it. */
+const IMPORTED_FROM = /^(openclaw|hermes):/;
+
+/**
+ * A check-in as a client sees it: no next run while it is off, and for one the import made, the
+ * product it came from.
+ */
+const listed = (checkIn: CheckIn): ShownCheckIn => {
+  const from = checkIn.madeBy === "import" ? IMPORTED_FROM.exec(checkIn.sourceId ?? "") : null;
+  return {
+    ...checkIn,
+    ...(checkIn.enabled ? {} : { nextRunAt: null }),
+    ...(from === null ? {} : { importedFrom: from[1] as "openclaw" | "hermes" }),
+  };
+};
 
 const oneLine = (value: string): string => value.replace(/\s+/g, " ").trim();
 

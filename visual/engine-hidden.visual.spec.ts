@@ -146,7 +146,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const connection = page.locator(".rail-footer .gateway-pill").last();
       await expect(connection).toHaveAccessibleName("This Mac, running.");
       await connection.click();
-      const menu = page.getByRole("menu", { name: "Computer and settings" });
+      const menu = page.getByRole("menu", { name: "Machine and settings" });
       await expect(menu.getByRole("menuitem", { name: "Settings" })).toBeVisible();
       for (const said of ["This Mac", "Running"])
         await expect(menu.getByText(said, { exact: true })).toBeVisible();

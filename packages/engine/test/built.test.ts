@@ -111,6 +111,7 @@ describe("the built engine", () => {
       version: VERSION,
       protocol: ENGINE_PROTOCOL,
       schema: SCHEMA_VERSION,
+      team: null,
     });
   });
 
@@ -125,6 +126,22 @@ describe("the built engine", () => {
       stdout: '{"refused":"usage"}\n',
       stderr: "",
     });
+  });
+
+  it("updates only from a release package, and takes no feed, file or key from its arguments", async () => {
+    // A built file with no package around it: refused before anything is fetched.
+    expect(await run(["update", "--json"])).toEqual({
+      code: 1,
+      stdout: '{"refused":"not-packaged"}\n',
+      stderr: "",
+    });
+    for (const option of ["--feed", "--file", "--key", "--url"]) {
+      expect(await run(["update", option, "https://feed.example/x", "--json"])).toEqual({
+        code: 1,
+        stdout: '{"refused":"usage"}\n',
+        stderr: "",
+      });
+    }
   });
 
   it("serves in its own home, answers status, pair and sharing off over its socket, and ends on its signal", async () => {
@@ -163,6 +180,7 @@ async function servesAndEnds(home: string, serving: Awaited<ReturnType<typeof se
     sharing: false,
     devices: 0,
     tunnel: { available: false, on: false, command: expect.any(String) },
+    lan: { on: false, listening: false, addresses: [] },
   });
 
   const paired = await run(
@@ -172,6 +190,7 @@ async function servesAndEnds(home: string, serving: Awaited<ReturnType<typeof se
   expect(paired).toMatchObject({ code: 0, stderr: "" });
   expect(JSON.parse(paired.stdout)).toEqual({
     code: expect.any(String),
+    codeId: expect.stringMatching(/^[0-9a-f-]{36}$/),
     host: "box.tailnet.example",
     expiresAt: expect.any(String),
   });

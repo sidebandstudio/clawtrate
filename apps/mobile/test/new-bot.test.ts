@@ -31,6 +31,7 @@ import {
 } from "../../../packages/core/test/client-harness.ts";
 import { GatewayError, until } from "../../../packages/core/test/fake-gateway.ts";
 import { GATEWAY_CHOICE } from "../../../packages/ui/src/bots/words.ts";
+import { MADE_SETUP_ASK } from "../../../packages/ui/src/bots/setup-ask.ts";
 import { COLOR_WORDS } from "../../../packages/ui/src/bots/avatar-words.ts";
 import {
   accountPlan,
@@ -57,7 +58,7 @@ vi.mock("react-native", () => ({
     addEventListener: () => ({ remove: () => {} }),
     isReduceMotionEnabled: async () => false,
   },
-  Keyboard: { addListener: () => ({ remove: () => {} }) },
+  Keyboard: { addListener: () => ({ remove: () => {} }), metrics: () => undefined },
   Animated: {
     View: "AnimatedView",
     Value: class {
@@ -152,7 +153,7 @@ function setupState(): ClawtrateState {
 async function sheet(
   defaultModel: string | null,
   admin = true,
-  options?: { accounts?: GatewayAccount[]; labels?: boolean },
+  options?: { accounts?: GatewayAccount[]; labels?: boolean; engine?: true },
 ) {
   let state: ClawtrateState = {
     ...initialState,
@@ -164,6 +165,7 @@ async function sheet(
       gatewayUrl: "wss://gateway.example",
       canWrite: true,
       canAdmin: admin,
+      ...(options?.engine && { engine: true, computer: "Garden Mac" }),
     },
     accounts: {
       ...initialAccountsState,
@@ -205,6 +207,7 @@ async function sheet(
     send,
     redact: (text: string) => text,
     client: { store: { get: () => state } },
+    ...(options?.engine ? { engine: true } : {}),
   } as unknown as Runtime;
   function Screens() {
     const draftState = useNewBotDraft(state.connection.gatewayId);
@@ -592,6 +595,22 @@ describe("New bot on iPhone", () => {
     }
   });
 
+  it("on the engine: the one account that can answer is chosen with no line, several ask to choose one, and the gateway's choice is gone", async () => {
+    const opened = async (accounts: GatewayAccount[]) => {
+      const ui = await sheet(null, true, { engine: true, accounts });
+      await ui.job();
+      await ui.press("new-bot-next");
+      expect(ui.text()).not.toMatch(/Let the gateway choose|on your gateway|gateway's default/);
+      return ui;
+    };
+    const one = await opened([account]);
+    expect(one.radio("OpenAI · Work").props.accessibilityState.checked).toBe(true);
+    expect(one.text()).not.toContain("Choose an account");
+    const two = await opened([account, { ...account, id: "openai:home", label: "Home" }]);
+    expect(two.radio("OpenAI · Work").props.accessibilityState.checked).toBe(false);
+    expect(two.text()).toContain("Choose an account.");
+  });
+
   it("F-472: chooses the shared account named by the gateway and sends its model and effort", async () => {
     const ui = await sheet("openai/model@openai:work");
     await ui.job();
@@ -614,6 +633,37 @@ describe("New bot on iPhone", () => {
       "test-bot",
       newBotSetup("test-bot", JOB, { gatewayId: stamp.gatewayId, target: stamp.target }, true),
     );
+  });
+
+  it.each([
+    ["a gateway", undefined],
+    ["the engine", true],
+  ] as const)("Create and set up's ask on %s", async (_, engine) => {
+    // A job past the most a bot's job keeps.
+    const long = `Keeps my reading list. ${"Notes every book. ".repeat(30)}`;
+    const ui = await sheet("openai/model", true, engine ? { engine } : undefined);
+    await ui.type("Test bot");
+    await ui.job(long);
+    await ui.press("new-bot-next");
+    // On the engine its one account is chosen already, and there is no gateway to choose.
+    if (!engine) await ui.press("new-bot-gateway-choice");
+    await ui.press("new-bot-create");
+    const [, ask] = ui.created.mock.lastCall!;
+    if (engine) {
+      // Its job is already the bot's own instructions: the ask doesn't repeat it.
+      expect(ask.text).toBe(MADE_SETUP_ASK);
+      expect(ask.text).not.toContain("Keeps my reading list.");
+    } else {
+      expect(ask.text).toBe(setupMessage(long));
+      const said = /^What you're for: (.*)\n\n/s.exec(ask.text)![1]!;
+      expect(Array.from(said)).toHaveLength(400);
+      expect(long.startsWith(said)).toBe(true);
+    }
+    expect(ask).toMatchObject({
+      botId: "test-bot",
+      stamp: { gatewayId: stamp.gatewayId, target: stamp.target },
+      state: "send",
+    });
   });
 
   it("F-034: the foot follows creating, the slow notice, failure and a successful retry", async () => {

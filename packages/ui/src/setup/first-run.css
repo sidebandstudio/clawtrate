@@ -44,6 +44,20 @@
   line-height: 1.45;
 }
 
+/* A lead that ends in an "i" wraps balanced, the "i" kept with its last word. */
+.fr-hero p.fr-tipped {
+  text-wrap: balance;
+}
+
+.fr-keep {
+  white-space: nowrap;
+}
+
+/* The welcome's "i", under its line: the card's own left-aligned text, the line's width. */
+.fr-hero .info-tip-card {
+  margin: 8px auto 0;
+}
+
 .fr-part {
   display: flex;
   align-items: center;
@@ -66,6 +80,18 @@
   list-style: none;
   border-radius: var(--radius-lg);
   background: var(--bg-raised);
+}
+
+/* In light the raised surface is the page's own white: the card takes the surface the app's other
+   cards use, so it shows against the page. */
+:root[data-theme="light"] .fr-card {
+  background: var(--bg-bubble);
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] .fr-card {
+    background: var(--bg-bubble);
+  }
 }
 
 .fr-agent + .fr-agent {
@@ -117,23 +143,10 @@
   cursor: pointer;
 }
 
+/* The agent's tile (agent-logo.css), at first run's size. */
 .fr-mark {
-  display: grid;
-  flex: none;
-  place-items: center;
   width: 36px;
   height: 36px;
-  border-radius: 10px;
-  font-weight: 700;
-  color: #111;
-}
-
-.fr-mark[data-agent="claude"] {
-  background: #d97757;
-}
-
-.fr-mark[data-agent="codex"] {
-  background: #e9eaec;
 }
 
 .fr-state {
@@ -384,4 +397,186 @@
   .fr-foot > .button[data-variant="primary"] {
     flex: 1 1 100%;
   }
+}
+
+/* Where your bots live: the machines' rows, setup a step at a time, and what stopped it. */
+.wbl-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg-bubble) 84%, var(--text));
+  color: var(--text);
+}
+
+.wbl-mark .icon {
+  width: 20px;
+  height: 20px;
+}
+
+.fr-agent[data-off] .fr-row {
+  opacity: 0.5;
+}
+
+/* A row that opens a page: the whole row is the button, ending in its chevron. */
+.fr-row.wbl-open {
+  width: 100%;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+}
+
+.wbl-open .fr-name,
+.wbl-open .fr-line {
+  display: block;
+}
+
+.wbl-chev {
+  flex: none;
+  color: var(--text-faint);
+}
+
+.fr-part.wbl-first {
+  margin-top: 0;
+}
+
+h2.wbl-part {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-strong);
+  color: var(--text-muted);
+}
+
+h2.wbl-part:focus,
+h2.wbl-title:focus {
+  outline: none;
+}
+
+h2.wbl-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: var(--text-md);
+}
+
+.fr-line code {
+  font-family: var(--font-mono);
+  color: var(--text);
+}
+
+.fr-line.wbl-fine {
+  margin: 12px 4px 0;
+  color: var(--text-faint);
+}
+
+.fr-card + .fr-part,
+.fr-card[data-testid="machine-linger"] {
+  margin-top: 12px;
+}
+
+.fr-row.wbl-top {
+  align-items: flex-start;
+}
+
+/* "Show what runs": words that unfold in place, with a small chevron that turns. */
+.fr-link.wbl-unfold {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  font-size: var(--text-sm);
+}
+
+.wbl-unfold .icon {
+  width: 12px;
+  height: 12px;
+  transition: transform 160ms var(--ease-out);
+}
+
+.wbl-unfold[aria-expanded="true"] .icon {
+  transform: rotate(90deg);
+}
+
+.wbl-runs {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 2px;
+  padding: 10px 12px;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-inset);
+}
+
+.wbl-runs code {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+}
+
+/* Add a machine: the way to a setup code on the left, Add on the right. */
+.b-actions.wbl-add-foot {
+  justify-content: space-between;
+  align-items: center;
+}
+
+.fr-quiet.wbl-code {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.wbl-code .icon {
+  width: 12px;
+  height: 12px;
+}
+
+[data-motion="reduce"] .wbl-unfold .icon {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wbl-unfold .icon {
+    transition: none;
+  }
+}
+
+/* What the Add sheet says of a machine Clawtrate can't run bots on: words, not a refusal. */
+.other-sheet p.wbl-said {
+  margin: 0 0 14px;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+/* A refusal under Add a machine's field keeps the shared error's look over the sheet's own lines. */
+.other-sheet p.b-field-error {
+  margin: 0 0 14px;
+  font-size: var(--text-sm);
+  color: var(--danger);
+}
+
+/* Bring your bots over: the bots found, a few faces stacked; dimmed until one agent is ready. */
+.bring-found[data-locked] {
+  opacity: 0.42;
+}
+
+.bring-stack {
+  display: flex;
+  flex: none;
+}
+
+.bring-stack > .creature {
+  width: 30px;
+  height: 30px;
+}
+
+.bring-stack > .creature + .creature {
+  margin-left: -9px;
 }

@@ -7,7 +7,7 @@ import {
   gatewayStamp,
   MAX_CALENDAR_RUNS,
   MAX_ROUTINE_RUNS,
-  MAX_ROUTINE_TEXT_CHARS,
+  MAX_ENGINE_ROUTINE_TEXT_BYTES,
   MAX_ROUTINES,
   sameStamp,
   savedAs,
@@ -65,6 +65,8 @@ interface CheckIn {
   lastStatus: string | null;
   lastError: string | null;
   madeBy: "person" | "bot" | "import";
+  /** For one the import brought over: the product it came from. */
+  importedFrom?: "openclaw" | "hermes";
 }
 /** The turn a run started, as the record has it now: null when it started none or it is gone. */
 type Turn = { state: "running" | "done" | "failed" | "stopped"; failureMessage?: string } | null;
@@ -113,7 +115,7 @@ const turnOf = (turn: Turn) =>
 
 /** A check-in as a routine, with the turn its last run started (`lastTurnOf`). */
 export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
-  const cut = checkIn.text.length > MAX_ROUTINE_TEXT_CHARS;
+  const cut = checkIn.text.length > MAX_ENGINE_ROUTINE_TEXT_BYTES;
   const failed = last !== null && last.state === "failed";
   const { state } = turnOf(last);
   const own = checkIn.target === "new-task";
@@ -124,7 +126,7 @@ export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
     enabled: checkIn.enabled,
     schedule: scheduleOf(checkIn.schedule),
     payload: "agentTurn",
-    text: cut ? checkIn.text.slice(0, MAX_ROUTINE_TEXT_CHARS) : checkIn.text,
+    text: cut ? checkIn.text.slice(0, MAX_ENGINE_ROUTINE_TEXT_BYTES) : checkIn.text,
     textCut: cut,
     canRecreate: own,
     target: own ? "isolated" : "other",
@@ -137,6 +139,8 @@ export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
     lastError: failed ? (last.failureMessage ?? null) : checkIn.lastError,
     ...(state === undefined ? {} : { lastTurn: state }),
     ...(checkIn.madeBy === "bot" ? { madeBy: "bot" as const } : {}),
+    ...(checkIn.pausedReason === "imported" ? { pausedReason: "imported" as const } : {}),
+    ...(checkIn.importedFrom === undefined ? {} : { importedFrom: checkIn.importedFrom }),
     runningAt: null,
     deleteAfterRun: false,
     gated: false,

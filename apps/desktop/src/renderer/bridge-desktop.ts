@@ -47,6 +47,8 @@ export async function createDesktopBridge(api: DesktopHostApi): Promise<Clawtrat
     saveHanded: (file) => api.saveHanded(file),
     openPicture: (file) => api.openPicture(file),
     pasteSetupLink: () => api.pasteSetupLink(),
+    chooseFolder: () => api.chooseFolder(),
+    gatewayWelcomeSeen: () => api.gatewayWelcomeSeen(),
     onChatLink: (listener) => api.onChatLink(listener),
     notifications: api.notifications,
   };

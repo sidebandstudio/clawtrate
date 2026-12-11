@@ -61,8 +61,14 @@ export interface RunTurn {
 /** A run as `checkin.runs` gives it: with its turn, or null when it started none still kept. */
 export type ListedRun = CheckInRun & { turn: RunTurn | null };
 
+/**
+ * A check-in as a client reads it (`checkin.get`): for one an import brought over, the product it
+ * came from, from its `sourceId`.
+ */
+export type ShownCheckIn = CheckIn & { importedFrom?: "openclaw" | "hermes" };
+
 /** A check-in as `checkins.list` gives it: its text cut to a preview; `checkin.get` has it whole. */
-export type ListedCheckIn = Omit<CheckIn, "text"> & { preview: string };
+export type ListedCheckIn = Omit<ShownCheckIn, "text"> & { preview: string };
 
 export type { BotCheckIns };
 

@@ -10,8 +10,10 @@ import {
   cleanJob,
   copyName,
   gatewayStamp,
+  nameTaken,
   parseModelRef,
   sameStamp,
+  type Bot,
   type BotCopyOutcome,
   type BotCopySource,
   type ConnectionState,
@@ -54,6 +56,7 @@ import { newestOnly } from "./delete-words.ts";
 import { Dialog } from "./Dialog.tsx";
 import { AdminBar, JobField, Note, Wait } from "./parts.tsx";
 import { jobGiven } from "./setup-ask.ts";
+import { engineMachine } from "../format.ts";
 
 type Phase =
   | { at: "reading" }
@@ -81,12 +84,15 @@ type Choice = { chosen: false } | { chosen: true; account: string | null };
 
 export function DuplicateBot({
   bot,
+  bots,
   connection,
   info,
   accounts,
   onClose,
 }: {
   bot: { id: string; name: string };
+  /** The bots the app holds: whether the engine's refusal is of the name. */
+  bots: readonly Pick<Bot, "id" | "name">[];
   connection: ConnectionState;
   info: HostInfo;
   accounts: GatewayAccount[];
@@ -96,6 +102,12 @@ export function DuplicateBot({
   const bridge = useBridge();
   const [phase, setPhase] = useState<Phase>({ at: "reading" });
   const [name, setName] = useState(defaultCopyName(bot.name));
+  // On the engine, its refusal of the copy, said under the name until the name is edited.
+  const [refused, setRefused] = useState<string | null>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (refused !== null) nameRef.current?.focus();
+  }, [refused]);
   // What the copy is for: the source's, read with it, until the person changes it.
   const [job, setJob] = useState<string | null>(null);
   const [ticked, setTicked] = useState<Set<CopyItem>>(
@@ -157,6 +169,7 @@ export function DuplicateBot({
   const offer = copyOffer(connection, info);
   // The engine copies the bot whole in one write: the dialog is its name, and the copy opens.
   const engine = connection.engine === true;
+  const on = engineMachine(connection);
   const busy =
     phase.at === "making" ||
     (phase.at === "result" && phase.working !== undefined) ||
@@ -164,11 +177,17 @@ export function DuplicateBot({
 
   const ended = (source: BotCopySource, outcome: BotCopyOutcome) => {
     if (!live.current) return;
-    if (outcome.kind === "not-sent") {
+    // On the engine, a name another bot has, by the list the app holds, is said under the name.
+    // Anything else is said above Duplicate, where it was pressed.
+    if (outcome.kind === "not-sent" && engine && nameTaken(bots, "", name)) {
+      setPhase({ at: "form", source, note: null });
+      setRefused(outcome.message);
+      setSaid(`Couldn't duplicate ${source.name}`);
+    } else if (outcome.kind === "not-sent") {
       setPhase({
         at: "form",
         source,
-        note: { text: `Couldn't duplicate ${source.name}: ${outcome.message}` },
+        note: { text: `Couldn't duplicate ${source.name}. ${outcome.message}` },
       });
       setSaid(`Couldn't duplicate ${source.name}`);
     } else if (outcome.kind === "refused") {
@@ -219,6 +238,7 @@ export function DuplicateBot({
       checklist(source, accounts, ticked).some((each) => each.item === item),
     );
     if (items.includes("model") && kept && !choice.chosen) return;
+    setRefused(null);
     setPhase({ at: "making", source });
     bridge
       .invoke({
@@ -329,7 +349,7 @@ export function DuplicateBot({
   } else if (phase.at === "unconfirmed") {
     body = (
       <Note tone="warn" testId="copy-unconfirmed">
-        <p>{unconfirmedLine(copyName(name) ?? name, phase.listed)}</p>
+        <p>{unconfirmedLine(copyName(name) ?? name, phase.listed, on)}</p>
       </Note>
     );
     foot = (
@@ -449,9 +469,11 @@ export function DuplicateBot({
     const needsChoice =
       ticked.has("model") && kept !== null && items.some((each) => each.item === "model");
     const named = copyName(name);
+    const nameRefused = phase.at === "form" && refused !== null;
     const jobText = job ?? source.job ?? "";
     const canSend =
       !making &&
+      !nameRefused &&
       offer === "ready" &&
       named !== null &&
       (engine || jobGiven(jobText)) &&
@@ -464,15 +486,27 @@ export function DuplicateBot({
         <label className="b-field">
           <span>{NAME_LABEL}</span>
           <input
-            className="input"
+            ref={nameRef}
+            className="input b-copy-name"
             type="text"
             value={name}
             maxLength={256}
             disabled={making}
             data-b-focus=""
             data-testid="copy-name"
-            aria-describedby={phase.at === "form" && phase.note ? "b-copy-note" : undefined}
-            onChange={(event) => setName(event.target.value)}
+            aria-invalid={nameRefused ? true : undefined}
+            data-refused={nameRefused ? "" : undefined}
+            aria-describedby={
+              nameRefused
+                ? "b-copy-name-error"
+                : !engine && phase.at === "form" && phase.note
+                  ? "b-copy-note"
+                  : undefined
+            }
+            onChange={(event) => {
+              setName(event.target.value);
+              setRefused(null);
+            }}
             onKeyDown={(event) => {
               if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229)
                 return;
@@ -481,7 +515,12 @@ export function DuplicateBot({
             }}
           />
         </label>
-        {phase.at === "form" && phase.note && (
+        {nameRefused && (
+          <p className="b-field-error" id="b-copy-name-error" role="alert">
+            {refused}
+          </p>
+        )}
+        {!engine && phase.at === "form" && phase.note && (
           <div id="b-copy-note">
             <Note tone="danger" testId="copy-note">
               <p>
@@ -594,7 +633,18 @@ export function DuplicateBot({
         )}
         {!making && offer === "offline" && (
           <Note tone="warn">
-            <p>Not connected to the gateway. Duplicating {source.name} needs the connection.</p>
+            <p>
+              Not connected to {on ?? "the gateway"}. Duplicating {source.name} needs the
+              connection.
+            </p>
+          </Note>
+        )}
+        {/* On the engine, what kept the copy from being made, above the press that asked. */}
+        {engine && phase.at === "form" && phase.note && (
+          <Note tone="danger" testId="copy-note">
+            <p>
+              {phase.note.lead && <b>{phase.note.lead}</b>} {phase.note.text}
+            </p>
           </Note>
         )}
         <div className="b-actions b-delete-actions">

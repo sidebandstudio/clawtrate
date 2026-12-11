@@ -12,6 +12,7 @@ import {
   type BridgeCommand,
   type ClawtrateClient,
   type ClawtrateState,
+  type MenuRow,
   type Task,
 } from "@clawtrate/core";
 import { createElement, useSyncExternalStore } from "react";
@@ -70,7 +71,6 @@ vi.mock("react-native", async () => {
     TextInput: forwardRef<unknown, object>((props, ref) =>
       createElement("TextInput", { ...props, ref }),
     ),
-    KeyboardAvoidingView: "KeyboardAvoidingView",
     useWindowDimensions: () => native.window,
     AccessibilityInfo: {
       ...motion.AccessibilityInfo,
@@ -210,6 +210,8 @@ type Screen = {
   redact?: (text: string) => string;
   /** The app runs on an engine (`Runtime.engine`). */
   engine?: boolean;
+  /** The task's bot, `BOT` unless named. */
+  bot?: typeof BOT;
 };
 type Drawn = {
   renderer: ReactTestRenderer;
@@ -242,14 +244,14 @@ async function draw(
     drafts,
     attached: createAttached(attachments, { read: async () => "", remove: () => {} }),
   } as unknown as Runtime;
-  function Live({ task, newTask, state: shape }: Screen) {
+  function Live({ task, newTask, state: shape, bot = BOT }: Screen) {
     const live = useSyncExternalStore(client.store.subscribe, client.store.get);
     const state = shape ? shape(live) : live;
     const body = newTask
-      ? createElement(NewTask, { state, bot: BOT, onBack: () => {}, onCreated: () => {} })
+      ? createElement(NewTask, { state, bot, onBack: () => {}, onCreated: () => {} })
       : createElement(Chat, {
           state,
-          bot: BOT,
+          bot,
           task: task ?? TASK,
           now: 0,
           onBack: () => {},
@@ -726,6 +728,80 @@ describe('the "/" menu on iPhone (F-071)', () => {
     }
   });
 
+  // The engine's "/" rows (`slashRows`): the bot's own skills first, then the agent's, each saying whose.
+  const ENGINE_ROWS: MenuRow[] = [
+    { kind: "skill", name: "tidy", description: "Tidy the desk.", insert: "/tidy", source: "bot" },
+    { kind: "skill", name: "review", description: null, insert: "/review", source: "agent" },
+    { kind: "command", name: "compact", description: null, insert: "/compact", source: "agent" },
+  ];
+  const ownMarks = (drawn: Drawn) => all(drawn, "composer-menu-own").map(textOf);
+
+  it("on the engine marks the bot's own skill with its name and \"'s own\", and the agent's rows not at all, in the engine's order; a gateway's rows keep their tags", async () => {
+    for (const engine of [false, true]) {
+      const { client, gateway } = await openTask();
+      lists(gateway);
+      if (engine) vi.spyOn(client, "readComposerMenu").mockResolvedValue(ENGINE_ROWS);
+      const drawn = await draw(client, { engine });
+      await focus(drawn);
+      await typeAt(drawn, "/");
+      await flush();
+      if (engine) {
+        expect(rows(drawn)).toEqual(["/tidy, Otto's own, Tidy the desk.", "/review", "/compact"]);
+        expect(ownMarks(drawn)).toEqual(["Otto's own"]);
+      } else {
+        expect(rows(drawn)).toEqual(SLASH_ROWS);
+        expect(ownMarks(drawn)).toEqual([]);
+      }
+      client.stop();
+    }
+  });
+
+  it('on the engine cuts a long bot name in the middle, so "\'s own" stays attached to its end', async () => {
+    const { client, gateway } = await openTask();
+    lists(gateway);
+    vi.spyOn(client, "readComposerMenu").mockResolvedValue(ENGINE_ROWS);
+    const name = "Bartholomew the Exceedingly Thorough Quarterly Reconciler";
+    const drawn = await draw(client, { engine: true, bot: { ...BOT, name } });
+    await focus(drawn);
+    await typeAt(drawn, "/");
+    await flush();
+    // One line, cut in the middle: its start and its end stay, "'s own" with the name's end.
+    const texts = one(drawn, "composer-menu-own").findAllByType("Text" as never);
+    expect(texts).toHaveLength(1);
+    expect(textOf(texts[0]!)).toBe(`${name}'s own`);
+    expect(texts[0]!.props).toMatchObject({ numberOfLines: 1, ellipsizeMode: "middle" });
+    expect(rows(drawn)[0]).toBe(`/tidy, ${name}'s own, Tidy the desk.`);
+    client.stop();
+  });
+
+  it('on the engine a chosen skill\'s chip reads "Skill", whoever\'s it is, and a command keeps "Command"; a gateway\'s skill keeps "Bot skill"', async () => {
+    const chipWords = (drawn: Drawn) =>
+      textOf(one(drawn, "token-chip").findAllByType("Text" as never)[0]!);
+    for (const engine of [false, true]) {
+      const { client, gateway } = await openTask();
+      lists(gateway);
+      if (engine) vi.spyOn(client, "readComposerMenu").mockResolvedValue(ENGINE_ROWS);
+      const drawn = await draw(client, { engine });
+      await focus(drawn);
+      const picks = engine
+        ? [
+            ["/tidy, Otto's own, Tidy the desk.", "Skill, /tidy"],
+            ["/review", "Skill, /review"],
+            ["/compact", "Command, /compact"],
+          ]
+        : [["/weather, Bot skill, Get the weather.", "Bot skill, /weather"]];
+      for (const [row, label] of picks) {
+        await typeAt(drawn, "/");
+        await flush();
+        await choose(drawn, row!);
+        expect(chip(drawn)).toBe(label);
+        expect(chipWords(drawn)).toBe(label!.split(", ")[0]);
+        await press(one(drawn, "token-chip-remove"));
+      }
+      client.stop();
+    }
+  });
+
   async function pendingSelection(redact = (value: string) => value) {
     const { client, gateway } = await openTask({ client: PHONE_CLIENT });
     lists(gateway);
@@ -1128,7 +1204,7 @@ describe("the list and the chip, on the phone", () => {
     client.stop();
   });
 
-  it("leave the keyboard, the reply bar and the files attached their room: the list takes at most half of what is left", async () => {
+  it("leave the keyboard, the reply bar and the files attached their room: the list takes at most half of what is left, as the keyboard changes size while up (#2265)", async () => {
     native.keyboard = 336;
     const gateway = grantingGateway();
     lists(gateway);
@@ -1175,10 +1251,21 @@ describe("the list and the chip, on the phone", () => {
     });
     await measureAttachments(300);
     expect(tallest()).toBe((844 - 336 - 200 - 100) / 2);
+    // A keyboard that changes size while up, as an iPhone Duo unfolding gives it: a frame change
+    // and no show.
+    const frame = (height: number) =>
+      act(async () =>
+        native.keyboardListeners.get("keyboardWillChangeFrame")!({ endCoordinates: { height } }),
+      );
+    await frame(260);
+    expect(tallest()).toBe((844 - 260 - 200 - 100) / 2);
     // The keyboard put away: the room comes back, to a quarter of the window.
     await act(async () =>
       native.keyboardListeners.get("keyboardWillHide")!({ endCoordinates: { height: 0 } }),
     );
+    expect(tallest()).toBe(menuMaxHeight(844));
+    // A frame change while it is away raises nothing.
+    await frame(336);
     expect(tallest()).toBe(menuMaxHeight(844));
     client.stop();
   });
@@ -1623,6 +1710,14 @@ describe("the menu closes", () => {
 });
 
 describe("a new task's composer", () => {
+  it("rides the keyboard as a task's composer does (#2060)", async () => {
+    const { client } = await openTask();
+    const drawn = await draw(client, { newTask: true });
+    const padding = drawn.renderer.root.findByType(KeyboardPadding);
+    expect(padding.findAll((node) => node === field(drawn))).toHaveLength(1);
+    client.stop();
+  });
+
   it('has "@" as a task\'s does, and not "/", which lists a task\'s own; its first message carries the mention', async () => {
     const { client, gateway } = await openTask();
     lists(gateway);

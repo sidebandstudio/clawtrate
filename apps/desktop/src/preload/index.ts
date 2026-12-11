@@ -43,6 +43,10 @@ export type DesktopHostApi = {
   openPicture(file: { name: string; data: ArrayBuffer }): Promise<OpenPictureResult>;
   /** A setup link the clipboard holds, as the main process writes it again; null for anything else. */
   pasteSetupLink(): Promise<string | null>;
+  /** The folder chosen in the system's folder picker, or null when it was closed. */
+  chooseFolder(): Promise<string | null>;
+  /** The first launch after the move from an OpenClaw gateway is past. */
+  gatewayWelcomeSeen(): Promise<void>;
   /** Each Clawtrate link the app receives, validated by the main process, once. */
   onChatLink(listener: (link: ChatLinkDelivery) => void): () => void;
   /**
@@ -195,6 +199,8 @@ const api: DesktopHostApi = {
   saveHanded: (file) => ipcRenderer.invoke("clawtrate:saveHanded", file),
   openPicture: (file) => ipcRenderer.invoke("clawtrate:openPicture", file),
   pasteSetupLink: () => ipcRenderer.invoke("clawtrate:pasteSetupLink"),
+  chooseFolder: () => ipcRenderer.invoke("clawtrate:chooseFolder"),
+  gatewayWelcomeSeen: () => ipcRenderer.invoke("clawtrate:gatewayWelcomeSeen"),
   onState(listener) {
     const handler = (_event: IpcRendererEvent, state: ClawtrateState) => listener(state);
     ipcRenderer.on("clawtrate:state", handler);

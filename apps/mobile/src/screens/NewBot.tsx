@@ -23,6 +23,7 @@ import {
   accountLine,
   accountParts,
   defaultRef,
+  engineState,
   firstNewBotAccount,
   GATEWAY_CHOICE,
   gatewayLine,
@@ -30,6 +31,7 @@ import {
   providerName,
   sharedAccounts,
 } from "../../../../packages/ui/src/bots/words.ts";
+import { engineMachine } from "../../../../packages/ui/src/format.ts";
 import { Access } from "../components/Access.tsx";
 import { BotJobInput } from "../components/BotJobInput.tsx";
 import { useKeyboardHeight } from "../components/ComposerMenu.tsx";
@@ -51,6 +53,7 @@ import {
   newBotFoot,
   newBotSetup,
   NO_ACCOUNTS_POINTER,
+  noAccountsOn,
   PICTURE_FAILED,
   READ_ACCOUNTS_AGAIN,
   READING_ACCOUNTS,
@@ -108,7 +111,7 @@ function NewBot({
   const wide = width > height;
   const keyboard = useKeyboardHeight(wide);
   const largeText = stacked(fontScale);
-  const { send, client, redact } = useRuntime();
+  const { send, client, redact, engine } = useRuntime();
   const { accounts, bots, connection } = state;
   const stamp = useOpenedOn(connection);
   const same = sameStamp(stamp, connection);
@@ -174,7 +177,15 @@ function NewBot({
   const failed = connected && accounts.status === "error";
   const ready = currentRead && accounts.status === "ready";
   const shared = ready ? sharedAccounts(accounts) : [];
-  const named = firstNewBotAccount(accounts, shared);
+  // On the engine, its machine's name; there, one account that can answer is chosen for you.
+  const on = engine ? engineMachine(connection) : undefined;
+  const answering = shared.filter((a) => on !== undefined && engineState(a, on) === null);
+  const named =
+    on === undefined
+      ? firstNewBotAccount(accounts, shared)
+      : answering.length === 1
+        ? answering[0]!.id
+        : null;
   useEffect(() => {
     if (onAccount && !autoChosen.current && draft.account === null && named) {
       autoChosen.current = true;
@@ -186,7 +197,7 @@ function NewBot({
   const partial = creation?.status === "partial" ? creation : null;
   // Finish and a check after an uncertain Create use the original creation plan.
   const canGoBack = !partial && !creation?.uncertain;
-  const foot = newBotFoot(creation, working, problem === "create", admin && !!plan && hasJob);
+  const foot = newBotFoot(creation, working, problem === "create", admin && !!plan && hasJob, on);
   const live = () => {
     const now = client.store.get().connection;
     return active.current && now.status === "connected" && now.canAdmin && sameStamp(stamp, now);
@@ -204,7 +215,7 @@ function NewBot({
     handledCreation.current = true;
     void send({ type: "dismissBotCreation" }).catch(() => {});
     announce(`Created ${redact(name)}`);
-    onCreated(botId, job ? newBotSetup(botId, job, stamp, automatic) : undefined);
+    onCreated(botId, job ? newBotSetup(botId, job, stamp, automatic, engine === true) : undefined);
   };
   useEffect(() => {
     // Core keeps a settled creation across a reconnect to the same gateway.
@@ -384,7 +395,8 @@ function NewBot({
             {onAccount ? (
               <>
                 <Txt style={{ textAlign: "center" }}>
-                  Choose the account {redact(name)} runs on. The sign-in stays on your gateway.
+                  Choose the account {redact(name)} runs on.
+                  {on === undefined && " The sign-in stays on your gateway."}
                 </Txt>
                 <View
                   accessibilityRole="radiogroup"
@@ -393,7 +405,11 @@ function NewBot({
                 >
                   {failed ? (
                     <>
-                      <Txt>Couldn't load the gateway's accounts.</Txt>
+                      <Txt>
+                        {on === undefined
+                          ? "Couldn't load the gateway's accounts."
+                          : `Couldn't load the accounts on ${on}.`}
+                      </Txt>
                       <Button label="Try again" onPress={refresh} />
                     </>
                   ) : !ready ? (
@@ -405,7 +421,7 @@ function NewBot({
                       <View style={{ gap: 4 }}>
                         <Txt color="text-muted">No accounts yet</Txt>
                         <Txt size={13} color="text-muted" testID="new-bot-no-accounts-pointer">
-                          {NO_ACCOUNTS_POINTER}
+                          {on === undefined ? NO_ACCOUNTS_POINTER : noAccountsOn(on)}
                         </Txt>
                       </View>
                       <Button
@@ -417,33 +433,37 @@ function NewBot({
                       />
                     </>
                   ) : null}
-                  {accountGroups(shared, false).map((group) => (
-                    <View key={group.title} style={{ gap: 4 }}>
-                      <Txt accessibilityRole="header" size={13} color="text-muted">
-                        {group.title}
-                      </Txt>
-                      {group.accounts.map((account) => {
-                        const { label, id } = accountParts(account, accounts);
-                        const line = accountLine(account, accounts, bots, Date.now());
-                        return radio(
-                          account.id,
-                          redact(
-                            [providerName(account.provider), label].filter(Boolean).join(" · "),
-                          ),
-                          redact(
-                            [line.kind, line.state?.word, line.users].filter(Boolean).join(" · "),
-                          ),
-                          id ? redact(id) : undefined,
-                          line.state?.word,
-                        );
-                      })}
+                  {accountGroups(shared, false)
+                    .filter((group) => on === undefined || group.title !== "Added on the gateway")
+                    .map((group) => (
+                      <View key={group.title} style={{ gap: 4 }}>
+                        <Txt accessibilityRole="header" size={13} color="text-muted">
+                          {group.title}
+                        </Txt>
+                        {group.accounts.map((account) => {
+                          const { label, id } = accountParts(account, accounts);
+                          const line = accountLine(account, accounts, bots, Date.now());
+                          return radio(
+                            account.id,
+                            redact(
+                              [providerName(account.provider), label].filter(Boolean).join(" · "),
+                            ),
+                            redact(
+                              [line.kind, line.state?.word, line.users].filter(Boolean).join(" · "),
+                            ),
+                            id ? redact(id) : undefined,
+                            line.state?.word,
+                          );
+                        })}
+                      </View>
+                    ))}
+                  {on === undefined && (
+                    <View style={{ marginTop: 12 }}>
+                      {radio(GATEWAY_CHOICE, "Let the gateway choose", gatewayDetail)}
                     </View>
-                  ))}
-                  <View style={{ marginTop: 12 }}>
-                    {radio(GATEWAY_CHOICE, "Let the gateway choose", gatewayDetail)}
-                  </View>
+                  )}
                 </View>
-                {named && named === draft.account && (
+                {on === undefined && named && named === draft.account && (
                   <Txt size={13} color="text-muted">
                     Chosen because the gateway's default model names it.
                   </Txt>
@@ -526,7 +546,9 @@ function NewBot({
                 />
               </ClockRow>
             ) : !same ? (
-              <Txt color="text-muted">Reopen New bot to use this gateway. Your draft is kept.</Txt>
+              <Txt color="text-muted">
+                {`Reopen New bot to use ${on ?? "this gateway"}. Your draft is kept.`}
+              </Txt>
             ) : admin && granted ? (
               <Txt accessibilityLiveRegion="polite">
                 Admin access granted. You can change this now.
@@ -583,11 +605,17 @@ function NewBot({
                     onPress={() => void create()}
                   />
                 )}
-                {draft.account === null && !foot.busy && (
-                  <Txt size={13} color="text-muted" style={{ textAlign: "center" }}>
-                    Choose an account, or let the gateway choose.
-                  </Txt>
-                )}
+                {draft.account === null &&
+                  !foot.busy &&
+                  (on === undefined || shared.length > 0) && (
+                    <Txt size={13} color="text-muted" style={{ textAlign: "center" }}>
+                      {on === undefined
+                        ? "Choose an account, or let the gateway choose."
+                        : answering.length === 0
+                          ? noAccountsOn(on)
+                          : "Choose an account."}
+                    </Txt>
+                  )}
               </>
             )}
           </View>

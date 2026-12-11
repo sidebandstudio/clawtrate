@@ -40,9 +40,17 @@ export const SYSTEMD_UNIT = "clawtrate-engine.service";
 export const SERVICE_LOG = "service.log";
 /**
  * Set to `1` by our own unit and by nothing else: how `serve` knows it runs under the service. It
- * is ours, not copied from the person's environment, of which only `HOME` and `PATH` are kept.
+ * is ours, not copied from the person's environment, of which only `HOME`, `PATH` and
+ * `CARRIED_ENV` are kept.
  */
 export const SERVICE_ENV = "CLAWTRATE_ENGINE_SERVICE";
+/**
+ * The variables that say where the person keeps the homes bots are brought over from, copied into
+ * the unit when they are set where `install` runs, so the service's engine finds the same homes.
+ * Nothing else of the environment is copied. One that is not an absolute folder once a leading
+ * `~/` is made the person's home is left out, and `install` says so; it never fails over one.
+ */
+export const CARRIED_ENV = ["OPENCLAW_STATE_DIR", "OPENCLAW_WORKSPACE_DIR", "HERMES_HOME"] as const;
 /** Past this size, the log is moved aside when `serve` starts under the service. */
 export const SERVICE_LOG_LIMIT = 10 * 1024 * 1024;
 /** A unit larger than this is not one of ours. */
@@ -72,17 +80,30 @@ export const MAX_SERVICE_OUTPUT = 64 * 1024;
 
 /**
  * Runs `command`, never through a shell, and gives how it ended. One that runs past `deadline` or
- * prints past `limit` is ended through its own handle, and gives a null code and why.
+ * prints past `limit` is ended through its own handle, and gives a null code and why. With `env`,
+ * the program has that environment alone, and is looked for on its `PATH`.
  */
 export function runBounded(
   command: readonly string[],
-  { deadline = SERVICE_COMMAND_MS, limit = MAX_SERVICE_OUTPUT } = {},
+  {
+    deadline = SERVICE_COMMAND_MS,
+    limit = MAX_SERVICE_OUTPUT,
+    env,
+    cwd,
+  }: {
+    deadline?: number;
+    limit?: number;
+    env?: Readonly<Record<string, string>>;
+    cwd?: string;
+  } = {},
 ): Promise<ServiceRun> {
   const program = command[0]!;
   return new Promise((resolve) => {
     const child = spawn(program, command.slice(1), {
       stdio: ["ignore", "pipe", "pipe"],
       shell: false,
+      ...(env !== undefined && { env }),
+      ...(cwd !== undefined && { cwd }),
     });
     const kept = { stdout: [] as Buffer[], stderr: [] as Buffer[] };
     let size = 0;
@@ -150,6 +171,8 @@ export interface ServiceOptions {
   version: string;
   /** The `PATH` the command was run with: the service finds the agents' programs through it. */
   path: string;
+  /** The environment the command was run with: only `CARRIED_ENV` is read from it. */
+  env: Readonly<Record<string, string | undefined>>;
   /** Where the unit is kept: `~/Library/LaunchAgents` on macOS, `~/.config/systemd/user` on Linux. */
   unitFolder: string;
   uid: number;
@@ -167,6 +190,8 @@ interface UnitValues {
   personHome: string;
   path: string;
   log: string;
+  /** Each of `CARRIED_ENV` that is set, in that order, with its value. */
+  carried: readonly (readonly [string, string])[];
 }
 
 interface System {
@@ -262,7 +287,7 @@ function macSystem(folder: string, uid: number): System {
   return {
     file,
     marker,
-    render: ({ program, personHome, path, log }) =>
+    render: ({ program, personHome, path, log, carried }) =>
       [
         `<?xml version="1.0" encoding="UTF-8"?>`,
         `<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">`,
@@ -283,6 +308,10 @@ function macSystem(folder: string, uid: number): System {
         `    <string>${xml(path)}</string>`,
         `    <key>${SERVICE_ENV}</key>`,
         `    <string>1</string>`,
+        ...carried.flatMap(([name, value]) => [
+          `    <key>${name}</key>`,
+          `    <string>${xml(value)}</string>`,
+        ]),
         `  </dict>`,
         `  <key>WorkingDirectory</key>`,
         `  <string>${xml(personHome)}</string>`,
@@ -357,7 +386,7 @@ function linuxSystem(folder: string): System {
   return {
     file,
     marker,
-    render: ({ program, personHome, path, log }) =>
+    render: ({ program, personHome, path, log, carried }) =>
       [
         marker,
         "[Unit]",
@@ -371,6 +400,7 @@ function linuxSystem(folder: string): System {
         `Environment=${systemdValue(`HOME=${personHome}`)}`,
         `Environment=${systemdValue(`PATH=${path}`)}`,
         `Environment=${systemdValue(`${SERVICE_ENV}=1`)}`,
+        ...carried.map(([name, value]) => `Environment=${systemdValue(`${name}=${value}`)}`),
         `ExecStart=${[systemdProgram(program[0]!), ...program.slice(1).map(systemdWord)].join(" ")}`,
         "Restart=always",
         "RestartSec=5",
@@ -543,6 +573,32 @@ export function stableProgram(
   return { node: join(named, "node"), entry: join(named, "engine.mjs"), current: true };
 }
 
+/** The service of a packaged engine: the home it serves, and its restart. */
+export interface PackagedService {
+  home: string;
+  /** Stops the service and starts it again, as `install` does after an update. */
+  restart(): Promise<void>;
+}
+
+/**
+ * The service installed for the packaged engine at `root`: a unit of ours whose program is
+ * `<root>/current/lib/node`. Undefined when there is none, or it runs another program.
+ */
+export function packagedService(
+  options: Pick<ServiceOptions, "platform" | "unitFolder" | "uid" | "starter">,
+  root: string,
+): PackagedService | undefined {
+  const { platform, unitFolder, uid, starter } = options;
+  if (platform !== "darwin" && platform !== "linux") return undefined;
+  const system = platform === "darwin" ? macSystem(unitFolder, uid) : linuxSystem(unitFolder);
+  const found = readUnit(system);
+  const program = found.kind === "ours" ? found.program : undefined;
+  if (program === undefined || program[0] !== join(root, CURRENT_LINK, "lib", "node")) {
+    return undefined;
+  }
+  return { home: program.at(-1)!, restart: () => runAll(starter, system.restart, system.file) };
+}
+
 const shown = (program: readonly string[]): string =>
   program.map((word) => (/[\s"'\\$]/.test(word) ? JSON.stringify(word) : word)).join(" ");
 
@@ -685,6 +741,41 @@ export async function runService(options: ServiceOptions): Promise<void> {
   return status(options, system, found, home, repair, json);
 }
 
+/**
+ * Each of `CARRIED_ENV` set in `env`, with its value, a leading `~/` (or `~` alone) made the
+ * person's home, as a shell that quoted it never did; and the names of the ones left out, which
+ * are still not an absolute path of printable characters. The service runs without those, as it
+ * did before any was carried.
+ */
+function carriedEnv(
+  env: Readonly<Record<string, string | undefined>>,
+  personHome: string,
+): { carried: (readonly [string, string])[]; left: string[] } {
+  const carried: (readonly [string, string])[] = [];
+  const left: string[] = [];
+  for (const name of CARRIED_ENV) {
+    const given = env[name];
+    if (given === undefined || given === "") continue;
+    const value =
+      given === "~"
+        ? personHome
+        : given.startsWith("~/")
+          ? join(personHome, given.slice(2))
+          : given;
+    const printable = [...value].every((char) => {
+      const code = char.codePointAt(0) as number;
+      return code >= 0x20 && code !== 0x7f && (code < 0x80 || code > 0x9f);
+    });
+    if (value.startsWith("/") && printable) carried.push([name, value]);
+    else left.push(name);
+  }
+  return { carried, left };
+}
+
+/** The line `install` prints for the variables it left out of the unit. */
+export const notCarriedLine = (names: readonly string[]): string =>
+  `Not carried into the service, as not an absolute folder: ${names.join(", ")}.`;
+
 /** `value` as one word a shell reads back as it is. */
 const shellWord = (value: string): string =>
   /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
@@ -727,12 +818,16 @@ async function install(
   }
   const refused = options.platform === "linux" ? systemdProgramRefused(node) : undefined;
   if (refused !== undefined) throw new Refusal(refused, "unit-value");
-  const text = system.render({ program, personHome, path, log });
+  const { carried, left } = carriedEnv(options.env, personHome);
+  const text = system.render({ program, personHome, path, log, carried });
+  // Said once, before anything else: in `--json`, as `notCarried`.
+  const notCarried = left.length === 0 ? {} : { notCarried: left };
+  if (left.length > 0 && !json) options.stdout.write(`${notCarriedLine(left)}\n`);
   if (found.kind === "other") throw leftAlone(system, found.what);
   const ask = () => answering(options, home);
   const stateNow = async () => system.stateOf(await starter(system.state));
   const finish = (first: string): Promise<void> =>
-    finishInstall(options, system, { home, homeFlag, json }, first);
+    finishInstall(options, system, { home, homeFlag, json }, first, notCarried);
   if (found.kind === "ours" && found.text === text) {
     // The same unit: started when the system has not loaded it or it is not running.
     const state = await stateNow();
@@ -762,6 +857,7 @@ async function install(
               running: true,
               unit: system.file,
               ...(lingering !== undefined && lingerJson(options.user, lingering)),
+              ...notCarried,
             })
           : [
               `The engine is already installed as a service, in ${system.file}, and the system says it is running.`,
@@ -817,6 +913,7 @@ async function finishInstall(
   system: System,
   { home, homeFlag, json }: Omit<InstallHome, "moves">,
   first: string,
+  notCarried: { notCarried?: string[] },
 ): Promise<void> {
   const lingering = options.platform === "linux" ? await lingeringTried(options) : undefined;
   if (json) {
@@ -827,6 +924,7 @@ async function finishInstall(
         running,
         unit: system.file,
         ...(lingering !== undefined && lingerJson(options.user, lingering)),
+        ...notCarried,
       }),
     );
     return;

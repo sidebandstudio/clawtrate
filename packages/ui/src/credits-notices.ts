@@ -30,14 +30,14 @@ export const CREDITS_SECTIONS: readonly CreditGroup[] = [
         url: "https://github.com/openclaw/openclaw",
         license: "MIT",
         credit:
-          "The OpenClaw Foundation builds the agent gateway Clawtrate connects to, the official gateway client and protocol packages, and the macOS computer-use and view-only RFB code ported into Clawtrate. Clawtrate is an independent project and is not affiliated with OpenClaw.",
+          "The OpenClaw Foundation builds OpenClaw. Clawtrate brings bots over from it, and includes its gateway client and protocol packages and the macOS computer-use and view-only RFB code ported into Clawtrate. Clawtrate is an independent project and is not affiliated with OpenClaw.",
       },
       {
         name: "T3 Code",
         url: "https://github.com/pingdotgg/t3code",
         license: "MIT",
         credit:
-          "T3 Tools Inc. builds T3 Code, which Clawtrate integrates with optionally through the gateway, and authored the DPoP register-proof code, thread title regeneration rules, and T3 Code card mark ported into Clawtrate.",
+          "T3 Tools Inc. builds T3 Code, and authored the DPoP register-proof code, thread title regeneration rules, and T3 Code card mark ported into Clawtrate.",
       },
     ],
   },
@@ -49,7 +49,7 @@ export const CREDITS_SECTIONS: readonly CreditGroup[] = [
         url: "https://github.com/novnc/noVNC",
         license: "MPL-2.0",
         credit:
-          "The noVNC authors build the VNC viewer used to watch and control a gateway's computer on desktop and iPhone, including its bundled DES cipher attributions (AT&T Laboratories Cambridge, Widget Workshop / Dave Zimmerman, Jef Poskanzer) and pako (Vitaly Puzrin, MIT).",
+          "The noVNC authors build the VNC viewer used to watch and control a computer from the desktop and iPhone apps, including its bundled DES cipher attributions (AT&T Laboratories Cambridge, Widget Workshop / Dave Zimmerman, Jef Poskanzer) and pako (Vitaly Puzrin, MIT).",
       },
       {
         name: "pdf.js",
@@ -193,6 +193,16 @@ export const DESKTOP_NOTICES: readonly ShippedNotice[] = [
     text: 'MIT License\n\nCopyright (c) 2025-2026 T3 Tools Inc.\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the "Software"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.',
   },
   {
+    name: "Rune Icons: server, laptop and plus (ported code)",
+    category: "ported",
+    license: "Apache-2.0",
+    sourceUrl: "https://github.com/Runeicons/runeicons",
+    packages: [
+      "packages/ui/src/setup/machine-icons.tsx (public/normal/code/server.svg, public/normal/gadgets/laptop.svg, public/normal/indicators/plus.svg (commit 0da26cdcd739))",
+    ],
+    text: "packages/ui/src/setup/machine-icons.tsx draws three of Rune Icons' outline icons (public/normal/code/server.svg, public/normal/gadgets/laptop.svg and public/normal/indicators/plus.svg at commit 0da26cdcd739), their paths unchanged and their stroke scaled to the app's. Rune Icons publishes its icons under the Apache License 2.0 (its LICENSE, Part 1). Built with Rune Icons by the Rune Icons Team (https://runeicons.com).",
+  },
+  {
     name: "T3 Code logo (T3 Code)",
     category: "logos",
     license: "MIT",
@@ -221,6 +231,48 @@ export const DESKTOP_NOTICES: readonly ShippedNotice[] = [
     text: "Simple Icons distributes its icon paths under CC0 1.0, except where an upstream mark carries its own terms (MiniMax, recorded in simple-icons PR 13982). Brand marks remain trademarks of their respective owners.",
   },
   {
+    name: "Claude Code logo, from Rune Icons (Claude Code)",
+    category: "logos",
+    license: "MIT",
+    sourceUrl: "https://github.com/Runeicons/runeicons",
+    text: "Rune Icons lists this logo as published under MIT (constants/brand-logos.ts). It is not covered by Rune Icons' own licence, and it remains a mark of its owner, shown only to identify the program.",
+  },
+  {
+    name: "Codex logo, from Rune Icons (Codex)",
+    category: "logos",
+    license: "MIT",
+    sourceUrl: "https://github.com/Runeicons/runeicons",
+    text: "Rune Icons lists this logo as published under MIT (constants/brand-logos.ts). It is not covered by Rune Icons' own licence, and it remains a mark of its owner, shown only to identify the program.",
+  },
+  {
+    name: "Hermes logo, from Rune Icons (Hermes)",
+    category: "logos",
+    license: "MIT",
+    sourceUrl: "https://github.com/Runeicons/runeicons",
+    text: "Rune Icons lists this logo as published under MIT (constants/brand-logos.ts). It is not covered by Rune Icons' own licence, and it remains a mark of its owner, shown only to identify the program.",
+  },
+  {
+    name: "Tailscale logo, from Rune Icons (Tailscale)",
+    category: "logos",
+    license: "CC0 1.0",
+    sourceUrl: "https://github.com/Runeicons/runeicons",
+    text: "Rune Icons lists this logo as published under CC0 1.0 (constants/brand-logos.ts). It is not covered by Rune Icons' own licence, and it remains a mark of its owner, shown only to identify the program.",
+  },
+  {
+    name: "Anthropic logo, from Rune Icons (Anthropic)",
+    category: "logos",
+    license: "CC0 1.0",
+    sourceUrl: "https://github.com/Runeicons/runeicons",
+    text: "Rune Icons lists this logo as published under CC0 1.0 (constants/brand-logos.ts). It is not covered by Rune Icons' own licence, and it remains a mark of its owner, shown only to identify the program.",
+  },
+  {
+    name: "OpenClaw logo (OpenClaw)",
+    category: "logos",
+    license: "MIT",
+    sourceUrl: "https://github.com/openclaw/openclaw",
+    text: 'MIT License\n\nCopyright (c) 2026 OpenClaw Foundation\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the "Software"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.',
+  },
+  {
     name: "Figtree (@fontsource-variable/figtree 5.3.0)",
     category: "fonts",
     license: "OFL-1.1",
@@ -240,6 +292,13 @@ export const DESKTOP_NOTICES: readonly ShippedNotice[] = [
     license: "MIT and Chromium open-source licenses",
     sourceUrl: "https://github.com/electron/electron",
     text: "The desktop app runs on Electron (MIT, Copyright (c) Electron contributors) and Chromium, with Squirrel.Mac for macOS updates. Packaged builds include LICENSE.electron.txt and LICENSES.chromium.html beside the app binary.",
+  },
+  {
+    name: "libatomic, the GCC runtime library",
+    category: "runtime",
+    license: "GPL-3.0-or-later WITH GCC-exception-3.1",
+    sourceUrl: "https://gcc.gnu.org/",
+    text: "The engine's Linux packages (linux-x64 and linux-arm64) carry lib/libatomic.so.1, which their Node.js needs, from Ubuntu 22.04's libatomic1 package (gcc-12 12-20220319-1ubuntu1). libatomic is part of GCC, Copyright (C) Free Software Foundation, Inc., licensed under the GNU General Public License version 3 or later with version 3.1 of the GCC Runtime Library Exception. The package's copyright file ships beside it as LICENSES/libatomic-copyright, and the GNU General Public License version 3 it names as LICENSES/GPL-3.",
   },
   {
     name: "pdf.js (pdfjs-dist 6.5.438)",

@@ -1,0 +1,346 @@
+// The words of "Where your bots live": the first run's machines, adding one over SSH, its setup
+// and what stopped it. A run's results reach the page only as these lines: each is chosen by a
+// result's `state` (and `at`), and takes nothing of the result's but the machine's name, the SSH
+// user it was reached as, and the two commands the package builds (`runOnce`, `lingerCommand`).
+// `here` is this computer as the app says it: "this Mac", or "this PC".
+import type { MachineCall, MachineResult, MachineRun } from "@clawtrate/core";
+
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+export const MACHINE_WORDS = {
+  welcome: "Welcome to Clawtrate",
+  lead: "Your bots work around the clock on a machine you choose, with the Claude Code or Codex you already have.",
+  part: "Where your bots live",
+  more: "You can add more later.",
+  choose: (name: string) => `Use ${name}`,
+  found: (from: readonly string[]) =>
+    from.includes("ssh") && from.includes("tailscale")
+      ? "Found on your Tailscale and in your SSH settings"
+      : from.includes("tailscale")
+        ? "Found on your Tailscale"
+        : "Found in your SSH settings",
+  here: (here: string) => sentence(here),
+  hereLine: (here: string) => `Ready now. Bots work while ${here} is on.`,
+  windows: "Clawtrate can't run bots on Windows yet.",
+  another: "Another machine",
+  anotherLine: "A server or another computer, over SSH or with a setup code",
+  skip: "Skip for now",
+  start: "Start",
+  // The first launch of an install that connected to an OpenClaw gateway, in place of the welcome.
+  gatewayTitle: "Clawtrate now runs your bots itself",
+  gatewayLead: "Bring your bots over with their chats. Your OpenClaw stays as it is.",
+  gatewayInfo: (version: string, until: string) =>
+    `Clawtrate no longer connects to an OpenClaw gateway. It runs your bots itself, with the Claude Code or Codex you have. Bringing bots over only reads OpenClaw, so your gateway and its bots keep running there until you stop them. Clawtrate ${version} still connects to an OpenClaw gateway, and stays available until ${until}.`,
+  gatewayDownload: (version: string) => `Download ${version}`,
+  /** The row of the machine the gateway ran on, first. */
+  gatewayHere: "Your OpenClaw gateway is here. Ready now.",
+  gatewayThere: "Your OpenClaw gateway is here.",
+  // Add a machine.
+  addTitle: "Add a machine",
+  addLede: "The name you use with ssh, like homelab or you@server.example.com.",
+  add: "Add",
+  setupCode: "Have a setup code?",
+  addFine: "Clawtrate uses your own SSH setup and keeps no keys or passwords.",
+  badName: "That isn't a name ssh can use. Try one like homelab or you@server.example.com.",
+  runsWindows: (name: string) => `${name} runs Windows. Clawtrate can't run bots on Windows yet.`,
+  // Setup, a step at a time.
+  step: (n: number) => `Step ${n} of 4`,
+  /** Each step's title before it starts, while it runs, and once it is done. */
+  steps: (name: string, here: string) => [
+    { later: "Connect over SSH", now: "Connecting over SSH…", done: "Connected over SSH" },
+    {
+      later: `Install Clawtrate on ${name}`,
+      now: `Installing Clawtrate on ${name}…`,
+      done: `Installed on ${name}`,
+    },
+    { later: "Keep it running", now: "Setting it to keep running…", done: "Set to keep running" },
+    {
+      later: `Connect ${here}`,
+      now: `Connecting ${here}…`,
+      done: `${sentence(here)} is connected`,
+    },
+  ],
+  connectingLine: "With your own SSH setup.",
+  connectedLine: (user: string) => `As ${user}, with your own SSH setup.`,
+  installingLine: "In your own folder there. Nothing needs admin rights.",
+  showRuns: "Show what runs",
+  keepRunningLine: (name: string) => `It starts with ${name} and keeps going.`,
+  phone: "Where Tailscale is on, your phone can reach it too.",
+  noSession: (name: string) => `Set up. It starts each time you sign in on ${name}.`,
+  leave: "You can leave this page. Setup carries on.",
+  tryAgain: "Try again",
+  installAgain: "Install again",
+  // Ready, on a Linux machine whose bots would stop at sign-out.
+  ready: (name: string) => `${name} is ready`,
+  linger: (name: string) =>
+    `Your bots there stop when you sign out of ${name}, and ${name} didn't let Clawtrate change that. To keep them running, run this once on ${name}:`,
+  // What stopped a run: one line, then the one thing to do.
+  check: "Check that ",
+  worksThen: " works in Terminal, then press Try again.",
+  pressTryAgain: "Press Try again.",
+  thenTryAgain: "Then press Try again.",
+  hostUnknown: (name: string) => `${name} isn't one of your known SSH hosts yet.`,
+  hostUnknownLine: "Run this once in Terminal and accept it, then press Try again.",
+  signInFailed: (name: string) => `Couldn't sign in to ${name} over SSH.`,
+  unreachable: (name: string) => `Can't reach ${name}.`,
+  checkOnline: (name: string) => `Check the name, and that ${name} is on and online.`,
+  checkTailscale: (name: string) => `Check that ${name} is on and connected to Tailscale.`,
+  sshFailed: "Clawtrate couldn't use your SSH setup.",
+  rootTitle: "Clawtrate doesn't run bots as root.",
+  rootLine: (name: string) => `Sign in to ${name} as your own user, or add one.`,
+  keyNotKept: (name: string) => `Can't check ${name}'s key`,
+  keyNotKeptLine: (name: string) =>
+    `Your SSH settings skip the key check for ${name}. Clawtrate always checks, so it can't add it yet.`,
+  keyNotKeptInfo: (name: string) =>
+    `This happens with virtual machines on this computer that are set up to trust any key. Turn the check on for ${name} in your SSH settings and keep its key, then try again.`,
+  unsupported: (name: string) => `Clawtrate can't run bots on ${name}'s system yet.`,
+  /** The systems the engine has a program for, as the package's `TARGETS`, `MACOS_OLDEST` and `GLIBC_OLDEST` say. */
+  systems:
+    "Clawtrate runs on Macs with Apple silicon or Intel and macOS 13.5 or newer, and on 64-bit Linux (Intel or AMD, or Arm) with glibc 2.28 or newer.",
+  lookFailed: (name: string) => `Couldn't tell what ${name} runs.`,
+  lookFailedInfo: (name: string) =>
+    `This can happen when a sign-in script on ${name} prints text. `,
+  printsNothing: " should print nothing.",
+  noDownload: (name: string) => `${name} can't reach Clawtrate's download.`,
+  noDownloadLine: (name: string) =>
+    `Check that ${name} can reach the internet, then press Try again.`,
+  checksum: (name: string) =>
+    `The download on ${name} wasn't the right file, so Clawtrate didn't install it.`,
+  checksumInfo: "Nothing was kept. A network that changes downloads can cause this.",
+  installFailed: (name: string) => `Couldn't install Clawtrate on ${name}.`,
+  noPackage: "This build of Clawtrate can't set up other machines.",
+  keepRunningFailed: (name: string) =>
+    `Clawtrate is on ${name} but won't start again by itself after a restart.`,
+  notInstalled: (name: string) => `Clawtrate isn't installed on ${name} any more.`,
+  notRunningTitle: (name: string) => `Clawtrate isn't running on ${name}.`,
+  notRunningLine: "Press Try again to start it there.",
+  startingUp: (name: string) =>
+    `Check that ${name} has finished starting up, then press Try again.`,
+  signInThere: (name: string) =>
+    `It starts when you sign in on ${name}. Sign in there, then press Try again.`,
+  connectFailed: (here: string, name: string) => `Couldn't connect ${here} to ${name}.`,
+  couldntSetUp: (name: string) => `Couldn't set up ${name}.`,
+} as const;
+
+const W = MACHINE_WORDS;
+
+/** The steps, in the package's order (`StepId`). */
+export const MACHINE_STEPS = ["connected", "installing", "keep-running", "connect"] as const;
+
+/** A part of a stop's line: words, or the machine's command to run in Terminal, in its face. */
+export type LinePart = string | { command: string };
+
+/** What a stopped run says: its one line, then the one thing to do. */
+export type StopWords = {
+  title: string;
+  line?: LinePart[];
+  /** A command to run once, with Copy. */
+  code?: string;
+  /** The explanation behind an "i". */
+  info?: LinePart[];
+  button?: "tryAgain" | "installAgain";
+  /** "Show what runs" stays open below, for this step. */
+  shown?: string;
+  /**
+   * Said under Add a machine's field instead, where another name can be typed: `refused`, a name
+   * ssh can't use; `said`, a machine Clawtrate can't run bots on, which isn't a wrong name.
+   */
+  field?: "refused" | "said";
+};
+
+/** The package's word in `at`, when a result has one. */
+const atOf = (result: MachineResult) => {
+  const at = (result as { at?: unknown }).at;
+  return typeof at === "string" ? at : null;
+};
+
+/** Each call's results that let a run go on. */
+const ON: Record<MachineCall, readonly string[]> = {
+  reach: ["reached"],
+  look: ["ready-to-install", "installed"],
+  install: ["installed"],
+  keepRunning: ["running", "no-session"],
+  connect: ["connected"],
+};
+const CALLS: readonly MachineCall[] = ["reach", "look", "install", "keepRunning", "connect"];
+
+/** The result a stopped run stopped at, when one did. */
+export function stoppedAt(run: MachineRun): { call: MachineCall; result: MachineResult } | null {
+  for (const call of CALLS) {
+    const result = run.results[call];
+    if (result !== undefined && !ON[call].includes(result.state)) return { call, result };
+  }
+  return null;
+}
+
+/** What a run that stopped says when the table has no line for why: it couldn't set it up. */
+export const unknownStop = (name: string): StopWords => ({
+  title: W.couldntSetUp(name),
+  line: [W.pressTryAgain],
+  button: "tryAgain",
+});
+
+/**
+ * The desk's words for the result a run stopped at; `unknownStop`'s for a state the table has none
+ * for. `tailscale`: the name is one ssh reaches over Tailscale.
+ */
+export function stopWords(
+  run: MachineRun,
+  stop: { call: MachineCall; result: MachineResult },
+  here: string,
+  tailscale: boolean,
+): StopWords {
+  const { name } = run;
+  const { call, result } = stop;
+  const ssh = { command: `ssh ${name}` };
+  const tryAgain = { button: "tryAgain" } as const;
+  const notRunning = W.notRunningTitle(name);
+  switch (result.state) {
+    case "bad-name":
+      return { title: W.badName, field: "refused" };
+    case "windows":
+      return { title: W.runsWindows(name), field: "said" };
+    case "root":
+      return { title: W.rootTitle, line: [W.rootLine(name)] };
+    case "host-unknown": {
+      const runOnce = (result as { runOnce?: unknown }).runOnce;
+      return {
+        title: W.hostUnknown(name),
+        line: [W.hostUnknownLine],
+        ...(typeof runOnce === "string" ? { code: runOnce } : {}),
+        ...tryAgain,
+      };
+    }
+    case "sign-in-failed":
+      return { title: W.signInFailed(name), line: [W.check, ssh, W.worksThen], ...tryAgain };
+    case "unreachable":
+      return {
+        title: W.unreachable(name),
+        line: [tailscale ? W.checkTailscale(name) : W.checkOnline(name), " ", W.thenTryAgain],
+        ...tryAgain,
+      };
+    case "ssh-failed":
+      return { title: W.sshFailed, line: [W.check, ssh, W.worksThen], ...tryAgain };
+    case "key-not-kept":
+      return {
+        title: W.keyNotKept(name),
+        line: [W.keyNotKeptLine(name)],
+        info: [W.keyNotKeptInfo(name)],
+        ...tryAgain,
+      };
+    case "unsupported-system":
+      return { title: W.unsupported(name), info: [W.systems] };
+    case "look-failed":
+      return {
+        title: W.lookFailed(name),
+        line: [W.pressTryAgain],
+        info: [W.lookFailedInfo(name), { command: `ssh ${name} true` }, W.printsNothing],
+        ...tryAgain,
+      };
+    case "no-download":
+      return { title: W.noDownload(name), line: [W.noDownloadLine(name)], ...tryAgain };
+    case "checksum-mismatch":
+      return {
+        title: W.checksum(name),
+        line: [W.pressTryAgain],
+        info: [W.checksumInfo],
+        ...tryAgain,
+      };
+    case "install-failed":
+      return {
+        title: W.installFailed(name),
+        line: [W.pressTryAgain],
+        shown: "installing",
+        ...tryAgain,
+      };
+    case "no-package":
+      return { title: W.noPackage };
+    case "keep-running-failed":
+      // The package couldn't start it: said as not running, with what to check.
+      if (atOf(result) === "not-running")
+        return { title: notRunning, line: [W.startingUp(name)], ...tryAgain };
+      return { title: W.keepRunningFailed(name), line: [W.pressTryAgain], ...tryAgain };
+    case "not-installed":
+      return { title: W.notInstalled(name), button: "installAgain" };
+    case "not-running":
+      // A Mac with nobody signed in: it starts at the next sign-in there.
+      if (call === "connect" && run.results.keepRunning?.state === "no-session")
+        return { title: notRunning, line: [W.signInThere(name)], ...tryAgain };
+      return { title: notRunning, line: [W.notRunningLine], ...tryAgain };
+    case "connect-failed":
+      return { title: W.connectFailed(here, name), line: [W.pressTryAgain], ...tryAgain };
+    default:
+      return unknownStop(name);
+  }
+}
+
+/**
+ * Settings › Machines on the engine: where the bots live, the other machines, a machine's page and
+ * removing one. `here` is this computer as the app says it.
+ */
+export const MACHINES_WORDS = {
+  name: "Machines",
+  line: "Where your bots live, other machines, and phones",
+  /** What else search finds the section by. */
+  foundBy: ["computer", "machine", "server", "SSH", "phone", "pair", "devices"],
+  yourBots: "Your bots",
+  how: { ssh: "over SSH", tailscale: "over Tailscale", code: "with a setup code" },
+  connected: (how: string) => `Connected · ${how}`,
+  /** The words at a row's end, as the rail says them. */
+  connectedWord: "Connected",
+  notConnected: "Not connected",
+  /** This computer's own line: where the bots live, and where they don't yet. */
+  hereOn: (here: string) => `Bots work while ${here} is on.`,
+  hereOff: (here: string) => `Bots here work while ${here} is on.`,
+  /** Before the line above, while the bots live here and there are none. */
+  noBots: "No bots yet.",
+  /** A machine added over SSH that the app isn't working with, and that didn't let it go. */
+  notInUse: "Not in use",
+  switch: "Switch",
+  add: "Add a machine",
+  addLine: "Over SSH, or with a setup code",
+  phonesLine: (name: string) => `Connect a phone to ${name}`,
+  /** Said as a thing the engine doesn't have yet. */
+  phoneLater: "Connecting a phone",
+  // A phone's code from a machine added over SSH, when its engine made none.
+  noPhone: (name: string) =>
+    `Your phone can't reach ${name} yet. Check that Tailscale is on and signed in on ${name}, then press Try again.`,
+  phoneFailed: "Couldn't make a code for your phone. Press Try again.",
+  details: "Details",
+  endedLine: "It was removed there, or went unused for 30 days.",
+  connectAgain: "Connect again",
+  // Removing a machine added over SSH.
+  removeSsh: (name: string) => `Remove Clawtrate from ${name}…`,
+  removeSshTitle: (name: string) => `Remove Clawtrate from ${name}?`,
+  removeSshLine: (name: string, here: string) =>
+    `Clawtrate stops there and ${here} disconnects. Your bots and their files stay on ${name}. Install again to bring them back.`,
+  remove: "Remove",
+  removing: "Removing…",
+  cancel: "Cancel",
+  removedSsh: (name: string) =>
+    `Removed Clawtrate from ${name}. Your bots and their files stay there.`,
+  lingering: "Lingering stays on. Other programs may use it. To turn it off: ",
+  cantReach: (name: string) => `Couldn't reach ${name} to remove Clawtrate.`,
+  cantRemove: (name: string) =>
+    `Couldn't remove Clawtrate from ${name}. It's still installed there, and your bots keep running.`,
+  tryAgain: "Try again",
+  onlyHere: (here: string) => `Only remove it from ${here}`,
+  onlyHereInfo: (name: string) =>
+    `Clawtrate stays on ${name}. Add it again to remove it from there.`,
+  // Removing a computer added with a setup code.
+  removeCode: (name: string, here: string) => `Remove ${name} from ${here}…`,
+  removeCodeTitle: (name: string, here: string) => `Remove ${name} from ${here}?`,
+  removeCodeLine: (name: string) => `Clawtrate and your bots keep running on ${name}.`,
+  removedCode: (name: string, here: string) => `Removed ${name} from ${here}.`,
+} as const;
+
+/**
+ * What a removal that failed says, by the package's `at`: one it couldn't reach, or gave no answer,
+ * claims nothing of what is still there.
+ */
+export const removeFailed = (result: MachineResult, name: string) => {
+  const at = atOf(result);
+  return at === "reach" || at === "no-answer"
+    ? MACHINES_WORDS.cantReach(name)
+    : MACHINES_WORDS.cantRemove(name);
+};

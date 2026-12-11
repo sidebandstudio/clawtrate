@@ -100,6 +100,7 @@ import { ChatBackdrop } from "../components/ChatBackdrop.tsx";
 import { chatReadingTop, compactChatHeader } from "../presentation/chat-header-layout.ts";
 import { Outgoing } from "../components/Outgoing.tsx";
 import { useShelf, type Shelf } from "../components/Shelf.ts";
+import { EngineLine } from "../components/EngineLine.tsx";
 import { GatewayEvent } from "../components/GatewayEvent.tsx";
 import { DraftCard } from "../components/DraftCard.tsx";
 import { MessagedCard, type OpenTarget } from "../components/MessagedCard.tsx";
@@ -175,6 +176,7 @@ import {
 } from "../presentation/strip.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { liveFlags } from "../../../../packages/ui/src/live-flags.ts";
+import { engineMachine } from "../../../../packages/ui/src/format.ts";
 import { replyCount } from "../presentation/reply-thread.ts";
 import {
   chatFaceEnding,
@@ -237,6 +239,13 @@ function redactRow(
   if (row.kind === "event" && row.eventText !== undefined)
     return { ...row, text: redact(row.text), eventText: redact(row.eventText) };
   if (row.kind === "running") return { ...row, text: redact(row.text), name: redact(row.name) };
+  if (row.kind === "engine-line")
+    return {
+      ...row,
+      before: redact(row.before),
+      path: row.path && redact(row.path),
+      after: redact(row.after),
+    };
   if (row.kind === "ending")
     return { ...row, lead: redact(row.lead), text: redact(row.text), lines: redact(row.lines) };
   // The reason scrubbed before it is cut, so no cut leaves part of a credential; core may have cut
@@ -703,6 +712,8 @@ function RowView({
           {row.text}
         </Txt>
       );
+    case "engine-line":
+      return <EngineLine words={row} />;
     case "event":
       return (
         <GatewayEvent
@@ -885,6 +896,8 @@ export function Chat({
   const { send, redact, redactExcerpt = redact, readOn } = runtime;
   const { c } = useTheme();
   const transcript = state.transcripts[task.key];
+  // On the engine, its machine's name, said where the gateway was.
+  const machine = engineMachine(state.connection);
   // Each row scrubbed once for the credentials known now, and each row as last drawn: a draw
   // while a reply streams scrubs and draws again only what changed (`presentation/kept.ts`).
   const [scrubbed] = useState(() => createKept<ShownRow, ShownRow>());
@@ -1101,6 +1114,7 @@ export function Chat({
             showThinking: thinkingHere,
             writes: sends,
             bots: state.bots,
+            on: machine,
             modelChanges: visibleChanges,
           }),
           transcript,
@@ -1109,6 +1123,7 @@ export function Chat({
           sends,
           here,
           state.bots,
+          machine,
         ).map((row) =>
           scrubbed(row, generation, [], () => redactRow(row, redact, cards?.ctx, redactExcerpt)),
         ),
@@ -1172,7 +1187,7 @@ export function Chat({
   );
   const running = runningRow?.kind === "activity" ? runningRow.running : runningRow;
   // A failed turn is heard in its card's words, whose reason core may have cut.
-  useRunAnnouncement(bot.name, transcript, redact, redactExcerpt, obscured);
+  useRunAnnouncement(bot.name, transcript, redact, redactExcerpt, obscured, machine);
   const note = refreshNoteShown(state, phase, failed) ? refreshNoteWords(failed) : null;
   // The note is above every row: when it comes, goes or changes, the rows move at the same width,
   // and the reader goes back to the same place as after a change of width. Before the rows

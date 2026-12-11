@@ -19,6 +19,9 @@
 // - permissionMode: the bot never asks (bypassPermissions) unless asking is turned on, which is
 //   Claude Code's own asking mode (default). Only modes Claude Code enforces itself are offered.
 // - canUseTool: installed in every mode, for questions to the person and, when asking, approvals.
+// - hooks: when asking, one in-process hook before each tool is used and before a skill's shell
+//   command runs (`PreToolUse`, `PreSkillShellCommand`), which refuses a change to the bot's own
+//   settings files before any permission rule or mode decides (`Asks.beforeTool`).
 // - stderr: read only to recognise known failures; never passed on.
 // - includePartialMessages: the reply's text arrives as it is written.
 // - resume: the conversation to carry on, when there is one; otherwise Claude Code starts one.
@@ -42,6 +45,7 @@ import { isAbsolute } from "node:path";
 import type {
   CanUseTool,
   EffortLevel,
+  HookCallback,
   ModelInfo,
   Options,
   PermissionMode as ClaudeMode,
@@ -54,6 +58,7 @@ import type {
 import type { NameTaskInput, OpenSessionInput, PermissionMode } from "../adapter.ts";
 import { isProgram, programOnPath, ProgramNotFoundError } from "../find.ts";
 import { namePrompt, type ProgramCall } from "../name.ts";
+import { TOOL_SERVER_NAME } from "../engine-tools.ts";
 
 /** What the adapter uses of the SDK's `Query`. */
 export interface QueryLike extends AsyncIterable<SDKMessage> {
@@ -181,10 +186,12 @@ export function claudeEnv(
 }
 
 /** The name Claude Code knows the bot's tool server by. */
-export const TOOL_SERVER_NAME = "clawtrate";
+export { TOOL_SERVER_NAME };
 
 export interface QueryCallbacks {
   readonly canUseTool: CanUseTool;
+  /** The hook before each tool is used; given only when asking. */
+  readonly beforeTool?: HookCallback;
   readonly stderr: (data: string) => void;
 }
 
@@ -209,6 +216,14 @@ export function queryOptions(
     permissionMode,
     ...(permissionMode === "bypassPermissions" ? { allowDangerouslySkipPermissions: true } : {}),
     canUseTool: callbacks.canUseTool,
+    ...(permissionMode === "default" && callbacks.beforeTool !== undefined
+      ? {
+          hooks: {
+            PreToolUse: [{ hooks: [callbacks.beforeTool] }],
+            PreSkillShellCommand: [{ hooks: [callbacks.beforeTool] }],
+          },
+        }
+      : {}),
     stderr: callbacks.stderr,
     includePartialMessages: true,
     ...(input.resumeSessionId === undefined ? {} : { resume: input.resumeSessionId }),

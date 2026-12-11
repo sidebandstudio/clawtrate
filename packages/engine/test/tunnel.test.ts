@@ -540,6 +540,28 @@ describe("the tunnel's host", () => {
     ownerThere.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
     expect(await ownerThere.next()).toEqual({ t: "refused", reason: "credential" });
   });
+
+  it("says device.paired to the owner for a code redeemed by it, as by any other way in", async () => {
+    const state = stand();
+    const { engine, me } = await engineWith(state);
+    const watcher = await owner(engine.port);
+    watcher.send({ t: "follow", stream: "shell" });
+    while ((await watcher.next()).t !== "shell");
+    await ask(me, "tunnel.on");
+    const made = await ask(me, "device.code.create");
+    const { code, codeId } = made.value as { code: string; codeId: string };
+    const { frame } = await pairThrough(engine.port, code, NAME);
+    const deviceId = (frame as { device: { id: string } }).device.id;
+    let notice = await watcher.next();
+    while (notice.t !== "device.paired") notice = await watcher.next();
+    expect(notice).toEqual({
+      t: "device.paired",
+      codeId,
+      deviceId,
+      name: "Phone",
+      pairedAt: expect.any(Number),
+    });
+  });
 });
 
 describe("one port between starts", () => {

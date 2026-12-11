@@ -363,14 +363,7 @@ export function RunEnding({
     );
   }
   // A message the gateway couldn't run: why, and the ways forward (#663).
-  const error = turnErrorOf(
-    run,
-    ending,
-    transcript,
-    taskKey,
-    bot.name,
-    connection?.engine === true,
-  );
+  const error = turnErrorOf(run, ending, transcript, taskKey, bot.name, connection ?? undefined);
   // A turn the engine's agent wouldn't run on its model, effort or speed: the engine's words, once.
   const refused = connection?.engine === true && run.error?.kind === "model-refused";
   const { notRun, repeated, cause, title, reason, details, resentAway, ...planned } = refused
@@ -470,6 +463,12 @@ export function RunEnding({
     Boolean(openHelp) &&
     !run.retryGatewayChanged &&
     (ending.kind === "not-run" || ending.kind === "failed" || ending.kind === "gateway-timeout");
+  const helpButton = helpable && (
+    <GetHelpButton
+      subject={{ botId: bot.id, run: { key: taskKey, runId: run.id } }}
+      quiet={false}
+    />
+  );
   const tryFirst = !repeated && (cause?.kind === "other" || cause?.kind === "computer-use-timeout");
   const wayButton = (way: (typeof ways)[number]) => (
     <button
@@ -740,24 +739,21 @@ export function RunEnding({
               Turn it back on
             </button>
           )}
-          {requestId && (
-            <button
-              type="button"
-              className="button"
-              data-size="sm"
-              data-variant="quiet"
-              onClick={() => void copyRequest()}
-            >
-              Copy request ID
-            </button>
-          )}
+          {requestId && helpButton}
           {(helpable || showDetails) && (
             <span className="turn-error-actions-group">
-              {helpable && (
-                <GetHelpButton
-                  subject={{ botId: bot.id, run: { key: taskKey, runId: run.id } }}
-                  quiet={false}
-                />
+              {requestId ? (
+                <button
+                  type="button"
+                  className="button"
+                  data-size="sm"
+                  data-variant="quiet"
+                  onClick={() => void copyRequest()}
+                >
+                  Copy request ID
+                </button>
+              ) : (
+                helpButton
               )}
               {showDetails && (
                 <button

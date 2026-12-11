@@ -1,0 +1,619 @@
+// "Where your bots live": the first run's machines (panel 1), Add a machine (4), a machine's setup a
+// step at a time (2), what stopped it (5), and the first run going on there (3, and 6 for a Linux
+// machine whose bots would stop at sign-out). The host is the desktop app on this Mac's engine; the
+// machines and each step's result are the test's, as the host would put them on the connection.
+// Every name and command is made up.
+import { test, type Page } from "@playwright/test";
+import type {
+  ClawtrateState,
+  EngineAgent,
+  GatewayBefore,
+  MachineRun,
+} from "../packages/core/src/index.ts";
+import { contextFor, expect, openFixture, picture, SIZES, type Theme } from "./fixture.ts";
+
+const FIRST = "scene=first-bot&access=admin&accounts=none&other=connected";
+
+const FOUND = [
+  { name: "studio", from: ["ssh", "tailscale"], windows: false, online: null },
+  { name: "mac-mini", from: ["ssh"], windows: false, online: null },
+  { name: "gamebox", from: ["tailscale"], windows: true, online: true },
+];
+
+/** What "Show what runs" lists for the install step, for the machine named in place of NAME. */
+const SHOWN = [
+  "ssh -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o VerifyHostKeyDNS=no NAME 'sh -s -- 0.9.0 https://example.com/engine.tgz' < install.sh",
+];
+
+const AGENTS: EngineAgent[] = [
+  {
+    agent: "claude",
+    state: "not-signed-in",
+    canInstall: true,
+    canSignIn: true,
+    installCommand: null,
+    installing: false,
+    installUnfinished: false,
+    signingIn: false,
+    lastSignIn: null,
+  },
+  {
+    agent: "codex",
+    state: "not-found",
+    canInstall: true,
+    canSignIn: true,
+    installCommand: null,
+    installing: false,
+    installUnfinished: false,
+    signingIn: false,
+    lastSignIn: null,
+  },
+];
+
+/** The fixture's state, changed in the page. */
+async function setState(page: Page, change: Partial<ClawtrateState["connection"]>) {
+  await page.evaluate(
+    ({ change, agents }) => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+      };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, ...change },
+        engineAgents: agents,
+      }));
+    },
+    { change, agents: AGENTS },
+  );
+}
+
+/** A run of the machine named `name`, as the host keeps it on the connection. */
+const run = (
+  name: string,
+  step: string,
+  status: MachineRun["status"],
+  results: Record<string, unknown>,
+): MachineRun => ({ name, step, status, results: results as MachineRun["results"] });
+
+const machineRun = (page: Page, value: MachineRun) =>
+  setState(page, { machine: { kept: null, run: value } });
+
+/**
+ * The first run on this Mac's engine, owner's, with `found` listed; it opens on its machines.
+ * `before`: the install connected to an OpenClaw gateway there, as the host read it.
+ */
+async function open(page: Page, found: unknown[] = FOUND, theme?: Theme, before?: GatewayBefore) {
+  await openFixture(page, FIRST, theme);
+  await page.getByTestId("new-bot").waitFor();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("new-bot")).toHaveCount(0);
+  await page.evaluate(
+    ({ found, shown }) => {
+      const host = window as unknown as {
+        clawtrateFixture: {
+          invoke(command: { type: string }): Promise<unknown>;
+          send(command: { type: string }): Promise<unknown>;
+        };
+        machineCalls: unknown[];
+      };
+      const invoke = host.clawtrateFixture.invoke.bind(host.clawtrateFixture);
+      const send = host.clawtrateFixture.send.bind(host.clawtrateFixture);
+      host.machineCalls = [];
+      const answers: Record<string, unknown> = {
+        machinesFound: found,
+        machineShown: shown,
+        machineAdd: undefined,
+        machineUse: undefined,
+      };
+      // "Show what runs" names the machine the run's page shows, as the host's does.
+      const runName = () =>
+        (
+          host as unknown as {
+            clawtrateFixture: {
+              getState(): { connection: { machine?: { run: { name: string } | null } | null } };
+            };
+          }
+        ).clawtrateFixture.getState().connection.machine?.run?.name ?? "studio";
+      host.clawtrateFixture.invoke = (command) => {
+        if (!(command.type in answers)) return invoke(command);
+        host.machineCalls.push(command);
+        if (command.type === "machineShown")
+          return Promise.resolve(shown.map((line) => line.replace("NAME", runName())));
+        return Promise.resolve(answers[command.type]);
+      };
+      host.clawtrateFixture.send = (command) => {
+        if (!(command.type in answers)) return send(command);
+        host.machineCalls.push(command);
+        return Promise.resolve();
+      };
+    },
+    { found, shown: SHOWN },
+  );
+  if (before)
+    await page.evaluate((before) => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { info: { gatewayBefore?: GatewayBefore } };
+      };
+      clawtrateFixture.info.gatewayBefore = before;
+    }, before);
+  await setState(page, {
+    engine: true,
+    computer: "this Mac",
+    scopes: ["read", "operate", "manage", "owner"],
+  });
+  const shown = page.getByTestId("where-bots-live");
+  const title = before ? "Clawtrate now runs your bots itself" : "Welcome to Clawtrate";
+  await expect(shown.getByRole("heading", { name: title })).toBeVisible();
+  return shown;
+}
+
+const calls = (page: Page) =>
+  page.evaluate(() => (window as unknown as { machineCalls: unknown[] }).machineCalls);
+
+/** Another machine ›, then a name in the field. */
+async function addSheet(page: Page, name = "homelab") {
+  await page.getByRole("button", { name: /^Another machine/ }).click();
+  const sheet = page.getByTestId("add-machine");
+  await expect(sheet.getByRole("heading", { name: "Add a machine" })).toBeVisible();
+  await sheet.getByRole("textbox").fill(name);
+  return sheet;
+}
+
+/** Add pressed for `name`: the run's page. */
+async function added(page: Page, name = "homelab") {
+  const sheet = await addSheet(page, name);
+  await sheet.getByRole("button", { name: "Add" }).click();
+  await expect(page.getByTestId("machine-run")).toBeVisible();
+  return page.getByTestId("machine-run");
+}
+
+const REACHED = { state: "reached", user: "sam", hostName: "studio.example.net", port: 22 };
+const LOOKED = {
+  state: "ready-to-install",
+  system: "linux",
+  arch: "x64",
+  user: "sam",
+  home: "/srv/sam",
+  engine: null,
+};
+const INSTALLED = { state: "installed", version: "0.9.0" };
+const RUNNING = {
+  state: "running",
+  lingering: null,
+  lingerCommand: null,
+  phone: { host: "studio.example.net", port: 8443 },
+};
+
+/** Each step running, with the results before it. */
+const STEPS: [number, string, Record<string, unknown>, string][] = [
+  [1, "connected", {}, "Connecting over SSH…"],
+  [2, "installing", { reach: REACHED, look: LOOKED }, "Installing Clawtrate on studio…"],
+  [
+    3,
+    "keep-running",
+    { reach: REACHED, look: LOOKED, install: INSTALLED },
+    "Setting it to keep running…",
+  ],
+  [
+    4,
+    "connect",
+    { reach: REACHED, look: LOOKED, install: INSTALLED, keepRunning: RUNNING },
+    "Connecting this Mac…",
+  ],
+];
+
+/** Each stopped state the desk has words for, by the results it stopped with. */
+const STOPS: [string, Record<string, unknown>, string][] = [
+  ["unreachable", { reach: { state: "unreachable" } }, "Can't reach homelab."],
+  ["ssh-failed", { reach: { state: "ssh-failed" } }, "Clawtrate couldn't use your SSH setup."],
+  ["root", { reach: { state: "root" } }, "Clawtrate doesn't run bots as root."],
+  ["key-not-kept", { reach: { state: "key-not-kept" } }, "Can't check homelab's key"],
+  [
+    "unsupported-system",
+    { reach: REACHED, look: { state: "unsupported-system" } },
+    "Clawtrate can't run bots on homelab's system yet.",
+  ],
+  [
+    "look-failed",
+    { reach: REACHED, look: { state: "look-failed" } },
+    "Couldn't tell what homelab runs.",
+  ],
+  [
+    "no-download",
+    { reach: REACHED, look: LOOKED, install: { state: "no-download" } },
+    "homelab can't reach Clawtrate's download.",
+  ],
+  [
+    "checksum-mismatch",
+    { reach: REACHED, look: LOOKED, install: { state: "checksum-mismatch" } },
+    "The download on homelab wasn't the right file, so Clawtrate didn't install it.",
+  ],
+  [
+    "install-failed",
+    { reach: REACHED, look: LOOKED, install: { state: "install-failed", at: "unpack" } },
+    "Couldn't install Clawtrate on homelab.",
+  ],
+  [
+    "no-package",
+    { reach: REACHED, look: LOOKED, install: { state: "no-package" } },
+    "This build of Clawtrate can't set up other machines.",
+  ],
+  [
+    "keep-running-failed",
+    {
+      reach: REACHED,
+      look: LOOKED,
+      install: INSTALLED,
+      keepRunning: { state: "keep-running-failed", at: "service" },
+    },
+    "Clawtrate is on homelab but won't start again by itself after a restart.",
+  ],
+  [
+    "keep-running-not-running",
+    {
+      reach: REACHED,
+      look: LOOKED,
+      install: INSTALLED,
+      keepRunning: { state: "keep-running-failed", at: "not-running" },
+    },
+    "Check that homelab has finished starting up, then press Try again.",
+  ],
+  [
+    "not-installed",
+    { reach: REACHED, look: LOOKED, install: INSTALLED, keepRunning: { state: "not-installed" } },
+    "Clawtrate isn't installed on homelab any more.",
+  ],
+  [
+    "not-running",
+    {
+      reach: REACHED,
+      look: LOOKED,
+      install: INSTALLED,
+      keepRunning: RUNNING,
+      connect: { state: "not-running" },
+    },
+    "Press Try again to start it there.",
+  ],
+  [
+    "not-running-mac",
+    {
+      reach: REACHED,
+      look: LOOKED,
+      install: INSTALLED,
+      keepRunning: { state: "no-session" },
+      connect: { state: "not-running" },
+    },
+    "It starts when you sign in on homelab. Sign in there, then press Try again.",
+  ],
+  [
+    "connect-failed",
+    {
+      reach: REACHED,
+      look: LOOKED,
+      install: INSTALLED,
+      keepRunning: RUNNING,
+      connect: { state: "connect-failed", at: "pair" },
+    },
+    "Couldn't connect this Mac to homelab.",
+  ],
+  [
+    "unknown",
+    { reach: REACHED, look: LOOKED, install: { state: "a-state-the-table-has-not" } },
+    "Couldn't set up homelab.",
+  ],
+];
+
+/** The app on the machine once its run is done: the first run goes on there. */
+async function onMachine(page: Page, lingerCommand: string | null) {
+  const keepRunning = lingerCommand
+    ? { state: "running", lingering: "off", lingerCommand, phone: null }
+    : RUNNING;
+  await setState(page, {
+    computer: "homelab",
+    scopes: ["read", "operate", "manage"],
+    machine: {
+      kept: { name: "homelab", current: true, revoked: false, removal: null },
+      run: run("homelab", "connect", "done", {
+        reach: REACHED,
+        look: LOOKED,
+        install: INSTALLED,
+        keepRunning,
+      }),
+    },
+  });
+  const shown = page.getByTestId("first-run");
+  await expect(shown.getByRole("heading", { name: "Where your bots live" })).toBeVisible();
+  return shown;
+}
+
+for (const theme of ["dark", "light"] as const) {
+  for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+    const name = (scene: string) => `where-bots-live-${scene}-${theme}-${size.name}.png`;
+
+    test.describe(`Where your bots live, ${theme}, at ${size.name}`, () => {
+      test.use(contextFor(size, theme));
+
+      test("1: the machines found, this Mac, Windows listed, and another machine", async ({
+        page,
+      }) => {
+        const shown = await open(page, FOUND, theme);
+        await expect(
+          shown.getByText("Found on your Tailscale and in your SSH settings"),
+        ).toBeVisible();
+        await expect(shown.getByText("Found in your SSH settings")).toBeVisible();
+        await expect(shown.getByRole("button", { name: "Use studio" })).toBeVisible();
+        await expect(shown.getByRole("button", { name: "Use this Mac" })).toBeVisible();
+        await expect(shown.getByText("Clawtrate can't run bots on Windows yet.")).toBeVisible();
+        await expect(shown.getByRole("button", { name: "Use gamebox" })).toHaveCount(0);
+        await expect(shown.getByRole("button", { name: "Start" })).toBeDisabled();
+        // Listed only: nothing was dialled.
+        expect(await calls(page)).toEqual([{ type: "machinesFound" }]);
+        await picture(page, name("found"));
+      });
+
+      test("1: none found, this Mac and another machine", async ({ page }) => {
+        const shown = await open(page, [], theme);
+        await expect(shown.getByRole("button", { name: "Use this Mac" })).toBeVisible();
+        await picture(page, name("none"));
+      });
+
+      test("4: Add a machine, and a name ssh can't use refused under its field", async ({
+        page,
+      }) => {
+        await open(page, FOUND, theme);
+        const sheet = await addSheet(page);
+        await expect(
+          sheet.getByText("Clawtrate uses your own SSH setup and keeps no keys or passwords."),
+        ).toBeVisible();
+        await picture(page, name("add"));
+        await sheet.getByRole("textbox").fill("-o proxy");
+        await sheet.getByRole("button", { name: "Add" }).click();
+        await machineRun(
+          page,
+          run("-o proxy", "connected", "stopped", { reach: { state: "bad-name" } }),
+        );
+        const refused = page.getByTestId("add-machine");
+        await expect(refused.getByRole("alert")).toHaveText(
+          "That isn't a name ssh can use. Try one like homelab or you@server.example.com.",
+        );
+        const field = refused.getByRole("textbox");
+        await expect(field).toHaveValue("-o proxy");
+        await expect(field).toHaveAttribute("aria-invalid", "true");
+        await expect(field).toBeFocused();
+        await expect(refused.getByRole("button", { name: "Add" })).toHaveAttribute(
+          "aria-disabled",
+          "true",
+        );
+        await picture(page, name("bad-name"));
+        // The first edit clears the ring and the words, and Add comes back.
+        await field.press("End");
+        await field.press("x");
+        await expect(refused.getByRole("alert")).toHaveCount(0);
+        await expect(field).not.toHaveAttribute("aria-invalid");
+        await expect(refused.getByRole("button", { name: "Add" })).not.toHaveAttribute(
+          "aria-disabled",
+        );
+      });
+
+      for (const [n, step, results, title] of STEPS)
+        test(`2: step ${n} of 4 running`, async ({ page }) => {
+          await open(page, FOUND, theme);
+          await page.getByRole("button", { name: "Use studio" }).click();
+          expect(await calls(page)).toContainEqual({ type: "machineAdd", name: "studio" });
+          await machineRun(page, run("studio", step, "running", results));
+          const shown = page.getByTestId("machine-run");
+          await expect(shown.getByText(`Step ${n} of 4`)).toBeVisible();
+          await expect(shown.getByText(title, { exact: true })).toBeVisible();
+          await expect(shown.getByText("You can leave this page. Setup carries on.")).toBeVisible();
+          await picture(page, name(`step-${n}`));
+        });
+
+      test("2: the install step's Show what runs, open", async ({ page }) => {
+        await open(page, FOUND, theme);
+        await page.getByRole("button", { name: "Use studio" }).click();
+        await machineRun(page, run("studio", "installing", "running", STEPS[1]![2]));
+        const shown = page.getByTestId("machine-run");
+        await shown.getByRole("button", { name: "Show what runs" }).click();
+        await expect(shown.getByText(SHOWN[0]!.replace("NAME", "studio"))).toBeVisible();
+        expect(await calls(page)).toContainEqual({ type: "machineShown", step: "installing" });
+        await picture(page, name("step-2-shown"));
+      });
+
+      test("5: a host not known yet, its command to run once, and Try again", async ({ page }) => {
+        await open(page, FOUND, theme);
+        const shown = await added(page);
+        await machineRun(
+          page,
+          run("homelab", "connected", "stopped", {
+            reach: { state: "host-unknown", runOnce: "ssh homelab" },
+          }),
+        );
+        await expect(
+          shown.getByRole("heading", { name: "homelab isn't one of your known SSH hosts yet." }),
+        ).toBeVisible();
+        await expect(shown.getByRole("button", { name: "Copy" })).toBeVisible();
+        await picture(page, name("host-unknown"));
+        await shown.getByRole("button", { name: "Try again" }).click();
+        expect(
+          (await calls(page)).filter((call) => (call as { type: string }).type === "machineAdd"),
+        ).toEqual([
+          { type: "machineAdd", name: "homelab" },
+          { type: "machineAdd", name: "homelab" },
+        ]);
+      });
+
+      test("5: a sign-in the machine refused", async ({ page }) => {
+        await open(page, FOUND, theme);
+        const shown = await added(page);
+        await machineRun(
+          page,
+          run("homelab", "connected", "stopped", { reach: { state: "sign-in-failed" } }),
+        );
+        await expect(
+          shown.getByRole("heading", { name: "Couldn't sign in to homelab over SSH." }),
+        ).toBeVisible();
+        await picture(page, name("sign-in-failed"));
+      });
+
+      test("6: ready on a Linux machine whose bots would stop at sign-out", async ({ page }) => {
+        await open(page, FOUND, theme);
+        const shown = await onMachine(page, "sudo loginctl enable-linger sam");
+        await expect(shown.getByText("homelab is ready")).toBeVisible();
+        await expect(shown.getByText("sudo loginctl enable-linger sam")).toBeVisible();
+        await picture(page, name("linger"));
+      });
+
+      test("3: the first run goes on on the machine", async ({ page }) => {
+        await open(page, FOUND, theme);
+        const shown = await onMachine(page, null);
+        await expect(shown.getByText("On homelab", { exact: true })).toBeVisible();
+        await expect(shown.getByTestId("machine-linger")).toHaveCount(0);
+        await picture(page, name("on-machine"));
+      });
+    });
+  }
+}
+
+test.describe("Where your bots live: each other stopped state, dark, at 1440", () => {
+  test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
+
+  for (const [scene, results, words] of STOPS)
+    test(`5: ${scene}`, async ({ page }) => {
+      await open(page);
+      const shown = await added(page);
+      await machineRun(page, run("homelab", "connect", "stopped", results));
+      await expect(shown.getByText(words)).toBeVisible();
+      await picture(page, `where-bots-live-${scene}-dark-1440.png`);
+    });
+
+  test("5: a Tailscale name says to check Tailscale", async ({ page }) => {
+    await open(page);
+    await page.getByRole("button", { name: "Use studio" }).click();
+    await machineRun(
+      page,
+      run("studio", "connected", "stopped", { reach: { state: "unreachable" } }),
+    );
+    await expect(
+      page.getByText("Check that studio is on and connected to Tailscale. Then press Try again."),
+    ).toBeVisible();
+    await picture(page, "where-bots-live-unreachable-tailscale-dark-1440.png");
+  });
+
+  test("4: a Windows machine, said in plain words under the field; Add waits for a new name", async ({
+    page,
+  }) => {
+    await open(page);
+    await added(page, "gamebox");
+    await machineRun(
+      page,
+      run("gamebox", "connected", "stopped", { reach: REACHED, look: { state: "windows" } }),
+    );
+    const said = page.getByTestId("add-machine");
+    await expect(said.getByRole("status")).toHaveText(
+      "gamebox runs Windows. Clawtrate can't run bots on Windows yet.",
+    );
+    await expect(said.getByRole("alert")).toHaveCount(0);
+    await expect(said.getByRole("textbox")).not.toHaveAttribute("aria-invalid");
+    await expect(said.getByRole("button", { name: "Add" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    await picture(page, "where-bots-live-windows-dark-1440.png");
+    await said.getByRole("textbox").press("Enter");
+    expect(
+      (await calls(page)).filter((call) => (call as { type: string }).type === "machineAdd"),
+    ).toHaveLength(1);
+    await said.getByRole("textbox").fill("homelab");
+    await expect(said.getByRole("status")).toHaveCount(0);
+    await expect(said.getByRole("button", { name: "Add" })).not.toHaveAttribute("aria-disabled");
+  });
+
+  test("Use this Mac goes on to the first run here", async ({ page }) => {
+    await open(page);
+    await page.getByRole("button", { name: "Use this Mac" }).click();
+    await expect(
+      page.getByTestId("first-run").getByRole("heading", { name: "Welcome to Clawtrate" }),
+    ).toBeVisible();
+    expect(await calls(page)).toEqual([{ type: "machinesFound" }]);
+  });
+});
+
+test.describe("Where your bots live, after an OpenClaw gateway", () => {
+  const firstRow = (page: Page) =>
+    page.getByTestId("where-bots-live").locator("li[data-machine]").first();
+  const mainButtons = (page: Page) =>
+    page.getByTestId("where-bots-live").locator("ul [data-variant='primary']");
+
+  for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+    test.describe(`at ${size.name}`, () => {
+      test.use(contextFor(size));
+
+      test("on this Mac: the welcome block, and This Mac first, ready to press", async ({
+        page,
+      }) => {
+        const shown = await open(page, FOUND, "dark", { at: "here" });
+        await expect(
+          shown.getByText("Bring your bots over with their chats. Your OpenClaw stays as it is."),
+        ).toBeVisible();
+        await expect(firstRow(page)).toHaveAttribute("data-machine", "here");
+        await expect(firstRow(page)).toContainText("Your OpenClaw gateway is here. Ready now.");
+        await expect(mainButtons(page)).toHaveText(["Use this Mac"]);
+        await picture(page, `where-bots-live-gateway-here-dark-${size.name}.png`);
+      });
+    });
+  }
+
+  test.describe("at 1440", () => {
+    test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
+
+    test("on a machine found: that machine first, by its name", async ({ page }) => {
+      await open(page, FOUND, "dark", { at: "host", host: "studio.tailnet.example" });
+      await expect(firstRow(page)).toHaveAttribute("data-machine", "studio");
+      await expect(firstRow(page)).toContainText("Your OpenClaw gateway is here.");
+      await expect(mainButtons(page)).toHaveText(["Use studio"]);
+      await picture(page, "where-bots-live-gateway-there-dark-1440.png");
+    });
+
+    test("on a host not found: named by it, and Use goes to Add a machine with it", async ({
+      page,
+    }) => {
+      await open(page, FOUND, "dark", { at: "host", host: "2001:db8::9" });
+      await expect(firstRow(page)).toHaveAttribute("data-machine", "2001:db8::9");
+      await expect(mainButtons(page)).toHaveText(["Use 2001:db8::9"]);
+      await picture(page, "where-bots-live-gateway-unmatched-dark-1440.png");
+      await mainButtons(page).click();
+      await expect(page.getByTestId("add-machine").getByRole("textbox")).toHaveValue("2001:db8::9");
+      expect(await calls(page)).toEqual([{ type: "machinesFound" }]);
+    });
+
+    test('the welcome\'s "i" open: the way back, and Download ‹version›', async ({ page }) => {
+      const shown = await open(page, FOUND, "dark", { at: "here" });
+      await shown
+        .getByRole("button", { name: "About Clawtrate now runs your bots itself" })
+        .click();
+      const card = shown.locator(".info-tip-card");
+      await expect(card).toBeVisible();
+      await expect(card).toContainText(
+        /Clawtrate \S+ still connects to an OpenClaw gateway, and stays available until /,
+      );
+      await expect(card.getByRole("link", { name: /^Download / })).toHaveAttribute(
+        "href",
+        /^https:\/\/github\.com\/sidebandstudio\/clawtrate\/releases\/tag\/v/,
+      );
+      await picture(page, "where-bots-live-gateway-info-dark-1440.png");
+    });
+
+    test("on a Windows machine: This Mac first and ready to press, the Windows row as it is", async ({
+      page,
+    }) => {
+      const shown = await open(page, FOUND, "dark", { at: "host", host: "gamebox" });
+      await expect(firstRow(page)).toHaveAttribute("data-machine", "here");
+      await expect(mainButtons(page)).toHaveText(["Use this Mac"]);
+      const windows = shown.locator('[data-machine="gamebox"]');
+      await expect(windows).toHaveAttribute("data-off", "");
+      await expect(windows).toContainText("Clawtrate can't run bots on Windows yet.");
+      await expect(shown.getByText("Your OpenClaw gateway is here.")).toHaveCount(0);
+      await picture(page, "where-bots-live-gateway-windows-dark-1440.png");
+    });
+  });
+});

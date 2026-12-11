@@ -37,7 +37,7 @@ import { Avatar, type FaceState } from "./Avatar.tsx";
 import { useBridge, useCommand } from "./bridge.tsx";
 import { botListStamp, editStamp, screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
 import { copyText } from "./clipboard.ts";
-import { gatewayLabel, rowTime } from "./format.ts";
+import { engineMachine, gatewayLabel, machineName, rowTime } from "./format.ts";
 import { forgetFailure } from "./forget.ts";
 import {
   ArchiveIcon,
@@ -796,7 +796,9 @@ export function Rail({
             : // Another computer that let this one go: not connected, rather than the gateway's words.
               connection.otherComputer?.current && connection.error?.code === "DEVICE_SESSION_ENDED"
               ? "Not connected"
-              : words,
+              : connection.status === "error" && !updating
+                ? `Can't reach ${machineName(connection)}`
+                : words,
       }
     : null;
   // The name given on this device, or else the address (titlebar.md, section 4).
@@ -1077,6 +1079,7 @@ export function Rail({
       task.title,
       bot.name,
       task.status !== undefined && isActive({ status: task.status }),
+      engineMachine(connection),
     );
     setDialog({
       botId: bot.id,
@@ -1685,7 +1688,7 @@ export function Rail({
       ? [
           {
             kind: "item",
-            label: "Import a bot…",
+            label: "Import a bot file…",
             icon: <FileIcon />,
             ...(importReason ? { disabled: true, note: importReason } : {}),
             onSelect: () => {
@@ -2691,7 +2694,7 @@ export function Rail({
       </div>
       {menu?.kind === "gateway" && (
         <Menu
-          label={engineAt ? "Computer and settings" : "Gateway"}
+          label={engineAt ? "Machine and settings" : "Gateway"}
           className="gateway-menu"
           entries={gatewayEntries}
           onClose={closeMenu}
@@ -2749,7 +2752,7 @@ export function Rail({
               ? [
                   {
                     kind: "item" as const,
-                    label: "Import a bot…",
+                    label: "Import a bot file…",
                     icon: <FileIcon />,
                     ...(importReason ? { disabled: true, note: importReason } : {}),
                     onSelect: () => {

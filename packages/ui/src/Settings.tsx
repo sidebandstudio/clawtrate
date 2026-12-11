@@ -5,9 +5,6 @@
 // connection's facts on its Details page. A modal dialog: focus stays inside it,
 // Escape closes it, and focus returns to where it was.
 
-import { OtherComputerPane, WayInRow } from "./OtherComputer.tsx";
-import { requestAgentsPage } from "./setup/agents-page.ts";
-import { FIRST_RUN_WORDS } from "./setup/first-run-words.ts";
 import {
   INTERACTIVE_SCOPES,
   LOCAL_ROUTE_ONLY,
@@ -34,7 +31,6 @@ import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { filledUpdate, shownUpdateAction, Updates } from "./Updates.tsx";
 import { BotGuidesPane } from "./BotGuides.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
-import { notAvailableWords } from "./NotAvailable.tsx";
 import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
 import { useAccountsSection, type SectionView } from "./bots/AccountsSection.tsx";
 import { defaultModelName } from "./bots/ModelsSection.tsx";
@@ -44,6 +40,8 @@ import { checkInsCount } from "./check-ins/words.ts";
 import { useUsageSection } from "./usage/UsageSection.tsx";
 import { useMachinesSection } from "./machines/Machines.tsx";
 import { RemoveOpenClaw } from "./setup/RemoveOpenClaw.tsx";
+import { MACHINES_WORDS } from "./setup/machine-words.ts";
+import { useEngineMachines } from "./setup/MachinesSection.tsx";
 import { useSkillsSection } from "./skills/SkillsSection.tsx";
 import { ConnectPhoneButton, phoneOffered } from "./ConnectPhone.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
@@ -62,7 +60,7 @@ import {
 import { FullControlAsk, isFullRequest, notGranted } from "./FullControl.tsx";
 import { asksReadAtPlain } from "./access.ts";
 import { ASKS_READ_LINE, AsksReadNote, CommandLine, failureTitle } from "./ConnectScreen.tsx";
-import { gatewayRowName, gatewayTitle } from "./format.ts";
+import { gatewayRowName, gatewayTitle, machineName } from "./format.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { useForget } from "./forget.ts";
 import { thisComputer, ThisComputerStage } from "./this-computer.ts";
@@ -189,10 +187,10 @@ export const SETTINGS_SECTIONS: Array<[Section, string, string]> = [
 
 /**
  * A section's name as Settings shows it: on the engine, the section that stands in the Gateway's
- * place is the computer the bots run on, named Computer.
+ * place is the machines the bots live on, named Machines.
  */
 export const sectionNameOn = (engine: boolean, id: SettingsSection, name: string) =>
-  engine && id === "gateway" ? "Computer" : name;
+  engine && id === "gateway" ? MACHINES_WORDS.name : name;
 
 /** A page one level down: the section whose row opens it, and its heading. */
 export type SettingsPage =
@@ -349,17 +347,6 @@ function SwitchRow({
         </div>
       )}
     </>
-  );
-}
-
-/** A row the engine doesn't answer yet: one grey line, which names it, and nothing to press. */
-function NotYetRow({ thing }: { thing: string }) {
-  return (
-    <div className="b-row" data-testid="not-yet">
-      <span className="b-row-main">
-        <small>{notAvailableWords(thing)}</small>
-      </span>
-    </div>
   );
 }
 
@@ -550,9 +537,9 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
         </span>
       </div>
       <InfoCard id="turn-limit-note">
-        At the limit Clawtrate asks the gateway to stop the turn, so it doesn&apos;t hang. Once the
-        gateway confirms, the turn ends with a note naming the limit. Send a message to pick up
-        where it left off. It applies to turns this device starts.
+        {engine
+          ? `At the limit Clawtrate stops the turn so it doesn't hang. The turn ends with a note naming the limit; send a message to pick up where it left off. It applies to every turn on ${machineName(state.connection)}, whichever device started it.`
+          : "At the limit Clawtrate asks the gateway to stop the turn, so it doesn't hang. Once the gateway confirms, the turn ends with a note naming the limit. Send a message to pick up where it left off. It applies to turns this device starts."}
       </InfoCard>
       {error && (
         <div className="form-error" role="alert">
@@ -1134,14 +1121,13 @@ export function Settings({
   onOpenBot?: ((botId: string) => void) | null;
 }) {
   const send = useCommand();
-  const { engineAgents } = useClawtrateState();
   const dialogRef = useRef<HTMLDivElement>(null);
   const engine = connection.engine === true;
   const [chosenSection, setSectionState] = useState<Section>(
     () => initialSection ?? recall<Section>(SHOWN_LAST) ?? "accounts",
   );
-  // Computer is the gateway's machines and devices: on the engine, the computer is the section
-  // that stands in the Gateway's place, named Computer.
+  // Computer is the gateway's machines and devices: on the engine, Machines is the section that
+  // stands in the Gateway's place.
   const section = engine && chosenSection === "computer" ? "gateway" : chosenSection;
   const sectionName = (id: Section, name: string) => sectionNameOn(engine, id, name);
   const [page, setPageState] = useState<SettingsPage | null>(null);
@@ -1656,71 +1642,19 @@ export function Settings({
     </>
   );
 
-  // On the engine this section is the computer the bots run on: its state, Details with its
-  // version, and paired devices, which aren't read yet. A window can't connect or disconnect it.
-  const computer = connection.computer ?? "this computer";
-  const enginePane = connection.otherComputer?.current ? (
-    <div className="settings-cards">
-      <OtherComputerPane connection={connection} />
-    </div>
-  ) : (
-    <div className="settings-cards">
-      <div className="facts settings-card">
-        <div className="settings-card-row settings-gateway-row">
-          <span className="settings-card-text">
-            <span className="settings-card-title">{computer.replace(/^this /, "This ")}</span>
-            <small>Your bots run here.</small>
-          </span>
-          <span className="settings-state" data-testid="gateway-state">
-            <span className="status-dot" data-status={dot} aria-hidden="true" />
-            {connection.status === "connected" ? "Running" : rowState}
-          </span>
-          {connection.serverVersion && (
-            <button
-              type="button"
-              className="settings-card-open settings-card-more"
-              data-page="details"
-              onClick={() => openPage("details")}
-            >
-              Details
-              <ChevronIcon />
-            </button>
-          )}
-        </div>
-        {/* What the bots run on, the first run's page, opened again. */}
-        {connection.canAdmin && (engineAgents?.length ?? 0) > 0 && (
-          <div>
-            <button
-              type="button"
-              className="b-open settings-card-row"
-              data-page="agents"
-              onClick={() => {
-                if (requestAgentsPage()) onClose();
-              }}
-            >
-              <span className="settings-card-text">
-                <span className="settings-card-title">{FIRST_RUN_WORDS.again}</span>
-              </span>
-              <span className="settings-card-open" aria-hidden="true">
-                <ChevronIcon />
-              </span>
-            </button>
-          </div>
-        )}
-        <NotYetRow thing="Connecting a phone" />
-      </div>
-      {phoneCard}
-      <WayInRow connection={connection} />
-    </div>
-  );
-  const engineDetails = (
-    <dl className="facts" data-testid="gateway-facts">
-      <div>
-        <dt>Version</dt>
-        <dd>{connection.serverVersion}</dd>
-      </div>
-    </dl>
-  );
+  // On the engine this section is Machines: where the bots live, the other machines, and phones.
+  const enginePane = useEngineMachines({
+    active: engine && section === "gateway" && page === null,
+    connection,
+    hereState: (
+      <span className="settings-state" data-testid="gateway-state">
+        <span className="status-dot" data-status={dot} aria-hidden="true" />
+        {connection.status === "connected" ? "Running" : rowState}
+      </span>
+    ),
+    toNav,
+    onClose,
+  });
 
   const sectionView = (): SectionView => {
     if (page !== null) {
@@ -1754,7 +1688,7 @@ export function Settings({
                         }
                       : page === "credits"
                         ? { body: <CreditsPane />, foot: null }
-                        : { body: engine ? engineDetails : detailsPane, foot: null };
+                        : { body: detailsPane, foot: null };
       return { title, back: pageBack, body: shown.body, foot: shown.foot };
     }
     switch (section) {
@@ -1865,7 +1799,7 @@ export function Settings({
         };
       case "gateway":
         return engine
-          ? { title: "Computer", back: toNav, body: enginePane, foot: null }
+          ? enginePane
           : { title: "Gateway", back: toNav, body: gatewayPane, foot: null };
     }
   };

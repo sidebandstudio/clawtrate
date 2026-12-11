@@ -5,6 +5,7 @@ import { workItem } from "./items.ts";
 import type { AccountRateLimitsUpdatedNotification } from "./protocol/v2/AccountRateLimitsUpdatedNotification.ts";
 import type { AgentMessageDeltaNotification } from "./protocol/v2/AgentMessageDeltaNotification.ts";
 import type { ErrorNotification } from "./protocol/v2/ErrorNotification.ts";
+import type { FileUpdateChange } from "./protocol/v2/FileUpdateChange.ts";
 import type { ItemCompletedNotification } from "./protocol/v2/ItemCompletedNotification.ts";
 import type { RateLimitSnapshot } from "./protocol/v2/RateLimitSnapshot.ts";
 import type { ServerRequestResolvedNotification } from "./protocol/v2/ServerRequestResolvedNotification.ts";
@@ -73,6 +74,9 @@ export function notificationEffect(
     case "item/started":
     case "item/completed": {
       const { item, turnId } = params as ItemCompletedNotification;
+      // A change's paths are kept whenever it is seen, even before the turn's id is known, so the
+      // request that follows it finds them.
+      if (item.type === "fileChange") turn.changes.set(item.id, changedPaths(item.changes));
       if (!ours(turnId)) return null;
       return { events: itemEvents(turn, item, method === "item/completed", at.hide) };
     }
@@ -87,6 +91,12 @@ export function notificationEffect(
       return null;
   }
 }
+
+/** The paths a file change names, moves' new paths included. */
+const changedPaths = (changes: readonly FileUpdateChange[]): string[] =>
+  changes.flatMap(({ path, kind }) =>
+    kind.type === "update" && kind.move_path !== null ? [path, kind.move_path] : [path],
+  );
 
 function itemEvents(
   turn: Turn,

@@ -31,8 +31,10 @@ import {
   figureAge,
   figureLine,
   full,
+  ENGINE_USAGE_COUNTING,
   LIMITS_ERROR,
   LIMITS_LOADING,
+  limitsErrorOn,
   limitsNone,
   limitWords,
   PERIODS,
@@ -46,6 +48,7 @@ import {
   USAGE_LOADING,
   usageError,
 } from "../../../../packages/ui/src/usage/words.ts";
+import { engineMachine } from "../../../../packages/ui/src/format.ts";
 import { useInFront } from "../components/motion.ts";
 import { SettingsDivider, SettingsGroup, settingsRowStyle } from "../components/SettingsRows.tsx";
 import { Button, Txt } from "../components/ui.tsx";
@@ -158,7 +161,7 @@ function LimitList({ limits, clean }: { limits: ProviderLimits; clean: (text: st
       ))}
       {silent.length > 0 && (
         <Note testID={windows.length === 0 ? "usage-limits-none" : "usage-limits-silent"}>
-          {noLimitsFor(silent)}
+          {noLimitsFor(silent, windows.length === 0 ? limits.updatedAt : null)}
         </Note>
       )}
       {limits.providers.map(
@@ -334,6 +337,8 @@ export function Usage({
   const { c } = useTheme();
   const { client, send, redact, redactExcerpt, engine } = useRuntime();
   const { connection } = state;
+  // On the engine, its machine's name, said where the gateway was.
+  const on = engineMachine(connection);
   const opened = useOpenedOn(connection);
   const foreground = useInFront(preview === undefined);
   const { target, gatewayId, connectedAt, gatewayUrl, status } = connection;
@@ -388,7 +393,7 @@ export function Usage({
       send,
       { stamp: opened, botId, period, timeZone, ...(engine && { counts: false }) },
       current,
-      (error) => safeUsageError(error, gatewayUrl, redact),
+      (error) => safeUsageError(error, gatewayUrl, redact, on),
       limitsKey,
     ).then((read) => {
       if (read && current()) setAnswer({ key, read });
@@ -404,6 +409,7 @@ export function Usage({
     engine,
     gatewayUrl,
     key,
+    on,
     limitsKey,
     mayRead,
     opened,
@@ -426,11 +432,13 @@ export function Usage({
   const discoveryFinished =
     state.discovery.status === "ready" || state.discovery.status === "error";
   const problem = differentGateway
-    ? "The connection to the gateway changed."
+    ? `The connection to ${on ?? "the gateway"} changed.`
     : !sameGateway && status === "connected" && discoveryFinished
-      ? "Usage is unavailable until the gateway identifies itself."
+      ? on === undefined
+        ? "Usage is unavailable until the gateway identifies itself."
+        : `Usage shows once ${on} is connected.`
       : status === "error" || status === "disconnected"
-        ? "The connection to the gateway closed."
+        ? `The connection to ${on ?? "the gateway"} closed.`
         : null;
   const retry = (pull = false, refreshLimits = pull && botId === null) =>
     setAttempt((last) => ({
@@ -461,15 +469,19 @@ export function Usage({
           {fresh?.limits?.status === "ready" ? (
             <LimitList
               limits={fresh.limits.value}
-              clean={(text) => safeUsageError(text, gatewayUrl, redactExcerpt)}
+              clean={(text) => safeUsageError(text, gatewayUrl, redactExcerpt, on)}
             />
           ) : fresh?.limits?.status === "unavailable" ? (
-            <Note>This gateway doesn't report provider limits.</Note>
+            <Note>
+              {on === undefined
+                ? "This gateway doesn't report provider limits."
+                : `No limits reported on ${on}.`}
+            </Note>
           ) : fresh?.limits?.status === "not-yet" ? (
             <Note testID="usage-limits-not-yet">{NOT_YET.limits}</Note>
           ) : fresh?.limits?.status === "error" ? (
             <>
-              <Note>{`${LIMITS_ERROR} ${fresh.limits.message}`}</Note>
+              <Note>{`${on === undefined ? LIMITS_ERROR : limitsErrorOn(on)} ${fresh.limits.message}`}</Note>
               <Button
                 variant="quiet"
                 label={TRY_AGAIN}
@@ -527,7 +539,9 @@ export function Usage({
       )}
       {((report && stillCounted(report)) ||
         (fresh?.limits?.status === "ready" && fresh.limits.value.refreshing)) && (
-        <Note testID="usage-counting">{USAGE_COUNTING}</Note>
+        <Note testID="usage-counting">
+          {on === undefined ? USAGE_COUNTING : ENGINE_USAGE_COUNTING}
+        </Note>
       )}
       {report &&
         (botId === null ? (

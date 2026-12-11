@@ -74,6 +74,8 @@ export type ActionEnv = {
   runEfforts?: ReadonlyMap<string, string | null>;
   /** The feed has been drawn once: a card or row drawn now arrived live, and rises in (7.4). */
   arriving: () => boolean;
+  /** On the engine, the machine the calls ran on. */
+  on?: string | undefined;
 };
 
 /** A card or row that arrived after the feed was first drawn: it rises 4 px over 200 ms. */

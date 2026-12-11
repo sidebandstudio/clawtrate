@@ -13,6 +13,10 @@ export interface Turn {
   stopWanted: boolean;
   /** Each streaming message's text so far, by Codex's item id. */
   readonly messages: Map<string, string>;
+  /** The paths each file change names, moves' new paths included, by Codex's item id. */
+  readonly changes: Map<string, readonly string[]>;
+  /** The engine's `start_task` calls this turn made, let through or asked. */
+  startedTasks: number;
   /** The last error Codex said it will not retry. */
   lastError: TurnError | null;
   /** Codex's id for the turn, once known; fails when the turn ends first. */
@@ -36,6 +40,8 @@ export function newTurn(id: string): Turn {
     announced: false,
     stopWanted: false,
     messages: new Map(),
+    changes: new Map(),
+    startedTasks: 0,
     lastError: null,
     known,
     learn(codexId) {

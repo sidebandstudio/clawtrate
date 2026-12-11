@@ -1,0 +1,48 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "main, primary bot": main
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "main, no task selected. Show details.": main
+  - button "Show work panel"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - text: Bots on another machine? Use this Mac to work with them.
+  - button "Connect"
+  - status
+- dialog "Welcome to Clawtrate":
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Your bots work around the clock on a machine you choose, with the Claude Code or Codex you already have.
+  - heading "Where your bots live" [level=3]
+  - text: You can add more later.
+  - list:
+    - listitem:
+      - paragraph: studio
+      - paragraph: Found on your Tailscale and in your SSH settings
+      - button "Use studio"
+    - listitem:
+      - paragraph: mac-mini
+      - paragraph: Found in your SSH settings
+      - button "Use mac-mini"
+    - listitem:
+      - paragraph: This Mac
+      - paragraph: Ready now. Bots work while this Mac is on.
+      - button "Use this Mac"
+    - listitem:
+      - paragraph: gamebox
+      - paragraph: Clawtrate can't run bots on Windows yet.
+    - listitem:
+      - button "Another machine A server or another computer, over SSH or with a setup code"
+  - button "Skip for now"
+  - button "Start" [disabled]
+- status

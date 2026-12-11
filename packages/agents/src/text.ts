@@ -27,3 +27,20 @@ export function cleanText(value: string, max: number): string {
   const seen = graphemes(line).slice(0, max).join("");
   return [...seen].slice(0, max).join("").trim();
 }
+
+/** The longest file path an approval names; a longer one is cut in the middle. */
+export const APPROVAL_PATH_MAX_CHARS = 1024;
+
+/**
+ * A file's path as an approval names it: as given, or with its middle cut to "…" when it is
+ * longer than `APPROVAL_PATH_MAX_CHARS`, so its start and its file's name both show. None for a
+ * path that is blank or holds a control character or a line break: it cannot be shown as it is.
+ */
+export function shownPath(path: unknown): string | undefined {
+  if (typeof path !== "string" || path.trim() === "" || NOT_ONE_LINE.test(path)) return undefined;
+  const chars = graphemes(path);
+  if (chars.length <= APPROVAL_PATH_MAX_CHARS) return path;
+  const head = Math.ceil((APPROVAL_PATH_MAX_CHARS - 1) / 2);
+  const tail = APPROVAL_PATH_MAX_CHARS - 1 - head;
+  return `${chars.slice(0, head).join("")}…${chars.slice(-tail).join("")}`;
+}

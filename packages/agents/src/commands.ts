@@ -2,10 +2,12 @@
 // engine keeps it. The program's texts are data: each is cleaned and cut, the list is bounded, and
 // an entry whose name is not one word that fits is left out. Nothing here refuses.
 //
-// Only kinds that do their work inside a turn are kept: a skill; a plugin's command
-// (`plugin:name`); a command that is not the program's own (one the person or the bot keeps as a
-// prompt, or a tool server's); and the program's own only when `KEPT_OWN_COMMANDS` names it. Whatever else the program offers (changing the session, its settings, its sign-in or
-// its tools, or ending it) is left out, so a person never runs it behind the engine's record.
+// `agentCommands` keeps only two kinds, a command and a skill, each name once. A name that any
+// row marks as the program's own is left out, all its rows with it, unless `KEPT_OWN_COMMANDS`
+// names it: each kept one does its work inside a turn or only prints. Every other row is kept:
+// the person's or the bot's prompt, a plugin's `plugin:name`, a tool server's. So whatever else
+// the program offers (changing the session, its settings, its sign-in or its tools, a schedule,
+// or ending it) is left out, and a person never runs it behind the engine's record.
 import type { AgentCommand } from "./adapter.ts";
 import { cleanText } from "./text.ts";
 
@@ -22,7 +24,18 @@ export const COMMAND_TEXT_MAX_CHARS = 160;
  * version adds is not offered until it is named here.
  */
 export const KEPT_OWN_COMMANDS: Readonly<Record<string, readonly string[]>> = {
-  claude: ["init", "review", "security-review", "context", "usage"],
+  claude: [
+    "init",
+    "review",
+    "security-review",
+    "context",
+    "usage",
+    "code-review",
+    "simplify",
+    "debug",
+    "verify",
+    "deep-research",
+  ],
   codex: [],
 };
 

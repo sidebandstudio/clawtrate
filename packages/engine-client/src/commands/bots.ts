@@ -2,7 +2,7 @@
 // its folder (`bot.files`, `bot.file`, `bot.file.write`).
 import {
   cleanJob,
-  GATEWAY_CHANGED_MESSAGE,
+  CHANGED_WHILE_CHOOSING,
   JOB_CHANGED,
   jobDigest,
   NEEDS_A_JOB,
@@ -34,7 +34,7 @@ type FileEntry = { name: string; size: number; hash: string | null };
 /** Nothing is sent to an engine other than the one the screen was read from. */
 export function heldTo(client: EngineClient, stamp: GatewayStamp): void {
   if (!sameStamp(stamp, gatewayStamp(client.state.connection))) {
-    throw new Error(GATEWAY_CHANGED_MESSAGE);
+    throw new Error(CHANGED_WHILE_CHOOSING);
   }
 }
 
@@ -174,6 +174,15 @@ export const BOT_COMMANDS = {
   async setBotEffort(command, { client }) {
     heldTo(client, command.stamp);
     await client.command("bot.update", { botId: command.botId, effort: command.effort });
+  },
+  async setBotPermissions(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, permissions } = command;
+    const bot = client.bot(botId);
+    if (bot === undefined) throw new Error("This bot no longer exists.");
+    // Nothing changed: nothing is written.
+    if (bot.permissions === permissions) return;
+    await client.command("bot.update", { botId, permissions });
   },
   async changeBotAccount(command, { client }) {
     heldTo(client, command.stamp);

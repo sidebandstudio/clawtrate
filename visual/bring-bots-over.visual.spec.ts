@@ -1,0 +1,583 @@
+// Bring your bots over, against approved baselines, dark and light, at 1440 and at phone width: the
+// first run's block (panel 1) and a machine's ready page, the sources (2) and one that can't be read
+// (8), choosing (3) and again later (9), bringing over (4), what came (5) and what stayed behind
+// (6), and the line where a conversation brought over ends (10). The engine's answers are the
+// test's, as its client would give them; every bot and name is made up.
+import { test, type Page } from "@playwright/test";
+import type {
+  ClawtrateState,
+  EngineAgent,
+  EngineImport,
+  ImportBotPreview,
+  ImportResult,
+} from "../packages/core/src/index.ts";
+import { contextFor, expect, openFixture, picture, SIZES, type Theme } from "./fixture.ts";
+import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
+
+const FIRST = "scene=first-bot&access=admin&accounts=none";
+const OC = "openclaw-0123456789abcdef";
+const HERMES = "hermes-0123456789abcdef";
+
+const agent = (kind: EngineAgent["agent"], state: EngineAgent["state"]): EngineAgent => ({
+  agent: kind,
+  state,
+  canInstall: true,
+  canSignIn: true,
+  installCommand: null,
+  installing: false,
+  installUnfinished: false,
+  signingIn: false,
+  lastSignIn: null,
+});
+const AGENTS = [agent("claude", "ready"), agent("codex", "not-found")];
+
+const bot = (name: string, more: Partial<ImportBotPreview> = {}): ImportBotPreview => ({
+  source: `openclaw:home:${name.toLowerCase()}`,
+  name,
+  skills: 0,
+  schedules: 0,
+  chats: 0,
+  left: {},
+  before: false,
+  ...more,
+});
+const FOUR = [
+  bot("Otto", { chats: 112, schedules: 3, skills: 5 }),
+  bot("Juniper", { chats: 48, schedules: 1, skills: 2 }),
+  bot("Marlow", { chats: 9 }),
+  bot("Pip", { schedules: 2, skills: 1 }),
+];
+const AGAIN = [
+  bot("Otto", { before: true, new: { files: 0, skills: 0, chats: 6, schedules: 0 } }),
+  bot("Juniper", { before: true, new: { files: 0, skills: 0, chats: 0, schedules: 0 } }),
+  bot("Wren", { chats: 3, skills: 1 }),
+];
+const HERMES_BOTS = [bot("Fennel", { chats: 4 }), bot("Ivy", { chats: 2 })];
+
+const RUNNING: EngineImport = {
+  id: "i1",
+  product: "openclaw",
+  bots: { done: 1, total: 4 },
+  chats: { done: 112 + 31, total: 169 },
+  messages: { done: 2300 },
+};
+const DONE: ImportResult = {
+  id: "i1",
+  status: "done",
+  bots: [
+    {
+      source: FOUR[0]!.source,
+      botId: "otto",
+      came: { chats: 112, schedules: 3, skills: 5 },
+      left: { skillSecretFiles: 4, messagePictures: 30, messagesNotReadYet: 4 },
+      paused: 3,
+    },
+    {
+      source: FOUR[1]!.source,
+      botId: "juniper",
+      came: { chats: 48, schedules: 1, skills: 2 },
+      left: { skillSecretFiles: 2, messagePictures: 8, eventsOverLimit: 120 },
+      paused: 1,
+    },
+    {
+      source: FOUR[2]!.source,
+      botId: "marlow",
+      came: { chats: 9 },
+      left: { linkedFiles: 3, skillsIncomplete: 1 },
+      paused: 0,
+    },
+    {
+      source: FOUR[3]!.source,
+      botId: "pip",
+      came: { schedules: 2, skills: 1 },
+      left: { workspacesNotFound: 2 },
+      paused: 2,
+    },
+  ],
+};
+
+/** The engine's answers to the screens' import calls, by type; changed again as the test goes. */
+async function answers(page: Page, given: Record<string, unknown>) {
+  await page.evaluate((given) => {
+    const host = window as unknown as {
+      clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+      importAnswers?: Record<string, unknown>;
+    };
+    if (host.importAnswers === undefined) {
+      const invoke = host.clawtrateFixture.invoke.bind(host.clawtrateFixture);
+      host.importAnswers = {};
+      host.clawtrateFixture.invoke = (command) => {
+        const table = host.importAnswers!;
+        // A chosen folder's own answer: "refused" as the engine refuses it.
+        const chosen = (command as { path?: string }).path !== undefined;
+        const type = chosen ? `${command.type}:chosen` : command.type;
+        if (!(type in table)) return invoke(command);
+        const answer = table[type];
+        if (answer === "refused") return Promise.reject(new Error("refused"));
+        if (answer === "hold") return new Promise(() => {});
+        if (type === "importPreview") {
+          const by = answer as Record<string, unknown>;
+          return Promise.resolve(by[(command as unknown as { home: string }).home]);
+        }
+        return Promise.resolve(answer);
+      };
+    }
+    Object.assign(host.importAnswers, given);
+  }, given);
+}
+
+/** The engine's running import as its shell carries it; null once it has ended. */
+async function running(page: Page, value: EngineImport | null) {
+  await page.evaluate((value) => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => {
+      const { engineImport: _ended, ...rest } = state;
+      return value === null ? rest : { ...rest, engineImport: value };
+    });
+  }, value);
+}
+
+const OC_CLAWTRATE = "openclaw-1123456789abcdef";
+
+const homes = (hermes: boolean, readable = true, two = false, why?: "folder" | "settings") => [
+  { id: OC, product: "openclaw", name: ".openclaw", readable, ...(why ? { why } : {}) },
+  ...(two
+    ? [{ id: OC_CLAWTRATE, product: "openclaw", name: ".openclaw-clawtrate", readable: true }]
+    : []),
+  ...(hermes ? [{ id: HERMES, product: "hermes", name: ".hermes", readable: true }] : []),
+];
+
+/**
+ * The engine owner's first run on this Mac, with `bots` found in OpenClaw (and two in Hermes);
+ * `folder`: the app can choose a folder, as the desktop app can.
+ */
+async function firstRun(
+  page: Page,
+  theme: Theme,
+  options: {
+    bots?: ImportBotPreview[];
+    hermes?: boolean;
+    readable?: boolean;
+    two?: boolean;
+    why?: "folder" | "settings";
+    folder?: boolean;
+    /** The install connected to an OpenClaw gateway on this Mac. */
+    gateway?: boolean;
+  } = {},
+) {
+  await openFixture(page, FIRST, theme);
+  await page.getByTestId("new-bot").waitFor();
+  await page.keyboard.press("Escape");
+  await answers(page, {
+    importHomes: homes(
+      options.hermes ?? true,
+      options.readable ?? true,
+      options.two ?? false,
+      options.why,
+    ),
+    importPreview: {
+      [OC]: { product: "openclaw", bots: options.bots ?? FOUR },
+      [OC_CLAWTRATE]: { product: "openclaw", bots: HERMES_BOTS },
+      [HERMES]: { product: "hermes", bots: HERMES_BOTS },
+    },
+    importStart: { importId: "i1" },
+    importResult: { id: "i1", status: "running", bots: [] },
+    importStop: undefined,
+    importUndo: undefined,
+  });
+  await page.evaluate(
+    ({ agents, folder, gateway }) => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: Fixture & {
+          chooseFolder?: () => Promise<string | null>;
+          info: { gatewayBefore?: { at: "here" } };
+        };
+      };
+      // The folder the picker gives, set before the page draws: the page takes the picker then.
+      if (folder) clawtrateFixture.chooseFolder = async () => "/Volumes/Backup/openclaw";
+      if (gateway) clawtrateFixture.info.gatewayBefore = { at: "here" };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: {
+          ...state.connection,
+          engine: true,
+          computer: "this Mac",
+          scopes: ["read", "operate", "manage", "owner"],
+        },
+        engineAgents: agents,
+      }));
+    },
+    { agents: AGENTS, folder: options.folder ?? false, gateway: options.gateway ?? false },
+  );
+  const shown = page.getByTestId("first-run");
+  await expect(shown.getByRole("heading", { name: "What your bots run on" })).toBeVisible();
+  return shown;
+}
+
+/** The sheet, opened from the first run's Bring them over. */
+async function sheet(page: Page, theme: Theme, options: Parameters<typeof firstRun>[2] = {}) {
+  const shown = await firstRun(page, theme, options);
+  await shown.getByRole("button", { name: "Bring them over" }).click();
+  const opened = page.getByTestId("bring-bots-over");
+  await expect(opened.getByRole("heading", { name: "Bring your bots over" })).toBeVisible();
+  return opened;
+}
+
+async function choose(page: Page, theme: Theme, bots = FOUR) {
+  const opened = await sheet(page, theme, { bots, hermes: false });
+  await opened.getByRole("button", { name: "Bring over" }).click();
+  await expect(opened.getByRole("heading", { name: "From OpenClaw" })).toBeVisible();
+  return opened;
+}
+
+async function bringing(page: Page, theme: Theme) {
+  const opened = await choose(page, theme);
+  await opened.getByRole("button", { name: "Bring 4 bots over" }).click();
+  await running(page, RUNNING);
+  await expect(opened.getByRole("heading", { name: "Bringing 4 bots over" })).toBeVisible();
+  return opened;
+}
+
+async function landed(page: Page, theme: Theme, result = DONE) {
+  const opened = await bringing(page, theme);
+  await answers(page, { importResult: result });
+  await running(page, null);
+  await expect(opened.getByRole("heading", { name: "4 bots are here" })).toBeVisible();
+  return opened;
+}
+
+/** The app on a machine set up over SSH, its first run going on there. */
+async function readyPage(page: Page, theme: Theme, bots: ImportBotPreview[]) {
+  await openFixture(page, `${FIRST}&other=connected`, theme);
+  await page.getByTestId("new-bot").waitFor();
+  await page.keyboard.press("Escape");
+  await answers(page, {
+    importHomes: homes(false),
+    importPreview: { [OC]: { product: "openclaw", bots } },
+  });
+  await page.evaluate((agents) => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: {
+        ...state.connection,
+        engine: true,
+        computer: "homelab",
+        scopes: ["read", "operate", "manage"],
+        machine: {
+          kept: { name: "homelab", current: true, revoked: false, removal: null },
+          run: null,
+        },
+      },
+      engineAgents: agents,
+    }));
+  }, AGENTS);
+  const shown = page.getByTestId("first-run");
+  await expect(shown.getByTestId("bring-found")).toBeVisible();
+  return shown;
+}
+
+for (const theme of ["dark", "light"] as const) {
+  for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+    const name = (scene: string) => `bring-bots-over-${scene}-${theme}-${size.name}.png`;
+
+    test.describe(`Bring your bots over, ${theme}, at ${size.name}`, () => {
+      test.use(contextFor(size, theme));
+
+      test("1: the first run's block, what was found and Bring them over", async ({ page }) => {
+        const shown = await firstRun(page, theme);
+        const found = shown.getByTestId("bring-found");
+        await expect(found).toContainText("Found 4 in OpenClaw and 2 in Hermes");
+        await expect(found).toContainText("Copies them here. Nothing changes where they are now.");
+        await expect(shown.locator('[data-variant="primary"]')).toHaveText("Bring them over");
+        await expect(shown.getByRole("button", { name: "Make a new bot" })).toBeVisible();
+        await picture(page, name("first-run"));
+      });
+
+      test("the machine's ready page: Bring them over, and Make a new bot beside it", async ({
+        page,
+      }) => {
+        const shown = await readyPage(page, theme, FOUR);
+        await expect(shown.getByTestId("bring-found")).toContainText(
+          "Found 4 in OpenClaw on homelab",
+        );
+        await expect(shown.locator('[data-variant="primary"]')).toHaveText("Bring them over");
+        await expect(shown.getByRole("button", { name: "Make a new bot" })).toBeVisible();
+        await picture(page, name("ready-page"));
+      });
+
+      test("the machine's ready page with no bots in its OpenClaw", async ({ page }) => {
+        const shown = await readyPage(page, theme, []);
+        await expect(shown.getByTestId("bring-found")).toContainText(
+          "No bots found in OpenClaw on homelab.",
+        );
+        await expect(shown.locator('[data-variant="primary"]')).toHaveText("Start");
+        await picture(page, name("ready-page-none"));
+      });
+
+      test("2: each source found, Bring over on each", async ({ page }) => {
+        const opened = await sheet(page, theme);
+        await expect(opened.getByTestId("bring-source")).toHaveText([
+          /OpenClaw4 bots on this MacBring over/,
+          /Hermes2 bots on this MacBring over/,
+        ]);
+        await picture(page, name("sources"));
+      });
+
+      test("8: a source that can't be read keeps its row; the other stays usable", async ({
+        page,
+      }) => {
+        const opened = await sheet(page, theme, { readable: false });
+        const [openclaw, hermes] = [
+          opened.getByTestId("bring-source").first(),
+          opened.getByTestId("bring-source").last(),
+        ];
+        await expect(openclaw).toContainText(
+          "Couldn't read OpenClaw on this Mac. Press Try again.",
+        );
+        await expect(openclaw.getByRole("button")).toHaveText("Try again");
+        await expect(hermes.getByRole("button")).toHaveText("Bring over");
+        await picture(page, name("in-the-way"));
+      });
+
+      test("3: every bot ticked, its counts, what it runs on, and one press", async ({ page }) => {
+        const opened = await choose(page, theme);
+        await expect(opened.getByRole("checkbox")).toHaveCount(4);
+        for (const box of await opened.getByRole("checkbox").all()) await expect(box).toBeChecked();
+        await expect(opened.getByTestId("bring-bot").nth(3)).toContainText("2 routines · 1 skill");
+        await expect(opened.locator(".bring-word")).toHaveText(Array(4).fill("Claude Code"));
+        await picture(page, name("choose"));
+      });
+
+      test("9: again later, only what is new", async ({ page }) => {
+        const opened = await choose(page, theme, AGAIN);
+        await expect(opened.getByTestId("bring-bot")).toHaveText([
+          /Already here · 6 new chats/,
+          /Already here · nothing new/,
+          /New · 3 chats · 1 skill/,
+        ]);
+        await expect(opened.getByRole("checkbox").nth(1)).not.toBeChecked();
+        await expect(opened.getByRole("button", { name: "Bring over what's new" })).toBeVisible();
+        await picture(page, name("again"));
+      });
+
+      test("4: bringing over, each bot as it lands; it carries on after Close", async ({
+        page,
+      }) => {
+        const opened = await bringing(page, theme);
+        await expect(opened.getByTestId("bring-landing")).toHaveText([
+          /Otto.*Here/,
+          /Juniper31 of 48 chats/,
+          /MarlowNext/,
+          /PipNext/,
+        ]);
+        await picture(page, name("bringing"));
+      });
+
+      test("5: what came, Open each, Undo, and what stayed behind", async ({ page }) => {
+        const opened = await landed(page, theme);
+        await expect(opened.getByTestId("bring-here").first()).toContainText(
+          "112 chats · 3 routines, paused · 5 skills",
+        );
+        await expect(
+          opened.getByText("Routines are paused so nothing runs twice.", {
+            exact: false,
+          }),
+        ).toBeVisible();
+        await expect(opened.getByRole("button", { name: "Undo" })).toBeVisible();
+        await picture(page, name("done"));
+      });
+
+      test("6: what stayed behind, in plain groups", async ({ page }) => {
+        const opened = await landed(page, theme);
+        await opened.getByRole("button", { name: "174 things stayed behind" }).click();
+        await expect(opened.getByRole("heading", { name: "What stayed behind" })).toBeVisible();
+        await expect(opened.getByTestId("bring-left")).toHaveCount(7);
+        await picture(page, name("left"));
+      });
+
+      test("two homes of one product, named apart", async ({ page }) => {
+        const opened = await sheet(page, theme, { hermes: false, two: true });
+        await expect(opened.getByTestId("bring-source")).toHaveText([
+          /^OpenClaw4 bots on this MacBring over$/,
+          /^OpenClaw · set up by Clawtrate2 bots on this MacBring over$/,
+        ]);
+        await picture(page, name("two-homes"));
+      });
+
+      test("after Undo: the sources, saying what went", async ({ page }) => {
+        const opened = await landed(page, theme);
+        await opened.getByRole("button", { name: "Undo" }).click();
+        await expect(opened.getByTestId("bring-removed")).toHaveText(
+          "Removed the 4 bots brought over. Nothing changed in OpenClaw.",
+        );
+        await expect(opened.getByRole("heading", { name: "Bring your bots over" })).toBeVisible();
+        await picture(page, name("after-undo"));
+      });
+
+      test("the notice when it ended with the sheet closed, and Show", async ({ page }) => {
+        const opened = await bringing(page, theme);
+        await opened.getByRole("button", { name: "Close" }).click();
+        await expect(opened).toHaveCount(0);
+        await page
+          .getByTestId("first-run")
+          .getByRole("button", { name: "Make a new bot" })
+          .waitFor();
+        await page.keyboard.press("Escape");
+        await answers(page, { importResult: DONE });
+        await running(page, null);
+        const notice = page.getByTestId("bring-notice");
+        await expect(notice).toContainText(
+          "4 bots are here from OpenClaw. 174 things stayed behind.",
+        );
+        await picture(page, name("notice"));
+        await notice.getByRole("button", { name: "Show" }).click();
+        await expect(
+          page.getByTestId("bring-bots-over").getByRole("heading", { name: "4 bots are here" }),
+        ).toBeVisible();
+      });
+
+      test("Choose folder under the sources, on this Mac's engine", async ({ page }) => {
+        const opened = await sheet(page, theme, { folder: true });
+        const folder = opened.getByTestId("bring-folder");
+        await expect(folder).toContainText("A folder Clawtrate didn't find");
+        await expect(folder).toContainText(
+          "OpenClaw or Hermes kept somewhere unusual, or copied from another computer.",
+        );
+        await expect(folder.getByRole("button")).toHaveText("Choose folder");
+        await picture(page, name("sources-folder"));
+      });
+
+      test("this Mac's ready page with no bots in its OpenClaw: Choose folder", async ({
+        page,
+      }) => {
+        const shown = await firstRun(page, theme, { bots: [], hermes: false, folder: true });
+        const found = shown.getByTestId("bring-found");
+        await expect(found).toContainText("No bots found in OpenClaw on this Mac.");
+        await expect(found.getByRole("button")).toHaveText("Choose folder");
+        await expect(shown.locator('[data-variant="primary"]')).toHaveText("Start");
+        await picture(page, name("ready-page-folder"));
+      });
+
+      // The desk's two folder lines, each pictured dark at 1440 only.
+      if (theme === "dark" && size.name === "1440") {
+        const chooseFolder = async (page: Page, answer: Record<string, unknown>) => {
+          const opened = await sheet(page, theme, { folder: true });
+          await answers(page, answer);
+          await opened.getByTestId("bring-folder").getByRole("button").click();
+          return opened;
+        };
+
+        test("a chosen folder that can't be used", async ({ page }) => {
+          const opened = await chooseFolder(page, { "importHomes:chosen": "refused" });
+          await expect(opened.getByTestId("bring-folder-note")).toHaveText(
+            "That folder can't be used. Choose an OpenClaw or Hermes folder your user owns.",
+          );
+          await picture(page, name("folder-refused"));
+        });
+
+        test("a chosen folder with no bots", async ({ page }) => {
+          const opened = await chooseFolder(page, {
+            "importHomes:chosen": [
+              {
+                id: "openclaw-2123456789abcdef",
+                product: "openclaw",
+                name: "openclaw",
+                readable: true,
+              },
+            ],
+            "importPreview:chosen": { product: "openclaw", bots: [] },
+          });
+          await expect(opened.getByTestId("bring-folder-note")).toHaveText(
+            "No OpenClaw or Hermes bots in that folder.",
+          );
+          await expect(
+            opened.getByTestId("bring-folder").getByRole("button", { name: "Choose folder" }),
+          ).toBeEnabled();
+          await picture(page, name("folder-empty"));
+        });
+      }
+
+      test("8: a source whose folder can't be opened", async ({ page }) => {
+        const opened = await sheet(page, theme, { readable: false, why: "folder" });
+        await expect(opened.getByTestId("bring-source").first()).toContainText(
+          "Your user can't open OpenClaw's folder on this Mac. Fix its owner or permissions, then press Try again.",
+        );
+        await picture(page, name("in-the-way-folder"));
+      });
+
+      test("8: a source whose settings can't be read", async ({ page }) => {
+        const opened = await sheet(page, theme, { readable: false, why: "settings" });
+        await expect(opened.getByTestId("bring-source").first()).toContainText(
+          "OpenClaw's settings file on this Mac couldn't be read. Check that OpenClaw starts there, then press Try again.",
+        );
+        await picture(page, name("in-the-way-settings"));
+      });
+
+      test("6: a chat from a newer OpenClaw, with Check for updates", async ({ page }) => {
+        const [first, ...rest] = DONE.bots;
+        const opened = await landed(page, theme, {
+          ...DONE,
+          bots: [{ ...first!, left: { ...first!.left, storesFromNewer: 1 } }, ...rest],
+        });
+        await opened.getByRole("button", { name: "175 things stayed behind" }).click();
+        const newer = opened.getByTestId("bring-left").nth(2);
+        await expect(newer).toContainText("A chat from a newer OpenClaw");
+        await expect(newer).toContainText("Update Clawtrate, then bring over what's new.");
+        await expect(newer.getByRole("button")).toHaveText("Check for updates");
+        await picture(page, name("left-newer"));
+      });
+
+      test("10: the conversation, then the line where it ends", async ({ page }) => {
+        await openFixture(page, OPEN, theme);
+        await onEngine(page);
+        await page.evaluate((task) => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          clawtrateFixture.setState((state: ClawtrateState) => {
+            const transcript = state.transcripts[task]!;
+            const at = (transcript.items.at(-1)?.timestamp ?? 0) + 60_000;
+            const line = {
+              id: "fresh-start",
+              role: "system" as const,
+              timestamp: at,
+              blocks: [],
+              model: null,
+              messageId: "fresh-start",
+              engineLine: { kind: "fresh-start" as const, product: "openclaw" as const, at },
+            };
+            return {
+              ...state,
+              transcripts: {
+                ...state.transcripts,
+                [task]: { ...transcript, items: [...transcript.items, line] },
+              },
+            };
+          });
+        }, TASK);
+        const line = page.getByTestId("fresh-start");
+        await expect(line).toContainText("Brought over from OpenClaw on");
+        await expect(line).toContainText("Otto starts fresh from here, with its memory.");
+        await expect(line.getByRole("button")).toHaveCount(0);
+        await line.scrollIntoViewIfNeeded();
+        await picture(page, name("conversation"));
+      });
+    });
+  }
+}
+
+test.describe("Bring your bots over, after an OpenClaw gateway on this Mac", () => {
+  test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
+
+  test("the ready page: Found ‹n› in OpenClaw on this Mac, and Bring them over", async ({
+    page,
+  }) => {
+    const shown = await firstRun(page, "dark", { hermes: false, gateway: true });
+    await expect(
+      shown.getByRole("heading", { name: "Clawtrate now runs your bots itself" }),
+    ).toBeVisible();
+    await expect(shown.getByTestId("bring-found")).toContainText("Found 4 in OpenClaw on this Mac");
+    await expect(shown.locator('[data-variant="primary"]')).toHaveText("Bring them over");
+    await expect(shown.getByRole("button", { name: "Make a new bot" })).toBeVisible();
+    await picture(page, "bring-bots-over-gateway-ready-dark-1440.png");
+  });
+});

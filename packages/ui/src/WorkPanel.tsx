@@ -1,4 +1,5 @@
 import {
+  LabelChangedError,
   browserUse,
   computerWorking,
   gatewayStamp,
@@ -18,7 +19,7 @@ import { HeroText } from "./bots/InPlace.tsx";
 import { TaskNotificationsRow } from "./bots/NotificationsRow.tsx";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { botListStamp, editStamp, type ShownStamp } from "./stamp.ts";
-import { stampTime } from "./format.ts";
+import { engineMachine, stampTime } from "./format.ts";
 import { CloseIcon } from "./icons.tsx";
 import { taskIdentity, taskNotifyTarget } from "./notify.ts";
 import { BotSettingsWithUsage } from "./usage/BotUsage.tsx";
@@ -234,6 +235,10 @@ export function WorkPanel({
             : current,
         );
       if (open.field === "name") announce("Couldn't rename");
+      // A label the list, read again, shows changed since the field opened was changed elsewhere:
+      // the field says so in its own colour, not as a refusal. Known by the record, not the words.
+      if (open.field === "label" && now && (now.theme ?? null) !== (open.seen ?? null))
+        throw new LabelChangedError(now.theme ?? null);
       throw failure;
     }
   };
@@ -316,6 +321,7 @@ export function WorkPanel({
                 bot={bot}
                 stamp={gatewayStamp(connection)}
                 canSave={canEditPicture}
+                on={engineMachine(connection)}
                 onClose={() => {
                   const token = pictureSession.token;
                   setPictureSession((open) => (open?.token === token ? null : open));

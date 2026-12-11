@@ -30,7 +30,13 @@ import {
 } from "../src/index.ts";
 import { BotError, ownSkills, readBotSkill } from "../src/bots/index.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
-import { BEFORE_AGENT_COMMANDS, createTask, taskIdOf, testRecord } from "./helpers.ts";
+import {
+  BEFORE_AGENT_COMMANDS,
+  BEFORE_CLOSED_TO,
+  createTask,
+  taskIdOf,
+  testRecord,
+} from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 // A caller given only some scopes, for the test that needs one.
@@ -119,8 +125,8 @@ async function bots(peer: Peer, match: (bots: Frame[]) => boolean = () => true):
 const revOf = async (peer: Peer, botId: string) =>
   (await bots(peer)).find((bot) => bot.id === botId)?.commandsRev;
 
-async function newBot(peer: Peer): Promise<{ botId: string; taskId: string }> {
-  const made = await command(peer, "bot.create", { name: "Ada", job: "Helps.", agent: "codex" });
+async function newBot(peer: Peer, name = "Ada"): Promise<{ botId: string; taskId: string }> {
+  const made = await command(peer, "bot.create", { name, job: "Helps.", agent: "codex" });
   const botId = (made.made as string[])[0] as string;
   await bots(peer, (all) => all.some((bot) => bot.id === botId && bot.status === "ready"));
   const task = await command(peer, "task.create", { botId, title: "Plan" });
@@ -144,7 +150,7 @@ describe("what a bot's agent offers by name", () => {
   it("is kept per bot, replaced by each report, kept over a restart and gone with the bot", async () => {
     const e = await engine();
     const { botId, taskId } = await newBot(e.peer);
-    const other = await newBot(e.peer);
+    const other = await newBot(e.peer, "Bo");
     expect(await read(e.peer, "bot.commands", { botId })).toEqual({ commands: [], at: null });
     expect(await revOf(e.peer, botId)).toBe(0);
 
@@ -379,7 +385,7 @@ describe("a listed skill's source, and a bot's own skill read", () => {
     mkdirSync(join(e.folder, "skills", "file-linked"));
     symlinkSync(join(e.outside, "SKILL.md"), join(e.folder, "skills", "file-linked", "SKILL.md"));
     // A skill folder of another bot beside this one, and the outside folder by its path.
-    const other = await newBot(e.peer);
+    const other = await newBot(e.peer, "Bo");
     mkdirSync(join(root, other.botId, "skills", "theirs"), { recursive: true });
     writeFileSync(join(root, other.botId, "skills", "theirs", "SKILL.md"), "another bot's");
     const names = [
@@ -665,9 +671,7 @@ describe("a record from before only the kept kinds were kept", () => {
     await e.running.close();
     const db = new DatabaseSync(join(e.home, "record.sqlite"));
     // Back to 26: what the versions after 27 added is taken off too, so each can run again.
-    db.exec(
-      "ALTER TABLE bots DROP COLUMN closed_to_json; UPDATE meta SET value = '26' WHERE key = 'schema_version';",
-    );
+    db.exec(`${BEFORE_CLOSED_TO} UPDATE meta SET value = '26' WHERE key = 'schema_version';`);
     db.close();
 
     const again = await engine(e.home);

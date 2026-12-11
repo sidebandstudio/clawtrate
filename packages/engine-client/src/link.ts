@@ -1,11 +1,19 @@
 // The link a computer's Clawtrate makes to let another device in, as a QR picture or as text to
 // copy: `clawtrate://pair?host=<host>&code=<code>`, the query as the engine's `pairLink` writes it
-// (`packages/engine/src/serve.ts`). It is told from a gateway's setup code by its form alone.
+// (`packages/engine/src/serve.ts`), with `&pin=<pin>` for a code for the local network: the
+// engine's own key, which the device pins and checks on every connection there. It is told from a
+// gateway's setup code by its form alone.
 
 /** The start every engine link has, and no gateway setup code has. */
 const PREFIX = /^clawtrate:\/\/pair\?/i;
 /** 20 RFC 4648 base32 characters: the engine's one-time code. */
 const CODE = /^[A-Z2-7]{20}$/;
+/**
+ * A pin: the SHA-256 of the engine key's SubjectPublicKeyInfo DER, base64url without padding, as the
+ * engine writes it (`PIN_PATTERN` in `packages/engine/src/lan/key.ts`): 43 characters, the last one
+ * of those that end 32 bytes' encoding.
+ */
+export const PIN_PATTERN = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
 /**
  * A name, an IPv4 address or a bracketed IPv6 address, and a port, except that the engine leaves
  * out 443, as a Tailscale address has none. Loopback always has its port.
@@ -57,11 +65,18 @@ function readAsWritten(computer: string): boolean {
   return !/^(?:\d+|0x.*)$/i.test(last) || IPV4.test(computer);
 }
 
-export type EngineLink = { host: string; code: string; url: string; loopback: boolean };
+/** `pin` only for a link for the local network. */
+export type EngineLink = {
+  host: string;
+  code: string;
+  url: string;
+  loopback: boolean;
+  pin?: string;
+};
 
-/** The link for a host and code, as the engine's own `pairLink` writes it. */
-export const engineLink = (host: string, code: string): string =>
-  `clawtrate://pair?host=${encodeURIComponent(host)}&code=${encodeURIComponent(code)}`;
+/** The link for a host and code, and a pin when there is one, as the engine's own `pairLink` writes it. */
+export const engineLink = (host: string, code: string, pin?: string): string =>
+  `clawtrate://pair?host=${encodeURIComponent(host)}&code=${encodeURIComponent(code)}${pin === undefined ? "" : `&pin=${encodeURIComponent(pin)}`}`;
 
 /** A query's values by name, decoded as a form's are; null for a malformed escape. */
 function queryOf(query: string): Map<string, string[]> | null {
@@ -83,8 +98,9 @@ function queryOf(query: string): Map<string, string[]> | null {
 export const isEngineLink = (value: string): boolean => PREFIX.test(value.trim());
 
 /**
- * The host and code of an engine link, and the address it is dialled at: `wss://<host>/ws`, or
- * `ws://` only to loopback. Null for anything else, a link with its code missing or a bad host.
+ * The host and code of an engine link, its pin when it has one, and the address it is dialled at:
+ * `wss://<host>/ws`, or `ws://` only to loopback. Null for anything else, a link with its code
+ * missing, a bad host, or a pin given more than once or not as the engine writes one.
  */
 export function parseEngineLink(value: string): EngineLink | null {
   const text = value.trim();
@@ -93,12 +109,16 @@ export function parseEngineLink(value: string): EngineLink | null {
   const query = queryOf(text.slice(text.indexOf("?") + 1));
   const hosts = query?.get("host") ?? [];
   const codes = query?.get("code") ?? [];
-  if (hosts.length !== 1 || codes.length !== 1) return null;
+  const pins = query?.get("pin") ?? [];
+  if (hosts.length !== 1 || codes.length !== 1 || pins.length > 1) return null;
   // The host as written: a different case is another spelling, not this device.
   const host = hosts[0]!;
   const code = codes[0]!.toUpperCase();
   if (!CODE.test(code) || !hostAsWritten(host)) return null;
-  return { host, code, url: engineUrl(host), loopback: isLoopback(host) };
+  const pin = pins[0];
+  if (pin !== undefined && !PIN_PATTERN.test(pin)) return null;
+  const link = { host, code, url: engineUrl(host), loopback: isLoopback(host) };
+  return pin === undefined ? link : { ...link, pin };
 }
 
 /**
