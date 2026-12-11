@@ -11420,7 +11420,12 @@ describe("the iOS app", () => {
         waitGone({ id: "status-strip" }, 120_000),
         ...scrollToChat(activity, "DOWN", TRANSCRIPT_SCROLL_MS),
         tap(activity),
-        scrollTo({ id: "action-line", text: ".*AGENTS\\.md.*" }, "DOWN", TRANSCRIPT_SCROLL_MS),
+        // The engine's agent reports its reads as commands: one line for both.
+        scrollTo(
+          { id: "action-line", text: "Commands · 2 calls, cat, ls.*" },
+          "DOWN",
+          TRANSCRIPT_SCROLL_MS,
+        ),
         ...backHome,
       ]);
 
