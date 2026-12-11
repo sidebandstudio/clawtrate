@@ -100,7 +100,7 @@ import {
   type StagedSetting,
 } from "./gateway-settings.ts";
 import {
-  MAX_ROUTINE_TEXT_CHARS,
+  MAX_ENGINE_ROUTINE_TEXT_BYTES,
   MAX_ROUTINES,
   MAX_ROUTINE_RUN_TEXT_CHARS,
   type Routine,
@@ -1942,7 +1942,7 @@ const routine = object<Routine>()({
   enabled: FLAG,
   schedule: routineSchedule,
   payload: ENUM,
-  text: text(MAX_ROUTINE_TEXT_CHARS),
+  text: text(MAX_ENGINE_ROUTINE_TEXT_BYTES),
   textCut: FLAG,
   canRecreate: FLAG,
   target: ENUM,

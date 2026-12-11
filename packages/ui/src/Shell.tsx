@@ -122,6 +122,7 @@ import type { SettingsSection } from "./Settings.tsx";
 import { DeviceRequestPrompt, DevicesAsking } from "./DeviceApproval.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
 import { onQuotes } from "./quotes.ts";
+import { engineMachine } from "./format.ts";
 
 /**
  * Command for Try again on an open task: carries the failure text this view is retrying so the
@@ -1546,7 +1547,13 @@ export function Shell({
           onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
           onImportBot={() => setImporting(true)}
           importReason={importUnavailable(copyOffer(state.connection, info), state.connection)}
-          duplicateReason={(name) => copyUnavailable(name, copyOffer(state.connection, info))}
+          duplicateReason={(name) =>
+            copyUnavailable(
+              name,
+              copyOffer(state.connection, info),
+              engineMachine(state.connection),
+            )
+          }
           routines={state.routines.routines}
           showRoutineRuns={state.showOtherToolSessions === true}
           routinesOpen={routinesOpen}
@@ -1882,6 +1889,7 @@ export function Shell({
             bot={exporting}
             accounts={state.accounts.accounts}
             version={info.version}
+            on={engineMachine(state.connection)}
             onClose={() => setExporting(null)}
           />
         )}

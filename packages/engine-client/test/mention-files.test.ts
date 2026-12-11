@@ -2,7 +2,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ChangedFile, ScriptStep } from "@clawtrate/agents";
-import { GATEWAY_CHANGED_MESSAGE } from "@clawtrate/core";
+import { CHANGED_WHILE_CHOOSING } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { NotAvailable, OutcomeUnknownError } from "../src/errors.ts";
 import { chosenText, sentText } from "../../ui/src/menu-rows.ts";
@@ -158,7 +158,7 @@ describe('files in the composer\'s "@" menu, on the engine', () => {
     await new Promise((resolve) => setImmediate(resolve));
     void me.client.connect({ url: second.address });
 
-    await expect(menu).rejects.toThrow(GATEWAY_CHANGED_MESSAGE);
+    await expect(menu).rejects.toThrow(CHANGED_WHILE_CHOOSING);
     await expect(tab).rejects.toThrow();
     await until(me.client, ({ connection }) => connection.status === "connected");
     await new Promise((resolve) => setImmediate(resolve));

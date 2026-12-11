@@ -30,6 +30,11 @@ export const MAX_ROUTINE_UPDATES = 128;
 export const MAX_ROUTINE_READS = 32;
 /** A routine's instruction or reminder text as kept and shown. */
 export const MAX_ROUTINE_TEXT_CHARS = 4_096;
+/**
+ * The engine's own limit on a routine's instruction, in UTF-8 bytes (its `CHECKIN_TEXT_MAX_BYTES`).
+ * A text within it has at most as many characters, so it also bounds the text as characters.
+ */
+export const MAX_ENGINE_ROUTINE_TEXT_BYTES = 64 * 1024;
 /** Runs read for a routine's page at a time, newest first; older ones are read on request (F-355). */
 export const MAX_ROUTINE_RUNS = 20;
 /** Runs a routine's page shows across the pages read; past it no older page is offered. */

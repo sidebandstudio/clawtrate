@@ -3,7 +3,7 @@ import {
   confirmMatches,
   confirmTargetOf,
   gatewayStamp,
-  GATEWAY_CHANGED_MESSAGE,
+  CHANGED_WHILE_CHOOSING,
   MAX_SHOWN_NAME_CHARS,
   nameDigestOf,
   PICTURE_REFUSED,
@@ -85,7 +85,7 @@ export const BOT_ADMIN_COMMANDS = {
   async deleteBot(command, { client }) {
     const { botId, deleteFiles, reviewed } = command;
     if (!sameStamp(command.stamp, gatewayStamp(client.state.connection))) {
-      return { kind: "not-sent", message: GATEWAY_CHANGED_MESSAGE };
+      return { kind: "not-sent", message: CHANGED_WHILE_CHOOSING };
     }
     const read = deleteRead(client, botId);
     if (!read.listed) return { kind: "changed", reason: "gone", read };

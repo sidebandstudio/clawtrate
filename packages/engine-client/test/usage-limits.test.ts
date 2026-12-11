@@ -1,7 +1,7 @@
 // The subscriptions' limits through the session and in the state, against a real engine in this
 // process.
 import type { LimitWindow } from "@clawtrate/agents";
-import { GATEWAY_CHANGED_MESSAGE } from "@clawtrate/core";
+import { CHANGED_WHILE_CHOOSING } from "@clawtrate/core";
 import type { ShellSubscription } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
 import { limitsOf } from "../src/fold/usage.ts";
@@ -168,7 +168,7 @@ describe("usage limits on the engine", () => {
     await shellRead(me);
     const stale = { ...stamp(me.client), target: stamp(me.client).target - 1 };
     await expect(me.apply({ type: "readUsageLimits", stamp: stale })).rejects.toThrow(
-      GATEWAY_CHANGED_MESSAGE,
+      CHANGED_WHILE_CHOOSING,
     );
 
     // Stamped on the old engine, asked once another engine answers at the same address.
@@ -179,7 +179,7 @@ describe("usage limits on the engine", () => {
     me.clock.advance(RETRY_FIRST_MS);
     await until(me.client, (state) => state.connection.gatewayId === fresh.engineId);
     await expect(me.apply({ type: "readUsageLimits", stamp: onOld })).rejects.toThrow(
-      GATEWAY_CHANGED_MESSAGE,
+      CHANGED_WHILE_CHOOSING,
     );
     await expect(read(me)).resolves.toMatchObject({ status: "ok" });
   });

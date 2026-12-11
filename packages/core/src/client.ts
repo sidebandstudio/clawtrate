@@ -709,6 +709,8 @@ import { PICTURE_METHOD } from "./bot-picture.ts";
 
 /** Why forgetting a gateway was refused: another viewer chose a different one meanwhile. */
 export const GATEWAY_CHANGED_MESSAGE = "The selected gateway changed. Choose again.";
+/** The same refusal on the engine, where there is no gateway to name. */
+export const CHANGED_WHILE_CHOOSING = "This changed while you were choosing. Choose again.";
 
 /** Deferred Stops of an archive or a delete kept for their runs' aborts (`deferredStops`). */
 export const MAX_DEFERRED_STOPS = 32;

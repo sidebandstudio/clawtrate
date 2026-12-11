@@ -978,6 +978,8 @@ export function createFixtureBridge(
     phone?: string | null;
     /** Bots on another computer (`?other=`, `other-computer.ts`): the desktop host answers them. */
     other?: string | null;
+    /** The host runs on the engine from its start (`?engine=on`): its connection screen is the engine's. */
+    engine?: boolean;
     /** A phone on the same Wi-Fi (`?wifi=`, `phone-wifi.ts`): this Mac's engine answers it. */
     wifi?: string | null;
     /**
@@ -2607,8 +2609,9 @@ export function createFixtureBridge(
 
   return {
     desktopUpdates: options.desktopUpdates ?? noDesktopUpdates,
-    info:
-      options.other || options.wifi
+    info: options.engine
+      ? { ...FIXTURE_INFO, kind: "desktop", engine: true }
+      : options.other || options.wifi
         ? { ...FIXTURE_INFO, kind: "desktop" }
         : options.phone
           ? {

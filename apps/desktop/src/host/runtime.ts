@@ -150,6 +150,8 @@ export type EngineRuntimeOptions = {
         engineId: string;
         /** The client's socket to it closed: the client dials nothing more by itself. */
         dropped(): void;
+        /** A window's Try again: the host brings the client back, starting the engine if it is down. */
+        retry?(): void;
       };
 };
 

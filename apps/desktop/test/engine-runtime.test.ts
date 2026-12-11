@@ -75,6 +75,7 @@ describe("startHostRuntime on the engine", () => {
       version: expect.any(String),
       deviceName: "Clawtrate Web",
       devGateway: null,
+      engine: true,
     });
     expect(runtime.client.state.connection.status).toBe("connected");
     const session = runtime.session({});

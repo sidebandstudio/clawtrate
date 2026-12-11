@@ -145,7 +145,7 @@ import {
 } from "./check-ins.ts";
 import {
   MAX_DRAFT_KEY_CHARS,
-  MAX_ROUTINE_TEXT_CHARS,
+  MAX_ENGINE_ROUTINE_TEXT_BYTES,
   type BotRoutines,
   type CalendarRuns,
   type RoutineRuns,
@@ -1532,6 +1532,8 @@ export type HostInfo = {
    * stand-in, or none. The app never fetches it; the gateway does.
    */
   t3CodeAddress?: string;
+  /** The host runs on Clawtrate's engine, from its start: no gateway, address or token is asked. */
+  engine?: true;
 };
 
 /** Renderer-side view of the bridge, implemented over IPC or a WebSocket. */
@@ -2284,7 +2286,7 @@ function readValueOf(value: unknown): ReadValue {
 function routineFields(value: Record<string, unknown>): RoutineFields {
   return {
     name: shortText(value.name, 256, "name"),
-    text: shortText(value.text, MAX_ROUTINE_TEXT_CHARS, "instruction"),
+    text: shortText(value.text, MAX_ENGINE_ROUTINE_TEXT_BYTES, "instruction"),
     schedule: routineSchedule(value.schedule),
     target: oneOf(value.target, ["isolated", "main", "other"] as const, "target"),
     delivery: oneOf(value.delivery, ["none", "announce", "webhook", "other"] as const, "delivery"),

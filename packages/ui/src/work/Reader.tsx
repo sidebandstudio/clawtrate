@@ -19,7 +19,7 @@ import {
 } from "@clawtrate/core";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { copyText, selectContents } from "../clipboard.ts";
-import { clockTime, stampTime } from "../format.ts";
+import { clockTime, machineName, stampTime } from "../format.ts";
 import { BackIcon, CopyIcon, DownloadIcon } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
 import { ARTIFACT_WORDS } from "./artifact.ts";
@@ -510,7 +510,11 @@ export function Reader({
           ) : kind === "text" ? (
             <CodeView text={shown.text ?? ""} wrap={tools.wrap} />
           ) : (
-            <MediaView shown={shown} name={name} />
+            <MediaView
+              shown={shown}
+              name={name}
+              from={engine ? machineName(bridge.getState().connection) : "the gateway"}
+            />
           )}
         </div>
       )}
@@ -713,7 +717,7 @@ export function CodeView({
   );
 }
 
-function MediaView({ shown, name }: { shown: Shown; name: string }) {
+function MediaView({ shown, name, from }: { shown: Shown; name: string; from: string }) {
   // A data: address: the pages' policies admit it for pictures and media, and it needs no revoking.
   const url = useMemo(() => `data:${shown.mimeType};base64,${toBase64(shown.data)}`, [shown]);
   // The reader sent it; this device could not draw or play it. Download still saves it.
@@ -721,7 +725,7 @@ function MediaView({ shown, name }: { shown: Shown; name: string }) {
   if (broken)
     return (
       <p className="reader-why" data-testid="reader-unrendered">
-        {`${name} arrived from the gateway, but this device can't ${
+        {`${name} arrived from ${from}, but this device can't ${
           shown.kind === "image"
             ? "display this picture"
             : `play this ${shown.kind === "audio" ? "recording" : "video"}`

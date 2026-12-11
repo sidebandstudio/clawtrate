@@ -31,6 +31,12 @@ textarea {
   color: inherit;
 }
 
+/* Titles wrap balanced, so none leaves one word alone on its last line (UI standard rule 26):
+   headings, the sheets' and dialogs' titles among them, and cards' titles. */
+:where(h1, h2, h3, h4, .settings-card-title, .turn-error-title) {
+  text-wrap: balance;
+}
+
 :focus-visible {
   outline: 2px solid var(--accent-line);
   outline-offset: 2px;
