@@ -3924,7 +3924,7 @@ describe("the iOS app", () => {
       const alt = sentPictureAlt({ fileName: "shot.png", mimeType: "image/png", sizeBytes: null });
       // Through a proxy of the check's own, which keeps each connection's request head.
       const { engine, link, launchThrough } = await cuttableEngine();
-      const [sedge] = await engineBots(engine.url, engine.credential, ["Sedge"]);
+      const [sedge] = await engineBots(engine.url, engine.credential, ["Sedge"], ENGINE_NOTER);
       const key = await engineTask(engine.url, engine.credential, sedge!, "Picture check");
       await engineSendFiles(engine.url, engine.credential, key, words, [
         { name: "shot.png", type: "image/png", bytes: shot },
@@ -9532,7 +9532,7 @@ describe("the iOS app", () => {
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
       const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
       const pictures = await shoot();
-      const [vetch] = await engineBots(engine.url, engine.credential, ["Vetch"]);
+      const [vetch] = await engineBots(engine.url, engine.credential, ["Vetch"], ENGINE_NOTER);
       const key = await engineTask(engine.url, engine.credential, vetch!, "Sent file");
       // A file sent from the owner's other client, under the message that carried it.
       await engineSendFiles(engine.url, engine.credential, key, "Here are the field notes.", [
