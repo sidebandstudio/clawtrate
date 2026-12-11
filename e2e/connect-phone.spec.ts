@@ -270,6 +270,7 @@ test.beforeAll(async () => {
   const runtime = await startHostRuntime({
     kind: "desktop",
     displayName: "Clawtrate phone check",
+    version: "0.2.0",
     dataDir: dataDir(),
     secretBox: box,
     devGateway: null,
