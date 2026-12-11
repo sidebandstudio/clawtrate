@@ -283,6 +283,7 @@ import {
   engineTask,
   engineTasks,
   engineModel,
+  engineNotes,
   engineSetPicture,
   engineStop,
   engineWorking,
@@ -12399,6 +12400,41 @@ describe("the iOS app", () => {
         }
       } finally {
         textSize("large");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
+    "#2284: on the engine, a task past its first page reads its earlier messages at the top, with no line saying part of its history is missing",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const [yarrow] = await engineBots(url, credential, ["Yarrow"], ENGINE_NOTER);
+      const main = (await engineTasks(url, credential, yarrow!)).find((task) => task.isMain)!;
+      // 110 messages: the first page is the newest 100, from "Note 6" on.
+      await engineNotes(url, credential, main.key, 55);
+      const missing = lit(CONVERSATION_WORDS.earlier);
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-earlier-open", [
+          waitFor({ id: "home" }, 120_000),
+          tap({ id: `bot-${yarrow}` }),
+          waitFor({ text: "Noted: Note 55" }, 60_000),
+        ]);
+        // The first page's top, then the chat's own: past the page read there, if one was.
+        await steps("engine-earlier-top", [
+          scrollTo({ text: "Note 6" }, "UP", 2 * TRANSCRIPT_SCROLL_MS),
+          still,
+          scrollTo({ text: `Note 1|${missing}` }, "UP", TRANSCRIPT_SCROLL_MS),
+          still,
+        ]);
+        await shoot("engine-earlier-top", "dark");
+        await steps("engine-earlier-read", [see({ text: "Note 1" }), notSee({ text: missing })]);
+      } finally {
         simctlOnce(["ui", env.device, "appearance", "light"]);
       }
     },
