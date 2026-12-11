@@ -1708,6 +1708,9 @@ export function createFixtureBridge(
     const live = liveCommand(command, () => state, setAnswer, files, deferred);
     sent.push(command);
     if (live) return live;
+    // What there is to bring over: no homes, as an engine with no OpenClaw or Hermes answers. A
+    // scene with some answers it itself.
+    if (command.type === "importHomes") return [];
     if (FILE_COMMANDS.has(command.type)) return fileAnswer(command);
     if (command.type === "readChatPicture") return pictureAnswer(command.artifactId);
     if (command.type === "readSentPicture") return sentPictureAnswer(command);
