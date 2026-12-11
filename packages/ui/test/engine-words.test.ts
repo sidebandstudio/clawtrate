@@ -190,7 +190,9 @@ describe("each changed line, on the engine and on a gateway", () => {
     expect(purged("deleted")).toEqual(["Otto is deleted, with its folder"]);
     expect(purged()).toEqual(["Otto is deleted"]);
     // A gateway's answer keeps its words.
-    expect(resultView("Otto", { ...answered, purgeFailed: false })!.lines).toEqual([
+    expect(
+      resultView("Otto", { ...answered, purgeFailed: false } as BotDeleteOutcome)!.lines,
+    ).toEqual([
       { text: "The gateway no longer lists Otto." },
       { text: "The gateway didn't report moving any folder." },
     ]);

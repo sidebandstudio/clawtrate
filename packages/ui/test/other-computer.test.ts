@@ -275,7 +275,12 @@ describe("Settings › Machines", () => {
 
   it("leaves a gateway's Computer as it was", () => {
     const html = computerSection(base);
-    for (const words of ["Bots on another machine?", "Bots on another computer?", "Your bots", "Can't reach"])
+    for (const words of [
+      "Bots on another machine?",
+      "Bots on another computer?",
+      "Your bots",
+      "Can't reach",
+    ])
       expect(html).not.toContain(words);
   });
 });
