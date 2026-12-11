@@ -11988,7 +11988,8 @@ describe("the iOS app", () => {
           ["longer", " Then"],
           ["longest", " one more."],
         ] as const) {
-          await steps(`engine-new-bot-job-ax5-${at}`, [{ inputText: more }]);
+          // Measured once the reveal's scroll has settled, as a person sees it.
+          await steps(`engine-new-bot-job-ax5-${at}`, [{ inputText: more }, still]);
           const grown = await layout();
           const [tall] = grown.get("new-bot-job")!;
           expect(tall!.y2, `the job's last line, ${at}`).toBeLessThanOrEqual(
@@ -12007,6 +12008,8 @@ describe("the iOS app", () => {
           { pressKey: "Enter" },
           tap({ id: "new-bot-next" }),
           waitFor({ id: "new-bot-back" }, 60_000),
+          // The page's own sentence says to choose; the foot's note to choose is left out here.
+          notSee(lit("Choose an account.")),
         ]);
         await shoot("engine-new-bot-account-ax5", "dark");
         // The foot keeps to its share of the sheet, and the accounts scroll into reach above it.
@@ -13021,6 +13024,16 @@ describe("the iOS app", () => {
             scrollTo({ id: "forget-computer", text: lit(MACHINE_WORDS.forget(computer)) }, "DOWN"),
           ]);
           await shoot(`engine-machines-machine-${tag}`, "dark");
+          if (tag === "ax5") {
+            // The name takes two lines here: Back and Close sit level with its first, not between.
+            const page = await layout();
+            const [title] = page.get("gateway-details-heading")!;
+            for (const id of ["settings-close", "gateway-details-back"]) {
+              const [button] = page.get(id)!;
+              expect(button!.y1, id).toBeGreaterThanOrEqual(title!.y1);
+              expect((button!.y1 + button!.y2) / 2, id).toBeLessThan((title!.y1 + title!.y2) / 2);
+            }
+          }
           await steps(`engine-machines-forget-${tag}`, [
             tap({ id: "forget-computer" }),
             waitFor(lit(MACHINE_WORDS.forgetMessage(computer)), 20_000),
