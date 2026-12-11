@@ -16,7 +16,7 @@ import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { AGENT_FACTS } from "../setup/first-run-words.ts";
+import { AGENT_FACTS, FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
 import { requestBringOver } from "./door.ts";
 import {
   botStates,
@@ -127,6 +127,7 @@ function Sources({
   homes,
   where,
   looking,
+  ready,
   removed,
   onChoose,
   onAgain,
@@ -139,6 +140,8 @@ function Sources({
   where: string;
   /** Read again as the sheet opens: a home's bots are chosen from the new read only. */
   looking: boolean;
+  /** The engine answered: what it found is all there is. */
+  ready: boolean;
   removed: string | undefined;
   onChoose: (home: FoundHome) => void;
   onAgain: () => void;
@@ -165,6 +168,22 @@ function Sources({
       <p className="bring-lede" data-testid={removed ? "bring-removed" : undefined}>
         {removed ?? W.lede}
       </p>
+      {shown.length === 0 && (
+        // Never blank: where the rows will be, it looks, or it says nothing was found.
+        <div className="fr-card">
+          <div className="fr-row bring-row" data-testid="bring-looking">
+            <div className="fr-grow">
+              <p className="fr-name" role="status">
+                {ready ? (
+                  W.noneFoundOn(where)
+                ) : (
+                  <span className="fr-shim">{FIRST_RUN_WORDS.looking(where)}</span>
+                )}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
       {shown.length > 0 && (
         <ul className="fr-card">
           {shown.map((home) => {
@@ -705,6 +724,7 @@ export function BringBotsOver({
         homes={found.homes}
         where={where}
         looking={found.status === "looking"}
+        ready={found.status === "ready"}
         removed={removed}
         onChoose={(home) => setView({ at: "choose", home: home.id })}
         onAgain={onAgain}

@@ -12,7 +12,15 @@ import type {
   ImportResult,
 } from "../packages/core/src/index.ts";
 import { ENGINE_CHOSEN_REFUSED } from "../packages/ui/src/import/run.ts";
-import { contextFor, expect, openFixture, picture, SIZES, type Theme } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  SIZES,
+  type Theme,
+} from "./fixture.ts";
 import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
 
 const FIRST = "scene=first-bot&access=admin&accounts=none";
@@ -906,5 +914,99 @@ test.describe("Bring your bots over, on a machine set up from the first run", ()
     await expect(shown.getByTestId("bring-found")).toHaveCount(0);
     await connection(page, "connected");
     await expect(shown.getByTestId("bring-found")).toContainText("Found 4 in OpenClaw");
+  });
+});
+
+/**
+ * The engine's list of homes, held until the returned `release` gives it: a look under way, then
+ * its answer, in the same open sheet.
+ */
+async function holdHomes(page: Page) {
+  await page.evaluate(() => {
+    const host = window as unknown as {
+      clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+      releaseHomes?: (homes: unknown) => void;
+    };
+    const invoke = host.clawtrateFixture.invoke.bind(host.clawtrateFixture);
+    const held = new Promise((resolve) => (host.releaseHomes = resolve));
+    host.clawtrateFixture.invoke = (command) =>
+      command.type === "importHomes" ? held : invoke(command);
+  });
+  return (homes: unknown) =>
+    page.evaluate((homes) => {
+      (window as unknown as { releaseHomes(homes: unknown): void }).releaseHomes(homes);
+    }, homes);
+}
+
+test.describe("Bring your bots over, from a machine's page in Settings", () => {
+  test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
+
+  /** The sheet, opened from homelab's page in Settings › Machines while its engine still looks. */
+  async function fromMachinePage(page: Page) {
+    await openFixture(
+      page,
+      `scene=main&${OTTO_DISK}&access=admin&panel=closed&other=connected`,
+      "dark",
+    );
+    await answers(page, {
+      importPreview: { [OC]: { product: "openclaw", bots: FOUR } },
+      machinesFound: [],
+    });
+    const release = await holdHomes(page);
+    await page.evaluate((agents) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: {
+          ...state.connection,
+          engine: true,
+          computer: "homelab",
+          otherComputer: { name: "homelab", host: "homelab", current: true, here: "this Mac" },
+          machine: {
+            kept: { name: "homelab", current: true, revoked: false, removal: null },
+            run: null,
+          },
+        },
+        engineAgents: agents,
+      }));
+    }, AGENTS);
+    await page.keyboard.press("ControlOrMeta+,");
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await settings
+      .getByRole("button", { name: /^Machines/ })
+      .first()
+      .click();
+    await settings.locator('[data-machine="ssh"] .mh-open').click();
+    await settings.locator('[data-page="bring-bots-over"]').click();
+    const sheet = page.getByTestId("bring-bots-over");
+    await expect(sheet.getByRole("heading", { name: "Bring your bots over" })).toBeVisible();
+    return { sheet, release };
+  }
+
+  test("while it looks, one row says so; then the bots, and no ring around the sheet", async ({
+    page,
+  }) => {
+    const { sheet, release } = await fromMachinePage(page);
+    await expect(sheet.getByTestId("bring-looking")).toHaveText("Looking on homelab…");
+    await expect(sheet.locator(".fr-shim")).toHaveText("Looking on homelab…");
+    await picture(page, "bring-bots-over-looking-dark-1440.png");
+    await release(homes(false));
+    await expect(sheet.getByTestId("bring-source")).toContainText("4 bots on homelab");
+    await expect(sheet.getByTestId("bring-looking")).toHaveCount(0);
+    // The sheet never holds focus, nor draws a ring: given it, it hands focus to its controls.
+    await sheet.evaluate((dialog) => (dialog as HTMLElement).focus());
+    await expect(sheet).not.toBeFocused();
+    expect(await sheet.evaluate((dialog) => dialog.contains(document.activeElement))).toBe(true);
+    expect(await sheet.evaluate((dialog) => getComputedStyle(dialog).outlineStyle)).toBe("none");
+    await picture(page, "bring-bots-over-rows-dark-1440.png");
+  });
+
+  test("a look that finds nothing says so, never blank", async ({ page }) => {
+    const { sheet, release } = await fromMachinePage(page);
+    await release([]);
+    await expect(sheet.getByTestId("bring-looking")).toHaveText(
+      "No bots found in OpenClaw on homelab.",
+    );
+    await expect(sheet.locator(".fr-shim")).toHaveCount(0);
   });
 });
