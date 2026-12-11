@@ -779,7 +779,10 @@ export function FirstRun({
         </Button>
       );
     } else if (state === "not-signed-in") {
-      line = row.signedOutBecause === "unreachable" ? W.unreachable(facts.name) : W.notSignedIn;
+      line =
+        row.signedOutBecause === "unreachable"
+          ? W.unreachable(facts.name, computer)
+          : W.notSignedIn;
       end = (
         <Button primary={lead === agent} onClick={() => signIn(agent)}>
           {W.signIn}
