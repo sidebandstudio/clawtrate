@@ -214,8 +214,8 @@ export const BOT_ACTION_WORDS = {
   /** A choice whose bot, or where its arrangement is kept, changed since it was offered. */
   changed: "Home changed since this was shown, so nothing was done. Look again, then try again.",
   /** A change sent whose answer the connection lost: the gateway's next read shows what it kept. */
-  unconfirmed: (botName: string) =>
-    `Couldn't confirm the change to ${botName}. Home shows what the gateway kept once it reconnects.`,
+  unconfirmed: (botName: string, on = "the gateway") =>
+    `Couldn't confirm the change to ${botName}. Home shows what ${on} kept once it reconnects.`,
 } as const;
 const W = BOT_ACTION_WORDS;
 

@@ -11,7 +11,7 @@ import {
   type ProviderLimits,
 } from "@clawtrate/core";
 import type { ShellSubscription } from "@clawtrate/engine/wire";
-import { AGENT_NAMES } from "./accounts.ts";
+import { accountIdOf, AGENT_NAMES } from "./accounts.ts";
 
 /** A window, with how long it is: what the engine has beyond what the screens read. */
 export type SubscriptionWindow = LimitWindow & { windowMinutes: number | null };
@@ -19,6 +19,7 @@ export type SubscriptionWindow = LimitWindow & { windowMinutes: number | null };
 /** A subscription's limits, with what the engine has beyond what the screens read. */
 export type SubscriptionLimit = ProviderLimit & {
   windows: SubscriptionWindow[];
+  account: string;
   subscription: string;
   plan: string | null;
   seenAt: number | null;
@@ -61,6 +62,7 @@ function limitOf(subscription: ShellSubscription): SubscriptionLimit {
     displayName: subscription.isDefault ? AGENT_NAMES[subscription.agent] : subscription.name,
     windows: windows.slice(0, MAX_LIMIT_WINDOWS),
     error: null,
+    account: accountIdOf(subscription),
     subscription: subscription.id,
     plan: limits?.plan ?? null,
     seenAt: limits?.seenAt ?? null,
@@ -91,11 +93,12 @@ export function foldUsage(
   const { providers, ...rest } = limitsOf(subscriptions);
   const limits: ProviderLimits = {
     ...rest,
-    providers: providers.map(({ provider, displayName, windows, error }) => ({
+    providers: providers.map(({ provider, displayName, windows, error, account }) => ({
       provider,
       displayName,
       windows: windows.map(({ label, usedPercent, resetAt }) => ({ label, usedPercent, resetAt })),
       error,
+      ...(account === undefined ? {} : { account }),
     })),
   };
   const usage = state.usage ?? initialUsage;

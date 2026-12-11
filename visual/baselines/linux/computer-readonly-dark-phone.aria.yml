@@ -32,7 +32,7 @@
       - paragraph: You can read this question but not answer it from this device.
       - button "Request access"
     - paragraph: Juniper is waiting for an approval or an answer. This device can't see it on a read-only connection.
-    - 'group "Juniper, thinking: Waiting for an answer."': Waiting for an answer
+    - 'group "Juniper, thinking: Waiting for an answer."': Waiting for an answer · 2 actions
     - status
   - region "Access":
     - text: Read-only. You can follow Juniper's work here. Approvals and questions aren't shown on this connection.

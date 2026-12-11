@@ -107,7 +107,7 @@ import {
 } from "../presentation/send-menu.ts";
 import { useRuntime } from "../runtime.ts";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
-import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
+import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
 import { Forgotten, type Chip } from "../attached.ts";
 import { bodyOf, named } from "../drafts.ts";
@@ -1044,12 +1044,22 @@ export function Composer({
         }}
       >
         {attaches && (
-          <AttachButton
-            onPress={() => {
-              setClosed(true);
-              attach.open();
-            }}
-          />
+          // At the largest text sizes, centred on the field's last line rather than under it.
+          <View
+            style={
+              stacked(fontScale) && {
+                height: fieldMaxHeight(fontScale, height, 1) + 2 * FIELD_VERTICAL_PADDING,
+                justifyContent: "center",
+              }
+            }
+          >
+            <AttachButton
+              onPress={() => {
+                setClosed(true);
+                attach.open();
+              }}
+            />
+          </View>
         )}
         <TextInput
           ref={field}

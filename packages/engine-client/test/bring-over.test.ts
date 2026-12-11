@@ -4,7 +4,9 @@
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { avatarFor, choiceFromPicture, defaultAvatar } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
+import { listedCreature, listedPictures } from "../../ui/src/import/run.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { makeHome, message, writeChat } from "../../import/test/make-home.ts";
 import { engine, peer, until } from "./engine.ts";
@@ -31,7 +33,15 @@ async function broughtOver() {
     ["Scout", false],
   ]);
   const bots = preview.bots.map((bot) => bot.source);
-  const { importId } = await me.apply({ type: "importStart", home, bots, agent: "codex" });
+  // Each bot's creature as the list shows it, sent with the start, as the list sends it.
+  const pictures = listedPictures(bots);
+  const { importId } = await me.apply({
+    type: "importStart",
+    home,
+    bots,
+    agent: "codex",
+    pictures,
+  });
   // The run's counts are in the state while it runs, and leave it when it ends.
   await until(me.client, (state) => state.engineImport === undefined);
   const result = await me.apply({ type: "importResult", importId });
@@ -40,6 +50,27 @@ async function broughtOver() {
 }
 
 describe("bringing bots over through the client", () => {
+  it("arrives with the creature it was listed with", async () => {
+    const { me, preview, result } = await broughtOver();
+    const ids = result.bots.map((bot) => bot.botId);
+    const arrived = await until(me.client, (state) => {
+      const bots = ids.map((id) => state.bots.find((bot) => bot.id === id));
+      return bots.every((bot) => bot?.avatarUrl) && bots;
+    });
+    expect(arrived.map((bot) => avatarFor(bot!))).toEqual(
+      preview.bots.map((bot) => ({
+        kind: "creature",
+        choice: listedCreature(bot.source),
+        chosen: true,
+      })),
+    );
+    // The earlier app's creatures for these ids.
+    expect(arrived.map((bot) => choiceFromPicture(bot!.avatarUrl))).toEqual([
+      defaultAvatar("main"),
+      defaultAvatar("research"),
+    ]);
+  });
+
   it("says which routines came over paused by their reason, and draws the main chat's line", async () => {
     const { me, result } = await broughtOver();
     // Pebble's routines came over, each paused because it came over (`pausedReason`).

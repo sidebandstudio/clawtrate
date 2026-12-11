@@ -87,6 +87,7 @@ import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { readView, viewKeys, writeView } from "../../../../packages/ui/src/actions/view-state.ts";
 import {
   askWords,
+  JOB_ROW,
   notAskedWords,
   type SetupAsk,
 } from "../../../../packages/ui/src/bots/setup-ask.ts";
@@ -101,6 +102,7 @@ import { chatReadingTop, compactChatHeader } from "../presentation/chat-header-l
 import { Outgoing } from "../components/Outgoing.tsx";
 import { useShelf, type Shelf } from "../components/Shelf.ts";
 import { EngineLine } from "../components/EngineLine.tsx";
+import { BotLine } from "../components/BotLine.tsx";
 import { GatewayEvent } from "../components/GatewayEvent.tsx";
 import { DraftCard } from "../components/DraftCard.tsx";
 import { MessagedCard, type OpenTarget } from "../components/MessagedCard.tsx";
@@ -259,6 +261,8 @@ function redactRow(
       // Core cut the gateway's words to their bound first, so a piece of one may end them too.
       details: row.details && excerpt(row.details),
     };
+  // Undo sends the line's own names: `BotLine` scrubs only what it shows.
+  if (row.kind === "bot-line") return row;
   // The model is the gateway's text, and the record shows it.
   if (row.kind === "run-line")
     return {
@@ -714,6 +718,8 @@ function RowView({
       );
     case "engine-line":
       return <EngineLine words={row} />;
+    case "bot-line":
+      return <BotLine line={row.line} maker={row.maker} />;
     case "event":
       return (
         <GatewayEvent
@@ -889,7 +895,7 @@ export function Chat({
   /** Under the chat it opened, unseen: nothing is marked read. */
   covered?: boolean;
   syncPhase?: SyncPhase;
-  setupAsk?: { state: SetupAsk["state"]; ask: () => void } | null;
+  setupAsk?: { state: SetupAsk["state"]; job?: string; ask: () => void } | null;
   backSwipe?: SwipeBackProps;
 }) {
   const runtime = useRuntime();
@@ -2034,6 +2040,16 @@ export function Chat({
           {body}
           {setupAsk?.state === "unasked" && (
             <Empty title={notAskedWords(redact(bot.name))} body={null}>
+              {setupAsk.job !== undefined && (
+                <View testID="setup-ask-job" style={{ alignSelf: "stretch", gap: S["space-1"] }}>
+                  <Txt accessibilityRole="header" weight="medium">
+                    {JOB_ROW}
+                  </Txt>
+                  <Txt selectable color="text-muted">
+                    {redact(setupAsk.job)}
+                  </Txt>
+                </View>
+              )}
               <Button
                 testID="ask-to-set-up"
                 label={askWords(redact(bot.name))}

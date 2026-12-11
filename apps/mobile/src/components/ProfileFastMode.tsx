@@ -84,10 +84,11 @@ export function ProfileFastMode({
     }
   };
 
+  // The phone has no model menu: a bot's model is chosen on the computer (#2264).
   if (refused)
     return (
       <Txt testID="bot-fast-mode-refused" accessibilityRole="alert" color="text-muted">
-        {noFastModeWords(modelName ?? "This model")}
+        {noFastModeWords(modelName ?? "This model", "In Clawtrate on your computer")}
       </Txt>
     );
   if (!offersFastMode(model)) return null;

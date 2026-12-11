@@ -23,7 +23,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { LiveCutNotice, PersonText } from "./whole-text.tsx";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { useAnnounce } from "./cards/parts.tsx";
-import { copyText, selectContents } from "./clipboard.ts";
+import { selectContents } from "./clipboard.ts";
+import { CopyFace, useCopied } from "./copied.tsx";
 import { CloseIcon, WarnIcon } from "./icons.tsx";
 import {
   botOfSession,
@@ -38,6 +39,7 @@ import { requestBotSettings } from "./bots/settings-request.ts";
 import { WithDrafts } from "./cards/DraftCard.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { SentFiles } from "./SentFiles.tsx";
+import { arrivesWhole, seenWriting } from "./whole-reply.ts";
 
 /** Your message while the engine holds it, with what is known about its delivery. */
 export function OutgoingBubble({
@@ -142,33 +144,29 @@ export function OutgoingBubble({
 }
 
 /**
- * A run's reply while the engine holds it: streamed in as it arrives, with a
- * caret until the gateway reports it complete. A reply cut off by a stop or a
- * failure keeps its text and is captioned "Incomplete".
+ * A run's reply while the engine holds it: while it is written, three dots in its place, its words
+ * kept until the gateway reports it complete; then the whole reply takes the dots' place. A reply
+ * cut off by a stop or a failure keeps its text and is captioned "Incomplete".
  */
 export function RunReply({ run }: { run: Run }) {
   if (!run.text || echoesRunError(run.text, run)) return null;
-  // Streaming until the gateway reports the reply complete or the run is over:
-  // pressing Stop does not end the reply; the confirmation does.
+  // Written until the gateway reports the reply complete or the run is over: pressing Stop does
+  // not end the reply; the confirmation does.
   const streaming = !run.textComplete && !isTerminal(run.state);
+  const id = run.textItemId ?? `run:${run.id}`;
+  if (streaming) return <ReplyWriting id={id} />;
   // Cut off only if the reply was not complete when the run stopped or failed.
   const cut = replyCutOff(run);
   const gatewayCut = run.cut?.includes("text") ?? false;
   const bubble = (text: string) => (
     <div className="msg" data-role="assistant">
-      <div
-        className="bubble"
-        data-live="true"
-        data-streaming={streaming || undefined}
-        aria-busy={streaming}
-      >
+      <div className="bubble" data-live="true">
         <Markdown text={text} />
-        {streaming && <span className="stream-caret" aria-hidden="true" />}
       </div>
     </div>
   );
   return (
-    <div className="turn" data-role="assistant" data-testid="live-turn">
+    <WholeReply id={id}>
       {/* A finished draft is a card already; Discard waits for the saved reply. A reply the
           gateway cut short is drawn as text, as its saved row is. */}
       {gatewayCut ? (
@@ -178,6 +176,37 @@ export function RunReply({ run }: { run: Run }) {
       )}
       {gatewayCut && <LiveCutNotice />}
       {cut && <IncompleteCaption />}
+    </WholeReply>
+  );
+}
+
+/** The dots a reply waits behind while it is written; the status line says the bot is writing. */
+function ReplyWriting({ id }: { id: string }) {
+  useEffect(() => seenWriting(id), [id]);
+  return (
+    <div className="turn" data-role="assistant" data-testid="live-turn" data-writing="">
+      <div className="msg" data-role="assistant">
+        <div className="bubble reply-writing" data-testid="reply-writing" aria-hidden="true">
+          <i />
+          <i />
+          <i />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** A finished reply, arriving in one short fade when it was seen being written. */
+function WholeReply({ id, children }: { id: string; children: ReactNode }) {
+  const [arrived] = useState(() => arrivesWhole(id));
+  return (
+    <div
+      className="turn"
+      data-role="assistant"
+      data-testid="live-turn"
+      data-arrived={arrived || undefined}
+    >
+      {children}
     </div>
   );
 }
@@ -234,6 +263,7 @@ export function RunEnding({
   }, [undoExpiresAt]);
   const [rawOpen, setRawOpen] = useState(false);
   const [rawRead, setRawRead] = useState<RunRawRead | null>(null);
+  const { copied: requestCopied, copy: copyRequestId } = useCopied();
   const requestRef = useRef<HTMLPreElement>(null);
   const retryRef = useRef<HTMLButtonElement>(null);
   const recoveryRef = useRef<HTMLButtonElement>(null);
@@ -496,7 +526,7 @@ export function RunEnding({
   };
   const copyRequest = async () => {
     if (!requestId) return;
-    if ((await copyText(requestId)) === "copied") announce("Copied request ID");
+    if ((await copyRequestId(requestId)) === "copied") announce("Copied request ID");
     else {
       // The clipboard refused: the id is shown in Raw and selected for a manual copy.
       showRaw(true);
@@ -750,7 +780,7 @@ export function RunEnding({
                   data-variant="quiet"
                   onClick={() => void copyRequest()}
                 >
-                  Copy request ID
+                  <CopyFace copied={requestCopied}>Copy request ID</CopyFace>
                 </button>
               ) : (
                 helpButton

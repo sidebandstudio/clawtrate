@@ -57,6 +57,12 @@ export const SENT_PICTURE_LINES = {
   failed: "The picture didn't load.",
 } as const;
 
+/** A picture's line: on the engine (`on`, its machine), a picture gone names where it was. */
+export const sentPictureLine = (status: keyof typeof SENT_PICTURE_LINES, on?: string) =>
+  status === "gone" && on !== undefined
+    ? `This picture is no longer on ${on}.`
+    : SENT_PICTURE_LINES[status];
+
 /** The name a picture you sent is read out by. */
 export const sentPictureAlt = (file: SentAttachment) => `Your picture: ${file.fileName}`;
 

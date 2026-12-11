@@ -19,7 +19,8 @@ import {
 } from "@clawtrate/core";
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useBridgeIfAny } from "../bridge.tsx";
-import { copyText, selectContents } from "../clipboard.ts";
+import { selectContents } from "../clipboard.ts";
+import { CopyFace, useCopied } from "../copied.tsx";
 import { useMessageEnv } from "../Messages.tsx";
 import { useShowCommands } from "../preferences.ts";
 import { ChevronIcon, RawView } from "./parts.tsx";
@@ -73,6 +74,7 @@ export function DraftCard({ draft, messageId }: { draft: Draft; messageId: strin
   }
   const [pending, setPending] = useState(false);
   const [copied, setCopied] = useState<"copied" | "failed" | null>(null);
+  const { copied: checked, copy: copyNow } = useCopied();
   const [rawOpen, setRawOpen] = useState(false);
   const rawId = useId();
   const text = useRef<HTMLDivElement>(null);
@@ -124,7 +126,7 @@ export function DraftCard({ draft, messageId }: { draft: Draft; messageId: strin
       .finally(() => setPending(false));
   };
   const copy = async () => {
-    if ((await copyText(draft.body)) === "copied") {
+    if ((await copyNow(draft.body)) === "copied") {
       setCopied("copied");
       announce(`Copied the ${draft.kind}`);
     } else {
@@ -254,7 +256,7 @@ export function DraftCard({ draft, messageId }: { draft: Draft; messageId: strin
           data-testid="draft-copy"
           onClick={() => void copy()}
         >
-          {copied === "copied" ? DRAFT_WORDS.copied : DRAFT_WORDS.copy}
+          <CopyFace copied={checked}>{DRAFT_WORDS.copy}</CopyFace>
         </button>
         {commandsShown && (
           <button

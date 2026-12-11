@@ -43,6 +43,7 @@
     "test/engine-models.test.ts",
     "test/engine-lines.test.ts",
     "test/engine-not-run-card.test.ts",
+    "test/bot-lines.test.ts",
     "test/sample-runtime.test.ts",
     "src/env.d.ts"
   ]

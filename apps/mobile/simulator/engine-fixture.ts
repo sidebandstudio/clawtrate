@@ -2,7 +2,7 @@
 // instead of a development gateway. The real engine in a home of its own, its bots' agent
 // scripted, and an owner's secret made for this run alone.
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { WebSocket } from "ws";
@@ -14,6 +14,7 @@ import {
   type AgentModel,
   type AgentSession,
   type OpenSessionInput,
+  type ScriptStep,
   type ToolServer,
 } from "../../../packages/agents/src/index.ts";
 import { isTerminal, type BridgeSession, type ClawtrateState } from "@clawtrate/core";
@@ -65,8 +66,33 @@ export const ENGINE_SKILLS = [
   { name: "review", kind: "command", description: "Reviews the changes." },
 ] as const;
 
+/** The job of a bot whose sessions answer with `ENGINE_DRAFT_REPLY`. */
+export const ENGINE_DRAFTER = "Drafts replies about the garden for other places.";
+/** A reply with a draft for X in it, marked as the guide teaches (`drafts.ts`). */
+export const ENGINE_DRAFT_REPLY =
+  "Here's one for the thread.\n\nDraft reply for X\n\nIn reply to Ivy Marsh (@ivy)\n\n> Raised beds aren't worth the wood. Change my mind.\n\nMine warm up a week sooner in spring, and the weeds gave up first.\n\nEnd draft\n\nWant it shorter?";
+
+/** The job of a bot that answers each message with "Noted: " and the message. */
+export const ENGINE_NOTER = "Notes down what it is told.";
+/**
+ * The job of a bot whose every reply is a note in its folder's `memory`, the one its message names
+ * (`notes.md`, say), after `ENGINE_READ_STEPS`.
+ */
+export const ENGINE_READER = "Reads its notes back, word for word.";
+/** The commands each of its turns shows it ran, before it answers. */
+export const ENGINE_READ_STEPS = ["cat AGENTS.md", "ls"];
+
 /** A task's second message that has its bot hand over `HANDED`, a picture and a file. */
 export const ENGINE_HAND_OVER = "Send me the chart and the notes";
+/** A turn asked this makes a bot (`ENGINE_MADE`) and then renames its own (`ENGINE_RENAMED`). */
+export const ENGINE_MAKE_AND_RENAME = "Make a bot for the flights, then take a new name";
+/** The bot a bot makes in its turn, with a job longer than the line keeps. */
+export const ENGINE_MADE = {
+  name: "Kestrel",
+  job: `Finds flights for the trips I plan. ${"Checks every airline and the dates around. ".repeat(8)}Then says which is best.`,
+};
+/** The name a bot takes in that turn. */
+export const ENGINE_RENAMED = "Sorrel";
 /** A 1×1 PNG and a short Markdown file, by their paths in the turn's folder. */
 export const HANDED = {
   "out/chart.png": Buffer.from(
@@ -110,33 +136,45 @@ function leaveSkills(cwd: string) {
 /** Each pause's wake, in the order they began: a hand-over ends its own turn's pause. */
 const pauses: Array<() => void> = [];
 
+/** Calls one of the engine's tools as the turn whose server it is. */
+async function callTool(server: ToolServer, name: string, args: Record<string, string>) {
+  const answer = await fetch(server.url, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${server.bearerToken}`,
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name, arguments: args },
+    }),
+  });
+  const { result } = (await answer.json()) as { result?: { isError?: boolean } };
+  if (!result || result.isError === true) throw new Error(`${name} refused`);
+}
+
 /** Writes each file in the turn's folder and calls the engine's `send_file` as that turn. */
 async function handOver(cwd: string, server: ToolServer) {
   for (const [path, bytes] of Object.entries(HANDED)) {
     mkdirSync(dirname(join(cwd, path)), { recursive: true });
     writeFileSync(join(cwd, path), bytes);
-    const answer = await fetch(server.url, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${server.bearerToken}`,
-        "content-type": "application/json",
-        accept: "application/json, text/event-stream",
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "tools/call",
-        params: { name: "send_file", arguments: { path } },
-      }),
-    });
-    const { result } = (await answer.json()) as { result?: { isError?: boolean } };
-    if (!result || result.isError === true) throw new Error(`send_file refused ${path}`);
+    await callTool(server, "send_file", { path });
   }
+}
+
+/** Makes `ENGINE_MADE`, then takes `ENGINE_RENAMED`, as the turn whose server it is. */
+async function makeAndRename(server: ToolServer) {
+  await callTool(server, "make_bot", ENGINE_MADE);
+  await callTool(server, "rename_bot", { name: ENGINE_RENAMED });
 }
 
 /**
  * A scripted agent whose program a look finds signed in, with its models. A session of a bot with
- * the talker's job runs the talker's script instead. A turn asked for `ENGINE_HAND_OVER` hands its
+ * the talker's job runs the talker's script instead, and one with the drafter's job the drafter's:
+ * its own job, not another bot's the engine names to it. A turn asked for `ENGINE_HAND_OVER` hands its
  * files over while its pause holds it, then goes on to its end. One asked for
  * `ENGINE_SET_UP_SKILLS` leaves the bot its skills (`leaveSkills`) and offers `OFFERED`.
  */
@@ -149,13 +187,21 @@ class LookedAgent extends ScriptedAgent {
       ],
     ],
   });
+  readonly #drafter = new ScriptedAgent({
+    turns: [[{ type: "say", pieces: [ENGINE_DRAFT_REPLY] }]],
+  });
 
   async look(): Promise<AgentLook> {
     return { found: true, signedIn: true, models: ENGINE_MODELS };
   }
 
   override async openSession(input?: OpenSessionInput): Promise<AgentSession> {
-    if (input?.instructions.includes(ENGINE_TALKER)) return this.#talker.openSession(input);
+    // The engine names the other bots and their jobs after the bot's own text.
+    const own = input?.instructions.split("The other bots here:")[0] ?? "";
+    if (own.includes(ENGINE_TALKER)) return this.#talker.openSession(input);
+    if (own.includes(ENGINE_DRAFTER)) return this.#drafter.openSession(input);
+    if (input !== undefined && own.includes(ENGINE_NOTER)) return noter(input);
+    if (input !== undefined && own.includes(ENGINE_READER)) return reader(input);
     const session = await super.openSession(input);
     const server = input?.toolServer;
     if (input === undefined || server === undefined) return session;
@@ -180,13 +226,53 @@ class LookedAgent extends ScriptedAgent {
       await start(turn);
       // The turn's pause began as it started: only that one is ended.
       const wake = pauses.length > before ? pauses[pauses.length - 1] : undefined;
-      if (!turn.text.includes(ENGINE_HAND_OVER) || wake === undefined) return;
-      void handOver(input.cwd, server)
-        .catch((error: unknown) => console.error(`The hand-over failed: ${String(error)}`))
-        .finally(wake);
+      if (wake === undefined) return;
+      if (turn.text.includes(ENGINE_HAND_OVER))
+        void handOver(input.cwd, server)
+          .catch((error: unknown) => console.error(`The hand-over failed: ${String(error)}`))
+          .finally(wake);
+      else if (turn.text.includes(ENGINE_MAKE_AND_RENAME))
+        void makeAndRename(server)
+          .catch((error: unknown) => console.error(`Making and renaming failed: ${String(error)}`))
+          .finally(wake);
     };
     return session;
   }
+}
+
+/** A noter's session: each turn says "Noted: " and its message, the turn's last line. */
+async function noter(input: OpenSessionInput): Promise<AgentSession> {
+  const turns: ScriptStep[][] = [];
+  const session = await new ScriptedAgent({ turns }).openSession(input);
+  const start = session.startTurn.bind(session);
+  session.startTurn = (turn) => {
+    turns.push([{ type: "say", pieces: [`Noted: ${turn.text.trim().split("\n").pop()}`] }]);
+    return start(turn);
+  };
+  return session;
+}
+
+/** A reader's session: each turn's script is made as the turn starts, from the file it names. */
+async function reader(input: OpenSessionInput): Promise<AgentSession> {
+  const turns: ScriptStep[][] = [];
+  const session = await new ScriptedAgent({ turns }).openSession(input);
+  const start = session.startTurn.bind(session);
+  session.startTurn = (turn) => {
+    const name = /[\w-]+\.md\b/.exec(turn.text)?.[0] ?? "notes.md";
+    const steps = ENGINE_READ_STEPS.map((title, i): ScriptStep => ({
+      type: "work",
+      id: `read-${turns.length}-${i}`,
+      kind: "command",
+      title,
+      status: "completed",
+    }));
+    turns.push([
+      ...steps,
+      { type: "say", pieces: [readFileSync(join(input.cwd, "memory", name), "utf8")] },
+    ]);
+    return start(turn);
+  };
+  return session;
 }
 
 const WAIT_MS = 15 * 60_000;
@@ -310,6 +396,17 @@ async function stopTurns(client: EngineClient, session: BridgeSession, botId: st
   }
 }
 
+/** No bot keeps `name`, any case: the engine gives a name to one bot only. */
+async function freeName(client: EngineClient, session: BridgeSession, name: string) {
+  for (const { id } of client.state.bots.filter(
+    (bot) => bot.name.toLowerCase() === name.toLowerCase(),
+  )) {
+    await stopTurns(client, session, id);
+    await client.command("bot.remove", { botId: id });
+    await settled(client, `${name}'s removal`, (state) => state.bots.every((bot) => bot.id !== id));
+  }
+}
+
 /**
  * Makes a bot for each name on the engine, as its owner, and resolves with their ids in order.
  * Each looks after the garden, unless `job` says otherwise. The checks share one engine, which
@@ -325,15 +422,7 @@ export function engineBots(
     await settled(client, "the engine's bots", (state) => state.discovery.status === "ready");
     const ids: string[] = [];
     for (const name of names) {
-      for (const { id } of client.state.bots.filter(
-        (bot) => bot.name.toLowerCase() === name.toLowerCase(),
-      )) {
-        await stopTurns(client, session, id);
-        await client.command("bot.remove", { botId: id });
-        await settled(client, `${name}'s removal`, (state) =>
-          state.bots.every((bot) => bot.id !== id),
-        );
-      }
+      await freeName(client, session, name);
       const { gatewayId, target } = client.state.connection;
       const { botId } = await session.apply({
         type: "createBot",
@@ -387,6 +476,37 @@ export function engineSkill(
   return asOwner(url, credential, (client) =>
     client.call("bot.file.write", { botId, name: `skills/${name}/SKILL.md`, text, hash: null }),
   );
+}
+
+/** Commits one of the engine's commands as its owner: a bot's label, a routine and the like. */
+export function engineCommand(
+  url: string,
+  credential: string,
+  name: string,
+  payload: Record<string, unknown>,
+) {
+  return asOwner(url, credential, (client) => client.command(name, payload));
+}
+
+/** Writes a new file in the bot's own folder, as the owner does on the computer. */
+export function engineFile(
+  url: string,
+  credential: string,
+  botId: string,
+  name: string,
+  text: string,
+) {
+  return asOwner(url, credential, (client) =>
+    client.call("bot.file.write", { botId, name, text, hash: null }),
+  );
+}
+
+/** Sends the task a message as its owner. */
+export function engineSend(url: string, credential: string, key: string, text: string) {
+  return asOwner(url, credential, async (_client, session) => {
+    await session.apply({ type: "openSession", key });
+    await session.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
+  });
 }
 
 /**
@@ -449,6 +569,11 @@ export function engineSetPicture(url: string, credential: string, botId: string,
     });
     if (!confirmed) throw new Error("The engine didn't keep the bot's picture.");
   });
+}
+
+/** Sets the bot's model to `model`, which the engine takes whether or not its agent lists it. */
+export function engineModel(url: string, credential: string, botId: string, model: string) {
+  return asOwner(url, credential, (client) => client.command("bot.update", { botId, model }));
 }
 
 /**
@@ -530,6 +655,47 @@ export function engineHandedFiles(url: string, credential: string, botId: string
 }
 
 /**
+ * The bot's main conversation, in which its agent made `ENGINE_MADE` and renamed itself
+ * `ENGINE_RENAMED` (a bot makes a bot only there): resolves with its key once both lines are in it
+ * and the turn has ended. The new bot's name and the new name are freed first, as `engineBots`
+ * frees a name.
+ */
+export function engineMadeLines(url: string, credential: string, botId: string) {
+  return asOwner(url, credential, async (client, session) => {
+    for (const name of [ENGINE_MADE.name, ENGINE_RENAMED]) await freeName(client, session, name);
+    const { key } = await settled(client, "the bot's main conversation", (state) =>
+      state.tasksByBot[botId]?.find((task) => task.isMain),
+    );
+    await session.apply({ type: "openSession", key });
+    await session.apply({
+      type: "sendMessage",
+      key,
+      text: "Plan the trip",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    const runs = (state: ClawtrateState) => state.transcripts[key]?.runs ?? [];
+    await settled(client, "the first reply", (state) => runs(state)[0]?.state === "completed");
+    await session.apply({
+      type: "sendMessage",
+      key,
+      text: ENGINE_MAKE_AND_RENAME,
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await settled(client, "the made and rename lines", (state) => {
+      const kinds = (state.transcripts[key]?.items ?? []).map((item) => item.engineLine?.kind);
+      return (
+        kinds.includes("bot-made") &&
+        kinds.includes("bot-renamed") &&
+        runs(state)[1]?.state === "completed"
+      );
+    });
+    return key;
+  });
+}
+
+/**
  * A task of the bot's in which its agent was asked for `ENGINE_SET_UP_SKILLS`: resolves with its key once
  * the engine wrote both kinds of its skill lines in it.
  */
@@ -566,6 +732,23 @@ export function engineSent(url: string, credential: string, key: string) {
         files: (item.attachments ?? []).map((file) => file.fileName),
         links: (item.links ?? []).map((link) => link.key),
       }));
+  });
+}
+
+/** The task's messages as the engine keeps them, each with whose it is and its emoji. */
+export function engineReactions(url: string, credential: string, key: string) {
+  return asOwner(url, credential, async (client, session) => {
+    await session.apply({ type: "openSession", key });
+    await settled(
+      client,
+      "the task's history",
+      (state) => state.transcripts[key]?.status === "ready",
+    );
+    return (client.record(key)?.messages ?? []).map(({ role, text, reactions }) => ({
+      role,
+      text,
+      reactions,
+    }));
   });
 }
 

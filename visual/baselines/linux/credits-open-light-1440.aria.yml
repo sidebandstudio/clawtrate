@@ -138,7 +138,7 @@
       - group: "@noble/ciphers 2.4.0 MIT"
       - group: "@noble/curves and 1 other MIT package MIT"
       - group: "@openclaw/gateway-client and 1 other MIT package MIT"
-      - group: "@types/debug and 8 other MIT packages MIT"
+      - group: "@types/debug and 7 other MIT packages MIT"
       - group: bail and 7 other MIT packages MIT
       - group: comma-separated-tokens and 8 other MIT packages MIT
       - group: croner 10.0.1 MIT
@@ -261,6 +261,7 @@
       - code: transcode-cache.old
       - text: "instead of deleting it. To undo:"
     - code: mv /var/lib/transcode-cache.old /var/lib/transcode-cache
+    - button "Copy the text"
     - paragraph:
       - text: I will remove it in a week unless you say otherwise. The size check (
       - code: du

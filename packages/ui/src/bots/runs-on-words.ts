@@ -1,0 +1,200 @@
+// On the engine, what a bot runs on and the subscriptions it can run on: a bot's Runs on row, the
+// sheet that moves it, and Settings › Providers. A subscription is named by its agent and its own
+// name ("Claude Code · Work"); the one an agent is signed in to on its own is named by its plan.
+
+import type { BotBinding, GatewayAccount, ProviderLimit } from "@clawtrate/core";
+import { ENGINE_AGENT_NAMES } from "./words.ts";
+
+export const RUNS_ON_WORDS = {
+  row: "Runs on",
+  sheetTitle: (bot: string) => `${bot} runs on`,
+  moves: (bot: string) =>
+    `${bot} moves from its next task. A task that's running finishes where it started.`,
+  section: "Providers",
+  name: "Name",
+  plan: "Plan",
+  botsOn: "Bots on it",
+  remove: "Remove",
+  removeAsk: "Remove…",
+  removeTitle: (name: string) => `Remove ${name}?`,
+  signInAgain: "Adding it back means signing in again.",
+  startsHere: "New bots start here",
+  homeChanged: "Its folder has moved or changed.",
+  confirm: "Confirm",
+  /** "Juniper moves to Claude Code · Personal.", "Juniper and Otto move to …" */
+  movesTo: (bots: readonly string[], to: string) =>
+    `${namesInLine(bots)} ${bots.length === 1 ? "moves" : "move"} to ${to}.`,
+  done: "Done",
+  noSubscriptions: "No subscriptions yet.",
+  nameEmpty: "Give it a name.",
+  nameLong: (max: number) => `Up to ${max} characters.`,
+} as const;
+
+/** "Marlow, Otto"; past three, "Marlow, Otto, Pip and 2 more"; "None yet" for none. */
+export function botNames(names: readonly string[]): string {
+  if (names.length === 0) return "None yet";
+  if (names.length <= 3) return names.join(", ");
+  return `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`;
+}
+
+/** In a sentence: "Juniper and Otto", "Juniper, Otto and Pip", "Juniper, Otto, Pip and 2 more". */
+export function namesInLine(names: readonly string[]): string {
+  const shown = names.length <= 3 ? [...names] : [...names.slice(0, 3), `${names.length - 3} more`];
+  return shown.length <= 1
+    ? (shown[0] ?? "")
+    : `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}`;
+}
+
+/** Why a name can't be kept, in the app's own words; null for one that can. */
+export function nameProblem(name: string, max: number | undefined): string | null {
+  const kept = name.trim();
+  if (kept === "") return RUNS_ON_WORDS.nameEmpty;
+  if (max !== undefined && kept.length > max) return RUNS_ON_WORDS.nameLong(max);
+  return null;
+}
+
+/** The plans' short names an agent reports, as a person reads them; any other is not shown. */
+const PLAN_WORDS: Readonly<Record<string, string>> = {
+  free: "Free",
+  go: "Go",
+  plus: "Plus",
+  pro: "Pro",
+  max: "Max",
+  team: "Team",
+  business: "Business",
+  enterprise: "Enterprise",
+  edu: "Edu",
+};
+
+/** The one an agent is signed in to on its own, which the engine keeps no row of. */
+export const isAgentsOwn = (account: GatewayAccount): boolean =>
+  account.id === `${account.provider}:${account.provider}`;
+
+/** The plan's name ("Max"), when the agent reported one this app knows. */
+export const planWord = (account: GatewayAccount): string | null =>
+  account.plan !== undefined && Object.hasOwn(PLAN_WORDS, account.plan)
+    ? PLAN_WORDS[account.plan]!
+    : null;
+
+/** Its own name: the one given it, or for the agent's own, its plan's; null when it has none. */
+export const ownName = (account: GatewayAccount): string | null =>
+  isAgentsOwn(account) ? planWord(account) : account.label;
+
+export const agentName = (account: GatewayAccount): string =>
+  ENGINE_AGENT_NAMES[account.provider] ?? account.provider;
+
+/**
+ * "Claude Code · Work"; the agent alone when it has no name of its own. No-break spaces around the
+ * "·", so a sentence never breaks a name there.
+ */
+export function subscriptionName(account: GatewayAccount): string {
+  const own = ownName(account);
+  return own === null ? agentName(account) : `${agentName(account)}\u00a0·\u00a0${own}`;
+}
+
+/** The agent's own signed out: its bots wait. Only the agent's own is looked at by itself. */
+export const signedOut = (account: GatewayAccount): boolean =>
+  isAgentsOwn(account) && account.status === "missing";
+
+/** "Signed out. Its bot waits." */
+export function signedOutLine(bots: number): string {
+  if (bots === 0) return "Signed out.";
+  return bots === 1 ? "Signed out. Its bot waits." : "Signed out. Its bots wait.";
+}
+
+/** A row's spoken name: its parts, then "Open.", with no second full stop. */
+export function openLabel(parts: ReadonlyArray<string | null | undefined>): string {
+  const said = parts.filter(Boolean).join(", ");
+  return `${said}${said.endsWith(".") ? "" : "."} Open.`;
+}
+
+/** "3 bots", "No bots yet". */
+export const botsWord = (count: number): string =>
+  count === 0 ? "No bots yet" : count === 1 ? "1 bot" : `${count} bots`;
+
+/**
+ * Where `account`'s bots move when it is removed: the one its agent's new bots start on, or, when
+ * that is this one, its agent's own, where new bots start once it is gone.
+ */
+export function movesTo(
+  account: GatewayAccount,
+  accounts: readonly GatewayAccount[],
+): GatewayAccount | undefined {
+  const starts = accounts.find((each) => each.provider === account.provider && each.startsHere);
+  if (starts !== undefined && starts.id !== account.id) return starts;
+  return accounts.find((each) => each.provider === account.provider && isAgentsOwn(each));
+}
+
+/** The bots the bindings put on `account`. */
+export const botsOn = (account: GatewayAccount, bindings: readonly BotBinding[]): string[] =>
+  bindings.filter((each) => each.account === account.id).map((each) => each.botId);
+
+/** The limit with the least left, from the subscription's own limits; null with none read. */
+export function tightest(
+  account: GatewayAccount,
+  limits: readonly ProviderLimit[] | undefined,
+): { left: number; resetAt: number | null } | null {
+  const windows = limits?.find((each) => each.account === account.id)?.windows ?? [];
+  if (windows.length === 0) return null;
+  const most = windows.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a));
+  return {
+    left: Math.max(0, Math.min(100, Math.round(100 - most.usedPercent))),
+    resetAt: most.resetAt,
+  };
+}
+
+/** Amber at 20% left or less. */
+export const LOW_LEFT = 20;
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+
+/** "resets in 2 h 14 min", "resets in 38 min", "resets Thursday"; null once it has passed. */
+export function resetWords(resetAt: number, now: number): string | null {
+  const ms = resetAt - now;
+  if (ms <= 0) return null;
+  const minutes = Math.ceil(ms / 60_000);
+  if (minutes < 60) return `resets in ${minutes} min`;
+  if (ms < DAY) {
+    const hours = Math.floor(minutes / 60);
+    return `resets in ${hours} h ${String(minutes % 60).padStart(2, "0")} min`;
+  }
+  const at = new Date(resetAt);
+  const day =
+    ms < 7 * DAY
+      ? at.toLocaleDateString("en-US", { weekday: "long" })
+      : at.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return `resets ${day}`;
+}
+
+/** "62% left, resets in 2 h 14 min", and whether it is low; null with no limit read. */
+export function limitLine(
+  account: GatewayAccount,
+  limits: readonly ProviderLimit[] | undefined,
+  now: number,
+): { text: string; low: boolean } | null {
+  const found = tightest(account, limits);
+  if (found === null) return null;
+  const reset = found.resetAt === null ? null : resetWords(found.resetAt, now);
+  return {
+    text: `${found.left}% left${reset === null ? "" : `, ${reset}`}`,
+    low: found.left <= LOW_LEFT,
+  };
+}
+
+/**
+ * The subscriptions a bot can run on, by agent in the order they come: every one but an agent's
+ * own whose program is not on the computer, which is nothing a person has.
+ */
+export function subscriptionGroups(
+  accounts: readonly GatewayAccount[],
+): Array<{ agent: string; accounts: GatewayAccount[] }> {
+  const groups: Array<{ agent: string; accounts: GatewayAccount[] }> = [];
+  for (const account of accounts) {
+    if (isAgentsOwn(account) && account.status === "not-found") continue;
+    const group = groups.find((each) => each.agent === account.provider);
+    if (group) group.accounts.push(account);
+    else groups.push({ agent: account.provider, accounts: [account] });
+  }
+  return groups;
+}

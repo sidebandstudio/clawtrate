@@ -100,12 +100,13 @@ export const IMPORT_COMMANDS = {
     }
     return { product, bots: bots.slice(0, MAX_IMPORT_BOTS) };
   },
-  async importStart({ home, path, bots, agent }, { client }) {
+  async importStart({ home, path, bots, agent, pictures }, { client }) {
     const { made } = await client.command("import.start", {
       home,
       ...(path === undefined ? {} : { path }),
       bots,
       agent,
+      ...(pictures === undefined ? {} : { pictures }),
     });
     return { importId: made[0] ?? "" };
   },

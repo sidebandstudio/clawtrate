@@ -269,12 +269,14 @@ test.describe("the default conversation (7.11)", () => {
         page,
         `return { ...run, text: "One step failed. I'll try another way.", textItemId: "stream-live:4" };`,
       );
-      await expect(transcript(page).getByText("One step failed.")).toBeVisible();
+      // Its words wait behind the dots until the reply is whole.
+      await expect(transcript(page).getByTestId("reply-writing")).toBeVisible();
       await expect(loose).toHaveCount(shown ? 1 : 0);
       await changeRun(
         page,
         `return { ...run, state: "completed", endedAt: Date.now(), textComplete: true };`,
       );
+      await expect(transcript(page).getByText("One step failed.")).toBeVisible();
       await expect(runLine(page).locator(":scope > summary")).toContainText("1 failed");
       await expect(loose).toHaveCount(shown ? 1 : 0);
       if (!shown) {

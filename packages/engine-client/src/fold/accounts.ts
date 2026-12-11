@@ -10,12 +10,13 @@ import {
   type GatewayAccount,
   type ReadStamp,
 } from "@clawtrate/core";
-import type {
-  BotAgent,
-  Shell,
-  ShellBot,
-  ShellModel,
-  ShellSubscription,
+import {
+  SUBSCRIPTION_NAME_MAX_CHARS,
+  type BotAgent,
+  type Shell,
+  type ShellBot,
+  type ShellModel,
+  type ShellSubscription,
 } from "@clawtrate/engine/wire";
 import { shownBots } from "./shell.ts";
 
@@ -74,6 +75,12 @@ function accountOf(
   // The plan is reported only while ready: a look under way keeps the title it had.
   const max =
     found?.state === "looking" ? own?.title === PLAN_TITLES[agent](true) : found?.plan === "max";
+  // A default one's plan is its program's, as last looked at; a named one's, as its sessions said.
+  const plan = subscription.isDefault
+    ? found?.state === "looking"
+      ? own?.plan
+      : found?.plan
+    : subscription.limits?.plan;
   return {
     id,
     provider: agent,
@@ -92,6 +99,10 @@ function accountOf(
     logoutSupported: false,
     title: subscription.isDefault ? PLAN_TITLES[agent](max) : subscription.name,
     detail: `Through ${AGENT_NAMES[agent]} on ${computer}.`,
+    ...(plan === undefined ? {} : { plan }),
+    ...(subscription.isDefault ? {} : { nameMax: SUBSCRIPTION_NAME_MAX_CHARS }),
+    ...(subscription.startsHere ? { startsHere: true as const } : {}),
+    ...(subscription.homeChanged ? { homeChanged: true as const } : {}),
   };
 }
 

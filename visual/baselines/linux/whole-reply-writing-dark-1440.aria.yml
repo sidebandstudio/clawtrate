@@ -1,23 +1,5 @@
 - banner: Clawtrate
 - status
-- dialog "Settings":
-  - navigation "Settings":
-    - heading "Settings" [level=2]
-    - button "Accounts"
-    - button "General"
-    - button "Usage"
-    - button "Machines"
-    - button "Updates"
-    - paragraph: Clawtrate 0.1.0
-  - region "Accounts":
-    - button "Close settings"
-    - heading "Accounts" [level=3]
-    - heading "Subscriptions" [level=4]
-    - list:
-      - listitem:
-        - button "Your ChatGPT plan, Through Codex on this Mac., Connected. Open.": Your ChatGPT plan Through Codex on this Mac. Connected
-    - text: Adding another subscription isn't available yet.
-  - status
 - navigation "Bots":
   - button "Routines"
   - 'button "Sort bots: Recent activity"'
@@ -115,14 +97,18 @@
       - code: transcode-cache.old
       - text: "instead of deleting it. To undo:"
     - code: mv /var/lib/transcode-cache.old /var/lib/transcode-cache
+    - button "Copy the text"
     - paragraph:
       - text: I will remove it in a week unless you say otherwise. The size check (
       - code: du
       - text: ) did not report back, so the figures above come from the disk's own counters.
     - group: 2 actions · 1 unknown
+    - paragraph: Can you check the backup log from last night too?
+    - group "Otto, thinking.": Thinking · 1 action
     - status
   - button "Attach files"
   - textbox "Message Otto"
-  - button "Send" [disabled]
+  - button "Stop Otto"
+  - button "Request a steer" [disabled]
   - status
 - status

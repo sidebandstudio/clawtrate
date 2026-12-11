@@ -65,7 +65,7 @@ import {
 import { DESKTOP_LICENSES, FONT_LICENSES, THIRD_PARTY_LICENSES } from "../font-licenses.ts";
 import { GatewaysPage, useGatewayStatus } from "./Gateways.tsx";
 import { Cleartext, ForgetComputer, UseAnotherGateway } from "./Connect.tsx";
-import { Button, Choice, PageTitle, RoundButton, Txt } from "../components/ui.tsx";
+import { Button, Choice, Name, PageTitle, RoundButton, Txt } from "../components/ui.tsx";
 import { APP_VERSION, DEVICE_NAME } from "../host/index.ts";
 import { useRuntime } from "../runtime.ts";
 import { Usage, USAGE_TITLE, type UsageSnapshot } from "./Usage.tsx";
@@ -92,6 +92,30 @@ function SettingsHeading({
   testID?: string | undefined;
   ref?: Ref<ComponentRef<typeof Text>>;
 }) {
+  const { fontScale } = useWindowDimensions();
+  // At the largest text sizes, beside Back and Close, the title wraps between its words; a word
+  // too long for a line is made smaller, never broken.
+  if (stacked(fontScale))
+    return (
+      <View
+        ref={ref ?? null}
+        testID={testID}
+        accessible
+        accessibilityRole="header"
+        accessibilityLabel={title}
+        style={{ flex: 1 }}
+      >
+        <Name
+          size={22}
+          weight="strong"
+          maxFontSizeMultiplier={3}
+          minimumFontScale={0.5}
+          adjustsFontSizeToFit
+        >
+          {title}
+        </Name>
+      </View>
+    );
   return (
     <PageTitle testID={testID} ref={ref ?? null} style={{ flex: 1 }}>
       {title}
@@ -391,7 +415,7 @@ export function Settings({
   const [page, setPage] = useState<Page | null>(null);
   const gatewayRow = useRef<ComponentRef<typeof Pressable>>(null);
   const gatewayHeading = useRef<ComponentRef<typeof Text>>(null);
-  const gatewayWasShown = useRef(false);
+  const headingWasShown = useRef<Page | null>(null);
   const [bubbleSaveFailed, setBubbleSaveFailed] = useState(false);
   const [usage, setUsage] = useState<{
     botId: string | null;
@@ -429,13 +453,18 @@ export function Settings({
   const split = layout?.kind === "split" && usage !== null ? layout : null;
   const leftCovered = usage !== null && !split;
   const settingsShown = page === null && !leftCovered;
-  const gatewayShown = visible && page === "gateway" && !leftCovered;
+  // The page the Settings row opens, and on the engine the machine's page under it: VoiceOver goes
+  // to the page's heading, and back to the row on Back.
+  const headingShown =
+    visible && !leftCovered && (page === "gateway" || (engine && page === "gateways"))
+      ? page
+      : null;
   useEffect(() => {
-    if (gatewayWasShown.current === gatewayShown) return;
-    gatewayWasShown.current = gatewayShown;
-    const node = gatewayShown ? gatewayHeading.current : settingsShown ? gatewayRow.current : null;
+    if (headingWasShown.current === headingShown) return;
+    headingWasShown.current = headingShown;
+    const node = headingShown ? gatewayHeading.current : settingsShown ? gatewayRow.current : null;
     if (visible && node) AccessibilityInfo.sendAccessibilityEvent(node, "focus");
-  }, [gatewayShown, settingsShown, visible]);
+  }, [headingShown, settingsShown, visible]);
   const close = () => {
     setPage(null);
     setUsage(null);
@@ -483,7 +512,7 @@ export function Settings({
         </RoundButton>
       )}
       {heading ?? <SettingsHeading title={title} testID={titleId} />}
-      {!usesBar && canClose && (!back || !stacked(fontScale)) && (
+      {!usesBar && canClose && (
         <RoundButton label={W.close} onPress={close} testID="settings-close">
           <CloseIcon color={c.text} />
         </RoundButton>
@@ -694,7 +723,7 @@ export function Settings({
       />
     </ScreenFrame>
   );
-  const machinesPage = () => (
+  const machinesPage = (heading?: ReactNode) => (
     <ScreenFrame rail={leftPageUsesBar} top={fullScreen} style={{ flex: 1 }}>
       {header(
         M.machines,
@@ -702,6 +731,7 @@ export function Settings({
         { label: M.backToSettings, id: "gateways-back", press: () => goBack() },
         !split,
         "machines-title",
+        heading,
       )}
       <ScrollView testID="machines" contentContainerStyle={sheetBody}>
         <SettingsGroup>
@@ -778,7 +808,9 @@ export function Settings({
             preview={under ? () => (under === "gateway" ? gatewayPage() : machinesPage()) : null}
           >
             {page === "gateways" && engine ? (
-              machinesPage()
+              machinesPage(
+                <SettingsHeading title={M.machines} testID="machines-title" ref={gatewayHeading} />,
+              )
             ) : page === "gateways" ? (
               <GatewaysPage
                 connection={connection}

@@ -62,6 +62,7 @@
       - code: transcode-cache.old
       - text: "instead of deleting it. To undo:"
     - code: mv /var/lib/transcode-cache.old /var/lib/transcode-cache
+    - button "Copy the text"
     - paragraph:
       - text: I will remove it in a week unless you say otherwise. The size check (
       - code: du
@@ -72,7 +73,7 @@
       - time: 2.0s
     - paragraph: Both logs are fine. Checking how full the disk is.
     - group: Running du du -sh /srv/media/* 0:31
-    - 'button "Otto, working: Running du. Show the action."': Running du
+    - 'button "Otto, working: Running du. Show the action."': Running du · 3 actions
     - status
   - button "Attach files"
   - textbox "Message Otto"
