@@ -454,19 +454,25 @@ describe("Settings › Providers", () => {
     expect(html).not.toContain('data-testid="providers"');
   });
 
-  it("offers Sign in on the signed-out row alone, first run's, to a connection that may", () => {
-    const html = settings();
-    const list = /data-testid="providers"[\s\S]*?<\/ul>/.exec(html)![0];
-    const rows = list.split("<li>").slice(1);
-    const signIns = rows.map((row) => /data-bs="sign-in"[^>]*>Sign in</.test(row));
-    // Codex's own is signed out; the rest are not.
-    expect(signIns).toEqual([false, false, true, false]);
-    const state = folded();
-    const readOnly = { ...connection, canAdmin: false };
-    const html2 = draw(
+  /** The engine's agent rows the record has: the agents named, signed out or ready. */
+  const agentRows = (rows: Array<[string, string]>) =>
+    rows.map(([agent, state]) => ({
+      agent,
+      state,
+      canInstall: true,
+      canSignIn: true,
+      installCommand: null,
+      installing: false,
+      installUnfinished: false,
+      signingIn: false,
+      lastSignIn: null,
+    })) as unknown as ClawtrateState["engineAgents"];
+  /** Settings › Providers drawn from `state`, on `on`. */
+  const providersOf = (state: ClawtrateState, on: ConnectionState = connection) =>
+    draw(
       state,
       createElement(Settings, {
-        connection: readOnly,
+        connection: on,
         info,
         accounts: state.accounts,
         checkIns: undefined,
@@ -477,8 +483,58 @@ describe("Settings › Providers", () => {
         onClose: () => {},
       }),
     );
-    expect(html2).toContain("Signed out. Its bot waits.");
-    expect(html2).not.toContain('data-bs="sign-in"');
+  /** Each row's Sign in: "filled", "grey", or null for none. */
+  const signIns = (html: string) =>
+    /data-testid="providers"[\s\S]*?<\/ul>/
+      .exec(html)![0]
+      .split("<li>")
+      .slice(1)
+      .map((row) => {
+        const button = /<button[^>]*data-bs="sign-in"[^>]*>/.exec(row)?.[0];
+        if (button === undefined) return null;
+        return button.includes('data-variant="primary"') ? "filled" : "grey";
+      });
+  const codexOut = () => ({
+    ...folded(),
+    engineAgents: agentRows([
+      ["claude", "ready"],
+      ["codex", "not-signed-in"],
+    ]),
+  });
+
+  it("offers Sign in on the signed-out row alone, first run's, to a connection that may", () => {
+    // Codex's own is signed out; the rest are not.
+    expect(signIns(providersOf(codexOut()))).toEqual([null, null, "filled", null]);
+    const html = providersOf(codexOut(), { ...connection, canAdmin: false });
+    expect(html).toContain("Signed out. Its bot waits.");
+    expect(signIns(html)).toEqual([null, null, null, null]);
+  });
+
+  it("fills only the first Sign in on the card: the others are grey pills", () => {
+    const shell = {
+      ...SHELL,
+      agents: [
+        { agent: "claude", state: "not-signed-in" },
+        { agent: "codex", state: "not-signed-in" },
+      ],
+    } as unknown as Parameters<typeof foldAccounts>[1];
+    const start = { ...initialState, connection, bots: BOTS };
+    const both = {
+      ...foldAccounts(start, shell, { gatewayId: "gw", target: 1, connectedAt: 9 }, NOW),
+      engineAgents: agentRows([
+        ["claude", "not-signed-in"],
+        ["codex", "not-signed-in"],
+      ]),
+    };
+    // Claude Code's own and Codex's own are both signed out.
+    expect(signIns(providersOf(both))).toEqual(["filled", null, "grey", null]);
+  });
+
+  it("offers Sign in only where first run's page can open at that agent", () => {
+    const none = { ...codexOut(), engineAgents: undefined };
+    expect(signIns(providersOf(none))).toEqual([null, null, null, null]);
+    const otherOnly = { ...codexOut(), engineAgents: agentRows([["claude", "ready"]]) };
+    expect(signIns(providersOf(otherOnly))).toEqual([null, null, null, null]);
   });
 
   it("draws nothing the engine doesn't give yet", () => {

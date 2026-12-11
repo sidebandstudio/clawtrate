@@ -15,7 +15,7 @@ import type {
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { engineAgentLogo } from "../agent-logos.ts";
-import { useBridge } from "../bridge.tsx";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
 import { requestAgentsPage } from "../setup/agents-page.ts";
 import { FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
@@ -61,6 +61,8 @@ export function useProvidersSection({
   onClose: () => void;
 }): SectionView {
   const bridge = useBridge();
+  // The engine's agent rows: first run's page opens only at an agent the record has a row for.
+  const { engineAgents } = useClawtrateState();
   const [shown, setShown] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState("");
@@ -150,14 +152,20 @@ export function useProvidersSection({
       </button>
     );
 
-  // Signed back in as first run signs it in: its page, at that agent's row, over the shell.
-  const signInButton = (account: GatewayAccount) =>
+  // Signed back in as first run signs it in: its page, at that agent's row, over the shell. Only
+  // where that page can open: on the engine, to a connection that may, with the agent's row there.
+  const canSignIn = (account: GatewayAccount) =>
     admin &&
-    (account.provider === "claude" || account.provider === "codex") && (
+    connection.engine === true &&
+    signedOut(account) &&
+    !account.homeChanged &&
+    (engineAgents ?? []).some((each) => each.agent === account.provider);
+  const signInButton = (account: GatewayAccount, filled: boolean) =>
+    canSignIn(account) && (
       <button
         type="button"
         className="button"
-        data-variant="primary"
+        data-variant={filled ? "primary" : undefined}
         data-bs="sign-in"
         onClick={() => {
           if (requestAgentsPage(account.provider as EngineAgentKind)) onClose();
@@ -171,6 +179,8 @@ export function useProvidersSection({
   if (account) return subscriptionPage(account);
 
   const rows = subscriptionGroups(accounts.accounts).flatMap((group) => group.accounts);
+  // One filled button on the card: the first Sign in; any other is a grey pill.
+  const firstSignIn = rows.find(canSignIn)?.id;
   const loading =
     rows.length === 0 && (accounts.status === "loading" || accounts.status === "idle");
   const body = (
@@ -189,7 +199,7 @@ export function useProvidersSection({
               bots={botsOn(each, accounts.bindings).length}
               onOpen={() => go(each.id)}
               beside={
-                each.homeChanged ? confirmButton(each) : signedOut(each) ? signInButton(each) : null
+                each.homeChanged ? confirmButton(each) : signInButton(each, each.id === firstSignIn)
               }
             />
           ))}

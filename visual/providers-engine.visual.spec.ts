@@ -16,7 +16,7 @@ const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
  * Otto on Claude Code's own (Max, 62% left), Marlow on an added Claude Code "Work" (Team, 94%
  * left), Pip on Codex's own (Plus, 12% left); an added Codex "Side project" with no bot. New
  * bots start on Claude Code's own.
- * `signedOut`: Codex's own is signed out. `none`: no subscription at all. `changed`: Work's folder
+ * `signedOut`: Codex's own is signed out, and the engine's agent rows say so. `none`: no subscription at all. `changed`: Work's folder
  * has moved or changed, on the owner's own app. An added one carries the engine's longest name, as
  * the engine's client folds it.
  */
@@ -98,6 +98,21 @@ async function providers(page: Page, signedOut = false, none = false, changed = 
           computer: "this Mac",
           ...(changed ? { scopes: ["read", "operate", "manage", "owner"] } : {}),
         },
+        ...(signedOut
+          ? {
+              engineAgents: (["claude", "codex"] as const).map((agent) => ({
+                agent,
+                state: agent === "codex" ? ("not-signed-in" as const) : ("ready" as const),
+                canInstall: true,
+                canSignIn: true,
+                installCommand: null,
+                installing: false,
+                installUnfinished: false,
+                signingIn: false,
+                lastSignIn: null,
+              })),
+            }
+          : {}),
         accounts: {
           ...state.accounts,
           status: "ready",
@@ -338,28 +353,6 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       page,
     }) => {
       const settings = await openProviders(page, true);
-      // The engine's agent rows, as the record has them: Codex's own signed out.
-      await page.evaluate(() => {
-        const { clawtrateFixture } = window as unknown as {
-          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
-        };
-        const row = (agent: "claude" | "codex", state: "ready" | "not-signed-in") => ({
-          agent,
-          state,
-          canInstall: true,
-          canSignIn: true,
-          installCommand: null,
-          installing: false,
-          installUnfinished: false,
-          signingIn: false,
-          lastSignIn: null,
-        });
-        clawtrateFixture.setState((state) => ({
-          ...state,
-          connection: { ...state.connection, scopes: ["read", "operate", "manage", "owner"] },
-          engineAgents: [row("claude", "ready"), row("codex", "not-signed-in")],
-        }));
-      });
       await keepCommands(page);
       await settings.locator('li:has([data-account="codex:codex"]) [data-bs="sign-in"]').click();
       await expect(settings).toHaveCount(0);
