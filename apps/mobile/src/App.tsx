@@ -100,7 +100,6 @@ import {
   type Runtime,
 } from "./runtime.ts";
 import { setupWindowInsets, type SetupCodeProblem, type SetupCodeSource } from "./setup-code.ts";
-import { useSwitcherProbe } from "./switcher-probe.ts";
 import {
   S,
   ThemeContext,
@@ -1078,8 +1077,7 @@ function Screens({
   );
 }
 
-export function App({ switcherProbePort }: { switcherProbePort?: number }) {
-  useSwitcherProbe(switcherProbePort);
+export function App() {
   // A sheet takes its motion as it appears: Reduce Motion is known by then.
   useEffect(keepSheetMotion, []);
   const runtime = useSyncExternalStore(shownRuntime.subscribe, shownRuntime.get);
