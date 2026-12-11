@@ -23,11 +23,23 @@ const sheets = vi.hoisted(() => ({
 }));
 /** Who listens for the keyboard to move. */
 const keyboard = vi.hoisted(() => new Map<string, (event: object) => void>());
+/** Each move Animated is asked for: to where, over how long, on which curve. */
+const timings = vi.hoisted(() => [] as object[]);
 
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
+  const native = (await import("./swipe-back-native.ts")).swipeBackNative();
   return {
-    ...(await import("./swipe-back-native.ts")).swipeBackNative(),
+    ...native,
+    Animated: {
+      ...native.Animated,
+      timing: (...move: Parameters<typeof native.Animated.timing>) => {
+        timings.push(move[1]);
+        return native.Animated.timing(...move);
+      },
+    },
+    // A curve named by its points, so a check can tell the keyboard's from an even speed.
+    Easing: { ...native.Easing, bezier: (...points: number[]) => ({ bezier: points }) },
     View: "View",
     Text: "Text",
     ScrollView: "ScrollView",
@@ -238,7 +250,7 @@ describe("joining an engine, on screen", () => {
     expect(texts(adding)).not.toContain("Connect to your computer");
   });
 
-  it("lifts the paste page's form with the keyboard, on the keyboard's own curve (#2060)", async () => {
+  it("lifts the paste page's form with the keyboard, on the keyboard's own curve, and follows a frame change while it stays up (#2060, #2209)", async () => {
     const renderer = await draw(
       createElement(SetupCodeEntry, {
         source: "paste",
@@ -259,6 +271,7 @@ describe("joining an engine, on screen", () => {
       box.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 844 } } }),
     );
     const up = { screenX: 0, screenY: 508, width: 390, height: 336 };
+    timings.length = 0;
     await act(async () =>
       keyboard.get("keyboardWillShow")!({
         endCoordinates: up,
@@ -267,6 +280,15 @@ describe("joining an engine, on screen", () => {
       }),
     );
     expect(bottom().value).toBe(336);
+    // A hardware keyboard leaves only the bar above it, with a frame change and no hide.
+    await act(async () =>
+      keyboard.get("keyboardWillChangeFrame")!({
+        endCoordinates: { ...up, screenY: 789, height: 55 },
+        duration: 250,
+        easing: "keyboard",
+      }),
+    );
+    expect(bottom().value).toBe(55);
     await act(async () =>
       keyboard.get("keyboardWillHide")!({
         endCoordinates: { ...up, screenY: 844 },
@@ -275,6 +297,15 @@ describe("joining an engine, on screen", () => {
       }),
     );
     expect(bottom().value).toBe(0);
+    const rising = { bezier: [0.3, 0.95, 0.3, 0.95] };
+    const falling = { bezier: [0.3, 0.55, 0.1, 1] };
+    expect(timings).toEqual(
+      [
+        [336, rising],
+        [55, falling],
+        [0, falling],
+      ].map(([toValue, easing]) => ({ toValue, duration: 250, easing, useNativeDriver: false })),
+    );
   });
 
   it("offers Advanced on the paste page on a gateway only", async () => {
