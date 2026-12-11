@@ -598,8 +598,12 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     name: string,
     retry: boolean,
   ): Promise<OtherComputerPhoneCode> => {
+    const { signal: before } = stopRun;
     // After what holds the fence now, such as a reconnect.
     while (busy) await running;
+    // A Forget, a switch or a removal that came while it waited wakes after it: it gives way.
+    if (before.aborted || removing !== null || kept?.name !== name || !using())
+      return { kind: "failed" };
     const asked = fenced(async (signal) => {
       if (retry) {
         const seen = await look(transport, name, { signal });

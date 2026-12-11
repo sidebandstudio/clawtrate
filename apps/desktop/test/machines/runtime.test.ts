@@ -623,6 +623,28 @@ describe("a machine reached over SSH", () => {
       expect(fake.calls.filter((call) => call === "phone")).toHaveLength(3);
     });
 
+    for (const [what, stop] of [
+      ["a Forget", (runtime) => runtime.forgetHere()],
+      ["a switch back to this Mac", (runtime) => runtime.useMachine("this")],
+    ] as const satisfies ReadonlyArray<
+      readonly [string, (runtime: Awaited<ReturnType<typeof app>>) => Promise<unknown>]
+    >)
+      it(`#2225: gives up a code still waiting when ${what} comes, and lets it through`, async () => {
+        const { fake, runtime } = await inUse();
+        const held = Promise.withResolvers<void>();
+        fake.say.phone = held.promise;
+        const first = ask(runtime);
+        await asking(fake);
+        const waiting = ask(runtime);
+        const stopped = stop(runtime);
+        held.resolve();
+        await first;
+        expect(await waiting).toEqual({ kind: "failed" });
+        await stopped;
+        expect(keptOf(runtime)?.current ?? false).toBe(false);
+        expect(fake.calls.filter((call) => call === "phone")).toHaveLength(1);
+      });
+
     it("#2225: reconnects on Try now, pressed while a code is being made, once the code is made", async () => {
       const { fake, runtime } = await inUse({}, 60_000);
       const session = runtime.session({});
