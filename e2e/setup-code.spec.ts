@@ -115,6 +115,7 @@ async function aDesktop(name: string, secure = true) {
   const runtime = await startHostRuntime({
     kind: "desktop",
     displayName: name,
+    version: "0.2.0",
     dataDir,
     ...(secure ? { secretBox: box } : {}),
     devGateway: null,
