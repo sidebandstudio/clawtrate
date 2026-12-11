@@ -34,6 +34,8 @@ const sheets = vi.hoisted(() => ({
 }));
 /** Who listens for the keyboard to move. */
 const keyboard = vi.hoisted(() => new Map<string, (event: object) => void>());
+/** The keyboard's frame when it is already up, as `Keyboard.metrics()` reads it. */
+const keyboardUp = vi.hoisted(() => ({ at: undefined as object | undefined }));
 /** Each move Animated is asked for: to where, over how long, on which curve. */
 const timings = vi.hoisted(() => [] as object[]);
 
@@ -66,6 +68,7 @@ vi.mock("react-native", async () => {
         keyboard.set(event, listener);
         return { remove: () => keyboard.delete(event) };
       },
+      metrics: () => keyboardUp.at,
     },
     Linking: { openURL: async () => {} },
     useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
@@ -324,6 +327,39 @@ describe("joining an engine, on screen", () => {
     );
   });
 
+  it("puts the paste page's form above a keyboard that was up before it opened, and follows the keyboard's frame changes (#2265)", async () => {
+    const up = { screenX: 0, screenY: 508, width: 390, height: 336 };
+    keyboardUp.at = up;
+    try {
+      const renderer = await draw(
+        createElement(SetupCodeEntry, {
+          source: "paste",
+          onBack: () => {},
+          onAdvanced: () => {},
+          onConnect: () => {},
+          onFailure: () => {},
+        }),
+        { setupCodes: engineCodes("paired"), engine: true },
+      );
+      const box = renderer.root.findByType(KeyboardPadding).children[0] as ReactTestInstance;
+      const bottom = () => box.props.style[1].paddingBottom;
+      await act(async () =>
+        box.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 844 } } }),
+      );
+      expect(bottom().value).toBe(336);
+      await act(async () =>
+        keyboard.get("keyboardWillChangeFrame")!({
+          endCoordinates: { ...up, screenY: 789, height: 55 },
+          duration: 250,
+          easing: "keyboard",
+        }),
+      );
+      expect(bottom().value).toBe(55);
+    } finally {
+      keyboardUp.at = undefined;
+    }
+  });
+
   it("offers Advanced on the paste page on a gateway only", async () => {
     expect((await pasteAndReview("paired", { engine: false })).pasteButtons).toContain(
       "setup-code-advanced",
@@ -543,6 +579,52 @@ describe("joining an engine, on screen", () => {
     await act(async () => sheets.shown[1]!.chosen(0));
     expect(forget).toHaveBeenCalledOnce();
   });
+
+  it.each([
+    ["the ended session's", false, "Forget this computer"],
+    ["the machine's page's", true, "Forget Garden Mac"],
+  ])(
+    "says a refused Forget left the computer saved, and %s Forget tries again (#2242)",
+    async (_, destructive, label) => {
+      let forgotten!: () => void;
+      const forget = vi
+        .fn<() => Promise<void>>()
+        .mockRejectedValueOnce(new Error("The Keychain refused the delete."))
+        .mockImplementationOnce(() => new Promise((resolve) => (forgotten = resolve)));
+      const renderer = await draw(
+        createElement(ForgetComputer, { computer: "Garden Mac", destructive }),
+        {
+          engine: true,
+          engineSession: {
+            computer: "Garden Mac",
+            host: "garden.example.com:443",
+            name: "iPhone 17",
+            forget,
+          },
+        },
+      );
+      const failure = () => renderer.root.findAll((node) => node.props.testID === "forget-error");
+      expect(failure()).toEqual([]);
+      await press(renderer, "forget-computer");
+      await act(async () => sheets.shown[0]!.chosen(0));
+      expect(failure()).not.toEqual([]);
+      expect(texts(renderer)).toEqual(
+        expect.arrayContaining([
+          "Could not forget this computer",
+          `Garden Mac is still saved on this iPhone. Tap ${label} to try again.`,
+        ]),
+      );
+      const again = buttons(renderer).find((button) => button.props.testID === "forget-computer");
+      expect(again?.props.accessibilityLabel).toBe(label);
+      await press(renderer, "forget-computer");
+      await act(async () => sheets.shown[1]!.chosen(0));
+      expect(forget).toHaveBeenCalledTimes(2);
+      // The line goes while Forget tries again, and stays gone once it has forgotten.
+      expect(failure()).toEqual([]);
+      await act(async () => forgotten());
+      expect(failure()).toEqual([]);
+    },
+  );
 });
 
 describe("the engine's connection screens", () => {

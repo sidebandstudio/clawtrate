@@ -224,11 +224,19 @@ function listChats(
   { ids, known, dropped }: Found,
   checks: Check[] | undefined,
 ): OpenClawChat[] {
+  // OpenClaw 2026.10.6 (agent schema 25) has no `session_started_at`; its chats are dated without it.
+  const started = db
+    .prepare(
+      "SELECT 1 FROM pragma_table_info('session_nodes') WHERE lower(name) = 'session_started_at'",
+    )
+    .get()
+    ? "session_started_at"
+    : "NULL";
   const nodes = db
     .prepare(
-      `SELECT session_key, current_session_id, entry_json, session_started_at, created_at, updated_at,
-              label, display_name
-         FROM session_nodes ORDER BY coalesce(created_at, session_started_at, updated_at), session_key`,
+      `SELECT session_key, current_session_id, entry_json, ${started} AS session_started_at, created_at,
+              updated_at, label, display_name
+         FROM session_nodes ORDER BY coalesce(created_at, ${started}, updated_at), session_key`,
     )
     .all();
   const windowsOf = db.prepare(

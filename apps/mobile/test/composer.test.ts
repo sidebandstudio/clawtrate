@@ -70,7 +70,7 @@ vi.mock("react-native", async () => {
       native.values.push(props.value);
       return createElement("TextInput", { ...props, ref });
     }),
-    Keyboard: { addListener: () => ({ remove: () => {} }) },
+    Keyboard: { addListener: () => ({ remove: () => {} }), metrics: () => undefined },
     useWindowDimensions: () => native.window,
     AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
     AccessibilityInfo: {
