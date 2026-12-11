@@ -26,6 +26,12 @@ import {
 } from "../../../packages/engine-client/src/index.ts";
 import { startEngine } from "../../../packages/engine/src/index.ts";
 import { pairLink } from "../../../packages/engine/src/serve.ts";
+import {
+  ATTACH_NOTE,
+  ATTACH_PDF_PATH,
+  ATTACH_TEXT_PATH,
+  reviewsDraftPdf,
+} from "../../../tools/dev-gateway/src/scripted-files.ts";
 
 /** The name the test engine gives its computer, as the phone shows it. */
 export const ENGINE_COMPUTER = "Garden Mac";
@@ -81,6 +87,17 @@ export const ENGINE_NOTER = "Notes down what it is told.";
 export const ENGINE_READER = "Reads its notes back, word for word.";
 /** The commands each of its turns shows it ran, before it answers. */
 export const ENGINE_READ_STEPS = ["cat AGENTS.md", "ls"];
+/**
+ * The job of a bot whose every reply is `ENGINE_FILED`, after which it writes in its own folder and
+ * hands over each of `FILED` that the message's last line names by its path (`engineHandOver`).
+ */
+export const ENGINE_FILER = "Hands over the files it is asked for.";
+export const ENGINE_FILED = "Here are the files you asked for.";
+/** What a filer writes, by its path in its folder: a two-page PDF and a short note. */
+export const FILED: Readonly<Record<string, string>> = {
+  [ATTACH_PDF_PATH]: reviewsDraftPdf(),
+  [ATTACH_TEXT_PATH]: ATTACH_NOTE,
+};
 
 /** A task's second message that has its bot hand over `HANDED`, a picture and a file. */
 export const ENGINE_HAND_OVER = "Send me the chart and the notes";
@@ -244,6 +261,7 @@ class LookedAgent extends ScriptedAgent {
     if (own.includes(ENGINE_DRAFTER)) return this.#drafter.openSession(input);
     if (input !== undefined && own.includes(ENGINE_NOTER)) return noter(input);
     if (input !== undefined && own.includes(ENGINE_READER)) return reader(input);
+    if (input !== undefined && own.includes(ENGINE_FILER)) return filer(input);
     if (own.includes(ENGINE_ASKER)) return this.#asker.openSession(input);
     if (own.includes(ENGINE_LONG_ASKER)) return this.#longAsker.openSession(input);
     const session = await super.openSession(input);
@@ -315,6 +333,45 @@ async function reader(input: OpenSessionInput): Promise<AgentSession> {
       { type: "say", pieces: [readFileSync(join(input.cwd, "memory", name), "utf8")] },
     ]);
     return start(turn);
+  };
+  return session;
+}
+
+/**
+ * A filer's session: each turn says `ENGINE_FILED`, then, while its pause holds it, writes in its
+ * folder and hands over with the engine's `send_file` each of `FILED` the message's last line names,
+ * and goes on to its end. The owner can write only a bot's own text files, so the bot writes these.
+ */
+async function filer(input: OpenSessionInput): Promise<AgentSession> {
+  const turns: ScriptStep[][] = [];
+  const session = await new ScriptedAgent({ clock, turns }).openSession(input);
+  const server = input.toolServer;
+  const start = session.startTurn.bind(session);
+  session.startTurn = async (turn) => {
+    turns.push([
+      { type: "say", pieces: [ENGINE_FILED] },
+      { type: "pause", ms: WAIT_MS },
+    ]);
+    const before = pauses.length;
+    await start(turn);
+    const wake = pauses.length > before ? pauses[pauses.length - 1] : undefined;
+    if (wake === undefined) return;
+    const paths =
+      turn.text
+        .trim()
+        .split("\n")
+        .pop()
+        ?.match(/[\w-]+(?:\/[\w-]+)*\.\w+/g) ?? [];
+    void (async () => {
+      if (server === undefined) throw new Error("The session has no tool server.");
+      for (const path of paths.filter((each) => each in FILED)) {
+        mkdirSync(dirname(join(input.cwd, path)), { recursive: true });
+        writeFileSync(join(input.cwd, path), FILED[path]!);
+        await callTool(server, "send_file", { path });
+      }
+    })()
+      .catch((error: unknown) => console.error(`The hand-over failed: ${String(error)}`))
+      .finally(wake);
   };
   return session;
 }
@@ -550,6 +607,50 @@ export function engineSend(url: string, credential: string, key: string, text: s
   return asOwner(url, credential, async (_client, session) => {
     await session.apply({ type: "openSession", key });
     await session.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
+  });
+}
+
+/**
+ * Asks a filer's task (`ENGINE_FILER`) for the files at `paths` in its bot's folder, as the owner,
+ * once its last turn has ended, and resolves once the bot handed each over and the turn ended.
+ */
+export function engineHandOver(
+  url: string,
+  credential: string,
+  key: string,
+  paths: readonly string[],
+) {
+  return asOwner(url, credential, async (client, session) => {
+    await session.apply({ type: "openSession", key });
+    const runs = (state: ClawtrateState) => state.transcripts[key]?.runs ?? [];
+    const handed = (state: ClawtrateState) =>
+      (state.transcripts[key]?.items ?? []).reduce(
+        (count, item) => count + (item.files?.length ?? 0) + (item.pictures?.length ?? 0),
+        0,
+      );
+    const ended = (state: ClawtrateState) => runs(state).every((run) => isTerminal(run.state));
+    const before = await settled(
+      client,
+      "the task's last turn to end",
+      (state) =>
+        state.transcripts[key]?.status === "ready" &&
+        ended(state) && { files: handed(state), turns: runs(state).length },
+    );
+    await session.apply({
+      type: "sendMessage",
+      key,
+      text: `Send ${paths.join(" and ")}`,
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await settled(
+      client,
+      "the handed-over files",
+      (state) =>
+        handed(state) >= before.files + paths.length &&
+        runs(state).length > before.turns &&
+        ended(state),
+    );
   });
 }
 
