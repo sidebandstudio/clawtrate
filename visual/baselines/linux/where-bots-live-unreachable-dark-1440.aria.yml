@@ -21,6 +21,7 @@
   - button "Connect"
   - status
 - dialog "Can't reach homelab.":
+  - button "Back"
   - list:
     - listitem:
       - heading "Can't reach homelab." [level=2]

@@ -27,7 +27,6 @@ export const MACHINE_WORDS = {
   another: "Another machine",
   anotherLine: "A server or another computer, over SSH or with a setup code",
   skip: "Skip for now",
-  start: "Start",
   // The first launch of an install that connected to an OpenClaw gateway, in place of the welcome.
   gatewayTitle: "Clawtrate now runs your bots itself",
   gatewayLead: "Bring your bots over with their chats. Your OpenClaw stays as it is.",
@@ -70,6 +69,7 @@ export const MACHINE_WORDS = {
   phone: "Where Tailscale is on, your phone can reach it too.",
   noSession: (name: string) => `Set up. It starts each time you sign in on ${name}.`,
   leave: "You can leave this page. Setup carries on.",
+  back: "Back",
   tryAgain: "Try again",
   installAgain: "Install again",
   // Ready, on a Linux machine whose bots would stop at sign-out.

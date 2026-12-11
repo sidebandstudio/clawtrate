@@ -8,7 +8,7 @@ import { useEffect, useId, useState, type ReactNode } from "react";
 import { CommandText } from "../CommandText.tsx";
 import { useBridge } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
-import { ChevronIcon, CloseIcon } from "../icons.tsx";
+import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { isTailscaleHost, useOpenOtherComputer } from "../OtherComputer.tsx";
 import { Code } from "./FirstRun.tsx";
@@ -24,6 +24,7 @@ import {
 } from "./machine-words.ts";
 import { Welcome } from "./Welcome.tsx";
 import "./first-run.css";
+import "./setup.css";
 
 /**
  * The machine found one of whose names is a gateway's host: the host itself first, then its first
@@ -249,13 +250,9 @@ export function MachinesList({
           </button>
         </li>
       </ul>
-      <div className="fr-foot">
+      <div className="fr-foot wbl-skip">
         <button type="button" className="fr-quiet" onClick={onSkip}>
           {W.skip}
-        </button>
-        <span className="fr-sp" />
-        <button type="button" className="button" data-variant="primary" disabled>
-          {W.start}
         </button>
       </div>
     </div>
@@ -517,12 +514,14 @@ type View = { at: "list" } | { at: "add"; name: string } | { at: "run"; name: st
  * Panels 1, 2, 4 and 5, until a run is done. `run` is the connection's; `here` is this computer
  * as the app says it. Use this Mac goes on to the first run here; Skip for now closes it.
  * `adding`: Settings › Machines' Add a machine, which opens on the Add sheet and closes once the
- * run is done or the sheet is closed.
+ * run is done or the sheet is closed. It opens on the run instead while one runs, or on `left`'s
+ * once it stopped: a setup left while it ran.
  */
 export function WhereBotsLive({
   here,
   run,
   adding = false,
+  left = null,
   before,
   onThisMac = () => {},
   onClose,
@@ -530,6 +529,7 @@ export function WhereBotsLive({
   here: string;
   run: MachineRun | null;
   adding?: boolean;
+  left?: string | null;
   /** Where the OpenClaw gateway this install connected to ran: its first launch on the engine. */
   before?: GatewayBefore | undefined;
   onThisMac?: () => void;
@@ -540,10 +540,10 @@ export function WhereBotsLive({
   const [found, setFound] = useState<readonly FoundMachine[]>([]);
   // A run under way when the page opens is shown as it goes.
   const [view, setShown] = useState<View>(
-    adding
-      ? { at: "add", name: "" }
-      : run?.status === "running"
-        ? { at: "run", name: run.name }
+    run?.status === "running" || (run?.status === "stopped" && run.name === left)
+      ? { at: "run", name: run.name }
+      : adding
+        ? { at: "add", name: "" }
         : { at: "list" },
   );
   const setView = (next: View) => (adding && next.at === "list" ? onClose() : setShown(next));
@@ -561,6 +561,9 @@ export function WhereBotsLive({
   const add = (name: string) => {
     const given = name.trim();
     if (given === "") return;
+    // The host starts none while another runs: that one is shown, not one that isn't happening.
+    if (run?.status === "running" && run.name !== given)
+      return setView({ at: "run", name: run.name });
     setView({ at: "run", name: given });
     void bridge.send({ type: "machineAdd", name: given });
   };
@@ -590,6 +593,9 @@ export function WhereBotsLive({
     status: "running",
     results: {},
   };
+  // Back, by its button or Escape: from a stop to where another machine can be chosen, with the
+  // name kept in Settings; from a run to the machines, or out of Settings' Add. Setup carries on.
+  const back = () => setView(words && adding ? { at: "add", name: shown.name } : { at: "list" });
   return (
     <>
       {running ? (
@@ -597,10 +603,22 @@ export function WhereBotsLive({
           key="run"
           kind="page"
           labelledBy="machine-run-title"
-          onClose={onClose}
+          onClose={back}
           testId="machine-run"
         >
           <div className="fr-page">
+            <div className="s-top">
+              <button
+                type="button"
+                className="button"
+                data-variant="quiet"
+                data-size="sm"
+                onClick={back}
+              >
+                <BackIcon />
+                {W.back}
+              </button>
+            </div>
             {words ? (
               <RunStopped
                 words={words}

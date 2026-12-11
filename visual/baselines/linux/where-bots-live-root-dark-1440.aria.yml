@@ -21,6 +21,7 @@
   - button "Connect"
   - status
 - dialog "Clawtrate doesn't run bots as root.":
+  - button "Back"
   - list:
     - listitem:
       - heading "Clawtrate doesn't run bots as root." [level=2]
