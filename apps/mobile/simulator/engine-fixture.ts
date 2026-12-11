@@ -2,7 +2,7 @@
 // instead of a development gateway. The real engine in a home of its own, its bots' agent
 // scripted, and an owner's secret made for this run alone.
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { WebSocket } from "ws";
@@ -64,6 +64,32 @@ export const ENGINE_SKILLS = [
   { name: "seed", kind: "skill", description: "Sows the next row." },
   { name: "review", kind: "command", description: "Reviews the changes." },
 ] as const;
+
+/**
+ * The job of a bot whose every turn holds its reply part-written, the reply still being written, and
+ * goes on a stage each time a check lets it (`engineGoOn`): `HELD_FIRST` as the turn starts, then
+ * `HELD_LONG`, several screens long, then that with `heldDone` of what it was asked, which ends the
+ * turn.
+ */
+export const ENGINE_HOLDER = "Writes a long answer slowly, and goes on only when told to.";
+export const HELD_FIRST = "Here is a long answer, streamed slowly.";
+export const HELD_LONG = [
+  HELD_FIRST,
+  ...Array.from({ length: 24 }, (_, part) => `Still writing, part ${part + 1} of 24.`),
+].join("\n\n");
+/** The last words of a held reply, which name what it was asked. */
+export const heldDone = (text: string) => `Done with: ${text}`;
+/** A check's "go on" (`engineGoOn`): one file each, in the bot's own memory folder. */
+const GO_ON = /^go-on-[0-9a-f]+\.md$/;
+
+/** How many times a check has let the bot whose folder is `cwd` go on. */
+function goneOn(cwd: string): number {
+  try {
+    return readdirSync(join(cwd, "memory")).filter((name) => GO_ON.test(name)).length;
+  } catch {
+    return 0;
+  }
+}
 
 /** A task's second message that has its bot hand over `HANDED`, a picture and a file. */
 export const ENGINE_HAND_OVER = "Send me the chart and the notes";
@@ -134,11 +160,66 @@ async function handOver(cwd: string, server: ToolServer) {
   }
 }
 
+/** Tells whoever listens to `session` an event of the fixture's, as its program would. */
+function heard(session: AgentSession): (event: AgentEvent) => void {
+  const listeners = new Set<(event: AgentEvent) => void>();
+  const subscribe = session.subscribe.bind(session);
+  session.subscribe = (listener) => {
+    listeners.add(listener);
+    const stop = subscribe(listener);
+    return () => {
+      listeners.delete(listener);
+      stop();
+    };
+  };
+  return (event) => {
+    for (const listener of listeners) listener(event);
+  };
+}
+
+/** `session`, whose turns hold their reply as `ENGINE_HOLDER` says, its bot's folder `cwd`. */
+function holding(session: AgentSession, cwd: string): AgentSession {
+  const tell = heard(session);
+  const start = session.startTurn.bind(session);
+  session.startTurn = async (turn) => {
+    const from = goneOn(cwd);
+    const before = pauses.length;
+    await start(turn);
+    // The turn's pause began as it started, and its end lets the turn finish.
+    const wake = pauses[before];
+    const stages = [HELD_FIRST, HELD_LONG, `${HELD_LONG}\n\n${heldDone(turn.text)}`];
+    const say = (stage: number) =>
+      tell({
+        type: "message",
+        turnId: turn.turnId,
+        id: `${turn.turnId}:held`,
+        text: stages[stage]!,
+        streaming: stage < stages.length - 1,
+      });
+    let said = 0;
+    say(said);
+    const timer = setInterval(() => {
+      const stage = Math.min(goneOn(cwd) - from, stages.length - 1);
+      if (stage <= said) return;
+      said = stage;
+      say(stage);
+      if (stage === stages.length - 1) wake?.();
+    }, 250);
+    const stop = session.subscribe((event) => {
+      if (event.type !== "turn_ended" || event.turnId !== turn.turnId) return;
+      clearInterval(timer);
+      stop();
+    });
+  };
+  return session;
+}
+
 /**
  * A scripted agent whose program a look finds signed in, with its models. A session of a bot with
  * the talker's job runs the talker's script instead. A turn asked for `ENGINE_HAND_OVER` hands its
  * files over while its pause holds it, then goes on to its end. One asked for
- * `ENGINE_SET_UP_SKILLS` leaves the bot its skills (`leaveSkills`) and offers `OFFERED`.
+ * `ENGINE_SET_UP_SKILLS` leaves the bot its skills (`leaveSkills`) and offers `OFFERED`. A session
+ * of a bot with the holder's job holds each turn's reply (`holding`).
  */
 class LookedAgent extends ScriptedAgent {
   readonly #talker = new ScriptedAgent({
@@ -150,31 +231,30 @@ class LookedAgent extends ScriptedAgent {
     ],
   });
 
+  /** Each turn waits until a check lets it go on, or it is stopped. */
+  readonly #holder = new ScriptedAgent({
+    clock: { sleep: (ms) => clock.sleep(ms) },
+    turns: Array.from({ length: 20 }, () => [{ type: "pause", ms: WAIT_MS }] as const),
+  });
+
   async look(): Promise<AgentLook> {
     return { found: true, signedIn: true, models: ENGINE_MODELS };
   }
 
   override async openSession(input?: OpenSessionInput): Promise<AgentSession> {
     if (input?.instructions.includes(ENGINE_TALKER)) return this.#talker.openSession(input);
+    if (input?.instructions.includes(ENGINE_HOLDER))
+      return holding(await this.#holder.openSession(input), input.cwd);
     const session = await super.openSession(input);
     const server = input?.toolServer;
     if (input === undefined || server === undefined) return session;
     // Who listens to the session, so the list it offers goes to them as a program's would.
-    const listeners = new Set<(event: AgentEvent) => void>();
-    const subscribe = session.subscribe.bind(session);
-    session.subscribe = (listener) => {
-      listeners.add(listener);
-      const stop = subscribe(listener);
-      return () => {
-        listeners.delete(listener);
-        stop();
-      };
-    };
+    const tell = heard(session);
     const start = session.startTurn.bind(session);
     session.startTurn = async (turn) => {
       if (turn.text.includes(ENGINE_SET_UP_SKILLS)) {
         leaveSkills(input.cwd);
-        for (const listener of listeners) listener({ type: "commands", commands: OFFERED });
+        tell({ type: "commands", commands: OFFERED });
       }
       const before = pauses.length;
       await start(turn);
@@ -391,6 +471,30 @@ function settled<T>(client: EngineClient, what: string, pick: (state: ClawtrateS
     const stop = client.store.subscribe(check);
     check();
   });
+}
+
+/** A task for the bot with no message yet, as the owner makes one: resolves with its key. */
+export function engineNewTask(url: string, credential: string, botId: string, label: string) {
+  return asOwner(url, credential, async (_client, session) => {
+    const { key } = await session.apply({ type: "newTask", botId, label });
+    return key;
+  });
+}
+
+/** Sends the task another message, as its owner. */
+export function engineSend(url: string, credential: string, key: string, text: string) {
+  return asOwner(url, credential, async (_client, session) => {
+    await session.apply({ type: "openSession", key });
+    await session.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
+  });
+}
+
+/** Lets each held turn of the bot's go on a stage (`ENGINE_HOLDER`), as the owner writes in its folder. */
+export function engineGoOn(url: string, credential: string, botId: string) {
+  const name = `memory/go-on-${randomBytes(4).toString("hex")}.md`;
+  return asOwner(url, credential, (client) =>
+    client.call("bot.file.write", { botId, name, text: "Go on.\n", hash: null }),
+  );
 }
 
 /** The bot's tasks as its owner's client shows them, its main one among them, once it has `count`. */

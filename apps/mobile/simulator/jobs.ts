@@ -39,7 +39,6 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-665:",
     "F-243:", // the long-message case split from F-063 F-065
     "F-063 F-065:", // 26 (17 to 42), waits ten minutes after its first message for a stamp
-    "F-020 F-323:", // 16 (9 to 20)
     "F-002:", // new, not timed yet
     "F-044 F-045:", // pairs with write and runs one turn
     "F-045:", // pairs with write to change a task's fast mode
@@ -96,7 +95,6 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-070 F-071:", // new, not timed yet
     "F-071:",
     "F-061 F-096 F-281 F-282:", // new, not timed yet
-    "F-081 F-084 F-089:", // new, not timed yet
     "F-662:",
     "F-663:",
     "F-673:",
@@ -209,6 +207,8 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-646:", // runs on an engine, with no gateway
   "on the engine: F-646 MENU:", // runs on an engine, with no gateway
   "on the engine: on iPhone at the largest text size", // runs on an engine, with no gateway
+  "on the engine: F-020 F-323:", // runs on an engine, with no gateway
+  "on the engine: F-081 F-084 F-089:", // runs on an engine, with no gateway
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */
