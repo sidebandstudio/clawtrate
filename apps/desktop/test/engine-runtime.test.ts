@@ -54,6 +54,7 @@ async function started(home = join(tempDir("engine-runtime-"), "home")) {
   const runtime = await startHostRuntime({
     kind: "web",
     displayName: "Clawtrate Web",
+    version: "0.2.0",
     engine: { home, agents: agents(), env: {} },
   });
   onTestFinished(() => runtime.stop());
@@ -66,13 +67,14 @@ describe("startHostRuntime on the engine", () => {
     const runtime = await startHostRuntime({
       kind: "web",
       displayName: "Clawtrate Web",
+      version: "0.2.7",
       engine: { home, agents: agents(), env: {} },
     });
     const url = runtime.client.state.connection.gatewayUrl!;
     expect(url).toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/ws$/);
     expect(runtime.info).toEqual({
       kind: "web",
-      version: expect.any(String),
+      version: "0.2.7",
       deviceName: "Clawtrate Web",
       devGateway: null,
       engine: true,
@@ -106,6 +108,7 @@ describe("startHostRuntime on the engine", () => {
     const again = await startHostRuntime({
       kind: "web",
       displayName: "Clawtrate Web",
+      version: "0.2.0",
       engine: { home, agents: agents(), env: {} },
     });
     await until(again, (state) => state.tasksByBot[botId]?.find((task) => task.key === key));
@@ -135,6 +138,7 @@ describe("startHostRuntime on the engine", () => {
         startHostRuntime({
           kind: "web",
           displayName: "Clawtrate Web",
+          version: "0.2.0",
           engine: { home: home as unknown as string, agents: agents(), env: {} },
         }),
       ).rejects.toThrow("The engine needs a home.");

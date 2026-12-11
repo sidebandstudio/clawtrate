@@ -23,7 +23,7 @@
 // connecting to a gateway, in the `engine` folder of the instance's run folder,
 // with scripted agents only: no agent program runs.
 
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { homedir, networkInterfaces } from "node:os";
 import { dirname, join } from "node:path";
@@ -51,6 +51,10 @@ import { accountHome } from "../setup/world.ts";
 
 const APP_ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const REPO_ROOT = join(APP_ROOT, "../..");
+/** The desktop app's version in this checkout: what the app built from it says it runs. */
+const VERSION = (
+  JSON.parse(readFileSync(join(APP_ROOT, "package.json"), "utf8")) as { version: string }
+).version;
 
 const { values } = parseArgs({
   options: {
@@ -131,6 +135,7 @@ async function main(): Promise<void> {
     ? await startHostRuntime({
         kind: "web",
         displayName: "Clawtrate Web",
+        version: VERSION,
         engine: {
           home: join(devRunDir(REPO_ROOT, instance), "engine"),
           agents: scriptedAgents(),
@@ -140,6 +145,7 @@ async function main(): Promise<void> {
     : await startHostRuntime({
         kind: "web",
         displayName: "Clawtrate Web",
+        version: VERSION,
         dataDir: start.dataDir,
         devGateway,
         autoConnectDev: start.autoConnectDev,
