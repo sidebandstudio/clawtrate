@@ -8787,7 +8787,8 @@ describe("the iOS app", () => {
         url,
         credential,
         agrimony!,
-        ["The backup finished at noon.", ...Array(4).fill(passage)].join("\n\n"),
+        // Short, so its reply is on screen when the task opens.
+        "The backup finished at noon.",
         "Screen frame check",
       );
       const task = { id: `task-${lit(key)}` };
