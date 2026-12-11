@@ -12409,7 +12409,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "F-043: on the engine, fast mode on a model the agent no longer lists is refused, and the line in the switch's place says where a model is chosen",
+    "on the engine: F-043: fast mode on a model the agent no longer lists is refused, and the line in the switch's place says where a model is chosen",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
