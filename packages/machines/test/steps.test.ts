@@ -242,6 +242,18 @@ describe("keepRunning", () => {
       [json({ refused: "no-session" }, { code: 1 }), { state: "no-session" }],
       [json({ refused: "root" }, { code: 1 }), { state: "root" }],
       [
+        json({ installed: true, running: false, unit: "/x", refused: "port-in-use", port: 4790 }),
+        { state: "port-in-use", port: 4790 },
+      ],
+      ...[0, 70000, "4790", 47.5, null].map((port): [Partial<Answer>, unknown] => [
+        json({ installed: true, running: false, unit: "/x", refused: "port-in-use", port }),
+        { state: "keep-running-failed", at: "service" },
+      ]),
+      [
+        json({ installed: true, running: false, unit: "/x", refused: "port-in-use" }),
+        { state: "keep-running-failed", at: "service" },
+      ],
+      [
         json({ refused: "unit-not-ours" }, { code: 1 }),
         { state: "keep-running-failed", at: "service" },
       ],
@@ -647,6 +659,16 @@ describe("update", () => {
       run: { ...updateTable.run, [SERVICE]: json({ refused: "no-session" }, { code: 1 }) },
     });
     expect(await update(noSession, "box", at("1.0.0"), PKG)).toEqual({ state: "no-session" });
+    const taken = fakeTransport({
+      run: {
+        ...updateTable.run,
+        [SERVICE]: json({ installed: true, unit: "/x", refused: "port-in-use", port: 4790 }),
+      },
+    });
+    expect(await update(taken, "box", at("1.0.0"), PKG)).toEqual({
+      state: "port-in-use",
+      port: 4790,
+    });
     expect(await update(fakeTransport({}), "box", at("1.0.0"), { version: "x" })).toEqual({
       state: "no-package",
     });

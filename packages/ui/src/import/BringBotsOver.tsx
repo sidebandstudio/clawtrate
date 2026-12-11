@@ -709,7 +709,13 @@ export function BringNotice({
 export function BringOverRow({ name, onClose }: { name: string; onClose: () => void }) {
   const bridge = useBridge();
   const { connection } = useClawtrateState();
-  const { found } = useFound(bridge, connection.canAdmin);
+  const { found } = useFound(
+    bridge,
+    connection.canAdmin,
+    connection.engine && connection.status === "connected"
+      ? `${connection.gatewayId}#${connection.target}`
+      : null,
+  );
   if (!connection.canAdmin) return null;
   const byProduct = foundByProduct(found);
   return (
