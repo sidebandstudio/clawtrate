@@ -1532,9 +1532,18 @@ export type HostInfo = {
    * stand-in, or none. The app never fetches it; the gateway does.
    */
   t3CodeAddress?: string;
+  /**
+   * Set on the first launch on the engine of an install that connected to an OpenClaw gateway,
+   * until its first run is skipped or its bots are brought over: where that gateway ran, this
+   * computer or the host of its saved address.
+   */
+  gatewayBefore?: GatewayBefore;
   /** The host runs on Clawtrate's engine, from its start: no gateway, address or token is asked. */
   engine?: true;
 };
+
+/** Where an install's OpenClaw gateway ran: this computer, or the host its saved address names. */
+export type GatewayBefore = { at: "here" } | { at: "host"; host: string };
 
 /** Renderer-side view of the bridge, implemented over IPC or a WebSocket. */
 export type ClawtrateBridge = {
@@ -1565,6 +1574,11 @@ export type ClawtrateBridge = {
    * null when it was closed. Absent where the host has none, or isn't on the engine's computer.
    */
   chooseFolder?(): Promise<string | null>;
+  /**
+   * The first launch after the move from an OpenClaw gateway is past (`HostInfo.gatewayBefore`):
+   * later launches open as usual. Absent where the host has none.
+   */
+  gatewayWelcomeSeen?(): Promise<void>;
   /**
    * Save a file a bot handed over on the engine to a file the person chooses: named by the task's
    * and the file's ids and the stamp of the engine its row was drawn from, never by its bytes,
