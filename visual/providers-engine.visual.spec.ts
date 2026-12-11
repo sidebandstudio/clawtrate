@@ -239,6 +239,65 @@ async function expectGreyRefusal(page8: Locator, sentence: string) {
 const commands = (page: Page) =>
   page.evaluate(() => (window as unknown as { commands: Record<string, unknown>[] }).commands);
 
+/**
+ * Otto's chat, its last turn stopped by Claude Code's own usage limit, which resets at 7:20 PM
+ * (`forNow`: the agent gave no time). The record says the first of `out` is used up until then and
+ * the rest until an hour later, and the turn failed on that limit. `movedTo`: Otto has since been
+ * moved onto that subscription.
+ */
+async function usedUp(
+  page: Page,
+  out: string[],
+  { forNow = false, movedTo }: { forNow?: boolean; movedTo?: string } = {},
+) {
+  await openFixture(page, `scene=not-run-no-account&access=admin&${OTTO_DISK}`);
+  await expect(page.getByTestId("turn-error")).toBeVisible();
+  await providers(page);
+  const shown = { out, forNow, ...(movedTo === undefined ? {} : { movedTo }) };
+  await page.evaluate(({ out, forNow, movedTo }) => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+    };
+    const until = forNow ? null : Date.parse("2026-11-16T19:20:00-05:00");
+    const untilOf = (index: number) =>
+      until === null || index === 0 ? until : until + 60 * 60_000;
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      accounts: {
+        ...state.accounts,
+        accounts: state.accounts.accounts.map((each) =>
+          out.includes(each.id) ? { ...each, out: { until: untilOf(out.indexOf(each.id)) } } : each,
+        ),
+        bindings: state.accounts.bindings.map((each) =>
+          each.botId === "otto" && movedTo !== undefined
+            ? { ...each, account: movedTo, primary: `claude/default@${movedTo}` }
+            : each,
+        ),
+      },
+      transcripts: Object.fromEntries(
+        Object.entries(state.transcripts).map(([key, transcript]) => [
+          key,
+          {
+            ...transcript,
+            runs: transcript.runs.map((run) =>
+              run.error
+                ? {
+                    ...run,
+                    error: {
+                      message: "Usage limit reached.",
+                      kind: "usage-limit",
+                      ...(until === null ? {} : { resetsAt: until }),
+                    },
+                  }
+                : run,
+            ),
+          },
+        ]),
+      ),
+    }));
+  }, shown);
+}
+
 async function openProviders(page: Page, signedOut = false, none = false, changed = false) {
   await openFixture(page, ADMIN);
   await providers(page, signedOut, none, changed);
@@ -526,6 +585,78 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(firstRun).toHaveCount(0);
       await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
       await expect(card).toBeVisible();
+    });
+
+    test("used up, before the move: which and until when, and Move to in one write", async ({
+      page,
+    }) => {
+      await usedUp(page, ["claude:claude"]);
+      const card = page.getByTestId("used-up");
+      await expect(card.locator(".fr-name")).toHaveText(
+        "Claude Code · Max is used up until 7:20 PM.",
+      );
+      const move = card.getByTestId("move-to");
+      await expect(move).toHaveText("Move to Claude Code · Work");
+      await expect(card.getByRole("button")).toHaveCount(1);
+      await picture(page, `used-up-move-dark-${size.name}.png`);
+
+      await refuseCommands(page, "That subscription does not exist.");
+      await move.click();
+      await expect(card.getByRole("alert")).toHaveText("That subscription does not exist.");
+
+      await keepCommands(page, true);
+      await move.click();
+      await expect(move).toBeDisabled();
+      // One press, one write: the bot moved onto Work, its model kept; nothing runs again.
+      expect(await commands(page)).toEqual([
+        expect.objectContaining({
+          type: "changeBotAccount",
+          botId: "otto",
+          account: "claude:work",
+          provider: "claude",
+          model: "default",
+        }),
+      ]);
+    });
+
+    test("used up, after the move: where the bot runs now, and Try again in one write", async ({
+      page,
+    }) => {
+      await usedUp(page, ["claude:claude"], { movedTo: "claude:work" });
+      const card = page.getByTestId("used-up");
+      await expect(card.locator(".fr-name")).toHaveText("Otto now runs on Claude Code · Work.");
+      const again = card.getByTestId("used-up-retry");
+      await expect(again).toHaveText("Try again");
+      await expect(card.getByRole("button")).toHaveCount(1);
+      await picture(page, `used-up-moved-dark-${size.name}.png`);
+
+      await keepCommands(page, true);
+      await again.click();
+      await expect(again).toBeDisabled();
+      // The not-run card's own Try again: the stopped message sent again, once.
+      const sent = await commands(page);
+      expect(sent).toHaveLength(1);
+      expect(["retryNotRun", "sendAgain"]).toContain(sent[0]!.type);
+    });
+
+    test("used up with no reset time: used up for now, and Move to", async ({ page }) => {
+      await usedUp(page, ["claude:claude"], { forNow: true });
+      const card = page.getByTestId("used-up");
+      await expect(card.locator(".fr-name")).toHaveText("Claude Code · Max is used up for now.");
+      await expect(card.getByTestId("move-to")).toHaveText("Move to Claude Code · Work");
+      await picture(page, `used-up-for-now-dark-${size.name}.png`);
+    });
+
+    test("used up with no other of the agent's: the chat says so, with no button", async ({
+      page,
+    }) => {
+      await usedUp(page, ["claude:claude", "claude:work"]);
+      const card = page.getByTestId("used-up");
+      await expect(card.locator(".fr-name")).toHaveText(
+        "Claude Code · Max is used up until 7:20 PM.",
+      );
+      await expect(card.getByRole("button")).toHaveCount(0);
+      await picture(page, `used-up-dark-${size.name}.png`);
     });
 
     test("one subscription: its name, plan and bots; renamed in one write", async ({ page }) => {

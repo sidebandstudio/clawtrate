@@ -29,6 +29,7 @@ import {
   botNames,
   botsWord,
   limitLine,
+  carryOnWith,
   movesTo,
   nameProblem,
   namesInLine,
@@ -37,7 +38,9 @@ import {
   signedOutLine,
   subscriptionGroups,
   subscriptionName,
+  usedUpOf,
 } from "../src/bots/runs-on-words.ts";
+import { untilWords, UsedUp } from "../src/bots/UsedUp.tsx";
 import { RunEnding } from "../src/LiveTurn.tsx";
 import { Settings } from "../src/Settings.tsx";
 import { BotSettingsWithUsage } from "../src/usage/BotUsage.tsx";
@@ -722,5 +725,170 @@ describe("a subscription whose folder moved or changed", () => {
     expect(html).toContain("The reason is under Details.");
     expect(html).not.toContain("Confirm it under Providers.");
     expect(html).toBe(card(changed(false)));
+  });
+});
+
+describe("a bot whose subscription is used up", () => {
+  const UNTIL = NOW + 2 * 60 * MIN;
+  /** The record with each of `out` used up until its time (null: none given). */
+  const recordWith = (out: Record<string, number | null>): ClawtrateState => {
+    const shell = {
+      ...SHELL,
+      subscriptions: SHELL.subscriptions.map((each) =>
+        Object.hasOwn(out, each.id) ? { ...each, out: { until: out[each.id] ?? null } } : each,
+      ),
+    };
+    const start = { ...initialState, connection, bots: BOTS };
+    return foldAccounts(start, shell, { gatewayId: "gw", target: 1, connectedAt: 9 }, NOW);
+  };
+  const failed = (kind: string, resetsAt?: number) => ({
+    error: { kind, ...(resetsAt === undefined ? {} : { resetsAt }) },
+  });
+  /** Juniper's binding, on Work unless moved `to` another. */
+  const juniper = (state: ClawtrateState, to?: string) => {
+    const held = state.accounts.bindings.find((each) => each.botId === "juniper")!;
+    return to === undefined ? held : { ...held, account: to };
+  };
+  const matched = (state: ClawtrateState, run = failed("usage-limit", UNTIL), now = NOW) =>
+    usedUpOf(run, juniper(state), state.accounts.accounts, now)?.account.id ?? null;
+
+  it("folds the record's out onto its account alone", () => {
+    const state = recordWith({ work: UNTIL });
+    expect(state.accounts.accounts.filter((each) => each.out).map((each) => each.id)).toEqual([
+      "claude:work",
+    ]);
+    expect(byId(state, "claude:work").out).toEqual({ until: UNTIL });
+  });
+
+  it("finds the agent's one subscription out until the run's own reset, after a move too", () => {
+    const state = recordWith({ work: UNTIL });
+    expect(matched(state)).toBe("claude:work");
+    // Moved onto Max since: Work is still the one the run stopped on.
+    const moved = usedUpOf(
+      failed("usage-limit", UNTIL),
+      juniper(state, "claude:claude"),
+      state.accounts.accounts,
+      NOW,
+    );
+    expect(moved?.account.id).toBe("claude:work");
+    // Another failure, another reset, or none out: nothing.
+    expect(matched(state, failed("other", UNTIL))).toBeNull();
+    expect(matched(state, failed("usage-limit", UNTIL + MIN))).toBeNull();
+    expect(matched(recordWith({}))).toBeNull();
+  });
+
+  it("falls back to the not-run card when two of the agent's are out until the same moment", () => {
+    // Work stopped the turn until 7:20; moved to Max, Max was used up until 7:20 too.
+    expect(matched(recordWith({ work: UNTIL, claude: UNTIL }))).toBeNull();
+  });
+
+  it("with no reset time, matches only the one of the agent's out with none", () => {
+    expect(matched(recordWith({ work: null }), failed("usage-limit"))).toBe("claude:work");
+    expect(matched(recordWith({ work: null, claude: null }), failed("usage-limit"))).toBeNull();
+    expect(matched(recordWith({ work: UNTIL }), failed("usage-limit"))).toBeNull();
+  });
+
+  it("stands only until its reset: at or past it, the same day or an earlier one, the not-run card", () => {
+    const state = recordWith({ work: UNTIL });
+    expect(matched(state, failed("usage-limit", UNTIL), UNTIL)).toBeNull();
+    expect(matched(state, failed("usage-limit", UNTIL), UNTIL + 60 * MIN)).toBeNull();
+    const yesterday = NOW - 24 * 60 * MIN;
+    expect(
+      matched(recordWith({ work: yesterday }), failed("usage-limit", yesterday), NOW),
+    ).toBeNull();
+    // No reset time: it stays the used-up card.
+    expect(matched(recordWith({ work: null }), failed("usage-limit"), NOW + 24 * 60 * MIN)).toBe(
+      "claude:work",
+    );
+  });
+
+  it("moves to another of the agent's that isn't used up, a passed mark not counting", () => {
+    const work = (state: ClawtrateState) => byId(state, "claude:work");
+    const state = recordWith({ work: UNTIL });
+    expect(carryOnWith(work(state), state.accounts.accounts, NOW)?.id).toBe("claude:claude");
+    // Max used up too, with a time still ahead or none: no other.
+    const both = recordWith({ work: UNTIL, claude: UNTIL + MIN });
+    expect(carryOnWith(work(both), both.accounts.accounts, NOW)).toBeUndefined();
+    const forNow = recordWith({ work: UNTIL, claude: null });
+    expect(carryOnWith(work(forNow), forNow.accounts.accounts, NOW)).toBeUndefined();
+    // Max's mark from before, its reset passed though the shell hasn't been read since: it counts.
+    const stale = recordWith({ work: UNTIL, claude: NOW - MIN });
+    expect(carryOnWith(work(stale), stale.accounts.accounts, NOW)?.id).toBe("claude:claude");
+    // Never another agent's: Codex's own is signed out and Side is Codex's only other.
+    expect(carryOnWith(byId(state, "codex:side"), state.accounts.accounts, NOW)).toBeUndefined();
+  });
+
+  const retry = { send: () => {}, busy: false, error: null };
+  const card = (
+    state: ClawtrateState,
+    {
+      to,
+      on = connection,
+      retryOf = retry,
+      run = failed("usage-limit", UNTIL),
+    }: {
+      to?: string;
+      on?: ConnectionState;
+      retryOf?: typeof retry | null;
+      run?: ReturnType<typeof failed>;
+    } = {},
+  ) => {
+    const binding = juniper(state, to);
+    const used = usedUpOf(run, binding, state.accounts.accounts, NOW)!;
+    return draw(
+      state,
+      createElement(UsedUp, {
+        runId: "run-1",
+        botName: "Juniper",
+        used,
+        binding,
+        accounts: state.accounts,
+        connection: on,
+        retry: retryOf,
+      }),
+    );
+  };
+  const buttons = (html: string) =>
+    [...html.matchAll(/<button[^>]*data-variant="primary"[^>]*>([^<]*)<\/button>/g)].map(
+      (each) => each[1],
+    );
+  const title = (html: string) => /<p class="fr-name">([^<]*)<\/p>/.exec(html)![1];
+
+  it("before the move: which and until when, and one filled Move to", () => {
+    const html = card(recordWith({ work: UNTIL }));
+    // The card's own words for the time, in the runner's zone, whatever day that makes it.
+    expect(title(html)).toBe(
+      `Claude Code\u00a0·\u00a0Work is used up until ${untilWords(UNTIL, NOW)}.`,
+    );
+    expect(buttons(html)).toEqual(["Move to Claude Code\u00a0·\u00a0Max"]);
+  });
+
+  it("after the move: where the bot runs now, and the not-run card's Try again", () => {
+    const state = recordWith({ work: UNTIL });
+    const html = card(state, { to: "claude:claude" });
+    expect(title(html)).toBe("Juniper now runs on Claude Code\u00a0·\u00a0Max.");
+    expect(buttons(html)).toEqual(["Try again"]);
+    // The not-run card has no Try again for it: none here either.
+    expect(buttons(card(state, { to: "claude:claude", retryOf: null }))).toEqual([]);
+  });
+
+  it("with no reset time: used up for now, the same button rule", () => {
+    const html = card(recordWith({ work: null }), { run: failed("usage-limit") });
+    expect(title(html)).toBe("Claude Code\u00a0·\u00a0Work is used up for now.");
+    expect(buttons(html)).toEqual(["Move to Claude Code\u00a0·\u00a0Max"]);
+  });
+
+  it("off the connection, no Move to and no Try again", () => {
+    const state = recordWith({ work: UNTIL });
+    const lost = { ...connection, status: "disconnected" as const };
+    expect(buttons(card(state, { on: lost }))).toEqual([]);
+    expect(buttons(card(state, { on: lost, to: "claude:claude" }))).toEqual([]);
+  });
+
+  it("no other of the agent's, or a connection that can't move a bot: the line alone", () => {
+    expect(buttons(card(recordWith({ work: UNTIL, claude: UNTIL + MIN })))).toEqual([]);
+    expect(
+      buttons(card(recordWith({ work: UNTIL }), { on: { ...connection, canAdmin: false } })),
+    ).toEqual([]);
   });
 });

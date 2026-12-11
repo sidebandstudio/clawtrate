@@ -445,6 +445,8 @@ export type RunError = {
    * `failoverReason`, OpenClaw 2026.10.6 and 2026.11.10): only on the live end, which carries it.
    */
   reason?: FailureReason;
+  /** On the engine, a run its subscription's usage limit stopped: when that limit resets. */
+  resetsAt?: number;
 };
 
 /** Why a provider refused a run, in the gateway's own classification (`failoverReason`). */

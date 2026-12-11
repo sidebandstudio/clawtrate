@@ -4,6 +4,9 @@
 // actions are the action cards' (./actions); its approvals, questions and
 // messages between bots are the cards' own (./cards).
 
+import { usedUpOf } from "./bots/runs-on-words.ts";
+import { UsedUp } from "./bots/UsedUp.tsx";
+import { useNow } from "./usage/parts.tsx";
 import { requestAgentsPage } from "./setup/agents-page.ts";
 import { AGENT_FACTS, FIRST_RUN_WORDS as FR } from "./setup/first-run-words.ts";
 import { GetHelpButton, useOpenHelp } from "./GetHelp.tsx";
@@ -245,6 +248,8 @@ export function RunEnding({
   const [dismissed, setDismissed] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
+  // A used-up card stands only until its reset: then the not-run card shows, with Try again.
+  const now = useNow();
   const [computerUseResult, setComputerUseResult] = useState<ComputerUseChange | null>(null);
   const [changingComputerUse, setChangingComputerUse] = useState(false);
   // The latest Computer Use press: a failed Put back or Turn it back on says so while still off.
@@ -406,6 +411,60 @@ export function RunEnding({
     again === null ? planned.resend : { kind: "again", messageId: again };
   const retry = again === null ? planned.retry : null;
   if (resentAway) return null;
+  // Try again: the run's message sent again, as this card's button and the used-up card's send it.
+  const tryAgain = () => {
+    if (!resend) return;
+    setRetryError(null);
+    setRetrying(true);
+    const again = notRun
+      ? bridge.invoke({
+          type: "retryNotRun",
+          key: taskKey,
+          runId: run.id,
+          stamp: gatewayStamp(connection),
+        })
+      : resend.kind === "again"
+        ? bridge.invoke({
+            type: "sendAgain",
+            key: taskKey,
+            messageId: resend.messageId,
+          })
+        : resend.kind === "retained"
+          ? bridge.invoke({ type: "retryNotRun", key: taskKey, runId: resend.runId })
+          : bridge.invoke({
+              type: "sendMessage",
+              key: taskKey,
+              text: resend.text,
+              mode: "auto",
+              attachmentIds: [],
+              ...(resend.replyToId ? { replyToId: resend.replyToId } : {}),
+            });
+    void again
+      .catch((error: unknown) =>
+        setRetryError(error instanceof Error ? error.message : String(error)),
+      )
+      .finally(() => setRetrying(false));
+  };
+  // On the engine, a turn its subscription's usage limit stopped, as the record says: which one is
+  // used up and until when, then a move to another of the agent's, then Try again.
+  const binding =
+    connection?.engine === true
+      ? accounts.bindings.find((each) => each.botId === bot.id)
+      : undefined;
+  const used = binding ? usedUpOf(run, binding, accounts.accounts, now) : null;
+  if (connection && binding && used) {
+    return (
+      <UsedUp
+        runId={run.id}
+        botName={bot.name}
+        used={used}
+        binding={binding}
+        accounts={accounts}
+        connection={connection}
+        retry={resend ? { send: tryAgain, busy: retrying, error: retryError } : null}
+      />
+    );
+  }
   const computerUse = cause?.kind === "computer-use-timeout";
   const canAdmin =
     connection?.status === "connected" && connection.canAdmin && !bridge.info?.readOnly;
@@ -708,38 +767,7 @@ export function RunEnding({
                 retrying ||
                 (Boolean(notRun) && (connection?.status !== "connected" || !connection.gatewayId))
               }
-              onClick={() => {
-                setRetryError(null);
-                setRetrying(true);
-                const again = notRun
-                  ? bridge.invoke({
-                      type: "retryNotRun",
-                      key: taskKey,
-                      runId: run.id,
-                      stamp: gatewayStamp(connection),
-                    })
-                  : resend.kind === "again"
-                    ? bridge.invoke({
-                        type: "sendAgain",
-                        key: taskKey,
-                        messageId: resend.messageId,
-                      })
-                    : resend.kind === "retained"
-                      ? bridge.invoke({ type: "retryNotRun", key: taskKey, runId: resend.runId })
-                      : bridge.invoke({
-                          type: "sendMessage",
-                          key: taskKey,
-                          text: resend.text,
-                          mode: "auto",
-                          attachmentIds: [],
-                          ...(resend.replyToId ? { replyToId: resend.replyToId } : {}),
-                        });
-                void again
-                  .catch((error: unknown) =>
-                    setRetryError(error instanceof Error ? error.message : String(error)),
-                  )
-                  .finally(() => setRetrying(false));
-              }}
+              onClick={tryAgain}
             >
               Try again
             </button>
