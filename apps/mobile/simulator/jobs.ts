@@ -83,7 +83,6 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-119 F-121 F-122 F-123 F-124 F-125 F-440:", // new, not timed yet, pairs read-only first, after Pip's and Marlow's first runs
   ],
   [
-    "F-423 F-090 F-429:",
     "F-322 F-450:", // with the job's read-only pairing
     "F-091 F-093 F-293 F-429 F-430 F-431:", // new, not timed yet, with the job's pairing
     "F-070 F-071:", // new, not timed yet
@@ -158,7 +157,6 @@ export const OWN_START: readonly string[] = [
   "F-001 F-009 F-263:", // launches the app fresh
   "F-662:", // pairs with write to check activity and a pending question
   "F-663:", // pairs with write to start a run that waits for approval
-  "F-423 F-090 F-429:", // pairs with write to send the scripted turn
   "F-674:", // pairs with write to send a late answer
   PAIRING, // starts on the address screen the welcome check leaves
   "on iPhone, a paired gateway that repeats",
@@ -231,6 +229,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: on iPhone, long names:", // runs on an engine, with no gateway
   "on the engine: F-112 F-113 F-292 F-302 F-303:", // runs on an engine, with no gateway
   "on the engine: F-668:", // runs on an engine, with no gateway
+  "on the engine: F-423 F-090 F-429:", // runs on an engine, with no gateway
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */
