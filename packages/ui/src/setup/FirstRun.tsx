@@ -37,6 +37,8 @@ type Failure = Extract<AgentInstallEnd, { result: "failed" }>["reason"];
  */
 interface Done {
   install?: "pending" | Failure | undefined;
+  /** The engine showed this install's installer running while it was pending. */
+  installerRan?: true | undefined;
   signIn?: "pending" | "started" | "running" | "failed" | undefined;
   command?: boolean;
   /** Presses of Sign in on another computer: each starts the sign-in by code. */
@@ -383,6 +385,39 @@ function AwaySignIn({
 /** The rows' order, as the page draws them. */
 const ORDER: readonly EngineAgentKind[] = ["claude", "codex"];
 
+/** A Set up the page pressed, as `Done` keeps it. */
+type SetUpPress = Pick<Done, "installerRan" | "command"> & { install?: string | undefined };
+
+/** A pending press, once the engine's row shows its installer running, keeps that it ran. */
+export function followSetUp<T extends SetUpPress>(row: EngineAgent, press: T): T {
+  return press.install === "pending" && row.installing && !press.installerRan
+    ? { ...press, installerRan: true }
+    : press;
+}
+
+/**
+ * What a Set up under way shows, from the engine's record: the install words, with the installer's
+ * line and its command toggle, while an installer runs, here or in another copy (`busy`), and
+ * after one has run in this press until it settles; pressed with none run yet, the engine is
+ * looking again first, and an agent already there is never installed. The command shows only
+ * beside its toggle. Null when none is under way.
+ */
+export function setUpUnderWay(
+  row: EngineAgent,
+  press: SetUpPress,
+): { title: string; installer: boolean; command: boolean } | null {
+  const { name } = AGENT_FACTS[row.agent];
+  const { install } = press;
+  const installer =
+    row.installing || install === "busy" || (install === "pending" && press.installerRan === true);
+  if (!installer && install !== "pending") return null;
+  return {
+    title: installer ? W.installing(name) : W.checking(name),
+    installer,
+    command: installer && press.command === true,
+  };
+}
+
 export function FirstRun({
   agents: given,
   accounts,
@@ -446,6 +481,9 @@ export function FirstRun({
     if (each.signingIn && (was === "pending" || was === "started"))
       mark(each.agent, { signIn: "running" });
     else if (was === "running" && !each.signingIn) mark(each.agent, { signIn: undefined });
+    const press = done[each.agent];
+    if (press !== undefined && followSetUp(each, press) !== press)
+      mark(each.agent, { installerRan: true });
   }
   // An open row that is Ready closes; after Set up both, the next one opens at its step.
   if (open !== null && find(open)?.state === "ready") {
@@ -462,8 +500,12 @@ export function FirstRun({
     if (!row?.canInstall || row.installUnfinished) return;
     mark(agent, { install: "pending" });
     bridge.invoke({ type: "installAgent", agent }).then(
-      (end) => mark(agent, { install: end.result === "failed" ? end.reason : undefined }),
-      () => mark(agent, { install: "cannot-start" }),
+      (end) =>
+        mark(agent, {
+          install: end.result === "failed" ? end.reason : undefined,
+          installerRan: undefined,
+        }),
+      () => mark(agent, { install: "cannot-start", installerRan: undefined }),
     );
   };
   /** Its sign-in goes by code: on another computer, or where this one can't reach it. */
@@ -580,7 +622,8 @@ export function FirstRun({
     const primary = lead === agent;
     const shell = computer === "this PC" ? "PowerShell" : "Terminal";
     if (row.state === "not-found") {
-      const installing = row.installing || mine.install === "pending" || mine.install === "busy";
+      const underWay = setUpUnderWay(row, mine);
+      const installing = underWay !== null;
       const byHand = !row.canInstall || mine.install === "not-supported";
       const unfinished = row.installUnfinished || mine.install === "unfinished";
       const ended = mine.install === undefined ? undefined : INSTALL_ENDS[mine.install as Failure];
@@ -590,22 +633,24 @@ export function FirstRun({
           <Step
             n={1}
             at="now"
-            title={<span className="fr-shim">{W.installing(facts.name)}</span>}
+            title={<span className="fr-shim">{underWay.title}</span>}
             line={
-              <>
-                {W.installingLine(facts.maker)}{" "}
-                <button
-                  type="button"
-                  className="fr-link"
-                  aria-expanded={mine.command === true}
-                  onClick={() => mark(agent, { command: !mine.command })}
-                >
-                  {mine.command ? W.hideCommand : W.showCommand}
-                </button>
-              </>
+              underWay.installer && (
+                <>
+                  {W.installingLine(facts.maker)}{" "}
+                  <button
+                    type="button"
+                    className="fr-link"
+                    aria-expanded={mine.command === true}
+                    onClick={() => mark(agent, { command: !mine.command })}
+                  >
+                    {mine.command ? W.hideCommand : W.showCommand}
+                  </button>
+                </>
+              )
             }
           >
-            {mine.command && row.installCommand && <Code line={row.installCommand} />}
+            {underWay.command && row.installCommand && <Code line={row.installCommand} />}
           </Step>
         );
       else if ((byHand || unfinished) && row.installCommand)
