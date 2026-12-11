@@ -34,6 +34,7 @@ import { HISTORY_BACK } from "./presentation/routines.ts";
 import { Chat, NoChat } from "./screens/Chat.tsx";
 import {
   Address,
+  EngineConnection,
   Pairing,
   Protocol,
   SessionEnded,
@@ -63,6 +64,7 @@ import {
   chatUnderTaskList,
   connectView,
   conversationRoute,
+  engineConnectView,
   created,
   current,
   dropped,
@@ -83,6 +85,7 @@ import {
   type Route,
 } from "./navigation.ts";
 import { chatPane, panes } from "./presentation/panes.ts";
+import { MACHINE_WORDS, phoneMachine } from "./presentation/gateway-state.ts";
 import { SEARCH_SCREEN_WORDS } from "./presentation/search.ts";
 import { homeThreadList, keptAfterOpening, openHomeThread } from "./lists.ts";
 import { TASK_WORDS } from "./presentation/summary.ts";
@@ -127,7 +130,7 @@ function Screens({
 }) {
   const state = useClawtrateState();
   const taskSync = useTaskSync(state);
-  const { client, gateways, reads, send, setupCodes, sample, engineSession } = useRuntime();
+  const { client, gateways, reads, send, setupCodes, sample, engine, engineSession } = useRuntime();
   const entries = useSyncExternalStore(gateways.store.subscribe, gateways.store.entries);
   const gatewayStatus = useGatewayStatus();
   const [adding, setAdding] = useState(false);
@@ -189,6 +192,11 @@ function Screens({
 
   const kept = keptMismatch(state, mismatch);
   if (kept !== mismatch) setMismatch(kept);
+  // On the engine, once the machine couldn't be reached, the card stays until it connects.
+  const [unreached, setUnreached] = useState(false);
+  const engineView = engine ? engineConnectView(state, kept, unreached) : null;
+  if (engineView === "cant-reach" && !unreached) setUnreached(true);
+  if (unreached && state.connection.status === "connected") setUnreached(false);
 
   const leaveCode = useCallback(() => {
     setMismatch(null);
@@ -270,7 +278,10 @@ function Screens({
         }}
       >
         {gatewayStatus.busy ? (
-          <ActivityIndicator color={theme.c.text} accessibilityLabel="Loading saved gateways" />
+          <ActivityIndicator
+            color={theme.c.text}
+            accessibilityLabel={engine ? MACHINE_WORDS.loading : "Loading saved gateways"}
+          />
         ) : (
           <GatewayFeedback />
         )}
@@ -301,7 +312,8 @@ function Screens({
       leaveCode();
       setAdding(false);
       setAddressOpen(false);
-      setConnectGateways(true);
+      // On the engine there is no list of gateways: back to the machine in use.
+      if (!engine) setConnectGateways(true);
     };
     const submitted = () => {
       leaveCode();
@@ -360,6 +372,33 @@ function Screens({
             onScan={() => setCodeSource("scan")}
           />
         );
+      // On the engine; another machine replaces this one only once its code connects.
+      if (engineView && !adding && !codeSource) {
+        const machine = phoneMachine(connection, engineSession);
+        const onAnother = setupCodes
+          ? () => {
+              leaveCode();
+              setAdding(true);
+            }
+          : undefined;
+        if (engineView === "versions")
+          return (
+            <Protocol
+              connection={connection}
+              error={kept!}
+              machine={machine}
+              onAnother={onAnother}
+            />
+          );
+        return (
+          <EngineConnection
+            name={machine}
+            connection={connection}
+            cantReach={engineView === "cant-reach"}
+            onAnother={onAnother}
+          />
+        );
+      }
       // Add gateway leaves the old connection in place until the person submits a new choice.
       const view =
         adding && !codeConnecting
