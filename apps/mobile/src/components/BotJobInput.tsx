@@ -12,6 +12,8 @@ export function BotJobInput({
   onChange,
   autoFocus = false,
   editable = true,
+  onFocus,
+  onContentSizeChange,
 }: {
   inputRef?: Ref<ComponentRef<typeof TextInput>>;
   id: string;
@@ -20,6 +22,9 @@ export function BotJobInput({
   onChange: (value: string) => void;
   autoFocus?: boolean;
   editable?: boolean;
+  /** It took the focus, or grew: a screen keeps it in view. */
+  onFocus?: () => void;
+  onContentSizeChange?: () => void;
 }) {
   const { c, scheme } = useTheme();
   return (
@@ -38,6 +43,8 @@ export function BotJobInput({
       editable={editable}
       value={value}
       onChangeText={onChange}
+      onFocus={onFocus}
+      onContentSizeChange={onContentSizeChange}
       style={{
         minHeight: 76,
         borderRadius: S["radius-md"],
