@@ -39,7 +39,7 @@ export const T3ApprovalBrowser = requireNativeView<
   }
 >("ClawtrateT3Approval");
 
-export const APP_VERSION = "0.1.0";
+export const APP_VERSION = "0.2.0";
 /** The name this device gives the gateway when it pairs. */
 export const DEVICE_NAME = "Clawtrate iPhone";
 
