@@ -49,11 +49,11 @@
       - paragraph: 4 bots on homelab
       - button "Bring over"
   - paragraph: A folder Clawtrate didn't find
-  - paragraph: OpenClaw or Hermes kept somewhere unusual on homelab. Type its folder's full path.
+  - paragraph: Type the full path of an OpenClaw or Hermes folder kept somewhere unusual on homelab.
   - textbox "Folder path on homelab":
     - /placeholder: /path/to/.openclaw
     - text: openclaw
   - button "Look in folder"
-  - paragraph: That folder can't be used. Type the full path of an OpenClaw or Hermes folder your user owns.
+  - paragraph: That folder isn't an OpenClaw or Hermes folder your user owns.
   - paragraph: Sign-ins and keys never come over.
 - status

@@ -37,7 +37,7 @@
       - paragraph: 4 bots on homelab
       - button "Bring over"
   - paragraph: A folder Clawtrate didn't find
-  - paragraph: OpenClaw or Hermes kept somewhere unusual on homelab. Type its folder's full path.
+  - paragraph: Type the full path of an OpenClaw or Hermes folder kept somewhere unusual on homelab.
   - textbox "Folder path on homelab":
     - /placeholder: /path/to/.openclaw
   - button "Look in folder" [disabled]

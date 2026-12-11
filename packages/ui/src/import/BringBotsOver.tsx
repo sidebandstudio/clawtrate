@@ -9,7 +9,7 @@ import {
   type EngineImport,
   type ImportBotPreview,
 } from "@clawtrate/core";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { Avatar, Creature } from "../Avatar.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
@@ -115,6 +115,9 @@ function Face({
   );
 }
 
+// The engine takes a resolved path, which a trailing slash isn't.
+const resolved = (path: string) => path.trim().replace(/(.)\/+$/, "$1");
+
 /**
  * Panels 2 and 8: each source found, with its own sentence and button when it can't be read.
  * After Undo, `removed` says what went, in the lede's place, until the sheet closes.
@@ -128,6 +131,7 @@ function Sources({
   onAgain,
   onChooseFolder,
   onTypeFolder,
+  onFolderHome,
   folderNote,
 }: {
   homes: readonly FoundHome[];
@@ -139,13 +143,22 @@ function Sources({
   onAgain: () => void;
   /** Choose folder, on this Mac's engine only. */
   onChooseFolder: (() => void) | undefined;
-  /** The folder's path typed, on a machine's engine. */
-  onTypeFolder: ((path: string) => void) | undefined;
+  /** The folder's path typed, on a machine's engine: the home found there, or null. */
+  onTypeFolder: ((path: string) => Promise<string | null>) | undefined;
+  /** Opens the home found at the path typed. */
+  onFolderHome: (home: string) => void;
   /** What the last folder chosen brought instead of bots. */
   folderNote: ChosenNote | null;
 }) {
   const shown = homes.filter((home) => home.bots === null || home.bots.length > 0);
   const [path, setPath] = useState("");
+  const typed = resolved(path);
+  // The path typed now, for an answer that arrives after an edit.
+  const typedNow = useRef("");
+  // The path last looked in, while it's checked and after: its answer stands only while it's still
+  // the path typed, so a late one for an earlier path neither shows nor opens.
+  const [asked, setAsked] = useState<{ path: string; checking: boolean } | null>(null);
+  const checking = asked?.checking === true;
   return (
     <>
       <p className="bring-lede" data-testid={removed ? "bring-removed" : undefined}>
@@ -197,8 +210,13 @@ function Sources({
                   className="other-field bring-folder-path"
                   onSubmit={(event) => {
                     event.preventDefault();
-                    // The engine takes a resolved path, which a trailing slash isn't.
-                    onTypeFolder(path.trim().replace(/(.)\/+$/, "$1"));
+                    if (checking || typed === "") return;
+                    const looked = typed;
+                    setAsked({ path: looked, checking: true });
+                    void onTypeFolder(looked).then((home) => {
+                      setAsked({ path: looked, checking: false });
+                      if (home !== null && typedNow.current === looked) onFolderHome(home);
+                    });
                   }}
                 >
                   <input
@@ -208,19 +226,25 @@ function Sources({
                     spellCheck={false}
                     autoComplete="off"
                     value={path}
-                    onChange={(event) => setPath(event.target.value)}
+                    onChange={(event) => {
+                      setPath(event.target.value);
+                      typedNow.current = resolved(event.target.value);
+                    }}
                   />
                   <button
                     type="submit"
                     className="button"
                     data-size="sm"
-                    disabled={looking || path.trim() === ""}
+                    disabled={looking || typed === "" || checking}
                   >
-                    {W.lookInFolder}
+                    {checking ? W.checkingFolder : W.lookInFolder}
                   </button>
                 </form>
               )}
-              <FolderNote note={folderNote} typed={onTypeFolder !== undefined} />
+              <FolderNote
+                note={!onTypeFolder || (asked?.path === typed && !checking) ? folderNote : null}
+                typed={onTypeFolder !== undefined}
+              />
             </div>
             {onChooseFolder && (
               <button
@@ -244,12 +268,18 @@ function Sources({
 /** The longest stop sentence that fits two lines beside its button at phone width. */
 const LONG_STOP = 64;
 
-/** Under Choose folder: a refused folder in amber, one without bots in grey. */
+/** Under Choose folder: why the folder brought no bots, set apart as its answer. */
 export function FolderNote({ note, typed = false }: { note: ChosenNote | null; typed?: boolean }) {
   if (note === null) return null;
   return (
     <p className="fr-line bring-folder-note" data-testid="bring-folder-note">
-      {note === "refused" ? (typed ? W.folderRefusedTyped : W.folderRefused) : W.folderEmpty}
+      {note === "refused"
+        ? typed
+          ? W.folderRefusedTyped
+          : W.folderRefused
+        : note === "failed"
+          ? W.folderFailed
+          : W.folderEmpty}
     </p>
   );
 }
@@ -683,13 +713,8 @@ export function BringBotsOver({
               if (home !== null) setView({ at: "choose", home });
             }))
         }
-        onTypeFolder={
-          onTypeFolder &&
-          ((path) =>
-            void onTypeFolder(path).then((home) => {
-              if (home !== null) setView({ at: "choose", home });
-            }))
-        }
+        onTypeFolder={onTypeFolder}
+        onFolderHome={(home) => setView({ at: "choose", home })}
       />
     );
   }

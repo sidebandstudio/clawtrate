@@ -103,14 +103,17 @@ export const BRING_WORDS = {
   folderLine: "OpenClaw or Hermes kept somewhere unusual, or copied from another computer.",
   chooseFolder: "Choose folder",
   /** On a machine's engine, whose folders this Mac's picker can't reach: the path, typed. */
+  typeFolder: "Type a folder path",
   folderTyped: (name: string) =>
-    `OpenClaw or Hermes kept somewhere unusual on ${name}. Type its folder's full path.`,
+    `Type the full path of an OpenClaw or Hermes folder kept somewhere unusual on ${name}.`,
   folderPath: (name: string) => `Folder path on ${name}`,
   folderPathExample: "/path/to/.openclaw",
   lookInFolder: "Look in folder",
+  checkingFolder: "Checking…",
   folderRefused: "That folder can't be used. Choose an OpenClaw or Hermes folder your user owns.",
-  folderRefusedTyped:
-    "That folder can't be used. Type the full path of an OpenClaw or Hermes folder your user owns.",
+  folderRefusedTyped: "That folder isn't an OpenClaw or Hermes folder your user owns.",
+  /** The check itself failed, a dropped link or no answer: nothing is known of the folder. */
+  folderFailed: "That folder couldn't be checked. Try again.",
   folderEmpty: "No OpenClaw or Hermes bots in that folder.",
   checkForUpdates: "Check for updates",
 } as const;
