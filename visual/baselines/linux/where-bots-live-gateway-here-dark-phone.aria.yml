@@ -1,0 +1,38 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "main, no task selected. Show details.": main
+  - button "Show work panel"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - text: Bots on another computer? Use this Mac to work with them.
+  - button "Connect"
+  - status
+- dialog "Clawtrate now runs your bots itself":
+  - heading "Clawtrate now runs your bots itself" [level=2]
+  - paragraph:
+    - text: Bring your bots over with their chats. Your OpenClaw stays as it is.
+    - button "About Clawtrate now runs your bots itself"
+  - heading "Where your bots live" [level=3]
+  - text: You can add more later.
+  - list:
+    - listitem:
+      - paragraph: This Mac
+      - paragraph: Your OpenClaw gateway is here. Ready now.
+      - button "Use this Mac"
+    - listitem:
+      - paragraph: studio
+      - paragraph: Found on your Tailscale and in your SSH settings
+      - button "Use studio"
+    - listitem:
+      - paragraph: mac-mini
+      - paragraph: Found in your SSH settings
+      - button "Use mac-mini"
+    - listitem:
+      - paragraph: gamebox
+      - paragraph: Clawtrate can't run bots on Windows yet.
+    - listitem:
+      - button "Another machine A server or computer you reach over SSH, or a setup code"
+  - button "Skip for now"
+  - button "Start" [disabled]
+- status
