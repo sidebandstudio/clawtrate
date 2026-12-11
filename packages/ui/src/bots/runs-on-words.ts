@@ -22,8 +22,12 @@ export const RUNS_ON_WORDS = {
   homeChanged: "Its folder has moved or changed.",
   /** "Claude Code · Personal is used up until 4:20 PM" */
   usedUp: (subscription: string, until: string) => `${subscription} is used up until ${until}`,
-  /** "Carry on with Work" */
-  carryOn: (subscription: string) => `Carry on with ${subscription}`,
+  /** "Claude Code · Max is used up for now.": the agent gave no time it resets. */
+  usedUpForNow: (subscription: string) => `${subscription} is used up for now.`,
+  /** "Move to Codex · Plus" */
+  moveTo: (subscription: string) => `Move to ${subscription}`,
+  /** "Otto now runs on Codex · Plus." */
+  nowRunsOn: (bot: string, subscription: string) => `${bot} now runs on ${subscription}.`,
   confirm: "Confirm",
   /** "Juniper moves to Claude Code · Personal.", "Juniper and Otto move to …" */
   movesTo: (bots: readonly string[], to: string) =>
@@ -130,32 +134,45 @@ export function movesTo(
 }
 
 /**
- * A run its subscription's usage limit stopped, as the record says: the bot's subscription is out
- * until the very time the run's failure gives, which the engine sets in the same commit. Null for
- * any other run, a time the engine didn't give, or a bot moved off it since.
+ * A run its subscription's usage limit stopped, as the record says: the one subscription of the
+ * bot's agent that is out until the very time the run's failure gives (none given, both none),
+ * which the engine sets in the same commit; still found after the bot moves off it. Null for any
+ * other run, when not exactly one matches, or once that reset is at or before `now`.
  */
 export function usedUpOf(
   run: { error: { kind: string | null; resetsAt?: number } | null },
-  binding: Pick<BotBinding, "account"> | undefined,
+  binding: Pick<BotBinding, "provider"> | undefined,
   accounts: readonly GatewayAccount[],
-): { account: GatewayAccount; until: number } | null {
-  const until = run.error?.kind === "usage-limit" ? run.error.resetsAt : undefined;
-  if (until === undefined || binding === undefined) return null;
-  const account = accounts.find((each) => each.id === binding.account);
-  return account?.out?.until === until ? { account, until } : null;
+  now: number,
+): { account: GatewayAccount; until: number | null } | null {
+  if (run.error?.kind !== "usage-limit" || binding === undefined) return null;
+  const until = run.error.resetsAt ?? null;
+  if (until !== null && until <= now) return null;
+  // The turn doesn't name its subscription yet: the agent's one out until the turn's own reset.
+  const out = accounts.filter(
+    (each) =>
+      each.provider === binding.provider && each.out !== undefined && each.out.until === until,
+  );
+  return out.length === 1 ? { account: out[0]!, until } : null;
 }
 
 /**
- * Another subscription of `account`'s agent a bot can carry on with: not used up, signed out or
- * with a moved folder; the one new bots start on first. Undefined when there is none.
+ * Another subscription of `account`'s agent a bot can carry on with: not used up (out with no reset
+ * time, or one still after `now`), signed out or with a moved folder; the one new bots start on
+ * first. Undefined when there is none.
  */
 export function carryOnWith(
   account: GatewayAccount,
   accounts: readonly GatewayAccount[],
+  now: number,
 ): GatewayAccount | undefined {
+  const usedUp = (each: GatewayAccount) =>
+    each.out !== undefined && (each.out.until === null || each.out.until > now);
   const others = (
     subscriptionGroups(accounts).find((group) => group.agent === account.provider)?.accounts ?? []
-  ).filter((each) => each.id !== account.id && !each.out && !signedOut(each) && !each.homeChanged);
+  ).filter(
+    (each) => each.id !== account.id && !usedUp(each) && !signedOut(each) && !each.homeChanged,
+  );
   return others.find((each) => each.startsHere) ?? others[0];
 }
 
