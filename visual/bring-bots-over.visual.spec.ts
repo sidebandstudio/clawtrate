@@ -163,18 +163,17 @@ async function firstRun(
     folder?: boolean;
     /** The install connected to an OpenClaw gateway on this Mac. */
     gateway?: boolean;
+    /** The engine's answer to the homes' read, in place of the homes above. */
+    homes?: unknown;
   } = {},
 ) {
   await openFixture(page, FIRST, theme);
   await page.getByTestId("new-bot").waitFor();
   await page.keyboard.press("Escape");
   await answers(page, {
-    importHomes: homes(
-      options.hermes ?? true,
-      options.readable ?? true,
-      options.two ?? false,
-      options.why,
-    ),
+    importHomes:
+      options.homes ??
+      homes(options.hermes ?? true, options.readable ?? true, options.two ?? false, options.why),
     importPreview: {
       [OC]: { product: "openclaw", bots: options.bots ?? FOUR },
       [OC_CLAWTRATE]: { product: "openclaw", bots: HERMES_BOTS },
@@ -599,5 +598,76 @@ test.describe("Bring your bots over, after an OpenClaw gateway on this Mac", () 
     await expect(shown.locator('[data-variant="primary"]')).toHaveText("Bring them over");
     await expect(shown.getByRole("button", { name: "Make a new bot" })).toBeVisible();
     await picture(page, "bring-bots-over-gateway-ready-dark-1440.png");
+  });
+});
+
+/**
+ * The app moved to a machine set up from the first run: the engine it is connected to now is the
+ * machine's, with that machine's own id, as the client folds the machine engine's welcome.
+ */
+async function onTheMachine(page: Page) {
+  await page.evaluate((agents) => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: {
+        ...state.connection,
+        engine: true,
+        gatewayId: "engine-homelab-0123456789abcdef",
+        computer: "homelab",
+        scopes: ["read", "operate", "manage"],
+        machine: {
+          kept: { name: "homelab", current: true, revoked: false, removal: null },
+          run: null,
+        },
+      },
+      engineAgents: agents,
+    }));
+  }, AGENTS);
+}
+
+/** The connection to the same engine, dropped or back. */
+async function connection(page: Page, status: "connected" | "reconnecting") {
+  await page.evaluate((status) => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: { ...state.connection, status },
+    }));
+  }, status);
+}
+
+test.describe("Bring your bots over, on a machine set up from the first run", () => {
+  test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
+
+  test("nothing on this Mac; once the machine is connected, what is found there", async ({
+    page,
+  }) => {
+    const shown = await firstRun(page, "dark", { homes: [] });
+    await expect(shown.getByTestId("bring-found")).toHaveCount(0);
+    await answers(page, {
+      importHomes: homes(false),
+      importPreview: { [OC]: { product: "openclaw", bots: FOUR } },
+    });
+    await onTheMachine(page);
+    await expect(shown.getByTestId("bring-found")).toContainText("Found 4 in OpenClaw on homelab");
+    await expect(shown.locator('[data-variant="primary"]')).toHaveText("Bring them over");
+    await picture(page, "bring-bots-over-machine-connected-dark-1440.png");
+  });
+
+  test("a look that got no answer isn't nothing found: it looks again once connected", async ({
+    page,
+  }) => {
+    const shown = await firstRun(page, "dark", { homes: "refused", hermes: false });
+    await expect(shown.getByTestId("bring-found")).toHaveCount(0);
+    // The same engine, back after a drop, answers this time.
+    await connection(page, "reconnecting");
+    await answers(page, {
+      importHomes: homes(false),
+      importPreview: { [OC]: { product: "openclaw", bots: FOUR } },
+    });
+    await expect(shown.getByTestId("bring-found")).toHaveCount(0);
+    await connection(page, "connected");
+    await expect(shown.getByTestId("bring-found")).toContainText("Found 4 in OpenClaw");
   });
 });
