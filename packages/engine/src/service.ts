@@ -980,7 +980,9 @@ async function watchStart(
 ): Promise<{ taken: number | undefined; said: ServiceRun }> {
   const until = Date.now() + (options.watchMs ?? PORT_WATCH_MS);
   for (;;) {
-    const said = await options.starter(system.state);
+    // Each look is held to the watch's time left (a second at least), so a stalled system program
+    // can't hold the install long past it.
+    const said = await options.starter(system.state, Math.max(until - Date.now(), 1_000));
     const ended = system.ended(said);
     if (ended === PORT_TAKEN_EXIT) return { taken: loggedTakenPort(home), said };
     const left = until - Date.now();
@@ -998,7 +1000,7 @@ async function finishInstall(
   first: string,
   notCarried: { notCarried?: string[] },
 ): Promise<void> {
-  const { taken, said } = await watchStart(options, system, home);
+  const { taken } = await watchStart(options, system, home);
   if (taken !== undefined) {
     options.stdout.write(
       json
@@ -1016,7 +1018,8 @@ async function finishInstall(
   }
   const lingering = options.platform === "linux" ? await lingeringTried(options) : undefined;
   if (json) {
-    const running = system.stateOf(said) === "running";
+    // Asked again after the lingering try: a service the watch saw stopped may have started since.
+    const running = system.stateOf(await options.starter(system.state)) === "running";
     options.stdout.write(
       jsonLine({
         installed: true,

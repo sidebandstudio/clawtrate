@@ -1086,7 +1086,13 @@ describe("lingering at install", () => {
         const s = stand("linux");
         s.enable = enable;
         await runService(s.options(["install", "--home", s.home, ...(asJson ? ["--json"] : [])]));
-        expect(s.commands).toEqual([...LINUX_START, LINUX_STATE, ...commands]);
+        // The watch's look, the lingering try, then with --json the state asked again.
+        expect(s.commands).toEqual([
+          ...LINUX_START,
+          LINUX_STATE,
+          ...commands,
+          ...(asJson ? [LINUX_STATE] : []),
+        ]);
         expect(s.enableDeadlines).toEqual([LINGER_COMMAND_MS]);
         if (asJson) expect(JSON.parse(s.printed())).toMatchObject(json);
         else expect(s.printed().split("\n").at(-2)).toBe(line);
