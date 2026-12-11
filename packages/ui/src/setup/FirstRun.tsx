@@ -382,6 +382,17 @@ function AwaySignIn({
 /** The rows' order, as the page draws them. */
 const ORDER: readonly EngineAgentKind[] = ["claude", "codex"];
 
+/**
+ * What a Set up under way says, from the engine's record: the install words only while an
+ * installer runs, here or in another copy (`busy`); pressed with none running yet, the engine is
+ * looking again first, and an agent already there is never installed. Null when none is under way.
+ */
+export function setUpTitle(row: EngineAgent, install: string | undefined): string | null {
+  const { name } = AGENT_FACTS[row.agent];
+  if (row.installing || install === "busy") return W.installing(name);
+  return install === "pending" ? W.checking(name) : null;
+}
+
 export function FirstRun({
   agents: given,
   accounts,
@@ -579,7 +590,9 @@ export function FirstRun({
     const primary = lead === agent;
     const shell = computer === "this PC" ? "PowerShell" : "Terminal";
     if (row.state === "not-found") {
-      const installing = row.installing || mine.install === "pending" || mine.install === "busy";
+      const underWay = setUpTitle(row, mine.install);
+      const installing = underWay !== null;
+      const checking = underWay === W.checking(facts.name);
       const byHand = !row.canInstall || mine.install === "not-supported";
       const unfinished = row.installUnfinished || mine.install === "unfinished";
       const ended = mine.install === undefined ? undefined : INSTALL_ENDS[mine.install as Failure];
@@ -589,19 +602,21 @@ export function FirstRun({
           <Step
             n={1}
             at="now"
-            title={<span className="fr-shim">{W.installing(facts.name)}</span>}
+            title={<span className="fr-shim">{underWay}</span>}
             line={
-              <>
-                {W.installingLine(facts.maker)}{" "}
-                <button
-                  type="button"
-                  className="fr-link"
-                  aria-expanded={mine.command === true}
-                  onClick={() => mark(agent, { command: !mine.command })}
-                >
-                  {mine.command ? W.hideCommand : W.showCommand}
-                </button>
-              </>
+              !checking && (
+                <>
+                  {W.installingLine(facts.maker)}{" "}
+                  <button
+                    type="button"
+                    className="fr-link"
+                    aria-expanded={mine.command === true}
+                    onClick={() => mark(agent, { command: !mine.command })}
+                  >
+                    {mine.command ? W.hideCommand : W.showCommand}
+                  </button>
+                </>
+              )
             }
           >
             {mine.command && row.installCommand && <Code line={row.installCommand} />}
