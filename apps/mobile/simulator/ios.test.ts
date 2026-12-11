@@ -9075,7 +9075,7 @@ describe("the iOS app", () => {
         tap(entry),
         waitFor({ id: "home" }),
         see(lit("Sample bots. Nothing here is real.")),
-        see({ id: "leave-sample-bots", text: "Connect your gateway" }),
+        see({ id: "leave-sample-bots", text: "Connect to your computer" }),
         see({ id: "bot-otto" }),
         see({ id: "bot-marlow" }),
         see({ id: "bot-pip" }),
@@ -9102,6 +9102,14 @@ describe("the iOS app", () => {
       // The chat started with one bot bubble and a send should add just one.
       expect((await layout()).get("turn-bot")).toHaveLength(2);
       await take("chat");
+      if (pictures && !duo) {
+        textSize("accessibility-extra-extra-extra-large");
+        // The reply is taller than the screen at this size: the chat opens on its end.
+        await steps("sample-chat-ax5", [still]);
+        await shoot("sample-chat-iphone-ax5", "dark");
+        textSize("large");
+        await steps("sample-chat-large", [still]);
+      }
       await steps("sample-task-send", [
         tap({ id: "back", text: "Back to bots" }),
         waitFor({ id: "home" }),
@@ -9149,9 +9157,11 @@ describe("the iOS app", () => {
         notSee({ id: "t3-code-row" }),
       ]);
       await take("settings");
+      // As on the engine, Usage reads only the limits, which the sample doesn't have.
       await steps("sample-usage", [
         tap({ id: "usage-open" }),
-        waitFor(lit("This gateway doesn't report usage.")),
+        waitFor(lit("No limits reported on your machine.")),
+        notSee(lit("This gateway doesn't report usage.")),
       ]);
       launch({ devGateway: gateway });
       await steps("sample-relaunch-and-leave", [
@@ -9248,10 +9258,10 @@ describe("the iOS app", () => {
         [
           ...openSettings,
           see({ id: "gateway-details-open", text: "Sample bots" }),
-          see({ id: "settings-leave-sample-bots", text: "Connect your gateway" }),
+          see({ id: "settings-leave-sample-bots", text: "Connect to your computer" }),
         ],
         async (posture) => {
-          await centerSettings(/^Connect your gateway$/)(posture);
+          await centerSettings(/^Connect to your computer$/)(posture);
           await alignSettingsHeader(/^Sample bots$/)();
         },
       );
