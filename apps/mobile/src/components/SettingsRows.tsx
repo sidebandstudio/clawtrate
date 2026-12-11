@@ -14,14 +14,15 @@ export const settingsColumn = {
   paddingHorizontal: S["space-4"],
 } as const;
 
-export function SettingsHeader({ children }: { children: ReactNode }) {
+/** `top`: its buttons start level with the top of a title on more than one line (UI rule 24). */
+export function SettingsHeader({ children, top = false }: { children: ReactNode; top?: boolean }) {
   return (
     <ClockRow>
       <View
         style={{
           ...settingsColumn,
           flexDirection: "row",
-          alignItems: "center",
+          alignItems: top ? "flex-start" : "center",
           paddingVertical: S["space-4"],
           gap: S["space-3"],
         }}

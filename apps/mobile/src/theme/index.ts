@@ -64,3 +64,11 @@ export const STACK_FROM_SCALE = 1.35;
 export function stacked(fontScale: number): boolean {
   return fontScale >= STACK_FROM_SCALE;
 }
+
+/**
+ * The accessibility text sizes, AX1 to AX5: iOS scales body text 28/17 (about 1.65) times and
+ * more there. The largest standard size scales it 23/17 (about 1.35) times.
+ */
+export function accessibilitySize(fontScale: number): boolean {
+  return fontScale >= 1.6;
+}
