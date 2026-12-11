@@ -19,8 +19,8 @@ import { foundByProduct, type ChosenNote, type Found } from "../import/run.ts";
 import { BRING_WORDS as B, foundWords } from "../import/words.ts";
 import { useBridge } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
-import { copyText } from "../clipboard.ts";
 import { CommandText } from "../CommandText.tsx";
+import { CopyFace, useCopied } from "../copied.tsx";
 import { AGENT_FACTS, FIRST_RUN_WORDS as W, INSTALL_ENDS } from "./first-run-words.ts";
 import { ServerIcon } from "./machine-icons.tsx";
 import { MACHINE_WORDS } from "./machine-words.ts";
@@ -69,13 +69,14 @@ function Button({
 }
 
 export function Code({ line, face }: { line: string; face?: "code" }) {
+  const { copied, copy } = useCopied();
   return (
     <div className="fr-code" data-face={face}>
       <code>
         <CommandText command={line} />
       </code>
-      <Button primary={false} onClick={() => void copyText(line)}>
-        {W.copy}
+      <Button primary={false} onClick={() => void copy(line)}>
+        <CopyFace copied={copied}>{W.copy}</CopyFace>
       </Button>
     </div>
   );
