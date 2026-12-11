@@ -1,7 +1,8 @@
 // The words of "Where your bots live": the first run's machines, adding one over SSH, its setup
 // and what stopped it. A run's results reach the page only as these lines: each is chosen by a
 // result's `state` (and `at`), and takes nothing of the result's but the machine's name, the SSH
-// user it was reached as, and the two commands the package builds (`runOnce`, `lingerCommand`).
+// user it was reached as, the port the package checked (`port`), and the two commands the package
+// builds (`runOnce`, `lingerCommand`).
 // `here` is this computer as the app says it: "this Mac", or "this PC".
 import type { MachineCall, MachineResult, MachineRun } from "@clawtrate/core";
 
@@ -22,6 +23,7 @@ export const MACHINE_WORDS = {
   here: (here: string) => sentence(here),
   hereLine: (here: string) => `Ready now. Bots work while ${here} is on.`,
   windows: "Clawtrate can't run bots on Windows yet.",
+  offline: "Not online right now.",
   another: "Another machine",
   anotherLine: "A server or another computer, over SSH or with a setup code",
   skip: "Skip for now",
@@ -112,6 +114,8 @@ export const MACHINE_WORDS = {
   keepRunningFailed: (name: string) =>
     `Clawtrate is on ${name} but won't start again by itself after a restart.`,
   notInstalled: (name: string) => `Clawtrate isn't installed on ${name} any more.`,
+  portInUse: (name: string, port: number) => `Something else on ${name} is using port ${port}.`,
+  portInUseLine: "Clawtrate needs that port there. Close what's using it, then press Try again.",
   notRunningTitle: (name: string) => `Clawtrate isn't running on ${name}.`,
   notRunningLine: "Press Try again to start it there.",
   startingUp: (name: string) =>
@@ -260,6 +264,11 @@ export function stopWords(
       if (atOf(result) === "not-running")
         return { title: notRunning, line: [W.startingUp(name)], ...tryAgain };
       return { title: W.keepRunningFailed(name), line: [W.pressTryAgain], ...tryAgain };
+    case "port-in-use": {
+      const port = (result as { port?: unknown }).port;
+      if (typeof port !== "number") return unknownStop(name);
+      return { title: W.portInUse(name, port), line: [W.portInUseLine], ...tryAgain };
+    }
     case "not-installed":
       return { title: W.notInstalled(name), button: "installAgain" };
     case "not-running":

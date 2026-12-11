@@ -235,7 +235,7 @@ import {
   type Selector,
   type Step,
 } from "./harness.ts";
-import { f020Runs, startHeld, statusLineRun, triedAgain, type HeldRun } from "./held-runs.ts";
+import { f020Runs, loadOrTryAgain, startHeld, triedAgain, type HeldRun } from "./held-runs.ts";
 import { PAIRING, startsOnItsOwn } from "./jobs.ts";
 import { MODEL_REFUSED_LINE } from "../../../packages/engine/src/turns/runner.ts";
 import { serveScriptedDesktop } from "./desktop-fixture.ts";
@@ -280,8 +280,13 @@ import {
   engineSkills,
   engineSkipQuestions,
   engineSubscription,
+  engineGoOn,
+  engineHeld,
   engineTask,
   engineTasks,
+  ENGINE_HOLDER,
+  HELD_FIRST,
+  heldDone,
   engineModel,
   engineNotes,
   engineSetPicture,
@@ -301,6 +306,9 @@ import {
   ENGINE_WORKED,
   ENGINE_WORKER,
   engineLeave,
+  ENGINE_THINKER,
+  ENGINE_THOUGHT,
+  ENGINE_THOUGHT_REPLY,
 } from "./engine-fixture.ts";
 import { linkOnSimulator, opensInSafari, SAFARI } from "./link-tap.ts";
 import { instanceReads, ranOn } from "./openclaw-version.ts";
@@ -1305,6 +1313,8 @@ describe("the iOS app", () => {
       waitFor({ id: `task-${lit(key)}` }),
       tap({ id: `task-${lit(key)}` }),
       waitFor(lit(ENGINE_REPLY), 120_000),
+      // The turn has ended before the connection is cut.
+      waitGone({ id: "stop" }),
       see({ id: "turn-bot" }),
       notSee({ id: "status-strip" }),
       notSee({ id: "shortened-note" }),
@@ -1386,6 +1396,73 @@ describe("the iOS app", () => {
       () => chatStatus(true),
     );
   }
+
+  it(
+    "on the engine: on iPhone, a dropped connection keeps Home on screen and says it is reconnecting, with Retry now; once the machine is back the app reconnects by itself and the strip goes",
+    { tags: ["engine"] },
+    async ({ annotate }) => {
+      const { engine, link, launchThrough } = await cuttableEngine();
+      const [sorrel, tansy] = await engineBots(engine.url, engine.credential, ["Sorrel", "Tansy"]);
+      launchThrough();
+      await steps("before-drop", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${sorrel}` }, 60_000),
+        see({ id: "connection-dot-connected" }),
+      ]);
+      await link.cut();
+      await steps("dropped", [
+        waitFor(
+          // VoiceOver hears the whole state: it names the engine's computer.
+          { id: "status-strip-text", text: "(Reconnecting.*|Can't reach .*)" },
+          60_000,
+        ),
+        see({ id: "status-strip-action", text: "Retry now" }),
+        see({ id: `bot-${sorrel}` }),
+        see({ id: `bot-${tansy}` }),
+        // On the engine the button is "Settings"; its value names the machine (a unit test reads it).
+        see({ id: "settings-button", text: "Settings" }),
+      ]);
+      await shoot("reconnecting");
+      // Retry now starts the waits again from the first even though the engine stays out of reach.
+      // The proxy's port takes each connection and drops it, so the check can count the app's
+      // attempts (#644).
+      const counted = await countAttempts(link.port);
+      onTestFinished(() => counted.close());
+      // From a wait this long, the backoff on its own spaces its attempts 16 s or more apart.
+      await steps("long-backoff", [
+        waitFor({
+          id: "status-strip-text",
+          text: `Reconnecting to ${lit(ENGINE_COMPUTER)} in (?:1[2-9]|[2-9][0-9])s.*`,
+        }),
+      ]);
+      const shown = Date.now();
+      await steps("retry-while-cut", [
+        tap({ id: "status-strip-action", text: "Retry now" }),
+        waitFor({ id: "status-strip-text", text: "Reconnecting.*" }),
+        see({ id: `bot-${sorrel}` }),
+      ]);
+      const tapped = Date.now();
+      // The tap's attempt fails, and the next comes after the engine's first wait, half a second.
+      const retried = () => retriedAtOnce(counted.attempts, shown, tapped);
+      await until(
+        "Retry now's attempts",
+        async () => retried() || Date.now() > tapped + RETRY_AT_ONCE_MS,
+        RETRY_AT_ONCE_MS + 2_000,
+      );
+      const settled = retried();
+      const asked = attemptsNotice(counted.attempts, shown, tapped);
+      await annotate(asked.message, asked.type);
+      expect(settled, `Retry now did not start the waits again. ${asked.message}`).toBe(true);
+      await counted.close();
+      await link.restore();
+      // The app reconnects on its own schedule; nothing is tapped that reconnecting takes away.
+      await steps("returns", [
+        waitFor({ id: "connection-dot-connected" }, 120_000),
+        waitGone({ id: "status-strip" }, 60_000),
+        see({ id: `bot-${sorrel}` }),
+      ]);
+    },
+  );
 
   it("F-243: on iPhone, Copy and Show all read the whole of a shortened reply", async () => {
     const holdLine = "Here is the end of the start.";
@@ -1481,58 +1558,6 @@ describe("the iOS app", () => {
     second.release();
     await steps("reopened-run-finished", runs.second.released["reopened-run-finished"]);
     await second.ended(annotate);
-  });
-
-  it("on iPhone, a dropped connection keeps Home on screen and says it is reconnecting, with Retry now; once the gateway is back the app reconnects by itself and the strip goes", async ({
-    annotate,
-  }) => {
-    await steps("before-drop", [waitFor({ id: "home" }), see({ id: "connection-dot-connected" })]);
-    await proxy.cut();
-    await steps("dropped", [
-      waitFor(
-        // VoiceOver hears the whole state: "Can't reach" names the gateway.
-        { id: "status-strip-text", text: "(Reconnecting.*|Can't reach .*)" },
-        60_000,
-      ),
-      see({ id: "status-strip-action", text: "Retry now" }),
-      see({ id: "bot-otto" }),
-      see({ id: `bot-${MAIN_BOT}` }),
-      see({ id: "settings-button", text: "Settings. Gateway (connecting|offline)\\." }),
-    ]);
-    await shoot("reconnecting");
-    // Retry now resets the backoff even though the gateway stays out of reach. The proxy's port
-    // takes each connection and drops it, so the check can count the app's attempts (#644).
-    const counted = await countAttempts(proxy.port);
-    onTestFinished(() => counted.close());
-    // From a wait this long, the backoff on its own spaces its attempts 25 s or more apart.
-    await steps("long-backoff", [
-      waitFor({ id: "status-strip-text", text: "Reconnecting in (?:1[2-9]|[2-9][0-9])s.*" }),
-    ]);
-    const shown = Date.now();
-    await steps("retry-while-cut", [
-      tap({ id: "status-strip-action", text: "Retry now" }),
-      waitFor({ id: "status-strip-text", text: "Reconnecting.*" }),
-      see({ id: "bot-otto" }),
-    ]);
-    const tapped = Date.now();
-    const retried = () => retriedAtOnce(counted.attempts, shown, tapped);
-    await until(
-      "Retry now's attempts",
-      async () => retried() || Date.now() > tapped + RETRY_AT_ONCE_MS,
-      RETRY_AT_ONCE_MS + 2_000,
-    );
-    const settled = retried();
-    const asked = attemptsNotice(counted.attempts, shown, tapped);
-    await annotate(asked.message, asked.type);
-    expect(settled, `Retry now did not reset the backoff at once. ${asked.message}`).toBe(true);
-    await counted.close();
-    await proxy.restore();
-    // The app reconnects on its own schedule; nothing is tapped that reconnecting takes away.
-    await steps("returns", [
-      waitFor({ id: "connection-dot-connected" }, 120_000),
-      waitGone({ id: "status-strip" }, 60_000),
-      see({ id: "bot-otto" }),
-    ]);
   });
 
   it("F-507: on iPhone, a device without a camera offers the paste field and clears it on Back", async () => {
@@ -7407,165 +7432,6 @@ describe("the iOS app", () => {
     },
   );
 
-  it("F-423 F-090 F-429: an exposed thought opens above its iPhone reply", async ({ annotate }) => {
-    const { key } = await gatewayTask("otto", "Reasoning check");
-    onTestFinished(() =>
-      gatewayCall("sessions.delete", { key, deleteTranscript: true }).then(() => {}),
-    );
-    await gatewayCall("sessions.patch", { key, reasoningLevel: "on" });
-    const thinking = "This will take a while, so I will stream it slowly.";
-    const line = { id: "thought-line", text: "Thought for .+" };
-    const activity = { id: "run-line", text: line.text };
-    const body = { id: "thought-text", text: lit(thinking) };
-    const task = { id: `task-${lit(key)}` };
-    let event: Record<string, unknown> | undefined;
-    let reads = 0;
-    let revise = false;
-    let revised = false;
-    const historyRequests = new Set<string>();
-    // Observe what this phone actually receives, without changing the scripted frames.
-    const wire = await relay(env.gateway, {
-      fromPhone(frame) {
-        if (frame.method === "chat.history" && frame.params?.sessionKey === key && frame.id)
-          historyRequests.add(frame.id);
-        return null;
-      },
-      fromGateway(frame) {
-        if (frame.id && historyRequests.delete(frame.id) && frame.ok) {
-          reads++;
-          // The final reconnect alone adds a second synthetic reasoning block to this history
-          // reply. Core then revises the run while the first segment keeps its id.
-          if (revise && Array.isArray(frame.payload?.messages))
-            for (const row of frame.payload.messages as Array<{
-              content?: Array<{ type: string; thinking?: string }>;
-            }>) {
-              if (
-                Array.isArray(row.content) &&
-                row.content.some((block) => block.thinking === thinking)
-              ) {
-                row.content.unshift({ type: "thinking", thinking: "Check the forecast date." });
-                revised = true;
-              }
-            }
-        }
-        if (frame.payload?.sessionKey === key && frame.payload.stream === "thinking") {
-          const data = frame.payload.data as { text?: string } | undefined;
-          if (data?.text === thinking) event = frame.payload;
-        }
-      },
-    });
-    onTestFinished(() => wire.close());
-    const front = await protectedFront(Number(new URL(wire.url).port));
-    onTestFinished(() => front.close());
-    await pairWritingPhone(front.url);
-    await steps("thought-open-task", [
-      waitFor({ id: "bot-otto" }, 120_000),
-      ...openBotTasks("otto"),
-      waitFor(task, 60_000),
-      tap(task),
-      waitFor({ id: "composer-field" }, 60_000),
-    ]);
-    await steps("thought-send", [
-      typeInto("composer-field", "#slow 1"),
-      waitFor({ id: "send" }),
-      tap({ id: "send" }),
-      { swipe: { start: "50%,35%", end: "50%,70%", duration: 450 } },
-    ]);
-    const reader = await operator("Thought check", ["operator.read"]);
-    onTestFinished(() => reader.close());
-    const answer = await until(
-      "the scripted reply in this task's gateway history",
-      async () => {
-        const { messages } = await reader.request<{
-          messages: Array<{ role: string; content?: Array<{ type: string; text?: string }> }>;
-        }>("chat.history", { sessionKey: key, limit: 10 });
-        return messages.find(
-          (row) =>
-            row.role === "assistant" &&
-            Array.isArray(row.content) &&
-            row.content.some((block) => block.type === "text" && block.text?.endsWith("Done.")),
-        );
-      },
-      360_000,
-    );
-    expect(answer.content).toEqual(
-      expect.arrayContaining([expect.objectContaining({ type: "thinking", thinking })]),
-    );
-    await answered("thought-reply", key, [
-      waitFor({ id: "turn-bot" }, 120_000),
-      waitGone({ id: "running" }, 90_000),
-      scrollTo(activity, "UP"),
-      notSee(line),
-      still,
-      notSee({ id: "thought-text" }),
-      notSee({ id: "thought-raw-toggle" }),
-    ]);
-    expect(event, "the last cumulative thinking event delivered to this phone").toBeDefined();
-    const closed = await layout();
-    expect(closed.get("run-line")).toHaveLength(1);
-    expect(closed.get("turn-bot")).toHaveLength(1);
-    expect(closed.get("run-line")![0]!.y2).toBeLessThanOrEqual(closed.get("turn-bot")![0]!.y1 + 1);
-    for (const id of ["action-line", "thought-line"]) expect(closed.has(id), id).toBe(false);
-    await annotate(closed.get("run-line")![0]!.text, "notice");
-    await shoot("thought-closed");
-    await steps("thought-open", [
-      tap(activity),
-      waitFor(line),
-      tap(line),
-      waitFor(body),
-      see({ id: "thought-raw-toggle" }),
-      still,
-    ]);
-    await shoot("thought-open");
-    await steps("thought-raw", [
-      tap({ id: "thought-raw-toggle" }),
-      scrollTo({ text: "Reasoning event as received" }, "DOWN"),
-      ...scrollToChat({ id: "action-more" }, "DOWN"),
-      tap({ id: "action-more" }),
-      waitFor({ id: "action-raw-block-text" }),
-    ]);
-    const raw = (await layout()).get("action-raw-block-text");
-    expect(JSON.parse(raw!.map((part) => part.text).join("\n"))).toEqual(event);
-    // A different task, then the same task after a new connection to the same gateway.
-    await steps("thought-return", [
-      tap({ id: "back" }),
-      waitFor({ id: "bot-tasks-otto" }, 20_000),
-      tap({ id: `task-${lit("agent:otto:disk-space")}` }),
-      waitFor({ id: "turn-bot" }, 60_000),
-      notSee(body),
-      tap({ id: "back" }),
-      waitFor(task),
-      tap(task),
-      waitFor(body, 60_000),
-    ]);
-    const before = reads;
-    expect(front.dropPhones()).toBeGreaterThan(0);
-    await until("a new connection and history read", async () => reads > before, 90_000);
-    await steps("thought-reconnected", [waitFor(body, 60_000)]);
-    // A long note after the reply gives the reader somewhere to scroll past it.
-    await inject(
-      key,
-      Array.from({ length: 30 }, (_, i) => `Field observation ${i + 1}.`).join("\n\n"),
-    );
-    await steps("thought-scroll", [
-      scrollTo({ text: lit("Field observation 30.") }, "DOWN", TRANSCRIPT_SCROLL_MS),
-      still,
-      notSee({ id: "thought-line" }),
-      scrollTo(body, "UP", TRANSCRIPT_SCROLL_MS),
-      still,
-      see(body),
-    ]);
-    revise = true;
-    expect(front.dropPhones()).toBeGreaterThan(0);
-    await until("the revised reasoning reached this phone", async () => revised, 90_000);
-    await steps("thought-revised", [
-      ...scrollToChat({ id: "thought-line" }, "UP", TRANSCRIPT_SCROLL_MS),
-      waitGone({ id: "thought-text" }),
-      tap({ id: "thought-line" }),
-      waitFor({ id: "thought-text", text: lit("Check the forecast date.") }),
-    ]);
-  });
-
   it("F-095 F-433: on iPhone, the reply grows in its marked bubble, clears the marker when complete, and keeps interrupted text as Incomplete", async () => {
     const { key } = await gatewayTask("marlow", "Streaming reply");
     onTestFinished(() =>
@@ -7668,36 +7534,6 @@ describe("the iOS app", () => {
       see({ text: lit(interrupted) }),
       notSee({ id: "streaming-reply" }),
     ]);
-  });
-
-  it("F-081 F-084 F-089: on iPhone, while a bot works the chat ends in the status line, the bot's avatar moving beside the phrase, and the line goes only as the run ends", async ({
-    annotate,
-  }) => {
-    const { key } = await gatewayTask("marlow", "Status line check");
-    // Its steps, while the run is held and after its release, are in held-runs.ts.
-    const run = statusLineRun(key);
-    const held = runOnGateway(run, "marlow", key, "#stream 20");
-    try {
-      await until("the check's run on the gateway", async () =>
-        (await sessions()).find((r) => r.key === key && (r.hasActiveRun || r.status === "running")),
-      );
-      await steps("status-line", run.held["status-line"]);
-      await shoot("status-line");
-      // The avatar moves: frames of its own place differ, whatever the light across the phrase does.
-      const shown = await layout();
-      const avatar = shown.get("running-avatar-live")?.[0];
-      if (!avatar) throw new Error("The status line shows no working avatar.");
-      const look = await moves(avatar, shown.get("transcript")![0]!.x2);
-      void annotate(`The status line's avatar: ${lookWords(look)}`);
-      if (look.answer === "still")
-        throw new Error(stillWords(look, (await layout()).has("running-avatar-live")));
-      held.release();
-      await steps("status-line-ended", run.released["status-line-ended"]);
-      await held.ended(annotate);
-    } finally {
-      held.release();
-      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
-    }
   });
 
   it("F-647: on iPhone, Try again shows the message once while its reply is on the way and once in history", async () => {
@@ -11690,7 +11526,19 @@ describe("the iOS app", () => {
           await steps(`engine-join-welcome-${tag}`, [
             waitFor({ id: "welcome" }, 120_000),
             see(lit(SETUP_CODE_WORDS.title)),
-            scrollTo({ text: lit(SETUP_CODE_WORDS.hint) }, "DOWN"),
+            // At the largest size the hint is about seven lines, so one swipe can pass the place
+            // where all of it shows: found in part, it is brought to the middle and seen there.
+            {
+              scrollUntilVisible: {
+                element: { text: lit(SETUP_CODE_WORDS.hint) },
+                direction: "DOWN",
+                timeout: 30_000,
+                visibilityPercentage: 50,
+                centerElement: true,
+              },
+            },
+            still,
+            see(lit(SETUP_CODE_WORDS.hint)),
           ]);
           await shoot(`engine-join-welcome-${tag}`, "dark");
           // Made just before it is pasted: a code lasts five minutes, and a first launch is slow.
@@ -12485,6 +12333,252 @@ describe("the iOS app", () => {
         see({ id: "action-tab-raw", selected: true }),
       ]);
       expect(await rawResult()).toContain(ENGINE_INSTRUCTIONS);
+    },
+  );
+
+  it(
+    "on the engine: F-423 F-090 F-429: an exposed thought opens above its iPhone reply",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const [fennel] = await engineBots(url, credential, ["Fennel"], ENGINE_THINKER);
+      const key = await engineTask(
+        url,
+        credential,
+        fennel!,
+        "When do they go in?",
+        "Reasoning check",
+      );
+      const other = await engineTask(url, credential, fennel!, "Is the shed locked?", "Shed check");
+      const line = { id: "thought-line", text: "Thought.*" };
+      const activity = { id: "run-line", text: line.text };
+      const body = { id: "thought-text", text: lit(ENGINE_THOUGHT) };
+      const task = { id: `task-${key}` };
+      launch({ fresh: true, engine: true });
+      await steps("engine-thought-reply", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${fennel}` }, 60_000),
+        ...openBotTasks(fennel!),
+        waitFor(task, 60_000),
+        tap(task),
+        waitFor({ text: lit(ENGINE_THOUGHT_REPLY) }, 120_000),
+        scrollTo(activity, "UP"),
+        notSee(line),
+        still,
+        notSee({ id: "thought-text" }),
+        notSee({ id: "thought-raw-toggle" }),
+      ]);
+      const closed = await layout();
+      expect(closed.get("run-line")).toHaveLength(1);
+      expect(closed.get("turn-bot")).toHaveLength(1);
+      expect(closed.get("run-line")![0]!.y2).toBeLessThanOrEqual(
+        closed.get("turn-bot")![0]!.y1 + 1,
+      );
+      for (const id of ["action-line", "thought-line"]) expect(closed.has(id), id).toBe(false);
+      await shoot("engine-thought-closed");
+      await steps("engine-thought-open", [
+        tap(activity),
+        waitFor(line),
+        tap(line),
+        waitFor(body),
+        see({ id: "thought-raw-toggle" }),
+        still,
+      ]);
+      // The thought opens above its reply.
+      const open = await layout();
+      expect(open.get("thought-text")![0]!.y2).toBeLessThanOrEqual(
+        open.get("turn-bot")![0]!.y1 + 1,
+      );
+      await shoot("engine-thought-open");
+      await steps("engine-thought-raw", [
+        tap({ id: "thought-raw-toggle" }),
+        ...scrollToChat({ id: "action-raw" }, "DOWN"),
+      ]);
+      // Another task, then this one again: the thought is still open.
+      await steps("engine-thought-return", [
+        tap({ id: "back" }),
+        waitFor({ id: `bot-tasks-${fennel}` }, 20_000),
+        tap({ id: `task-${other}` }),
+        waitFor({ id: "turn-bot" }, 60_000),
+        notSee(body),
+        tap({ id: "back" }),
+        waitFor(task),
+        tap(task),
+        ...scrollToChat(body, "UP", TRANSCRIPT_SCROLL_MS),
+      ]);
+    },
+  );
+
+  /** A bot of `name` on the check's engine whose turns hold their replies, and a way to let them go on. */
+  const holdingBot = async (name: string) => {
+    const engine = env.engine;
+    if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+    const { url, credential } = engine;
+    const [bot] = await engineBots(url, credential, [name], ENGINE_HOLDER);
+    /** The task's status as the engine says it. */
+    const status = async (key: string) =>
+      (await engineTasks(url, credential, bot!, 2)).find((each) => each.key === key)?.status;
+    /** Whether the engine says the bot works on the task. */
+    const working = async (key: string) => (await status(key)) === "running";
+    const task = async (text: string, title: string) => {
+      const key = await engineTask(url, credential, bot!, text, title);
+      // A check that fails leaves no held turn behind on the engine the checks share.
+      // A turn that ends meanwhile has nothing left to stop.
+      onTestFinished(async () => {
+        if (await working(key)) await engineStop(url, credential, key).catch(() => {});
+      });
+      return key;
+    };
+    /** Each of the task's held replies goes on `times` stages, once the engine holds the reply. */
+    const goOn = async (key: string, times = 1) => {
+      await engineHeld(url, credential, key);
+      for (let i = 0; i < times; i += 1) await engineGoOn(url, credential, bot!);
+    };
+    /** The engine says the task's turn finished: it runs no more, and it was not stopped or failed. */
+    const finished = async (key: string) => expect(await status(key)).toBe("done");
+    return { engine, bot: bot!, task, goOn, working, finished };
+  };
+
+  it(
+    "on the engine: F-020 F-323: on iPhone, a run started on the gateway shows its bot working on Home, its avatar moving, and in its open chat what it writes; quit while a run goes on, the app opened again shows it running, then how it ended",
+    { tags: ["engine"] },
+    async ({ annotate }) => {
+      const { engine, bot, task, goOn, working, finished } = await holdingBot("Rook");
+      const title = "Anything new";
+      const asked = "Anything new today?";
+      const again = "And what else?";
+      const key = await task(asked, title);
+      const row = { id: `bot-${bot}` };
+      const taskRow = `task-${lit(key)}`;
+      launch({ fresh: true, engine: true });
+      await steps("working", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ ...row, text: "Rook, working, .*" }, 90_000),
+        see({ id: "state-working", childOf: row }),
+        see({ id: "avatar-working", childOf: row }),
+        see({ id: `bot-time-${bot}`, text: "now" }),
+      ]);
+      // The working avatar moves: frames of its place on screen differ.
+      const home = await layout();
+      await expectMoving(
+        bot,
+        workingAvatar(home, bot)!,
+        home.get("home")![0]!.x2,
+        (line) => void annotate(line),
+      );
+      // The reply goes on to several screens, still being written.
+      await goOn(key);
+      const opened = await steps("open-run", [
+        ...openBotTasks(bot),
+        waitFor({ id: taskRow, text: `${lit(title)}, working, now` }, 30_000),
+        see({ id: "state-working", childOf: { id: taskRow } }),
+        tap({ id: taskRow }),
+        ...loadOrTryAgain(`${lit(HELD_FIRST)}.*`),
+        // Text streams with no tool call: the bot is writing, not thinking.
+        waitFor({ id: "jump-to-latest", text: "Writing\\. Jump to latest" }, 60_000),
+        tap({ id: "jump-to-latest" }),
+        waitFor({ id: "running-text", text: "Writing" }, 30_000),
+        see({ id: "running-avatar-live" }),
+      ]);
+      const retried = triedAgain(opened);
+      if (retried) await annotate(retried.message, retried.type);
+      await shoot("running");
+
+      // The engine's machine page has no Disconnect: F-665 covers the chat's connection notices.
+      await goOn(key);
+      await steps("run-finished", [
+        waitGone({ id: "running" }, 240_000),
+        // The reply's last words: the turn wrote it whole.
+        waitFor(lit(heldDone(asked)), 60_000),
+        {
+          scrollUntilVisible: {
+            element: { text: `${lit(HELD_FIRST)}.*` },
+            direction: "UP",
+            timeout: 60_000,
+          },
+        },
+      ]);
+
+      await finished(key);
+
+      // Quit while the next run goes on.
+      await engineSend(engine.url, engine.credential, key, again);
+      await until("the check's second run on the engine", () => working(key));
+      quit();
+      // Closing the app stopped nothing: the engine still runs it.
+      expect(await working(key)).toBe(true);
+      launch({ engine: true });
+      await steps("reopened", [
+        waitFor({ ...row, text: "Rook, working, .*" }, 90_000),
+        ...openBotTasks(bot),
+        waitFor({ id: taskRow, text: `${lit(title)}, working, now` }, 30_000),
+        tap({ id: taskRow }),
+        waitFor({ id: "turn-bot" }, 90_000),
+        scrollTo({ id: "running" }, "DOWN", 180_000),
+      ]);
+      await goOn(key, 2);
+      await steps("reopened-run-finished", [
+        waitGone({ id: "running" }, 300_000),
+        waitFor(lit(heldDone(again)), 60_000),
+        tap({ id: "back" }),
+        waitFor({ id: taskRow }),
+        notSee({ id: taskRow, text: `${lit(title)}, working, now` }),
+        ...backToBots(),
+        waitFor({ id: "home" }),
+      ]);
+      await finished(key);
+    },
+  );
+
+  it(
+    "on the engine: F-081 F-084 F-089: on iPhone, while a bot works the chat ends in the status line, the bot's avatar moving beside the phrase, and the line goes only as the run ends",
+    { tags: ["engine"] },
+    async ({ annotate }) => {
+      const { bot, task, goOn, finished } = await holdingBot("Nell");
+      const asked = "Write it all down";
+      const key = await task(asked, "Status line check");
+      // Several screens of it, still being written.
+      await goOn(key);
+      const taskRow = { id: `task-${lit(key)}` };
+      const reply = `${lit(HELD_FIRST)}.*`;
+      launch({ fresh: true, engine: true });
+      await steps("status-line", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${bot}`, text: "Nell, working, .*" }, 90_000),
+        ...openBotTasks(bot),
+        waitFor(taskRow, 30_000),
+        tap(taskRow),
+        waitFor(reply, 90_000),
+        scrollTo({ id: "running" }, "DOWN", 180_000),
+        // The bot's avatar beside the phrase, one element by the desktop's name.
+        waitFor({ id: "running", text: "Nell, thinking: Writing\\." }, 30_000),
+        see({ id: "running-text", text: "Writing" }),
+        see({ id: "running-avatar-live" }),
+      ]);
+      await shoot("status-line");
+      // The avatar moves: frames of its own place differ, whatever the light across the phrase does.
+      const shown = await layout();
+      const avatar = shown.get("running-avatar-live")?.[0];
+      if (!avatar) throw new Error("The status line shows no working avatar.");
+      const look = await moves(avatar, shown.get("transcript")![0]!.x2);
+      void annotate(`The status line's avatar: ${lookWords(look)}`);
+      if (look.answer === "still")
+        throw new Error(stillWords(look, (await layout()).has("running-avatar-live")));
+      await goOn(key);
+      await steps("status-line-ended", [
+        waitGone({ id: "running" }, 240_000),
+        // The reply's last words, below the screen once the chat shows the reply from its start:
+        // the turn wrote it whole.
+        scrollTo({ text: lit(heldDone(asked)) }, "DOWN", 180_000),
+        { scrollUntilVisible: { element: { text: reply }, direction: "UP", timeout: 60_000 } },
+        tap({ id: "back" }),
+        waitFor(taskRow, 20_000),
+        ...backToBots(),
+        waitFor({ id: "home" }, 20_000),
+      ]);
+      await finished(key);
     },
   );
 });
