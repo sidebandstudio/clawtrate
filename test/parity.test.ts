@@ -122,6 +122,25 @@ describe("the parity table", () => {
     expect(checkIds(checks)).toEqual(["F-013", "F-015", "F-002", "F-003", "F-020", "F-471"]);
   });
 
+  it('reads the ids right after a leading "on the engine: ", and after no other words', () => {
+    const checks: CheckPath[] = [
+      ["on the engine: F-665 F-622: notices in view"],
+      ["on the engine: F-058, F-095: replies"],
+      ["on iPhone: F-001: a run"],
+      ["On the engine: F-002: case"],
+      ["on the engine F-003: no colon"],
+      ["x on the engine: F-004: not leading"],
+    ];
+    expect(checkIds(checks)).toEqual(["F-665", "F-622", "F-058", "F-095"]);
+    const engine = 'test("on the engine: F-005: a run", () => {\n  test.skip(true);\n});';
+    expect(skipProblems("ios.test.ts", engine)).toEqual([
+      "ios.test.ts:2: test.skip in a file whose checks name parity rows",
+    ]);
+    expect(
+      skipProblems("x.test.ts", 'test("on iPhone: F-006: a run", () => { test.skip(true); });'),
+    ).toEqual([]);
+  });
+
   it("reads Vitest's and Playwright's listings, and leaves out what Playwright will skip", () => {
     expect(vitestChecks(JSON.stringify([{ name: "group > F-001: a", file: "x" }]))).toEqual([
       ["group", "F-001: a"],

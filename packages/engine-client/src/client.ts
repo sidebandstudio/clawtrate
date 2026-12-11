@@ -16,6 +16,7 @@ import {
 import {
   ENGINE_PROTOCOL,
   isDeviceName,
+  type BotPurged,
   type ClientFrame,
   type DevicePaired,
   type Payload,
@@ -111,6 +112,12 @@ export interface EngineClient extends HostClient {
    * connected; what it returns stops that.
    */
   onDevicePaired(listener: (paired: DevicePaired) => void): () => void;
+  /**
+   * Called with each `bot.purged` the engine sends: a bot deleted for good has gone, with where
+   * its folder went. It comes before the shell that no longer lists the bot, and only to a client
+   * that holds `manage`, while it is connected; what it returns stops that.
+   */
+  onBotPurged(listener: (purged: BotPurged) => void): () => void;
 }
 
 export function createEngineClient(options: EngineClientOptions): EngineClient {
@@ -134,6 +141,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let shellSequence = 0;
   const shellListeners = new Set<() => void>();
   const pairedListeners = new Set<(paired: DevicePaired) => void>();
+  const purgedListeners = new Set<(purged: BotPurged) => void>();
   const reaching = new Set<{ sequence: number; done(): void; fail(error: Error): void }>();
   let address: string | null = null;
   /** The engine this client last spoke to: what it holds is that engine's. */
@@ -281,6 +289,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       case "device.paired": {
         const { codeId, deviceId, name, pairedAt } = frame;
         for (const listener of [...pairedListeners]) listener({ codeId, deviceId, name, pairedAt });
+        return;
+      }
+      case "bot.purged": {
+        const { botId, folder } = frame;
+        const purged = { botId, ...(folder !== undefined && { folder }) };
+        for (const listener of [...purgedListeners]) listener(purged);
         return;
       }
     }
@@ -524,6 +538,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     onDevicePaired(listener) {
       pairedListeners.add(listener);
       return () => pairedListeners.delete(listener);
+    },
+    onBotPurged(listener) {
+      purgedListeners.add(listener);
+      return () => purgedListeners.delete(listener);
     },
   };
 

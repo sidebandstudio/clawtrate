@@ -168,6 +168,11 @@ export type BotDeleteOutcome =
       failed: FailedPath[];
       failedOmitted: number;
       purgeFailed: boolean;
+      /**
+       * On the engine, where a bot deleted for good left its folder: the person's Trash on the
+       * engine's computer, or deleted. Absent when the engine didn't say.
+       */
+      folder?: "trash" | "deleted";
       listed: boolean | null;
       /**
        * With `listed`, the name the gateway gives the bot it lists under this id: a list read
