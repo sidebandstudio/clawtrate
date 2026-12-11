@@ -38,7 +38,7 @@ import { tailscaleStarter } from "./tunnel/tunnel.ts";
 import { ciaoBonjour } from "./lan/ciao.ts";
 import { findOpenssl } from "./lan/key.ts";
 import type { LanSetUp } from "./lan/lan.ts";
-import { PortTakenError, startEngine, type Engine } from "./start.ts";
+import { PORT_TAKEN_EXIT, PortTakenError, startEngine, type Engine } from "./start.ts";
 import { runUpdate, UPDATE_FEED } from "./update.ts";
 import { UPDATE_KEYS } from "./update-keys.ts";
 import { DEFAULT_FEED, ENGINE_FEED, ENGINE_TEAM_ID, ENGINE_VERSION } from "./version.ts";
@@ -46,8 +46,7 @@ import { ENGINE_PROTOCOL } from "./wire/frames.ts";
 
 /** The owner's secret is refused past this many bytes. */
 export const MAX_SECRET_BYTES = 1024;
-/** The exit code when the port the engine kept is held by another program; any other failure exits with 1. */
-export const PORT_TAKEN_EXIT = 3;
+export { PORT_TAKEN_EXIT };
 
 export interface EngineArgs {
   home: string;
