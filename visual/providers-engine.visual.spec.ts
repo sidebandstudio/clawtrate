@@ -379,7 +379,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         };
         clawtrateFixture.setState((state) => ({
           ...state,
-          engineAgents: state.engineAgents?.map((each) =>
+          engineAgents: (state.engineAgents ?? []).map((each) =>
             each.agent === "codex" ? { ...each, state: "ready" as const } : each,
           ),
           accounts: {
