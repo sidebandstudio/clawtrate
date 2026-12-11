@@ -133,7 +133,13 @@ export function runOf(
     endedAt: turn.endedAt,
     error:
       turn.status === "failed"
-        ? { message: turn.failureMessage ?? "", kind: turn.failureKind }
+        ? {
+            message: turn.failureMessage ?? "",
+            kind: turn.failureKind,
+            ...(turn.failureKind === "usage-limit" && turn.resetsAt !== null
+              ? { resetsAt: turn.resetsAt }
+              : {}),
+          }
         : null,
     // A Stop is a person's, through the engine, which keeps that one was asked but not when. No
     // screen shows the time, only whether it stands.

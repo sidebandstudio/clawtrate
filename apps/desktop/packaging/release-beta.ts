@@ -60,6 +60,7 @@ import {
   LEGACY_BETA_PIN,
   checkBetaFiles,
   FEED_NAME,
+  isDated,
   LATEST_MAC_NAME,
   MAC_ARCHITECTURES,
   makeLatestMac,
@@ -68,7 +69,6 @@ import {
   TEAM_ID,
   type LatestMac,
 } from "./beta-files.ts";
-import { nightlyVersion } from "./candidate-version.ts";
 import { packagedCarried } from "./carried-plugins.ts";
 import { OUTPUT_VARIABLE } from "./output.ts";
 import { RESERVATION_FILE, reserve, reservedBy } from "./reservation.ts";
@@ -508,17 +508,24 @@ export function buildEnvironment(
   };
 }
 
-/** The next run number of `base` on `day` that no tag has used. */
-export function nextRun(tags: readonly string[], base: string, day: string): number {
-  const prefix = `v${base}-beta.${day}.`;
-  let highest = 0;
+/**
+ * The next beta of the checked-in version's first two numbers `X.Y`: `X.Y.N`,
+ * where N is one more than the highest last number any tag of `vX.Y.*` uses,
+ * dated or not, compared as numbers, and `X.Y.0` when none does. The checked-in
+ * last number is not used: the middle one is raised there by hand, and the last
+ * starts again at 0.
+ */
+export function nextBeta(current: string, tags: readonly string[]): string {
+  const base = parseVersion(current);
+  if (!base || base.length !== 3) stop("apps/desktop/package.json needs an X.Y.Z version.");
+  let highest = -1;
   for (const tag of tags) {
-    // Only a whole beta tag counts: `….1e12` is not one, though Number() reads it.
-    if (!tag.startsWith(prefix) || !isBetaTag(tag)) continue;
-    const run = Number(tag.slice(prefix.length));
-    if (Number.isSafeInteger(run)) highest = Math.max(highest, run);
+    const used = tag.startsWith("v") ? parseVersion(tag.slice(1)) : null;
+    if (used && used[0] === base[0] && used[1] === base[1]) highest = Math.max(highest, used[2]);
   }
-  return highest + 1;
+  const version = `${base[0]}.${base[1]}.${highest + 1}`;
+  if (!parseVersion(version)) stop(`${version} exceeds the update version limits.`);
+  return version;
 }
 
 /** What `codesign --display --verbose=2` says of a signature. */
@@ -785,13 +792,28 @@ function githubTags(runner: Run, releases: readonly ReleaseRow[]): string[] {
   return [...tags, ...releases.map((row) => row.tag_name)].filter(Boolean);
 }
 
-/** Throws unless `version` is newer than every version a tag names. */
-function requireNewest(version: string, tags: readonly string[]) {
+/**
+ * Throws unless `version` is newer than every version a tag names, and, once
+ * betas have three numbers, has three numbers itself: no dated beta follows
+ * `0.2.0` (docs/decisions.md, "Moving betas to three numbers"). The switch is a
+ * three-numbered tag newer than a dated one; an older one, such as `v0.1.0`,
+ * came before the betas.
+ */
+export function requireNewest(version: string, tags: readonly string[]) {
   const parsed = parseVersion(version)!;
-  for (const tag of tags) {
-    const used = parseVersion(tag.slice(1));
-    if (used && !isNewer(parsed, used)) stop(`${version} is not newer than ${tag}.`);
-  }
+  const used = tags.flatMap((tag) => {
+    const each = tag.startsWith("v") ? parseVersion(tag.slice(1)) : null;
+    return each ? [{ tag, version: each }] : [];
+  });
+  for (const each of used)
+    if (!isNewer(parsed, each.version)) stop(`${version} is not newer than ${each.tag}.`);
+  if (!isDated(version)) return;
+  const dated = used.filter((each) => each.version.length === 5);
+  const switched = used.find(
+    (each) => each.version.length === 3 && dated.some((old) => isNewer(each.version, old.version)),
+  );
+  if (switched)
+    stop(`${version} is dated, but ${switched.tag} exists: betas have three numbers from then on.`);
 }
 
 /** A refusal: the message is printed and the script exits 1. */
@@ -1134,13 +1156,9 @@ async function prepareLocked(
   const current = (
     JSON.parse(readFileSync(join(appDir, "package.json"), "utf8")) as { version: string }
   ).version;
-  const stable = parseVersion(current);
-  if (!stable || stable.length !== 3) stop("apps/desktop/package.json needs an X.Y.Z version.");
-  const day = releaseDate.slice(0, 10).replaceAll("-", "");
   const local = existsSync(staging) ? readdirSync(staging).map((name) => `v${name}`) : [];
   const tags = [...githubTags(runner, githubReleases(runner)), ...local];
-  const next = `${stable[0]}.${stable[1]}.${stable[2] + 1}`;
-  const version = nightlyVersion(current, now, String(nextRun(tags, next, day)));
+  const version = nextBeta(current, tags);
   requireNewest(version, tags);
   const tag = betaTag(version);
   const out = join(staging, version);
@@ -1344,7 +1362,13 @@ async function prepareLocked(
     // The feed records the address both apps were just checked to read; installed
     // builds ignore the field, and the site requires it of a pinned beta.
     const feed = {
-      ...makeFeed({ version, releaseDate, folder: releaseFolder(tag), dir: temp }),
+      ...makeFeed({
+        version,
+        track: "nightly",
+        releaseDate,
+        folder: releaseFolder(tag),
+        dir: temp,
+      }),
       buildFeed: BETA_FEED_URL,
     };
     const feedText = `${JSON.stringify(feed, null, 2)}\n`;
@@ -1363,7 +1387,7 @@ async function prepareLocked(
     checkBetaFiles(tag, feedText, latestText);
     writeFileSync(join(out, FEED_NAME), feedText);
     writeFileSync(join(out, LATEST_MAC_NAME), latestText);
-    writeFileSync(join(out, "notes.md"), releaseNotes(version, commit, zips));
+    writeFileSync(join(out, "notes.md"), releaseNotes(version, commit, releaseDate, zips));
     // The engine's files as packaged, and as the apps were just checked to carry them.
     const engineStaged = engineFiles(version).map((name) => {
       const bytes = readFileSync(join(engineDir, name));
@@ -1409,10 +1433,13 @@ async function prepareLocked(
 export function releaseNotes(
   version: string,
   commit: string,
+  releaseDate: string,
   files: ReadonlyArray<{ name: string; sha256: string }>,
 ): string {
+  // The build's date and commit stay here for support: the version no longer carries the date.
+  const built = `${releaseDate.slice(0, 16).replace("T", " ")} UTC`;
   return [
-    `Clawtrate ${version}, a beta for macOS, built from ${commit}.`,
+    `Clawtrate ${version}, a beta for macOS, built from ${commit} on ${built}.`,
     "",
     "Install it from https://clawtrate.dev, or choose Check for Updates in a beta already installed.",
     "Apple silicon takes the arm64 zip and Intel Macs the x64 zip. Both are signed with a Developer ID and notarized by Apple.",
@@ -1508,7 +1535,7 @@ export function stagedRelease(
     if (entry.size !== tarball.size || entry.sha256 !== tarball.sha256)
       stop(`The engine's feed does not name ${tarball.name} as prepared.`);
   }
-  const notes = releaseNotes(version, plan.commit, zips);
+  const notes = releaseNotes(version, plan.commit, plan.releaseDate, zips);
   if (readFileSync(join(dir, "notes.md"), "utf8") !== notes)
     stop("notes.md is not the notes this release's record makes.");
   return { plan, notes };

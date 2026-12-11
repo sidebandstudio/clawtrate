@@ -259,14 +259,22 @@ export function BotProfile({
   const [effortSaves, setEffortSaves] = useState(0);
   const at = profileConnection(state, stamp, bot.id);
   const scope = at === null ? null : JSON.stringify([stamp.target, stamp.gatewayId, at, bot.id]);
-  // The engine refuses fast mode once it holds the new model, so the profile reloads for that model
-  // and the switch unmounts with the press: the refusal is kept here, for this connection, until a
-  // read of the bot's model made after it finds one that offers fast mode. The model change can
-  // reach the phone before the refusal or after it, and a rename or a new picture is no change of
-  // model (#2243, #2264).
-  const [fastRefused, setFastRefused] = useState<{ scope: string | null; details: object } | null>(
-    null,
-  );
+  // The engine client refuses fast mode from the bot's model as the store holds it at that moment,
+  // so the profile reloads for that model and the switch unmounts with the press: the refusal is
+  // kept here for that model, on this connection, until the bot's model changes, whatever the read
+  // after it finds, or a read of that model made after it finds that it offers fast mode. A rename
+  // or a new picture is no change of model (#2243, #2264, #2293).
+  const [fastRefused, setFastRefused] = useState<{
+    scope: string | null;
+    model: string | null;
+    details: object;
+  } | null>(null);
+  // A change away from the refused model drops the refusal, so a change back doesn't bring it back.
+  const [shownModel, setShownModel] = useState(bot.model);
+  if (shownModel !== bot.model) {
+    setShownModel(bot.model);
+    if (fastRefused?.model === shownModel) setFastRefused(null);
+  }
   const current = () => at !== null && profileConnection(client.store.get(), stamp, bot.id) === at;
   const ask = <T,>(slot: string, load: () => Promise<T>, key = scope!) =>
     reader(slot, key, current, load);
@@ -591,13 +599,21 @@ export function BotProfile({
                     model={details.status === "ready" ? details.value : null}
                     refused={
                       fastRefused?.scope === scope &&
+                      fastRefused.model === bot.model &&
                       !(
                         details.status === "ready" &&
                         details !== fastRefused.details &&
                         offersFastMode(details.value)
                       )
                     }
-                    onRefused={() => setFastRefused({ scope, details })}
+                    onRefused={() =>
+                      setFastRefused({
+                        scope,
+                        model:
+                          client.store.get().bots.find((each) => each.id === bot.id)?.model ?? null,
+                        details,
+                      })
+                    }
                   />
                 )}
               </View>

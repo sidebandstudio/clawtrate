@@ -1,0 +1,131 @@
+// On the engine, where a reply would be when the bot's subscription's usage limit stopped it: which
+// subscription is used up and until when, from the record. Two presses, each one write: Move to
+// another of the agent's that isn't used up, then, once moved, the not-run card's own Try again.
+// Past the reset the not-run card shows as it is, with its Try again. Nothing moves or runs by
+// itself.
+
+import type { AccountsState, BotBinding, ConnectionState } from "@clawtrate/core";
+import { useState } from "react";
+import { useBridge } from "../bridge.tsx";
+import { clockTime, fullDate } from "../format.ts";
+import { screenStamp, shownStamp } from "../stamp.ts";
+import { useNow } from "../usage/parts.tsx";
+import {
+  carryOnWith,
+  RUNS_ON_WORDS as W,
+  subscriptionName,
+  type usedUpOf,
+} from "./runs-on-words.ts";
+
+/** "4:20 PM" today; another day's with its date. */
+export const untilWords = (until: number, now: number): string =>
+  new Date(until).toDateString() === new Date(now).toDateString()
+    ? clockTime(until)
+    : fullDate(until);
+
+/** The not-run card's Try again, as the card holds it: null where it has none. */
+export type Retry = { send: () => void; busy: boolean; error: string | null };
+
+export function UsedUp({
+  runId,
+  botName,
+  used,
+  binding,
+  accounts,
+  connection,
+  retry,
+}: {
+  runId: string;
+  botName: string;
+  used: NonNullable<ReturnType<typeof usedUpOf>>;
+  binding: BotBinding;
+  accounts: AccountsState;
+  connection: ConnectionState;
+  retry: Retry | null;
+}) {
+  const bridge = useBridge();
+  const now = useNow();
+  const [moving, setMoving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const name = subscriptionName(used.account);
+  // Moved off it since: the bot's subscription is another now.
+  const movedTo =
+    binding.account === used.account.id
+      ? undefined
+      : accounts.accounts.find((each) => each.id === binding.account);
+  // Its writes only on a connection that is connected and may manage, as the engine's other writes.
+  const live = connection.status === "connected" && connection.canAdmin;
+  // Try again only where it wouldn't just stop again: moved. Past the reset, the not-run card shows.
+  const canRetry = live && retry !== null && movedTo !== undefined;
+  const other =
+    live && movedTo === undefined ? carryOnWith(used.account, accounts.accounts, now) : undefined;
+  // One write: the Runs on sheet's move, the bot's model and effort kept.
+  const move = async () => {
+    if (other === undefined || moving) return;
+    setMoving(true);
+    setError(null);
+    try {
+      await bridge.invoke({
+        type: "changeBotAccount",
+        botId: binding.botId,
+        account: other.id,
+        provider: other.provider,
+        model: binding.model ?? "",
+        effort: binding.effort,
+        stamp: await screenStamp(bridge, accounts.readOn ?? shownStamp(connection)),
+      });
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setMoving(false);
+    }
+  };
+  const line =
+    movedTo !== undefined
+      ? W.nowRunsOn(botName, subscriptionName(movedTo))
+      : used.until === null
+        ? W.usedUpForNow(name)
+        : W.usedUp(name, untilWords(used.until, now));
+  const refused = error ?? (canRetry ? retry.error : null);
+  return (
+    <div className="card fr-notice" data-testid="used-up" data-run={runId}>
+      <p className="fr-name">{line}</p>
+      {refused && (
+        <p className="fr-line" role="alert">
+          {refused}
+        </p>
+      )}
+      {(canRetry || other) && (
+        <div className="fr-acts">
+          {canRetry ? (
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              data-variant="primary"
+              data-testid="used-up-retry"
+              disabled={retry.busy}
+              onClick={retry.send}
+            >
+              Try again
+            </button>
+          ) : (
+            other && (
+              <button
+                type="button"
+                className="button"
+                data-size="sm"
+                data-variant="primary"
+                data-testid="move-to"
+                disabled={moving}
+                onClick={() => void move()}
+              >
+                {W.moveTo(subscriptionName(other))}
+              </button>
+            )
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

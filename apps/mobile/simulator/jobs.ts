@@ -53,7 +53,6 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-230 F-507:",
     "F-230 F-389 F-390:",
     "F-526:",
-    "F-658:",
     "on iPhone, Use another gateway lets go", // new, not timed yet, before Settings forgets it
     "F-131 F-232 F-233 F-235 F-237:", // new, with the job's read-only pairing
     "F-664:",
@@ -65,11 +64,8 @@ export const JOBS: readonly (readonly string[])[] = [
     "on iPhone, long names:", // 16 (11 to 24)
     "F-535:",
     "F-557:", // 12 (8 to 15)
-    "F-115: on iPhone, a file a bot attaches", // 13 (8 to 16)
-    "F-115: on iPhone, tapping a PDF",
     "F-043: on iPhone, only an admin changes a bot's effort",
     "F-043: on iPhone, a bot's fast mode",
-    "F-655 F-656 F-657 F-659:", // pairs over a non-loopback address and requests admin
     "F-040 F-042 F-242:", // with the job's read pairing
     "F-252: on iPhone, a bot's routines", // with the job's read pairing
     "F-252: on iPhone, Next run",
@@ -81,7 +77,6 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-035:", // pairs with write to open New bot
     "F-022 F-056 F-277 F-278:", // new, not timed yet
     "F-648:",
-    "F-112 F-113 F-114 F-292 F-302 F-303:", // new, not timed yet
     "F-067 F-243 F-260 F-283:", // 25, on one slow run
     "F-119 F-121 F-122 F-123 F-124 F-125 F-440:", // new, not timed yet, pairs read-only first, after Pip's and Marlow's first runs
   ],
@@ -161,7 +156,6 @@ export const OWN_START: readonly string[] = [
   "F-662:", // pairs with write to check activity and a pending question
   "F-663:", // pairs with write to start a run that waits for approval
   "F-423 F-090 F-429:", // pairs with write to send the scripted turn
-  "F-668:", // pairs with write to open a pending typed-answer question
   "F-674:", // pairs with write to send a late answer
   PAIRING, // starts on the address screen the welcome check leaves
   "on iPhone, a paired gateway that repeats",
@@ -173,8 +167,6 @@ export const OWN_START: readonly string[] = [
   "F-507 F-509:", // pairs from a code at a protected address
   "F-535:", // pairs at a protected address of its own
   "F-683:", // pairs at a protected address of its own
-  "F-115: on iPhone, a file a bot attaches", // pairs at a protected address of its own
-  "F-115: on iPhone, tapping a PDF", // pairs at a protected address of its own
   "F-002:", // pairs with write at a protected address of its own
   "F-027:", // pairs with write to hide and restore bots
   "F-014:", // pairs with write to pin and unpin
@@ -186,7 +178,6 @@ export const OWN_START: readonly string[] = [
   "F-043: on iPhone, only an admin changes a bot's effort",
   "F-043: on iPhone, a bot's fast mode",
   "F-660 F-661:", // pairs, requests admin and changes the scripted computer's sign-in
-  "F-655 F-656 F-657 F-659:", // pairs with write at a protected address of its own
   "F-037 F-038:", // pairs and requests admin from the profile
   "F-095 F-433:", // pairs read-only through a relay that holds the first reply in place
   "F-351:", // pairs and requests admin before running a routine
@@ -201,7 +192,6 @@ export const OWN_START: readonly string[] = [
   "F-649: task picker:", // pairs with write to choose and send a task
   "F-022 F-056 F-277 F-278:", // pairs with write at a protected address of its own
   "F-648:", // pairs with write at a protected address of its own
-  "F-112 F-113 F-114 F-292 F-302 F-303:", // pairs with write at a protected address of its own
   "F-067 F-243 F-260 F-283:", // pairs with write at a protected address of its own
   "F-070 F-071:", // pairs with write at a protected address of its own
   "F-071:", // pairs with write to attach a library skill
@@ -235,6 +225,10 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-063 F-065:", // runs on an engine, with no gateway
   "on the engine: on iPhone, long names:", // runs on an engine, with no gateway
   "on the engine: F-090 F-102:", // runs on an engine, with no gateway
+  "on the engine: F-115: on iPhone, a file a bot attaches", // runs on an engine, with no gateway
+  "on the engine: F-115: on iPhone, tapping a PDF", // runs on an engine, with no gateway
+  "on the engine: F-112 F-113 F-292 F-302 F-303:", // runs on an engine, with no gateway
+  "on the engine: F-668:", // runs on an engine, with no gateway
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */
@@ -259,26 +253,6 @@ export type VersionSensitive = {
  * should do the same on every version the development gateway runs.
  */
 export const VERSION_SENSITIVE: readonly VersionSensitive[] = [
-  {
-    check: "F-655 F-656 F-657 F-659:",
-    versions: "2026.12.1 and later",
-    why: "mcp.authLogin starts and completes sign-in by link on these gateways",
-  },
-  {
-    check: "F-658:",
-    versions: "before 2026.12.1",
-    why: "the gateway lacks mcp.authLogin by link, so Settings shows the update state",
-  },
-  {
-    check: "F-115: on iPhone, a file a bot attaches",
-    versions: "2026.11.10 and later",
-    why: "Save reads the file through artifacts.download, whose ticket is signed (v1.) on 2026.10.6 and a grant naming the connection on 2026.11.10 (packages/core/src/pictures.ts)",
-  },
-  {
-    check: "F-115: on iPhone, tapping a PDF",
-    versions: "2026.11.10 and later",
-    why: "Preview reads through the same ticketed download as Save",
-  },
   {
     check: "F-535:",
     versions: "2026.11.10 and later",

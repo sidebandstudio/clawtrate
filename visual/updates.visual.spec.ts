@@ -124,6 +124,12 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
               await page.getByRole("button", { name: "Updates", exact: true }).click();
             }
             await expect(page.locator(".updates-section")).toBeVisible();
+            // F-561: the list's foot shows a three-numbered Beta build's channel beside its
+            // number, as the card does; a dated one names Beta itself.
+            if (!size.phone && shortStates.has(state))
+              await expect(page.getByTestId("settings-version")).toHaveText(
+                state === "dated-details" ? "Clawtrate 0.1.0" : "Clawtrate Beta · 0.2.2",
+              );
             if (state === "refused") {
               const stable = page.getByRole("radio", { name: "Stable" });
               await stable.focus();
