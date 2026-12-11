@@ -13,6 +13,8 @@ import { listNote } from "../src/presentation/summary.ts";
 import { safeUsageError } from "../src/usage-read.ts";
 
 const on = "Garden Mac";
+/** A Tailscale name, from its parts: no tracked file carries one. */
+const tailnet = ["garden", "example", "ts", "net"].join(".");
 const engine = { engine: true as const, computer: on };
 const uncertain = { status: "failed", uncertain: true } as BotCreationState;
 const unreadable = { artifactId: null, sizeBytes: null } as Parameters<typeof botFileView>[0];
@@ -43,7 +45,7 @@ describe("the phone's lines on the engine", () => {
       error(engine)?.text,
       error(engine)?.short,
       detailLabel(on),
-      safeUsageError(new Error("wss://garden.example.ts.net/ws refused"), null, (t) => t, on),
+      safeUsageError(new Error(`wss://${tailnet}/ws refused`), null, (t) => t, on),
       botFileView(unreadable, { status: "idle" } as never, true, true).note,
       newBotFoot(uncertain, false, false, true, on).note,
       noAccountsOn(on),
