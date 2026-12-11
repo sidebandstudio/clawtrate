@@ -14,8 +14,18 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { PhoneCodeSheet } from "../src/PhoneCodeSheet.tsx";
 import { removeFailed } from "../src/setup/machine-words.ts";
-import { MachinePage, machinesOf, type Machine } from "../src/setup/MachinesSection.tsx";
+import {
+  MachinePage,
+  machineCode,
+  MachinePhoneRow,
+  machinesOf,
+  refusalOf,
+  type Machine,
+  type Refused,
+} from "../src/setup/MachinesSection.tsx";
+import { joinedWith } from "../src/ThisMacPhone.tsx";
 
 vi.mock("react", async (importOriginal) => {
   const react = await importOriginal<typeof React>();
@@ -194,5 +204,114 @@ describe("a failed removal", () => {
       expect(failed(at)).toBe(
         "Couldn't remove Clawtrate from homelab. It's still installed there, and your bots keep running.",
       );
+  });
+});
+
+describe("an SSH machine's phone", () => {
+  /** Drawn with `connection`, the way the page draws it. */
+  const drawn = (element: React.ReactElement, connection: ConnectionState = onBox()) =>
+    renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge: {
+          info: { kind: "desktop", version: "1.0.0" } as HostInfo,
+          getState: () => ({ ...initialState, connection }),
+          subscribe: () => () => {},
+        } as unknown as ClawtrateBridge,
+        children: element,
+      }),
+    ).replaceAll("&#x27;", "'");
+  const row = (stop: ReturnType<typeof refusalOf> | null, asking = false) =>
+    drawn(
+      createElement(MachinePhoneRow, { name: "homelab", stop, asking, busy: asking, onPress() {} }),
+    );
+  const LINK = "clawtrate://pair?host=homelab.example.com&code=MADEUPCODEABCDEFGHIJ";
+  const made = {
+    kind: "made" as const,
+    link: LINK,
+    expiresAtMs: Date.UTC(2026, 11, 10, 14, 46),
+    host: "homelab.example.com",
+    codeId: "code-homelab",
+  };
+  const iPhone = { codeId: "code-homelab", deviceId: "device-iphone", name: "iPhone" };
+
+  it("asks with Make a code, which reads Making a code… while one is made, and shows no link on the row", () => {
+    const idle = row(null);
+    expect(idle).toContain("Makes a setup code for homelab.<");
+    expect(idle).toContain(">Make a code<");
+    const asking = row(null, true);
+    expect(asking).toContain(">Making a code…<");
+    expect(asking).toContain('aria-disabled="true"');
+    expect(asking).not.toContain("clawtrate://");
+  });
+
+  it.each<[Refused | "failed", string, string]>([
+    [
+      "no-phone",
+      "Your phone can't reach homelab yet. Check that Tailscale is on and signed in on homelab, then press Try again.",
+      "Try again",
+    ],
+    ["not-installed", "Clawtrate isn't installed on homelab any more.", "Install again"],
+    [
+      "not-running",
+      "Clawtrate isn't running on homelab. Press Try again to start it there.",
+      "Try again",
+    ],
+    ["phone-code-failed", "Couldn't make a code for your phone. Press Try again.", "Try again"],
+    ["failed", "Couldn't make a code for your phone. Press Try again.", "Try again"],
+  ])(
+    "%s: the row's grey line in its words, with its one button where it is",
+    (state, line, button) => {
+      const html = row(refusalOf(state, "homelab"));
+      expect(html).toContain(
+        `<small role="alert" data-testid="machine-phone-stop">${line}</small>`,
+      );
+      expect(html).not.toContain("Makes a setup code");
+      expect(html).not.toContain("form-error");
+      expect(
+        html.match(
+          /<button type="button" class="button" data-variant="primary"[^>]*>([^<]*)</,
+        )?.[1],
+      ).toBe(button);
+    },
+  );
+
+  it("opens the shared sheet on the code its engine made, leading to its Tailscale name", () => {
+    expect(machineCode(made, "homelab")).toEqual({
+      link: LINK,
+      qr: LINK,
+      leads: { kind: "tailscale", host: "homelab.example.com" },
+      expiresAtMs: made.expiresAtMs,
+    });
+    const html = drawn(
+      createElement(PhoneCodeSheet, {
+        code: machineCode(made, "homelab"),
+        joined: null,
+        onNewCode() {},
+        onRemove: async () => "removed" as const,
+        onClose() {},
+      }),
+    );
+    expect(html).toContain("Scan this with Clawtrate on your iPhone");
+    expect(html).toContain("It leads to homelab.example.com, a Tailscale name. Expires at ");
+  });
+
+  it("turns to panel 2 only for a phone that joined with the code on screen", () => {
+    const sheet = (connection: ConnectionState) =>
+      drawn(
+        createElement(PhoneCodeSheet, {
+          code: machineCode(made, "homelab"),
+          joined: joinedWith(connection.joined, made.codeId),
+          onNewCode() {},
+          onRemove: async () => "removed" as const,
+          onClose() {},
+        }),
+        connection,
+      );
+    expect(sheet(onBox({ joined: iPhone }))).toContain("iPhone is connected");
+    const other = sheet(onBox({ joined: { ...iPhone, codeId: "code-elsewhere" } }));
+    expect(other).not.toContain("is connected");
+    expect(other).toContain("Scan this with Clawtrate on your iPhone");
+    // A code its engine gave no id for: no phone is ever said to have joined with it.
+    expect(joinedWith(iPhone, undefined)).toBeNull();
   });
 });

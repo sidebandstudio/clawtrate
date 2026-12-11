@@ -5,19 +5,22 @@
     - button "Back to Machines"
     - heading "homelab Your bots" [level=3]
     - text: Connected · over SSH
-    - button "Bring your bots over None found on homelab yet"
+    - button "What your bots run on"
     - heading "Phones and other apps" [level=4]
-    - text: Connecting a phone isn't available yet.
+    - text: Connect a phone Makes a setup code for homelab.
+    - button "Make a code"
+    - button "Show what runs"
+    - dialog "Connect a phone":
+      - heading "Connect a phone" [level=2]
+      - button "Close"
+      - img "QR code of the setup code"
+      - paragraph: Scan this with Clawtrate on your iPhone
+      - paragraph: It leads to homelab.example.com, a Tailscale name. Expires at 5:45 PM.
+      - button "Copy code"
+      - status
+      - button "Make a new code"
     - button "Details"
     - button "Remove Clawtrate from homelab…"
-    - alertdialog "Remove Clawtrate from homelab?":
-      - heading "Remove Clawtrate from homelab?" [level=2]
-      - button "Close"
-      - alert: Couldn't remove Clawtrate from homelab. It's still installed there, and your bots keep running.
-      - button "Show what runs"
-      - button "Try again"
-      - button "Only remove it from this Mac"
-      - button "About Only remove it from this Mac"
   - status
 - region "Conversation":
   - button "Back to bots"

@@ -14,19 +14,13 @@
     - button "Back to Machines"
     - heading "homelab Your bots" [level=3]
     - text: Connected · over SSH
-    - button "Bring your bots over None found on homelab yet"
+    - button "What your bots run on"
     - heading "Phones and other apps" [level=4]
-    - text: Connecting a phone isn't available yet.
+    - text: Connect a phone Makes a setup code for homelab.
+    - button "Making a code…" [disabled]
+    - button "Show what runs"
     - button "Details"
     - button "Remove Clawtrate from homelab…"
-    - alertdialog "Remove Clawtrate from homelab?":
-      - heading "Remove Clawtrate from homelab?" [level=2]
-      - button "Close"
-      - alert: Couldn't remove Clawtrate from homelab. It's still installed there, and your bots keep running.
-      - button "Show what runs"
-      - button "Try again"
-      - button "Only remove it from this Mac"
-      - button "About Only remove it from this Mac"
   - status
 - navigation "Bots":
   - button "Routines"

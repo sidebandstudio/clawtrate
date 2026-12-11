@@ -3,13 +3,20 @@
 // state, what its bots run on, a phone, Details, and Remove at the end. A machine is this computer,
 // the one added over SSH (`connection.machine.kept`), or the one added with a setup code
 // (`connection.otherComputer`); the host holds each, and these screens draw what they are given.
-import type { ConnectionState, FoundMachine, MachineResult, OtherComputer } from "@clawtrate/core";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import type {
+  ConnectionState,
+  FoundMachine,
+  MachineResult,
+  OtherComputer,
+  OtherComputerPhoneCode,
+} from "@clawtrate/core";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { ConnectPhoneButton, phoneOffered } from "../ConnectPhone.tsx";
-import { ThisMacPhoneCards, ThisMacSharing, wifiOffered } from "../ThisMacPhone.tsx";
+import { PhoneCodeSheet, PHONE_SHEET_WORDS, type ShownPhoneCode } from "../PhoneCodeSheet.tsx";
+import { joinedWith, ThisMacPhoneCards, ThisMacSharing, wifiOffered } from "../ThisMacPhone.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { BringOverRow } from "../import/BringBotsOver.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
@@ -25,7 +32,7 @@ import { requestAgentsPage } from "./agents-page.ts";
 import { Code } from "./FirstRun.tsx";
 import { FIRST_RUN_WORDS } from "./first-run-words.ts";
 import { AddIcon, LaptopIcon, ServerIcon } from "./machine-icons.tsx";
-import { MACHINES_WORDS as W, removeFailed } from "./machine-words.ts";
+import { MACHINE_WORDS, MACHINES_WORDS as W, removeFailed } from "./machine-words.ts";
 import { ShowRuns, tailscaleName, WhereBotsLive } from "./WhereBotsLive.tsx";
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -253,6 +260,169 @@ function NotYetRow() {
   );
 }
 
+/** A code the machine's engine didn't make: the package's `state`. */
+export type Refused = Extract<OtherComputerPhoneCode, { kind: "refused" }>["state"];
+
+/** What a refusal says, and its one button: Try again (`retry` keeps it running first), or Install again. */
+export const refusalOf = (state: Refused | "failed", name: string) => {
+  switch (state) {
+    case "no-phone":
+      return { line: [W.noPhone(name)], button: "retry" } as const;
+    case "not-installed":
+      return { line: [MACHINE_WORDS.notInstalled(name)], button: "install" } as const;
+    case "not-running":
+      return {
+        line: [MACHINE_WORDS.notRunningTitle(name), MACHINE_WORDS.notRunningLine],
+        button: "retry",
+      } as const;
+    default:
+      return { line: [W.phoneFailed], button: "again" } as const;
+  }
+};
+
+/** A code the machine's engine made. */
+type MadeCode = Extract<OtherComputerPhoneCode, { kind: "made" }>;
+
+/** The code as the shared sheet shows it: it leads to the machine's Tailscale name. */
+export const machineCode = (code: MadeCode, name: string): ShownPhoneCode => ({
+  link: code.link,
+  qr: code.link,
+  leads: { kind: "tailscale", host: code.host ?? name },
+  expiresAtMs: code.expiresAtMs,
+});
+
+/**
+ * The machine's Connect a phone row: Make a code ("Making a code…" while one is made), or what
+ * stopped it in the row's grey line with its one button; then Show what runs, and the sheet.
+ */
+export function MachinePhoneRow({
+  name,
+  stop,
+  asking,
+  busy,
+  onPress,
+  children,
+}: {
+  name: string;
+  stop: ReturnType<typeof refusalOf> | null;
+  asking: boolean;
+  busy: boolean;
+  onPress: () => void;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="facts settings-card" data-testid="machine-phone">
+      <div className="settings-card-row">
+        <span className="settings-card-text">
+          <span className="settings-card-title">{OTHER_WORDS.phone}</span>
+          {stop === null ? (
+            <small>{OTHER_WORDS.phoneLine(name)}</small>
+          ) : (
+            <small role="alert" data-testid="machine-phone-stop">
+              {stop.line.join(" ")}
+            </small>
+          )}
+        </span>
+        <button
+          type="button"
+          className="button"
+          data-variant="primary"
+          aria-disabled={busy || undefined}
+          onClick={onPress}
+        >
+          {asking
+            ? PHONE_SHEET_WORDS.making
+            : stop === null
+              ? OTHER_WORDS.makeCode
+              : stop.button === "install"
+                ? MACHINE_WORDS.installAgain
+                : MACHINE_WORDS.tryAgain}
+        </button>
+      </div>
+      <div className="mh-phone-runs">
+        <ShowRuns step="phone" />
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * A phone's code for a machine added over SSH, made by its engine there and shown in the shared
+ * code sheet, with the phone that joined with it as that engine says it; what stopped it in the
+ * row's grey line with its one button; and Show what runs. The code is kept only in the sheet.
+ */
+function MachinePhone({ name }: { name: string }) {
+  const bridge = useBridge();
+  const { connection } = useClawtrateState();
+  const [code, setCode] = useState<MadeCode | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [refused, setRefused] = useState<Refused | "failed" | null>(null);
+  // Only the newest ask's answer is taken; a closed sheet takes none.
+  const asked = useRef(0);
+  const run = connection.machine?.run;
+  // Install again is a setup run: the row waits on it.
+  const busy = asking || (run?.name === name && run.status === "running");
+  const stop = refused === null ? null : refusalOf(refused, name);
+  const make = (retry: boolean) => {
+    const mine = ++asked.current;
+    setAsking(true);
+    const answered = (answer: OtherComputerPhoneCode) => {
+      if (mine !== asked.current) return;
+      setAsking(false);
+      // A code opens the sheet; what stopped it closes the sheet and says so on the row.
+      setCode(answer.kind === "made" ? answer : null);
+      setRefused(
+        answer.kind === "made" ? null : answer.kind === "refused" ? answer.state : "failed",
+      );
+    };
+    bridge
+      .invoke({ type: "otherComputerPhoneCode", ...(retry ? { retry } : {}) })
+      .then(answered, () => answered({ kind: "failed" }));
+  };
+  const press = () => {
+    if (busy) return;
+    if (stop?.button !== "install") return make(stop?.button === "retry");
+    setRefused(null);
+    void bridge.send({ type: "machineAdd", name });
+  };
+  const close = () => {
+    asked.current++;
+    setAsking(false);
+    setCode(null);
+  };
+  return (
+    <MachinePhoneRow name={name} stop={stop} asking={asking} busy={busy} onPress={press}>
+      {code && (
+        <Dialog
+          kind="confirm"
+          labelledBy="phone-sheet-title"
+          onClose={close}
+          testId="machine-phone-sheet"
+        >
+          <PhoneCodeSheet
+            code={machineCode(code, name)}
+            joined={joinedWith(connection.joined, code.codeId)}
+            making={asking}
+            // The code stays on screen while the new one is made.
+            onNewCode={() => make(false)}
+            onRemove={(phone) =>
+              bridge.invoke({ type: "machinePhoneRemove", deviceId: phone.deviceId }).then(
+                (answer) => {
+                  if (answer.kind === "removed") close();
+                  return answer.kind;
+                },
+                () => "failed" as const,
+              )
+            }
+            onClose={close}
+          />
+        </Dialog>
+      )}
+    </MachinePhoneRow>
+  );
+}
+
 /** A machine's page: its state, what its bots run on, a phone, Details, and Remove. */
 export function MachinePage({
   machine,
@@ -327,6 +497,8 @@ export function MachinePage({
               <ThisMacPhoneCards connection={connection} />
               <ThisMacSharing connection={connection} />
             </>
+          ) : machine.kind === "ssh" ? (
+            <MachinePhone name={machine.name} />
           ) : (
             <div className="facts settings-card">
               {machine.kind === "here" && phoneOffered(bridge.info ?? {}, connection) ? (
