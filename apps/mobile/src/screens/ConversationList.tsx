@@ -167,17 +167,18 @@ const ConversationCell = memo(function ConversationCell({
 
 function MoreCell({ item, onToggle }: { item: MoreRow; onToggle: (botId: string) => void }) {
   const { c } = useTheme();
+  const { redact } = useRuntime();
   return (
     <View style={{ flexDirection: "row" }}>
       <TreeLine />
       <Pressable
-        testID={`pane-more-${item.bot.id}`}
+        testID={`pane-more-${redact(item.bot.id)}`}
         accessibilityRole="button"
-        accessibilityLabel={
+        accessibilityLabel={redact(
           item.all
             ? `Show fewer of ${item.bot.name}'s tasks`
-            : `Show all ${item.count} of ${item.bot.name}'s tasks`
-        }
+            : `Show all ${item.count} of ${item.bot.name}'s tasks`,
+        )}
         onPress={() => onToggle(item.bot.id)}
         style={({ pressed }) => ({
           flex: 1,
