@@ -293,6 +293,10 @@ export const MACHINES_WORDS = {
   phonesLine: (name: string) => `Connect a phone to ${name}`,
   /** Said as a thing the engine doesn't have yet. */
   phoneLater: "Connecting a phone",
+  // A phone's code from a machine added over SSH, when its engine made none.
+  noPhone: (name: string) =>
+    `Your phone can't reach ${name} yet. Check that Tailscale is on and signed in on ${name}, then press Try again.`,
+  phoneFailed: "Couldn't make a code for your phone. Press Try again.",
   details: "Details",
   endedLine: "It was removed there, or went unused for 30 days.",
   connectAgain: "Connect again",

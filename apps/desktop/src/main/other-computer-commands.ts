@@ -64,7 +64,7 @@ export async function answerOtherComputerCommand<C extends OtherComputerCommand>
       case "otherComputerForget":
         return (await computers.forget()) as Answer;
       default:
-        return (await computers.phoneCode()) as Answer;
+        return (await computers.phoneCode(command.retry === true)) as Answer;
     }
   } catch {
     // Nothing of the error: its words may be the engine's.
