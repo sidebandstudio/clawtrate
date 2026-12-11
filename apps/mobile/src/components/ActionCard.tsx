@@ -48,6 +48,7 @@ import {
 } from "../../../../packages/ui/src/actions/view-state.ts";
 import {
   copiedWords,
+  rawPlace,
   RAW_WORDS,
   truncatedWords,
 } from "../../../../packages/ui/src/cards/raw-format.ts";
@@ -79,6 +80,7 @@ import {
 import { elsewhere } from "../presentation/composer.ts";
 import { createKept, createLast, useCurrent } from "../presentation/kept.ts";
 import { generationOf } from "../host/secrets.ts";
+import { useMachine } from "../machine.ts";
 import type { ShownRow } from "../presentation/outbox.ts";
 import { notAvailable } from "../not-available.ts";
 import { useRuntime } from "../runtime.ts";
@@ -667,6 +669,7 @@ function FoldRow({
 function ActionDetail({ call, cards }: { call: ActionCall; cards: ActionCards }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
+  const on = useMachine();
   const [view, setView] = useView<string>(cards.taskKey, viewKeys.view(call.id), "readable");
   // This panel, while it stays open: what it asked for by itself is asked once.
   const [panel] = useState<RawPanel>(() => ({ asked: null }));
@@ -724,7 +727,7 @@ function ActionDetail({ call, cards }: { call: ActionCall; cards: ActionCards })
         {tab("raw", RAW_WORDS.raw)}
       </View>
       {view === "raw" ? (
-        <RawPanel raw={rawShown(raw.content, redact)} />
+        <RawPanel raw={rawShown(raw.content, redact, on)} />
       ) : (
         <ReadablePanel
           view={readableShown(call, cards.ctx, cutByGateway(call, cards.stepOf(call.id)?.step))}
@@ -847,6 +850,7 @@ function ReadablePanel({ view }: { view: ShownReadable }) {
 
 /** Raw, what the gateway sent, as `rawShown` lays it out: also a Messaged card's (`MessagedCard`). */
 export function RawPanel({ raw }: { raw: ShownRaw }) {
+  const place = rawPlace(useMachine());
   if (raw.state === "loading")
     return (
       <Txt testID="action-raw" accessibilityState={{ busy: true }} color="text-muted">
@@ -872,7 +876,7 @@ export function RawPanel({ raw }: { raw: ShownRaw }) {
       </View>
     );
   return (
-    <View testID="action-raw" accessibilityLabel={RAW_WORDS.region} style={{ gap: S["space-3"] }}>
+    <View testID="action-raw" accessibilityLabel={place.region} style={{ gap: S["space-3"] }}>
       {raw.parts.map((part, i): ReactNode => {
         switch (part.type) {
           case "note":

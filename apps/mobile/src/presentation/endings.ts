@@ -259,19 +259,24 @@ function turnError(
       : []),
   ];
   const requestId = run.requestId ?? null;
-  const { details } = said;
+  // A turn the engine's agent wouldn't run on its model, effort or speed: the engine's words, once.
+  const refused = on !== undefined && run.error?.kind === "model-refused";
+  const reason = refused ? (run.error?.message ?? said.reason) : said.reason;
+  const details = refused ? null : said.details;
+  // The engine keeps a failed turn's sentence, never its program's raw output: no Raw there.
+  const raw = on === undefined ? run.error?.raw : undefined;
   return {
     kind: "turn-error",
     id: `turn-error:${run.id}`,
     runId: run.id,
     title: said.title,
-    reason: said.reason ?? "",
+    reason: reason ?? "",
     notes: notes.join("\n"),
     tryAgain: writes && said.resend ? (said.sending ? "busy" : "offered") : null,
     requestId,
     details,
-    raw: requestId !== null || run.error?.raw !== undefined || details !== null,
-    rawEvent: ending.kind === "failed" && run.error?.raw !== undefined,
+    raw: requestId !== null || raw !== undefined || details !== null,
+    rawEvent: ending.kind === "failed" && raw !== undefined,
     // On the engine, a message that never ran is removed with its card.
     releases:
       said.notRun !== null &&

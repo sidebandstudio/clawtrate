@@ -1197,6 +1197,18 @@ describe("F-091 F-092 folding (7.4)", () => {
     expect(`${f.verb} ${f.object}`).toBe("Image generation · 2 calls");
     expect(f.state).toMatchObject({ words: "1 started · 1 call made" });
   });
+  it("counts one call made, and two or more calls made", () => {
+    const made = () => call("image_generate", { action: "generate", prompt: "y" }, { details: {} });
+    const started = call(
+      "image_generate",
+      { action: "generate", prompt: "x" },
+      { details: { async: true, status: "started" } },
+    );
+    expect(fold([started, made()]).state).toMatchObject({ words: "1 started · 1 call made" });
+    expect(fold([started, made(), made()]).state).toMatchObject({
+      words: "1 started · 2 calls made",
+    });
+  });
   it("a failure joins the fold and is named on its line, in --danger", () => {
     const f = fold([
       read("a.md"),
