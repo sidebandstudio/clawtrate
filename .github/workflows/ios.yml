@@ -228,8 +228,9 @@ jobs:
       # A run started by hand with shots on keeps the checks' pictures for 3 days, also when a
       # check fails. Only shoot() in apps/mobile/simulator/harness.ts reads CLAWTRATE_IOS_SHOTS,
       # and it writes nothing into that folder but <name>-light.png and <name>-dark.png, taken
-      # with simctl: no flow, command list or log. A picture is the app's screen as a check left
-      # it: the development gateway's sample bots and tasks, the messages the checks add, the
+      # with simctl or converted from the app switcher's snapshot iOS saved: no flow, command list
+      # or log. A picture is the app's screen as a check left it, or the switcher's picture of it:
+      # the development gateway's sample bots and tasks, the messages the checks add, the
       # addresses they type (loopback ports, a documentation address and, for a protected
       # address, this runner's own network address) and this run's pairing request. Some show the
       # Connect screen after a token was typed, its field masked. That token belongs to the job's

@@ -1124,7 +1124,6 @@ let launchedAt = Date.now();
 export function launch(
   options: {
     fresh?: boolean;
-    switcherProbePort?: number;
     args?: string[];
   } & ({ devGateway: string } | { engine: true | "joined" }),
 ) {
@@ -1150,9 +1149,6 @@ export function launch(
           env.instance,
         ]
       : []),
-    ...(options.switcherProbePort === undefined
-      ? []
-      : ["-ClawtrateSwitcherProbePort", String(options.switcherProbePort)]),
     ...(options.args ?? []),
   ];
   simctlOnce(["launch", env.device, env.bundle, ...launchArgs], appSimctl);
@@ -1173,8 +1169,7 @@ function foundNoProcess(result: SimctlResult): boolean {
 /**
  * Bring the app back to the front, as tapping it again would. A running app
  * only comes forward. One that is no longer running starts with what `launch`
- * gave it, so it can still reach the Simulator probe. A launch that fails
- * fails at once, except one that found no process when a return check follows
+ * gave it. A launch that fails fails at once, except one that found no process when a return check follows
  * (`checked`): true is returned, for `backInFront` or `backWhereItWas` to ask
  * the device where the app is, and to say it.
  */
@@ -1190,11 +1185,6 @@ export function activate({
   if (checked && foundNoProcess(result)) return true;
   simctlOutput(args, result, limit);
   return false;
-}
-
-/** Put the app in the background without starting a Maestro flow. */
-export function openSystemSettings() {
-  simctl("launch", env.device, "com.apple.Preferences");
 }
 
 /** Whether an app runs on the device now, from the system's own list of the apps it launched. */
@@ -1870,7 +1860,7 @@ export async function switcherSnapshot(after: number, ms = 60_000) {
     },
     ms,
   );
-  return { ...decodePng(readFileSync(png)), savedAt: snapshot.time };
+  return { ...decodePng(readFileSync(png)), savedAt: snapshot.time, path: png };
 }
 
 /**
@@ -4369,10 +4359,10 @@ export async function deadPort(): Promise<number> {
  * With CLAWTRATE_IOS_SHOTS set, the screen as it is now, in light and in dark.
  * A screenshot is evidence for the report, never an assertion; the wait after
  * changing the appearance only lets the screen redraw. Pass a drawn appearance
- * when the caller already checked the rendered pixels in that mode. Without a name, only report
- * whether screenshots were requested.
+ * when the caller already checked the rendered pixels in that mode, and a `picture` it read to keep
+ * that instead of the screen. Without a name, only report whether screenshots were requested.
  */
-export async function shoot(name?: string, drawn?: "light" | "dark") {
+export async function shoot(name?: string, drawn?: "light" | "dark", picture?: string) {
   const dir = process.env.CLAWTRATE_IOS_SHOTS;
   if (!dir) return;
   if (name === undefined) return true;
@@ -4382,7 +4372,9 @@ export async function shoot(name?: string, drawn?: "light" | "dark") {
       simctl("ui", env.device, "appearance", appearance);
       await new Promise((resolve) => setTimeout(resolve, 1500));
     }
-    screenshot(join(dir, `${name}-${appearance}.png`));
+    const file = join(dir, `${name}-${appearance}.png`);
+    if (picture) copyFileSync(picture, file);
+    else screenshot(file);
   }
   if (drawn) return true;
   simctl("ui", env.device, "appearance", "light");
