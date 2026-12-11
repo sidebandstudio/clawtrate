@@ -179,6 +179,8 @@ export type GatewayAccount = {
   plan?: string;
   /** On the engine, for one a person can rename: the longest name the engine takes. */
   nameMax?: number;
+  /** On the engine, on the one subscription of its agent that new bots start on. */
+  startsHere?: true;
 };
 
 /** What the person does in a sign-in, predicted from the method; the steps decide. */

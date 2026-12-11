@@ -15,6 +15,10 @@ export const RUNS_ON_WORDS = {
   plan: "Plan",
   botsOn: "Bots on it",
   remove: "Remove",
+  startsHere: "New bots start here",
+  /** "Juniper moves to Claude Code · Personal." */
+  movesTo: (bots: readonly string[], to: string) =>
+    `${botNames(bots)} ${bots.length === 1 ? "moves" : "move"} to ${to}.`,
   done: "Done",
   noSubscriptions: "No subscriptions yet.",
   nameEmpty: "Give it a name.",
@@ -91,6 +95,19 @@ export function openLabel(parts: ReadonlyArray<string | null | undefined>): stri
 /** "3 bots", "No bots yet". */
 export const botsWord = (count: number): string =>
   count === 0 ? "No bots yet" : count === 1 ? "1 bot" : `${count} bots`;
+
+/**
+ * Where `account`'s bots move when it is removed: the one its agent's new bots start on, or, when
+ * that is this one, its agent's own, where new bots start once it is gone.
+ */
+export function movesTo(
+  account: GatewayAccount,
+  accounts: readonly GatewayAccount[],
+): GatewayAccount | undefined {
+  const starts = accounts.find((each) => each.provider === account.provider && each.startsHere);
+  if (starts !== undefined && starts.id !== account.id) return starts;
+  return accounts.find((each) => each.provider === account.provider && isAgentsOwn(each));
+}
 
 /** The bots the bindings put on `account`. */
 export const botsOn = (account: GatewayAccount, bindings: readonly BotBinding[]): string[] =>
