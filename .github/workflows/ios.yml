@@ -5,8 +5,10 @@ name: iOS
 #   within 120 minutes. They start no development gateway, so the job installs no OpenClaw. It runs
 #   when a pull request changes the iPhone app, this workflow, the engine packages the phone runs
 #   on, or a file the checks import from elsewhere (test/ci-ios-gate.test.ts checks that list).
-# - The 09:00 nightly, the 06:00 nightly and a run started by hand run every check: six numbered
-#   jobs and "duo", each within 180 minutes. A run by hand can name one check instead.
+# - The 09:00 nightly and a run started by hand run every check: six numbered jobs for the
+#   gateway's checks, six "engine-" jobs for the engine's and "duo", each within 180 minutes. The
+#   06:00 nightly, which tests npm's newest OpenClaw, leaves out the engine jobs, whose checks run
+#   no OpenClaw. A run by hand can name one check instead.
 #
 # The 09:00 nightly tests the OpenClaw version docs/decisions.md pins, the 06:00 one npm's newest
 # OpenClaw, the version Update OpenClaw moves a person's gateway to, and a run started by hand the
@@ -120,18 +122,20 @@ jobs:
   # failure doesn't stop the others, so a run reports every job's result. A run started by hand
   # that names a check runs one job, "check", instead. A pull request's run has one job, "pr",
   # with jobs.ts's PR_CHECKS. Every other run (scheduled, or started by hand with no check) has
-  # the six numbered jobs and a seventh, "duo", which runs the iPhone Duo checks on that device. A
-  # pull request that changes the Duo's layout gets a run by hand naming its check before it
-  # merges.
+  # the six numbered jobs and "duo", which runs the iPhone Duo checks on that device. All but the
+  # newest-OpenClaw nightly also have "engine-1" to "engine-6", jobs.ts's ENGINE_JOBS: the engine's
+  # checks, apart, so a gateway check's failure can't keep them from running. A pull request that
+  # changes the Duo's layout gets a run by hand naming its check before it merges.
   simulator:
     needs: resolve
     runs-on: xcode-27
     strategy:
       fail-fast: false
       matrix:
-        job: ${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '["pr"]' || '[1, 2, 3, 4, 5, 6, "duo"]')) }}
+        job: ${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '["pr"]' || (github.event.schedule == '0 6 * * *' && '[1, 2, 3, 4, 5, 6, "duo"]' || '[1, 2, 3, 4, 5, 6, "engine-1", "engine-2", "engine-3", "engine-4", "engine-5", "engine-6", "duo"]'))) }}
     # A numbered job: about 1.25 times the longest seen on GitHub's runner, 143 minutes on a loaded
-    # one. The pull request's job: about 1.25 times the 95 minutes it needs on GitHub's runner
+    # one. An engine job: about 95 minutes of checks by their medians, set-up and a slow runner's
+    # pace on top. The pull request's job: about 1.25 times the 95 minutes it needs on GitHub's runner
     # (set-up, build and boot 23; Home lists 15 and hidden controls 15, measured in run 48681703609;
     # the join check's 26 flows about 43); past 120 its set gets shorter.
     timeout-minutes: ${{ matrix.job == 'pr' && 120 || 180 }}
@@ -170,13 +174,13 @@ jobs:
             exit 1
           fi
           echo "pattern=$pattern" >> "$GITHUB_OUTPUT"
-      # The pull request's engine checks start no development gateway.
-      - if: matrix.job != 'pr'
+      # The engine checks, a pull request's and an engine job's, start no development gateway.
+      - if: matrix.job != 'pr' && !startsWith(matrix.job, 'engine-')
         env:
           OPENCLAW_UNDER_TEST: ${{ needs.resolve.outputs.version }}
         run: npm install --global "openclaw@$OPENCLAW_UNDER_TEST"
       # The development gateway runs this runner's copy, the version resolve chose.
-      - if: matrix.job != 'pr'
+      - if: matrix.job != 'pr' && !startsWith(matrix.job, 'engine-')
         run: echo "OPENCLAW_BIN=$(npm prefix --global)/bin/openclaw" >> "$GITHUB_ENV"
       - name: Install Maestro
         working-directory: ${{ runner.temp }}

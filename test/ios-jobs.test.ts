@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import {
+  ENGINE_JOBS,
   FOLLOWS,
   JOBS,
   PAIRING,
@@ -14,6 +15,8 @@ import {
   SUITE,
   checkPattern,
   duoPattern,
+  enginePattern,
+  engineProblems,
   jobPattern,
   jobProblems,
   prPattern,
@@ -46,6 +49,7 @@ describe("the iOS job lists", () => {
       const titles = checks.map((path) => path[1]!);
       expect(titles.length).toBeGreaterThan(10);
       expect(jobProblems(titles)).toEqual([]);
+      expect(engineProblems(titles)).toEqual([]);
       const pictures = selectedTitles(["--tagsFilter=bot-pictures"]);
       expect(pictures).toHaveLength(1);
       expect(pictures).toEqual(titles.filter((title) => title.startsWith("F-535:")));
@@ -61,10 +65,13 @@ describe("the iOS job lists", () => {
         expect(titles.some((title) => title.startsWith(prefix))).toBe(true);
         expect(left.some((title) => title.startsWith(prefix))).toBe(false);
       }
-      // Not a failure: it runs in the last job until someone places it.
+      // Not a failure: it runs in the last job of its kind until someone places it.
       if (left.length > 0)
-        console.log(`In no list yet, so in the last iOS job: ${left.join("; ")}`);
-      const runs = JOBS.flatMap((_, i) => selected(jobPattern(i + 1), titles));
+        console.log(`In no list yet, so in the last iOS job of its kind: ${left.join("; ")}`);
+      const runs = [
+        ...JOBS.flatMap((_, i) => selected(jobPattern(i + 1), titles)),
+        ...ENGINE_JOBS.flatMap((_, i) => selected(enginePattern(i + 1), titles)),
+      ];
       expect([...runs].sort()).toEqual([...titles].sort());
       expect(unlisted(titles)).not.toContainEqual(expect.stringMatching(/^F-044 F-045:/));
       // The first two checks set the app up themselves, and the first after them doesn't.
@@ -90,12 +97,16 @@ describe("the iOS job lists", () => {
     LISTING,
   );
 
-  it("runs the PDF preview check once, on the engine", () => {
+  it("runs the PDF preview check once, in an engine job", () => {
     const title = "on the engine: F-115: on iPhone, tapping a PDF opens the system preview";
     const jobs = JOBS.flatMap((_, i) =>
       selected(jobPattern(i + 1), [title]).length ? [i + 1] : [],
     );
-    expect(jobs).toEqual([JOBS.length]);
+    expect(jobs).toEqual([]);
+    const engineJobs = ENGINE_JOBS.flatMap((_, i) =>
+      selected(enginePattern(i + 1), [title]).length ? [i + 1] : [],
+    );
+    expect(engineJobs).toHaveLength(1);
     expect(startsOnItsOwn(title)).toBe(true);
   });
 
@@ -143,12 +154,11 @@ describe("the iOS job lists", () => {
         frame,
         ...open,
       ]);
-      expect(selected(jobPattern(JOBS.length), phoneTitles)).toEqual(expect.arrayContaining(open));
-      expect(
-        selected(jobPattern(JOBS.length), phoneTitles).filter((title) =>
-          title.startsWith("on the engine: F-665:"),
-        ),
-      ).toHaveLength(1);
+      const engineRuns = ENGINE_JOBS.flatMap((_, i) => selected(enginePattern(i + 1), phoneTitles));
+      expect(engineRuns).toEqual(expect.arrayContaining(open));
+      expect(engineRuns.filter((title) => title.startsWith("on the engine: F-665:"))).toHaveLength(
+        1,
+      );
     },
     LISTING,
   );
@@ -157,10 +167,11 @@ describe("the iOS job lists", () => {
     const ios = readFileSync(join(ROOT, ".github/workflows/ios.yml"), "utf8");
     const job = ios.slice(ios.indexOf("\n  simulator:\n"), ios.indexOf("\n  report:\n"));
     // A pull request's run has one job, "pr"; every other run that names no check has one job per
-    // numbered list and one for Duo.
+    // numbered list, one per engine list but on the newest-OpenClaw nightly, and one for Duo.
     const numbered = JOBS.map((_, i) => i + 1).join(", ");
+    const engine = ENGINE_JOBS.map((_, i) => `"engine-${i + 1}"`).join(", ");
     expect(job).toContain(
-      `(github.event_name == 'pull_request' && '["pr"]' || '[${numbered}, "duo"]')`,
+      `(github.event_name == 'pull_request' && '["pr"]' || (github.event.schedule == '0 6 * * *' && '[${numbered}, "duo"]' || '[${numbered}, ${engine}, "duo"]'))`,
     );
     expect(job).toContain("timeout-minutes: ${{ matrix.job == 'pr' && 120 || 180 }}");
     expect(job).toContain("CLAWTRATE_IOS_DEVICE_TYPE=iPhone Duo");
@@ -184,6 +195,49 @@ describe("the iOS job lists", () => {
     expect(() => jobPattern(4, jobs)).toThrow(/3 iOS jobs/);
     // A title's own pattern characters match only themselves.
     expect(selected(jobPattern(1, [["a (b)?"], []]), ["a (b)? c", "a b c"])).toEqual(["a (b)? c"]);
+  });
+
+  it("run the engine's checks in the engine jobs alone, one in no list in the last of them", () => {
+    const titles = [
+      "A: one",
+      "on the engine: B: two",
+      "new check",
+      "on the engine: new",
+      "on the engine: C: three",
+    ];
+    const jobs = [["A:"], []];
+    const engine = [["on the engine: B:"], ["on the engine: C:"]];
+    expect(engineProblems(titles, engine, jobs)).toEqual([]);
+    expect(unlisted(titles, jobs, engine)).toEqual(["new check", "on the engine: new"]);
+    expect(selected(jobPattern(1, jobs), titles)).toEqual(["A: one"]);
+    expect(selected(jobPattern(2, jobs), titles)).toEqual(["new check"]);
+    expect(selected(enginePattern(1, engine), titles)).toEqual(["on the engine: B: two"]);
+    expect(selected(enginePattern(2, engine), titles)).toEqual([
+      "on the engine: new",
+      "on the engine: C: three",
+    ]);
+    expect(selected(enginePattern(1, [[]]), titles)).toEqual([
+      "on the engine: B: two",
+      "on the engine: new",
+      "on the engine: C: three",
+    ]);
+    expect(() => enginePattern(3, engine)).toThrow(/2 engine jobs/);
+  });
+
+  it("find an engine entry that starts no check or several or isn't on the engine, a check in two engine jobs, and a gateway job that names one", () => {
+    const titles = ["A: one", "on the engine: B: two", "on the engine: B: three"];
+    expect(
+      engineProblems(titles, [["on the engine: B: t"], ["on the engine: B: two"]], []),
+    ).toEqual([
+      `engine job 1 names "on the engine: B: t", which starts 2 checks`,
+      `"on the engine: B: two…" is in both engine job 1 and engine job 2`,
+    ]);
+    expect(engineProblems(titles, [["Gone:", "A:"], []], [["on the engine: B: three"]])).toEqual([
+      `engine job 1 names "Gone:", which starts no check`,
+      `engine job 1 names "A:", which is not a check on the engine`,
+      "engine job 2 names no checks",
+      `job 1 names "on the engine: B: three", a check on the engine: list it in ENGINE_JOBS`,
+    ]);
   });
 
   it("report an empty list, and still run each check in exactly one job", () => {
