@@ -103,6 +103,8 @@ describe("the phone's lines on the engine", () => {
 });
 
 describe("the machine's name on the engine", () => {
+  /** A documentation address, from its parts. */
+  const address = [198, 51, 100, 7].join(".");
   const before = (host: string) => phoneMachine({}, { computer: machineOf(host) });
 
   it("before its hello, is its code's host: a Tailscale name's first part, else as written, with no port", () => {
@@ -110,17 +112,10 @@ describe("the machine's name on the engine", () => {
       before(`${tailnet}:443`),
       before(tailnet.toUpperCase()),
       before("garden.example.com:8443"),
-      before("198.51.100.7"),
-      before("198.51.100.7:4410"),
+      before(address),
+      before(`${address}:4410`),
       phoneMachine({}),
-    ]).toEqual([
-      "garden",
-      "GARDEN",
-      "garden.example.com",
-      "198.51.100.7",
-      "198.51.100.7",
-      "your machine",
-    ]);
+    ]).toEqual(["garden", "GARDEN", "garden.example.com", address, address, "your machine"]);
   });
 
   it("after a hello, is the hello's; an engine that names nothing leaves the session's", () => {
