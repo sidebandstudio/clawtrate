@@ -572,7 +572,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       });
       const claude = agentRow(page, "claude");
       await expect(claude).toContainText(
-        "This computer won't let Clawtrate reach Claude Code's sign-in.",
+        "This Mac won't let Clawtrate reach Claude Code's sign-in.",
       );
       await claude.getByRole("button", { name: "Sign in" }).click();
       await expect(claude.getByRole("textbox", { name: "Paste the code" })).toBeVisible();

@@ -31,7 +31,14 @@ import { InfoCard, InfoTip } from "./InfoTip.tsx";
 type OpenHelpFn = (subject?: HelpSubject) => void;
 const OpenHelp = createContext<OpenHelpFn | null>(null);
 
-export function HelpProvider({ open, children }: { open: OpenHelpFn; children: ReactNode }) {
+export function HelpProvider({
+  open,
+  children,
+}: {
+  /** Null where the app offers no Get help. */
+  open: OpenHelpFn | null;
+  children: ReactNode;
+}) {
   return <OpenHelp.Provider value={open}>{children}</OpenHelp.Provider>;
 }
 

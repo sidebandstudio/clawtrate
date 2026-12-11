@@ -39,18 +39,20 @@ export function safeUsageError(
   error: unknown,
   url: string | null,
   redact: (text: string) => string,
+  /** On the engine, its machine's name, said in place of the address. */
+  on = "the gateway",
 ): string {
   let text = redact(error instanceof Error ? error.message : String(error));
   // Connection URLs have already passed core's validation.
   const address = url ? new URL(url) : null;
   text = text.replace(
     /\b(?:wss?|https?):\/\/[^\s<>"']+/gi,
-    (address) => `the gateway${address.match(/[,.!?;)]*$/)?.[0] ?? ""}`,
+    (address) => `${on}${address.match(/[,.!?;)]*$/)?.[0] ?? ""}`,
   );
   for (const part of [address?.host, address?.hostname]) {
     if (!part) continue;
     const escaped = part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    text = text.replace(new RegExp(escaped, "gi"), "the gateway");
+    text = text.replace(new RegExp(escaped, "gi"), on);
   }
   return text.slice(0, 320);
 }

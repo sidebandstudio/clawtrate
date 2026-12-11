@@ -38,6 +38,8 @@ import {
 } from "../profile-read.ts";
 import { agentNameOf, agentSkillWords } from "../engine-profile.ts";
 import { useRuntime } from "../runtime.ts";
+import { useMachine } from "../machine.ts";
+import { notConnected } from "../presentation/gateway-state.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { Usage } from "./Usage.tsx";
 import { barBack } from "../presentation/vertical-bar.ts";
@@ -240,6 +242,7 @@ export function BotProfile({
 }: Props) {
   const runtime = useRuntime();
   const { client, send, engine } = runtime;
+  const machine = useMachine();
   const { c } = useTheme();
   const foldedBar = useFoldedVerticalBar(visible);
   const [detail, setDetail] = useState<Detail | null>(null);
@@ -253,11 +256,15 @@ export function BotProfile({
     save: IDLE_EFFORT,
   });
   const [effortSaves, setEffortSaves] = useState(0);
-  // The engine refuses fast mode once it holds the new model, so the profile reloads for that model
-  // and the switch unmounts with the press: the refusal is kept here, for the model it was about.
-  const [fastRefused, setFastRefused] = useState<{ model: string | null } | null>(null);
   const at = profileConnection(state, stamp, bot.id);
   const scope = at === null ? null : JSON.stringify([stamp.target, stamp.gatewayId, at, bot.id]);
+  // The engine refuses fast mode once it holds the new model, so the profile reloads for that model
+  // and the switch unmounts with the press: the refusal is kept here, until the bot or the
+  // connection next changes (#2243).
+  const [fastRefused, setFastRefused] = useState<{
+    bot: typeof bot | undefined;
+    scope: string | null;
+  } | null>(null);
   const current = () => at !== null && profileConnection(client.store.get(), stamp, bot.id) === at;
   const ask = <T,>(slot: string, load: () => Promise<T>, key = scope!) =>
     reader(slot, key, current, load);
@@ -398,13 +405,14 @@ export function BotProfile({
       ? settings.value.model
       : null;
   const model = details.status === "ready" ? details.value?.name?.trim() : null;
+  const namedModel = model ? clean(model) : null;
   // On the engine a model that reports no effort has no Effort at all.
   const noEffort = engine && details.status === "ready" && !details.value?.levels.length;
-  const modelName = model
-    ? clean(model)
-    : configured?.text
+  const modelName =
+    namedModel ??
+    (configured?.text
       ? clean(parseModelRef(configured.text)?.model ?? configured.text, configured.cut)
-      : "Not reported";
+      : "Not reported");
   const renameWarning = state.botNames?.find(
     (line) =>
       line.botId === bot.id &&
@@ -575,22 +583,22 @@ export function BotProfile({
                   <ProfileFastMode
                     key={settingsKey}
                     botId={bot.id}
-                    modelName={modelName}
+                    modelName={namedModel}
                     shown={modelKey !== null && details.status === "loading" ? null : identityStamp}
                     setting={settings.value}
                     model={details.status === "ready" ? details.value : null}
-                    refused={fastRefused !== null && fastRefused.model === bot.model}
+                    refused={fastRefused?.bot === bot && fastRefused.scope === scope}
                     onRefused={() =>
                       setFastRefused({
-                        model:
-                          client.store.get().bots.find((each) => each.id === bot.id)?.model ?? null,
+                        bot: client.store.get().bots.find((each) => each.id === bot.id),
+                        scope,
                       })
                     }
                   />
                 )}
               </View>
               {at === null ? (
-                <Txt color="text-muted">Not connected to the gateway.</Txt>
+                <Txt color="text-muted">{notConnected(machine)}</Txt>
               ) : (
                 <>
                   <Section name="Instructions">
@@ -734,7 +742,7 @@ export function BotProfile({
                 >
                   {!sideIndicators && !foldedBar && <Title text={detailTitle} active={visible} />}
                   {at === null ? (
-                    <Txt color="text-muted">Not connected to the gateway.</Txt>
+                    <Txt color="text-muted">{notConnected(machine)}</Txt>
                   ) : (
                     <>
                       {detail.kind === "instruction" && (

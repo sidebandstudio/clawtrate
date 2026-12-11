@@ -23,7 +23,7 @@ export const MACHINE_WORDS = {
   hereLine: (here: string) => `Ready now. Bots work while ${here} is on.`,
   windows: "Clawtrate can't run bots on Windows yet.",
   another: "Another machine",
-  anotherLine: "A server or computer you reach over SSH, or a setup code",
+  anotherLine: "A server or another computer, over SSH or with a setup code",
   skip: "Skip for now",
   start: "Start",
   // Add a machine.
@@ -266,8 +266,8 @@ export function stopWords(
 }
 
 /**
- * Settings › Machines on the engine: where the bots live, the other machines, and a machine's page.
- * `here` is this computer as the app says it.
+ * Settings › Machines on the engine: where the bots live, the other machines, a machine's page and
+ * removing one. `here` is this computer as the app says it.
  */
 export const MACHINES_WORDS = {
   name: "Machines",
@@ -293,5 +293,45 @@ export const MACHINES_WORDS = {
   phonesLine: (name: string) => `Connect a phone to ${name}`,
   /** Said as a thing the engine doesn't have yet. */
   phoneLater: "Connecting a phone",
+  // A phone's code from a machine added over SSH, when its engine made none.
+  noPhone: (name: string) =>
+    `Your phone can't reach ${name} yet. Check that Tailscale is on and signed in on ${name}, then press Try again.`,
+  phoneFailed: "Couldn't make a code for your phone. Press Try again.",
   details: "Details",
+  endedLine: "It was removed there, or went unused for 30 days.",
+  connectAgain: "Connect again",
+  // Removing a machine added over SSH.
+  removeSsh: (name: string) => `Remove Clawtrate from ${name}…`,
+  removeSshTitle: (name: string) => `Remove Clawtrate from ${name}?`,
+  removeSshLine: (name: string, here: string) =>
+    `Clawtrate stops there and ${here} disconnects. Your bots and their files stay on ${name}. Install again to bring them back.`,
+  remove: "Remove",
+  removing: "Removing…",
+  cancel: "Cancel",
+  removedSsh: (name: string) =>
+    `Removed Clawtrate from ${name}. Your bots and their files stay there.`,
+  lingering: "Lingering stays on. Other programs may use it. To turn it off: ",
+  cantReach: (name: string) => `Couldn't reach ${name} to remove Clawtrate.`,
+  cantRemove: (name: string) =>
+    `Couldn't remove Clawtrate from ${name}. It's still installed there, and your bots keep running.`,
+  tryAgain: "Try again",
+  onlyHere: (here: string) => `Only remove it from ${here}`,
+  onlyHereInfo: (name: string) =>
+    `Clawtrate stays on ${name}. Add it again to remove it from there.`,
+  // Removing a computer added with a setup code.
+  removeCode: (name: string, here: string) => `Remove ${name} from ${here}…`,
+  removeCodeTitle: (name: string, here: string) => `Remove ${name} from ${here}?`,
+  removeCodeLine: (name: string) => `Clawtrate and your bots keep running on ${name}.`,
+  removedCode: (name: string, here: string) => `Removed ${name} from ${here}.`,
 } as const;
+
+/**
+ * What a removal that failed says, by the package's `at`: one it couldn't reach, or gave no answer,
+ * claims nothing of what is still there.
+ */
+export const removeFailed = (result: MachineResult, name: string) => {
+  const at = atOf(result);
+  return at === "reach" || at === "no-answer"
+    ? MACHINES_WORDS.cantReach(name)
+    : MACHINES_WORDS.cantRemove(name);
+};

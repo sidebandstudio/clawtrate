@@ -84,7 +84,7 @@ describe("a bot file's words on the engine", () => {
       "Nor any account binding or sign-in store: the gateway chooses one of the provider's accounts for each run.",
     );
     expect(elsewhereLine("gateway", true)).toBe(
-      "Clawtrate is now connected to another computer, so this no longer applies. Nothing more was sent.",
+      "Clawtrate is now connected to another machine, so this no longer applies. Nothing more was sent.",
     );
     expect(elsewhereLine("connection", true)).toBe(
       "The connection changed since this opened, so it no longer applies. Nothing more was sent.",

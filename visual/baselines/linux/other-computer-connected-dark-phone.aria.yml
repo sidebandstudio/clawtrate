@@ -5,12 +5,13 @@
     - button "Back to Machines"
     - heading "studio Your bots" [level=3]
     - text: Connected · with a setup code
+    - button "Bring your bots over None found on studio yet"
     - heading "Phones and other apps" [level=4]
     - text: Connect a phone Makes a setup code for studio.
     - button "Make a code"
     - paragraph: Turning sharing off is done on studio itself.
     - button "Details"
-    - button "Forget studio…"
+    - button "Remove studio from this Mac…"
   - status
 - region "Conversation":
   - button "Back to bots"

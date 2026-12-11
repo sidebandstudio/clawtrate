@@ -138,6 +138,8 @@ export function approvalView(
   card: ApprovalCard,
   bots: Bot[],
   taskBot: Bot | undefined,
+  /** On the engine, the machine the request is for. */
+  on?: string,
 ): ApprovalView {
   const own = taskBot?.name ?? "The bot";
   const asker = nameOf(bots, card.agentId, own);
@@ -193,7 +195,12 @@ export function approvalView(
   } else {
     const change = card.systemAgent;
     summary = {
-      lead: change?.description ?? change?.title ?? "A change to the gateway asks for approval.",
+      lead:
+        change?.description ??
+        change?.title ??
+        (on === undefined
+          ? "A change to the gateway asks for approval."
+          : `A change to ${on} needs your OK.`),
       code: null,
       codeFull: null,
       middle: "",
@@ -222,7 +229,7 @@ export function approvalView(
     ? `${grant.routine ? `The routine ${grant.routine}` : "The routine"} may run this command without asking.`
     : card.kind === "exec"
       ? `The gateway will add this to ${machine ? `${possessive(machine)} allowlist` : "the host's allowlist"}, so ${asker} is not asked again for commands it matches. The gateway decides what that covers; it can be wider than this exact command.`
-      : "The gateway will remember this decision for requests it treats as the same.";
+      : remembers(on);
 
   return {
     title,
@@ -250,6 +257,12 @@ function what(card: ApprovalCard): string {
 }
 
 /** "media-box's"; the gateway's own machine keeps "the gateway's" list. */
+/** What a saved decision on a request that isn't a command is said to do. */
+const remembers = (on?: string) =>
+  on === undefined
+    ? "The gateway will remember this decision for requests it treats as the same."
+    : "Clawtrate remembers this for the same kind of request.";
+
 function possessive(name: string): string {
   return name === "the gateway's machine" ? "the gateway's" : `${name}'s`;
 }
@@ -304,6 +317,8 @@ export function resolvedView(
   bots: Bot[],
   taskBot: Bot | undefined,
   run: Pick<Run, "state" | "stopRequestedAt"> | undefined,
+  /** On the engine, the machine the request was for. */
+  on?: string,
 ): ResolvedView {
   const name = nameOf(bots, card.agentId, taskBot?.name ?? "The bot");
   const noun = card.kind === "exec" ? "command" : "action";
@@ -326,7 +341,7 @@ export function resolvedView(
             ? `${grant.routine ? `The routine ${grant.routine}` : "The routine"} may run this command without asking.`
             : card.kind === "exec"
               ? `Added to ${machine ? possessive(machine) : "the host's"} allowlist. The gateway decides what it covers. Seeing that list needs admin access.`
-              : "The gateway will remember this decision for requests it treats as the same.",
+              : remembers(on),
           winner,
         };
       }
@@ -391,8 +406,10 @@ export function resolvedView(
         tag: ended ? (failed ? "Closed: the run failed" : "Closed: the run ended") : "Closed",
         tone: null,
         sentence: ended
-          ? `${name}'s run has ended and this request is closed. The gateway did not say how it was settled.`
-          : "This request was settled while this app was not watching. The gateway did not say how.",
+          ? `${name}'s run has ended and this request is closed. ${on === undefined ? "The gateway did not say how it was settled." : "How it was settled wasn't recorded."}`
+          : on === undefined
+            ? "This request was settled while this app was not watching. The gateway did not say how."
+            : "This request was settled while this app was not watching. How it was settled wasn't recorded.",
         saved: null,
         winner,
       };

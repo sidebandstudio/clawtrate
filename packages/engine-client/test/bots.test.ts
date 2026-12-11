@@ -8,9 +8,12 @@ import {
   PictureSaveRefused,
   reviewOf,
 } from "@clawtrate/core";
+import { mkdirSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { CHANGED_SINCE_READ } from "../src/index.ts";
-import { bot, engine, peer, stamp } from "./engine.ts";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { CHANGED_SINCE_READ, type BotPurged } from "../src/index.ts";
+import { bot, engine, peer, stamp, type Peer } from "./engine.ts";
 
 describe("a bot's files on the engine", () => {
   it("reads the bot's instructions, and refuses a memory write held to a stale hash", async () => {
@@ -99,6 +102,10 @@ describe("a bot's files on the engine", () => {
       listed: true,
       name: "Ada",
       confirm: { text: "Ada", by: "name" },
+      // Always the bot's own folder with its creation time: the delete dialog's lines for no
+      // creation record or an unknown folder are never drawn on the engine.
+      folder: "own",
+      createdAt: expect.any(Number),
     });
     expect(canRemoveFolder(shown)).toBe(true);
     const remove = {
@@ -113,10 +120,57 @@ describe("a bot's files on the engine", () => {
       kind: "answered",
       deleteFiles: true,
       purgeFailed: false,
+      folder: "deleted",
     });
     expect(me.client.bot(botId)).toBeUndefined();
     expect(me.client.state.bots).toEqual([]);
     expect((await me.apply({ type: "readBotDelete", botId })).listed).toBe(false);
+  });
+});
+
+describe("where a bot deleted for good left its folder", () => {
+  /** Deletes `botId` for good through the session, as the delete dialog does. */
+  const deleteForGood = async (me: Peer, botId: string) => {
+    const shown = await me.apply({ type: "readBotDelete", botId });
+    return me.apply({
+      type: "deleteBot",
+      botId,
+      stamp: stamp(me.client),
+      deleteFiles: true,
+      reviewed: reviewOf(shown),
+      typed: "Ada",
+    });
+  };
+
+  it("is the Trash, told before the bot leaves the list, and the answer says so", async () => {
+    const home = tempDir("home-");
+    mkdirSync(join(home, ".Trash"));
+    const { address } = await engine([], { trash: { platform: "darwin", home, env: {} } });
+    const me = await peer(address);
+    const botId = await bot(me, "Ada");
+    const told: (BotPurged & { listed: boolean })[] = [];
+    const stop = me.client.onBotPurged((purged) => {
+      told.push({ ...purged, listed: me.client.bot(botId) !== undefined });
+    });
+    expect(await deleteForGood(me, botId)).toMatchObject({
+      kind: "answered",
+      purgeFailed: false,
+      folder: "trash",
+    });
+    expect(told).toEqual([{ botId, folder: "trash", listed: true }]);
+    expect(me.client.bot(botId)).toBeUndefined();
+    expect(readdirSync(join(home, ".Trash"))).toEqual([botId]);
+    stop();
+  });
+
+  it("is left unsaid when the frame never comes", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address, { drop: (frame) => frame.t === "bot.purged" });
+    const botId = await bot(me, "Ada");
+    const answer = await deleteForGood(me, botId);
+    expect(answer).toMatchObject({ kind: "answered", deleteFiles: true, purgeFailed: false });
+    expect(answer).not.toHaveProperty("folder");
+    expect(me.client.bot(botId)).toBeUndefined();
   });
 });
 

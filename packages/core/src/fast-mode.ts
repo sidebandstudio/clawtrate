@@ -59,7 +59,7 @@ export const NO_FAST_MODE = "This model doesn't offer fast mode.";
 
 /** What the bot's pane says in the switch's place then, by the name the model menu shows. */
 export function noFastModeWords(model: string): string {
-  return `${model} doesn't offer fast mode.`;
+  return `${model} doesn't offer fast mode. To use fast mode, choose a model that offers it.`;
 }
 
 export function fastModeFailure(reason: string): string {

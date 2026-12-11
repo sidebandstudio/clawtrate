@@ -92,7 +92,7 @@ import {
 import { LeavingStatusLine, StatusLine } from "./StatusLine.tsx";
 import { useNothingNew } from "./nothing-new.ts";
 import { FindBar } from "./Find.tsx";
-import { contextWords, daysAgo, fullDate, stampTime } from "./format.ts";
+import { contextWords, daysAgo, fullDate, machineName, stampTime } from "./format.ts";
 import { BudgetLine, UsageNotes } from "./usage/ConversationUsage.tsx";
 import { ArrowDownIcon, BackIcon, PanelIcon, ScreenIcon } from "./icons.tsx";
 import { SystemLine } from "./GatewayEventLine.tsx";
@@ -1607,7 +1607,9 @@ export function Conversation({
     body = (
       <EmptyState
         bot={bot}
-        title="Waiting for the gateway"
+        title={
+          connection.engine ? `Waiting for ${machineName(connection)}` : "Waiting for the gateway"
+        }
         body="This conversation loads when the connection returns."
       />
     );

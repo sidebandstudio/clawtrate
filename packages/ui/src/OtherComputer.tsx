@@ -1,7 +1,6 @@
 // Bots on another computer: the way in, the sheet that pastes the other computer's setup link, and
-// the cards Settings › Machines and the window draw once the app works with that computer's bots.
-// The host holds the link's session; the screens only say what was pressed, and draw the
-// connection they are given.
+// the cards Settings › Machines and the window draw while the app works with that computer's bots. The host holds the
+// link's session; the screens only say what was pressed, and draw the connection they are given.
 
 import {
   type ConnectionState,
@@ -22,6 +21,7 @@ import { useBridge } from "./bridge.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
 import { CommandLine } from "./ConnectScreen.tsx";
 import { ChevronIcon, CloseIcon, MachineIcon } from "./icons.tsx";
+import { MACHINES_WORDS } from "./setup/machine-words.ts";
 
 /** The device session that engine ended: revoked there, or unused for 30 days. */
 const SESSION_ENDED = "DEVICE_SESSION_ENDED";
@@ -30,22 +30,21 @@ const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** The words of the design, with this computer said as the rail says it ("this Mac", "this PC"). */
 export const OTHER_WORDS = {
-  wayIn: "Bots on another computer?",
+  wayIn: "Bots on another machine?",
   wayInLine: (here: string) => `Use ${here} to work with them.`,
   /** The way in once one is remembered and the app is back on this computer. */
   remembered: (name: string) => `Bots on ${name}`,
   connect: "Connect",
-  title: "Connect to another computer",
-  lede: "Paste the setup code from the computer your bots run on.",
+  title: "Connect to another machine",
+  lede: "Paste the setup code from the machine your bots run on.",
   field: "Setup code",
   paste: "Paste",
   leadsTo: (host: string) => `It leads to ${host}, over an encrypted connection.`,
   leadsHere: (host: string, here: string) => `It leads to ${host}, on ${here}.`,
   where: "Where do I get one?",
-  openThere: "Clawtrate is open on that computer",
+  openThere: "Clawtrate is open on that machine",
   openThereLine: "There: Settings, Machines, Connect a phone, then Copy code.",
   noWindow: "It runs there with no window",
-  forget: (name: string) => `Forget ${name}…`,
   phones: "Phones and other apps",
   phone: "Connect a phone",
   phoneLine: (name: string) => `Makes a setup code for ${name}.`,
@@ -66,14 +65,10 @@ export const OTHER_WORDS = {
   endedLine:
     "It was removed there, or went unused for 30 days. To use it again, paste a new setup code.",
   pasteCode: "Paste a setup code",
-  forgetTitle: (name: string) => `Forget ${name}?`,
-  forgetLine: (here: string) => `${sentence(here)} will need a new setup code to connect again.`,
-  forgetChoice: "Forget",
-  cancel: "Cancel",
   problems: {
     invalid: "That isn't a setup code Clawtrate can use.",
-    expired: "This code has expired. Make a new one on that computer.",
-    used: "This code couldn't be used. It may have been used already. Make a new one on that computer.",
+    expired: "This code has expired. Make a new one on that machine.",
+    used: "This code couldn't be used. It may have been used already. Make a new one on that machine.",
     phone: "Clawtrate couldn't make a code.",
   },
   unreachable: (name: string, here: string) => `Could not reach ${name} from ${here}.`,
@@ -467,9 +462,24 @@ export function CantReachCard({ other, cover = false }: { other: OtherComputer; 
   );
 }
 
-/** Panel 6: that engine let this computer go; a new link brings it back. `cover` as above. */
-export function EndedCard({ other, cover = false }: { other: OtherComputer; cover?: boolean }) {
+/**
+ * Panel 8: that engine let this computer go. A machine added over SSH (`ssh`) connects again by
+ * itself while it is the one in use (`again`); one added with a code takes a new code. `cover` as
+ * above.
+ */
+export function EndedCard({
+  other,
+  cover = false,
+  ssh = false,
+  again = true,
+}: {
+  other: Pick<OtherComputer, "name" | "here">;
+  cover?: boolean;
+  ssh?: boolean;
+  again?: boolean;
+}) {
   const main = useFocusOnShow(cover);
+  const bridge = useBridge();
   const open = useOpenOtherComputer();
   return (
     <div className="facts settings-card" data-testid="other-ended">
@@ -478,20 +488,22 @@ export function EndedCard({ other, cover = false }: { other: OtherComputer; cove
           <span className="settings-card-title other-wrap">
             {OTHER_WORDS.ended(other.here, other.name)}
           </span>
-          <small>{OTHER_WORDS.endedLine}</small>
+          <small>{ssh ? MACHINES_WORDS.endedLine : OTHER_WORDS.endedLine}</small>
         </span>
       </div>
-      <div className="settings-card-row other-actions">
-        <button
-          type="button"
-          className="button"
-          data-variant="primary"
-          ref={main}
-          onClick={() => open()}
-        >
-          {OTHER_WORDS.pasteCode}
-        </button>
-      </div>
+      {again && (
+        <div className="settings-card-row other-actions">
+          <button
+            type="button"
+            className="button"
+            data-variant="primary"
+            ref={main}
+            onClick={() => (ssh ? void bridge.send({ type: "machineConnectAgain" }) : open())}
+          >
+            {ssh ? MACHINES_WORDS.connectAgain : OTHER_WORDS.pasteCode}
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -543,48 +555,6 @@ export function OtherPhone({ other }: { other: OtherComputer }) {
   );
 }
 
-/** Forget asks first, in the design's words; Forget revokes this computer there, then lets go here. */
-export function ForgetDialog({ other, onClose }: { other: OtherComputer; onClose: () => void }) {
-  const bridge = useBridge();
-  const [busy, setBusy] = useState(false);
-  const cancel = useRef<HTMLButtonElement>(null);
-  return (
-    <Dialog
-      kind="confirm"
-      labelledBy="other-forget-title"
-      describedBy="other-forget-line"
-      onClose={onClose}
-      testId="other-forget"
-      role="alertdialog"
-    >
-      <div className="b-confirm">
-        <h2 id="other-forget-title" tabIndex={-1}>
-          {OTHER_WORDS.forgetTitle(other.name)}
-        </h2>
-        <p id="other-forget-line">{OTHER_WORDS.forgetLine(other.here)}</p>
-        <div className="b-actions">
-          <button type="button" className="button" ref={cancel} data-b-focus onClick={onClose}>
-            {OTHER_WORDS.cancel}
-          </button>
-          <button
-            type="button"
-            className="button"
-            data-tone="danger"
-            aria-disabled={busy || undefined}
-            onClick={() => {
-              if (busy) return;
-              setBusy(true);
-              void bridge.send({ type: "otherComputerForget" }).finally(onClose);
-            }}
-          >
-            {OTHER_WORDS.forgetChoice}
-          </button>
-        </div>
-      </div>
-    </Dialog>
-  );
-}
-
 /**
  * Where a chat would be while the other computer's bots aren't there to show: it can't be reached
  * yet, or it let this computer go. The app's frame stays around it.
@@ -595,7 +565,7 @@ export function OtherComputerCover({ connection }: { connection: ConnectionState
     <div className="other-screen" data-testid="other-screen">
       <div className="other-screen-card">
         {otherState(connection) === "ended" ? (
-          <EndedCard other={other} cover />
+          <EndedCard other={other} cover ssh={connection.machine?.kept?.current === true} />
         ) : (
           <CantReachCard other={other} cover />
         )}

@@ -14,6 +14,7 @@ import { hostName } from "./devices/devices.ts";
 import { Refusal } from "./refusal.ts";
 import { rootRefused, rotateServiceLog, SERVICE_ENV } from "./service.ts";
 import type { ImportFrom } from "./import/work.ts";
+import type { TrashPlace } from "./bots/trash.ts";
 import type { Computer } from "./situation.ts";
 import type { LanSetUp } from "./lan/lan.ts";
 import { startEngine, type Engine } from "./start.ts";
@@ -157,6 +158,8 @@ export interface RunServeOptions {
   pushUrl?: string;
   /** `CLAWTRATE_ENGINE_PUSH_URL` is set but can't be used: said once, at the start. */
   pushUnusable?: true;
+  /** The person's Trash, where a bot deleted for good goes; without it, its folder is deleted. */
+  trash?: TrashPlace;
   stdout: Writable;
   /** The engine closes once it aborts. */
   stop: AbortSignal;
@@ -204,6 +207,7 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     ...(computer && { computer }),
     ...(pushUrl === undefined ? {} : { pushUrl }),
     ...(options.pushUnusable && { pushUnusable: true }),
+    ...(options.trash && { trash: options.trash }),
     log: (line) => void options.stdout.write(`${line}\n`),
   });
   const closed = new Promise<void>((resolve, reject) => {

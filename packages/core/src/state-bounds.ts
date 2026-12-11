@@ -9,6 +9,7 @@ import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { T3CodeView } from "./t3-code.ts";
 import type { T3CodeState } from "./t3-sign-in.ts";
 import type { OtherComputer } from "./other-computer.ts";
+import type { LanState, PhoneJoined } from "./phone-wifi.ts";
 import {
   MAX_MACHINE_RESULTS_CHARS,
   type KeptMachineState,
@@ -99,7 +100,7 @@ import {
   type StagedSetting,
 } from "./gateway-settings.ts";
 import {
-  MAX_ROUTINE_TEXT_CHARS,
+  MAX_ENGINE_ROUTINE_TEXT_BYTES,
   MAX_ROUTINES,
   MAX_ROUTINE_RUN_TEXT_CHARS,
   type Routine,
@@ -252,6 +253,7 @@ import type {
   ReadStamp,
   DiscoveryState,
   EngineAgent,
+  EngineImport,
   EngineLine,
   MessageReaction,
   PairingRequest,
@@ -838,6 +840,11 @@ const skillNote = object<SkillNote>()({
 });
 // The engine cuts a line's name to 100 characters and its path to 200.
 const engineLine = union<EngineLine, "kind">("kind")({
+  "fresh-start": object<Extract<EngineLine, { kind: "fresh-start" }>>()({
+    kind: ENUM,
+    product: ENUM,
+    at: NUMBER,
+  }),
   "skill-left": object<Extract<EngineLine, { kind: "skill-left" }>>()({
     kind: ENUM,
     reason: ENUM,
@@ -1049,6 +1056,8 @@ const connection = object<ConnectionState>()({
     payloadBytes: NUMBER,
     files: NUMBER,
   }),
+  lan: object<LanState>()({ on: FLAG, listening: FLAG, reason: ENUM, port: NUMBER }),
+  joined: object<PhoneJoined>()({ codeId: ID, deviceId: ID, name: NAME }),
 });
 const discovery = object<DiscoveryState>()({
   status: ENUM,
@@ -1933,7 +1942,7 @@ const routine = object<Routine>()({
   enabled: FLAG,
   schedule: routineSchedule,
   payload: ENUM,
-  text: text(MAX_ROUTINE_TEXT_CHARS),
+  text: text(MAX_ENGINE_ROUTINE_TEXT_BYTES),
   textCut: FLAG,
   canRecreate: FLAG,
   target: ENUM,
@@ -1947,6 +1956,7 @@ const routine = object<Routine>()({
   lastError: text(MAX_ROUTINE_RUN_TEXT_CHARS),
   lastTurn: ENUM,
   madeBy: ENUM,
+  pausedReason: ENUM,
   importedFrom: ENUM,
   runningAt: NUMBER,
   deleteAfterRun: FLAG,
@@ -2071,6 +2081,13 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       lastSignIn: ENUM,
     }),
   ),
+  engineImport: object<EngineImport>()({
+    id: ID,
+    product: ENUM,
+    bots: object<EngineImport["bots"]>()({ done: NUMBER, total: NUMBER }),
+    chats: object<EngineImport["chats"]>()({ done: NUMBER, total: NUMBER }),
+    messages: object<EngineImport["messages"]>()({ done: NUMBER }),
+  }),
   showChannelChats: FLAG,
   voiceChanges: NUMBER,
   showOtherToolSessions: FLAG,

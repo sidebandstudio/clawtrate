@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import type { ScriptStep } from "@clawtrate/agents";
 import {
   AttachmentStore,
-  GATEWAY_CHANGED_MESSAGE,
+  CHANGED_WHILE_CHOOSING,
   validateAttachmentMeta,
   withThreadLinks,
   type BridgeSession,
@@ -91,7 +91,7 @@ describe("unlinking a sent thread on the engine", () => {
     const stale = { ...stamp(me.client), target: stamp(me.client).target - 1 };
     await expect(
       session.apply({ type: "unlinkThread", key, messageId, taskId: bed, stamp: stale }),
-    ).rejects.toThrow(GATEWAY_CHANGED_MESSAGE);
+    ).rejects.toThrow(CHANGED_WHILE_CHOOSING);
     expect(sent(me, "message.unlink")).toEqual([]);
   });
 

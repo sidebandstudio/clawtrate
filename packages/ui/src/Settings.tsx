@@ -60,7 +60,7 @@ import {
 import { FullControlAsk, isFullRequest, notGranted } from "./FullControl.tsx";
 import { asksReadAtPlain } from "./access.ts";
 import { ASKS_READ_LINE, AsksReadNote, CommandLine, failureTitle } from "./ConnectScreen.tsx";
-import { gatewayRowName, gatewayTitle } from "./format.ts";
+import { gatewayRowName, gatewayTitle, machineName } from "./format.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { useForget } from "./forget.ts";
 import { thisComputer, ThisComputerStage } from "./this-computer.ts";
@@ -537,9 +537,9 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
         </span>
       </div>
       <InfoCard id="turn-limit-note">
-        At the limit Clawtrate asks the gateway to stop the turn, so it doesn&apos;t hang. Once the
-        gateway confirms, the turn ends with a note naming the limit. Send a message to pick up
-        where it left off. It applies to turns this device starts.
+        {engine
+          ? `At the limit Clawtrate stops the turn so it doesn't hang. The turn ends with a note naming the limit; send a message to pick up where it left off. It applies to every turn on ${machineName(state.connection)}, whichever device started it.`
+          : "At the limit Clawtrate asks the gateway to stop the turn, so it doesn't hang. Once the gateway confirms, the turn ends with a note naming the limit. Send a message to pick up where it left off. It applies to turns this device starts."}
       </InfoCard>
       {error && (
         <div className="form-error" role="alert">

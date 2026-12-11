@@ -804,6 +804,13 @@ export interface Shell {
 export type LanReason = "port-taken" | "no-certificate" | "failed";
 
 /**
+ * Why `lan.on` is refused when another program holds the local network's port: it does not move,
+ * since a device points at it. Here, so a client tells this refusal from the others by its words.
+ */
+export const lanPortTaken = (port: number): string =>
+  `Port ${port} is in use by another program; the engine keeps its local network port for its devices.`;
+
+/**
  * The engine on the local network. `on` as a person last set it, kept across restarts; `listening`
  * while its TLS listener is open. Only to the owner and to a device on the local network: `port`,
  * the one it keeps there once it had one; `addresses`, the computer's private IPv4 addresses while it
@@ -889,6 +896,15 @@ export interface DevicePaired {
   deviceId: string;
   name: string;
   pairedAt: number;
+}
+
+/**
+ * A bot deleted for good has gone: its id, and where its folder went, the person's Trash or
+ * deleted, as its `bot.purged` event says (none for a bot that had no folder).
+ */
+export interface BotPurged {
+  botId: string;
+  folder?: "trash" | "deleted";
 }
 
 /** The most characters of a device's name. */
@@ -998,6 +1014,11 @@ export type ServerFrame =
    * connected then reads `devices.list`.
    */
   | ({ t: "device.paired" } & DevicePaired)
+  /**
+   * A bot's purge has settled, sent to the connections `device.paired` goes to, before the shell
+   * that no longer lists the bot. Not kept: a client not connected then learns only that it went.
+   */
+  | ({ t: "bot.purged" } & BotPurged)
   | { t: "pong" };
 
 export class MalformedFrameError extends Error {

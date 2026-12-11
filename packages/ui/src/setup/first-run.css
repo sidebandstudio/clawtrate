@@ -547,3 +547,22 @@ h2.wbl-title {
   font-size: var(--text-sm);
   color: var(--danger);
 }
+
+/* Bring your bots over: the bots found, a few faces stacked; dimmed until one agent is ready. */
+.bring-found[data-locked] {
+  opacity: 0.42;
+}
+
+.bring-stack {
+  display: flex;
+  flex: none;
+}
+
+.bring-stack > .creature {
+  width: 30px;
+  height: 30px;
+}
+
+.bring-stack > .creature + .creature {
+  margin-left: -9px;
+}

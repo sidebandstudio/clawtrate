@@ -18,10 +18,10 @@ export type OtherComputerCommand = Extract<
   }
 >;
 
-/** The computer a pasted link leads to, by its address; "that computer" for text that isn't one. */
+/** The machine a pasted link leads to, by its address; "that machine" for text that isn't one. */
 const nameOf = (text: string) => {
   const link = parseEngineLink(text);
-  return link === null ? "that computer" : computerOf(link.host);
+  return link === null ? "that machine" : computerOf(link.host);
 };
 
 /**
@@ -64,7 +64,7 @@ export async function answerOtherComputerCommand<C extends OtherComputerCommand>
       case "otherComputerForget":
         return (await computers.forget()) as Answer;
       default:
-        return (await computers.phoneCode()) as Answer;
+        return (await computers.phoneCode(command.retry === true)) as Answer;
     }
   } catch {
     // Nothing of the error: its words may be the engine's.

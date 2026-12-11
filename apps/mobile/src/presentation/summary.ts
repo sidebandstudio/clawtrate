@@ -226,15 +226,25 @@ export function noTasksBody(botName: string): string {
 export function listNote(
   bots: number,
   discovery: { status: string; error: string | null },
+  /** On the engine, its machine's name. */
+  on?: string,
 ): { title: string; body: string; state: "loading" | "failed" | "empty" } | null {
   if (bots > 0) return null;
+  const W = LIST_WORDS;
   if (discovery.status === "loading")
-    return { title: LIST_WORDS.loadingTitle, body: LIST_WORDS.loadingBody, state: "loading" };
+    return {
+      title: W.loadingTitle,
+      body: on === undefined ? W.loadingBody : `Loading the bots on ${on}.`,
+      state: "loading",
+    };
   if (discovery.status === "error")
     return {
-      title: LIST_WORDS.failedTitle,
-      body: discovery.error ?? LIST_WORDS.failedBody,
+      title: W.failedTitle,
+      body:
+        discovery.error ??
+        (on === undefined ? W.failedBody : `Couldn't load the bots and tasks on ${on}.`),
       state: "failed",
     };
-  return { title: LIST_WORDS.emptyTitle, body: LIST_WORDS.emptyBody, state: "empty" };
+  const empty = on === undefined ? W.emptyBody : `No bots on ${on} yet.`;
+  return { title: W.emptyTitle, body: empty, state: "empty" };
 }

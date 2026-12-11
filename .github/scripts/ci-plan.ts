@@ -1,0 +1,443 @@
+// Which of ci.yml's jobs a run needs, and whether the run as a whole passed.
+//
+//   node .github/scripts/ci-plan.ts            in ci.yml's changes job: the plan, to $GITHUB_OUTPUT
+//   node .github/scripts/ci-plan.ts [base]     anywhere else (`pnpm ci:plan`): this branch's plan as
+//                                              a pull request to `base`, origin/clawtrate-engine-v2
+//                                              unless named
+//   node .github/scripts/ci-plan.ts verdict    in ci.yml's check job: each job's result against the
+//                                              plan, from $NEEDS (`toJSON(needs)`)
+//
+// A job is skipped only when nothing it runs can be affected by the changed files. Where that is
+// not shown, the job runs: a path the plan does not recognise runs everything, and so does a diff
+// that cannot be computed. test/ci-plan.test.ts and the gate tests beside it hold each list to
+// what its job runs.
+import { execFileSync } from "node:child_process";
+import { appendFileSync, existsSync } from "node:fs";
+
+/** ci.yml's jobs besides `changes` and `check`, each with the changes job's output that switches it. */
+export const SWITCHES = {
+  lint: "lint",
+  typecheck: "typecheck",
+  test: "test",
+  "e2e-engine": "e2e-engine",
+  macos: "macos",
+  "visual-linux": "visual",
+  "scenario-check": "scenarios",
+  "engine-package": "engine",
+  windows: "windows",
+  keychain: "keychain",
+} as const;
+
+export type Switch = (typeof SWITCHES)[keyof typeof SWITCHES];
+/** Each switch, and `code`: whether anything but documentation changed. */
+export type Plan = Record<Switch | "code", boolean>;
+
+/** Files that change no test's outcome but the unit tests' (they read docs/parity.md). */
+const DOCS =
+  /^(docs\/|[^/]+\.md$|LICENSE$|\.github\/ISSUE_TEMPLATE\/|\.github\/pull_request_template\.md$)/;
+
+/**
+ * Everything at the top of the repository, as the plan knows it. A change anywhere else runs
+ * every job: nothing here says what it can affect.
+ */
+export const KNOWN = [
+  ".coderabbit.yaml",
+  ".gitattributes",
+  ".github",
+  ".gitignore",
+  ".npmrc",
+  ".prettierignore",
+  ".prettierrc.json",
+  "AGENTS.md",
+  "CONTRIBUTING.md",
+  "CREDITS.md",
+  "LICENSE",
+  "README.md",
+  "SECURITY.md",
+  "THIRD_PARTY_NOTICES.md",
+  "apps",
+  "assets",
+  "docs",
+  "e2e",
+  "e2e-engine",
+  "e2e-packaged",
+  "e2e-updates",
+  "eslint.config.js",
+  "package.json",
+  "packages",
+  "playwright.config.ts",
+  "playwright.engine.config.ts",
+  "playwright.packaged.config.ts",
+  "playwright.updates.config.ts",
+  "playwright.visual.config.ts",
+  "plugins",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "site",
+  "test",
+  "tools",
+  "tsconfig.base.json",
+  "tsconfig.json",
+  "visual",
+  "vitest.config.ts",
+];
+
+// The lists below are git pathspecs, read with :(glob).
+
+// The macos job runs on a pull request only when it changes one of MACOS_PATHS, the files the
+// job's steps use, or a Linux baseline that has a macOS twin (#392). A change that redraws a
+// picture in the macOS set redraws its Linux twin too, and the Linux job fails until that is
+// recorded, so the twin brings in the macos job. test/ci-macos-gate.test.ts checks the list
+// against the job's steps. Workspace packages under packages/ are left out, as they hold no macOS
+// code and the Linux and Windows jobs test them on every change, except the engine and the
+// packages it runs: `pnpm package:mac` bundles them into the app.
+export const MACOS_PATHS = [
+  ".github/workflows/ci.yml",
+  "package.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "vitest.config.ts",
+  "playwright.updates.config.ts",
+  "playwright.visual.config.ts",
+  "apps/desktop/package.json",
+  "apps/desktop/electron.vite.config.ts",
+  "apps/desktop/src/main/**",
+  "apps/desktop/src/preload/**",
+  "apps/desktop/src/setup/**",
+  "apps/desktop/src/host/runtime.ts",
+  "apps/desktop/src/host/engine-runtime.ts",
+  "apps/desktop/src/host/other-computer.ts",
+  "apps/desktop/src/host/machines.ts",
+  "apps/desktop/src/host/machine-socket.ts",
+  "apps/desktop/src/host/phone-wifi.ts",
+  "apps/desktop/src/engine/**",
+  "apps/desktop/src/web-host/setup-look.ts",
+  "apps/desktop/packaging/**",
+  "apps/desktop/resources/**",
+  "apps/desktop/test/update/**",
+  "apps/desktop/test/fixtures/local-gateway.ts",
+  "apps/desktop/test/fixtures/openclaw-outputs.ts",
+  "apps/desktop/test/settings-reader.test.ts",
+  "apps/desktop/test/local-prove.test.ts",
+  "apps/desktop/test/local-connect.test.ts",
+  "apps/desktop/test/setup-connect-boundaries.test.ts",
+  "apps/desktop/test/local-setup.test.ts",
+  "tools/dev-gateway/src/instance.ts",
+  "tools/dev-gateway/src/state-guard.ts",
+  "tools/dev-gateway/src/endpoint.ts",
+  "tools/brand/src/make-icons.ts",
+  "tools/brand/src/png.ts",
+  "assets/brand/logo.png",
+  "assets/brand/generated.json",
+  "e2e/ports.ts",
+  "e2e-updates/**",
+  "e2e-packaged/**",
+  "visual/fixture.ts",
+  "visual/shortcuts.visual.spec.ts",
+  "visual/search.visual.spec.ts",
+  "visual/messages.visual.spec.ts",
+  "visual/shell.visual.spec.ts",
+  "visual/baselines/darwin/**",
+  "packages/ui/package.json",
+  "packages/ui/src/styles/tokens.css",
+  "packages/engine/**",
+  "packages/agents/**",
+  "packages/import/**",
+  "packages/machines/**",
+];
+
+// The scenario check runs on a pull request only when it changes one of SCENARIOS_PATHS: the
+// development gateway, the files the check reaches outside it, the plugins it loads, the OpenClaw
+// pins, the root manifest, lockfile and workspace file, and ci.yml (#693). The app's own code
+// under packages/ and apps/ is left out: test/ci-scenarios-gate.test.ts checks the list against
+// the check's imports, and they reach none of it. packages/core/package.json pins the gateway
+// client and protocol, as the development gateway's own package.json does. The root package.json,
+// the lockfile and pnpm-workspace.yaml decide what the job installs, Playwright's Chromium among it.
+export const SCENARIOS_PATHS = [
+  ".github/workflows/ci.yml",
+  ".github/scripts/install-browser.sh",
+  "package.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "tools/dev-gateway/**",
+  "e2e/scenario-check.ts",
+  "e2e/global-setup.ts",
+  "e2e/ports.ts",
+  "e2e/run-record.ts",
+  "plugins/clawtrate-bots/**",
+  "plugins/clawtrate-computer/**",
+  "plugins/clawtrate-dev-signin/**",
+  "plugins/clawtrate-tool-rules/**",
+  "packages/core/package.json",
+];
+
+// The engine-package job runs on a pull request only when it changes one of ENGINE_PATHS: the
+// packaging script and the files it imports, the engine and the workspace packages it bundles,
+// the machines package whose macOS floor it holds Node.js to, the notices it ships, the install
+// script whose team it reads, and the root files it installs from. test/ci-engine-gate.test.ts
+// checks the list against the script's imports.
+export const ENGINE_PATHS = [
+  ".github/workflows/ci.yml",
+  ".npmrc",
+  "package.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "apps/desktop/packaging/**",
+  "apps/desktop/src/main/identity.ts",
+  "apps/desktop/src/main/carried-plugins.ts",
+  "apps/desktop/src/main/engine-package.ts",
+  "apps/desktop/src/main/update/**",
+  "site/install.sh",
+  "packages/engine/**",
+  "packages/agents/**",
+  "packages/import/**",
+  "packages/machines/**",
+];
+
+/** The iPhone app: ios.yml tests it. Nothing the desktop jobs run imports it. */
+export const MOBILE_PATHS = ["apps/mobile/**"];
+
+/** The engine and the packages only it uses. The screenshot fixture loads two of their files. */
+export const ENGINE_PACKAGE_PATHS = [
+  "packages/engine/**",
+  "packages/agents/**",
+  "packages/import/**",
+  "packages/machines/**",
+];
+
+/**
+ * The files of ENGINE_PACKAGE_PATHS that the screenshot tests' fixture loads (its engine wire, for
+ * the engine's own words), with the manifests that resolve them. test/ci-plan.test.ts walks the
+ * fixture's imports to hold this to what it reaches.
+ */
+export const VISUAL_ENGINE_PATHS = [
+  "packages/engine/package.json",
+  "packages/engine/src/wire/frames.ts",
+  "packages/agents/package.json",
+  "packages/agents/src/text.ts",
+];
+
+/** A git :(glob) pathspec as a test of one path: `**` crosses folders, `*` and `?` do not. */
+export function globMatcher(glob: string): (path: string) => boolean {
+  let source = "";
+  for (let i = 0; i < glob.length; i++) {
+    const char = glob[i]!;
+    if (glob.startsWith("**/", i)) {
+      source += "(?:.*/)?";
+      i += 2;
+    } else if (glob.startsWith("/**", i) && i + 3 === glob.length) {
+      source += "/.*";
+      i += 2;
+    } else if (char === "*") source += "[^/]*";
+    else if (char === "?") source += "[^/]";
+    else source += char.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
+  const pattern = new RegExp(`^${source}$`);
+  return (path) => pattern.test(path);
+}
+
+const anyOf = (globs: readonly string[]) => {
+  const tests = globs.map(globMatcher);
+  return (path: string) => tests.some((test) => test(path));
+};
+
+const inMacos = anyOf(MACOS_PATHS);
+const inScenarios = anyOf(SCENARIOS_PATHS);
+const inEngine = anyOf(ENGINE_PATHS);
+const inMobile = anyOf(MOBILE_PATHS);
+const inEnginePackages = anyOf(ENGINE_PACKAGE_PATHS);
+const inVisualEngine = anyOf(VISUAL_ENGINE_PATHS);
+
+export interface Run {
+  /** GITHUB_EVENT_NAME. */
+  event: string;
+  /** A pull request's or merge group's changed files; null when they could not be listed. */
+  files?: readonly string[] | null | undefined;
+  /** A run by hand's inputs. */
+  inputs?: { keychain?: boolean; macos?: boolean; visual?: boolean };
+  /** Whether a picture under visual/baselines/linux/, by its path from there, has a macOS twin. */
+  hasMacTwin?: (name: string) => boolean;
+}
+
+export interface Decision {
+  plan: Plan;
+  /** Why each switch is what it is, one line each. */
+  why: Record<keyof Plan, string>;
+}
+
+const OUTPUTS = ["code", ...Object.values(SWITCHES)] as (keyof Plan)[];
+
+function every(on: boolean, why: string): Decision {
+  const plan = {} as Plan;
+  const reasons = {} as Decision["why"];
+  for (const output of OUTPUTS) {
+    plan[output] = on;
+    reasons[output] = why;
+  }
+  // The Keychain check runs only when a run by hand asks for it.
+  plan.keychain = false;
+  reasons.keychain = "only a run by hand that asks for it";
+  return { plan, why: reasons };
+}
+
+/** The jobs a run needs. Pure: the files and the event in, each job's switch out. */
+export function plan(run: Run): Decision {
+  if (run.event === "workflow_dispatch") {
+    const inputs = run.inputs ?? {};
+    // A run by hand for the Keychain check alone runs no other end-to-end or packaging job.
+    const code = inputs.keychain !== true;
+    const decided = every(code, code ? "a run by hand" : "a run by hand for the Keychain check");
+    for (const output of ["lint", "typecheck", "test"] as const) {
+      decided.plan[output] = true;
+      decided.why[output] = "every run";
+    }
+    decided.plan.macos = code && inputs.macos === true;
+    decided.why.macos = `the run's macos input${code ? "" : ", and not the Keychain check alone"}`;
+    decided.plan.visual = code && inputs.visual !== false;
+    decided.why.visual = `the run's visual input${code ? "" : ", and not the Keychain check alone"}`;
+    decided.plan.keychain = inputs.keychain === true;
+    decided.why.keychain = "the run's keychain input";
+    return decided;
+  }
+  if (run.event !== "pull_request" && run.event !== "merge_group")
+    return every(true, run.event === "push" ? "a push" : `a ${run.event} run`);
+
+  const files = run.files;
+  if (files === null || files === undefined) return every(true, "the changed files are not known");
+  const code = files.filter((file) => !DOCS.test(file));
+  const unknown = code.find((file) => !KNOWN.includes(file.split("/")[0]!));
+  if (unknown !== undefined) return every(true, `${unknown}, which the plan does not know`);
+
+  const decided = every(false, "no change it can be affected by");
+  const set = (output: keyof Plan, file: string | undefined, why = file) => {
+    decided.plan[output] = file !== undefined;
+    if (file !== undefined) decided.why[output] = why!;
+  };
+  // The unit tests read docs/parity.md, so these run for every change.
+  for (const output of ["lint", "typecheck", "test"] as const) set(output, "", "every change");
+  set("code", code[0]);
+  // Jobs that test code run only when code changed.
+  set(
+    "macos",
+    code.find((file) => inMacos(file)) ??
+      code.find((file) => {
+        const name = /^visual\/baselines\/linux\/(.+)$/.exec(file)?.[1];
+        return name !== undefined && (run.hasMacTwin?.(name) ?? true);
+      }),
+  );
+  set(
+    "scenarios",
+    code.find((file) => inScenarios(file)),
+  );
+  set(
+    "engine",
+    code.find((file) => inEngine(file)),
+  );
+  // The desktop app, its engine's suite and the Windows job import nothing of the iPhone app.
+  const desktop = code.find((file) => !inMobile(file));
+  set("e2e-engine", desktop);
+  set("windows", desktop);
+  // The screenshot fixture loads only VISUAL_ENGINE_PATHS of the engine's packages.
+  set(
+    "visual",
+    code.find((file) => !inMobile(file) && (!inEnginePackages(file) || inVisualEngine(file))),
+  );
+  return decided;
+}
+
+type Needs = Record<string, { result: string; outputs?: Record<string, string> }>;
+
+/**
+ * Whether a run passed: the plan finished, and every job either succeeded or was skipped because
+ * the plan said it was not needed. A failed or cancelled job fails it, and so does one skipped
+ * that the plan wanted, one the plan does not know and one missing from `needs`.
+ */
+export function verdict(needs: Needs): { passed: boolean; lines: string[] } {
+  const lines: string[] = [];
+  let passed = true;
+  const fail = (line: string) => {
+    passed = false;
+    lines.push(`FAIL ${line}`);
+  };
+  const changes = needs.changes;
+  if (changes?.result !== "success") fail(`changes: ${changes?.result ?? "missing"}`);
+  else lines.push("ok   changes: success");
+  for (const job of Object.keys(SWITCHES))
+    if (!(job in needs)) fail(`${job}: not among the jobs check needs`);
+  for (const [job, { result }] of Object.entries(needs)) {
+    if (job === "changes") continue;
+    const output = (SWITCHES as Record<string, Switch>)[job];
+    if (output === undefined) {
+      fail(`${job}: ${result}, a job the plan does not know`);
+      continue;
+    }
+    const wanted = changes?.outputs?.[output] === "true";
+    if (result === "success") lines.push(`ok   ${job}: success`);
+    else if (result === "skipped" && changes?.result === "success" && !wanted)
+      lines.push(`ok   ${job}: skipped, not needed`);
+    else fail(`${job}: ${result}${result === "skipped" ? ", though the plan needed it" : ""}`);
+  }
+  return { passed, lines };
+}
+
+/** The changed files from `base` to `head`, as a pull request's; null when git cannot say. */
+function changed(base: string, head: string): string[] | null {
+  try {
+    // Without rename detection a file moved into docs/ also lists the path it left.
+    const out = execFileSync("git", ["diff", "--name-only", "--no-renames", `${base}...${head}`], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    return out.split("\n").filter(Boolean);
+  } catch {
+    return null;
+  }
+}
+
+function print(decided: Decision, files: readonly string[] | null | undefined): void {
+  if (files)
+    console.log(`${files.length} changed files:\n${files.map((f) => `  ${f}`).join("\n")}`);
+  for (const output of OUTPUTS)
+    console.log(
+      `${output.padEnd(10)} ${decided.plan[output] ? "runs   " : "skipped"}  ${decided.why[output]}`,
+    );
+}
+
+function main(args: string[]): void {
+  const env = process.env;
+  if (args[0] === "verdict") {
+    const { passed, lines } = verdict(JSON.parse(env.NEEDS ?? "{}") as Needs);
+    for (const line of lines) console.log(line);
+    if (!passed) process.exitCode = 1;
+    return;
+  }
+  if (env.GITHUB_ACTIONS !== "true") {
+    const files = changed(args[0] ?? "origin/clawtrate-engine-v2", "HEAD");
+    print(plan({ event: "pull_request", files, hasMacTwin: macTwin }), files);
+    return;
+  }
+  const event = env.GITHUB_EVENT_NAME ?? "";
+  const files =
+    event === "pull_request"
+      ? changed(`origin/${env.BASE}`, "HEAD")
+      : event === "merge_group"
+        ? changed(env.MERGE_GROUP_BASE ?? "", env.MERGE_GROUP_HEAD ?? "")
+        : undefined;
+  const decided = plan({
+    event,
+    files,
+    inputs: {
+      keychain: env.KEYCHAIN_ONLY === "true",
+      macos: env.MACOS_INPUT === "true",
+      visual: env.VISUAL_INPUT !== "false",
+    },
+    hasMacTwin: macTwin,
+  });
+  print(decided, files);
+  for (const output of OUTPUTS)
+    appendFileSync(env.GITHUB_OUTPUT!, `${output}=${decided.plan[output]}\n`);
+}
+
+const macTwin = (name: string) => existsSync(`visual/baselines/darwin/${name}`);
+
+if (import.meta.main) main(process.argv.slice(2));

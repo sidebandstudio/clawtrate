@@ -1,0 +1,4 @@
+- status
+- main:
+  - heading "Clawtrate" [level=1]
+  - status: Starting Clawtrate on this Mac…

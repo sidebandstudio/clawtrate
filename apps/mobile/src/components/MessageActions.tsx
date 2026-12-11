@@ -179,7 +179,7 @@ export function useMessageActions({
   opened: GatewayStamp;
   covered: boolean;
 }) {
-  const { client, drafts, redact, redactExcerpt, send } = useRuntime();
+  const { client, drafts, redact, redactExcerpt, send, engine } = useRuntime();
   const { scheme } = useTheme();
   const scrolls = useRef(0);
   // Where the chat is now, for a sheet whose choice comes later; whether it is still here; and
@@ -356,6 +356,7 @@ export function useMessageActions({
         if (!current()) return null;
         try {
           const reads = {
+            engine,
             read: (itemId: string) =>
               send({
                 type: "readHistoryItem",

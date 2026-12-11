@@ -570,6 +570,27 @@ describe("joining an engine by its link", () => {
     }
   });
 
+  it("keeps the machine in use while another machine's code doesn't connect: nothing is forgotten on the way", async () => {
+    const first = codes();
+    const used = await newLink();
+    expect(await redeem(first.setup, used)).toBe("paired");
+    host.session = first.joined[0]!;
+    const { startRuntime, shownRuntime } = await import("../src/runtime.ts");
+    const runtime = startRuntime();
+    try {
+      await whenState(runtime.client.store, (state) => state.connection.status === "connected");
+      expect(await review(runtime.setupCodes!, used).redeem()).toBe("code-refused");
+      expect(shownRuntime.get()).toBe(runtime);
+      expect(host.session?.id).toBe(first.joined[0]!.id);
+      expect(runtime.client.state.connection.status).toBe("connected");
+      expect((await devices()).map((device) => device.id)).toContain(first.joined[0]!.id);
+    } finally {
+      runtime.client.stop();
+      host.opened = [];
+      vi.resetModules();
+    }
+  });
+
   it("says a used code couldn't be used, and a code held past its life has expired", async () => {
     const link = await newLink();
     expect(await redeem(codes().setup, link)).toBe("paired");

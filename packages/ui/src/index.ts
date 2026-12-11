@@ -4,6 +4,7 @@ import "./styles/tokens.css";
 import "./styles/app.css";
 import "./styles/conversation.css";
 import "./styles/other-computer.css";
+import "./styles/phone-sheet.css";
 
 export { App } from "./App.tsx";
 export { Presence } from "./Avatar.tsx";
