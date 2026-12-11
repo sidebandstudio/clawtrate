@@ -71,7 +71,7 @@ const cases: Array<[DesktopUpdateState, string, string[], boolean]> = [
   ],
   [
     { kind: "downloading", version: "1.1.0", received: 12_345_678, expected: 98_765_432 },
-    "Downloading Clawtrate 1.1.0… 11.8 MB of 94.2 MB",
+    "Downloading Clawtrate 1.1.0… 11.7 MB of 94.2 MB",
     [],
     true,
   ],
@@ -225,10 +225,16 @@ it("F-231: announces download milestones while the line says how much has arrive
   const line = (received: number) =>
     render({ kind: "downloading", version: "2.0.0", received, expected: 98_765_432 }).html;
   expect(line(0)).toContain("Downloading Clawtrate 2.0.0… 0.0 MB of 94.2 MB");
-  expect(line(12_345_678)).toContain("11.8 MB of 94.2 MB");
+  expect(line(12_345_678)).toContain("11.7 MB of 94.2 MB");
   expect(line(12_400_000)).toContain("11.8 MB of 94.2 MB");
   expect(line(12_500_000)).toContain("11.9 MB of 94.2 MB");
   expect(line(12_345_678)).not.toContain("bytes");
+  // Short of its last byte, it never reads as its whole size (or more).
+  expect(line(98_765_431)).toContain("94.1 MB of 94.2 MB");
+  const whole = 120 * 1_048_576;
+  expect(
+    render({ kind: "downloading", version: "2.0.0", received: whole - 1, expected: whole }).html,
+  ).toContain("119.9 MB of 120.0 MB");
   for (const bytes of [1000, 1001]) {
     const html = download(bytes);
     const checking = "Checking the downloaded update for Clawtrate 2.0.0…";

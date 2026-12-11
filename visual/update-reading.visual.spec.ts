@@ -202,7 +202,7 @@ test("F-231 F-030: Settings and the sidebar keep the latest revision across reop
       version: "2.0.0",
     }),
   );
-  await expect(page.getByTestId("update-line")).toContainText("113.5 MB of 953.7 MB");
+  await expect(page.getByTestId("update-line")).toContainText("113.4 MB of 953.7 MB");
   await expect(radio).toBeFocused();
   expect(await page.evaluate(() => window.updateProbe.mutations)).toBe(0);
   await page.keyboard.press("ArrowRight");
