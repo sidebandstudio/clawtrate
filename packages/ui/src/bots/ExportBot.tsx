@@ -79,12 +79,15 @@ export function ExportBot({
   bot,
   accounts,
   version,
+  on,
   onClose,
 }: {
   bot: { id: string; name: string };
   accounts: GatewayAccount[];
   /** This app's version, for the file's `writtenBy`. */
   version: string;
+  /** On the engine, the machine the bot lives on. */
+  on?: string | undefined;
   onClose: () => void;
 }) {
   const bridge = useBridge();
@@ -200,7 +203,11 @@ export function ExportBot({
   let body: ReactNode;
   let foot: ReactNode;
   if (phase.at === "reading") {
-    body = <Wait>Reading {bot.name} from the gateway…</Wait>;
+    body = (
+      <Wait>
+        Reading {bot.name} from {on ?? "the gateway"}…
+      </Wait>
+    );
     foot = (
       <div className="b-actions b-delete-actions">
         <button type="button" className="button" data-variant="quiet" onClick={close}>
@@ -367,7 +374,7 @@ export function ExportBot({
           disabled={busy}
           onClick={() => load({ key: shownBytesKey(read, [...chosen]) })}
         >
-          Reload from gateway
+          Reload from {on ?? "gateway"}
         </button>
         <button
           type="button"

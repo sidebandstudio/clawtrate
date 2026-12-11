@@ -94,11 +94,17 @@ export function stopAndArchiveQuestion(title: string, botName: string): TaskQues
 }
 
 /** The question before deleting a task (F-278); `active` when its run is stopped first. */
-export function deleteQuestion(title: string, botName: string, active: boolean): TaskQuestion {
+export function deleteQuestion(
+  title: string,
+  botName: string,
+  active: boolean,
+  /** On the engine, the machine the task is on. */
+  on?: string,
+): TaskQuestion {
   return {
     title: `Delete “${title}”?`,
     body: [
-      `This removes the task and its conversation from the gateway. It can't be undone. What ${botName} saved to memory during it stays.`,
+      `This removes the task and its conversation from ${on ?? "the gateway"}. It can't be undone. What ${botName} saved to memory during it stays.`,
       ...(active ? ["Its run is stopped first."] : []),
     ],
     confirm: "Delete",

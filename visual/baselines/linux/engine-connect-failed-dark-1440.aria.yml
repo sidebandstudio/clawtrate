@@ -1,0 +1,7 @@
+- status
+- main:
+  - heading "Clawtrate" [level=1]
+  - region "Couldn't start Clawtrate":
+    - heading "Couldn't start Clawtrate" [level=2]
+    - paragraph: Press Try again.
+    - button "Try again"

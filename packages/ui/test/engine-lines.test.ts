@@ -59,7 +59,7 @@ describe("the words of the engine's lines", () => {
   });
 
   it("gives nothing for a kind it doesn't know", () => {
-    expect(engineLineWords({ kind: "fresh-start" } as unknown as EngineLine, "Ada")).toBeNull();
+    expect(engineLineWords({ kind: "made-up" } as unknown as EngineLine, "Ada")).toBeNull();
   });
 
   it("is plain enough for the phone: no React, no DOM, no declare fields", () => {

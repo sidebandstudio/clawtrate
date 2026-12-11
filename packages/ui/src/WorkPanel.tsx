@@ -19,7 +19,7 @@ import { HeroText } from "./bots/InPlace.tsx";
 import { TaskNotificationsRow } from "./bots/NotificationsRow.tsx";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { botListStamp, editStamp, type ShownStamp } from "./stamp.ts";
-import { stampTime } from "./format.ts";
+import { engineMachine, stampTime } from "./format.ts";
 import { CloseIcon } from "./icons.tsx";
 import { taskIdentity, taskNotifyTarget } from "./notify.ts";
 import { BotSettingsWithUsage } from "./usage/BotUsage.tsx";
@@ -321,6 +321,7 @@ export function WorkPanel({
                 bot={bot}
                 stamp={gatewayStamp(connection)}
                 canSave={canEditPicture}
+                on={engineMachine(connection)}
                 onClose={() => {
                   const token = pictureSession.token;
                   setPictureSession((open) => (open?.token === token ? null : open));

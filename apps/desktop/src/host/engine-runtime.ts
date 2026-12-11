@@ -32,12 +32,14 @@ const HOST_ONLY: ReadonlySet<BridgeCommand["type"]> = new Set(["connect", "disco
 /**
  * A window's session of `client`, which refuses what only the host chooses. `ownRetry`: the client
  * reconnects by itself, so a window's retry dials; otherwise the host brings it back, and a
- * window's retry dials nothing.
+ * window's retry asks the host to (`hostRetry`).
  */
 export function windowSession(
   client: EngineClient,
   policy: BridgePolicy,
   ownRetry: boolean,
+  /** Where the host brings the client back: a window's retry asks it. */
+  hostRetry?: () => void,
 ): BridgeSession {
   const session = createEngineSession(client, policy);
   return {
@@ -46,6 +48,7 @@ export function windowSession(
       if (HOST_ONLY.has(command.type)) return Promise.reject(new NotAvailable());
       if (command.type !== "retry") return session.apply(command);
       if (ownRetry) client.retry();
+      else hostRetry?.();
       return Promise.resolve(undefined as never);
     },
   };
@@ -89,8 +92,14 @@ export async function startEngineRuntime(
   else {
     // The owner's secret lives only in this process: the engine and its client are both here.
     const ownerSecret = randomBytes(32).toString("base64url");
-    const { home, agents, env } = given as Exclude<typeof given, { port: number }>;
-    engine = await startEngine({ home, ownerSecret, agents, env });
+    const { home, agents, env, importFrom } = given as Exclude<typeof given, { port: number }>;
+    engine = await startEngine({
+      home,
+      ownerSecret,
+      agents,
+      env,
+      ...(importFrom === undefined ? {} : { importFrom }),
+    });
     listening = { port: engine.port, ownerSecret, engineId: engine.engineId };
   }
   const client = createEngineClient({
@@ -101,6 +110,14 @@ export async function startEngineRuntime(
     // The composer checks a message against the limits its store below holds files to.
     fileLimits: ENGINE_SEND_LIMITS,
   });
+  // The latest phone or app that joined with a code, for Connect a phone's sheet: the engine says
+  // it by the code's id, never the code. Followed while the client is.
+  const unfollowJoined = client.onDevicePaired(({ codeId, deviceId, name }) =>
+    client.store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, joined: { codeId, deviceId, name } },
+    })),
+  );
   /** Connects to `next` with its secret, and keeps the client there only if that engine answers. */
   const attach = async (next: typeof listening) => {
     await client.connect({ url: engineUrl(next.port), token: next.ownerSecret });
@@ -122,6 +139,7 @@ export async function startEngineRuntime(
   try {
     await attach(listening);
   } catch (error) {
+    unfollowJoined();
     client.stop();
     await engine?.close();
     throw error;
@@ -142,6 +160,7 @@ export async function startEngineRuntime(
       version: APP_VERSION,
       deviceName: options.displayName,
       devGateway: null,
+      engine: true,
     },
     // The engine's file limits and words: the desktop window and the web host on the engine both
     // hold their files here.
@@ -149,12 +168,14 @@ export async function startEngineRuntime(
       devGateway: null,
       attachments: new AttachmentStore({ newId: randomUUID, ...ENGINE_ATTACHMENTS }),
     },
-    // The host brings the client back to an engine it started itself; a window's retry dials nothing.
-    session: (policy) => windowSession(client, policy, attached === null),
+    // The client reconnects to an engine of this process by itself; to one the host started, a
+    // window's retry asks the host.
+    session: (policy) => windowSession(client, policy, attached === null, attached?.retry),
     handedFile: (stamp, taskId, fileId) => handedForSave(client, stamp, taskId, fileId),
     reattach: attach,
     detach,
     async stop() {
+      unfollowJoined();
       client.stop();
       await engine?.close();
     },

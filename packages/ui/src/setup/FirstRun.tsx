@@ -4,6 +4,7 @@
 // sign-in there, of which the page reads nothing. Ready comes only from the engine's look. One row
 // is open at a time; after Set up both, the next opens once the first is Ready.
 import {
+  defaultAvatar,
   firstChoice,
   type AgentInstallEnd,
   type EngineAgent,
@@ -14,6 +15,9 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { AgentLogo } from "../AgentLogo.tsx";
 import { ENGINE_AGENT_LOGOS } from "../agent-logos.ts";
 import { Creature } from "../Avatar.tsx";
+import { FolderNote } from "../import/BringBotsOver.tsx";
+import { foundByProduct, type ChosenNote, type Found } from "../import/run.ts";
+import { BRING_WORDS as B, foundWords } from "../import/words.ts";
 import { useBridge } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { copyText } from "../clipboard.ts";
@@ -389,6 +393,10 @@ export function FirstRun({
   first = true,
   opened = null,
   machine = null,
+  found = null,
+  onBringOver = () => {},
+  onChooseFolder,
+  folderNote = null,
   onStart,
   onClose,
 }: {
@@ -410,6 +418,13 @@ export function FirstRun({
    * Clawtrate change it (`lingerCommand`).
    */
   machine?: { lingerCommand: string | null } | null;
+  /** What the engine found to bring over, once it has looked. */
+  found?: Found | null;
+  onBringOver?: () => void;
+  /** Choose folder, on this Mac's engine only, when its OpenClaw has no bots. */
+  onChooseFolder?: (() => void) | undefined;
+  /** What the last folder chosen brought instead of bots. */
+  folderNote?: ChosenNote | null;
   onStart: () => void;
   onClose: () => void;
 }) {
@@ -493,6 +508,65 @@ export function FirstRun({
   const lead = ready
     ? null
     : (open ?? agents.find((each) => each.state !== "looking" && each.state !== "ready")?.agent);
+
+  // Bring your bots over: shown when bots are found; also when OpenClaw there has none, on a
+  // machine's ready page or with Choose folder on this Mac. It opens once one agent is ready.
+  // While it looks again, what it found before stays.
+  const looked = found != null && found.status !== "idle" ? found : null;
+  const byProduct = looked === null ? [] : foundByProduct(looked);
+  const foundBots = byProduct.reduce((total, each) => total + each.bots, 0);
+  const emptyOpenClaw =
+    (machine !== null || onChooseFolder !== undefined) &&
+    foundBots === 0 &&
+    looked !== null &&
+    looked.homes.some((home) => home.product === "openclaw" && home.bots?.length === 0);
+  /** Bots found make Bring them over the main button, once one agent is ready. */
+  const bringLeads = first && ready && foundBots > 0;
+  const faces = (found?.homes ?? [])
+    .flatMap((home) => home.bots?.filter((bot) => !bot.before) ?? [])
+    .slice(0, 3);
+  const bring = (foundBots > 0 || emptyOpenClaw) && (
+    <>
+      <div className="fr-part">
+        <h3>{B.title}</h3>
+        {!ready && <span className="fr-note">{B.afterOneIsReady}</span>}
+      </div>
+      <div className="fr-card bring-found" data-locked={ready ? undefined : ""}>
+        <div className="fr-row" data-testid="bring-found">
+          {foundBots > 0 && (
+            <span className="bring-stack" aria-hidden="true">
+              {faces.map((bot) => (
+                <Creature key={bot.source} choice={defaultAvatar(bot.source)} />
+              ))}
+            </span>
+          )}
+          <div className="fr-grow">
+            <p className="fr-name">
+              {foundBots === 0
+                ? B.noneFoundOn(computer)
+                : machine !== null
+                  ? `${foundWords(byProduct)} on ${computer}`
+                  : foundWords(byProduct)}
+            </p>
+            {foundBots > 0 && (machine !== null || ready) && (
+              <p className="fr-line">{machine !== null ? B.comeOverOn(computer) : B.copiesHere}</p>
+            )}
+            {foundBots === 0 && onChooseFolder && <FolderNote note={folderNote} />}
+          </div>
+          {ready && foundBots > 0 && (
+            <Button primary={bringLeads} onClick={onBringOver}>
+              {B.bringThemOver}
+            </Button>
+          )}
+          {ready && foundBots === 0 && onChooseFolder && (
+            <Button primary={false} onClick={onChooseFolder}>
+              {B.chooseFolder}
+            </Button>
+          )}
+        </div>
+      </div>
+    </>
+  );
 
   const plan = (agent: EngineAgentKind) =>
     accounts.find((each) => each.id === `${agent}:${agent}`)?.title ?? AGENT_FACTS[agent].plan;
@@ -782,8 +856,9 @@ export function FirstRun({
           )}
         </div>
         <ul className="fr-card">{agents.map(rowOf)}</ul>
+        {bring}
         <div className="fr-foot">
-          {!first ? null : ready ? (
+          {!first ? null : bringLeads ? null : ready ? (
             <p className="fr-line">{W.set}</p>
           ) : (
             <button type="button" className="fr-quiet" onClick={onClose}>
@@ -791,15 +866,22 @@ export function FirstRun({
             </button>
           )}
           <span className="fr-sp" />
-          <button
-            type="button"
-            className="button"
-            data-variant="primary"
-            disabled={first && !ready}
-            onClick={first ? onStart : onClose}
-          >
-            {first ? W.start : W.done}
-          </button>
+          {/* Someone who came to move bots: Start is a quiet Make a new bot beside Bring them over. */}
+          {first && bringLeads ? (
+            <button type="button" className="fr-quiet" onClick={onStart}>
+              {B.makeANewBot}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="button"
+              data-variant="primary"
+              disabled={first && !ready}
+              onClick={first ? onStart : onClose}
+            >
+              {first ? W.start : W.done}
+            </button>
+          )}
         </div>
       </div>
     </Dialog>

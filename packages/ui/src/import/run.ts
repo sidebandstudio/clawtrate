@@ -1,0 +1,341 @@
+// Bringing bots over, without React's drawing: what the engine found, what each bot runs on, and
+// the run itself, held by the shell so it carries on after the sheet is closed. The engine takes one
+// agent a run, so bots on two agents go over as two runs, one after the other.
+import type {
+  ClawtrateBridge,
+  EngineAgent,
+  EngineAgentKind,
+  EngineImport,
+  ImportBotPreview,
+  ImportHome,
+  ImportProduct,
+  ImportResult,
+} from "@clawtrate/core";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { BRING_WORDS, leftGroups } from "./words.ts";
+
+/** A home the engine found, with its bots once read; `bots` is null for one it couldn't read. */
+export type FoundHome = {
+  id: string;
+  product: ImportProduct;
+  /** Its folder's name, which names a home that isn't its product's default. */
+  name: string;
+  bots: ImportBotPreview[] | null;
+  /** Why it can't be read, when the engine says. */
+  why?: "folder" | "settings";
+  /** A folder the person chose, which goes with each call about it. */
+  path?: string;
+};
+
+export type Found = { status: "idle" | "looking" | "ready"; homes: FoundHome[] };
+
+/** The agents' order, as the screens list them. */
+const ORDER: readonly EngineAgentKind[] = ["claude", "codex"];
+
+/** The agents signed in on the engine's computer, in order. */
+export const readyAgents = (agents: readonly EngineAgent[]): EngineAgentKind[] =>
+  ORDER.filter((agent) => agents.some((each) => each.agent === agent && each.state === "ready"));
+
+/**
+ * What a bot runs on, chosen for the person: its old model's maker decides (OpenAI's to Codex,
+ * Anthropic's to Claude Code) when that agent is signed in here, else the first one that is.
+ */
+export function runsOn(
+  model: string | undefined,
+  ready: readonly EngineAgentKind[],
+): EngineAgentKind | null {
+  const named = model?.toLowerCase() ?? "";
+  const maker: EngineAgentKind | null = /openai|gpt|codex|^o\d/.test(named)
+    ? "codex"
+    : /anthropic|claude|opus|sonnet|haiku/.test(named)
+      ? "claude"
+      : null;
+  if (maker !== null && ready.includes(maker)) return maker;
+  return ready[0] ?? null;
+}
+
+/** Whether a bot is ticked at first: every new one, and one already here only with something new. */
+export function tickedAtFirst(bot: ImportBotPreview): boolean {
+  if (!bot.before) return true;
+  const since = bot.new;
+  return since !== undefined && since.chats + since.skills + since.schedules + since.files > 0;
+}
+
+/** The homes' bots the first run counts, by product: readable homes only, zeros left out. */
+export function foundByProduct(found: Found): { product: ImportProduct; bots: number }[] {
+  const by = new Map<ImportProduct, number>();
+  for (const home of found.homes) {
+    const count = home.bots?.filter((bot) => !bot.before).length ?? 0;
+    if (count > 0) by.set(home.product, (by.get(home.product) ?? 0) + count);
+  }
+  return [...by].map(([product, bots]) => ({ product, bots }));
+}
+
+/** A home listed, then its bots read: none when it can't be read, saying why when the engine does. */
+async function previewed(
+  bridge: ClawtrateBridge,
+  home: ImportHome,
+  path?: string,
+): Promise<FoundHome> {
+  const { id, product, name, readable, why } = home;
+  const at = { id, product, name, ...(path === undefined ? {} : { path }) };
+  if (!readable) return { ...at, bots: null, ...(why === undefined ? {} : { why }) };
+  try {
+    const preview = await bridge.invoke({
+      type: "importPreview",
+      home: id,
+      ...(path === undefined ? {} : { path }),
+    });
+    return { ...at, bots: preview.bots };
+  } catch {
+    return { ...at, bots: null };
+  }
+}
+
+/** What a chosen folder that brought nothing says under Choose folder. */
+export type ChosenNote = "refused" | "empty";
+
+/**
+ * Reads what the engine found once `enabled`, and again on `again`, with the folders the person
+ * chose (`choose`), each read again as found ones are; one the engine refuses is not kept.
+ */
+export function useFound(bridge: ClawtrateBridge, enabled: boolean) {
+  const [found, setFound] = useState<Found>({ status: "idle", homes: [] });
+  const reads = useRef(0);
+  const chosen = useRef<string[]>([]);
+  const read = useCallback(async () => {
+    const at = ++reads.current;
+    let homes: FoundHome[] = [];
+    try {
+      const listed = await bridge.invoke({ type: "importHomes" });
+      homes = await Promise.all(listed.map((home) => previewed(bridge, home)));
+    } catch {
+      // Nowhere to look, or no answer: nothing found.
+    }
+    for (const path of chosen.current) {
+      try {
+        const [home] = await bridge.invoke({ type: "importHomes", path });
+        if (home !== undefined && !homes.some((each) => each.id === home.id))
+          homes.push(await previewed(bridge, home, path));
+      } catch {
+        // No longer a home of the person's: left out.
+      }
+    }
+    if (at === reads.current) setFound({ status: "ready", homes });
+  }, [bridge]);
+  /**
+   * The home in a folder the person chose, read with the rest, by its id; "refused" when the
+   * engine refuses the folder, "empty" when it has no bots, neither of which is kept.
+   */
+  const choose = useCallback(
+    async (path: string): Promise<{ home: string } | ChosenNote> => {
+      let home: ImportHome | undefined;
+      try {
+        home = (await bridge.invoke({ type: "importHomes", path }))[0];
+      } catch {
+        return "refused";
+      }
+      if (home === undefined) return "refused";
+      if ((await previewed(bridge, home, path)).bots?.length === 0) return "empty";
+      if (!chosen.current.includes(path)) chosen.current = [...chosen.current, path];
+      await read();
+      return { home: home.id };
+    },
+    [bridge, read],
+  );
+  const again = useCallback(() => {
+    setFound((was) => ({ ...was, status: "looking" }));
+    void read();
+  }, [read]);
+  const looked = useRef(false);
+  useEffect(() => {
+    if (!enabled || looked.current) return;
+    looked.current = true;
+    void read();
+  }, [enabled, read]);
+  return { found, again, choose };
+}
+
+/** One bringing over, from its press to its end; `results` of each run that ended. */
+export type BringRun = {
+  home: string;
+  /** The folder the person chose, for a home there. */
+  path?: string;
+  product: ImportProduct;
+  /** The bots chosen, in the home's order, each with what it runs on. */
+  bots: (ImportBotPreview & { agent: EngineAgentKind })[];
+  /** The agents whose runs are still to start. */
+  queue: EngineAgentKind[];
+  imports: string[];
+  /** The run under way; null once all ended. */
+  current: string | null;
+  stopped: boolean;
+  results: ImportResult[];
+  /** Undo is removing the bots it made. */
+  undoing: boolean;
+};
+
+/**
+ * What the notice says when a run ended with its sheet closed: how many came, and what stayed
+ * behind; or that it stopped partway, offering Try again. Nothing after Stop, the person's own.
+ */
+export function noticeOf(run: BringRun | null): { text: string; partway: boolean } | null {
+  if (run === null || run.current !== null || run.queue.length > 0 || run.stopped) return null;
+  const results = run.results.flatMap((result) => result.bots);
+  const here = results.filter((bot) => bot.botId !== null).length;
+  if (run.results.length === 0 || run.results.some((result) => result.status !== "done"))
+    return { text: BRING_WORDS.noticePartway(here, run.bots.length), partway: true };
+  const left: Record<string, number> = {};
+  for (const bot of results)
+    for (const [code, n] of Object.entries(bot.left)) left[code] = (left[code] ?? 0) + n;
+  const { total } = leftGroups(left, run.product);
+  return { text: BRING_WORDS.noticeDone(here, run.product, total), partway: false };
+}
+
+/** Where each chosen bot is: here, under way with its chats read so far, or next. */
+export function botStates(
+  run: BringRun,
+  running: EngineImport | undefined,
+): ("here" | "next" | { done: number; total: number })[] {
+  const landed = new Set(
+    run.results.flatMap((result) =>
+      result.bots.filter((bot) => bot.botId !== null).map((bot) => bot.source),
+    ),
+  );
+  const ended = new Set(run.results.flatMap((result) => result.bots.map((bot) => bot.source)));
+  const group = run.current === null ? [] : run.bots.filter((bot) => bot.agent === groupAgent(run));
+  const live = running !== undefined && running.id === run.current ? running : undefined;
+  return run.bots.map((bot) => {
+    if (landed.has(bot.source)) return "here";
+    if (ended.has(bot.source) || live === undefined) return "next";
+    const at = group.indexOf(bot);
+    if (at < 0 || at > live.bots.done) return "next";
+    if (at < live.bots.done) return "here";
+    const before = group.slice(0, at).reduce((total, each) => total + each.chats, 0);
+    return { done: Math.max(0, Math.min(bot.chats, live.chats.done - before)), total: bot.chats };
+  });
+}
+
+/** The agent of the run under way: the one before the queue's. */
+const groupAgent = (run: BringRun): EngineAgentKind | undefined => {
+  const started = ORDER.filter(
+    (agent) => run.bots.some((bot) => bot.agent === agent) && !run.queue.includes(agent),
+  );
+  return started.at(-1);
+};
+
+/**
+ * The shell's hold on a bringing over: start, stop, undo and clear, and the run itself, which goes
+ * on to its next agent's run when one ends, whether or not the sheet is open.
+ */
+export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | undefined) {
+  const [run, setRun] = useState<BringRun | null>(null);
+  const held = useRef<BringRun | null>(null);
+  const checking = useRef(false);
+  const put = useCallback((next: BringRun | null) => {
+    held.current = next;
+    setRun(next);
+  }, []);
+
+  /** Starts the queue's next agent's run, or ends the bringing over when none is left. */
+  const next = useCallback(
+    async (was: BringRun) => {
+      const [agent, ...queue] = was.queue;
+      if (agent === undefined || was.stopped) return put({ ...was, queue: [], current: null });
+      const bots = was.bots.filter((bot) => bot.agent === agent).map((bot) => bot.source);
+      try {
+        const { importId } = await bridge.invoke({
+          type: "importStart",
+          home: was.home,
+          ...(was.path === undefined ? {} : { path: was.path }),
+          bots,
+          agent,
+        });
+        put({ ...was, queue, imports: [...was.imports, importId], current: importId });
+      } catch {
+        put({ ...was, queue: [], current: null });
+      }
+    },
+    [bridge, put],
+  );
+
+  /** Whether the run under way has ended; if so, its result is kept and the next one starts. */
+  const check = useCallback(async () => {
+    const was = held.current;
+    if (was?.current == null || checking.current) return;
+    checking.current = true;
+    try {
+      const result = await bridge.invoke({ type: "importResult", importId: was.current });
+      if (result.status === "running" || held.current !== was) return;
+      await next({ ...was, results: [...was.results, result], current: null });
+    } catch {
+      // Asked again with the next shell.
+    } finally {
+      checking.current = false;
+    }
+  }, [bridge, next]);
+
+  useEffect(() => {
+    if (run?.current != null && running?.id !== run.current) void check();
+  }, [running, run, check]);
+
+  const start = useCallback(
+    (home: string, product: ImportProduct, bots: BringRun["bots"], path?: string) => {
+      const queue = ORDER.filter((agent) => bots.some((bot) => bot.agent === agent));
+      const was: BringRun = {
+        home,
+        ...(path === undefined ? {} : { path }),
+        product,
+        bots,
+        queue,
+        imports: [],
+        current: null,
+        stopped: false,
+        results: [],
+        undoing: false,
+      };
+      put(was);
+      void next(was).then(() => check());
+    },
+    [put, next, check],
+  );
+  // Stop keeps what has landed; running it again finishes the rest.
+  const stop = useCallback(() => {
+    const was = held.current;
+    if (was === null) return;
+    put({ ...was, stopped: true, queue: [] });
+    if (was.current !== null)
+      void bridge.invoke({ type: "importStop", importId: was.current }).catch(() => {});
+  }, [bridge, put]);
+  // Undo removes the bots this bringing over made, with their chats and routines, and nothing
+  // else; the sheet closes once it has.
+  const undo = useCallback(async () => {
+    const was = held.current;
+    if (was === null || was.undoing) return;
+    put({ ...was, undoing: true });
+    const made = was.bots.filter((bot) => !bot.before).map((bot) => bot.source);
+    for (const importId of was.imports)
+      await bridge.invoke({ type: "importUndo", importId, sources: made }).catch(() => {});
+  }, [bridge, put]);
+  const clear = useCallback(() => put(null), [put]);
+  // Try again brings only what's missing: the same bots, the engine adding only what isn't here;
+  // the ones already here are no longer this run's to undo.
+  const retry = useCallback(() => {
+    const was = held.current;
+    if (was === null) return;
+    const here = new Set(
+      was.results.flatMap((result) =>
+        result.bots.filter((bot) => bot.botId !== null).map((bot) => bot.source),
+      ),
+    );
+    start(
+      was.home,
+      was.product,
+      was.bots.map((bot) => (here.has(bot.source) ? { ...bot, before: true } : bot)),
+      was.path,
+    );
+  }, [start]);
+  return { run, start, stop, undo, clear, retry };
+}
+
+export type BringOver = ReturnType<typeof useBringOver>;

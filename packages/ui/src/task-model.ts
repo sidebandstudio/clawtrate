@@ -21,6 +21,9 @@ import { levelWord } from "./bots/words.ts";
 
 /** The words when the gateway's answer, or a read after it, doesn't show the change. */
 export const UNCONFIRMED = "Couldn't confirm the change. Showing what the gateway has.";
+/** The same on the engine, the machine named. */
+export const unconfirmed = (on?: string) =>
+  on === undefined ? UNCONFIRMED : `Couldn't confirm the change. Showing what ${on} has.`;
 
 /** A pane's read stamp: the gateway, the connection's target, and the hello it was read on. */
 export type PaneRead = GatewayStamp & { connectedAt: number | null };

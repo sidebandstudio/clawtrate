@@ -14,7 +14,7 @@ import { useEffect, useRef, useState, type ComponentProps, type ReactNode, type 
 import { useBridge } from "../bridge.tsx";
 import { Confirm } from "../bots/Dialog.tsx";
 import type { AdminBar } from "../bots/parts.tsx";
-import { fullDate } from "../format.ts";
+import { engineMachine, fullDate } from "../format.ts";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 
@@ -117,6 +117,7 @@ export function MemoryList({ rows, facts = false }: { rows: ReactNode[]; facts?:
 /** What the memory page draws from what it holds; `BotMemory` holds it. */
 export function MemoryView({
   name,
+  where,
   online,
   canEdit,
   busy,
@@ -132,6 +133,8 @@ export function MemoryView({
   on,
 }: {
   name: string;
+  /** On the engine, the machine the bot lives on. */
+  where?: string | undefined;
   online: boolean;
   canEdit: boolean;
   busy: boolean;
@@ -311,7 +314,7 @@ export function MemoryView({
         <InfoTip id="memory-info" about={`${name}'s memory`} />
       </div>
       <InfoCard id="memory-info">{memoryInfo(name)}</InfoCard>
-      {!online && <p className="b-hint">Connect to the gateway to read memory.</p>}
+      {!online && <p className="b-hint">Connect to {where ?? "the gateway"} to read memory.</p>}
       {online && !data && <p role="status">Loading memory…</p>}
       {data && (
         <>
@@ -464,6 +467,7 @@ export function BotMemory({
   return (
     <MemoryView
       name={name}
+      where={engineMachine(connection)}
       online={online}
       canEdit={canEdit}
       busy={busy}

@@ -7,6 +7,22 @@ export type EngineLineWords = { before: string; path: string | null; after: stri
 
 const plain = (text: string): EngineLineWords => ({ before: text, path: null, after: "" });
 
+/** A product bots are brought over from, by its own name. */
+export const PRODUCT_NAMES: Readonly<Record<"openclaw" | "hermes", string>> = {
+  openclaw: "OpenClaw",
+  hermes: "Hermes",
+};
+
+/** "7 Dec" in the reader's own order. */
+export const dayOf = (at: number): string =>
+  new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+
+/** The line where a conversation brought over ends, and what follows it. */
+export const freshStartWords = (product: "openclaw" | "hermes", at: number, bot: string) => ({
+  title: `Brought over from ${PRODUCT_NAMES[product]} on ${dayOf(at)}`,
+  line: `${bot} starts fresh from here, with its memory.`,
+});
+
 /**
  * What a line says; `bot` is the task's bot's name. `working` is a line's own action under way
  * (Undo, on a bot's made line or its own rename). A line with an action gets only its words;
@@ -18,6 +34,8 @@ export function engineLineWords(
   working = false,
 ): EngineLineWords | null {
   switch (line.kind) {
+    case "fresh-start":
+      return plain(freshStartWords(line.product, line.at, bot).title);
     case "skill-left": {
       if (line.reason === "place") {
         return { before: `${bot}'s skills couldn't be set up in `, path: line.path, after: "." };

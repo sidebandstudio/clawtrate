@@ -1,5 +1,5 @@
 // The macos job in ci.yml runs on a pull request only when the pull request changes a file the
-// job uses: one of the changes job's MACOS_PATHS (#392). This checks that list against the job's
+// job uses: one of the plan's MACOS_PATHS (.github/scripts/ci-plan.ts, #392). This checks that list against the job's
 // steps. Each step says here what it uses, and every file it reaches through imports from there
 // must be in the list. A step added to the job fails this test until it is named here.
 // The import walk stops at packages/: shared code holds no macOS code, and the Linux and Windows
@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { MACOS_PATHS } from "../.github/scripts/ci-plan.ts";
 import { MACOS_SPECS } from "../playwright.visual.config.ts";
 import { reached, ROOT, tracked } from "./ci-gate.ts";
 
@@ -15,14 +16,12 @@ const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") a
   load(text: string): unknown;
 };
 
-type Step = { uses?: string; run?: string; env?: Record<string, string> };
+type Step = { uses?: string; run?: string };
 type Job = { if?: string; steps: Step[] };
 const workflow = yaml.load(readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8")) as {
   jobs: Record<string, Job>;
 };
 const macos = workflow.jobs.macos!;
-const gate = workflow.jobs.changes!.steps.find((step) => step.env?.MACOS_PATHS)!;
-const MACOS_PATHS = gate.env!.MACOS_PATHS!.split("\n").filter(Boolean);
 
 /** The built app, from the entries electron-vite builds for main and preload. */
 const APP = [

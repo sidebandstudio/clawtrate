@@ -228,7 +228,12 @@ function createRuntime(
   /** This runtime's client goes, after `drop`; a session it joined is revoked where it can be. */
   const letGo = async (drop: () => Promise<void>) => {
     ended = true;
-    if (engine && dials && joined) return forgetEngine(engine, joined.id, drop, dials);
+    if (engine && dials && joined)
+      // One that failed let go of nothing: the session's own end still clears it then.
+      return forgetEngine(engine, joined.id, drop, dials).catch((error: unknown) => {
+        ended = false;
+        throw error;
+      });
     await drop();
     client.stop();
   };

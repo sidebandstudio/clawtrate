@@ -56,6 +56,7 @@ import { newestOnly } from "./delete-words.ts";
 import { Dialog } from "./Dialog.tsx";
 import { AdminBar, JobField, Note, Wait } from "./parts.tsx";
 import { jobGiven } from "./setup-ask.ts";
+import { engineMachine } from "../format.ts";
 
 type Phase =
   | { at: "reading" }
@@ -168,6 +169,7 @@ export function DuplicateBot({
   const offer = copyOffer(connection, info);
   // The engine copies the bot whole in one write: the dialog is its name, and the copy opens.
   const engine = connection.engine === true;
+  const on = engineMachine(connection);
   const busy =
     phase.at === "making" ||
     (phase.at === "result" && phase.working !== undefined) ||
@@ -347,7 +349,7 @@ export function DuplicateBot({
   } else if (phase.at === "unconfirmed") {
     body = (
       <Note tone="warn" testId="copy-unconfirmed">
-        <p>{unconfirmedLine(copyName(name) ?? name, phase.listed)}</p>
+        <p>{unconfirmedLine(copyName(name) ?? name, phase.listed, on)}</p>
       </Note>
     );
     foot = (
@@ -631,7 +633,10 @@ export function DuplicateBot({
         )}
         {!making && offer === "offline" && (
           <Note tone="warn">
-            <p>Not connected to the gateway. Duplicating {source.name} needs the connection.</p>
+            <p>
+              Not connected to {on ?? "the gateway"}. Duplicating {source.name} needs the
+              connection.
+            </p>
           </Note>
         )}
         {/* On the engine, what kept the copy from being made, above the press that asked. */}

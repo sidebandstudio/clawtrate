@@ -2,7 +2,7 @@
 // its folder (`bot.files`, `bot.file`, `bot.file.write`).
 import {
   cleanJob,
-  GATEWAY_CHANGED_MESSAGE,
+  CHANGED_WHILE_CHOOSING,
   JOB_CHANGED,
   jobDigest,
   NEEDS_A_JOB,
@@ -34,7 +34,7 @@ type FileEntry = { name: string; size: number; hash: string | null };
 /** Nothing is sent to an engine other than the one the screen was read from. */
 export function heldTo(client: EngineClient, stamp: GatewayStamp): void {
   if (!sameStamp(stamp, gatewayStamp(client.state.connection))) {
-    throw new Error(GATEWAY_CHANGED_MESSAGE);
+    throw new Error(CHANGED_WHILE_CHOOSING);
   }
 }
 

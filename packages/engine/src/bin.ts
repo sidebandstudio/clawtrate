@@ -32,6 +32,7 @@ import {
   runTunnelOn,
 } from "./serve.ts";
 import { runBounded, runService, type ServiceStarter } from "./service.ts";
+import type { TrashPlace } from "./bots/trash.ts";
 import type { Computer } from "./situation.ts";
 import { tailscaleStarter } from "./tunnel/tunnel.ts";
 import { ciaoBonjour } from "./lan/ciao.ts";
@@ -126,6 +127,8 @@ export interface RunEngineOptions {
   pushUrl?: string;
   /** What lets the engine listen on the local network once the owner's app turns it on. */
   lan?: LanSetUp;
+  /** The person's Trash, where a bot deleted for good goes; without it, its folder is deleted. */
+  trash?: TrashPlace;
 }
 
 export interface RunningEngine {
@@ -138,7 +141,7 @@ export interface RunningEngine {
 export async function runEngine(options: RunEngineOptions): Promise<RunningEngine> {
   const { home, secretFd } = parseEngineArgs(options.argv);
   const ownerSecret = await readSecret(secretFd);
-  const { agents, env, importFrom, stdin, computer, pushUrl, lan } = options;
+  const { agents, env, importFrom, stdin, computer, pushUrl, lan, trash } = options;
   const engine = await startEngine({
     home,
     ownerSecret,
@@ -148,6 +151,7 @@ export async function runEngine(options: RunEngineOptions): Promise<RunningEngin
     ...(computer && { computer }),
     ...(pushUrl === undefined ? {} : { pushUrl }),
     ...(lan && { lan }),
+    ...(trash && { trash }),
   });
   const { port, engineId } = engine;
   options.stdout.write(`${JSON.stringify({ port, engineId })}\n`);

@@ -906,6 +906,90 @@ function Ensemble() {
   );
 }
 
+/** This computer, as the engine's screens say it before its engine has said it itself. */
+function hereOf(connection: ConnectionState): string {
+  const said = connection.otherComputer?.here ?? connection.computer;
+  if (said !== undefined && said !== "this computer") return said;
+  return typeof navigator !== "undefined" && /Windows/.test(navigator.userAgent)
+    ? "this PC"
+    : "this Mac";
+}
+
+/**
+ * The engine's words for how its connection is, before the first bots: this computer's engine
+ * starting, not started, or of another version than the app; or another machine of another
+ * version. Never an address, a token or a gateway. Another machine that can't be reached, or let
+ * this one go, is the window's own card (`OtherComputerCover`).
+ */
+export function EngineConnect({
+  connection,
+  mismatch,
+}: {
+  connection: ConnectionState;
+  mismatch: ConnectionError | null;
+}) {
+  const send = useCommand();
+  const here = hereOf(connection);
+  const other = connection.otherComputer?.current === true ? connection.otherComputer : null;
+  const failed =
+    connection.status === "error" ||
+    connection.status === "disconnected" ||
+    connection.status === "idle";
+  const tryAgain = (
+    <div className="actions">
+      {/* The only way forward on the screen: the main button, as panel 7's Try now. */}
+      <button
+        type="button"
+        className="button"
+        data-variant="primary"
+        data-size="lg"
+        onClick={() => void send({ type: "retry" })}
+      >
+        Try again
+      </button>
+    </div>
+  );
+  let body: ReactNode;
+  if (mismatch && other)
+    body = (
+      <section className="panel" aria-labelledby="engine-title" data-testid="engine-version">
+        <h2 id="engine-title">{other.name} runs another version</h2>
+        <p className="panel-lede">Update Clawtrate there, then press Try again.</p>
+        {tryAgain}
+      </section>
+    );
+  else if (mismatch)
+    body = (
+      <section className="panel" aria-labelledby="engine-title" data-testid="engine-version">
+        <h2 id="engine-title">Clawtrate&apos;s engine is from another version</h2>
+        <p className="panel-lede">Quit Clawtrate and open it again.</p>
+      </section>
+    );
+  else if (failed)
+    body = (
+      <section className="panel" aria-labelledby="engine-title" data-testid="engine-failed">
+        <h2 id="engine-title">Couldn&apos;t start Clawtrate</h2>
+        <p className="panel-lede">Press Try again.</p>
+        {tryAgain}
+      </section>
+    );
+  else
+    body = (
+      <section className="panel" data-testid="engine-starting">
+        <h2 role="status">Starting Clawtrate on {here}…</h2>
+      </section>
+    );
+  return (
+    <>
+      <header className="connect-brand">
+        <img src={logoUrl} alt="" width={56} height={56} />
+        <h1>{PRODUCT_NAME}</h1>
+      </header>
+      {body}
+    </>
+  );
+}
+
 export function ConnectScreen({
   connection,
   discovery,
@@ -1015,7 +1099,10 @@ export function ConnectScreen({
     <main className="connect" inert={inert}>
       <div className="connect-drag" />
       <div className="connect-card" ref={card}>
-        {mismatch && !localProtocolFailure ? (
+        {/* On the engine the gateway's form, steps and buttons are never drawn. */}
+        {info.engine === true ? (
+          <EngineConnect connection={connection} mismatch={mismatch} />
+        ) : mismatch && !localProtocolFailure ? (
           <>
             <header className="connect-brand">
               <img src={logoUrl} alt={PRODUCT_NAME} width={56} height={56} />

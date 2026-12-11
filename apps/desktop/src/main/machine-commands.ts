@@ -15,7 +15,8 @@ export type MachineCommand = Extract<
       | "machineConnectAgain"
       | "machineRemove"
       | "machineForget"
-      | "machineUse";
+      | "machineUse"
+      | "machinePhoneRemove";
   }
 >;
 
@@ -29,6 +30,7 @@ export function isMachineCommand(command: BridgeCommand): command is MachineComm
     case "machineRemove":
     case "machineForget":
     case "machineUse":
+    case "machinePhoneRemove":
       return true;
     default:
       return false;
@@ -51,7 +53,9 @@ export async function answerMachineCommand<C extends MachineCommand>(
       ? []
       : command.type === "machineRemove"
         ? { state: "remove-failed", at: "no-answer" }
-        : undefined) as Answer;
+        : command.type === "machinePhoneRemove"
+          ? { kind: "failed" }
+          : undefined) as Answer;
   if (machines === null || machines.closed || !caller()) return refused();
   try {
     switch (command.type) {
@@ -70,6 +74,8 @@ export async function answerMachineCommand<C extends MachineCommand>(
         return (await machines.remove()) as Answer;
       case "machineForget":
         return (await machines.forgetHere()) as Answer;
+      case "machinePhoneRemove":
+        return (await machines.phoneRemove(command.deviceId)) as Answer;
       default:
         return (await machines.useMachine(command.computer)) as Answer;
     }

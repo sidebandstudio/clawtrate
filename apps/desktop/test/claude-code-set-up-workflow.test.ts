@@ -2,7 +2,7 @@
 // step refuses anywhere but a GitHub-hosted macOS runner, before anything is checked out; here it
 // is run as written, with this computer's environment and with GitHub's variables faked, and must
 // refuse both. The job reads the repository and nothing more, keeps no git credential, and runs
-// on changes to the host's Claude Code code and to its own test files.
+// by hand only: the app runs on its engine, where Set up is the gateway's.
 
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { ON_ENGINE } from "../src/engine/mode.ts";
 
 const ROOT = resolve(import.meta.dirname, "../../..");
 const TEXT = readFileSync(resolve(ROOT, ".github/workflows/claude-code-set-up.yml"), "utf8");
@@ -23,7 +24,7 @@ interface Step {
   with?: Record<string, unknown>;
 }
 interface Workflow {
-  on: { pull_request?: { paths?: string[] }; workflow_dispatch?: unknown };
+  on: Record<string, unknown>;
   permissions: Record<string, string>;
   jobs: Record<string, { "runs-on": string; permissions?: unknown; steps: Step[] }>;
 }
@@ -121,21 +122,8 @@ describe("Set up's hosted job", () => {
     expect(TEXT).not.toMatch(/secrets\./);
   });
 
-  it("F-644: it runs on changes to the host's Claude Code code, its wiring, the core switch and commands it carries, the lockfile and its own tests", () => {
-    const paths = flow.on.pull_request!.paths!;
-    for (const path of [
-      "apps/desktop/src/setup/claude-code*.ts",
-      "apps/desktop/src/main/claude-code*.ts",
-      "apps/desktop/src/main/index.ts",
-      "packages/core/src/claude-code.ts",
-      "packages/core/src/bridge.ts",
-      "pnpm-lock.yaml",
-      "apps/desktop/test/claude-code-set-up*.test.ts",
-      "apps/desktop/test/hosted/claude-code-set-up*.ts",
-      "apps/desktop/test/hosted/vitest.config.ts",
-      ".github/workflows/claude-code-set-up.yml",
-    ])
-      expect(paths).toContain(path);
-    expect(flow.on).toHaveProperty("workflow_dispatch");
+  it("F-644: it runs by hand only, while the app runs on its engine", () => {
+    expect(ON_ENGINE).toBe(true);
+    expect(Object.keys(flow.on)).toEqual(["workflow_dispatch"]);
   });
 });

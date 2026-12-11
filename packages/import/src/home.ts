@@ -18,6 +18,7 @@ import type {
   OpenClawHomeRead,
   OpenClawSummary,
   Skipped,
+  UnreadableHome,
 } from "./types.ts";
 import { readPicture, readWorkspaceFiles } from "./workspace.ts";
 
@@ -117,13 +118,21 @@ export function readOpenClawHome(dir: string, options: ReadOptions = {}): OpenCl
  * settings. No database, chat, file or archive is opened: a bot's database that can't be read
  * leaves that bot's chats behind, counted, and never the home.
  */
-export function canReadOpenClawHome(dir: string): boolean {
+export const canReadOpenClawHome = (dir: string): boolean =>
+  whyCantReadOpenClawHome(dir) === undefined;
+
+/** Why `canReadOpenClawHome` says no: its folder can't be listed, or its settings can't be read. */
+export function whyCantReadOpenClawHome(dir: string): UnreadableHome | undefined {
   try {
     realpathSync(dir);
     readdirSync(dir);
-    return readConfig(dir, []) !== undefined;
   } catch {
-    return false;
+    return "folder";
+  }
+  try {
+    return readConfig(dir, []) === undefined ? "settings" : undefined;
+  } catch {
+    return "settings";
   }
 }
 
@@ -140,6 +149,7 @@ export function summarize(home: OpenClawHome): OpenClawSummary {
       archivedMessages: 0,
       unreadableChats: 0,
       unreadableStores: 0,
+      storesFromNewer: 0,
       scheduleKinds: 0,
       linkedFiles: 0,
       messagesNotReadYet: 0,
@@ -210,7 +220,9 @@ function readBots(
         count: 1,
         bot: id,
       });
-    bots.push(readBot(context, id, entry, "why" in workspace ? undefined : workspace));
+    const bot = readBot(context, id, entry, "why" in workspace ? undefined : workspace);
+    const model = entry.model ?? config.defaultModel;
+    bots.push(model === undefined ? bot : { ...bot, model });
   }
   reportRemovedBots(context, roster);
   return { bots, ...(defaultId === undefined ? {} : { defaultId }) };
