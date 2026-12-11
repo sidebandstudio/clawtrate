@@ -1277,7 +1277,7 @@ it("F-043 #2074 #2243: a fast-mode press that raced a change to a model without 
   }
 });
 
-it("F-043 #2264 #2293: a fast-mode refusal names only the model it was for, holds through a rename, and goes when the bot's model changes even if that model's read fails", async () => {
+it("F-043 #2264 #2293: a fast-mode refusal names only the model it was for, holds through a rename, goes when the bot's model changes even if that model's read fails, and a change back doesn't bring it back", async () => {
   const { client, open } = fixture(true);
   let view: ReactTestRenderer | undefined;
   try {
@@ -1367,6 +1367,11 @@ it("F-043 #2264 #2293: a fast-mode refusal names only the model it was for, hold
     await act(() => until(() => readModel.mock.calls.some(([, , ref]) => ref.model === "three")));
     await act(async () => {});
     expect(byId("bot-fast-mode-refused")).toHaveLength(0);
+    // Back on the refused model, with no press since, the profile reads it and offers nothing.
+    await change({ model: "demo/two" });
+    await act(() => until(() => view!.root.findAllByProps({ value: "Garden Small" }).length > 0));
+    expect(byId("bot-fast-mode-refused")).toHaveLength(0);
+    expect(byId("bot-fast-mode")).toHaveLength(0);
   } finally {
     await act(async () => view?.unmount());
     client.stop();

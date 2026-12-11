@@ -269,6 +269,12 @@ export function BotProfile({
     model: string | null;
     details: object;
   } | null>(null);
+  // A change away from the refused model drops the refusal, so a change back doesn't bring it back.
+  const [shownModel, setShownModel] = useState(bot.model);
+  if (shownModel !== bot.model) {
+    setShownModel(bot.model);
+    if (fastRefused?.model === shownModel) setFastRefused(null);
+  }
   const current = () => at !== null && profileConnection(client.store.get(), stamp, bot.id) === at;
   const ask = <T,>(slot: string, load: () => Promise<T>, key = scope!) =>
     reader(slot, key, current, load);
