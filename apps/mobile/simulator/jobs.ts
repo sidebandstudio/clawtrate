@@ -65,6 +65,7 @@ export const JOBS: readonly (readonly string[])[] = [
   ],
   [
     "on iPhone, a paired gateway that repeats", // 12 (8 to 16)
+    "on iPhone, long names:", // 16 (11 to 24)
     "F-535:",
     "F-557:", // 12 (8 to 15)
     "F-115: on iPhone, a file a bot attaches", // 13 (8 to 16)
@@ -169,6 +170,7 @@ export const OWN_START: readonly string[] = [
   PAIRING, // starts on the address screen the welcome check leaves
   "on iPhone, a paired gateway that repeats",
   "on iPhone, a bot whose tasks the gateway failed",
+  "on iPhone, long names:",
   "F-557:", // pairs at a loopback address and at a protected one of its own
   "F-507: on iPhone, a device without a camera", // launches fresh to check camera fallback
   "F-507: setup sends no credential", // launches fresh to check TLS and redirects
@@ -232,7 +234,6 @@ export const OWN_START: readonly string[] = [
   "on the engine: on iPhone at the largest text size", // runs on an engine, with no gateway
   "on the engine: F-015 F-017 F-019:", // runs on an engine, with no gateway
   "on the engine: F-673:", // runs on an engine, with no gateway
-  "on the engine: on iPhone, long names:", // runs on an engine, with no gateway
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */

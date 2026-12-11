@@ -142,8 +142,8 @@ async function handOver(cwd: string, server: ToolServer) {
 
 /**
  * A scripted agent whose program a look finds signed in, with its models. A session of a bot with
- * the talker's job runs the talker's script instead, and one with the drafter's job the drafter's.
- * A turn asked for `ENGINE_HAND_OVER` hands its
+ * the talker's job runs the talker's script instead, and one with the drafter's job the drafter's:
+ * its own job, not another bot's the engine names to it. A turn asked for `ENGINE_HAND_OVER` hands its
  * files over while its pause holds it, then goes on to its end. One asked for
  * `ENGINE_SET_UP_SKILLS` leaves the bot its skills (`leaveSkills`) and offers `OFFERED`.
  */
@@ -165,8 +165,10 @@ class LookedAgent extends ScriptedAgent {
   }
 
   override async openSession(input?: OpenSessionInput): Promise<AgentSession> {
-    if (input?.instructions.includes(ENGINE_TALKER)) return this.#talker.openSession(input);
-    if (input?.instructions.includes(ENGINE_DRAFTER)) return this.#drafter.openSession(input);
+    // The engine names the other bots and their jobs after the bot's own text.
+    const own = input?.instructions.split("The other bots here:")[0] ?? "";
+    if (own.includes(ENGINE_TALKER)) return this.#talker.openSession(input);
+    if (own.includes(ENGINE_DRAFTER)) return this.#drafter.openSession(input);
     const session = await super.openSession(input);
     const server = input?.toolServer;
     if (input === undefined || server === undefined) return session;
