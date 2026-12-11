@@ -10,15 +10,60 @@ import type {
   GatewayBefore,
   MachineRun,
 } from "../packages/core/src/index.ts";
+import { foundMachines } from "../packages/machines/src/found.ts";
+import type { Transport } from "../packages/machines/src/transport.ts";
 import { contextFor, expect, openFixture, picture, SIZES, type Theme } from "./fixture.ts";
 
 const FIRST = "scene=first-bot&access=admin&accounts=none&other=connected";
 
 const FOUND = [
-  { name: "studio", from: ["ssh", "tailscale"], windows: false, online: null },
-  { name: "mac-mini", from: ["ssh"], windows: false, online: null },
-  { name: "gamebox", from: ["tailscale"], windows: true, online: true },
+  { name: "studio", names: ["studio"], from: ["ssh", "tailscale"], windows: false, online: null },
+  { name: "mac-mini", names: ["mac-mini"], from: ["ssh"], windows: false, online: null },
+  { name: "gamebox", names: ["gamebox"], from: ["tailscale"], windows: true, online: true },
 ];
+
+/**
+ * Made-up SSH settings and `tailscale status --json`, grouped by the machines package itself:
+ * one machine under three names, a code host, one no longer online, a Windows PC under its name
+ * and its address, the gateway's machine under two names, and a phone.
+ */
+const SETTINGS = `Host studio
+Host work studio.tailnet-example.ts.net
+  HostName studio.tailnet-example.ts.net
+Host github.com
+  User git
+Host old-mini old-mini.tailnet-example.ts.net
+Host garden-pc
+Host pc
+  HostName 198.51.100.9
+Host attic
+Host loft
+  HostName attic.tailnet-example.ts.net
+Host *
+  ServerAliveInterval 30
+`;
+const device = (short: string, address: string, OS: string, Online: boolean) => ({
+  DNSName: `${short}.tailnet-example.ts.net.`,
+  TailscaleIPs: [address],
+  OS,
+  Online,
+});
+const STATUS = JSON.stringify({
+  MagicDNSSuffix: "tailnet-example.ts.net",
+  Self: device("this-mac", "198.51.100.1", "macOS", true),
+  Peer: {
+    "nodekey:1": device("studio", "198.51.100.2", "macOS", true),
+    "nodekey:2": device("old-mini", "198.51.100.3", "macOS", false),
+    "nodekey:3": device("garden-pc", "198.51.100.9", "windows", true),
+    "nodekey:4": device("attic", "198.51.100.4", "linux", true),
+    "nodekey:5": device("pocket", "198.51.100.5", "iOS", true),
+  },
+});
+const grouped = () =>
+  foundMachines({
+    settingsText: async () => [{ path: "/made-up/ssh/config", text: SETTINGS }],
+    peersText: async () => STATUS,
+  } as unknown as Transport);
 
 /** What "Show what runs" lists for the install step, for the machine named in place of NAME. */
 const SHOWN = [
@@ -582,6 +627,26 @@ test.describe("Where your bots live, after an OpenClaw gateway", () => {
       await expect(firstRow(page)).toContainText("Your OpenClaw gateway is here.");
       await expect(mainButtons(page)).toHaveText(["Use studio"]);
       await picture(page, "where-bots-live-gateway-there-dark-1440.png");
+    });
+
+    test("each machine once: its names in one row, the gateway's under either, no code host", async ({
+      page,
+    }) => {
+      const shown = await open(page, await grouped(), "dark", { at: "host", host: "loft" });
+      await expect(shown.locator("li[data-machine]")).toHaveCount(5);
+      const rows = await shown
+        .locator("li[data-machine]")
+        .evaluateAll((items) => items.map((item) => item.getAttribute("data-machine")));
+      expect(rows).toEqual(["attic", "studio", "old-mini", "here", "garden-pc"]);
+      await expect(firstRow(page)).toContainText("Your OpenClaw gateway is here.");
+      await expect(mainButtons(page)).toHaveText(["Use attic"]);
+      const offline = shown.locator('[data-machine="old-mini"]');
+      await expect(offline).toContainText("Not online right now.");
+      await expect(offline.getByRole("button", { name: "Use old-mini" })).toBeVisible();
+      await expect(shown.locator('[data-machine="garden-pc"]')).toContainText(
+        "Clawtrate can't run bots on Windows yet.",
+      );
+      await picture(page, "where-bots-live-gateway-grouped-dark-1440.png");
     });
 
     test("on a host not found: named by it, and Use goes to Add a machine with it", async ({

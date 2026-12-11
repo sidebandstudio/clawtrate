@@ -21,6 +21,7 @@ struct ClawtrateBarItem: Record {
   @Field var symbol: String = ""
   @Field var title: String = ""
   @Field var label: String?
+  @Field var value: String?
   @Field var hint: String?
   @Field var group: String = "trailing"
   @Field var quiet: Bool = false
@@ -28,7 +29,8 @@ struct ClawtrateBarItem: Record {
   @Field var menu: ClawtrateMenuOffer?
 
   func hasSameButton(as other: Self) -> Bool {
-    (id, symbol, title, label, hint) == (other.id, other.symbol, other.title, other.label, other.hint)
+    (id, symbol, title, label, value, hint)
+      == (other.id, other.symbol, other.title, other.label, other.value, other.hint)
       && (group, quiet, enabled, menu != nil) == (other.group, other.quiet, other.enabled, other.menu != nil)
   }
 }
@@ -162,6 +164,7 @@ private final class VerticalNavigationController: UINavigationController {
       }
       button.accessibilityIdentifier = item.id
       button.accessibilityLabel = item.label ?? item.title
+      button.accessibilityValue = item.value
       button.accessibilityHint = item.hint
       button.isEnabled = item.enabled
       button.axisBehavior = .verticalPreferred
