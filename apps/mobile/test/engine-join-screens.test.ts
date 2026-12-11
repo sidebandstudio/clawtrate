@@ -176,7 +176,6 @@ async function scanAndReview(outcome: SetupCodeProblem | "paired") {
     createElement(SetupCodeEntry, {
       source: "scan",
       onBack: () => {},
-      onAdvanced: () => {},
       onConnect: () => {},
       onFailure: () => {},
     }),
@@ -205,7 +204,6 @@ async function pasteAndReview(
     createElement(SetupCodeEntry, {
       source: "paste",
       onBack: () => {},
-      onAdvanced: () => {},
       onConnect,
       onFailure: () => {},
     }),
@@ -274,7 +272,6 @@ describe("joining an engine, on screen", () => {
       createElement(SetupCodeEntry, {
         source: "paste",
         onBack: () => {},
-        onAdvanced: () => {},
         onConnect: () => {},
         onFailure: () => {},
       }),
@@ -335,7 +332,6 @@ describe("joining an engine, on screen", () => {
         createElement(SetupCodeEntry, {
           source: "paste",
           onBack: () => {},
-          onAdvanced: () => {},
           onConnect: () => {},
           onFailure: () => {},
         }),
@@ -360,11 +356,26 @@ describe("joining an engine, on screen", () => {
     }
   });
 
-  it("offers Advanced on the paste page on a gateway only", async () => {
-    expect((await pasteAndReview("paired", { engine: false })).pasteButtons).toContain(
-      "setup-code-advanced",
-    );
-    expect((await pasteAndReview("paired")).pasteButtons).not.toContain("setup-code-advanced");
+  it("offers no Advanced on the Welcome or the paste page; a development gateway's launch keeps the Welcome's", async () => {
+    const welcome = (runtime: Partial<Runtime>) =>
+      draw(
+        createElement(Welcome, {
+          connection: initialState.connection,
+          onCode: () => {},
+          onConnect: () => {},
+          onSample: () => {},
+        }),
+        runtime,
+      );
+    expect(ids(await welcome({ devGateway: null }))).not.toContain("connect-a-gateway");
+    expect(texts(await welcome({ devGateway: null }))).not.toContain(SETUP_CODE_WORDS.advanced);
+    expect(
+      ids(await welcome({ devGateway: { url: "ws://127.0.0.1:1", instance: null } })),
+    ).toContain("connect-a-gateway");
+    for (const engine of [false, true]) {
+      const { pasteButtons } = await pasteAndReview("paired", { engine });
+      expect(pasteButtons).not.toContain("setup-code-advanced");
+    }
   });
 
   it("reviews an engine's code with no time and a true line, and connects with no approval", async () => {
@@ -444,7 +455,6 @@ describe("joining an engine, on screen", () => {
       createElement(SetupCodeEntry, {
         source: "scan",
         onBack: () => {},
-        onAdvanced: () => {},
         onConnect: () => {},
         onFailure: () => {},
       }),
@@ -492,7 +502,7 @@ describe("joining an engine, on screen", () => {
     ).toEqual([`Could not reach ${host} from your iPhone.`]);
   });
 
-  it("offers no Advanced after an engine's code is refused before joining, told by the link's form", async () => {
+  it("offers no Advanced after a code is refused, an engine's or not", async () => {
     // The runtime isn't on the engine until it joins.
     const { renderer } = await pasteAndReview("code-refused", { engine: false });
     await press(renderer, "connect-setup-code");
@@ -500,15 +510,11 @@ describe("joining an engine, on screen", () => {
     expect(ids(renderer)).toContain("review-setup-code");
     expect(ids(renderer)).not.toContain("setup-code-advanced");
     // A link in the engine's form it can't use, and a code it can't tell apart.
-    for (const [value, advanced] of [
-      [LINK, false],
-      ["not a code at all", true],
-    ] as const) {
+    for (const value of [LINK, "not a code at all"]) {
       const shown = await draw(
         createElement(SetupCodeEntry, {
           source: "paste",
           onBack: () => {},
-          onAdvanced: () => {},
           onConnect: () => {},
           onFailure: () => {},
         }),
@@ -521,7 +527,7 @@ describe("joining an engine, on screen", () => {
       await act(async () => field.props.onChangeText(value));
       await press(shown, "review-setup-code");
       expect(texts(shown)).toContain(SETUP_CODE_WORDS.problems.invalid);
-      expect(ids(shown).includes("setup-code-advanced"), value).toBe(advanced);
+      expect(ids(shown), value).not.toContain("setup-code-advanced");
     }
   });
 
