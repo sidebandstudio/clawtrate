@@ -21,6 +21,7 @@ import {
   isTailscaleHost,
   OTHER_WORDS,
   OtherComputerCover,
+  WayInRow,
 } from "../src/OtherComputer.tsx";
 import { Settings } from "../src/Settings.tsx";
 
@@ -122,7 +123,7 @@ function sheet(read: OtherComputerRead | null, where = false, text = "") {
 const connectButton = (html: string) =>
   /<button[^>]*data-variant="primary"[^>]*>Connect<\/button>/.exec(html)?.[0] ?? "";
 
-describe("Connect to another computer", () => {
+describe("Connect to another machine", () => {
   it("says where a link leads before anything connects, and Connect waits for a link it can read", () => {
     const empty = sheet(null);
     expect(empty).toContain(OTHER_WORDS.lede);
@@ -141,11 +142,29 @@ describe("Connect to another computer", () => {
     expect(connectButton(invalid)).toContain('aria-disabled="true"');
   });
 
+  it("calls where the bots live a machine", () => {
+    const empty = sheet(null);
+    expect(empty).toContain(">Connect to another machine</h2>");
+    expect(empty).toContain("<p>Paste the setup code from the machine your bots run on.</p>");
+    expect(empty).not.toMatch(/computer/i);
+    const wayIn = unescape(
+      renderToStaticMarkup(
+        createElement(BridgeProvider, {
+          bridge: bridgeOf({ ...initialState, connection: thisMac }),
+          children: createElement(WayInRow, { connection: thisMac }),
+        }),
+      ),
+    );
+    expect(wayIn).toContain("Bots on another machine?");
+    expect(wayIn).toContain("Use this Mac to work with them.");
+    expect(wayIn).not.toMatch(/computer/i);
+  });
+
   it("unfolds Where do I get one? to the two places, in the design's words", () => {
     expect(sheet(null)).toContain("Where do I get one?");
     const open = sheet(null, true);
     expect(open).not.toContain("Where do I get one?");
-    expect(open).toContain("Clawtrate is open on that computer");
+    expect(open).toContain("Clawtrate is open on that machine");
     expect(open).toContain("There: Settings, Machines, Connect a phone, then Copy code.");
     expect(open).toContain("It runs there with no window");
     expect(open).toContain(
@@ -155,10 +174,10 @@ describe("Connect to another computer", () => {
 
   it("says an expired code, a used code and an address that doesn't answer in the design's words", () => {
     expect(connectProblem({ kind: "expired" }, "this Mac").line).toBe(
-      "This code has expired. Make a new one on that computer.",
+      "This code has expired. Make a new one on that machine.",
     );
     expect(connectProblem({ kind: "used" }, "this Mac").line).toBe(
-      "This code couldn't be used. It may have been used already. Make a new one on that computer.",
+      "This code couldn't be used. It may have been used already. Make a new one on that machine.",
     );
     expect(connectProblem({ kind: "unreachable", name: "studio" }, "this PC").line).toBe(
       "Could not reach studio from this PC.",
@@ -256,7 +275,7 @@ describe("Settings › Machines", () => {
 
   it("leaves a gateway's Computer as it was", () => {
     const html = computerSection(base);
-    for (const words of ["Bots on another computer?", "Your bots", "Can't reach"])
+    for (const words of ["Bots on another machine?", "Bots on another computer?", "Your bots", "Can't reach"])
       expect(html).not.toContain(words);
   });
 });

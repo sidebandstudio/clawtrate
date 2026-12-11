@@ -470,6 +470,14 @@ describe("bots on another computer", () => {
       kind: "invalid",
     });
     expect(await answerOtherComputerCommand(read, null, () => true)).toEqual({ kind: "invalid" });
+    // Text that isn't a link names no address: the machine it was meant for.
+    expect(
+      await answerOtherComputerCommand(
+        { type: "otherComputerConnect", text: "my password" },
+        null,
+        () => true,
+      ),
+    ).toEqual({ kind: "failed", name: "that machine" });
     const connect = { type: "otherComputerConnect", text } as const;
     expect(await answerOtherComputerCommand(connect, runtime, () => false)).toEqual({
       kind: "failed",
