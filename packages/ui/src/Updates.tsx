@@ -118,8 +118,7 @@ function updateRow(
           s.runningVersion &&
           s.selectedTrack !== s.runningTrack
             ? `No newer ${names[s.selectedTrack]} build was offered. Clawtrate ${versionLabel(s.runningVersion, s.runningTrack)} is still running.`
-            : "No newer version was offered for this build by its update source." +
-              (time ? ` Checked at ${time}.` : ""),
+            : "Up to date." + (time ? ` Checked at ${time}.` : ""),
         action: "Check for Updates",
       };
     }
