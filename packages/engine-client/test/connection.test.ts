@@ -153,6 +153,43 @@ describe("the connection to the engine", () => {
     expect(held.sockets).toHaveLength(2);
   });
 
+  it("waits the first step again after Retry now, however long the waits had grown", async () => {
+    const first = await engine([]);
+    const me = await peer(first.address);
+    await connected(me.client);
+    const wait = () => {
+      const { retryAt } = me.client.state.connection;
+      return retryAt === null ? null : retryAt - me.clock.now();
+    };
+
+    await first.close();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    expect(wait()).toBe(RETRY_FIRST_MS);
+    // Each try that fails waits twice as long, up to the longest wait.
+    for (let tries = 0; wait() !== RETRY_MAX_MS && tries < 12; tries += 1) {
+      const before = me.client.state.connection.retryAt;
+      me.clock.advance(RETRY_MAX_MS);
+      await until(
+        me.client,
+        (state) =>
+          state.connection.status === "reconnecting" &&
+          state.connection.retryAt !== null &&
+          state.connection.retryAt !== before,
+      );
+    }
+    expect(wait()).toBe(RETRY_MAX_MS);
+
+    // Retry now dials at once; when that try fails too, the next waits the first step again.
+    const tried = me.sockets.length;
+    me.client.retry();
+    await until(
+      me.client,
+      (state) => state.connection.status === "reconnecting" && state.connection.retryAt !== null,
+    );
+    expect(me.sockets).toHaveLength(tried + 1);
+    expect(wait()).toBe(RETRY_FIRST_MS);
+  });
+
   it("sends what waited once more when its host connects it again, to the same engine at a new address", async () => {
     const first = await engine([
       [{ type: "say", pieces: ["One."] }],
