@@ -90,6 +90,25 @@ describe("the unit run's temporary folder", () => {
     expect(leftBehind(root)).toEqual(["clawtrate-home-Ab12Cd", "notes.txt"]);
   });
 
+  it("says which files a folder left behind holds, so a prefix two tests share names its test", () => {
+    const root = tempDir("clawtrate-run-temp-");
+    mkdirSync(join(root, "clawtrate-stand-in-Ab12Cd", "app", "keys"), { recursive: true });
+    writeFileSync(join(root, "clawtrate-stand-in-Ab12Cd", "app", "state.json"), "{}");
+    writeFileSync(join(root, "clawtrate-stand-in-Ab12Cd", "app", "keys", "device-key.pem"), "");
+    mkdirSync(join(root, "clawtrate-empty-Ab12Cd"));
+    writeFileSync(join(root, "notes.txt"), "");
+    const text = leftMessage(
+      root,
+      ["clawtrate-empty-Ab12Cd", "clawtrate-stand-in-Ab12Cd", "notes.txt"],
+      ROOT,
+    );
+    expect(text).toContain(
+      `    clawtrate-stand-in-Ab12Cd holds ${join("app", "keys", "device-key.pem")}, ${join("app", "state.json")}\n`,
+    );
+    expect(text).toContain("    clawtrate-empty-Ab12Cd holds no file");
+    expect(text).not.toContain("notes.txt holds");
+  });
+
   it("names each entry and the files that name its prefix", () => {
     const text = leftMessage("/state/ctu-1-abcdef", ["clawtrate-runtime-Ab12Cd"], ROOT);
     expect(text).toContain("left 1 entry in the run's temporary folder (/state/ctu-1-abcdef)");

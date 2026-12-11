@@ -79,16 +79,38 @@ export function leftMessage(root: string, left: string[], checkout: string): str
     const prefix = /^(.+[-_.])[A-Za-z0-9]{6}$/.exec(name)?.[1] ?? name;
     byPrefix.set(prefix, [...(byPrefix.get(prefix) ?? []), name]);
   }
-  const lines = [...byPrefix].map(([prefix, names]) => {
+  const lines = [...byPrefix].flatMap(([prefix, names]) => {
     const files = namedIn(checkout, prefix);
     const where = files.length ? `named in ${files.join(", ")}` : "no tracked file names it";
-    return `  ${names.length} × ${prefix} (${names[0]}): "${prefix}" is ${where}`;
+    const held = heldIn(join(root, names[0]!));
+    return [
+      `  ${names.length} × ${prefix} (${names[0]}): "${prefix}" is ${where}`,
+      ...(held === null ? [] : [`    ${names[0]} holds ${held}`]),
+    ];
   });
   return [
     `Tests passed but left ${left.length} ${left.length === 1 ? "entry" : "entries"} in the run's temporary folder (${root}):`,
     ...lines,
     "Remove what a test makes when the test ends, pass or fail: `tempDir` (test/temp-dir.ts) does that for a folder.",
   ].join("\n");
+}
+
+/**
+ * The files a folder left behind holds, up to five, by their path inside it: when two tests use one
+ * prefix, they tell which test made it. Null for a file or a folder that can't be read.
+ */
+function heldIn(dir: string): string | null {
+  try {
+    const files = readdirSync(dir, { recursive: true, encoding: "utf8" })
+      .filter((path) => !lstatSync(join(dir, path)).isDirectory())
+      .sort();
+    if (files.length === 0) return "no file";
+    return files.length > 5
+      ? `${files.slice(0, 5).join(", ")} and ${files.length - 5} more`
+      : files.join(", ");
+  } catch {
+    return null;
+  }
 }
 
 function namedIn(checkout: string, prefix: string): string[] {
