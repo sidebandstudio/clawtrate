@@ -34,8 +34,10 @@ export const CONVERSATION_WORDS = {
   truncated: "Truncated by the gateway. The rest was not sent.",
   /** A message this client cut to its bound: the gateway sent it whole. */
   shortened: "Shortened here. Some of this message is missing from this view.",
-  /** The task has older messages than were loaded: the desktop's words for a partial history. */
+  /** The task has older messages than this chat keeps or could read. */
   earlier: "Only part of this task's history is loaded here, so earlier messages may be missing.",
+  /** At the top while the page before what is shown is read: the desktop's words. */
+  loadingEarlier: "Loading earlier messages…",
   jumpToLatest: "Jump to latest",
   /** The chat pane beside the list, with no task open (iPhone Duo unfolded). */
   noChat: "No chat open",
