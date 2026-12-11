@@ -175,8 +175,8 @@ test("F-231 F-030: Settings and the sidebar keep the latest revision across reop
   await page.evaluate(() =>
     window.updateProbe.emit(6, {
       kind: "downloading",
-      received: 110,
-      expected: 1000,
+      received: 110_000_000,
+      expected: 1_000_000_000,
       version: "2.0.0",
     }),
   );
@@ -197,12 +197,12 @@ test("F-231 F-030: Settings and the sidebar keep the latest revision across reop
   await page.evaluate(() =>
     window.updateProbe.emit(7, {
       kind: "downloading",
-      received: 119,
-      expected: 1000,
+      received: 119_000_000,
+      expected: 1_000_000_000,
       version: "2.0.0",
     }),
   );
-  await expect(page.getByTestId("update-line")).toContainText("119 of 1,000 bytes");
+  await expect(page.getByTestId("update-line")).toContainText("113.5 MB of 953.7 MB");
   await expect(radio).toBeFocused();
   expect(await page.evaluate(() => window.updateProbe.mutations)).toBe(0);
   await page.keyboard.press("ArrowRight");

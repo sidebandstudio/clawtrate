@@ -70,8 +70,8 @@ const cases: Array<[DesktopUpdateState, string, string[], boolean]> = [
     true,
   ],
   [
-    { kind: "downloading", version: "1.1.0", received: 40, expected: 100 },
-    "Downloading Clawtrate 1.1.0… 40 of 100 bytes",
+    { kind: "downloading", version: "1.1.0", received: 12_345_678, expected: 98_765_432 },
+    "Downloading Clawtrate 1.1.0… 11.8 MB of 94.2 MB",
     [],
     true,
   ],
@@ -212,12 +212,18 @@ it.each([
     "Checked at",
   );
 });
-it("F-231: announces download milestones while showing every reported byte count", () => {
+it("F-231: announces download milestones while the line says how much has arrived in MB", () => {
   const download = (received: number) =>
     render({ kind: "downloading", version: "2.0.0", received, expected: 1000 }).html;
   expect(download(110)).toContain('role="status">Downloading Clawtrate 2.0.0… 10%');
   expect(download(119)).toContain('role="status">Downloading Clawtrate 2.0.0… 10%');
-  expect(download(119)).toContain("119 of 1,000 bytes");
+  const line = (received: number) =>
+    render({ kind: "downloading", version: "2.0.0", received, expected: 98_765_432 }).html;
+  expect(line(0)).toContain("Downloading Clawtrate 2.0.0… 0.0 MB of 94.2 MB");
+  expect(line(12_345_678)).toContain("11.8 MB of 94.2 MB");
+  expect(line(12_400_000)).toContain("11.8 MB of 94.2 MB");
+  expect(line(12_500_000)).toContain("11.9 MB of 94.2 MB");
+  expect(line(12_345_678)).not.toContain("bytes");
   for (const bytes of [1000, 1001]) {
     const html = download(bytes);
     const checking = "Checking the downloaded update for Clawtrate 2.0.0…";
@@ -596,8 +602,8 @@ it("F-561: every line that names a Beta build's three-number version names Beta 
   for (const [state, line] of [
     [{ kind: "offered", ...offer }, "Clawtrate Beta · 0.2.4 is available."],
     [
-      { kind: "downloading", version: "0.2.4", received: 1, expected: 4 },
-      "Downloading Clawtrate Beta · 0.2.4… 1 of 4 bytes",
+      { kind: "downloading", version: "0.2.4", received: 1_048_576, expected: 4_194_304 },
+      "Downloading Clawtrate Beta · 0.2.4… 1.0 MB of 4.0 MB",
     ],
     [
       { kind: "downloading", version: "0.2.4", received: 4, expected: 4 },
