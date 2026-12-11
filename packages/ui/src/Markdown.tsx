@@ -36,10 +36,22 @@ export function numberDiagrams() {
     visit(tree);
   };
 }
+/** Opening marks that touch a code span before it, and closing marks after it: a few at most. */
+const OPENING = /["'([{«‹“‘「『（［｛【〔〈《]{1,3}$/u;
+const CLOSING = /^["'.,;:!?)\]}»›”’…。，、；：！？）］｝】〕〉》」』]{1,4}/u;
+/** What may hold a code span alone and is then the unit kept whole, with its marks. */
+const HOLDERS = new Set(["strong", "em", "a"]);
+
+/** Inline code, or a strong, emphasis or link holding only that. */
+const codeAlone = (node: Node): boolean =>
+  node.tagName === "code" ||
+  (HOLDERS.has(node.tagName ?? "") && node.children?.length === 1 && codeAlone(node.children[0]!));
+
 /**
- * Keep each inline code span whole: it and the text touching it, such as a "(" before or a "."
- * after, go in one run laid out as a box (`.md-code-run`). A span that fits on a line moves to the
- * next whole, never split at its hyphen; only one longer than the line wraps, inside the box.
+ * Keep each inline code span whole: it (or the strong, emphasis or link holding only it) and the
+ * punctuation touching it, such as a "(" before or a "." after, go in one run laid out as a box
+ * (`.md-code-run`). A span that fits on a line moves to the next whole, never split at its hyphen;
+ * only one longer than the line wraps, inside the box. Letters, digits and other text stay out.
  */
 export function keepCodeWhole() {
   return (tree: Node) => {
@@ -47,21 +59,21 @@ export function keepCodeWhole() {
       if (node.tagName === "pre" || node.children === undefined) return;
       const kids = node.children;
       kids.forEach((kid, at) => {
-        if (kid.tagName !== "code") return visit(kid);
+        if (!codeAlone(kid)) return visit(kid);
         const before = kids[at - 1];
         const after = kids[at + 1];
-        const tail = before?.type === "text" ? /\S+$/.exec(before.value ?? "")?.[0] : undefined;
-        const head = after?.type === "text" ? /^\S+/.exec(after.value ?? "")?.[0] : undefined;
-        if (tail) before!.value = before!.value!.slice(0, -tail.length);
-        if (head) after!.value = after!.value!.slice(head.length);
+        const open = before?.type === "text" ? OPENING.exec(before.value ?? "")?.[0] : undefined;
+        const close = after?.type === "text" ? CLOSING.exec(after.value ?? "")?.[0] : undefined;
+        if (open) before!.value = before!.value!.slice(0, -open.length);
+        if (close) after!.value = after!.value!.slice(close.length);
         kids[at] = {
           type: "element",
           tagName: "span",
           properties: { className: ["md-code-run"] },
           children: [
-            ...(tail ? [{ type: "text", value: tail }] : []),
+            ...(open ? [{ type: "text", value: open }] : []),
             kid,
-            ...(head ? [{ type: "text", value: head }] : []),
+            ...(close ? [{ type: "text", value: close }] : []),
           ],
         };
       });
