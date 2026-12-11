@@ -17,6 +17,7 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  readSync,
   renameSync,
   rmSync,
   statSync,
@@ -26,11 +27,13 @@ import {
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Writable } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { NoAnswerError, NoEngineError, type ControlAnswer } from "./control.ts";
 import { prepareHome } from "./home.ts";
 import { Refusal, type RefusalReason } from "./refusal.ts";
 import { defaultServeHome } from "./serve.ts";
+import { PORT_TAKEN_EXIT, PortTakenError } from "./start.ts";
 
 /** The launch agent's label: apart from the desktop app's bundle identifier, `dev.clawtrate.desktop`. */
 export const SERVICE_LABEL = "dev.clawtrate.engine";
@@ -180,6 +183,8 @@ export interface ServiceOptions {
   euid: number;
   user: string;
   starter: ServiceStarter;
+  /** How long `install` watches the service it started (`PORT_WATCH_MS` when none is given). */
+  watchMs?: number;
   /** Asks the engine on `home` for its status; rejects when none answers. */
   ask: (home: string) => Promise<ControlAnswer>;
   stdout: Writable;
@@ -208,6 +213,8 @@ interface System {
   /** Asks the system, read only, whether the service is loaded and running. */
   state: string[];
   stateOf(run: ServiceRun): ServiceState;
+  /** The exit code of the service's last run that ended, from `state`'s answer; undefined for none. */
+  ended(run: ServiceRun): number | undefined;
   /** Whether the system's answer to `state` says the service is not loaded or not active. */
   gone(run: ServiceRun): boolean;
 }
@@ -357,9 +364,16 @@ function macSystem(folder: string, uid: number): System {
         : run.code === LAUNCHCTL_NOT_FOUND
           ? "unloaded"
           : "unknown",
+    // Kept by launchd across the runs it starts again, until the job is taken out.
+    ended: (run) =>
+      run.code === 0 ? codeOf(/^\s*last exit code = (\d+)\s*$/m.exec(run.stdout)?.[1]) : undefined,
     gone: (run) => run.code === LAUNCHCTL_NOT_FOUND,
   };
 }
+
+/** An exit code as the system printed it, digits alone; undefined for anything else. */
+const codeOf = (said: string | undefined): number | undefined =>
+  said !== undefined && /^\d{1,3}$/.test(said) ? Number(said) : undefined;
 
 /** The properties `systemctl show` printed; undefined when it failed or printed none. */
 function systemdSaid(run: ServiceRun): Map<string, string> | undefined {
@@ -425,6 +439,8 @@ function linuxSystem(folder: string): System {
       "--property=LoadState",
       "--property=ActiveState",
       "--property=UnitFileState",
+      "--property=ExecMainCode",
+      "--property=ExecMainStatus",
     ),
     stateOf(run) {
       const said = systemdSaid(run);
@@ -434,6 +450,12 @@ function linuxSystem(folder: string): System {
         return "unloaded";
       }
       return said.get("ActiveState") === "active" ? "running" : "stopped";
+    },
+    // Its status, when its main process exited (code 1, CLD_EXITED) rather than was killed; systemd
+    // keeps it until the next run starts, `RestartSec` later.
+    ended(run) {
+      const said = systemdSaid(run);
+      return said?.get("ExecMainCode") === "1" ? codeOf(said.get("ExecMainStatus")) : undefined;
     },
     gone(run) {
       const said = systemdSaid(run);
@@ -829,8 +851,11 @@ async function install(
   const finish = (first: string): Promise<void> =>
     finishInstall(options, system, { home, homeFlag, json }, first, notCarried);
   if (found.kind === "ours" && found.text === text) {
-    // The same unit: started when the system has not loaded it or it is not running.
-    const state = await stateNow();
+    // The same unit: started when the system has not loaded it or it is not running. One whose
+    // runs end on a taken port, its engine not answering, is started afresh and watched below.
+    const said = await starter(system.state);
+    const looping = system.ended(said) === PORT_TAKEN_EXIT && (await ask()) === undefined;
+    const state = looping ? "stopped" : system.stateOf(said);
     // The same unit after an update: the engine it runs is of another version, so it is started
     // again, once, on this one.
     const older = state === "running" ? await runningVersion(options, home) : undefined;
@@ -908,6 +933,61 @@ const runningAlready = (home: string): Error =>
     "engine-running",
   );
 
+/**
+ * How long `install` watches the service it started for a run that ended, and how often it looks.
+ * A `serve` whose port is taken ends within its first moments, past Node's start and its port's
+ * look (`PORT_LOOK_MS`); both service managers then wait 5 s before the next run, while the system
+ * still gives that run's end (launchd keeps it after, systemd until then). So a run that ends on
+ * its port is seen inside this wait, and an engine that answers ends the wait at once.
+ */
+export const PORT_WATCH_MS = 5_000;
+export const PORT_WATCH_STEP_MS = 500;
+/** How much of the end of the service's log is read for its taken port. */
+const LOG_TAIL_BYTES = 8 * 1024;
+
+/** The port the service's `serve` last said was taken (`PortTakenError`), in its log's end. */
+function loggedTakenPort(home: string): number | undefined {
+  let text: string;
+  try {
+    const fd = openSync(join(home, SERVICE_LOG), constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const { size } = fstatSync(fd);
+      const buffer = Buffer.alloc(Math.min(size, LOG_TAIL_BYTES));
+      readSync(fd, buffer, 0, buffer.length, size - buffer.length);
+      text = buffer.toString("utf8");
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return undefined;
+  }
+  const said = [...text.matchAll(/^Port (\d{1,5}) is in use by another program;/gm)].at(-1);
+  const port = Number(said?.[1]);
+  return Number.isInteger(port) && port >= 1 && port <= 65_535 ? port : undefined;
+}
+
+/**
+ * Watches the service just started, for at most `watchMs`: the port its engine said was taken
+ * when a run of it ended with `PORT_TAKEN_EXIT`, with the system's last answer to `state`.
+ */
+async function watchStart(
+  options: ServiceOptions,
+  system: System,
+  home: string,
+): Promise<{ taken: number | undefined; said: ServiceRun }> {
+  const until = Date.now() + (options.watchMs ?? PORT_WATCH_MS);
+  for (;;) {
+    const said = await options.starter(system.state);
+    const ended = system.ended(said);
+    if (ended === PORT_TAKEN_EXIT) return { taken: loggedTakenPort(home), said };
+    const left = until - Date.now();
+    if (ended !== undefined || left <= 0 || (await answering(options, home)) !== undefined) {
+      return { taken: undefined, said };
+    }
+    await sleep(Math.min(PORT_WATCH_STEP_MS, left));
+  }
+}
+
 async function finishInstall(
   options: ServiceOptions,
   system: System,
@@ -915,9 +995,25 @@ async function finishInstall(
   first: string,
   notCarried: { notCarried?: string[] },
 ): Promise<void> {
+  const { taken, said } = await watchStart(options, system, home);
+  if (taken !== undefined) {
+    options.stdout.write(
+      json
+        ? jsonLine({
+            installed: true,
+            running: false,
+            unit: system.file,
+            refused: "port-in-use" satisfies RefusalReason,
+            port: taken,
+            ...notCarried,
+          })
+        : `The service in ${system.file} can't start. ${new PortTakenError(taken).message}\n`,
+    );
+    return;
+  }
   const lingering = options.platform === "linux" ? await lingeringTried(options) : undefined;
   if (json) {
-    const running = system.stateOf(await options.starter(system.state)) === "running";
+    const running = system.stateOf(said) === "running";
     options.stdout.write(
       jsonLine({
         installed: true,

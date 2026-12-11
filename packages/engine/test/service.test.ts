@@ -22,6 +22,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import type { ControlAnswer } from "../src/control.ts";
 import { NoAnswerError, NoEngineError } from "../src/control.ts";
 import { Refusal, refusalOf } from "../src/refusal.ts";
+import { PortTakenError } from "../src/start.ts";
 import {
   rotateServiceLog,
   runBounded,
@@ -68,6 +69,10 @@ interface Stand {
   stopFails: boolean;
   /** What `systemctl show` prints, in place of what `state` gives. */
   show?: string;
+  /** What `launchctl print` prints, in place of what `state` gives. */
+  print?: string;
+  /** The exit code of the service's last run that ended, as the system gives it with its state. */
+  ended?: number;
 }
 
 function stand(platform: "darwin" | "linux", home?: string): Stand {
@@ -100,25 +105,35 @@ function stand(platform: "darwin" | "linux", home?: string): Stand {
       uid: 501,
       euid: 501,
       user: "person",
+      watchMs: 0,
       starter: (command, deadline) => {
         s.commands.push([...command]);
         const run = (code: number, stdout = ""): Promise<ServiceRun> =>
           Promise.resolve({ code, stdout, stderr: code === 0 ? "" : "it failed\n" });
         if (command[1] === "print") {
+          if (s.print !== undefined) return run(0, s.print);
           if (s.state === "unloaded") return run(113, "");
           if (s.state === "unknown") return run(1);
-          return run(0, `\tstate = ${s.state === "running" ? "running" : "not running"}\n`);
+          const ended = s.ended === undefined ? "(never exited)" : String(s.ended);
+          return run(
+            0,
+            `\tstate = ${s.state === "running" ? "running" : "not running"}\n\tlast exit code = ${ended}\n`,
+          );
         }
         if (command[2] === "show") {
           if (s.show !== undefined) return run(0, s.show);
           if (s.state === "unknown") return run(1);
+          const ended =
+            s.ended === undefined
+              ? "ExecMainCode=0\nExecMainStatus=0\n"
+              : `ExecMainCode=1\nExecMainStatus=${s.ended}\n`;
           return run(
             0,
             {
               running: "LoadState=loaded\nActiveState=active\nUnitFileState=enabled\n",
               stopped: "LoadState=loaded\nActiveState=failed\nUnitFileState=enabled\n",
               unloaded: "LoadState=loaded\nActiveState=inactive\nUnitFileState=disabled\n",
-            }[s.state],
+            }[s.state] + ended,
           );
         }
         if (command.includes("enable-linger")) s.enableDeadlines.push(deadline);
@@ -243,6 +258,8 @@ const LINUX_STATE = [
   "--property=LoadState",
   "--property=ActiveState",
   "--property=UnitFileState",
+  "--property=ExecMainCode",
+  "--property=ExecMainStatus",
 ];
 const LINGER_OFF =
   "Lingering is off for person, so the service stops when they log out; an administrator turns it on with: sudo loginctl enable-linger person";
@@ -280,7 +297,7 @@ describe("service install", () => {
     expect(statSync(s.file).mode & 0o777).toBe(0o644);
     expect(readdirSync(s.unitFolder)).toEqual([`${SERVICE_LABEL}.plist`]);
     expect(statSync(s.home).mode & 0o777).toBe(0o700);
-    expect(s.commands).toEqual([["launchctl", "bootstrap", "gui/501", s.file]]);
+    expect(s.commands).toEqual([["launchctl", "bootstrap", "gui/501", s.file], MAC_STATE]);
     expect(s.printed()).toBe(
       [
         `The service is in ${s.file}.`,
@@ -299,7 +316,7 @@ describe("service install", () => {
     expect(readFileSync(s.file, "utf8")).toBe(unit(s.home));
     expect(readFileSync(s.file, "utf8")).not.toContain("CLAWTRATE_SERVICE_MARKER");
     expect(statSync(s.file).mode & 0o777).toBe(0o644);
-    expect(s.commands).toEqual([...LINUX_START, ...LINGER_TRIED]);
+    expect(s.commands).toEqual([...LINUX_START, LINUX_STATE, ...LINGER_TRIED]);
     expect(s.printed().split("\n").at(-2)).toBe(
       "Lingering is off for person, so the service stops when they log out; an administrator turns it on with: sudo loginctl enable-linger person",
     );
@@ -575,6 +592,7 @@ describe("service install", () => {
       expect(s.commands).toEqual([
         first,
         ...steps.map(bootstrap),
+        first,
         ...(platform === "linux" ? LINGER_TRIED : []),
       ]);
       expect(lstatSync(s.file).ino).toBe(before.ino);
@@ -607,6 +625,7 @@ describe("service install", () => {
       ["launchctl", "print", `gui/501/${SERVICE_LABEL}`],
       ["launchctl", "bootout", `gui/501/${SERVICE_LABEL}`],
       ["launchctl", "bootstrap", "gui/501", mac.file],
+      MAC_STATE,
     ]);
     expect(mac.printed()).toContain(`The service in ${mac.file} is rewritten.`);
 
@@ -616,7 +635,7 @@ describe("service install", () => {
     const other = join(linux.root, "other home");
     await runService(linux.options(["install", "--home", other]));
     expect(readFileSync(linux.file, "utf8")).toBe(unit(other));
-    expect(linux.commands).toEqual([...LINUX_START, ...LINGER_TRIED]);
+    expect(linux.commands).toEqual([...LINUX_START, LINUX_STATE, ...LINGER_TRIED]);
   });
 
   it("keeps the home the unit names when no --home is given, and says when another moves it", async () => {
@@ -865,7 +884,12 @@ describe("a packaged engine's service", () => {
               ["launchctl", "bootstrap", "gui/501", s.file],
             ]
           : LINUX_START;
-      expect(s.commands).toEqual([state, ...restart, ...(platform === "linux" ? [LINGER] : [])]);
+      expect(s.commands).toEqual([
+        state,
+        ...restart,
+        state,
+        ...(platform === "linux" ? [LINGER] : []),
+      ]);
       expect(s.printed().slice(printed).split("\n")[0]).toBe(
         `The service in ${s.file} ran version 1.0.0; it is started again on 2.0.0.`,
       );
@@ -879,6 +903,152 @@ describe("a packaged engine's service", () => {
         `The engine is already installed as a service, in ${s.file}, and the system says it is running.`,
       );
     }
+  });
+});
+
+describe("a service whose port is taken", () => {
+  /** The port the stand's engine says is taken, in its log; never one an engine here listens on. */
+  const TAKEN = 4795;
+  const logTaken = (s: Stand) => {
+    mkdirSync(s.home, { recursive: true });
+    const line = new PortTakenError(TAKEN).message;
+    writeFileSync(join(s.home, SERVICE_LOG), `The engine is running in ${s.home}.\n${line}\n`);
+  };
+  const json = (s: Stand) => JSON.parse(s.printed().trim().split("\n").at(-1)!) as object;
+  const refused = (s: Stand) => ({
+    installed: true,
+    running: false,
+    unit: s.file,
+    refused: "port-in-use",
+    port: TAKEN,
+  });
+
+  it("says the port when a fresh install's runs end with exit 3", async () => {
+    for (const platform of ["darwin", "linux"] as const) {
+      const s = stand(platform);
+      logTaken(s);
+      s.state = "stopped";
+      s.ended = 3;
+      await runService(s.options(["install", "--home", s.home, "--json"]));
+      expect(json(s)).toEqual(refused(s));
+
+      const plain = stand(platform);
+      logTaken(plain);
+      plain.state = "stopped";
+      plain.ended = 3;
+      await runService(plain.options(["install", "--home", plain.home]));
+      expect(plain.printed()).toBe(
+        `The service in ${plain.file} can't start. Port ${TAKEN} is in use by another program; the engine keeps its port for its devices.\n`,
+      );
+    }
+  });
+
+  it("answers as today for any other exit, and for exit 3 with no port in the log", async () => {
+    for (const platform of ["darwin", "linux"] as const) {
+      for (const [ended, logged] of [
+        [1, true],
+        [0, true],
+        [3, false],
+      ] as const) {
+        const s = stand(platform);
+        if (logged) logTaken(s);
+        s.state = "stopped";
+        s.ended = ended;
+        await runService(s.options(["install", "--home", s.home, "--json"]));
+        expect(json(s)).toMatchObject({ installed: true, running: false, unit: s.file });
+        expect(json(s)).not.toHaveProperty("refused");
+      }
+    }
+  });
+
+  it("starts the same unit afresh when it is loaded but its runs end with exit 3, and says the port", async () => {
+    for (const platform of ["darwin", "linux"] as const) {
+      const s = stand(platform);
+      mkdirSync(s.unitFolder, { recursive: true });
+      writeFileSync(s.file, platform === "darwin" ? plist(s.home) : unit(s.home));
+      logTaken(s);
+      // Between two runs launchd says running, with the last one's exit.
+      s.state = "running";
+      s.ended = 3;
+      await runService(s.options(["install", "--home", s.home, "--json"]));
+      expect(json(s)).toEqual(refused(s));
+      const state = platform === "darwin" ? MAC_STATE : LINUX_STATE;
+      const restart =
+        platform === "darwin"
+          ? [
+              ["launchctl", "bootout", `gui/501/${SERVICE_LABEL}`],
+              ["launchctl", "bootstrap", "gui/501", s.file],
+            ]
+          : LINUX_START;
+      expect(s.commands).toEqual([state, ...restart, state]);
+
+      // Exit 1 on the same unit: as today, already installed and running.
+      const other = stand(platform);
+      mkdirSync(other.unitFolder, { recursive: true });
+      writeFileSync(other.file, platform === "darwin" ? plist(other.home) : unit(other.home));
+      logTaken(other);
+      other.state = "running";
+      other.ended = 1;
+      other.lingering = true;
+      await runService(other.options(["install", "--home", other.home, "--json"]));
+      expect(json(other)).toMatchObject({ installed: true, running: true, unit: other.file });
+      expect(json(other)).not.toHaveProperty("refused");
+      expect(other.commands).toEqual([state, ...(platform === "linux" ? [LINGER] : [])]);
+    }
+  });
+
+  it("looks again within its wait until a run ends, and stops once the engine answers", async () => {
+    const s = stand("darwin");
+    logTaken(s);
+    s.state = "running";
+    // Install asks once before it writes; the watch's first look finds the run going, and it ends
+    // before the next.
+    let asked = 0;
+    const ask = () => {
+      asked += 1;
+      if (asked === 2) s.ended = 3;
+      return Promise.reject(new NoEngineError("no socket"));
+    };
+    await runService(s.options(["install", "--home", s.home, "--json"], { watchMs: 2_000, ask }));
+    expect(json(s)).toEqual(refused(s));
+    expect(s.commands.filter((command) => command[1] === "print")).toHaveLength(2);
+
+    const up = stand("darwin");
+    logTaken(up);
+    up.state = "running";
+    // None answers before the install; its engine does once started.
+    let looks = 0;
+    const answers = () =>
+      (looks += 1) === 1
+        ? Promise.reject(new NoEngineError("no socket"))
+        : Promise.resolve<ControlAnswer>({ ok: true, engineId: "e-1" });
+    const started = Date.now();
+    await runService(
+      up.options(["install", "--home", up.home, "--json"], { watchMs: 60_000, ask: answers }),
+    );
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(json(up)).toEqual({ installed: true, running: true, unit: up.file });
+  });
+
+  it("reads only a run that exited: launchd's code, and systemd's when not killed by a signal", async () => {
+    const mac = stand("darwin");
+    logTaken(mac);
+    mac.print = "\tstate = not running\n\tlast exit code = (never exited)\n\tlast exit code = 3x\n";
+    await runService(mac.options(["install", "--home", mac.home, "--json"]));
+    expect(json(mac)).not.toHaveProperty("refused");
+
+    const linux = stand("linux");
+    logTaken(linux);
+    // Killed by signal 3 (SIGQUIT): systemd gives the signal as the status, with code 2.
+    linux.show =
+      "LoadState=loaded\nActiveState=activating\nUnitFileState=enabled\nExecMainCode=2\nExecMainStatus=3\n";
+    await runService(linux.options(["install", "--home", linux.home, "--json"]));
+    expect(json(linux)).not.toHaveProperty("refused");
+    const exited = stand("linux");
+    logTaken(exited);
+    exited.show = linux.show.replace("ExecMainCode=2", "ExecMainCode=1");
+    await runService(exited.options(["install", "--home", exited.home, "--json"]));
+    expect(json(exited)).toEqual(refused(exited));
   });
 });
 
@@ -910,7 +1080,7 @@ describe("lingering at install", () => {
         const s = stand("linux");
         s.enable = enable;
         await runService(s.options(["install", "--home", s.home, ...(asJson ? ["--json"] : [])]));
-        expect(s.commands).toEqual([...LINUX_START, ...commands, ...(asJson ? [LINUX_STATE] : [])]);
+        expect(s.commands).toEqual([...LINUX_START, LINUX_STATE, ...commands]);
         expect(s.enableDeadlines).toEqual([LINGER_COMMAND_MS]);
         if (asJson) expect(JSON.parse(s.printed())).toMatchObject(json);
         else expect(s.printed().split("\n").at(-2)).toBe(line);
@@ -922,7 +1092,7 @@ describe("lingering at install", () => {
     const s = stand("linux");
     s.lingering = true;
     await runService(s.options(["install", "--home", s.home]));
-    expect(s.commands).toEqual([...LINUX_START, LINGER]);
+    expect(s.commands).toEqual([...LINUX_START, LINUX_STATE, LINGER]);
     s.lingering = false;
     s.commands.length = 0;
     await runService(s.options(["status"]));
