@@ -29,6 +29,24 @@ describe("the version order", () => {
     }
   });
 
+  it("#438: puts every dated beta of the app before 0.2.0, and the three numbers by value", () => {
+    const ordered = [
+      "0.1.1-beta.20261122.1",
+      "0.1.1-beta.20261211.5",
+      "0.1.1-beta.99991231.9",
+      "0.2.0",
+      "0.2.1",
+      "0.2.9",
+      "0.2.10",
+      "0.3.0",
+    ];
+    for (const [i, a] of ordered.entries()) {
+      expect(VERSION_PATTERN.test(a), a).toBe(true);
+      for (const [j, b] of ordered.entries())
+        expect(Math.sign(compareVersions(a, b)), `${a} against ${b}`).toBe(Math.sign(i - j));
+    }
+  });
+
   it("does not compare a + part", () => {
     expect(compareVersions("1.4.0+build.1", "1.4.0+build.2")).toBe(0);
     expect(compareVersions("1.4.0-beta.1+one", "1.4.0-beta.1")).toBe(0);

@@ -64,8 +64,6 @@ export const JOBS: readonly (readonly string[])[] = [
     "on iPhone, long names:", // 16 (11 to 24)
     "F-535:",
     "F-557:", // 12 (8 to 15)
-    "F-115: on iPhone, a file a bot attaches", // 13 (8 to 16)
-    "F-115: on iPhone, tapping a PDF",
     "F-043: on iPhone, only an admin changes a bot's effort",
     "F-043: on iPhone, a bot's fast mode",
     "F-040 F-042 F-242:", // with the job's read pairing
@@ -165,8 +163,6 @@ export const OWN_START: readonly string[] = [
   "F-507 F-509:", // pairs from a code at a protected address
   "F-535:", // pairs at a protected address of its own
   "F-683:", // pairs at a protected address of its own
-  "F-115: on iPhone, a file a bot attaches", // pairs at a protected address of its own
-  "F-115: on iPhone, tapping a PDF", // pairs at a protected address of its own
   "F-002:", // pairs with write at a protected address of its own
   "F-027:", // pairs with write to hide and restore bots
   "F-014:", // pairs with write to pin and unpin
@@ -224,6 +220,8 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-673:", // runs on an engine, with no gateway
   "on the engine: F-063 F-065:", // runs on an engine, with no gateway
   "on the engine: on iPhone, long names:", // runs on an engine, with no gateway
+  "on the engine: F-115: on iPhone, a file a bot attaches", // runs on an engine, with no gateway
+  "on the engine: F-115: on iPhone, tapping a PDF", // runs on an engine, with no gateway
   "on the engine: F-112 F-113 F-292 F-302 F-303:", // runs on an engine, with no gateway
   "on the engine: F-668:", // runs on an engine, with no gateway
   "on the engine: F-662:", // runs on an engine, with no gateway
@@ -253,16 +251,6 @@ export type VersionSensitive = {
  * should do the same on every version the development gateway runs.
  */
 export const VERSION_SENSITIVE: readonly VersionSensitive[] = [
-  {
-    check: "F-115: on iPhone, a file a bot attaches",
-    versions: "2026.11.10 and later",
-    why: "Save reads the file through artifacts.download, whose ticket is signed (v1.) on 2026.10.6 and a grant naming the connection on 2026.11.10 (packages/core/src/pictures.ts)",
-  },
-  {
-    check: "F-115: on iPhone, tapping a PDF",
-    versions: "2026.11.10 and later",
-    why: "Preview reads through the same ticketed download as Save",
-  },
   {
     check: "F-535:",
     versions: "2026.11.10 and later",

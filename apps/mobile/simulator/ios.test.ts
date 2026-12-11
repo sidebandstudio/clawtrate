@@ -90,7 +90,11 @@ import { CONVERSATION_WORDS } from "../src/presentation/conversation-words.ts";
 import { DETAIL_TOGGLE_SLOP, STRIP_HEIGHT } from "../src/presentation/strip.ts";
 import { SENT_PICTURE_LINES, sentPictureAlt } from "../src/presentation/sent-files.ts";
 import { BOT_FILE_WORDS } from "../src/presentation/bot-files.ts";
-import { ATTACH_TEXT, reviewsDraftPdf } from "../../../tools/dev-gateway/src/scripted-files.ts";
+import {
+  ATTACH_PDF_PATH,
+  ATTACH_TEXT_PATH,
+  reviewsDraftPdf,
+} from "../../../tools/dev-gateway/src/scripted-files.ts";
 import { JOB_ROW, MADE_SETUP_ASK } from "../../../packages/ui/src/bots/setup-ask.ts";
 import { DESKTOP_WORDS, desktopAccountLabel } from "../../../packages/ui/src/work/desktop-words.ts";
 import { rowTime } from "../../../packages/ui/src/format.ts";
@@ -255,6 +259,8 @@ import {
   ENGINE_COMPUTER,
   ENGINE_DRAFTER,
   ENGINE_DRAFT_REPLY,
+  ENGINE_FILED,
+  ENGINE_FILER,
   ENGINE_NOTER,
   ENGINE_READER,
   ENGINE_LONG_ASKER,
@@ -270,6 +276,7 @@ import {
   engineCommand,
   engineFile,
   engineHandedFiles,
+  engineHandOver,
   engineInstruction,
   engineLink,
   engineMadeLines,
@@ -4769,68 +4776,33 @@ describe("the iOS app", () => {
     }
   });
 
-  async function attachReviewFiles(key: string) {
-    // The gateway writes attachment blocks after the reply. Check when each file is in history.
-    await gatewayCall("chat.send", {
-      sessionKey: key,
-      message: "#attach",
-      idempotencyKey: `attach-${key}`,
-    });
-    await until(
-      "the review PDF and note on the bot's reply in history",
-      async () => {
-        const { messages } = await gatewayCall<{
-          messages: {
-            role: string;
-            content?: { type: string; attachment?: { label?: string; artifactId?: string } }[];
-          }[];
-        }>("chat.history", { sessionKey: key, limit: 20 });
-        return messages.some(({ role, content }) => {
-          if (role !== "assistant" || !Array.isArray(content)) return false;
-          const names = content.flatMap(({ type, attachment }) =>
-            type === "attachment" && attachment?.artifactId ? [attachment.label] : [],
-          );
-          return names.includes("reviews-draft.pdf") && names.includes("reviews.txt");
-        });
-      },
-      300_000,
-    );
-  }
-
-  it("F-115: on iPhone, a file a bot attaches shows under its message with its name and size, and Save opens the share sheet for it at once, from a file of the app's own that is gone once the sheet closes", async ({
-    annotate,
-  }) => {
-    // The scripted bot writes a two-page PDF and a text note and hands both over (`#attach`).
-    const own = await gatewayTask("pip", "File check");
-    let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
-    // A line the PDF holds, and nothing else the app keeps: where the shared file is.
-    const inPdf = "Lake loop review";
-    try {
-      await attachReviewFiles(own.key);
-      // Files load only from a protected address, as a person's pictures do (F-557).
-      front = await protectedFront(Number(new URL(env.gateway).port));
-      launch({ fresh: true, devGateway: front.url });
-      await steps("file-connect", [
-        waitFor({ id: "welcome" }),
-        tap({ id: "connect-a-gateway" }),
-        ...typeAddress(front.url, env.token),
-        waitFor({ id: "pairing" }, 90_000),
-      ]);
-      devGateway("approve");
+  it(
+    "on the engine: F-115: on iPhone, a file a bot attaches shows under its message with its name and size, and Save opens the share sheet for it at once, from a file of the app's own that is gone once the sheet closes",
+    { tags: ["engine"] },
+    async ({ annotate }) => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      // Teasel writes a two-page PDF and a text note in its own folder and hands both over.
+      const [teasel] = await engineBots(engine.url, engine.credential, ["Teasel"], ENGINE_FILER);
+      const key = await engineTask(engine.url, engine.credential, teasel!, "File check");
+      await engineHandOver(engine.url, engine.credential, key, [ATTACH_PDF_PATH, ATTACH_TEXT_PATH]);
+      // A line the PDF holds, and nothing else the app keeps: where the shared file is.
+      const inPdf = "Lake loop review";
+      launch({ fresh: true, engine: true });
       const pdf = { id: "bot-file-info", text: lit("reviews-draft.pdf, 1 KB") };
       const save = { id: "bot-file-save", text: lit("Save reviews-draft.pdf") };
       await steps("file-row", [
-        waitFor({ id: "bot-pip" }, 120_000),
-        ...openBotTasks("pip"),
-        waitFor({ id: `task-${lit(own.key)}` }, 60_000),
-        tap({ id: `task-${lit(own.key)}` }),
-        waitFor(lit(ATTACH_TEXT), 60_000),
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${teasel}` }, 60_000),
+        ...openBotTasks(teasel!),
+        waitFor({ id: `task-${lit(key)}` }, 60_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor(lit(ENGINE_FILED), 60_000),
         scrollTo({ id: "bot-file-info", text: lit("reviews.txt, 1 KB") }, "DOWN"),
         see(pdf),
         see({ id: "bot-file-info", text: lit("reviews.txt, 1 KB") }),
         see(save),
         see({ id: "bot-file-save", text: lit("Save reviews.txt") }),
-        notSee("MEDIA:"),
         notSee({ id: "bot-file-note" }),
       ]);
       await shoot("bot-files-ready");
@@ -4863,13 +4835,6 @@ describe("the iOS app", () => {
       const [folder, ...others] = sharedFolders();
       expect(others).toEqual([]);
       expect(folder).toBeDefined();
-      const asked = front.requests.filter((request) => request.url.startsWith("/api/chat/media"));
-      // The visible PDF can already have been read for its thumbnail.
-      expect(asked.length).toBeGreaterThan(0);
-      for (const request of asked) {
-        expect(request.method).toBe("GET");
-        expect(request.cookie).toBeUndefined();
-      }
 
       // A person closes the sheet with a tap outside it, at a point with no control under it,
       // near the top beside the title. On iOS 27 that tap also reaches the screen under the
@@ -4952,53 +4917,37 @@ describe("the iOS app", () => {
       ]);
       await until("the second shared file deleted", async () => !sharedFolders().includes(again!));
       expect(containerHits([inPdf])).toEqual([0]);
-    } finally {
-      await front?.close();
-      await gatewayCall("sessions.delete", { key: own.key, deleteTranscript: true }).catch(
-        () => {},
-      );
-    }
-  });
+    },
+  );
 
-  it("F-115: on iPhone, tapping a PDF: chat and Task details open the reader with file information, and Close returns to its opener", async ({
-    annotate,
-  }) => {
-    const own = await gatewayTask("pip", "Preview check");
-    const front = await protectedFront(Number(new URL(env.gateway).port));
-    const pdf = { id: "bot-file-info", text: "reviews-draft\\.pdf.*" };
-    const close = { id: "document-preview-close" };
-    const info = { id: "document-preview-info" };
-    try {
-      launch({ fresh: true, devGateway: front.url });
-      await steps("preview-connect", [
-        waitFor({ id: "welcome" }),
-        tap({ id: "connect-a-gateway" }),
-        ...typeAddress(front.url, env.token),
-        waitFor({ id: "pairing" }, 90_000),
-      ]);
-      devGateway("approve");
+  it(
+    "on the engine: F-115: on iPhone, tapping a PDF: chat and Task details open the reader with file information, and Close returns to its opener",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const [bryony] = await engineBots(engine.url, engine.credential, ["Bryony"], ENGINE_FILER);
+      // Bryony writes the PDF and note in its own folder and hands them over while the chat is open.
+      const key = await engineTask(engine.url, engine.credential, bryony!, "Preview check");
+      const pdf = { id: "bot-file-info", text: "reviews-draft\\.pdf.*" };
+      const close = { id: "document-preview-close" };
+      const info = { id: "document-preview-info" };
+      launch({ fresh: true, engine: true });
       await steps("preview-open-chat", [
-        waitFor({ id: "bot-pip" }, 120_000),
-        // Just after pairing, a tap on a slow runner can land while Home is still settling and
-        // not open the bot (#1437), so it is tapped again while its conversation hasn't come.
-        ...tapUntilShown({ id: "bot-pip" }, { id: "chat-more" }, "open Pip", {
-          ms: 20_000,
-        }),
-        ...chatTasks(),
-        waitFor({ id: `task-${lit(own.key)}` }, 60_000),
-        tap({ id: `task-${lit(own.key)}` }),
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${bryony}` }, 60_000),
+        ...openBotTasks(bryony!),
+        waitFor({ id: `task-${lit(key)}` }, 60_000),
+        tap({ id: `task-${lit(key)}` }),
         waitFor({ id: "composer-field" }, 60_000),
-        waitFor({ id: "chat-empty" }),
+        waitFor(lit(ENGINE_FILED), 60_000),
         notSee({ id: "bot-file-info" }),
       ]);
-      await attachReviewFiles(own.key);
-      await annotate(
-        "Both attachment records are in gateway history. The phone has kept the chat open.",
-      );
+      await engineHandOver(engine.url, engine.credential, key, [ATTACH_PDF_PATH, ATTACH_TEXT_PATH]);
+      // Handed over while the chat stays open.
       await steps("preview-live-files", [
-        see(lit(ATTACH_TEXT)),
-        see(pdf),
-        see({ id: "bot-file-info", text: "reviews\\.txt.*" }),
+        waitFor(pdf, 60_000),
+        waitFor({ id: "bot-file-info", text: "reviews\\.txt.*" }, 60_000),
       ]);
       await steps("preview-pdf", [
         tap(pdf),
@@ -5048,13 +4997,8 @@ describe("the iOS app", () => {
         async () => containerHits([reviewsDraftPdf()])[0] === 0,
       );
       await shoot("handed-over-files");
-    } finally {
-      await front.close();
-      await gatewayCall("sessions.delete", { key: own.key, deleteTranscript: true }).catch(
-        () => {},
-      );
-    }
-  });
+    },
+  );
 
   it("F-035: on iPhone, choosing a creature part or colour moves its ring and changes the large New bot picture", async () => {
     const front = await protectedFront(Number(new URL(env.gateway).port));
