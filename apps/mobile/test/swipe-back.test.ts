@@ -73,7 +73,6 @@ vi.mock("../src/window-shape.tsx", () => ({
   WindowShapeProvider: "WindowShapeProvider",
   useWindowShape: () => native.shape,
 }));
-vi.mock("../src/switcher-probe.ts", () => ({ useSwitcherProbe: () => {} }));
 vi.mock("../src/screens/Connect.tsx", () => ({
   Address: "Address",
   Pairing: "Pairing",
