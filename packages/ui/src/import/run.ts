@@ -144,6 +144,11 @@ export function useFound(bridge: ClawtrateBridge, enabled: boolean, engine: stri
   const shownOn = useRef<string | null>(null);
   /** The engine last read whole; null after a read that failed or a home that didn't answer. */
   const readOn = useRef<string | null>(null);
+  /** The engine connected now, for an answer that comes after the app moved on. */
+  const engineNow = useRef(engine);
+  useEffect(() => {
+    engineNow.current = engine;
+  }, [engine]);
   const read = useCallback(
     async (on: string) => {
       const at = ++reads.current;
@@ -194,19 +199,27 @@ export function useFound(bridge: ClawtrateBridge, enabled: boolean, engine: stri
   );
   /**
    * The home in a folder the person chose, read with the rest, by its id; "refused" when the
-   * engine refuses the folder, "empty" when it has no bots, neither of which is kept.
+   * engine refuses the folder, "empty" when it has no bots, neither of which is kept. Null when
+   * the app is no longer on the engine the folder was chosen on: the choice is dropped.
    */
   const choose = useCallback(
-    async (path: string): Promise<{ home: string } | ChosenNote> => {
+    async (path: string): Promise<{ home: string } | ChosenNote | null> => {
+      // The picker answers whenever the person closes it, and the bridge reads on whichever engine
+      // is connected by then: a folder chosen on one engine is never read on another (#2381).
+      const moved = () => engineNow.current !== engine;
       if (engine === null) return "refused";
+      if (moved()) return null;
       let home: ImportHome | undefined;
       try {
         home = (await bridge.invoke({ type: "importHomes", path }))[0];
       } catch {
-        return "refused";
+        return moved() ? null : "refused";
       }
+      if (moved()) return null;
       if (home === undefined) return "refused";
-      if ((await previewed(bridge, home, path)).bots?.length === 0) return "empty";
+      const { bots } = await previewed(bridge, home, path);
+      if (moved()) return null;
+      if (bots?.length === 0) return "empty";
       if (!chosen.current.includes(path)) chosen.current = [...chosen.current, path];
       await read(engine);
       return { home: home.id };

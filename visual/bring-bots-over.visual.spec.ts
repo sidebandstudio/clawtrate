@@ -667,6 +667,45 @@ test.describe("Bring your bots over, on a machine set up from the first run", ()
     await expect(shown.getByTestId("bring-found")).toHaveCount(0);
   });
 
+  test("a folder chosen on this Mac as the app moves to the machine is never read there", async ({
+    page,
+  }) => {
+    const shown = await firstRun(page, "dark", { bots: [], hermes: false });
+    // The picker answers only when the test says, and each read of a chosen folder is counted.
+    await page.evaluate(() => {
+      const host = window as unknown as {
+        clawtrateFixture: Fixture & {
+          chooseFolder?: () => Promise<string | null>;
+          invoke(command: { type: string; path?: string }): Promise<unknown>;
+        };
+        pick?: (path: string) => void;
+        chosenReads?: number;
+      };
+      host.chosenReads = 0;
+      host.clawtrateFixture.chooseFolder = () =>
+        new Promise((resolve) => {
+          host.pick = resolve;
+        });
+      const invoke = host.clawtrateFixture.invoke.bind(host.clawtrateFixture);
+      host.clawtrateFixture.invoke = (command) => {
+        if (command.path !== undefined) host.chosenReads! += 1;
+        return invoke(command);
+      };
+      host.clawtrateFixture.setState((state) => ({ ...state }));
+    });
+    await shown.getByTestId("bring-found").getByRole("button", { name: "Choose folder" }).click();
+    await onTheMachine(page);
+    await expect(shown.getByText("On homelab", { exact: true })).toBeVisible();
+    await page.evaluate(() =>
+      (window as unknown as { pick: (path: string) => void }).pick("/Volumes/Backup/openclaw"),
+    );
+    await page.waitForTimeout(500);
+    expect(
+      await page.evaluate(() => (window as unknown as { chosenReads: number }).chosenReads),
+    ).toBe(0);
+    await expect(shown.getByTestId("bring-folder-note")).toHaveCount(0);
+  });
+
   test("a look that got no answer isn't nothing found: it looks again once connected", async ({
     page,
   }) => {

@@ -789,7 +789,7 @@ export function Shell({
           if (path === null) return null;
           const chosen = await chooseHome(path);
           setFolderNote(typeof chosen === "string" ? chosen : null);
-          return typeof chosen === "string" ? null : chosen.home;
+          return chosen === null || typeof chosen === "string" ? null : chosen.home;
         }
       : undefined;
   useEffect(() => setBringOverHandler(openBring), [openBring]);
