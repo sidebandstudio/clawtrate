@@ -11869,9 +11869,11 @@ describe("the iOS app", () => {
         await shoot("engine-new-bot-job-ax5", "dark");
         const typing = await layout();
         const [field] = typing.get("new-bot-job")!;
-        // Under the header, above the foot that sits on the keyboard.
+        const [typingFoot] = typing.get("new-bot-foot")!;
+        // Under the header, above the foot that sits on the keyboard, with Next whole in it.
         expect(field!.y1).toBeGreaterThanOrEqual(typing.get("new-bot-close")![0]!.y2);
-        expect(field!.y2).toBeLessThanOrEqual(typing.get("new-bot-foot")![0]!.y1);
+        expect(field!.y2).toBeLessThanOrEqual(typingFoot!.y1);
+        expect(typing.get("new-bot-next")![0]!.y2).toBeLessThanOrEqual(typingFoot!.y2);
         await steps("engine-new-bot-account-ax5", [
           // The job field's Done puts the keyboard away.
           { pressKey: "Enter" },

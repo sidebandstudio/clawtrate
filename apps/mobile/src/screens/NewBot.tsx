@@ -578,11 +578,11 @@ function NewBot({
               </ClockRow>
             )}
           </ScrollView>
-          {/* At the largest text sizes the foot takes at most 35% of the sheet and scrolls, so
-              what is above it stays in reach, as a chat's read-only foot does. */}
+          {/* At the largest text sizes the account step's foot takes at most 35% of the sheet and
+              scrolls, so the accounts above it stay in reach, as a chat's read-only foot does. */}
           <ScrollView
             testID="new-bot-foot"
-            style={{ flexGrow: 0, maxHeight: "35%" }}
+            style={{ flexGrow: 0, flexShrink: 0, ...(onAccount && { maxHeight: "35%" }) }}
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={{ padding: 16, gap: 8 }}
           >
