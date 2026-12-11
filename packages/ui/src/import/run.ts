@@ -260,6 +260,7 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
   const [run, setRun] = useState<BringRun | null>(null);
   const held = useRef<BringRun | null>(null);
   const checking = useRef(false);
+  const askedAgain = useRef(false);
   const put = useCallback((next: BringRun | null) => {
     held.current = next;
     setRun(next);
@@ -291,15 +292,26 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
 
   /** Whether the run under way has ended; if so, its result is kept and the next one starts. */
   const check = useCallback(async () => {
-    const was = held.current;
-    if (was?.current == null || checking.current) return;
+    // Asked while a read is out, it reads again after: the run may have ended after that read was
+    // answered, and no later shell would ask.
+    if (checking.current) {
+      askedAgain.current = true;
+      return;
+    }
     checking.current = true;
     try {
-      const result = await bridge.invoke({ type: "importResult", importId: was.current });
-      if (result.status === "running" || held.current !== was) return;
-      await next({ ...was, results: [...was.results, result], current: null });
-    } catch {
-      // Asked again with the next shell.
+      do {
+        askedAgain.current = false;
+        const was = held.current;
+        if (was?.current == null) return;
+        try {
+          const result = await bridge.invoke({ type: "importResult", importId: was.current });
+          if (result.status !== "running" && held.current === was)
+            await next({ ...was, results: [...was.results, result], current: null });
+        } catch {
+          // Asked again with the next shell.
+        }
+      } while (askedAgain.current);
     } finally {
       checking.current = false;
     }
