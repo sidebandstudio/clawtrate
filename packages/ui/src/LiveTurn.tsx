@@ -4,6 +4,8 @@
 // actions are the action cards' (./actions); its approvals, questions and
 // messages between bots are the cards' own (./cards).
 
+import { usedUpOf } from "./bots/runs-on-words.ts";
+import { UsedUp } from "./bots/UsedUp.tsx";
 import { requestAgentsPage } from "./setup/agents-page.ts";
 import { AGENT_FACTS, FIRST_RUN_WORDS as FR } from "./setup/first-run-words.ts";
 import { GetHelpButton, useOpenHelp } from "./GetHelp.tsx";
@@ -390,6 +392,24 @@ export function RunEnding({
           </div>
         )}
       </div>
+    );
+  }
+  // On the engine, a turn its subscription's usage limit stopped, as the record says: which one is
+  // used up and until when, and another of the agent's to carry on with.
+  const binding =
+    connection?.engine === true
+      ? accounts.bindings.find((each) => each.botId === bot.id)
+      : undefined;
+  const used = binding ? usedUpOf(run, binding, accounts.accounts) : null;
+  if (connection && binding && used) {
+    return (
+      <UsedUp
+        runId={run.id}
+        used={used}
+        binding={binding}
+        accounts={accounts}
+        connection={connection}
+      />
     );
   }
   // A message the gateway couldn't run: why, and the ways forward (#663).

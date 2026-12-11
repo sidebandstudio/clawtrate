@@ -29,6 +29,7 @@ import {
   botNames,
   botsWord,
   limitLine,
+  carryOnWith,
   movesTo,
   nameProblem,
   namesInLine,
@@ -37,7 +38,10 @@ import {
   signedOutLine,
   subscriptionGroups,
   subscriptionName,
+  usedUpOf,
 } from "../src/bots/runs-on-words.ts";
+import { UsedUp } from "../src/bots/UsedUp.tsx";
+import { clockTime } from "../src/format.ts";
 import { RunEnding } from "../src/LiveTurn.tsx";
 import { Settings } from "../src/Settings.tsx";
 import { BotSettingsWithUsage } from "../src/usage/BotUsage.tsx";
@@ -722,5 +726,95 @@ describe("a subscription whose folder moved or changed", () => {
     expect(html).toContain("The reason is under Details.");
     expect(html).not.toContain("Confirm it under Providers.");
     expect(html).toBe(card(changed(false)));
+  });
+});
+
+describe("a bot whose subscription is used up", () => {
+  const UNTIL = NOW + 2 * 60 * MIN;
+  /** The record with `out` subscriptions used up until UNTIL, and `bot` on `on`. */
+  const recordWith = (out: string[]): ClawtrateState => {
+    const shell = {
+      ...SHELL,
+      subscriptions: SHELL.subscriptions.map((each) =>
+        out.includes(each.id) ? { ...each, out: { until: UNTIL } } : each,
+      ),
+    };
+    const start = { ...initialState, connection, bots: BOTS };
+    return foldAccounts(start, shell, { gatewayId: "gw", target: 1, connectedAt: 9 }, NOW);
+  };
+  const failed = (kind: string, resetsAt?: number) => ({
+    error: { kind, ...(resetsAt === undefined ? {} : { resetsAt }) },
+  });
+  const juniper = (state: ClawtrateState) =>
+    state.accounts.bindings.find((each) => each.botId === "juniper")!;
+
+  it("folds the record's out onto its account alone", () => {
+    const state = recordWith(["work"]);
+    expect(state.accounts.accounts.filter((each) => each.out).map((each) => each.id)).toEqual([
+      "claude:work",
+    ]);
+    expect(byId(state, "claude:work").out).toEqual({ until: UNTIL });
+  });
+
+  it("names it from the record: the bot's subscription out until the run's own reset", () => {
+    const state = recordWith(["work"]);
+    const { accounts } = state.accounts;
+    const used = usedUpOf(failed("usage-limit", UNTIL), juniper(state), accounts);
+    expect(used?.account.id).toBe("claude:work");
+    expect(used?.until).toBe(UNTIL);
+    expect(RUNS_ON_WORDS.usedUp(subscriptionName(used!.account), "7:20 PM")).toBe(
+      "Claude Code\u00a0·\u00a0Work is used up until 7:20 PM",
+    );
+    // Another failure, another reset, no reset given, or the subscription not out: nothing.
+    expect(usedUpOf(failed("other", UNTIL), juniper(state), accounts)).toBeNull();
+    expect(usedUpOf(failed("usage-limit", UNTIL + MIN), juniper(state), accounts)).toBeNull();
+    expect(usedUpOf(failed("usage-limit"), juniper(state), accounts)).toBeNull();
+    expect(
+      usedUpOf(failed("usage-limit", UNTIL), juniper(state), recordWith([]).accounts.accounts),
+    ).toBeNull();
+    // Moved off it since: its binding is another subscription's.
+    expect(
+      usedUpOf(failed("usage-limit", UNTIL), { account: "claude:claude" }, accounts),
+    ).toBeNull();
+  });
+
+  it("carries on with another of the agent's that isn't used up, and none when there is none", () => {
+    const state = recordWith(["work"]);
+    const { accounts } = state.accounts;
+    expect(carryOnWith(byId(state, "claude:work"), accounts)?.id).toBe("claude:claude");
+    // Both of Claude Code's used up: none.
+    const both = recordWith(["work", "claude"]).accounts.accounts;
+    expect(carryOnWith(byId(state, "claude:work"), both)).toBeUndefined();
+    // Never another agent's: Codex's own is signed out and Side is Codex's only other.
+    expect(carryOnWith(byId(state, "codex:side"), accounts)).toBeUndefined();
+  });
+
+  const card = (state: ClawtrateState, on: ConnectionState = connection) => {
+    const binding = juniper(state);
+    const used = usedUpOf(failed("usage-limit", UNTIL), binding, state.accounts.accounts)!;
+    return draw(
+      state,
+      createElement(UsedUp, {
+        runId: "run-1",
+        used,
+        binding,
+        accounts: state.accounts,
+        connection: on,
+      }),
+    );
+  };
+
+  it("says which and until when, with one Carry on when the agent has another", () => {
+    const html = card(recordWith(["work"]));
+    expect(html).toContain(`Claude Code\u00a0·\u00a0Work is used up until ${clockTime(UNTIL)}</p>`);
+    expect(html.match(/data-testid="carry-on"/g)).toHaveLength(1);
+    expect(html).toContain(">Carry on with Max</button>");
+  });
+
+  it("has no button when the agent has no other, or the connection can't move a bot", () => {
+    expect(card(recordWith(["work", "claude"]))).not.toContain('data-testid="carry-on"');
+    expect(card(recordWith(["work"]), { ...connection, canAdmin: false })).not.toContain(
+      'data-testid="carry-on"',
+    );
   });
 });

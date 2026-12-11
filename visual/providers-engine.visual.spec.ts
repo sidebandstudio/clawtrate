@@ -239,6 +239,51 @@ async function expectGreyRefusal(page8: Locator, sentence: string) {
 const commands = (page: Page) =>
   page.evaluate(() => (window as unknown as { commands: Record<string, unknown>[] }).commands);
 
+/**
+ * Otto's chat, its last turn stopped by Claude Code's own usage limit, which resets at 7:20 PM:
+ * the record says each of `out` is used up until then, and the turn failed on that limit.
+ */
+async function usedUp(page: Page, out: string[]) {
+  await openFixture(page, `scene=not-run-no-account&access=admin&${OTTO_DISK}`);
+  await expect(page.getByTestId("turn-error")).toBeVisible();
+  await providers(page);
+  await page.evaluate((out) => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+    };
+    const until = Date.parse("2026-11-16T19:20:00-05:00");
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      accounts: {
+        ...state.accounts,
+        accounts: state.accounts.accounts.map((each) =>
+          out.includes(each.id) ? { ...each, out: { until } } : each,
+        ),
+      },
+      transcripts: Object.fromEntries(
+        Object.entries(state.transcripts).map(([key, transcript]) => [
+          key,
+          {
+            ...transcript,
+            runs: transcript.runs.map((run) =>
+              run.error
+                ? {
+                    ...run,
+                    error: {
+                      message: "Usage limit reached.",
+                      kind: "usage-limit",
+                      resetsAt: until,
+                    },
+                  }
+                : run,
+            ),
+          },
+        ]),
+      ),
+    }));
+  }, out);
+}
+
 async function openProviders(page: Page, signedOut = false, none = false, changed = false) {
   await openFixture(page, ADMIN);
   await providers(page, signedOut, none, changed);
@@ -526,6 +571,49 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(firstRun).toHaveCount(0);
       await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
       await expect(card).toBeVisible();
+    });
+
+    test("used up: the chat says which and until when, and carries on with another in one write", async ({
+      page,
+    }) => {
+      await usedUp(page, ["claude:claude"]);
+      const card = page.getByTestId("used-up");
+      await expect(card.locator(".fr-name")).toHaveText(
+        "Claude Code · Max is used up until 7:20 PM",
+      );
+      const carryOn = card.getByTestId("carry-on");
+      await expect(carryOn).toHaveText("Carry on with Work");
+      await picture(page, `used-up-carry-on-dark-${size.name}.png`);
+
+      await refuseCommands(page, "That subscription does not exist.");
+      await carryOn.click();
+      await expect(card.getByRole("alert")).toHaveText("That subscription does not exist.");
+
+      await keepCommands(page, true);
+      await carryOn.click();
+      await expect(carryOn).toBeDisabled();
+      // One press, one write: the bot moved onto Work, its model kept; nothing more.
+      expect(await commands(page)).toEqual([
+        expect.objectContaining({
+          type: "changeBotAccount",
+          botId: "otto",
+          account: "claude:work",
+          provider: "claude",
+          model: "default",
+        }),
+      ]);
+    });
+
+    test("used up with no other of the agent's: the chat says so, with no button", async ({
+      page,
+    }) => {
+      await usedUp(page, ["claude:claude", "claude:work"]);
+      const card = page.getByTestId("used-up");
+      await expect(card.locator(".fr-name")).toHaveText(
+        "Claude Code · Max is used up until 7:20 PM",
+      );
+      await expect(card.getByRole("button")).toHaveCount(0);
+      await picture(page, `used-up-dark-${size.name}.png`);
     });
 
     test("one subscription: its name, plan and bots; renamed in one write", async ({ page }) => {

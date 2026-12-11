@@ -20,6 +20,10 @@ export const RUNS_ON_WORDS = {
   signInAgain: "Adding it back means signing in again.",
   startsHere: "New bots start here",
   homeChanged: "Its folder has moved or changed.",
+  /** "Claude Code · Personal is used up until 4:20 PM" */
+  usedUp: (subscription: string, until: string) => `${subscription} is used up until ${until}`,
+  /** "Carry on with Work" */
+  carryOn: (subscription: string) => `Carry on with ${subscription}`,
   confirm: "Confirm",
   /** "Juniper moves to Claude Code · Personal.", "Juniper and Otto move to …" */
   movesTo: (bots: readonly string[], to: string) =>
@@ -123,6 +127,36 @@ export function movesTo(
   const starts = accounts.find((each) => each.provider === account.provider && each.startsHere);
   if (starts !== undefined && starts.id !== account.id) return starts;
   return accounts.find((each) => each.provider === account.provider && isAgentsOwn(each));
+}
+
+/**
+ * A run its subscription's usage limit stopped, as the record says: the bot's subscription is out
+ * until the very time the run's failure gives, which the engine sets in the same commit. Null for
+ * any other run, a time the engine didn't give, or a bot moved off it since.
+ */
+export function usedUpOf(
+  run: { error: { kind: string | null; resetsAt?: number } | null },
+  binding: Pick<BotBinding, "account"> | undefined,
+  accounts: readonly GatewayAccount[],
+): { account: GatewayAccount; until: number } | null {
+  const until = run.error?.kind === "usage-limit" ? run.error.resetsAt : undefined;
+  if (until === undefined || binding === undefined) return null;
+  const account = accounts.find((each) => each.id === binding.account);
+  return account?.out?.until === until ? { account, until } : null;
+}
+
+/**
+ * Another subscription of `account`'s agent a bot can carry on with: not used up, signed out or
+ * with a moved folder; the one new bots start on first. Undefined when there is none.
+ */
+export function carryOnWith(
+  account: GatewayAccount,
+  accounts: readonly GatewayAccount[],
+): GatewayAccount | undefined {
+  const others = (
+    subscriptionGroups(accounts).find((group) => group.agent === account.provider)?.accounts ?? []
+  ).filter((each) => each.id !== account.id && !each.out && !signedOut(each) && !each.homeChanged);
+  return others.find((each) => each.startsHere) ?? others[0];
 }
 
 /** The bots the bindings put on `account`. */
