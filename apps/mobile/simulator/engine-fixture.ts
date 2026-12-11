@@ -67,6 +67,15 @@ export const ENGINE_SKILLS = [
 
 /** A task's second message that has its bot hand over `HANDED`, a picture and a file. */
 export const ENGINE_HAND_OVER = "Send me the chart and the notes";
+/** A turn asked this makes a bot (`ENGINE_MADE`) and then renames its own (`ENGINE_RENAMED`). */
+export const ENGINE_MAKE_AND_RENAME = "Make a bot for the flights, then take a new name";
+/** The bot a bot makes in its turn, with a job longer than the line keeps. */
+export const ENGINE_MADE = {
+  name: "Kestrel",
+  job: `Finds flights for the trips I plan. ${"Checks every airline and the dates around. ".repeat(8)}Then says which is best.`,
+};
+/** The name a bot takes in that turn. */
+export const ENGINE_RENAMED = "Sorrel";
 /** A 1×1 PNG and a short Markdown file, by their paths in the turn's folder. */
 export const HANDED = {
   "out/chart.png": Buffer.from(
@@ -110,28 +119,39 @@ function leaveSkills(cwd: string) {
 /** Each pause's wake, in the order they began: a hand-over ends its own turn's pause. */
 const pauses: Array<() => void> = [];
 
+/** Calls one of the engine's tools as the turn whose server it is. */
+async function callTool(server: ToolServer, name: string, args: Record<string, string>) {
+  const answer = await fetch(server.url, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${server.bearerToken}`,
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name, arguments: args },
+    }),
+  });
+  const { result } = (await answer.json()) as { result?: { isError?: boolean } };
+  if (!result || result.isError === true) throw new Error(`${name} refused`);
+}
+
 /** Writes each file in the turn's folder and calls the engine's `send_file` as that turn. */
 async function handOver(cwd: string, server: ToolServer) {
   for (const [path, bytes] of Object.entries(HANDED)) {
     mkdirSync(dirname(join(cwd, path)), { recursive: true });
     writeFileSync(join(cwd, path), bytes);
-    const answer = await fetch(server.url, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${server.bearerToken}`,
-        "content-type": "application/json",
-        accept: "application/json, text/event-stream",
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "tools/call",
-        params: { name: "send_file", arguments: { path } },
-      }),
-    });
-    const { result } = (await answer.json()) as { result?: { isError?: boolean } };
-    if (!result || result.isError === true) throw new Error(`send_file refused ${path}`);
+    await callTool(server, "send_file", { path });
   }
+}
+
+/** Makes `ENGINE_MADE`, then takes `ENGINE_RENAMED`, as the turn whose server it is. */
+async function makeAndRename(server: ToolServer) {
+  await callTool(server, "make_bot", ENGINE_MADE);
+  await callTool(server, "rename_bot", { name: ENGINE_RENAMED });
 }
 
 /**
@@ -180,10 +200,15 @@ class LookedAgent extends ScriptedAgent {
       await start(turn);
       // The turn's pause began as it started: only that one is ended.
       const wake = pauses.length > before ? pauses[pauses.length - 1] : undefined;
-      if (!turn.text.includes(ENGINE_HAND_OVER) || wake === undefined) return;
-      void handOver(input.cwd, server)
-        .catch((error: unknown) => console.error(`The hand-over failed: ${String(error)}`))
-        .finally(wake);
+      if (wake === undefined) return;
+      if (turn.text.includes(ENGINE_HAND_OVER))
+        void handOver(input.cwd, server)
+          .catch((error: unknown) => console.error(`The hand-over failed: ${String(error)}`))
+          .finally(wake);
+      else if (turn.text.includes(ENGINE_MAKE_AND_RENAME))
+        void makeAndRename(server)
+          .catch((error: unknown) => console.error(`Making and renaming failed: ${String(error)}`))
+          .finally(wake);
     };
     return session;
   }
@@ -310,6 +335,17 @@ async function stopTurns(client: EngineClient, session: BridgeSession, botId: st
   }
 }
 
+/** No bot keeps `name`, any case: the engine gives a name to one bot only. */
+async function freeName(client: EngineClient, session: BridgeSession, name: string) {
+  for (const { id } of client.state.bots.filter(
+    (bot) => bot.name.toLowerCase() === name.toLowerCase(),
+  )) {
+    await stopTurns(client, session, id);
+    await client.command("bot.remove", { botId: id });
+    await settled(client, `${name}'s removal`, (state) => state.bots.every((bot) => bot.id !== id));
+  }
+}
+
 /**
  * Makes a bot for each name on the engine, as its owner, and resolves with their ids in order.
  * Each looks after the garden, unless `job` says otherwise. The checks share one engine, which
@@ -325,15 +361,7 @@ export function engineBots(
     await settled(client, "the engine's bots", (state) => state.discovery.status === "ready");
     const ids: string[] = [];
     for (const name of names) {
-      for (const { id } of client.state.bots.filter(
-        (bot) => bot.name.toLowerCase() === name.toLowerCase(),
-      )) {
-        await stopTurns(client, session, id);
-        await client.command("bot.remove", { botId: id });
-        await settled(client, `${name}'s removal`, (state) =>
-          state.bots.every((bot) => bot.id !== id),
-        );
-      }
+      await freeName(client, session, name);
       const { gatewayId, target } = client.state.connection;
       const { botId } = await session.apply({
         type: "createBot",
@@ -522,6 +550,47 @@ export function engineHandedFiles(url: string, credential: string, botId: string
       return (
         items.some((item) => (item.pictures?.length ?? 0) > 0) &&
         items.some((item) => (item.files?.length ?? 0) > 0) &&
+        runs(state)[1]?.state === "completed"
+      );
+    });
+    return key;
+  });
+}
+
+/**
+ * The bot's main conversation, in which its agent made `ENGINE_MADE` and renamed itself
+ * `ENGINE_RENAMED` (a bot makes a bot only there): resolves with its key once both lines are in it
+ * and the turn has ended. The new bot's name and the new name are freed first, as `engineBots`
+ * frees a name.
+ */
+export function engineMadeLines(url: string, credential: string, botId: string) {
+  return asOwner(url, credential, async (client, session) => {
+    for (const name of [ENGINE_MADE.name, ENGINE_RENAMED]) await freeName(client, session, name);
+    const { key } = await settled(client, "the bot's main conversation", (state) =>
+      state.tasksByBot[botId]?.find((task) => task.isMain),
+    );
+    await session.apply({ type: "openSession", key });
+    await session.apply({
+      type: "sendMessage",
+      key,
+      text: "Plan the trip",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    const runs = (state: ClawtrateState) => state.transcripts[key]?.runs ?? [];
+    await settled(client, "the first reply", (state) => runs(state)[0]?.state === "completed");
+    await session.apply({
+      type: "sendMessage",
+      key,
+      text: ENGINE_MAKE_AND_RENAME,
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await settled(client, "the made and rename lines", (state) => {
+      const kinds = (state.transcripts[key]?.items ?? []).map((item) => item.engineLine?.kind);
+      return (
+        kinds.includes("bot-made") &&
+        kinds.includes("bot-renamed") &&
         runs(state)[1]?.state === "completed"
       );
     });
