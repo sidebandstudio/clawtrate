@@ -676,7 +676,7 @@ test("F-231 F-559 F-561: a dated beta updates to a three-numbered Beta build, wh
     });
     expect(reply.snapshot.state, older).toEqual({ kind: "nothing-newer" });
   }
-  await expect(line(page)).toContainText("No newer version was offered for this build");
+  await expect(line(page)).toContainText("Up to date.");
   // New to new.
   await check(page, "0.2.1");
   await expect(line(page)).toHaveText("Clawtrate Beta · 0.2.1 is available.");
