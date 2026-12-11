@@ -7,8 +7,18 @@
     - button "Name Work"
     - term: Plan
     - definition: Team
+    - term: New bots start here
+    - definition:
+      - switch "New bots start here"
     - term: Bots on it
     - definition: Marlow
+    - text: Marlow moves to Claude Code · Max.
+    - button "Remove…"
+    - alertdialog "Remove Claude Code · Work?":
+      - heading "Remove Claude Code · Work?" [level=2]
+      - paragraph: Marlow moves to Claude Code · Max. Adding it back means signing in again.
+      - button "Cancel"
+      - button "Remove"
   - status
 - region "Conversation":
   - button "Back to bots"

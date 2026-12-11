@@ -16,8 +16,13 @@
     - button "Name Work"
     - term: Plan
     - definition: Team
+    - term: New bots start here
+    - definition:
+      - switch "New bots start here"
     - term: Bots on it
     - definition: Marlow
+    - text: Marlow moves to Claude Code · Max.
+    - button "Remove…"
   - status
 - navigation "Bots":
   - button "Routines"
