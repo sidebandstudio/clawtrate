@@ -112,6 +112,18 @@ describe("a reply that arrives whole", () => {
     expect(reply({ state: "stopped" })).toContain("61%");
   });
 
+  it("cut short by Stop or a failure, shows its words at once, marked Incomplete", () => {
+    for (const state of ["stopped", "failed"] as const) {
+      const html = reply({ state, textComplete: false });
+      expect(html).toContain("Done. The disk is now at 61%.");
+      expect(html).not.toContain("reply-writing");
+      expect(html).toContain('data-testid="incomplete"');
+    }
+    expect(reply({ state: "completed", textComplete: true })).not.toContain(
+      'data-testid="incomplete"',
+    );
+  });
+
   it("fades in once, only when it was seen being written", () => {
     expect(arrivesWhole("msg-unseen")).toBe(false);
     seenWriting("msg-seen");
