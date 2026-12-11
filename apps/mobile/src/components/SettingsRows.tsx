@@ -78,6 +78,8 @@ export const settingsRowStyle = {
 
 export function SettingsRow({
   label,
+  line,
+  lineID,
   value,
   valueID,
   valueDot,
@@ -93,6 +95,9 @@ export function SettingsRow({
   rowRef,
 }: {
   label: string;
+  /** One grey line under the name. */
+  line?: string;
+  lineID?: string;
   value?: string;
   valueID?: string;
   valueDot?: DotTone;
@@ -136,6 +141,11 @@ export function SettingsRow({
     <>
       <View style={{ flex: 1, gap: 2 }}>
         <Txt {...labelProps}>{label}</Txt>
+        {line && (
+          <Txt testID={lineID} size={S["text-sm"]} color="text-muted">
+            {line}
+          </Txt>
+        )}
         {below && valueText}
       </View>
       {!below && valueText}
@@ -146,7 +156,7 @@ export function SettingsRow({
       <View
         testID={testID}
         accessible
-        accessibilityLabel={value ? `${label}, ${value}` : label}
+        accessibilityLabel={[label, line, value].filter(Boolean).join(", ")}
         style={settingsRowStyle}
       >
         {content}
@@ -157,7 +167,7 @@ export function SettingsRow({
       ref={rowRef}
       testID={testID}
       accessibilityRole="button"
-      accessibilityLabel={value ? `${label}, ${value}` : label}
+      accessibilityLabel={[label, line, value].filter(Boolean).join(", ")}
       accessibilityState={{ disabled, busy }}
       disabled={disabled}
       onPress={() => onPress()}

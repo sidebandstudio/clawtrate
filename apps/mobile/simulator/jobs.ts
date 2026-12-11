@@ -192,6 +192,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: on iPhone, Home lists", // runs on an engine, with no gateway
   "on the engine: hidden controls:", // runs on an engine, with no gateway
   "on the engine: joins by a setup code:", // runs on an engine, with no gateway
+  "on the engine: connecting, can't reach and Machines:", // runs on an engine, with no gateway
   "on the engine: not available yet:", // runs on an engine, with no gateway
   "on the engine: sends a file:", // runs on an engine, with no gateway
   "on the engine: a bot's file and picture:", // runs on an engine, with no gateway

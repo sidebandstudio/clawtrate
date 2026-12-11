@@ -1,14 +1,26 @@
 // The joining screens on an engine, drawn as keyboard-appearance.test.ts draws the setup screens:
 // the welcome's title and hint, an engine code's review without a time, its problems in their own
-// words on the same page, the ended session's two buttons, and Forget's one confirm.
+// words on the same page, the ended session's two buttons, and Forget's one confirm. Then the
+// engine's connection screens, which name its machine, beside the gateway's, which keep theirs.
 
 import { createElement, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initialState } from "@clawtrate/core";
+import { initialState, type ClawtrateState, type ConnectionState } from "@clawtrate/core";
 import { KeyboardPadding } from "../src/components/KeyboardPadding.tsx";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
-import { SessionEnded, SetupCodeEntry, Welcome } from "../src/screens/Connect.tsx";
+import {
+  Address,
+  CantReach,
+  EngineConnecting,
+  ForgetComputer,
+  Protocol,
+  SessionEnded,
+  Setup,
+  SetupCodeEntry,
+  Welcome,
+} from "../src/screens/Connect.tsx";
+import { engineConnectView } from "../src/navigation.ts";
 import { ENGINE_CODE_WORDS, SETUP_CODE_WORDS } from "../src/presentation/connect-words.ts";
 import { accessWords, engineVersionWords } from "../src/presentation/gateway-state.ts";
 import { parseEngineLink } from "../src/engine-link.ts";
@@ -216,7 +228,7 @@ describe("joining an engine, on screen", () => {
       expect.arrayContaining([
         "Your agents, orchestrated.",
         "Connect to your computer",
-        "Make a setup code in Clawtrate on your computer, under Connect a phone.",
+        "Make a code in Clawtrate on your computer: Settings, Machines, Connect a phone.",
         "Made-up bots to look around with. Nothing to connect.",
       ]),
     );
@@ -236,6 +248,22 @@ describe("joining an engine, on screen", () => {
       ]),
     );
     expect(texts(adding)).not.toContain("Connect to your computer");
+    const another = await draw(
+      createElement(Welcome, {
+        connection: initialState.connection,
+        onCode: () => {},
+        onConnect: () => {},
+        onBack: () => {},
+      }),
+      { engine: true },
+    );
+    expect(texts(another)).toEqual(
+      expect.arrayContaining([
+        "Connect to another machine",
+        "Make a code in Clawtrate on your computer: Settings, Machines, Connect a phone.",
+      ]),
+    );
+    expect(ids(another)).toEqual(["add-gateway-back", "scan-setup-code", "paste-setup-code"]);
   });
 
   it("lifts the paste page's form with the keyboard, on the keyboard's own curve (#2060)", async () => {
@@ -495,5 +523,174 @@ describe("joining an engine, on screen", () => {
     await press(renderer, "forget-computer");
     await act(async () => sheets.shown[1]!.chosen(0));
     expect(forget).toHaveBeenCalledOnce();
+  });
+});
+
+describe("the engine's connection screens", () => {
+  const session = (forget = vi.fn(async () => {})) => ({
+    computer: "Garden Mac",
+    host: "garden.example.ts.net",
+    name: "iPhone 17",
+    forget,
+  });
+  const at = (connection: Partial<ConnectionState>) =>
+    ({
+      ...initialState,
+      connection: { ...initialState.connection, ...connection },
+    }) as ClawtrateState;
+  const mismatch = {
+    code: "PROTOCOL_MISMATCH",
+    message: "This engine does not speak protocol 2.",
+    hint: null,
+  };
+
+  it("connects, then says it can't reach until it connects, and says different versions for a protocol refusal", () => {
+    expect(engineConnectView(at({ status: "idle" }), null, false)).toBe("connecting");
+    expect(engineConnectView(at({ status: "connecting" }), null, false)).toBe("connecting");
+    // Connected and loading its bots.
+    expect(engineConnectView(at({ status: "connected" }), null, false)).toBe("connecting");
+    expect(engineConnectView(at({ status: "reconnecting", retryAt: 1 }), null, false)).toBe(
+      "cant-reach",
+    );
+    // Try now, or a redial, keeps the card.
+    expect(engineConnectView(at({ status: "connecting" }), null, true)).toBe("cant-reach");
+    expect(engineConnectView(at({ status: "connected" }), null, true)).toBe("connecting");
+    expect(engineConnectView(at({ status: "reconnecting" }), mismatch, false)).toBe("versions");
+  });
+
+  it("says it's connecting to the machine by name, with a quiet Use another machine that forgets nothing", async () => {
+    const forget = vi.fn(async () => {});
+    const onAnother = vi.fn();
+    const runtime = { engine: true as const, engineSession: session(forget) };
+    const renderer = await draw(
+      createElement(EngineConnecting, { name: "Garden Mac", onAnother }),
+      runtime,
+    );
+    expect(texts(renderer)).toContain("Connecting to Garden Mac…");
+    expect(labels(renderer)).toEqual(["Use another machine"]);
+    await press(renderer, "use-another-machine");
+    expect(onAnother).toHaveBeenCalledOnce();
+    expect(forget).not.toHaveBeenCalled();
+    // With no code to join another by (a development engine), there is no other way.
+    const alone = await draw(createElement(EngineConnecting, { name: "your machine" }), runtime);
+    expect(texts(alone)).toContain("Connecting to your machine…");
+    expect(labels(alone)).toEqual([]);
+  });
+
+  it("can't reach: says Clawtrate keeps trying, what to check by the route, and Try now dials at once", async () => {
+    const send = vi.fn(async () => {});
+    const card = (url: string, trying = false) =>
+      draw(createElement(CantReach, { name: "Garden Mac", url, trying, onAnother: () => {} }), {
+        engine: true,
+        send,
+      } as Partial<Runtime>);
+    const tailscale = await card("wss://garden.example.ts.net/ws");
+    expect(texts(tailscale)).toEqual([
+      "Clawtrate",
+      "Your agents, orchestrated.",
+      "Can't reach Garden Mac",
+      "Clawtrate keeps trying. Your bots keep running there.",
+      "Check that Garden Mac is on and connected to Tailscale.",
+      "Try now",
+      "Use another machine",
+    ]);
+    await press(tailscale, "try-now");
+    expect(send).toHaveBeenCalledWith({ type: "retry" });
+    const wifi = await card(`wss://${dotted(192, 0, 2, 7)}:4410/ws`, true);
+    expect(texts(wifi)).toContain("Check that your phone is on the same Wi-Fi as Garden Mac.");
+    expect(buttons(wifi).find((node) => node.props.testID === "try-now")!.props.disabled).toBe(
+      true,
+    );
+  });
+
+  it("says this iPhone and the machine are on different versions, with Try again and Use another machine", async () => {
+    const send = vi.fn(async () => {});
+    const connection = {
+      ...initialState.connection,
+      status: "error" as const,
+      gatewayUrl: "wss://garden.example.ts.net/ws",
+      serverVersion: "0.4.0",
+      error: mismatch,
+    };
+    const renderer = await draw(
+      createElement(Protocol, {
+        connection,
+        error: mismatch,
+        machine: "Garden Mac",
+        onAnother: () => {},
+      }),
+      { engine: true, send } as Partial<Runtime>,
+    );
+    expect(texts(renderer)).toEqual(
+      expect.arrayContaining([
+        "This iPhone and Garden Mac are on different versions",
+        "Update Clawtrate on both, then press Try again.",
+        "garden.example.ts.net · Clawtrate 0.4.0 on Garden Mac · iPhone 0.1.0",
+      ]),
+    );
+    expect(labels(renderer)).toEqual(["Try again", "Use another machine"]);
+    await press(renderer, "protocol-retry");
+    expect(send).toHaveBeenCalledWith({ type: "retry" });
+    expect(texts(renderer).join(" ")).not.toMatch(/gateway|OpenClaw|protocol/i);
+  });
+
+  it("forgets the machine from its page after one confirm, in the Mac's words, and revokes this phone's session", async () => {
+    const forget = vi.fn(async () => {});
+    const renderer = await draw(
+      createElement(ForgetComputer, { computer: "Garden Mac", destructive: true }),
+      { engine: true, engineSession: session(forget) },
+    );
+    expect(labels(renderer)).toEqual(["Forget Garden Mac"]);
+    await press(renderer, "forget-computer");
+    expect(sheets.shown.map((sheet) => sheet.options)).toEqual([
+      expect.objectContaining({
+        title: "Forget Garden Mac?",
+        message:
+          "This iPhone disconnects from Garden Mac. Your bots keep running there. To connect again, scan a new code from Clawtrate on your computer.",
+        options: ["Forget", "Cancel"],
+        destructiveButtonIndex: 0,
+        cancelButtonIndex: 1,
+      }),
+    ]);
+    await act(async () => sheets.shown[0]!.chosen(1));
+    expect(forget).not.toHaveBeenCalled();
+    await press(renderer, "forget-computer");
+    await act(async () => sheets.shown[1]!.chosen(0));
+    expect(forget).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a gateway's Use another gateway, Choose another gateway and address page as before", async () => {
+    const connection = {
+      ...initialState.connection,
+      status: "connecting" as const,
+      gatewayUrl: "wss://gateway.example.com",
+    };
+    const gateway = { gateways: {}, client: { state: initialState } } as Partial<Runtime>;
+    const setup = await draw(
+      createElement(Setup, {
+        connection,
+        discovery: initialState.discovery,
+        onAnother: () => {},
+      }),
+      gateway,
+    );
+    expect(labels(setup)).toEqual(["Use another gateway"]);
+    const protocol = await draw(
+      createElement(Protocol, {
+        connection: { ...connection, status: "error" },
+        error: mismatch,
+        onAnother: () => {},
+      }),
+      gateway,
+    );
+    expect(texts(protocol)).toContain("This gateway speaks another protocol");
+    expect(labels(protocol)).toEqual(["Retry", "Choose another gateway"]);
+    const address = await draw(
+      createElement(Address, { connection: { ...connection, status: "error" }, onBack: () => {} }),
+      gateway,
+    );
+    expect(texts(address)).toEqual(
+      expect.arrayContaining(["Connect to your gateway", "Connect a gateway"]),
+    );
   });
 });

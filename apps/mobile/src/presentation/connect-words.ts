@@ -52,7 +52,7 @@ export const SETUP_CODE_WORDS = {
   title: "Connect to your computer",
   scan: "Scan a setup code",
   paste: "Paste a setup code",
-  hint: "Make a setup code in Clawtrate on your computer, under Connect a phone.",
+  hint: "Make a code in Clawtrate on your computer: Settings, Machines, Connect a phone.",
   /** Add a gateway's hint: that screen is the gateway's alone. */
   gatewayHint: "Get a setup code from the gateway's owner, made on the gateway's computer.",
   sampleNote: "Made-up bots to look around with. Nothing to connect.",
@@ -120,6 +120,27 @@ export const ENGINE_CODE_WORDS = {
   forgetMessage: "This iPhone will need a new setup code to connect again.",
   forgetChoice: "Forget",
   forgetting: "Forgetting…",
+} as const;
+
+/**
+ * On the engine, the connection screens' words: the machine the phone joined is named
+ * (`machineName`), and another machine is joined by a code, never typed in.
+ */
+export const ENGINE_CONNECT_WORDS = {
+  connecting: (name: string) => `Connecting to ${name}…`,
+  useAnother: "Use another machine",
+  anotherTitle: "Connect to another machine",
+  cantReach: (name: string) => `Can't reach ${name}`,
+  cantReachLine: "Clawtrate keeps trying. Your bots keep running there.",
+  /** What to check, by how the phone reaches the machine. */
+  check: (name: string, tailscale: boolean) =>
+    tailscale
+      ? `Check that ${name} is on and connected to Tailscale.`
+      : `Check that your phone is on the same Wi-Fi as ${name}.`,
+  tryNow: "Try now",
+  versions: (name: string) => `This iPhone and ${name} are on different versions`,
+  versionsLine: "Update Clawtrate on both, then press Try again.",
+  version: (version: string, name: string) => `Clawtrate ${version} on ${name}`,
 } as const;
 
 /** What a setup code's problem says: an engine's in its own words where they differ. */
@@ -280,14 +301,21 @@ export function footWords(
   screen: "connect" | "pairing" | "protocol",
   connection: ConnectionState,
   host: string,
+  /** On the engine, the machine's name, which its version is said with. */
+  machine?: string,
 ): string {
   switch (screen) {
     case "pairing": {
       const pairing = connection.pairing!;
       return `Request ${pairing.requestId.slice(0, 8)} · this device ${(connection.deviceId ?? pairing.deviceId).slice(0, 8)} · ${host}`;
     }
-    case "protocol":
-      return `${gatewayLabel(connection.gatewayUrl)}${connection.serverVersion ? ` · OpenClaw ${connection.serverVersion}` : ""} · ${host}`;
+    case "protocol": {
+      const version = connection.serverVersion;
+      const said =
+        version &&
+        (machine ? ENGINE_CONNECT_WORDS.version(version, machine) : `OpenClaw ${version}`);
+      return `${gatewayLabel(connection.gatewayUrl)}${said ? ` · ${said}` : ""} · ${host}`;
+    }
     case "connect":
       return `${connection.deviceId ? `This device ${connection.deviceId.slice(0, 8)}` : CONNECT_WORDS.preparingIdentity} · ${host}`;
   }

@@ -3,7 +3,9 @@
 
 import type { ConnectionState } from "@clawtrate/core";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
-import { failureTitle, pairingGateway } from "./connect-words.ts";
+import { machineName } from "../../../../packages/ui/src/format.ts";
+import { tailscaleAddress } from "../../../../packages/ui/src/tailscale.ts";
+import { ENGINE_CONNECT_WORDS, failureTitle, pairingGateway } from "./connect-words.ts";
 
 export const GATEWAY_APPEARANCE = {
   connected: { label: "Connected", dot: "connected" },
@@ -51,18 +53,27 @@ export function gatewayState(connection: ConnectionState): keyof typeof GATEWAY_
 /** The pane's error line: pairing rejected or expired, unreachable, protocol incompatible. */
 export function gatewayProblem(
   connection: ConnectionState,
+  /** On the engine, the machine's name (`phoneMachine`). */
+  machine?: string,
 ): { title: string; message: string } | null {
   const error = connection.error;
   if (!error) return null;
   if (error.code === "PROTOCOL_MISMATCH") {
-    return { title: "This gateway speaks another protocol", message: error.message };
+    return {
+      title:
+        machine === undefined
+          ? "This gateway speaks another protocol"
+          : ENGINE_CONNECT_WORDS.versions(machine),
+      message: error.message,
+    };
   }
   if (error.code === "PAIRING_ENDED") {
     return { title: failureTitle(error.code), message: error.message };
   }
   if (connection.status === "connected") return null;
   return {
-    title: "Can't reach the gateway",
+    title:
+      machine === undefined ? "Can't reach the gateway" : ENGINE_CONNECT_WORDS.cantReach(machine),
     message: [error.message, error.hint].filter(Boolean).join(" "),
   };
 }
@@ -72,9 +83,6 @@ export const SETTINGS_WORDS = {
   title: "Settings",
   close: "Close settings",
   gateway: "Gateway",
-  /** The card's heading on the engine, where the phone is joined to a computer. */
-  computer: "Computer",
-  computers: "Computers",
   version: "Version",
   access: "Access",
   address: "Address",
@@ -91,6 +99,41 @@ export const SETTINGS_WORDS = {
   channelChats: "Show external channel chats",
   gatewayBot: "Show the gateway's own bot",
 } as const;
+
+/** Settings › Machines on the engine, in the Mac's names. */
+export const MACHINE_WORDS = {
+  machines: "Machines",
+  /** The Settings row's line. */
+  line: (name: string, connected: boolean) =>
+    `${name} · ${connected ? "Connected" : "Can't reach right now"}`,
+  backToSettings: "Back to Settings",
+  backToMachines: "Back to Machines",
+  forget: (name: string) => `Forget ${name}`,
+  forgetting: (name: string) => `Forgetting ${name}`,
+  forgetTitle: (name: string) => `Forget ${name}?`,
+  forgetMessage: (name: string) =>
+    `This iPhone disconnects from ${name}. Your bots keep running there. To connect again, scan a new code from Clawtrate on your computer.`,
+  loading: "Loading",
+  loadFailed: "Couldn't load your machines. Press Try again.",
+} as const;
+
+/**
+ * On the engine, the machine as the screens name it (`machineName`): as it named itself when it
+ * let this phone in, else as the code this phone joined by named it.
+ */
+export function phoneMachine(
+  connection: Pick<ConnectionState, "computer">,
+  session?: { computer: string },
+): string {
+  return machineName({ computer: connection.computer ?? session?.computer });
+}
+
+/** Whether this phone reaches the machine at `url` over Tailscale, else on the same Wi-Fi. */
+export const overTailscale = (url: string | null): boolean => tailscaleAddress(url ?? "");
+
+/** How this phone reaches the machine at `url`. */
+export const reachWords = (url: string | null): string =>
+  overTailscale(url) ? "Over Tailscale" : "On your Wi-Fi";
 
 /** Settings binds these device preferences to core state and bridge commands. */
 export const DEVICE_SWITCHES = [

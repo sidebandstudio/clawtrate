@@ -22,6 +22,7 @@ import {
   codeProblemWords,
   CONNECT_WORDS as W,
   ENGINE_CODE_WORDS as E,
+  ENGINE_CONNECT_WORDS as EC,
   countdownWords,
   failureTitle,
   footWords,
@@ -38,7 +39,7 @@ import {
   SLOGAN,
 } from "../presentation/connect-words.ts";
 import { gatewayTitle } from "../../../../packages/ui/src/format.ts";
-import { addressWords } from "../presentation/gateway-state.ts";
+import { addressWords, MACHINE_WORDS as M, overTailscale } from "../presentation/gateway-state.ts";
 import * as Clipboard from "expo-clipboard";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AppState, Image, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
@@ -391,13 +392,11 @@ function errorFor(error: ConnectionError, url: string | null, redact: (text: str
 /** Forget the engine this phone joined, after one confirm: its session goes from this phone. */
 export function ForgetComputer({
   computer,
-  pill = false,
   destructive = false,
   disabled = false,
 }: {
   computer: string;
-  pill?: boolean;
-  /** As the red button at the foot of the Computer page, as a gateway's Forget is there. */
+  /** As the red button at the foot of the machine's page, named for it, as a gateway's Forget is there. */
   destructive?: boolean;
   disabled?: boolean;
 }) {
@@ -423,8 +422,8 @@ export function ForgetComputer({
     showSheet(
       sheet.current,
       {
-        title: E.forgetTitle(computer),
-        message: E.forgetMessage,
+        title: (destructive ? M.forgetTitle : E.forgetTitle)(computer),
+        message: destructive ? M.forgetMessage(computer) : E.forgetMessage,
         options: [E.forgetChoice, "Cancel"],
         destructiveButtonIndex: 0,
         cancelButtonIndex: 1,
@@ -435,7 +434,11 @@ export function ForgetComputer({
       },
     );
   const action = {
-    label: forgetting ? E.forgetting : E.forget,
+    label: destructive
+      ? (forgetting ? M.forgetting : M.forget)(computer)
+      : forgetting
+        ? E.forgetting
+        : E.forget,
     busy: forgetting,
     disabled: disabled || forgetting,
     testID: "forget-computer",
@@ -444,12 +447,95 @@ export function ForgetComputer({
   return (
     <Button
       {...action}
-      variant={pill || destructive ? "default" : "quiet"}
+      variant={destructive ? "default" : "quiet"}
       {...(destructive && { labelColor: "danger" as const })}
-      large={!pill && !destructive}
-      small={pill}
-      style={pill && { flex: 1, alignSelf: "stretch" }}
+      large={!destructive}
     />
+  );
+}
+
+/** On the engine, the quiet way to another machine: a code, and the one in use until it joins. */
+function UseAnotherMachine({ onPress }: { onPress: () => void }) {
+  return (
+    <Button
+      label={EC.useAnother}
+      variant="quiet"
+      large
+      onPress={onPress}
+      testID="use-another-machine"
+    />
+  );
+}
+
+/** On the engine, while the first dial or the bots' load is under way. */
+export function EngineConnecting({
+  name,
+  onAnother,
+}: {
+  name: string;
+  onAnother?: (() => void) | undefined;
+}) {
+  return (
+    <Column testID="engine-connecting">
+      <Brand />
+      <Txt accessibilityRole="header" weight="medium" style={{ textAlign: "center" }}>
+        {EC.connecting(name)}
+      </Txt>
+      {onAnother && <UseAnotherMachine onPress={onAnother} />}
+    </Column>
+  );
+}
+
+/**
+ * On the engine, the machine can't be reached (the Mac's panel 7, drawn with the phone's card and
+ * buttons): the client keeps trying by itself, and Try now dials at once.
+ */
+export function CantReach({
+  name,
+  url,
+  trying,
+  onAnother,
+}: {
+  name: string;
+  url: string | null;
+  /** A dial is under way. */
+  trying: boolean;
+  onAnother?: (() => void) | undefined;
+}) {
+  const { send } = useRuntime();
+  const { c } = useTheme();
+  return (
+    <Column testID="engine-cant-reach">
+      <Brand />
+      <View
+        accessibilityRole="alert"
+        style={{
+          backgroundColor: c["bg-bubble"],
+          borderRadius: 16,
+          padding: S["space-4"],
+          gap: S["space-2"],
+        }}
+      >
+        <Txt testID="cant-reach-title" weight="medium">
+          {EC.cantReach(name)}
+        </Txt>
+        <Txt size={S["text-md"]}>{EC.cantReachLine}</Txt>
+        <Txt testID="cant-reach-check" size={S["text-sm"]} color="text-muted">
+          {EC.check(name, overTailscale(url))}
+        </Txt>
+        <Button
+          label={EC.tryNow}
+          variant="primary"
+          small
+          busy={trying}
+          disabled={trying}
+          onPress={() => void send({ type: "retry" }).catch(() => {})}
+          testID="try-now"
+          style={{ alignSelf: "flex-start", marginTop: S["space-2"] }}
+        />
+      </View>
+      {onAnother && <UseAnotherMachine onPress={onAnother} />}
+    </Column>
   );
 }
 
@@ -522,7 +608,7 @@ export function Welcome({
     >
       <Brand />
       <Txt accessibilityRole="header" weight="medium" style={{ textAlign: "center" }}>
-        {onBack ? "Add a gateway" : C.title}
+        {onBack ? (engine ? EC.anotherTitle : "Add a gateway") : C.title}
       </Txt>
       <Button
         label={C.scan}
@@ -533,7 +619,7 @@ export function Welcome({
       />
       <Button label={C.paste} large onPress={() => onCode("paste")} testID="paste-setup-code" />
       <Txt size={S["text-sm"]} color="text-muted" style={{ textAlign: "center" }}>
-        {onBack ? C.gatewayHint : C.hint}
+        {onBack && !engine ? C.gatewayHint : C.hint}
       </Txt>
       {onBack && !engine && advanced}
       {saved && (
@@ -1417,13 +1503,16 @@ export function Protocol({
   onNewCode,
   onCodeBack,
   gatewayLink,
+  machine,
 }: {
   connection: ConnectionState;
   error: ConnectionError;
-  onAnother: () => void;
+  onAnother?: (() => void) | undefined;
   onNewCode?: (() => void) | undefined;
   onCodeBack?: (() => void) | undefined;
   gatewayLink?: ReactNode;
+  /** On the engine, the machine's name: this iPhone and it are on different versions. */
+  machine?: string;
 }) {
   const { send, redact } = useRuntime();
   const retrying = connection.status === "connecting" || connection.status === "reconnecting";
@@ -1432,7 +1521,7 @@ export function Protocol({
       <ClockRow style={{ gap: S["space-4"] }}>
         <Mark named />
         <Txt size={22} weight="strong" accessibilityRole="header" style={{ textAlign: "center" }}>
-          {W.protocolTitle}
+          {machine === undefined ? W.protocolTitle : EC.versions(machine)}
         </Txt>
       </ClockRow>
       <Txt
@@ -1441,13 +1530,14 @@ export function Protocol({
         color="text-muted"
         style={{ textAlign: "center" }}
       >
-        {redact(protocolLede(connection, error.protocol))}
+        {machine === undefined ? redact(protocolLede(connection, error.protocol)) : EC.versionsLine}
       </Txt>
       {onNewCode ? (
         <EndCodeAttempt onEnded={onNewCode} label={W.tryAgain} testID="protocol-retry" />
       ) : (
         <Button
-          label={retrying ? W.retrying : W.retry}
+          label={machine !== undefined ? W.tryAgain : retrying ? W.retrying : W.retry}
+          {...(machine !== undefined && { variant: "primary" as const })}
           large
           busy={retrying}
           onPress={() => {
@@ -1458,16 +1548,20 @@ export function Protocol({
       )}
       {onCodeBack ? (
         <EndCodeAttempt onEnded={onCodeBack} label="Back" testID="protocol-back" />
+      ) : machine !== undefined ? (
+        onAnother && <UseAnotherMachine onPress={onAnother} />
       ) : (
-        <UseAnotherGateway
-          gatewayUrl={connection.gatewayUrl}
-          label={W.chooseAnother}
-          onForgotten={onAnother}
-          testID="choose-another"
-        />
+        onAnother && (
+          <UseAnotherGateway
+            gatewayUrl={connection.gatewayUrl}
+            label={W.chooseAnother}
+            onForgotten={onAnother}
+            testID="choose-another"
+          />
+        )
       )}
       {gatewayLink}
-      <Foot>{redact(footWords("protocol", connection, HOST))}</Foot>
+      <Foot>{redact(footWords("protocol", connection, HOST, machine))}</Foot>
     </Column>
   );
 }
