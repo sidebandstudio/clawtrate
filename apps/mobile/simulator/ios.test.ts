@@ -1426,7 +1426,7 @@ describe("the iOS app", () => {
   }
 
   it(
-    "on the engine: on iPhone, a dropped connection keeps Home on screen and says it is reconnecting, with Retry now; once the gateway is back the app reconnects by itself and the strip goes",
+    "on the engine: on iPhone, a dropped connection keeps Home on screen and says it is reconnecting, with Retry now; once the machine is back the app reconnects by itself and the strip goes",
     { tags: ["engine"] },
     async ({ annotate }) => {
       const { engine, link, launchThrough } = await cuttableEngine();
@@ -1447,7 +1447,8 @@ describe("the iOS app", () => {
         see({ id: "status-strip-action", text: "Retry now" }),
         see({ id: `bot-${sorrel}` }),
         see({ id: `bot-${tansy}` }),
-        see({ id: "settings-button", text: "Settings. Gateway (connecting|offline)\\." }),
+        // On the engine the button is "Settings"; its value names the machine (a unit test reads it).
+        see({ id: "settings-button", text: "Settings" }),
       ]);
       await shoot("reconnecting");
       // Retry now starts the waits again from the first even though the engine stays out of reach.

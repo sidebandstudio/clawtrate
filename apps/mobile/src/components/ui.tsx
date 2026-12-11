@@ -210,6 +210,7 @@ export function Button({
 /** A round icon button: the raised fill with its hairline shadow, 40 points on touch. */
 export function RoundButton({
   label,
+  value,
   onPress,
   children,
   testID,
@@ -220,6 +221,8 @@ export function RoundButton({
   fill = "bg-raised",
 }: {
   label: string;
+  /** What VoiceOver reads after the label, such as a state the button carries. */
+  value?: string | undefined;
   onPress: () => void;
   children: ReactNode;
   testID?: string;
@@ -236,6 +239,7 @@ export function RoundButton({
       ref={ref}
       accessibilityRole="button"
       accessibilityLabel={label}
+      {...(value !== undefined && { accessibilityValue: { text: value } })}
       accessibilityState={{ disabled, ...(expanded !== undefined && { expanded }) }}
       disabled={disabled}
       testID={testID}
