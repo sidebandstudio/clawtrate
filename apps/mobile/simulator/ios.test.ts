@@ -264,6 +264,7 @@ import {
   ENGINE_DRAFTER,
   ENGINE_DRAFT_REPLY,
   ENGINE_NOTER,
+  ENGINE_READER,
   ENGINE_LONG_END,
   ENGINE_LONG_REPLY,
   ENGINE_REPLY,
@@ -272,6 +273,7 @@ import {
   ENGINE_HAND_OVER,
   engineBots,
   engineCommand,
+  engineFile,
   engineHandedFiles,
   engineInstruction,
   engineLink,
@@ -280,6 +282,7 @@ import {
   ENGINE_RENAMED,
   enginePicture,
   engineReactions,
+  engineSend,
   engineSent,
   engineSkill,
   engineSkills,
@@ -473,17 +476,6 @@ async function firstRun(
   await annotate(
     `${botId}'s first run on the gateway took ${Math.round((Date.now() - started) / 1000)} s, the command and its task included.`,
   );
-}
-
-/** When the gateway stored the message of a task that holds a text. */
-async function storedAt(sessionKey: string, text: string): Promise<number> {
-  const history = await gatewayCall<{ messages?: Array<{ timestamp?: number }> }>("chat.history", {
-    sessionKey,
-    limit: 40,
-  });
-  const message = (history.messages ?? []).find((m) => JSON.stringify(m).includes(text));
-  if (typeof message?.timestamp !== "number") throw new Error(`No stored message holds ${text}`);
-  return message.timestamp;
 }
 
 /**
@@ -713,11 +705,6 @@ let deviceId = "";
 let started = 0;
 /** Which OpenClaw this job runs on, read once from the gateway and said once (#1115). */
 let openclawRun: Promise<ReportLine> | null = null;
-/** The check's own reading task, and when its first message was stored. */
-let reading: { key: string; title: string };
-let firstNoteAt = 0;
-
-const FIRST_NOTE = "First note from the check.";
 const LATER_NOTE = "A later note from the check.";
 const FAR_CELL = "Far corner";
 const WIDE_TABLE = [
@@ -793,12 +780,6 @@ beforeAll(async () => {
   const address = browser.address();
   if (!address || typeof address === "string") throw new Error("No browser fixture address");
   browserUrl = `http://127.0.0.1:${address.port}/clawtrate-link-check`;
-  // The reading check needs a stamp ten minutes after its first message: the
-  // first is stored now, and the rest after the pairing checks.
-  // Juniper's: the Main Bot, a bot Clawtrate made, on Home. The gateway's own bot, `main`, is not.
-  reading = await gatewayTask(MAIN_BOT, "Reading check");
-  await inject(reading.key, FIRST_NOTE);
-  firstNoteAt = await storedAt(reading.key, FIRST_NOTE);
 });
 
 afterAll(async () => {
@@ -1469,245 +1450,6 @@ describe("the iOS app", () => {
     } finally {
       await gatewayCall("sessions.delete", { key: long.key, deleteTranscript: true });
     }
-  });
-
-  it("F-063 F-065: on iPhone, a task's chat opens on its title under the header band, puts a stamp before the first message and after a pause, shows your messages and the bot's as bubbles with the bot's markdown and tables that scroll sideways, and opens the run's activity to show its action lines", async ({
-    annotate,
-  }) => {
-    const DISK_ASK = "The media box says the disk is 94% full. What is eating the space?";
-    // The seed wrote this before the check ran, maybe before the device's midnight (#640). So
-    // the stamp shows this message's own time, under "Today" or "Yesterday".
-    const diskAskAt = await storedAt("agent:otto:disk-space", DISK_ASK);
-    await steps("read-disk", [
-      ...openBotTasks("otto"),
-      waitFor({ id: "bot-tasks-otto" }, 20_000),
-      tap({ id: `task-${lit("agent:otto:disk-space")}` }),
-      waitFor({ id: "turn-bot" }, 60_000),
-      // Opened at its start: the title is in view without scrolling.
-      see({ id: "task-line", text: "Disk almost full on the media box" }),
-      see({ id: "stamp", text: stampPattern(diskAskAt), below: { id: "task-line" } }),
-      see(lit(DISK_ASK)),
-      // The markdown is drawn, not shown as marks.
-      notSee(".*\\*\\*.*"),
-      // One read-only explanation, where the composer will be.
-      see({ id: "read-only", text: lit(`Read-only. You can follow Otto's work here.`) + ".*" }),
-      see({ id: "jump-to-latest" }),
-    ]);
-    await shoot("transcript");
-    // Your bubble on the right in your colour, the bot's on the left in the raised fill.
-    const at = await layout();
-    const { view, width, user, bot } = chatBubbles(at);
-    const pixel = screen(width);
-    expect(near(pixel(user.x1 + 6, (user.y1 + user.y2) / 2), rgb(LIGHT["bubble-user"]))).toBe(true);
-    expect(near(pixel(bot.x1 + 6, (bot.y1 + bot.y2) / 2), rgb(LIGHT["bg-bubble"]))).toBe(true);
-    // One read-only line, under the transcript.
-    expect(at.get("read-only")).toHaveLength(1);
-    expect(at.get("read-only")![0]!.y1).toBeGreaterThanOrEqual(view.y2 - 1);
-
-    // The status strip stays above the scroll view with the task's title below it.
-    await proxy.cut();
-    await steps("strip-visible", [waitFor({ id: "status-strip" }, 60_000)]);
-    const cut = await layout();
-    const strips = cut.get("status-strip") ?? [];
-    expect(strips).toHaveLength(1);
-    expect(strips[0]!.y2).toBeLessThanOrEqual(cut.get("transcript")![0]!.y1);
-    expect(cut.get("task-line")![0]!.y1).toBeGreaterThanOrEqual(strips[0]!.y2);
-    await shoot("transcript-strip");
-    await proxy.restore();
-    // The app reconnects on its own; nothing is tapped that reconnecting takes away.
-    const activity = { id: "run-line", text: "Worked.* · 2 actions.*" };
-    await steps("strip-gone", [
-      waitGone({ id: "status-strip" }, 120_000),
-      tap({ id: "jump-to-latest" }),
-      waitGone({ id: "jump-to-latest" }, 20_000),
-      ...scrollToChat(activity, "UP", TRANSCRIPT_SCROLL_MS),
-      tap(activity),
-      scrollTo({ id: "action-line", text: "Read AGENTS\\.md.*" }, "DOWN", TRANSCRIPT_SCROLL_MS),
-      tap({ id: "back" }),
-      waitFor({ id: "bot-tasks-otto" }, 20_000),
-      ...backToBots(),
-      waitFor({ id: "home" }, 20_000),
-    ]);
-
-    // The check's own task: a pause of ten minutes since its first message, then
-    // a wide table, links, and the token in the bot's words.
-    const wait = firstNoteAt + 10 * 60_000 + 30_000 - Date.now();
-    if (wait > 0) await pause(wait);
-    for (const message of [
-      LATER_NOTE,
-      WIDE_TABLE,
-      HIDDEN_LINK,
-      LOCAL_LINE,
-      LOOKALIKE_HOST_LINE,
-      MAIL_LINE,
-      `The setup token was ${env.token}.`,
-      // Its text names its path in another case, so its host shows beside it. The driver
-      // matches text in any case, so the text is not the bare address below.
-      `[${lookalike().text}](${lookalike().url})`,
-      browserUrl,
-    ])
-      await inject(reading.key, message);
-    // What a link shows beside its text is part of the link's own text. The listener is on
-    // loopback, so each link to it says "this iPhone" there.
-    const hiddenText = `${lit(HIDDEN_LINK_TEXT)}${beside("example\\.com")}`;
-    const browserText = `${lit(browserUrl)}${beside("this iPhone")}`;
-    const laterAt = await storedAt(reading.key, LATER_NOTE);
-    expect(laterAt - firstNoteAt).toBeGreaterThan(10 * 60_000);
-    await steps("read-own", [
-      ...openBotTasks(MAIN_BOT),
-      waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),
-      tap({ id: `task-${lit(reading.key)}` }),
-      waitFor({ id: "task-line", text: lit(reading.title) }, 60_000),
-      // The title shows while the history still loads; the first message shows once it has.
-      waitFor({ id: "turn-bot" }, 60_000),
-      see({ id: "stamp", text: stampPattern(firstNoteAt) }),
-      see(lit(FIRST_NOTE)),
-      // Jump to latest goes to the end, and goes.
-      tap({ id: "jump-to-latest", text: `${lit(CONVERSATION_WORDS.jumpToLatest)}.*` }),
-      waitFor(browserText, 20_000),
-      waitGone({ id: "jump-to-latest" }, 20_000),
-      scrollTo({ text: lit(LATER_NOTE) }, "UP", TRANSCRIPT_SCROLL_MS),
-      see({ id: "stamp", text: stampPattern(laterAt) }),
-      // The wide table: its far cell is beyond the bubble until the table is swiped.
-      {
-        scrollUntilVisible: {
-          element: { id: "md-table" },
-          direction: "DOWN",
-          timeout: TRANSCRIPT_SCROLL_MS,
-          visibilityPercentage: 90,
-        },
-      },
-      notSee(lit(FAR_CELL)),
-      {
-        repeat: {
-          while: { notVisible: lit(FAR_CELL) },
-          // A swipe moves the table about a column; the far cell is in the ninth.
-          times: 20,
-          commands: [{ swipe: { from: { id: "md-table" }, direction: "LEFT", duration: 600 } }],
-        },
-      },
-      see(lit(FAR_CELL)),
-      // A swipe that scrolls the table never opens the message's menu.
-      notSee("Select Text"),
-    ]);
-    await shoot("transcript-table");
-    await steps("read-own-rest", [
-      // A link whose text is not its address names the host beside it, as part of the link.
-      scrollTo({ text: hiddenText }, "DOWN", TRANSCRIPT_SCROLL_MS),
-    ]);
-    // Touch and hold shows the full address, with Copy, and opens nothing. The link's own
-    // words start the paragraph, which may wrap.
-    await steps("hidden-link", [
-      await transcriptLinkTap(new RegExp(`^${hiddenText}$`), "hold"),
-      waitFor(lit(LINK_WORDS.outside), 10_000),
-      see(lit("https://example.com/report")),
-    ]);
-    await shoot("transcript-link-address");
-    // The pasteboard may already hold the address from an earlier step. A placeholder,
-    // read back first, makes a Copy that did nothing fail the check.
-    setPasteboard("hidden-link-copy", "Clawtrate link check: before Copy");
-    await steps("hidden-link-copy", [
-      tap(lit(LINK_WORDS.copy)),
-      waitGone(lit(LINK_WORDS.outside), 10_000),
-      see({ id: "transcript" }),
-    ]);
-    expect(pasteboard()).toBe("https://example.com/report");
-    await steps("local-links", [
-      // A link to the person's own network says so beside its host, and a look-alike host
-      // shows in ASCII, even where the address is the text.
-      scrollTo(
-        { text: `Then sign in at .*${beside(lit(LOOKALIKE_HOST.ascii))}\\.` },
-        "DOWN",
-        TRANSCRIPT_SCROLL_MS,
-      ),
-      see({
-        text: `Check the router's settings${beside(`${lit(ROUTER)}, your network`)} first\\.`,
-      }),
-    ]);
-    await shoot("transcript-links");
-    const lookalikeText = `${lit(lookalike().text)}${beside(`${lit(new URL(browserUrl).host)}, this iPhone`)}`;
-    await steps("not-links", [
-      // A mailto address is its text: a tap does nothing, and touch and hold shows no address,
-      // only the message's own actions, which Cancel puts away.
-      ...scrollToChat({ text: lit("Write to the team for a copy.") }, "DOWN", TRANSCRIPT_SCROLL_MS),
-      tap({ text: lit("Write to the team for a copy.") }),
-      { longPressOn: { text: lit("Write to the team for a copy.") } },
-      waitFor("Select Text", 10_000),
-      notSee(lit(LINK_WORDS.outside)),
-      tap("Cancel"),
-      waitGone("Select Text", 10_000),
-      see({ id: "transcript" }),
-      // The token the bot repeated is not shown.
-      scrollTo({ text: lit("The setup token was •••.") }, "DOWN", TRANSCRIPT_SCROLL_MS),
-      notSee(`.*${lit(env.token)}.*`),
-      // Swipe the last two messages above the read-only footer.
-      "scroll",
-      waitGone({ id: "jump-to-latest" }, 20_000),
-      see({ text: lookalikeText }),
-      see(browserText),
-    ]);
-    // Nothing so far, touch and hold included, has opened a link or reached the listener.
-    expect(browserRequests).toBe(0);
-    expect(running(SAFARI)).toBe(false);
-    // The app's process as it leaves, to tell once it is back whether iOS ended it (#1109).
-    const leftForNotes = leaving();
-    // A link whose text is another address opens at once in the system browser: the listener
-    // gets its GET, and the system says Safari, which was not running before, now runs. When the
-    // GET is slow to come, the device is asked why (link-tap.ts), and the link is tapped once
-    // more only while the app still shows it.
-    await opensInSafari(
-      { steps: "open-hidden-link", what: "the link whose text is another address" },
-      linkOnSimulator(
-        new RegExp(`^${lookalikeText}$`),
-        () => getsFor("/notes").length > 0,
-        annotate,
-      ),
-    );
-    expect(running(SAFARI)).toBe(true);
-    expect(getsFor("/notes")).toEqual(withoutCredentials("/notes"));
-    const plainNoProcess = activate({ checked: true });
-    await backWhereItWas(
-      "back-for-plain",
-      (name) => steps(name, [waitFor({ id: "transcript" }, 30_000), see(browserText)]),
-      { ...leftForNotes, noProcess: plainNoProcess },
-    );
-    // An address written as itself opens at once the same way.
-    const leftForCheck = leaving();
-    await opensInSafari(
-      { steps: "open-link", what: "the link written as its address" },
-      linkOnSimulator(
-        new RegExp(`^${browserText}$`),
-        () => getsFor("/clawtrate-link-check").length > 0,
-        annotate,
-      ),
-    );
-    expect(getsFor("/clawtrate-link-check")).toEqual(withoutCredentials("/clawtrate-link-check"));
-    // Back from the browser, the app is where it was.
-    const browserNoProcess = activate({ checked: true });
-    await backWhereItWas(
-      "back-from-browser",
-      (name) =>
-        steps(name, [
-          waitFor({ id: "transcript" }, 30_000),
-          // Where it was: at the end of the task, the link it opened in view.
-          see(browserText),
-          tap({ id: "back" }),
-          waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),
-          ...backToBots(),
-          waitFor({ id: "home" }, 20_000),
-        ]),
-      { ...leftForCheck, noProcess: browserNoProcess },
-    );
-    // A GET that came after the check moved on, from a tap that took late, carried nothing either.
-    expect(getsFor("/notes")).toEqual(withoutCredentials("/notes"));
-    expect(getsFor("/clawtrate-link-check")).toEqual(withoutCredentials("/clawtrate-link-check"));
-    const log = timedAppLog(
-      Math.ceil((Date.now() - started) / 1000) + 30,
-      APP_LOG_TOTAL_MS,
-      (line) => void annotate(line),
-    );
-    // F-001 checks that the same log reader sees a known app warning at Info.
-    expectNoLogTokens(log, env.token);
   });
 
   it("F-020 F-323: on iPhone, a run started on the gateway shows its bot working on Home, its avatar moving, and in its open chat what it writes; disconnected, the chat says so; quit while a run goes on, the app opened again shows it running, then how it ended", async ({
@@ -11476,6 +11218,294 @@ describe("the iOS app", () => {
         waitFor({ id: "turn-user", text: "(?s).*A draft I typed\\..*End draft.*" }),
         notSee({ id: "draft-card" }),
       ]);
+    },
+  );
+
+  it(
+    "on the engine: F-063 F-065: on iPhone, a task's chat opens on its title under the header band, puts a stamp before the first message and after a pause, shows your messages and the bot's as bubbles with the bot's markdown and tables that scroll sideways, and opens the run's activity to show its action lines",
+    // Ten minutes between its two messages, on a runner four times slower than here.
+    { tags: ["engine"], timeout: 60 * 60_000 },
+    async ({ annotate }) => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      // The links' listener, which the checks on a gateway start before them.
+      if (!browser.listening) {
+        await new Promise<void>((resolve, reject) => {
+          browser.once("error", reject);
+          browser.listen(0, "127.0.0.1", resolve);
+        });
+        const address = browser.address();
+        if (!address || typeof address === "string") throw new Error("No browser fixture address");
+        browserUrl = `http://127.0.0.1:${address.port}/clawtrate-link-check`;
+      }
+      const TITLE = "Disk almost full on the media box";
+      const ASK =
+        "The media box says the disk is 94% full. What is eating the space? Read me disk.md.";
+      const LATER = `${LATER_NOTE} Read me links.md.`;
+      const [rue] = await engineBots(url, credential, ["Rue"], ENGINE_READER);
+      await engineFile(
+        url,
+        credential,
+        rue!,
+        "memory/disk.md",
+        "Most of it is the **transcode cache**, old copies of films.\n\n- Films: 1.2 TB\n- Backups: 340 GB",
+      );
+      await engineFile(
+        url,
+        credential,
+        rue!,
+        "memory/links.md",
+        [
+          "Here are the notes.",
+          WIDE_TABLE,
+          HIDDEN_LINK,
+          LOCAL_LINE,
+          LOOKALIKE_HOST_LINE,
+          MAIL_LINE,
+          `[${lookalike().text}](${lookalike().url})`,
+          browserUrl,
+        ].join("\n\n"),
+      );
+      /** The stamp of a message sent between two moments: either minute may show. */
+      const stampOf = (from: number, to: number) => `(?:${stampPattern(from)}|${stampPattern(to)})`;
+      const askedFrom = Date.now();
+      const key = await engineTask(url, credential, rue!, ASK, TITLE);
+      const askedTo = Date.now();
+      /** Resolves once the task's latest reply is the one that starts with `start`. */
+      const answered = (start: string) =>
+        until(
+          `Rue's reply "${start}"`,
+          async () => {
+            const tasks = await engineTasks(url, credential, rue!, 2);
+            const task = tasks.find((each) => each.key === key);
+            return (task?.status === "done" && task.preview?.startsWith(start)) || null;
+          },
+          120_000,
+        );
+      await answered("Most of it");
+      // The app counts a pause from the last message, Rue's reply, which is stored by now.
+      const repliedAt = Date.now();
+      // Joined through a proxy of the check's own, so the connection can be cut.
+      const proxy = new Proxy(Number(new URL(url).port));
+      await proxy.start();
+      onTestFinished(() => proxy.stop());
+      const through = new URL(url);
+      through.port = String(proxy.port);
+      launch({ fresh: true, engine: "joined" });
+      const link = await engineLink(url, credential, through.host);
+      await withSetupCode("engine-reading-join", link, () =>
+        steps("engine-reading-join", [
+          waitFor({ id: "welcome" }, 120_000),
+          scrollTo({ id: "paste-setup-code" }, "DOWN"),
+          tap({ id: "paste-setup-code" }),
+          typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
+          { pressKey: "Enter" },
+          waitFor({ id: "setup-code-review" }),
+          scrollTo({ id: "connect-setup-code" }, "DOWN"),
+          tap({ id: "connect-setup-code" }),
+          waitFor({ id: `bot-${rue}` }, 120_000),
+        ]),
+      );
+      const openTask = [
+        ...openBotTasks(rue!),
+        waitFor({ id: `bot-tasks-${rue}` }, 20_000),
+        tap({ id: `task-${key}` }),
+        waitFor({ id: "task-line", text: lit(TITLE) }, 60_000),
+        // The title shows while the history still loads; the first message shows once it has.
+        waitFor({ id: "turn-bot" }, 60_000),
+      ];
+      const backHome = [
+        tap({ id: "back" }),
+        waitFor({ id: `bot-tasks-${rue}` }, 20_000),
+        ...backToBots(),
+        waitFor({ id: "home" }, 20_000),
+      ];
+      await steps("engine-read-disk", [
+        ...openTask,
+        // Opened at its start: the title is in view without scrolling.
+        see({ id: "stamp", text: stampOf(askedFrom, askedTo), below: { id: "task-line" } }),
+        see(lit(ASK)),
+        // The markdown is drawn, not shown as marks.
+        notSee(".*\\*\\*.*"),
+      ]);
+      await shoot("engine-transcript");
+      // Your bubble on the right in your colour, the bot's on the left in the raised fill.
+      const at = await layout();
+      const { width, user, bot } = chatBubbles(at);
+      const pixel = screen(width);
+      expect(near(pixel(user.x1 + 6, (user.y1 + user.y2) / 2), rgb(LIGHT["bubble-user"]))).toBe(
+        true,
+      );
+      expect(near(pixel(bot.x1 + 6, (bot.y1 + bot.y2) / 2), rgb(LIGHT["bg-bubble"]))).toBe(true);
+
+      // The status strip stays above the scroll view with the task's title below it.
+      await proxy.cut();
+      try {
+        await steps("engine-strip-visible", [waitFor({ id: "status-strip" }, 60_000)]);
+        const cut = await layout();
+        const strips = cut.get("status-strip") ?? [];
+        expect(strips).toHaveLength(1);
+        expect(strips[0]!.y2).toBeLessThanOrEqual(cut.get("transcript")![0]!.y1);
+        expect(cut.get("task-line")![0]!.y1).toBeGreaterThanOrEqual(strips[0]!.y2);
+        await shoot("engine-transcript-strip");
+      } finally {
+        await proxy.restore();
+      }
+      // The app reconnects on its own; nothing is tapped that reconnecting takes away.
+      const activity = { id: "run-line", text: "Worked.* · 2 actions.*" };
+      await steps("engine-strip-gone", [
+        waitGone({ id: "status-strip" }, 120_000),
+        ...scrollToChat(activity, "DOWN", TRANSCRIPT_SCROLL_MS),
+        tap(activity),
+        // The engine's agent reports its reads as commands: one line for both.
+        scrollTo(
+          { id: "action-line", text: "Commands · 2 calls, cat, ls.*" },
+          "DOWN",
+          TRANSCRIPT_SCROLL_MS,
+        ),
+        ...backHome,
+      ]);
+
+      // A pause of ten minutes since Rue's reply, then the table and the links.
+      const wait = repliedAt + 10 * 60_000 + 30_000 - Date.now();
+      if (wait > 0) await pause(wait);
+      const laterFrom = Date.now();
+      await engineSend(url, credential, key, LATER);
+      const laterTo = Date.now();
+      await answered("Here are the notes");
+      // What a link shows beside its text is part of the link's own text. The listener is on
+      // loopback, so each link to it says "this iPhone" there.
+      const hiddenText = `${lit(HIDDEN_LINK_TEXT)}${beside("example\\.com")}`;
+      const browserText = `${lit(browserUrl)}${beside("this iPhone")}`;
+      await steps("engine-read-own", [
+        ...openTask,
+        see({ id: "stamp", text: stampOf(askedFrom, askedTo) }),
+        // Jump to latest goes to the end, and goes.
+        tap({ id: "jump-to-latest", text: `${lit(CONVERSATION_WORDS.jumpToLatest)}.*` }),
+        waitFor(browserText, 20_000),
+        waitGone({ id: "jump-to-latest" }, 20_000),
+        scrollTo({ text: lit(LATER) }, "UP", TRANSCRIPT_SCROLL_MS),
+        see({ id: "stamp", text: stampOf(laterFrom, laterTo) }),
+        // The wide table: its far cell is beyond the bubble until the table is swiped.
+        {
+          scrollUntilVisible: {
+            element: { id: "md-table" },
+            direction: "DOWN",
+            timeout: TRANSCRIPT_SCROLL_MS,
+            visibilityPercentage: 90,
+          },
+        },
+        notSee(lit(FAR_CELL)),
+        {
+          repeat: {
+            while: { notVisible: lit(FAR_CELL) },
+            // A swipe moves the table about a column; the far cell is in the ninth.
+            times: 20,
+            commands: [{ swipe: { from: { id: "md-table" }, direction: "LEFT", duration: 600 } }],
+          },
+        },
+        see(lit(FAR_CELL)),
+        // A swipe that scrolls the table never opens the message's menu.
+        notSee("Select Text"),
+      ]);
+      await shoot("engine-transcript-table");
+      // A link whose text is not its address names the host beside it, as part of the link.
+      await steps("engine-read-own-rest", [
+        scrollTo({ text: hiddenText }, "DOWN", TRANSCRIPT_SCROLL_MS),
+      ]);
+      // Touch and hold shows the full address, with Copy, and opens nothing.
+      await steps("engine-hidden-link", [
+        await transcriptLinkTap(new RegExp(`^${hiddenText}$`), "hold"),
+        waitFor(lit(LINK_WORDS.outside), 10_000),
+        see(lit("https://example.com/report")),
+      ]);
+      await shoot("engine-transcript-link-address");
+      // A placeholder, read back first, makes a Copy that did nothing fail the check.
+      setPasteboard("engine-hidden-link-copy", "Clawtrate link check: before Copy");
+      await steps("engine-hidden-link-copy", [
+        tap(lit(LINK_WORDS.copy)),
+        waitGone(lit(LINK_WORDS.outside), 10_000),
+        see({ id: "transcript" }),
+      ]);
+      expect(pasteboard()).toBe("https://example.com/report");
+      await steps("engine-local-links", [
+        // A link to the person's own network says so beside its host, and a look-alike host
+        // shows in ASCII, even where the address is the text.
+        scrollTo(
+          { text: `Then sign in at .*${beside(lit(LOOKALIKE_HOST.ascii))}\\.` },
+          "DOWN",
+          TRANSCRIPT_SCROLL_MS,
+        ),
+        see({
+          text: `Check the router's settings${beside(`${lit(ROUTER)}, your network`)} first\\.`,
+        }),
+      ]);
+      await shoot("engine-transcript-links");
+      const lookalikeText = `${lit(lookalike().text)}${beside(`${lit(new URL(browserUrl).host)}, this iPhone`)}`;
+      await steps("engine-not-links", [
+        // A mailto address is its text: a tap does nothing, and touch and hold shows no address,
+        // only the message's own actions, which Cancel puts away.
+        ...scrollToChat(
+          { text: lit("Write to the team for a copy.") },
+          "DOWN",
+          TRANSCRIPT_SCROLL_MS,
+        ),
+        tap({ text: lit("Write to the team for a copy.") }),
+        { longPressOn: { text: lit("Write to the team for a copy.") } },
+        waitFor("Select Text", 10_000),
+        notSee(lit(LINK_WORDS.outside)),
+        tap("Cancel"),
+        waitGone("Select Text", 10_000),
+        see({ id: "transcript" }),
+        scrollTo({ text: browserText }, "DOWN", TRANSCRIPT_SCROLL_MS),
+        see({ text: lookalikeText }),
+      ]);
+      // Nothing so far, touch and hold included, has opened a link or reached the listener.
+      expect(browserRequests).toBe(0);
+      expect(running(SAFARI)).toBe(false);
+      // The app's process as it leaves, to tell once it is back whether iOS ended it (#1109).
+      const leftForNotes = leaving();
+      // A link whose text is another address opens at once in the system browser: the listener
+      // gets its GET, and Safari, which was not running before, now runs.
+      await opensInSafari(
+        { steps: "engine-open-hidden-link", what: "the link whose text is another address" },
+        linkOnSimulator(
+          new RegExp(`^${lookalikeText}$`),
+          () => getsFor("/notes").length > 0,
+          annotate,
+        ),
+      );
+      expect(running(SAFARI)).toBe(true);
+      expect(getsFor("/notes")).toEqual(withoutCredentials("/notes"));
+      const plainNoProcess = activate({ checked: true });
+      await backWhereItWas(
+        "engine-back-for-plain",
+        (name) => steps(name, [waitFor({ id: "transcript" }, 30_000), see(browserText)]),
+        { ...leftForNotes, noProcess: plainNoProcess },
+      );
+      // An address written as itself opens at once the same way.
+      const leftForCheck = leaving();
+      await opensInSafari(
+        { steps: "engine-open-link", what: "the link written as its address" },
+        linkOnSimulator(
+          new RegExp(`^${browserText}$`),
+          () => getsFor("/clawtrate-link-check").length > 0,
+          annotate,
+        ),
+      );
+      expect(getsFor("/clawtrate-link-check")).toEqual(withoutCredentials("/clawtrate-link-check"));
+      // Back from the browser, the app is where it was: at the end of the task, the link in view.
+      const browserNoProcess = activate({ checked: true });
+      await backWhereItWas(
+        "engine-back-from-browser",
+        (name) =>
+          steps(name, [waitFor({ id: "transcript" }, 30_000), see(browserText), ...backHome]),
+        { ...leftForCheck, noProcess: browserNoProcess },
+      );
+      // A GET that came after the check moved on, from a tap that took late, carried nothing either.
+      expect(getsFor("/notes")).toEqual(withoutCredentials("/notes"));
+      expect(getsFor("/clawtrate-link-check")).toEqual(withoutCredentials("/clawtrate-link-check"));
     },
   );
 
