@@ -76,6 +76,7 @@ describe("a sandboxed host's start", () => {
     const runtime = await startHostRuntime({
       kind: "desktop",
       displayName: "Clawtrate Test",
+      version: "0.2.0",
       dataDir,
       devGateway: null,
       resume: false,
@@ -136,6 +137,7 @@ describe("a sandboxed host's start", () => {
       const runtime = await startHostRuntime({
         kind: "desktop",
         displayName: "Clawtrate Test",
+        version: "0.2.0",
         dataDir,
         ...startup,
       });
