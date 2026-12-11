@@ -292,13 +292,18 @@ export type FoundFrom = "ssh" | "tailscale";
 export interface FoundMachine {
   /** The name as the person's SSH settings write it, else Tailscale's short name. */
   readonly name: string;
+  /**
+   * Every name of the machine, the row's name first: the settings' names for it and their
+   * `HostName`s, then Tailscale's short name, full name and addresses.
+   */
+  readonly names: readonly string[];
   /** Each place it was found, `ssh` first. */
   readonly from: readonly FoundFrom[];
-  /** Tailscale says its system is Windows; false for a machine the SSH settings name. */
+  /** Tailscale says its system is Windows; false for a machine no Tailscale device is. */
   readonly windows: boolean;
   /**
-   * Tailscale says it is online now; null for a machine the SSH settings name, even when a tailnet
-   * device shares its short name: that device may be another box.
+   * Tailscale says it is online now; null for a machine no Tailscale device is, even when a
+   * device shares its short name while its `HostName` leads elsewhere: that device is another box.
    */
   readonly online: boolean | null;
 }
