@@ -293,6 +293,11 @@ export const ENGINE_ITINERARY = Array.from(
     `Day ${day + 1}. The itinerary leaves time for a walk and a stop for lunch before we check in.`,
 ).join("\n\n");
 
+/** The job of a bot whose agent thinks `ENGINE_THOUGHT` before it replies `ENGINE_THOUGHT_REPLY`. */
+export const ENGINE_THINKER = "Thinks before it plants.";
+export const ENGINE_THOUGHT = "This will take a while, so I will think it through slowly.";
+export const ENGINE_THOUGHT_REPLY = "The seedlings go in on Sunday.";
+
 /**
  * Gives the bot's folder `cwd` its skills, `OWN_SKILL` and `SKILLS_IN_THE_WAY`, with a file in the
  * way of each of the latter where the engine links a skill for the agent, as the engine's own tests
@@ -508,6 +513,20 @@ class LookedAgent extends ScriptedAgent {
       [{ type: "pause", ms: WAIT_MS }],
     ],
   });
+  readonly #thinker = new ScriptedAgent({
+    turns: [
+      [
+        {
+          type: "work",
+          id: "thought",
+          kind: "thinking",
+          title: "Thinking",
+          detail: ENGINE_THOUGHT,
+        },
+        { type: "say", pieces: [ENGINE_THOUGHT_REPLY] },
+      ],
+    ],
+  });
   readonly #drafter = new ScriptedAgent({
     turns: [[{ type: "say", pieces: [ENGINE_DRAFT_REPLY] }]],
   });
@@ -532,6 +551,7 @@ class LookedAgent extends ScriptedAgent {
     if (own.includes(ENGINE_DRAFTER)) return this.#drafter.openSession(input);
     if (input !== undefined && own.includes(ENGINE_CHANGER)) return changer(input);
     if (own.includes(ENGINE_REFUSER)) return this.#refuser.openSession(input);
+    if (own.includes(ENGINE_THINKER)) return this.#thinker.openSession(input);
     if (input !== undefined && own.includes(ENGINE_NOTER)) return noter(input);
     if (input !== undefined && own.includes(ENGINE_READER)) return reader(input);
     if (input !== undefined && own.includes(ENGINE_FILER)) return filer(input);
