@@ -119,7 +119,7 @@ test.describe("what a person meets", () => {
   test("F-508: Another computer offers no setup code", async ({ page }) => {
     await openFixture(page, "setup=first", "dark");
     await page.getByRole("button", { name: /Another computer/ }).click();
-    await expect(page.getByRole("button", { name: "Use Advanced" })).toBeVisible();
+    await expect(page.getByPlaceholder("Gateway address")).toBeFocused();
     await expect(page.getByRole("button", { name: /setup code/ })).toHaveCount(0);
   });
 
