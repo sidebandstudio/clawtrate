@@ -628,6 +628,21 @@ function settled<T>(client: EngineClient, what: string, pick: (state: ClawtrateS
   });
 }
 
+/**
+ * Resolves once the task's running turn holds its reply (`HELD_FIRST`): the turn has read how many
+ * times its bot has gone on, so the next `engineGoOn` counts for it.
+ */
+export function engineHeld(url: string, credential: string, key: string) {
+  return asOwner(url, credential, async (client, session) => {
+    await session.apply({ type: "openSession", key });
+    await settled(client, "the held reply", (state) =>
+      state.transcripts[key]?.runs.some(
+        (run) => run.state === "running" && run.text.startsWith(HELD_FIRST),
+      ),
+    );
+  });
+}
+
 /** Lets each held turn of the bot's go on a stage (`ENGINE_HOLDER`), as the owner writes in its folder. */
 export function engineGoOn(url: string, credential: string, botId: string) {
   const name = `memory/go-on-${randomBytes(4).toString("hex")}.md`;
