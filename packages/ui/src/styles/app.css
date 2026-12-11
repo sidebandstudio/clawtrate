@@ -129,6 +129,31 @@ textarea {
   box-shadow: none;
 }
 
+/* Every Copy (`copied.tsx`): for 1.5 s after a press, a check in its face's place, the face's
+   room kept. */
+.copy-face {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+}
+
+.copy-face[data-copied] > .copy-face-was {
+  visibility: hidden;
+}
+
+.copy-face-check {
+  position: absolute;
+  color: var(--accent);
+  animation: copy-check-in var(--dur-quick) var(--ease-out);
+}
+
+@keyframes copy-check-in {
+  from {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+}
+
 .icon-button:disabled {
   background: var(--bg-bubble);
   box-shadow: none;
@@ -4327,11 +4352,16 @@ button.settings-card-open:hover {
   margin-top: var(--space-4);
 }
 
-/* A fenced block in a reply (`ReplyCodeBlock`): the block keeps the reply's margins, and Copy
-   shows over its corner on hover or focus. */
+/* A fenced block in a reply (`ReplyCodeBlock`): one inset that keeps the reply's margins. A block
+   that names its language has a head with that name and Copy; plain text has Copy over its
+   corner. No line numbers. */
 .md .reply-code {
   position: relative;
   margin: 0 0 0.6em;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-pane);
 }
 
 .md > .reply-code:last-child {
@@ -4340,33 +4370,45 @@ button.settings-card-open:hover {
 
 .md .reply-code > pre {
   margin: 0;
+  border-radius: 0;
+  background: none;
 }
 
-.md .reply-code .code-line {
+.md .reply-code[data-plain] > pre {
+  padding-right: 44px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.reply-code-head {
   display: flex;
-  min-width: max-content;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 4px 0 12px;
+  border-bottom: 1px solid var(--border);
 }
 
-.md .reply-code .ln {
-  flex: none;
-  width: 28px;
-  margin-right: 12px;
-  color: var(--text-faint);
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-  user-select: none;
+.reply-code-name {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
 }
 
 .reply-code-copy {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  opacity: 0;
+  width: 28px;
+  height: 28px;
 }
 
-.reply-code:hover .reply-code-copy,
-.reply-code:focus-within .reply-code-copy {
-  opacity: 1;
+.reply-code[data-plain] > .reply-code-copy {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+}
+
+.md .reply-code-preview {
+  padding: 10px 14px 12px;
 }
 
 /* The pane's code colours (`work/files.css`), on a reply's block. */

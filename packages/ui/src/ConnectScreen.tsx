@@ -35,11 +35,12 @@ import {
 import logoUrl from "./assets/logo-mark.png";
 import { Creature } from "./Avatar.tsx";
 import { useCommand } from "./bridge.tsx";
-import { copyText, selectContents, type CopyResult } from "./clipboard.ts";
+import { selectContents } from "./clipboard.ts";
+import { CopyFace, useCopied } from "./copied.tsx";
 import { useForget } from "./forget.ts";
 import { FullControlConsent } from "./FullControl.tsx";
 import { gatewayLabel, gatewayTitle } from "./format.ts";
-import { BackIcon, CheckIcon, CopyIcon } from "./icons.tsx";
+import { BackIcon, CopyIcon } from "./icons.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { SetupFlow, type SetupView } from "./setup/Setup.tsx";
 import { PROFILE_LINE, TAILSCALE_COMMAND, tailscaleAddress } from "./tailscale.ts";
@@ -121,17 +122,13 @@ export function AsksReadNote({
 
 /** A command with a copy button that works over plain http too, or says how to copy by hand. */
 export function CommandLine({ command, label }: { command: string; label: string }) {
-  const [state, setState] = useState<"idle" | CopyResult>("idle");
+  const [manual, setManual] = useState(false);
+  const { copied, copy: copyNow } = useCopied();
   const codeRef = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (state !== "copied") return;
-    const timer = setTimeout(() => setState("idle"), 1500);
-    return () => clearTimeout(timer);
-  }, [state]);
   const copy = async () => {
-    const result = await copyText(command);
+    const result = await copyNow(command);
     if (result === "manual" && codeRef.current) selectContents(codeRef.current);
-    setState(result);
+    setManual(result === "manual");
   };
   const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘C" : "Ctrl+C";
   return (
@@ -144,19 +141,17 @@ export function CommandLine({ command, label }: { command: string; label: string
           type="button"
           className="icon-button"
           data-variant="quiet"
-          aria-label={state === "copied" ? "Copied" : label}
-          title={state === "copied" ? "Copied" : label}
+          aria-label={copied ? "Copied" : label}
+          title={copied ? "Copied" : label}
           onClick={() => void copy()}
         >
-          {state === "copied" ? <CheckIcon /> : <CopyIcon />}
+          <CopyFace copied={copied}>
+            <CopyIcon />
+          </CopyFace>
         </button>
       </div>
       <p className="copy-status" role="status" aria-live="polite">
-        {state === "copied"
-          ? "Copied."
-          : state === "manual"
-            ? `Selected. Press ${shortcut} to copy.`
-            : ""}
+        {copied ? "Copied." : manual ? `Selected. Press ${shortcut} to copy.` : ""}
       </p>
     </>
   );

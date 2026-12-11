@@ -1,13 +1,15 @@
-// Code as the conversation shows it (#1370): highlighted by its language, with line
-// numbers past a few lines, Copy, and a long piece cut with "Show all N lines". The
-// highlighting is the Work pane's (`highlight.ts`: lowlight over highlight.js's grammars,
-// shipped in the app and loaded with the first code shown); it asks nothing of the network
-// and evaluates nothing, and its pieces are drawn as React elements, never as HTML.
+// Code as the app shows it (#1370): highlighted by its language, with Copy, and a long piece cut
+// with "Show all N lines". The file view numbers its lines past a few; a reply's block never does,
+// and is named by its language. The highlighting is the Work pane's (`highlight.ts`: lowlight over
+// highlight.js's grammars, shipped in the app and loaded with the first code shown); it asks
+// nothing of the network and evaluates nothing, and its pieces are drawn as React elements, never
+// as HTML.
 
 import { Fragment, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useConversationAnnounce } from "../Messages.tsx";
-import { copyText, selectContents } from "../clipboard.ts";
+import { selectContents } from "../clipboard.ts";
+import { CopyFace, useCopied } from "../copied.tsx";
 import { CopyIcon, ChevronIcon } from "../icons.tsx";
 import type { Line } from "./highlight.ts";
 
@@ -95,12 +97,13 @@ export function CodeBlock({
   const lines = useLines(text, language);
   const [all, setAll] = useState(false);
   const [say, said] = useSay();
+  const { copied, copy: copyNow } = useCopied();
   const pre = useRef<HTMLPreElement>(null);
   const numbered = lines.length > CODE_NUMBERED_PAST;
   const cut = !all && lines.length > CODE_CUT_LINES;
   const shown = cut ? lines.slice(0, CODE_CUT_LINES) : lines;
   const copy = async () => {
-    if ((await copyText(whole)) === "copied") say(`Copied ${name}`);
+    if ((await copyNow(whole)) === "copied") say(`Copied ${name}`);
     else {
       // Drawn whole first: a line added after the selection is made would fall outside it.
       flushSync(() => setAll(true));
@@ -136,7 +139,7 @@ export function CodeBlock({
           aria-label={`Copy the text of ${name}`}
           onClick={() => void copy()}
         >
-          Copy
+          <CopyFace copied={copied}>Copy</CopyFace>
         </button>
         {children}
         {said !== null && (
@@ -149,71 +152,202 @@ export function CodeBlock({
   );
 }
 
+/** What a reply's fenced block is called: the name its head shows, by the block's language tag. */
+const NAMES: Record<string, string> = {
+  markdown: "Markdown",
+  md: "Markdown",
+  sh: "Terminal",
+  bash: "Terminal",
+  shell: "Terminal",
+  console: "Terminal",
+  python: "Python",
+  py: "Python",
+  json: "JSON",
+  javascript: "JavaScript",
+  js: "JavaScript",
+  typescript: "TypeScript",
+  ts: "TypeScript",
+  tsx: "TSX",
+  jsx: "JSX",
+  html: "HTML",
+  css: "CSS",
+  yaml: "YAML",
+  yml: "YAML",
+  toml: "TOML",
+  xml: "XML",
+  sql: "SQL",
+  go: "Go",
+  rust: "Rust",
+  rs: "Rust",
+  swift: "Swift",
+  java: "Java",
+  kotlin: "Kotlin",
+  c: "C",
+  cpp: "C++",
+  csharp: "C#",
+  ruby: "Ruby",
+  rb: "Ruby",
+  php: "PHP",
+  diff: "Diff",
+  mermaid: "Mermaid",
+};
+
+/** Tags that name no language: text to paste somewhere, drawn with no name. */
+const PLAIN = new Set(["text", "txt", "plain", "plaintext"]);
+
 /**
- * A fenced block in a reply: drawn as the reply's code always was, highlighted when the block
- * names its language, numbered past a few lines, cut when long, and with Copy on hover or focus.
+ * A reply's fenced block by its language tag: no tag (or a plain-text one) is text to paste,
+ * with no name; `markdown`/`md` is Markdown, with Source and Preview; a shell's tag is Terminal;
+ * any other shows its language's name, or the tag as written.
  */
-export function ReplyCodeBlock({ text, language }: { text: string; language: string | null }) {
-  const lines = useLines(text, language);
+export function replyBlockOf(language: string | null): {
+  name: string | null;
+  markdown: boolean;
+} {
+  const tag = language?.trim().toLowerCase() ?? "";
+  if (!tag || PLAIN.has(tag)) return { name: null, markdown: false };
+  return { name: NAMES[tag] ?? language!.trim(), markdown: NAMES[tag] === "Markdown" };
+}
+
+/**
+ * A fenced block in a reply, with no line numbers. Text with no language is just the text and
+ * Copy; a block that names its language has a head with that name and Copy, and Markdown's head
+ * also Source and Preview, which only changes what is seen: Copy always copies the source. A long
+ * block is cut, with "Show all N lines".
+ */
+export function ReplyCodeBlock({
+  text,
+  language,
+  preview,
+}: {
+  text: string;
+  language: string | null;
+  /** Markdown's Preview, drawn from the source; without it a Markdown block has no Preview. */
+  preview?: (source: string) => React.ReactNode;
+}) {
+  const block = replyBlockOf(language);
+  const lines = useLines(text, block.name === null ? null : language);
   const [all, setAll] = useState(false);
+  const [view, setView] = useState<"source" | "preview">("source");
   const [say, said] = useSay();
+  const { copied, copy: copyNow } = useCopied();
   const pre = useRef<HTMLPreElement>(null);
-  const numbered = lines.length > CODE_NUMBERED_PAST;
+  const previewed = block.markdown && preview !== undefined && view === "preview";
   const cut = !all && lines.length > CODE_CUT_LINES;
   const shown = cut ? lines.slice(0, CODE_CUT_LINES) : lines;
   const copy = async () => {
-    if ((await copyText(text)) === "copied") say("Copied");
+    if ((await copyNow(text)) === "copied") say("Copied");
     else {
-      setAll(true);
+      // The source, drawn whole first, so the selection holds all of it.
+      flushSync(() => {
+        setView("source");
+        setAll(true);
+      });
       if (pre.current) selectContents(pre.current);
       say("Couldn't copy. The text is selected.");
     }
   };
+  const copyButton = (
+    <button
+      type="button"
+      className="icon-button reply-code-copy"
+      data-variant="quiet"
+      aria-label={block.name === null ? "Copy the text" : "Copy the code"}
+      title={block.name === null ? "Copy the text" : "Copy the code"}
+      onClick={() => void copy()}
+    >
+      <CopyFace copied={copied}>
+        <CopyIcon aria-hidden="true" />
+      </CopyFace>
+    </button>
+  );
   return (
-    <div className="reply-code" data-testid="reply-code">
-      <pre ref={pre} data-numbered={numbered} tabIndex={-1}>
-        <code>
-          {numbered
-            ? shown.map((tokens, index) => (
-                <CodeLine key={index} line={tokens} number={index + 1} />
-              ))
-            : shown.map((tokens, index) => (
+    <div
+      className="reply-code"
+      data-testid="reply-code"
+      data-plain={block.name === null || undefined}
+    >
+      {block.name !== null && (
+        <div className="reply-code-head">
+          <span className="reply-code-name">{block.name}</span>
+          {block.markdown && preview !== undefined && <ViewSwitch view={view} onView={setView} />}
+          {copyButton}
+        </div>
+      )}
+      {previewed ? (
+        <div className="reply-code-preview">{preview(text)}</div>
+      ) : (
+        <>
+          <pre ref={pre} tabIndex={-1}>
+            <code>
+              {shown.map((tokens, index) => (
                 <Fragment key={index}>
                   {index > 0 && "\n"}
                   <Pieces line={tokens} />
                 </Fragment>
               ))}
-        </code>
-      </pre>
-      {cut && (
-        <button
-          type="button"
-          className="unfold"
-          aria-expanded={false}
-          onClick={() => {
-            setAll(true);
-            pre.current?.focus();
-          }}
-        >
-          {`Show all ${lines.length} lines`}
-          <ChevronIcon className="unfold-chevron" />
-        </button>
+            </code>
+          </pre>
+          {cut && (
+            <button
+              type="button"
+              className="unfold"
+              aria-expanded={false}
+              onClick={() => {
+                setAll(true);
+                pre.current?.focus();
+              }}
+            >
+              {`Show all ${lines.length} lines`}
+              <ChevronIcon className="unfold-chevron" />
+            </button>
+          )}
+        </>
       )}
-      <button
-        type="button"
-        className="icon-button reply-code-copy"
-        data-variant="quiet"
-        aria-label="Copy the code"
-        title="Copy the code"
-        onClick={() => void copy()}
-      >
-        <CopyIcon aria-hidden="true" />
-      </button>
+      {block.name === null && copyButton}
       {said !== null && (
         <span className="visually-hidden" role="status">
           {said}
         </span>
       )}
+    </div>
+  );
+}
+
+const VIEWS = ["source", "preview"] as const;
+
+/** Markdown's Source | Preview: what the block shows, never what Copy copies. */
+function ViewSwitch({
+  view,
+  onView,
+}: {
+  view: "source" | "preview";
+  onView: (view: "source" | "preview") => void;
+}) {
+  return (
+    <div className="seg reply-code-views" role="tablist" aria-label="View">
+      {VIEWS.map((each) => (
+        <button
+          key={each}
+          type="button"
+          role="tab"
+          aria-selected={view === each}
+          tabIndex={view === each ? 0 : -1}
+          data-view={each}
+          onClick={() => onView(each)}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+            event.preventDefault();
+            const next = each === "source" ? "preview" : "source";
+            onView(next);
+            event.currentTarget.parentElement
+              ?.querySelector<HTMLElement>(`[data-view="${next}"]`)
+              ?.focus();
+          }}
+        >
+          {each === "source" ? "Source" : "Preview"}
+        </button>
+      ))}
     </div>
   );
 }

@@ -29,7 +29,7 @@ import {
 } from "./t3-code-words.ts";
 import { AdminBar } from "./parts.tsx";
 import { CardWait, ConnectCard } from "./connect-card.tsx";
-import { copyText } from "../clipboard.ts";
+import { CopyFace, useCopied } from "../copied.tsx";
 import { ChevronIcon, CopyIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { AgentMark } from "../cards/parts.tsx";
@@ -293,6 +293,7 @@ export function T3CodeConnect({
       at.querySelector<HTMLElement>("[data-t3-focus]:not([disabled])")?.focus();
     });
   }, [focusKey, busy]);
+  const { copied: linkCopied, copy: copyTheLink } = useCopied();
 
   if (!connected) return null;
 
@@ -517,12 +518,14 @@ export function T3CodeConnect({
       aria-label="Copy the sign-in link"
       title="Copy the link, to open it on another device"
       onClick={() =>
-        void copyText(link).then((done) => {
+        void copyTheLink(link).then((done) => {
           if (done === "copied") announce("Link copied");
         })
       }
     >
-      <CopyIcon />
+      <CopyFace copied={linkCopied}>
+        <CopyIcon />
+      </CopyFace>
     </button>
   );
   // Each action is its own button, never one button that changes what it does under a press:

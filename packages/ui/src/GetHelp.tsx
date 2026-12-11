@@ -12,7 +12,8 @@ import type { HelpCheck, HelpFix, HelpState, HelpSubject } from "@clawtrate/core
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
-import { copyText, selectContents } from "./clipboard.ts";
+import { selectContents } from "./clipboard.ts";
+import { CopyFace, useCopied } from "./copied.tsx";
 import {
   ATTEMPT_WORDS,
   attemptDetails,
@@ -344,8 +345,9 @@ function PromptSheet({
   const text = useRef<HTMLPreElement>(null);
   const copyButton = useRef<HTMLButtonElement>(null);
   useEffect(() => copyButton.current?.focus(), []);
+  const { copied, copy: copyNow } = useCopied();
   const copy = async () => {
-    const result = await copyText(prompt);
+    const result = await copyNow(prompt);
     if (result === "copied") setSaid("Copied. Paste it into the AI assistant you use.");
     else {
       if (text.current) selectContents(text.current);
@@ -402,7 +404,7 @@ function PromptSheet({
           ref={copyButton}
           onClick={() => void copy()}
         >
-          Copy prompt
+          <CopyFace copied={copied}>Copy prompt</CopyFace>
         </button>
         <button type="button" className="button" data-testid="help-prompt-back" onClick={onBack}>
           Back
