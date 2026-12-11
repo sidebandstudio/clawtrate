@@ -611,6 +611,28 @@ describe("New bot on iPhone", () => {
     expect(two.text()).toContain("Choose an account.");
   });
 
+  it("on the engine: only an account that can answer is chosen for you; with none that can, nothing is, Create stays off and the line says where to set one up", async () => {
+    const opened = async (accounts: GatewayAccount[]) => {
+      const ui = await sheet(null, true, { engine: true, accounts });
+      await ui.job();
+      await ui.press("new-bot-next");
+      return ui;
+    };
+    const home = { ...account, id: "openai:home", label: "Home" };
+    const notHere = { ...home, status: "not-found" } as GatewayAccount;
+    const mixed = await opened([account, notHere]);
+    expect(mixed.radio("OpenAI · Work").props.accessibilityState.checked).toBe(true);
+    expect(mixed.radio("OpenAI · Home").props.accessibilityState.checked).toBe(false);
+    for (const status of ["unchecked", "not-found", "missing"] as const) {
+      const none = await opened([{ ...account, status } as GatewayAccount, notHere]);
+      expect(none.radio("OpenAI · Work").props.accessibilityState.checked).toBe(false);
+      expect(none.host("new-bot-create").props.disabled).toBe(true);
+      expect(none.text()).toContain(
+        "Set up Claude Code or Codex on Garden Mac from Clawtrate on your computer.",
+      );
+    }
+  });
+
   it("F-472: chooses the shared account named by the gateway and sends its model and effort", async () => {
     const ui = await sheet("openai/model@openai:work");
     await ui.job();

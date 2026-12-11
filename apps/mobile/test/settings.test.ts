@@ -1588,8 +1588,11 @@ describe("iPhone Settings on the engine", () => {
     const renderer = open({ gatewayUrl: `wss://${tailnet}/ws`, computer: "Garden Mac" });
     expect(rows(renderer)).not.toContain("disconnect");
     expect(byRole(renderer, "button", "Machines, Garden Mac · Connected")).toHaveLength(1);
+    native.focus.mockClear();
     press(renderer, "gateway-details-open");
     expect(named(renderer, "machines-title")).toBe("Machines");
+    // VoiceOver goes to the page's heading, and back to the row it was opened from.
+    expect(native.focus).toHaveBeenLastCalledWith("machines-title", "focus");
     expect(byRole(renderer, "button", "Garden Mac, Over Tailscale")).toHaveLength(1);
     expect(byRole(renderer, "button", "Back to Settings")).toHaveLength(1);
     expect(textOf(renderer.root)).not.toMatch(/gateway|Add a machine/i);
@@ -1601,6 +1604,11 @@ describe("iPhone Settings on the engine", () => {
     expect(renderer.root.findByType("ForgetComputer" as never).props).toEqual(
       expect.objectContaining({ computer: "Garden Mac", destructive: true }),
     );
+    native.focus.mockClear();
+    press(renderer, "gateway-details-back");
+    expect(native.focus).toHaveBeenLastCalledWith("machines-title", "focus");
+    press(renderer, "gateways-back");
+    expect(native.focus).toHaveBeenLastCalledWith("gateway-details-open", "focus");
     // Before the engine says its name, its code's; on the same Wi-Fi, and not reached.
     const away = open({
       status: "reconnecting",

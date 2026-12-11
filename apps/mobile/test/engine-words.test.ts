@@ -5,12 +5,15 @@ import { initialState, type BotCreationState, type ClawtrateState } from "@clawt
 import { describe, expect, it } from "vitest";
 import { botFileView } from "../src/presentation/bot-files.ts";
 import { waitWords } from "../src/presentation/composer.ts";
-import { notConnected } from "../src/presentation/gateway-state.ts";
+import { notConnected, phoneMachine } from "../src/presentation/gateway-state.ts";
+import { BOT_ACTION_WORDS } from "../src/presentation/bot-actions.ts";
+import { sentPictureLine } from "../src/presentation/sent-files.ts";
 import { newBotFoot, noAccountsOn } from "../src/presentation/new-bot.ts";
 import { outboxWords } from "../src/presentation/outbox.ts";
 import { detailLabel, stripFor } from "../src/presentation/strip.ts";
 import { listNote } from "../src/presentation/summary.ts";
 import { safeUsageError } from "../src/usage-read.ts";
+import { machineOf } from "../src/engine-link.ts";
 
 const on = "Garden Mac";
 /** A Tailscale name, from its parts: no tracked file carries one. */
@@ -18,7 +21,7 @@ const tailnet = ["garden", "example", "ts", "net"].join(".");
 const engine = { engine: true as const, computer: on };
 const uncertain = { status: "failed", uncertain: true } as BotCreationState;
 const unreadable = { artifactId: null, sizeBytes: null } as Parameters<typeof botFileView>[0];
-const error = (connection: object) =>
+const error = (connection: object, machine?: string) =>
   stripFor(
     {
       ...initialState,
@@ -26,6 +29,7 @@ const error = (connection: object) =>
     } as ClawtrateState,
     "idle" as never,
     null,
+    machine,
   );
 
 describe("the phone's lines on the engine", () => {
@@ -42,8 +46,8 @@ describe("the phone's lines on the engine", () => {
       listNote(0, { status: "loading", error: null }, on)?.body,
       listNote(0, { status: "ready", error: null }, on)?.body,
       listNote(0, { status: "error", error: null }, on)?.body,
-      error(engine)?.text,
-      error(engine)?.short,
+      error(engine, on)?.text,
+      error(engine, on)?.short,
       detailLabel(on),
       safeUsageError(new Error(`wss://${tailnet}/ws refused`), null, (t) => t, on),
       botFileView(unreadable, { status: "idle" } as never, true, true).note,
@@ -94,6 +98,58 @@ describe("the phone's lines on the engine", () => {
       "the gateway refused",
       "The gateway didn't hand this file over, so it can't be saved.",
       "The gateway didn't confirm whether it made your bot. Create and set up checks before trying again.",
+    ]);
+  });
+});
+
+describe("the machine's name on the engine", () => {
+  const before = (host: string) => phoneMachine({}, { computer: machineOf(host) });
+
+  it("before its hello, is its code's host: a Tailscale name's first part, else as written, with no port", () => {
+    expect([
+      before(`${tailnet}:443`),
+      before(tailnet.toUpperCase()),
+      before("garden.example.com:8443"),
+      before("198.51.100.7"),
+      before("198.51.100.7:4410"),
+      phoneMachine({}),
+    ]).toEqual([
+      "garden",
+      "GARDEN",
+      "garden.example.com",
+      "198.51.100.7",
+      "198.51.100.7",
+      "your machine",
+    ]);
+  });
+
+  it("after a hello, is the hello's; an engine that names nothing leaves the session's", () => {
+    expect(phoneMachine({ computer: on }, { computer: "garden" })).toBe(on);
+    expect(phoneMachine({ computer: "this computer" }, { computer: "garden" })).toBe("garden");
+  });
+
+  it("says Can't reach it in the strip before any welcome, from the runtime's engine", () => {
+    const refused = {
+      error: { code: "PROTOCOL_MISMATCH", message: "Another protocol.", hint: null },
+    };
+    expect(error(refused, before(tailnet))).toMatchObject({ text: "Can't reach garden" });
+    expect(error(refused, before(tailnet))?.short).toBeUndefined();
+    expect(error(refused)).toMatchObject({ short: "Can't reach the gateway" });
+  });
+
+  it("names it in a lost bot change and a picture gone, and a gateway keeps its words", () => {
+    expect([
+      BOT_ACTION_WORDS.unconfirmed("Ada", on),
+      sentPictureLine("gone", on),
+      BOT_ACTION_WORDS.unconfirmed("Ada"),
+      sentPictureLine("gone"),
+      sentPictureLine("failed", on),
+    ]).toEqual([
+      "Couldn't confirm the change to Ada. Home shows what Garden Mac kept once it reconnects.",
+      "This picture is no longer on Garden Mac.",
+      "Couldn't confirm the change to Ada. Home shows what the gateway kept once it reconnects.",
+      "The gateway no longer keeps this picture.",
+      "The picture didn't load.",
     ]);
   });
 });
