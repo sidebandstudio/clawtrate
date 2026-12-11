@@ -364,9 +364,12 @@ function macSystem(folder: string, uid: number): System {
         : run.code === LAUNCHCTL_NOT_FOUND
           ? "unloaded"
           : "unknown",
-    // Kept by launchd across the runs it starts again, until the job is taken out.
+    // Kept by launchd across the runs it starts again, until the job is taken out. Some macOS
+    // versions name the code after it ("78: EX_CONFIG").
     ended: (run) =>
-      run.code === 0 ? codeOf(/^\s*last exit code = (\d+)\s*$/m.exec(run.stdout)?.[1]) : undefined,
+      run.code === 0
+        ? codeOf(/^\s*last exit code = (\d+)(?:: [^\n]*)?\s*$/m.exec(run.stdout)?.[1])
+        : undefined,
     gone: (run) => run.code === LAUNCHCTL_NOT_FOUND,
   };
 }

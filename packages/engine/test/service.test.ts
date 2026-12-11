@@ -1036,6 +1036,12 @@ describe("a service whose port is taken", () => {
     mac.print = "\tstate = not running\n\tlast exit code = (never exited)\n\tlast exit code = 3x\n";
     await runService(mac.options(["install", "--home", mac.home, "--json"]));
     expect(json(mac)).not.toHaveProperty("refused");
+    // The code with its name after it, as some macOS versions print it.
+    const named = stand("darwin");
+    logTaken(named);
+    named.print = "\tstate = not running\n\tlast exit code = 3: No such process\n";
+    await runService(named.options(["install", "--home", named.home, "--json"]));
+    expect(json(named)).toEqual(refused(named));
 
     const linux = stand("linux");
     logTaken(linux);
