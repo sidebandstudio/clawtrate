@@ -9,6 +9,7 @@
   - button "Connect"
   - status
 - dialog "Where your bots live":
+  - button "Back"
   - heading "Where your bots live" [level=2]
   - list:
     - listitem:
@@ -31,5 +32,4 @@
         - listitem:
           - paragraph: Connect this Mac
   - paragraph: You can leave this page. Setup carries on.
-  - button "Close"
 - status

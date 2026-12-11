@@ -21,6 +21,7 @@
   - button "Connect"
   - status
 - dialog "Can't check homelab's key About Can't check homelab's key":
+  - button "Back"
   - list:
     - listitem:
       - heading "Can't check homelab's key About Can't check homelab's key" [level=2]:
@@ -28,5 +29,4 @@
         - button "About Can't check homelab's key"
       - paragraph: Your SSH settings skip the key check for homelab. Clawtrate always checks, so it can't add it yet.
       - button "Try again"
-  - button "Choose another machine"
 - status

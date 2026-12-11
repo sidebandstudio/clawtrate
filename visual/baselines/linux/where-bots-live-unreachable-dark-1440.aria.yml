@@ -21,10 +21,10 @@
   - button "Connect"
   - status
 - dialog "Can't reach homelab.":
+  - button "Back"
   - list:
     - listitem:
       - heading "Can't reach homelab." [level=2]
       - paragraph: Check the name, and that homelab is on and online. Then press Try again.
       - button "Try again"
-  - button "Choose another machine"
 - status

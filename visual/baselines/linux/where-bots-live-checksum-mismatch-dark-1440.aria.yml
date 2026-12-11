@@ -21,6 +21,7 @@
   - button "Connect"
   - status
 - dialog "The download on homelab wasn't the right file, so Clawtrate didn't install it. About The download on homelab wasn't the right file, so Clawtrate didn't install it.":
+  - button "Back"
   - list:
     - listitem:
       - heading "The download on homelab wasn't the right file, so Clawtrate didn't install it. About The download on homelab wasn't the right file, so Clawtrate didn't install it." [level=2]:
@@ -28,5 +29,4 @@
         - button "About The download on homelab wasn't the right file, so Clawtrate didn't install it."
       - paragraph: Press Try again.
       - button "Try again"
-  - button "Choose another machine"
 - status

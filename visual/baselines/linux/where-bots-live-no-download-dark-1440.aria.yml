@@ -21,10 +21,10 @@
   - button "Connect"
   - status
 - dialog "homelab can't reach Clawtrate's download.":
+  - button "Back"
   - list:
     - listitem:
       - heading "homelab can't reach Clawtrate's download." [level=2]
       - paragraph: Check that homelab can reach the internet, then press Try again.
       - button "Try again"
-  - button "Choose another machine"
 - status

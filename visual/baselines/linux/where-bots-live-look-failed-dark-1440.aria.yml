@@ -21,6 +21,7 @@
   - button "Connect"
   - status
 - dialog "Couldn't tell what homelab runs. About Couldn't tell what homelab runs.":
+  - button "Back"
   - list:
     - listitem:
       - heading "Couldn't tell what homelab runs. About Couldn't tell what homelab runs." [level=2]:
@@ -28,5 +29,4 @@
         - button "About Couldn't tell what homelab runs."
       - paragraph: Press Try again.
       - button "Try again"
-  - button "Choose another machine"
 - status

@@ -21,10 +21,10 @@
   - button "Connect"
   - status
 - dialog "Can't reach studio.":
+  - button "Back"
   - list:
     - listitem:
       - heading "Can't reach studio." [level=2]
       - paragraph: Check that studio is on and connected to Tailscale. Then press Try again.
       - button "Try again"
-  - button "Choose another machine"
 - status

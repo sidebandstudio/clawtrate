@@ -21,6 +21,7 @@
   - button "Connect"
   - status
 - dialog "Couldn't install Clawtrate on homelab.":
+  - button "Back"
   - list:
     - listitem:
       - heading "Couldn't install Clawtrate on homelab." [level=2]
@@ -30,5 +31,4 @@
       - list:
         - listitem:
           - code: ssh -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o VerifyHostKeyDNS=no homelab 'sh -s -- 0.9.0 https://example.com/engine.tgz' < install.sh
-  - button "Choose another machine"
 - status

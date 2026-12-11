@@ -9,6 +9,7 @@
   - button "Connect"
   - status
 - dialog "Couldn't sign in to homelab over SSH.":
+  - button "Back"
   - list:
     - listitem:
       - heading "Couldn't sign in to homelab over SSH." [level=2]
@@ -17,5 +18,4 @@
         - code: ssh homelab
         - text: works in Terminal, then press Try again.
       - button "Try again"
-  - button "Choose another machine"
 - status

@@ -528,40 +528,45 @@ test.describe("Where your bots live: each other stopped state, dark, at 1440", (
     await expect(said.getByRole("button", { name: "Add" })).not.toHaveAttribute("aria-disabled");
   });
 
-  test("2: Close leaves the page, and setup carries on", async ({ page }) => {
+  test("2: Back goes to the machines and setup carries on; Use on another shows the one running", async ({
+    page,
+  }) => {
     await open(page);
     await page.getByRole("button", { name: "Use studio" }).click();
     await machineRun(page, run("studio", "installing", "running", STEPS[1]![2]));
-    await page
-      .getByTestId("machine-run")
-      .getByRole("button", { name: "Close", exact: true })
-      .click();
+    await page.getByTestId("machine-run").getByRole("button", { name: "Back" }).click();
     await expect(page.getByTestId("machine-run")).toHaveCount(0);
-    // Nothing is sent to stop it: the one Add stands.
+    // Still in the first run, which goes on to studio once it's set up.
+    await page.getByTestId("where-bots-live").getByRole("button", { name: "Use mac-mini" }).click();
+    await expect(
+      page.getByTestId("machine-run").getByText("Installing Clawtrate on studio…"),
+    ).toBeVisible();
+    // Nothing is sent to stop studio, and nothing for mac-mini the host wouldn't start.
     expect(await calls(page)).toEqual([
       { type: "machinesFound" },
       { type: "machineAdd", name: "studio" },
     ]);
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("where-bots-live")).toBeVisible();
   });
 
-  test("5: Choose another machine goes back to the machines, where another is used", async ({
-    page,
-  }) => {
+  test("5: Back or Escape goes back to the machines, where another is used", async ({ page }) => {
     await open(page);
     await page.getByRole("button", { name: "Use studio" }).click();
     await machineRun(
       page,
       run("studio", "connected", "stopped", { reach: { state: "unreachable" } }),
     );
-    await page
-      .getByTestId("machine-run")
-      .getByRole("button", { name: "Choose another machine" })
-      .click();
+    await page.getByTestId("machine-run").getByRole("button", { name: "Back" }).click();
+    await page.getByTestId("where-bots-live").getByRole("button", { name: "Use studio" }).click();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("machine-run")).toHaveCount(0);
     await page.getByTestId("where-bots-live").getByRole("button", { name: "Use mac-mini" }).click();
     await expect(page.getByTestId("machine-run")).toBeVisible();
     expect(
       (await calls(page)).filter((call) => (call as { type: string }).type === "machineAdd"),
     ).toEqual([
+      { type: "machineAdd", name: "studio" },
       { type: "machineAdd", name: "studio" },
       { type: "machineAdd", name: "mac-mini" },
     ]);
