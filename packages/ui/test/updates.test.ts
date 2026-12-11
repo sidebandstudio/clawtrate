@@ -200,7 +200,12 @@ it.each([
       { preferenceIssue, lastCheck: { track: "stable", readAt: "2026-11-16T22:41:00Z" } },
     );
     expect(r.html).toContain(line);
-    expect(r.html).toMatch(/Up to date\. Checked at \d{1,2}:\d{2}/);
+    // The screen's own locale call, so the test holds under any system locale (#2359).
+    const time = new Date("2026-11-16T22:41:00Z").toLocaleTimeString(undefined, {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+    expect(r.html).toContain(`Up to date. Checked at ${time}.`);
     expect(r.footer).toBe(false);
   },
 );
