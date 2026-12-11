@@ -11522,10 +11522,17 @@ describe("the iOS app", () => {
         await shoot("engine-long-tasks-largest");
         const routineRow = { id: `routine-${routine}` };
         await steps("engine-long-routine-largest", [
-          // Routines is in the list's header, above the tasks.
+          // Routines is in the list's header, above the tasks. Just under the floating header it
+          // counts as in view but isn't pressable: the list goes to its very top first.
           scrollTo({ id: "bot-routines" }, "UP", LARGEST_TEXT_SCROLL_MS),
-          tap({ id: "bot-routines" }),
-          waitFor({ id: "routines-title" }),
+          {
+            repeat: {
+              times: 6,
+              while: { notVisible: { id: "new-task-button" } },
+              commands: [{ swipe: { start: "50%,30%", end: "50%,85%", duration: 400 } }, still],
+            },
+          },
+          ...tapUntilShown({ id: "bot-routines" }, { id: "routines-title" }, "Open Routines"),
           // The header, with the long name, reaches past the middle of the screen, where a scroll
           // would start, so the swipes start under it.
           {
