@@ -3,6 +3,7 @@ import {
   ROOT_MEMORY,
   READ_SCOPE,
   formatModelRef,
+  offersFastMode,
   parseModelRef,
   scopeSatisfied,
   sameStamp,
@@ -256,12 +257,13 @@ export function BotProfile({
   const at = profileConnection(state, stamp, bot.id);
   const scope = at === null ? null : JSON.stringify([stamp.target, stamp.gatewayId, at, bot.id]);
   // The engine refuses fast mode once it holds the new model, so the profile reloads for that model
-  // and the switch unmounts with the press: the refusal is kept here, until the bot or the
-  // connection next changes (#2243).
-  const [fastRefused, setFastRefused] = useState<{
-    bot: typeof bot | undefined;
-    scope: string | null;
-  } | null>(null);
+  // and the switch unmounts with the press: the refusal is kept here, for this connection, until a
+  // read of the bot's model made after it finds one that offers fast mode. The model change can
+  // reach the phone before the refusal or after it, and a rename or a new picture is no change of
+  // model (#2243, #2264).
+  const [fastRefused, setFastRefused] = useState<{ scope: string | null; details: object } | null>(
+    null,
+  );
   const current = () => at !== null && profileConnection(client.store.get(), stamp, bot.id) === at;
   const ask = <T,>(slot: string, load: () => Promise<T>, key = scope!) =>
     reader(slot, key, current, load);
@@ -584,13 +586,15 @@ export function BotProfile({
                     shown={modelKey !== null && details.status === "loading" ? null : identityStamp}
                     setting={settings.value}
                     model={details.status === "ready" ? details.value : null}
-                    refused={fastRefused?.bot === bot && fastRefused.scope === scope}
-                    onRefused={() =>
-                      setFastRefused({
-                        bot: client.store.get().bots.find((each) => each.id === bot.id),
-                        scope,
-                      })
+                    refused={
+                      fastRefused?.scope === scope &&
+                      !(
+                        details.status === "ready" &&
+                        details !== fastRefused.details &&
+                        offersFastMode(details.value)
+                      )
                     }
+                    onRefused={() => setFastRefused({ scope, details })}
                   />
                 )}
               </View>

@@ -24,6 +24,7 @@ import {
   contentText,
   choiceFromPicture,
   FAST_MODE_COST,
+  noFastModeWords,
   MAX_STEP_BODY_CHARS,
   SHELLFOLK_CREAM,
   avatarScene,
@@ -276,6 +277,7 @@ import {
   engineSubscription,
   engineTask,
   engineTasks,
+  engineModel,
   engineSetPicture,
   engineStop,
   engineWorking,
@@ -12402,6 +12404,57 @@ describe("the iOS app", () => {
         textSize("large");
         simctlOnce(["ui", env.device, "appearance", "light"]);
         rmSync(spare, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it(
+    "F-043 #2264: on the engine, fast mode on a model the agent no longer lists is refused, and the line in the switch's place says where a model is chosen",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const fern = (await engineBots(url, credential, ["Fern"]))[0]!;
+      // The phone knows nothing of the model, so it offers the switch; the engine runs fast only on
+      // a model its agent lists as fast.
+      await engineModel(url, credential, fern, "garden-retired");
+      const fast = { id: "bot-fast-mode" };
+      const refused = { id: "bot-fast-mode-refused" };
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        for (const size of ["large", "accessibility-extra-extra-extra-large"] as const) {
+          const tag = size === "large" ? "default" : "ax5";
+          textSize(size);
+          launch({ fresh: true, engine: true });
+          await steps(`engine-fast-refused-open-${tag}`, [
+            waitFor({ id: "home" }, 120_000),
+            waitFor({ id: `bot-${fern}` }, 60_000),
+            ...openBotTasks(fern),
+            waitFor({ id: `bot-tasks-${fern}` }, 20_000),
+            tap({ id: "bot-name", text: "Fern" }),
+            waitFor({ id: "bot-profile" }, 20_000),
+            scrollTo(fast, "DOWN", SETTINGS_SCROLL_MS),
+            still,
+            waitFor({ ...fast, enabled: true }, 30_000),
+          ]);
+          await steps(`engine-fast-refused-${tag}`, [
+            await tapFastSwitch(fast.id),
+            waitFor(refused, 30_000),
+            notSee(fast),
+            still,
+          ]);
+          await shoot(`engine-fast-refused-${tag}`, "dark");
+          await steps(`engine-fast-refused-words-${tag}`, [
+            see({
+              ...refused,
+              text: lit(noFastModeWords("This model", "in Clawtrate on your computer")),
+            }),
+          ]);
+        }
+      } finally {
+        textSize("large");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
       }
     },
   );
