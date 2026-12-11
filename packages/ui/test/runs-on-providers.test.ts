@@ -40,8 +40,7 @@ import {
   subscriptionName,
   usedUpOf,
 } from "../src/bots/runs-on-words.ts";
-import { UsedUp } from "../src/bots/UsedUp.tsx";
-import { clockTime } from "../src/format.ts";
+import { untilWords, UsedUp } from "../src/bots/UsedUp.tsx";
 import { RunEnding } from "../src/LiveTurn.tsx";
 import { Settings } from "../src/Settings.tsx";
 import { BotSettingsWithUsage } from "../src/usage/BotUsage.tsx";
@@ -857,7 +856,10 @@ describe("a bot whose subscription is used up", () => {
 
   it("before the move: which and until when, and one filled Move to", () => {
     const html = card(recordWith({ work: UNTIL }));
-    expect(title(html)).toBe(`Claude Code\u00a0·\u00a0Work is used up until ${clockTime(UNTIL)}`);
+    // The card's own words for the time, in the runner's zone, whatever day that makes it.
+    expect(title(html)).toBe(
+      `Claude Code\u00a0·\u00a0Work is used up until ${untilWords(UNTIL, NOW)}`,
+    );
     expect(buttons(html)).toEqual(["Move to Claude Code\u00a0·\u00a0Max"]);
   });
 
@@ -874,6 +876,13 @@ describe("a bot whose subscription is used up", () => {
     const html = card(recordWith({ work: null }), { run: failed("usage-limit") });
     expect(title(html)).toBe("Claude Code\u00a0·\u00a0Work is used up for now.");
     expect(buttons(html)).toEqual(["Move to Claude Code\u00a0·\u00a0Max"]);
+  });
+
+  it("off the connection, no Move to and no Try again", () => {
+    const state = recordWith({ work: UNTIL });
+    const lost = { ...connection, status: "disconnected" as const };
+    expect(buttons(card(state, { on: lost }))).toEqual([]);
+    expect(buttons(card(state, { on: lost, to: "claude:claude" }))).toEqual([]);
   });
 
   it("no other of the agent's, or a connection that can't move a bot: the line alone", () => {

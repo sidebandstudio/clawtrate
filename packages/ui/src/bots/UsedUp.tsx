@@ -18,7 +18,7 @@ import {
 } from "./runs-on-words.ts";
 
 /** "4:20 PM" today; another day's with its date. */
-const untilWords = (until: number, now: number): string =>
+export const untilWords = (until: number, now: number): string =>
   new Date(until).toDateString() === new Date(now).toDateString()
     ? clockTime(until)
     : fullDate(until);
@@ -53,12 +53,12 @@ export function UsedUp({
     binding.account === used.account.id
       ? undefined
       : accounts.accounts.find((each) => each.id === binding.account);
+  // Its writes only on a connection that is connected and may manage, as the engine's other writes.
+  const live = connection.status === "connected" && connection.canAdmin;
   // Try again only where it wouldn't just stop again: moved. Past the reset, the not-run card shows.
-  const canRetry = retry !== null && movedTo !== undefined;
+  const canRetry = live && retry !== null && movedTo !== undefined;
   const other =
-    movedTo === undefined && connection.canAdmin
-      ? carryOnWith(used.account, accounts.accounts, now)
-      : undefined;
+    live && movedTo === undefined ? carryOnWith(used.account, accounts.accounts, now) : undefined;
   // One write: the Runs on sheet's move, the bot's model and effort kept.
   const move = async () => {
     if (other === undefined || moving) return;
