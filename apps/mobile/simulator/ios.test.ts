@@ -12586,8 +12586,8 @@ describe("the iOS app", () => {
       onTestFinished(() => proxy.stop());
       const through = new URL(engine.url);
       through.port = String(proxy.port);
-      // Named by its code until the engine says its name. `silent` never answers: connecting.
-      const named = through.hostname;
+      // Named as its last hello named it, kept from the join. `silent` never answers: connecting.
+      const named = computer;
       const silent = createServer();
       onTestFinished(() => void silent.close());
       const release = () => {
@@ -12626,6 +12626,8 @@ describe("the iOS app", () => {
           ]);
           await shoot(`engine-machines-connecting-${tag}`, "dark");
           await release();
+          // Nothing answers there now; each of the phone's dials is counted.
+          const counted = await countAttempts(proxy.port);
           await steps(`engine-machines-cant-reach-${tag}`, [
             waitFor(
               { id: "cant-reach-title", text: lit(ENGINE_CONNECT_WORDS.cantReach(named)) },
@@ -12646,18 +12648,36 @@ describe("the iOS app", () => {
             scrollTo({ text: lit(SETUP_CODE_WORDS.hint) }, "DOWN"),
           ]);
           await shoot(`engine-machines-another-${tag}`, "dark");
-          await proxy.restore();
-          await steps(`engine-machines-try-now-${tag}`, [
+          await steps(`engine-machines-back-${tag}`, [
             scrollTo({ id: "add-gateway-back" }, "UP"),
             tap({ id: "add-gateway-back" }),
-            // The phone may have dialled again by itself first.
-            {
-              runFlow: {
-                when: { visible: { id: "try-now" } },
-                commands: [tap({ id: "try-now" })],
-              },
+            scrollTo({ id: "try-now" }, "DOWN"),
+          ]);
+          // Try now dials at once: once the phone redials 30 s apart, a dial sooner than that is
+          // Try now's, however long the tap took to arrive.
+          await until(
+            "the phone's redials 30 s apart",
+            async () => {
+              const [before, last] = counted.attempts.slice(-2);
+              return before !== undefined && last! - before >= 25_000;
             },
-            waitFor({ id: `bot-${ada}` }, 120_000),
+            180_000,
+          );
+          const from = counted.attempts.length;
+          await steps(`engine-machines-try-now-${tag}`, [tap({ id: "try-now" })]);
+          await until("Try now's own dial", async () =>
+            counted.attempts
+              .slice(from)
+              .some((at, i) => at - counted.attempts[from + i - 1]! < 29_000),
+          );
+          // The machine is back, and Try now reconnects, unless the phone's own redial was first.
+          await counted.close();
+          await proxy.restore();
+          await steps(`engine-machines-reconnect-${tag}`, [
+            {
+              runFlow: { when: { visible: { id: "try-now" } }, commands: [tap({ id: "try-now" })] },
+            },
+            waitFor({ id: `bot-${ada}` }, 60_000),
           ]);
           await steps(`engine-machines-settings-${tag}`, [
             ...openSettings,
