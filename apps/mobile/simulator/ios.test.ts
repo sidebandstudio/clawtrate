@@ -12406,7 +12406,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "#2284: on the engine, a task past its first page reads its earlier messages at the top, with no line saying part of its history is missing",
+    "on the engine: a task past its first page reads its earlier messages at the top, with no line saying part of its history is missing (#2284)",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
