@@ -1,6 +1,6 @@
 // New bot's ask to set up, on the engine: a message in the bot's main task, sent once, and only on
 // the connection the screen was read on.
-import { botMainConversation, GATEWAY_CHANGED_MESSAGE, setupMessage } from "@clawtrate/core";
+import { botMainConversation, CHANGED_WHILE_CHOOSING, setupMessage } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
@@ -75,7 +75,7 @@ describe("the ask to set up on the engine", () => {
 
     await expect(
       me.apply({ type: "sendSetupMessage", key, text: ASK, stamp: earlier, id: "o2" }),
-    ).rejects.toThrow(GATEWAY_CHANGED_MESSAGE);
+    ).rejects.toThrow(CHANGED_WHILE_CHOOSING);
     expect(sends(me)).toEqual([]);
   });
 });

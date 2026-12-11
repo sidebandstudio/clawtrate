@@ -6,21 +6,10 @@ name: Claude Code set up
 # runner, and the runner's own account and home, which a developer's Mac doesn't have. The job's
 # own script asks the same again before any live action. First a fake writer of the test's own
 # under the app's lock, then the app's own code fetching and running the published installer into
-# a clean home. Not required.
+# a clean home. Not required. By hand only: the app runs on its engine
+# (apps/desktop/src/engine/mode.ts), where Set up is the gateway's and is not offered.
 
 on:
-  pull_request:
-    paths:
-      - "apps/desktop/src/setup/claude-code*.ts"
-      - "apps/desktop/src/main/claude-code*.ts"
-      - "apps/desktop/src/main/index.ts"
-      - "packages/core/src/claude-code.ts"
-      - "packages/core/src/bridge.ts"
-      - "pnpm-lock.yaml"
-      - "apps/desktop/test/claude-code-set-up*.test.ts"
-      - "apps/desktop/test/hosted/claude-code-set-up*.ts"
-      - "apps/desktop/test/hosted/vitest.config.ts"
-      - ".github/workflows/claude-code-set-up.yml"
   workflow_dispatch:
 
 permissions:

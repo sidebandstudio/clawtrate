@@ -3,7 +3,12 @@
 // and the preview. A draft opened on a routine keeps the routine's own fields
 // (`original`), so a save writes only what the person changed.
 
-import type { Routine, RoutineFields, RoutineSchedule } from "@clawtrate/core";
+import {
+  MAX_ENGINE_ROUTINE_TEXT_BYTES,
+  type Routine,
+  type RoutineFields,
+  type RoutineSchedule,
+} from "@clawtrate/core";
 import { Cron } from "croner";
 import {
   occurrences,
@@ -12,6 +17,7 @@ import {
   zonedTime,
   type Cron as ParsedCron,
 } from "./schedule.ts";
+import { atStart } from "../format.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -304,12 +310,24 @@ const FLOOR = "Routines run at least 5 minutes apart.";
 const NEVER = "This never runs in the next eight years.";
 
 /** What stops a save, before any request is made (section 9). */
-export function problems(draft: Draft, now: number, textLocked = false): Problems {
+export function problems(
+  draft: Draft,
+  now: number,
+  textLocked = false,
+  /** On the engine, the machine the routine runs on: its own text limit, and its name. */
+  on?: string,
+): Problems {
   const out: Problems = {};
   if (!draft.name.trim()) out.name = "Give it a name.";
   else if (draft.name.trim().length > MAX_NAME_CHARS)
     out.name = `Keep the name to ${MAX_NAME_CHARS} characters.`;
   if (!textLocked && !draft.text.trim()) out.text = "Say what it should do.";
+  else if (
+    on !== undefined &&
+    !textLocked &&
+    new TextEncoder().encode(draft.text).length > MAX_ENGINE_ROUTINE_TEXT_BYTES
+  )
+    out.text = "This instruction is longer than a routine can hold. Shorten it to save a change.";
   if (draft.locked) return out;
   if (draft.cron.trim()) {
     try {
@@ -317,7 +335,7 @@ export function problems(draft: Draft, now: number, textLocked = false): Problem
         out.cron = FLOOR;
       else if (nextRuns(draft, now).length === 0) out.cron = NEVER;
     } catch (error) {
-      out.cron = `The gateway can't read this: ${(error as Error).message}`;
+      out.cron = `${on === undefined ? "The gateway" : atStart(on)} can't read this: ${(error as Error).message}`;
     }
     return out;
   }

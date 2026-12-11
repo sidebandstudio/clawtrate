@@ -1,0 +1,62 @@
+name: E2E gateway
+
+# The end-to-end suite against the development gateway. The app runs on its engine
+# (apps/desktop/src/engine/mode.ts), whose own suite ci.yml runs on every pull request, so this one
+# runs after a change lands, by hand, and on a pull request that changes the suite, the
+# development gateway it drives or its configuration. It is no part of ci.yml's result.
+
+on:
+  push:
+    branches: [main, clawtrate-engine-v2]
+  pull_request:
+    paths:
+      - ".github/workflows/e2e-gateway.yml"
+      - "e2e/**"
+      - "tools/dev-gateway/**"
+      - "playwright.config.ts"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run at a time for each pull request and each branch: a newer one cancels the older.
+concurrency:
+  group: e2e-gateway-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The suite runs one test at a time against one gateway, so it is split by file across six
+  # runners, each with a gateway of its own. The lists in e2e/shards/ split the files by how long
+  # each takes, so the runners finish together (#485).
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The gateway version the project tests against (docs/decisions.md), from the public registry.
+      - run: npm install --global openclaw@2026.10.6
+      # The development gateway runs this runner's copy, which is the pinned version.
+      - run: echo "OPENCLAW_BIN=$(npm prefix --global)/bin/openclaw" >> "$GITHUB_ENV"
+      - run: openclaw --version
+      - run: bash .github/scripts/install-browser.sh
+      # e2e/setup.spec.ts drives the desktop app's development build, which needs a display.
+      # This runner's list; the last one also runs every spec file that no list names.
+      - run: node e2e/shards.ts ${{ matrix.shard }} | tee "$RUNNER_TEMP/e2e-shard.txt"
+      - run: xvfb-run --auto-servernum pnpm e2e --test-list "$RUNNER_TEMP/e2e-shard.txt"
+      # What a failed check saw: traces and error contexts, kept for a few days.
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-results-${{ matrix.shard }}
+          path: test-results/
+          retention-days: 3

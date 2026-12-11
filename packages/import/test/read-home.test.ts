@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { findOpenClawHomes, readOpenClawHome, type OpenClawHome } from "../src/index.ts";
@@ -173,7 +174,11 @@ describe("reading an OpenClaw home", () => {
       JSON.stringify({ meta: { lastTouchedVersion: "2026.12.1" } }),
     );
     write(join(dir, "workspace/SOUL.md"), "# Soul\n");
+    // Newer, and without a column the reader reads.
     makeStateDatabase(join(dir, "state/openclaw.sqlite"), 43);
+    const state = new DatabaseSync(join(dir, "state/openclaw.sqlite"));
+    state.exec("ALTER TABLE cron_jobs DROP COLUMN sort_order; PRAGMA wal_checkpoint(TRUNCATE);");
+    state.close();
     makeAgentDatabase(join(dir, "agents/main/agent/openclaw-agent.sqlite"));
     write(join(dir, "agents/main/agent/openclaw-agent.sqlite-wal"), "frames");
     const home = readOpenClawHome(dir);

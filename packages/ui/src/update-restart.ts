@@ -4,6 +4,7 @@ import type {
   DesktopUpdateState,
   UpdateInspectionFailure,
 } from "@clawtrate/core";
+import { machineName } from "./format.ts";
 import { versionLabel } from "./version-label.ts";
 
 type Reason = Extract<DesktopUpdateState, { kind: "handoff-failed" }>["reason"];
@@ -148,7 +149,8 @@ export function attemptLine(
 
 /** Use the frame handoff recorded in each outbox, including tasks outside the current view. */
 export function restartWaitingMessages(
-  state: Pick<ClawtrateState, "transcripts" | "tasksByBot" | "bots">,
+  state: Pick<ClawtrateState, "transcripts" | "tasksByBot" | "bots"> &
+    Partial<Pick<ClawtrateState, "connection">>,
   /** What lives only in this window: files added to a composer, passages from Ask about this. */
   here: { files: number; passages: number } = { files: 0, passages: 0 },
 ) {
@@ -173,12 +175,14 @@ export function restartWaitingMessages(
     }
   }
   const to = recipient ? " to " + recipient : "";
+  // On the engine, runs go on where its bots live.
+  const runsOn = state.connection?.engine ? machineName(state.connection) : "the gateway";
   const warnings: string[] = [];
   if (unsent)
     warnings.push(
       unsent === 1
-        ? `1 message${to} hasn't been sent yet. Restarting discards it: it isn't kept as a draft. Runs on the gateway keep going.`
-        : `${unsent} messages${to} haven't been sent yet. Restarting discards them: they aren't kept as drafts. Runs on the gateway keep going.`,
+        ? `1 message${to} hasn't been sent yet. Restarting discards it: it isn't kept as a draft. Runs on ${runsOn} keep going.`
+        : `${unsent} messages${to} haven't been sent yet. Restarting discards them: they aren't kept as drafts. Runs on ${runsOn} keep going.`,
     );
   if (sent)
     warnings.push(

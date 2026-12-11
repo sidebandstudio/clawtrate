@@ -28,6 +28,7 @@ export {
   type ListedCheckIn,
   type ListedRun,
   type RunTurn,
+  type ShownCheckIn,
   type MadeBy,
   type PauseReason,
   type RunStatus,

@@ -17,6 +17,7 @@ import {
   type PictureDraft,
 } from "./AvatarPicker.tsx";
 import { Dialog } from "./Dialog.tsx";
+import { atStart } from "../format.ts";
 
 /** What the foot says when a save did not land. Fixed words: the gateway's own stay in its log. */
 export const PICTURE_NOT_SAVED = "Couldn't save the picture. Your changes are still here.";
@@ -57,6 +58,7 @@ export function EditPicture({
   bot,
   stamp,
   canSave,
+  on,
   onClose,
   onSaved,
 }: {
@@ -65,6 +67,8 @@ export function EditPicture({
   stamp: GatewayStamp;
   /** Admin access on a live connection: what saving needs. */
   canSave: boolean;
+  /** On the engine, the machine the bot lives on. */
+  on?: string | undefined;
   onClose: () => void;
   /** Told once the gateway's list shows the picture, after the dialog has gone. */
   onSaved: () => void;
@@ -152,7 +156,11 @@ export function EditPicture({
       });
       if (!stands()) return;
       if (!confirmed) {
-        setProblem(PICTURE_NOT_CONFIRMED);
+        setProblem(
+          on === undefined
+            ? PICTURE_NOT_CONFIRMED
+            : `${atStart(on)} hasn't confirmed this picture yet.`,
+        );
         setSaving(false);
         return;
       }

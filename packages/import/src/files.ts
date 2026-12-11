@@ -33,6 +33,8 @@ export const WHY = {
   tooLarge: "over the reader's size limit",
   tooLong: "a line over the reader's length limit",
   tooMany: "over the reader's limit of events in one chat",
+  changedWhileRead: "archived or removed while the chat was read",
+  writtenWhileRead: "written while the chat was read",
   badName: "a name OpenClaw does not allow",
 } as const;
 

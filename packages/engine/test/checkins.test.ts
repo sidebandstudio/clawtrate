@@ -11,6 +11,7 @@ import {
   type CheckInRun,
   type EngineRecord,
   type ListedCheckIn,
+  type ShownCheckIn,
   type Message,
 } from "../src/index.ts";
 import { BEFORE_SUBSCRIPTIONS, recordPath, testRecord } from "./helpers.ts";
@@ -368,6 +369,40 @@ describe("check-ins", () => {
       ["Renamed", "bot"],
       ["Renamed", "import"],
       ["Renamed", "person"],
+    ]);
+  });
+
+  it("says which product an imported check-in came from, from its source, in a list and whole", () => {
+    const e = engine();
+    const schedule = { kind: "every", ms: HOUR, anchor: T0 };
+    const fields = { botId: "bot-1", name: "Morning", text: "Plan the day.", schedule };
+    const imported = (n: number, source: string) => {
+      const made = e.record.commit({
+        id: `effect:import:${n}:schedule`,
+        kind: "checkin.create",
+        payload: { ...fields, target: "new-task", source },
+        at: e.clock.now(),
+      });
+      return (made.events[0]?.payload.checkIn as CheckIn).id;
+    };
+    const claw = imported(1, "openclaw:0123456789abcdef:schedule:main:j-1");
+    const hermes = imported(2, "hermes:0123456789abcdef:schedule:default:j-2");
+    const other = imported(3, "jobs.json:a");
+    const person = create(e, schedule);
+    const from = (id: string) => (checkIn(e.record, id) as ShownCheckIn | undefined)?.importedFrom;
+    expect([claw, hermes, other, person].map(from)).toEqual([
+      "openclaw",
+      "hermes",
+      undefined,
+      undefined,
+    ]);
+    expect("importedFrom" in (checkIn(e.record, person) ?? {})).toBe(false);
+    const listed = new Map(list(e.record).map((each) => [each.id, each.importedFrom]));
+    expect([claw, hermes, other, person].map((id) => listed.get(id))).toEqual([
+      "openclaw",
+      "hermes",
+      undefined,
+      undefined,
     ]);
   });
 

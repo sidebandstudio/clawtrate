@@ -1,8 +1,10 @@
 // The subscriptions' limits through the session and in the state, against a real engine in this
 // process.
 import type { LimitWindow } from "@clawtrate/agents";
-import { GATEWAY_CHANGED_MESSAGE } from "@clawtrate/core";
+import { CHANGED_WHILE_CHOOSING } from "@clawtrate/core";
+import type { ShellSubscription } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
+import { limitsOf } from "../src/fold/usage.ts";
 import { NOT_CONNECTED, RETRY_FIRST_MS } from "../src/index.ts";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
@@ -106,6 +108,29 @@ describe("usage limits on the engine", () => {
     expect(me.client.state.usage).toBe(usage);
   });
 
+  it("gives no time when none is reported and a subscription was never read (#2211)", async () => {
+    const { limits } = await reported([]);
+    // Codex was read and reported nothing; Claude Code was never read, so no time covers both.
+    expect(limits.providers).toMatchObject([{ seenAt: expect.any(Number) }, { seenAt: null }]);
+    expect(limits.updatedAt).toBeNull();
+  });
+
+  it("keeps the oldest time when every subscription was read and none reported figures", () => {
+    const read = (agent: "codex" | "claude", seenAt: number): ShellSubscription => ({
+      id: agent,
+      agent,
+      name: agent,
+      isDefault: true,
+      homeChanged: false,
+      limits: { windows: [], seenAt },
+      out: null,
+      models: [],
+      modelsListed: false,
+      modelsAt: null,
+    });
+    expect(limitsOf([read("codex", 2_000), read("claude", 1_000)]).updatedAt).toBe(1_000);
+  });
+
   it("names windows given by id alone, as Claude Code gives them", async () => {
     const { limits } = await reported([
       { id: "five_hour", usedPercent: 10 },
@@ -143,7 +168,7 @@ describe("usage limits on the engine", () => {
     await shellRead(me);
     const stale = { ...stamp(me.client), target: stamp(me.client).target - 1 };
     await expect(me.apply({ type: "readUsageLimits", stamp: stale })).rejects.toThrow(
-      GATEWAY_CHANGED_MESSAGE,
+      CHANGED_WHILE_CHOOSING,
     );
 
     // Stamped on the old engine, asked once another engine answers at the same address.
@@ -154,7 +179,7 @@ describe("usage limits on the engine", () => {
     me.clock.advance(RETRY_FIRST_MS);
     await until(me.client, (state) => state.connection.gatewayId === fresh.engineId);
     await expect(me.apply({ type: "readUsageLimits", stamp: onOld })).rejects.toThrow(
-      GATEWAY_CHANGED_MESSAGE,
+      CHANGED_WHILE_CHOOSING,
     );
     await expect(read(me)).resolves.toMatchObject({ status: "ok" });
   });

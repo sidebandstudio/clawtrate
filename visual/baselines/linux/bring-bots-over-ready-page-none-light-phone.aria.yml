@@ -1,0 +1,29 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "main, no task selected. Show details.": main
+  - button "Show work panel"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - text: Bots on another computer? Use homelab to work with them.
+  - button "Connect"
+  - status
+- dialog "Where your bots live":
+  - heading "Where your bots live" [level=2]
+  - text: homelab
+  - heading "What your bots run on" [level=3]
+  - text: On homelab
+  - list:
+    - listitem:
+      - paragraph: Claude Code
+      - paragraph: Your Claude plan
+      - status: Ready
+    - listitem:
+      - paragraph: Codex
+      - paragraph: Not on homelab.
+      - button "Set up"
+  - heading "Bring your bots over" [level=3]
+  - paragraph: No bots found in OpenClaw on homelab.
+  - paragraph: You're set. Start makes your first bot.
+  - button "Start"
+- status

@@ -80,7 +80,7 @@ describe("a turn's message given to the agent, live on the engine", () => {
     expect(endingOf(run)?.kind).toBe("not-run");
     const drawn = card(me, key, run.id);
     expect(drawn).toContain("data-not-run");
-    expect(drawn).toContain("The gateway couldn&#x27;t run this message");
+    expect(drawn).toContain("This message didn&#x27;t run");
     expect(drawn).toContain(">Try again<");
     expect(drawn).toContain('aria-label="Dismiss this error"');
     // Its dismiss removes the message that never ran.

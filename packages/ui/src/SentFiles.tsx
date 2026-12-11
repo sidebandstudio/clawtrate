@@ -14,12 +14,13 @@ import {
   type SentAttachment,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type Ref } from "react";
-import { useBridge } from "./bridge.tsx";
+import { useBridge, useEngineMachine } from "./bridge.tsx";
 import { size } from "./Composer.tsx";
 import { FileIcon } from "./icons.tsx";
 import { OpenablePicture } from "./PictureViewer.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
 import { collectBytes } from "./work/content.ts";
+import { atStart } from "./format.ts";
 
 export type SentPictureShown =
   | { status: "loading" }
@@ -46,11 +47,14 @@ export function SentPictureView({
   file,
   shown,
   placeholder,
+  on,
   onRetry,
   onDrawError,
 }: {
   file: SentAttachment;
   shown: SentPictureShown;
+  /** On the engine, the machine the picture was sent to. */
+  on?: string | undefined;
   /** The loading placeholder: what is watched to start the read once it is on screen. */
   placeholder?: Ref<HTMLElement>;
   onRetry: () => void;
@@ -87,7 +91,9 @@ export function SentPictureView({
       <span className="sent-file-name">{file.fileName}</span>
       <span className="sent-file-size">{sizeOf(file)}</span>
       <span className="sent-file-note">
-        {SENT_PICTURE_LINES[shown.status]}
+        {shown.status === "gone" && on !== undefined
+          ? `${atStart(on)} no longer keeps this picture.`
+          : SENT_PICTURE_LINES[shown.status]}
         {shown.status === "failed" && (
           <button type="button" className="button sent-file-retry" onClick={onRetry}>
             Try again
@@ -110,6 +116,7 @@ function SentPicture({
   file: SentAttachment;
 }) {
   const bridge = useBridge();
+  const on = useEngineMachine();
   const [shown, setShown] = useState<SentPictureShown>(
     messageKey ? { status: "loading" } : { status: "cannot-load" },
   );
@@ -158,6 +165,7 @@ function SentPicture({
       file={file}
       shown={shown}
       placeholder={placeholder}
+      on={on}
       onRetry={() => {
         setShown({ status: "loading" });
         setAttempt((n) => n + 1);

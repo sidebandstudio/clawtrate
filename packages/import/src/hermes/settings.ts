@@ -71,14 +71,27 @@ export function readProfileMeta(profile: string, skipped: Skipped[]): ProfileMet
 
 export type SkillSettings = { disabled: Set<string>; externalDirs: number };
 
-/** `config.yaml`'s `skills.disabled`, and how many folders `skills.external_dirs` names. */
-export function readSkillSettings(profile: string, skipped: Skipped[]): SkillSettings {
-  const skills = record(readYaml(profile, "config.yaml", skipped).skills);
+/** A profile's `config.yaml`, as far as the reader uses it. */
+export type ProfileSettings = SkillSettings & {
+  /** `model`: the id itself, or its `default` (Hermes's current form); no other value of it. */
+  model?: string;
+};
+
+/**
+ * `config.yaml`'s `skills.disabled`, how many folders `skills.external_dirs` names, and the
+ * profile's model.
+ */
+export function readProfileSettings(profile: string, skipped: Skipped[]): ProfileSettings {
+  const data = readYaml(profile, "config.yaml", skipped);
+  const skills = record(data.skills);
   const where = join(profile, "config.yaml");
   const disabled = names(skills.disabled, "skills.disabled", where, skipped);
   const external = names(skills.external_dirs, "skills.external_dirs", where, skipped);
+  const model =
+    typeof data.model === "string" ? text(data.model) : text(record(data.model).default);
   return {
     disabled: new Set(disabled.filter((name) => !ESSENTIAL_SKILLS.has(name))),
     externalDirs: external.length,
+    ...(model === undefined ? {} : { model }),
   };
 }

@@ -2,6 +2,7 @@
 import type { AgentAdapter } from "@clawtrate/agents";
 import { createAgentWork, type AgentSetUp, type AgentWork } from "./agents/setup.ts";
 import { linkBotSkills } from "./bots/index.ts";
+import type { TrashPlace } from "./bots/trash.ts";
 import {
   botCallers,
   botEffectHandlers,
@@ -73,6 +74,11 @@ export interface StartEngineOptions {
   clock?: TurnClock;
   /** The computer the engine runs on, which each bot is told; left out when unknown. */
   computer?: Computer;
+  /**
+   * The person's Trash, where a bot deleted for good goes. Without it, or where it has no Trash,
+   * the bot's folder is deleted.
+   */
+  trash?: TrashPlace;
   /**
    * Lets the engine install an agent's program and start its sign-in, for an engine started for
    * the person at this computer. Without it, both are refused; nothing a client sends turns them on.
@@ -315,7 +321,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...tools.readers(),
         ...(importFrom === undefined
           ? IMPORT_UNAVAILABLE.readers
-          : importReaders({ record, importFrom })),
+          : importReaders({ record, importFrom, engineHome: folder, botsRoot })),
       },
       callers: {
         ...botCallers({ record, botsRoot }),
@@ -377,10 +383,16 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       handlers: {
         ...runner.handlers,
         ...namer.handlers,
-        ...botEffectHandlers(record, botsRoot, (botId) => turns.closeBot(botId)),
+        ...botEffectHandlers(record, botsRoot, (botId) => turns.closeBot(botId), options.trash),
         ...(importFrom === undefined
           ? {}
-          : importEffectHandlers({ record, botsRoot, importFrom, now: clock.now })),
+          : importEffectHandlers({
+              record,
+              botsRoot,
+              importFrom,
+              engineHome: folder,
+              now: clock.now,
+            })),
       },
       now: clock.now,
       wait: (ms) => new Promise((resolve) => clock.after(ms, resolve)),

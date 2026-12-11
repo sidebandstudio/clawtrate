@@ -1,0 +1,593 @@
+// Bring your bots over: every bot ticked and one press; what each runs on; counts with zeros left
+// out; routines paused by their reason; a source that can't be read; where the bots are found; and
+// the line where a conversation brought over ends, which is no message. Then the desk's round 2: the
+// door on a machine's page, the notice, after Undo, the "i", homes' names, "Couldn't be read", and
+// the sentence for a source in the way. Then round 3: "this Mac", Bring them over leading wherever
+// bots are found, "Runs on" from plain model names, why a source is in the way, a chat from a newer
+// version, Choose folder, and where a paused routine came from.
+import type { EngineAgent, ImportBotPreview } from "@clawtrate/core";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { ClawtrateBridge } from "@clawtrate/core";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { BridgeProvider } from "../src/bridge.tsx";
+import { EngineLine } from "../src/EngineLine.tsx";
+import { engineLineWords } from "../src/engine-lines.ts";
+import { BringBotsOver, BringNotice, BringOverRow } from "../src/import/BringBotsOver.tsx";
+import {
+  noticeOf,
+  runsOn,
+  type BringOver,
+  type BringRun,
+  type Found,
+  type FoundHome,
+} from "../src/import/run.ts";
+import { BRING_WORDS, countsWords, homeName, leftGroups } from "../src/import/words.ts";
+import { FirstRun } from "../src/setup/FirstRun.tsx";
+
+const agent = (kind: EngineAgent["agent"], state: EngineAgent["state"]): EngineAgent => ({
+  agent: kind,
+  state,
+  canInstall: true,
+  canSignIn: true,
+  installCommand: null,
+  installing: false,
+  installUnfinished: false,
+  signingIn: false,
+  lastSignIn: null,
+});
+const ONE = [agent("claude", "not-found"), agent("codex", "ready")];
+const BOTH = [agent("claude", "ready"), agent("codex", "ready")];
+
+const preview = (name: string, more: Partial<ImportBotPreview> = {}): ImportBotPreview => ({
+  source: `openclaw:home:${name.toLowerCase()}`,
+  name,
+  skills: 0,
+  schedules: 0,
+  chats: 0,
+  left: {},
+  before: false,
+  ...more,
+});
+const OTTO = preview("Otto", { chats: 112, schedules: 3, skills: 5 });
+const FOUR = [
+  OTTO,
+  preview("Juniper", { chats: 48, schedules: 1, skills: 2 }),
+  preview("Marlow", { chats: 9 }),
+  preview("Pip", { schedules: 2, skills: 1 }),
+];
+const HOME = "openclaw-0123456789abcdef";
+const found = (bots: ImportBotPreview[] | null, hermes = false): Found => ({
+  status: "ready",
+  homes: [
+    { id: HOME, product: "openclaw", name: ".openclaw", bots },
+    ...(hermes
+      ? [
+          {
+            id: "hermes-0123456789abcdef",
+            product: "hermes" as const,
+            name: ".hermes",
+            bots: [preview("Wren"), preview("Ivy")],
+          },
+        ]
+      : []),
+  ],
+});
+
+const idle: BringOver = {
+  run: null,
+  start: () => {},
+  stop: () => {},
+  undo: async () => {},
+  clear: () => {},
+  retry: () => {},
+};
+
+function sheet(options: {
+  found?: Found;
+  agents?: EngineAgent[];
+  where?: string;
+  choose?: boolean;
+  left?: boolean;
+  run?: BringRun;
+  removed?: string;
+  folder?: boolean;
+  folderNote?: "refused" | "empty";
+  updates?: boolean;
+}) {
+  return renderToStaticMarkup(
+    createElement(BringBotsOver, {
+      found: options.found ?? found(FOUR),
+      over: { ...idle, run: options.run ?? null },
+      agents: options.agents ?? ONE,
+      running: undefined,
+      bots: [],
+      where: options.where ?? "this Mac",
+      initial: options.choose
+        ? { at: "choose", home: HOME }
+        : options.left
+          ? { at: "left" }
+          : { at: "sources", ...(options.removed ? { removed: options.removed } : {}) },
+      onAgain: () => {},
+      ...(options.folder ? { onChooseFolder: async () => null } : {}),
+      ...(options.folderNote ? { folderNote: options.folderNote } : {}),
+      ...(options.updates ? { onUpdates: () => {} } : {}),
+      onOpen: () => {},
+      onClose: () => {},
+    }),
+  );
+}
+
+const text = (html: string) =>
+  html
+    .replace(/<[^>]+>/g, "\n")
+    .replace(/\n+/g, "\n")
+    .replaceAll("&#x27;", "'");
+
+beforeAll(() => vi.stubGlobal("document", { activeElement: null }));
+
+const bridge = {
+  getState: () => ({}),
+  subscribe: () => () => {},
+  send: () => new Promise(() => {}),
+  invoke: () => new Promise(() => {}),
+} as unknown as ClawtrateBridge;
+
+describe("choosing the bots to bring over", () => {
+  it("ticks every bot, and the press says how many go over", () => {
+    const html = sheet({ choose: true });
+    expect(html.match(/type="checkbox"/g)).toHaveLength(4);
+    expect(html.match(/checked=""/g)).toHaveLength(4);
+    expect(text(html)).toContain("\nBring 4 bots over\n");
+  });
+
+  it("runs each bot on its old model's agent, else the one signed in here", () => {
+    expect(runsOn("openai/gpt-5.4", ["claude", "codex"])).toBe("codex");
+    expect(runsOn("anthropic/claude-opus-4-6", ["claude", "codex"])).toBe("claude");
+    // Its maker's agent isn't signed in here: the one that is.
+    expect(runsOn("anthropic/claude-opus-4-6", ["codex"])).toBe("codex");
+    expect(runsOn(undefined, ["codex"])).toBe("codex");
+    expect(runsOn(undefined, [])).toBeNull();
+  });
+
+  it("with one agent on the computer, says it; with two, offers the choice", () => {
+    const one = sheet({ choose: true, agents: ONE });
+    expect(one).not.toContain("<select");
+    expect(one.match(/class="bring-word">Codex</g)).toHaveLength(4);
+    const two = sheet({ choose: true, agents: BOTH });
+    expect(two.match(/<select/g)).toHaveLength(4);
+  });
+
+  it("leaves zeros out of a bot's counts", () => {
+    expect(countsWords({ chats: 9, routines: 0, skills: 0 })).toBe("9 chats");
+    expect(countsWords({ chats: 0, routines: 2, skills: 1 })).toBe("2 routines · 1 skill");
+    expect(countsWords({ chats: 1, routines: 1, skills: 0 })).toBe("1 chat · 1 routine");
+    expect(text(sheet({ choose: true }))).toContain("\n2 routines · 1 skill\n");
+  });
+});
+
+describe("the sources found", () => {
+  it("keeps a source that can't be read, with one sentence and one button; the others stay usable", () => {
+    const html = sheet({ found: { ...found(null, true) } });
+    const rows = html.split('data-testid="bring-source"').slice(1);
+    expect(rows).toHaveLength(2);
+    expect(text(rows[0]!)).toContain(
+      "\nOpenClaw\nCouldn't read OpenClaw on this Mac. Press Try again.\nTry again\n",
+    );
+    expect(rows[0]!.match(/<button/g)).toHaveLength(1);
+    expect(text(rows[1]!)).toContain("\nHermes\n2 bots on this Mac\nBring over\n");
+  });
+
+  it("names the machine its engine is on", () => {
+    expect(text(sheet({}))).toContain("\n4 bots on this Mac\n");
+    expect(text(sheet({ where: "homelab" }))).toContain("\n4 bots on homelab\n");
+  });
+});
+
+describe("what came over", () => {
+  const run = (paused: number, schedules: number): BringRun => ({
+    home: HOME,
+    product: "openclaw",
+    bots: [{ ...OTTO, agent: "codex" }],
+    queue: [],
+    imports: ["i1"],
+    current: null,
+    stopped: false,
+    results: [
+      {
+        id: "i1",
+        status: "done",
+        bots: [
+          {
+            source: OTTO.source,
+            botId: "otto",
+            came: { chats: 112, schedules, skills: 5 },
+            left: { messagePictures: 38, skillSecretFiles: 6, mystery: 1, filesKept: 2 },
+            paused,
+          },
+        ],
+      },
+    ],
+    undoing: false,
+  });
+
+  it("says routines are paused from their reason, never from their words", () => {
+    const html = text(sheet({ run: run(3, 3) }));
+    expect(html).toContain("\n1 bot is here\n");
+    expect(html).toContain("\n112 chats · 3 routines, paused · 5 skills\n");
+    expect(html).toContain(
+      "\nRoutines are paused so nothing runs twice. Turn them on here once they're off in OpenClaw.\n",
+    );
+    expect(html).toContain("\nUndo\n");
+    const none = text(sheet({ run: run(0, 3) }));
+    expect(none).toContain("\n112 chats · 3 routines · 5 skills\n");
+    expect(none).not.toContain("are paused so nothing runs twice");
+  });
+
+  it("counts what stayed behind in plain groups, a person's own changes left out", () => {
+    expect(text(sheet({ run: run(3, 3) }))).toContain("\n45 things stayed behind\n");
+    expect(
+      leftGroups({ messagePictures: 38, skillSecretFiles: 6, mystery: 1 }, "openclaw").groups,
+    ).toEqual([
+      expect.objectContaining({ title: "Sign-ins and keys", count: 6 }),
+      expect.objectContaining({ title: "Pictures and files inside messages", count: 38 }),
+      expect.objectContaining({ title: "Couldn't be read", count: 1 }),
+    ]);
+    // The engine's names for these (#2248): a made-up `left` until it is merged.
+    const engineLeft = {
+      messagesNotReadYet: 3,
+      chatsCutShort: 1,
+      skillsIncomplete: 1,
+      eventsOverLimit: 7,
+      workspacesNotFound: 2,
+    };
+    expect(leftGroups(engineLeft, "openclaw").groups).toEqual([
+      expect.objectContaining({ title: "Messages not read this time", count: 4 }),
+      expect.objectContaining({ title: "Skills not finished copying", count: 1 }),
+      expect.objectContaining({ title: "The oldest messages of very long chats", count: 7 }),
+      expect.objectContaining({ title: "Files not found", count: 2 }),
+    ]);
+  });
+});
+
+describe("where a conversation brought over ends", () => {
+  const line = { kind: "fresh-start", product: "openclaw", at: Date.UTC(2026, 11, 7, 12) } as const;
+
+  it("is a line drawn from its fields, with nothing to press", () => {
+    const html = renderToStaticMarkup(createElement(EngineLine, { line, bot: "Otto" }));
+    expect(text(html)).toMatch(
+      /\nBrought over from OpenClaw on .+\nOtto starts fresh from here, with its memory\.\n/,
+    );
+    expect(html).not.toContain("<button");
+    expect(engineLineWords(line, "Otto")?.before).toMatch(/^Brought over from OpenClaw on /);
+  });
+});
+
+describe("the first run's block", () => {
+  const page = (options: { found: Found; machine?: boolean; ready?: boolean }) =>
+    text(
+      renderToStaticMarkup(
+        createElement(BridgeProvider, {
+          bridge,
+          children: createElement(FirstRun, {
+            agents: options.ready === false ? [agent("codex", "not-found")] : ONE,
+            accounts: [],
+            computer: options.machine ? "homelab" : "this Mac",
+            machine: options.machine ? { lingerCommand: null } : null,
+            found: options.found,
+            onStart: () => {},
+            onClose: () => {},
+          }),
+        }),
+      ),
+    );
+
+  it("says what was found, with Bring them over once one agent is ready", () => {
+    const html = page({ found: found(FOUR, true) });
+    expect(html).toContain("\nBring your bots over\nFound 4 in OpenClaw and 2 in Hermes\n");
+    expect(html).toContain("\nBring them over\n");
+    expect(page({ found: found(FOUR), ready: false })).toContain("\nAfter one is ready.\n");
+  });
+
+  it("has no block when nothing is found", () => {
+    expect(page({ found: found([]) })).not.toContain("Bring your bots over");
+  });
+
+  it("on a machine's ready page, names it; Start becomes Make a new bot", () => {
+    const html = page({ found: found(FOUR), machine: true });
+    expect(html).toContain("\nFound 4 in OpenClaw on homelab\n");
+    expect(html).toContain("\nMake a new bot\n");
+    expect(html).not.toContain("\nStart\n");
+    const none = page({ found: found([]), machine: true });
+    expect(none).toContain("\nNo bots found in OpenClaw on homelab.\n");
+    expect(none).toContain("\nStart\n");
+  });
+});
+
+describe("the desk's round 2", () => {
+  const ended = (status: "done" | "failed", landed: number, stopped = false): BringRun => ({
+    home: HOME,
+    product: "openclaw",
+    bots: FOUR.map((bot) => ({ ...bot, agent: "codex" as const })),
+    queue: [],
+    imports: ["i1"],
+    current: null,
+    stopped,
+    results: [
+      {
+        id: "i1",
+        status,
+        bots: FOUR.map((bot, at) => ({
+          source: bot.source,
+          botId: at < landed ? `bot-${at}` : null,
+          came: {},
+          left: at === 0 ? { messagePictures: 40, unreadableChats: 8 } : {},
+          paused: 0,
+        })),
+      },
+    ],
+    undoing: false,
+  });
+
+  it("the door on a machine's page: its name, for a person who can manage it", () => {
+    const row = (canAdmin: boolean) =>
+      text(
+        renderToStaticMarkup(
+          createElement(BridgeProvider, {
+            bridge: {
+              ...bridge,
+              getState: () => ({ connection: { canAdmin } }),
+            } as unknown as ClawtrateBridge,
+            children: createElement(BringOverRow, { name: "this Mac", onClose: () => {} }),
+          }),
+        ),
+      );
+    expect(row(true)).toContain("\nBring your bots over\n");
+    expect(row(false)).not.toContain("Bring your bots over");
+    expect(BRING_WORDS.noneYet("homelab")).toBe("None found on homelab yet");
+  });
+
+  it("the notice when the sheet was closed: done, things left behind, partway; none after Stop", () => {
+    expect(noticeOf(ended("done", 4))).toEqual({
+      text: "4 bots are here from OpenClaw. 48 things stayed behind.",
+      partway: false,
+    });
+    const clean = ended("done", 4);
+    clean.results[0]!.bots[0]!.left = {};
+    expect(noticeOf(clean)?.text).toBe("4 bots are here from OpenClaw.");
+    expect(noticeOf(ended("failed", 2))).toEqual({
+      text: "Bringing bots over stopped partway. 2 of 4 are here.",
+      partway: true,
+    });
+    expect(noticeOf(ended("done", 2, true))).toBeNull();
+    const notice = (run: BringRun) =>
+      text(
+        renderToStaticMarkup(
+          createElement(BringNotice, {
+            run,
+            onShow: () => {},
+            onRetry: () => {},
+            onClose: () => {},
+          }),
+        ),
+      );
+    expect(notice(ended("done", 4))).toContain("\nShow\n");
+    expect(notice(ended("failed", 2))).toContain("\nTry again\n");
+  });
+
+  it("after Undo, the sources with what went, in the lede's place", () => {
+    const html = text(sheet({ removed: BRING_WORDS.removed(4, "openclaw") }));
+    expect(html).toContain(
+      "\nBring your bots over\nRemoved the 4 bots brought over. Nothing changed in OpenClaw.\n",
+    );
+    expect(html).not.toContain(BRING_WORDS.lede);
+  });
+
+  it("the footnote's \"i\", with what comes and what doesn't", () => {
+    const html = sheet({ choose: true });
+    expect(text(html)).toContain(
+      "\nEach bot's main chat arrives in its conversation; its other chats as finished tasks. Routines arrive paused. Sign-ins and keys stay behind.\n",
+    );
+    expect(html).toContain('aria-label="About Bring your bots over"');
+    expect(text(html)).toContain("bots here use the Claude Code or Codex signed in on this Mac.");
+  });
+
+  it("names two homes of one product apart", () => {
+    expect(homeName("openclaw", ".openclaw")).toBe("OpenClaw");
+    expect(homeName("openclaw", ".openclaw-work")).toBe("OpenClaw · work");
+    expect(homeName("openclaw", ".openclaw-clawtrate")).toBe("OpenClaw · set up by Clawtrate");
+    expect(homeName("openclaw", "copied-openclaw")).toBe("OpenClaw · copied-openclaw");
+    expect(homeName("hermes", ".hermes")).toBe("Hermes");
+    expect(homeName("hermes", "hermes-old")).toBe("Hermes · hermes-old");
+    const homes: FoundHome[] = [
+      { id: HOME, product: "openclaw", name: ".openclaw", bots: FOUR },
+      {
+        id: "openclaw-1123456789abcdef",
+        product: "openclaw",
+        name: ".openclaw-clawtrate",
+        bots: FOUR,
+      },
+    ];
+    const rows = sheet({ found: { status: "ready", homes } }).split('data-testid="bring-source"');
+    expect(text(rows[1]!)).toContain("\nOpenClaw\n");
+    expect(text(rows[2]!)).toContain("\nOpenClaw · set up by Clawtrate\n");
+  });
+
+  it('"Couldn\'t be read" goes last, with its line, holding unreadable chats', () => {
+    const { groups } = leftGroups({ unreadableChats: 8, eventsOverLimit: 3 }, "hermes");
+    expect(groups.at(-1)).toEqual({
+      title: "Couldn't be read",
+      line: "They stay as they are in Hermes.",
+      count: 8,
+    });
+  });
+
+  it("a source in the way says it couldn't be read there, with Try again", () => {
+    expect(BRING_WORDS.cantRead("hermes", "homelab")).toBe(
+      "Couldn't read Hermes on homelab. Press Try again.",
+    );
+  });
+});
+
+describe("the desk's round 3", () => {
+  const firstRun = (options: { found: Found; machine?: boolean; folder?: boolean }) =>
+    renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(FirstRun, {
+          agents: ONE,
+          accounts: [],
+          computer: options.machine ? "homelab" : "this Mac",
+          machine: options.machine ? { lingerCommand: null } : null,
+          found: options.found,
+          ...(options.folder ? { onChooseFolder: () => {} } : {}),
+          onStart: () => {},
+          onClose: () => {},
+        }),
+      }),
+    );
+  /** The words of the page's one main button. */
+  const main = (html: string) =>
+    [...html.matchAll(/data-variant="primary"[^>]*>([^<]*)</g)].map((match) => match[1]);
+
+  it("found bots make Bring them over the one main button, on this Mac as on a machine", () => {
+    for (const machine of [false, true]) {
+      const html = firstRun({ found: found(FOUR, true), machine });
+      expect(main(html)).toEqual(["Bring them over"]);
+      expect(text(html)).toContain("\nMake a new bot\n");
+      expect(text(html)).not.toContain("\nStart\n");
+    }
+  });
+
+  it("with nothing found, Start stays the main button and there's no Make a new bot", () => {
+    for (const machine of [false, true]) {
+      const html = firstRun({ found: found([]), machine });
+      expect(main(html)).toEqual(["Start"]);
+      expect(text(html)).not.toContain("Make a new bot");
+    }
+  });
+
+  it('says "this Mac" where the bots are found', () => {
+    expect(text(sheet({}))).toContain("\nOpenClaw\n4 bots on this Mac\nBring over\n");
+    expect(text(sheet({ found: found(null) }))).toContain(
+      "\nCouldn't read OpenClaw on this Mac. Press Try again.\n",
+    );
+  });
+
+  it("runs each bot on its plain model name's agent; an unknown one on the agent signed in", () => {
+    const both = ["claude", "codex"] as const;
+    expect(runsOn("gpt-5.4", both)).toBe("codex");
+    expect(runsOn("o3", both)).toBe("codex");
+    expect(runsOn("claude-sonnet-4-6", ["codex", "claude"])).toBe("claude");
+    expect(runsOn("opus", ["codex", "claude"])).toBe("claude");
+    expect(runsOn("gemini-2.5-pro", ["codex", "claude"])).toBe("codex");
+    expect(runsOn("gemini-2.5-pro", both)).toBe("claude");
+  });
+
+  it("says why a source is in the way, when the engine says", () => {
+    const home = (why: "folder" | "settings"): Found => ({
+      status: "ready",
+      homes: [{ id: HOME, product: "openclaw", name: ".openclaw", bots: null, why }],
+    });
+    expect(text(sheet({ found: home("folder") }))).toContain(
+      "\nYour user can't open OpenClaw's folder on this Mac. Fix its owner or permissions, then press Try again.\nTry again\n",
+    );
+    expect(text(sheet({ found: home("settings"), where: "homelab" }))).toContain(
+      "\nOpenClaw's settings file on homelab couldn't be read. Check that OpenClaw starts there, then press Try again.\nTry again\n",
+    );
+  });
+
+  it("a chat from a newer OpenClaw is its own group, with Check for updates", () => {
+    const { groups, total } = leftGroups(
+      { messagePictures: 2, storesFromNewer: 1, unreadableStores: 3 },
+      "openclaw",
+    );
+    expect(groups.map((group) => [group.title, group.count])).toEqual([
+      ["Pictures and files inside messages", 2],
+      ["A chat from a newer OpenClaw", 1],
+      ["Couldn't be read", 3],
+    ]);
+    expect(total).toBe(6);
+    const run: BringRun = {
+      home: HOME,
+      product: "openclaw",
+      bots: [{ ...OTTO, agent: "codex" }],
+      queue: [],
+      imports: ["i1"],
+      current: null,
+      stopped: false,
+      results: [
+        {
+          id: "i1",
+          status: "done",
+          bots: [
+            {
+              source: OTTO.source,
+              botId: "otto",
+              came: {},
+              left: { storesFromNewer: 1 },
+              paused: 0,
+            },
+          ],
+        },
+      ],
+      undoing: false,
+    };
+    expect(text(sheet({ run, left: true, updates: true }))).toContain(
+      "\nA chat from a newer OpenClaw\nUpdate Clawtrate, then bring over what's new.\nCheck for updates\n",
+    );
+  });
+
+  it("Choose folder only where the app can choose one: under the sources, and on an empty OpenClaw", () => {
+    const row =
+      "\nA folder Clawtrate didn't find\nOpenClaw or Hermes kept somewhere unusual, or copied from another computer.\nChoose folder\n";
+    expect(text(sheet({ folder: true }))).toContain(row);
+    expect(text(sheet({}))).not.toContain("Choose folder");
+    const empty = text(firstRun({ found: found([]), folder: true }));
+    expect(empty).toContain("\nNo bots found in OpenClaw on this Mac.\nChoose folder\n");
+    expect(text(firstRun({ found: found([]) }))).not.toContain("No bots found");
+  });
+
+  it("a source in the way is a grey sentence and its button; a long one puts the button under it on a phone", () => {
+    const home = (why?: "folder" | "settings"): Found => ({
+      status: "ready",
+      homes: [
+        { id: HOME, product: "openclaw", name: ".openclaw", bots: null, ...(why ? { why } : {}) },
+      ],
+    });
+    for (const why of [undefined, "folder", "settings"] as const) {
+      const row = sheet({ found: home(why) }).split('data-testid="bring-source"')[0]!;
+      expect(sheet({ found: home(why) })).not.toContain("bring-warn");
+      expect(row.includes("data-long-stop")).toBe(why !== undefined);
+    }
+  });
+
+  it("a refused folder says so in amber under Choose folder, the same for every refusal", () => {
+    const html = sheet({ folder: true, folderNote: "refused" });
+    const note = /<p class="([^"]*)" data-testid="bring-folder-note">([^<]*)</.exec(html);
+    expect(note?.[1]).toContain("bring-warn");
+    expect(note?.[2]?.replaceAll("&#x27;", "'")).toBe(
+      "That folder can't be used. Choose an OpenClaw or Hermes folder your user owns.",
+    );
+    expect(text(html)).toContain("\nChoose folder\n");
+  });
+
+  it("a folder with no bots says so in grey, and Choose folder stays", () => {
+    const html = sheet({ folder: true, folderNote: "empty" });
+    const note = /<p class="([^"]*)" data-testid="bring-folder-note">([^<]*)</.exec(html);
+    expect(note?.[1]).not.toContain("bring-warn");
+    expect(note?.[2]).toBe("No OpenClaw or Hermes bots in that folder.");
+    expect(html).toMatch(/<button[^>]*>Choose folder<\/button>/);
+    expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*>Choose folder/);
+    expect(sheet({ folder: true })).not.toContain("bring-folder-note");
+  });
+
+  it("a paused routine names where it came from", () => {
+    expect(BRING_WORDS.routinePaused("hermes")).toBe(
+      "Paused when it came over. Turn it on once it's off in Hermes.",
+    );
+    expect(BRING_WORDS.routinePaused("openclaw")).toBe(
+      "Paused when it came over. Turn it on once it's off in OpenClaw.",
+    );
+  });
+});

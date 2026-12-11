@@ -88,6 +88,14 @@ import {
   type OtherComputerRead,
 } from "./other-computer.ts";
 import { MAX_SSH_NAME_CHARS, type FoundMachine, type MachineResult } from "./ssh-machines.ts";
+import {
+  MAX_PHONE_ADDRESS_CHARS,
+  type PhoneAddressCode,
+  type PhoneRemoval,
+  type PhoneWifiCode,
+  type SharingOff,
+  type WifiOn,
+} from "./phone-wifi.ts";
 import type { QuestionAnswer, RunRawRead, StepRead } from "./runs.ts";
 import {
   MAX_SIDEBAR_BOTS,
@@ -109,6 +117,9 @@ import type {
   AgentInstallEnd,
   AgentSignInStart,
   EngineAgentKind,
+  ImportHome,
+  ImportPreview,
+  ImportResult,
   ClawtrateState,
   GatewayStamp,
   PhoneStamp,
@@ -134,7 +145,7 @@ import {
 } from "./check-ins.ts";
 import {
   MAX_DRAFT_KEY_CHARS,
-  MAX_ROUTINE_TEXT_CHARS,
+  MAX_ENGINE_ROUTINE_TEXT_BYTES,
   type BotRoutines,
   type CalendarRuns,
   type RoutineRuns,
@@ -235,19 +246,33 @@ export type BridgeCommand =
   /**
    * Bots on another computer (`other-computer.ts`), answered by the desktop host on its engine:
    * read a pasted setup link, connect with it, go back to this computer's bots or to the other's,
-   * forget the other, and make a phone's code there.
+   * forget the other, and make a phone's code there (`retry`: on a machine reached over SSH, keep
+   * its engine running first, which makes its Tailscale entry).
    */
   | { type: "otherComputerRead"; text: string }
   | { type: "otherComputerConnect"; text: string }
   | { type: "otherComputerUse"; computer: "this" | "other" }
   | { type: "otherComputerForget" }
-  | { type: "otherComputerPhoneCode" }
+  | { type: "otherComputerPhoneCode"; retry?: boolean }
+  /**
+   * A phone on the same Wi-Fi (`phone-wifi.ts`), answered by the desktop host for this computer's
+   * own engine: turn its listener on the local network on and make a code for it, remove the phone
+   * that joined with it, and turn sharing off, which takes every device out and the local network
+   * down.
+   */
+  | { type: "phoneWifiCode" }
+  /** Only the local network turned on again, from the Sharing card. */
+  | { type: "phoneWifiOn" }
+  /** A code for a secure address the person typed, which leads to this computer. */
+  | { type: "phoneAddressCode"; address: string }
+  | { type: "phoneRemove"; deviceId: string }
+  | { type: "sharingOff" }
   /**
    * Bots on a machine reached over SSH (`ssh-machines.ts`), answered by the desktop host on its
    * engine: list the person's machines, add one by its SSH name (its progress is in
    * `connection.machine`), show what a step runs there, connect it again, remove Clawtrate from it,
-   * only forget it here (Clawtrate and its bots stay there), and go to its bots or back to this
-   * computer's.
+   * only forget it here (Clawtrate and its bots stay there), go to its bots or back to this
+   * computer's, and remove the phone that joined it with a code made there.
    */
   | { type: "machinesFound" }
   | { type: "machineAdd"; name: string }
@@ -256,6 +281,7 @@ export type BridgeCommand =
   | { type: "machineRemove" }
   | { type: "machineForget" }
   | { type: "machineUse"; computer: "this" | "machine" }
+  | { type: "machinePhoneRemove"; deviceId: string }
   /** Set OpenClaw up on the host's computer, after the host's own dialog (`setup.ts`). */
   | { type: "setupInstall"; action?: InstallAction }
   /** The OpenClaw Clawtrate set up on the host's computer, by its records (F-514). */
@@ -618,6 +644,18 @@ export type BridgeCommand =
   | { type: "stopAgentSignIn"; agent: EngineAgentKind; away?: true }
   /** The code an away sign-in's page showed, for that sign-in alone: kept nowhere. */
   | { type: "sendAgentSignInCode"; agent: EngineAgentKind; code: string }
+  /**
+   * On the engine, bringing bots over from another product's home on its computer: the homes it
+   * found, one home's bots, start bringing the chosen ones over on `agent`, stop, how one ended,
+   * and undo: remove the bots of `sources` that import made. `path` is a folder the person chose:
+   * the engine keeps none, so it goes with each call about that home.
+   */
+  | { type: "importHomes"; path?: string }
+  | { type: "importPreview"; home: string; path?: string }
+  | { type: "importStart"; home: string; path?: string; bots: string[]; agent: EngineAgentKind }
+  | { type: "importStop"; importId: string }
+  | { type: "importResult"; importId: string }
+  | { type: "importUndo"; importId: string; sources: string[] }
   /**
    * Claude Code on the Mac that runs the gateway (#1657): whether it is there and signed in to a
    * Claude plan. Answered by the desktop host for a gateway on its own Mac; any other host, and
@@ -1199,6 +1237,11 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   otherComputerUse: void;
   otherComputerForget: void;
   otherComputerPhoneCode: OtherComputerPhoneCode;
+  phoneWifiCode: PhoneWifiCode;
+  phoneWifiOn: WifiOn;
+  phoneAddressCode: PhoneAddressCode;
+  phoneRemove: PhoneRemoval;
+  sharingOff: SharingOff;
   machinesFound: FoundMachine[];
   machineAdd: void;
   machineShown: string[];
@@ -1206,6 +1249,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   machineRemove: MachineResult;
   machineForget: void;
   machineUse: void;
+  machinePhoneRemove: PhoneRemoval;
   setupInstall: void;
   setupInstalled: InstalledOpenClaw | null;
   setupRemove: void;
@@ -1309,6 +1353,12 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   signInAgent: AgentSignInStart;
   stopAgentSignIn: void;
   sendAgentSignInCode: void;
+  importHomes: ImportHome[];
+  importPreview: ImportPreview;
+  importStart: { importId: string };
+  importStop: void;
+  importResult: ImportResult;
+  importUndo: void;
   loadModelCatalog: ModelList;
   refreshModels: ModelRefresh;
   checkLock: void;
@@ -1482,6 +1532,8 @@ export type HostInfo = {
    * stand-in, or none. The app never fetches it; the gateway does.
    */
   t3CodeAddress?: string;
+  /** The host runs on Clawtrate's engine, from its start: no gateway, address or token is asked. */
+  engine?: true;
 };
 
 /** Renderer-side view of the bridge, implemented over IPC or a WebSocket. */
@@ -1508,6 +1560,11 @@ export type ClawtrateBridge = {
    * writes it again, or null for anything else. Absent where the host has none.
    */
   pasteSetupLink?(): Promise<string | null>;
+  /**
+   * Choose folder in Bring your bots over: the system's folder picker, and the folder chosen, or
+   * null when it was closed. Absent where the host has none, or isn't on the engine's computer.
+   */
+  chooseFolder?(): Promise<string | null>;
   /**
    * Save a file a bot handed over on the engine to a file the person chooses: named by the task's
    * and the file's ids and the stamp of the engine its row was drawn from, never by its bytes,
@@ -1811,6 +1868,31 @@ function pressId(value: unknown): string {
   if (typeof value !== "string" || !/^[\w-]{8,64}$/.test(value))
     throw new Error("invalid press id");
   return value;
+}
+
+/** A home as the engine names one: its product and a hash of its folder. */
+function importHome(value: unknown): string {
+  if (typeof value !== "string" || !/^(openclaw|hermes)-[0-9a-f]{16}$/.test(value))
+    throw new Error("invalid home");
+  return value;
+}
+
+/** A folder the person chose as a home, as an absolute path; the engine checks the rest. */
+function importPath(value: unknown): { path?: string } {
+  if (value === undefined) return {};
+  const path = shortText(value, 4096, "folder");
+  if (!path.startsWith("/")) throw new Error("invalid folder");
+  return { path };
+}
+
+/** The most bots one import may name, as the engine takes them. */
+export const MAX_IMPORT_BOTS = 500;
+
+/** Bots of a home by their sources: at least one, each a short line. */
+function importSources(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_IMPORT_BOTS)
+    throw new Error("invalid bots");
+  return value.map((each) => shortText(each, 512, "bot"));
 }
 
 function flag(value: unknown): boolean {
@@ -2204,7 +2286,7 @@ function readValueOf(value: unknown): ReadValue {
 function routineFields(value: Record<string, unknown>): RoutineFields {
   return {
     name: shortText(value.name, 256, "name"),
-    text: shortText(value.text, MAX_ROUTINE_TEXT_CHARS, "instruction"),
+    text: shortText(value.text, MAX_ENGINE_ROUTINE_TEXT_BYTES, "instruction"),
     schedule: routineSchedule(value.schedule),
     target: oneOf(value.target, ["isolated", "main", "other"] as const, "target"),
     delivery: oneOf(value.delivery, ["none", "announce", "webhook", "other"] as const, "delivery"),
@@ -2454,6 +2536,28 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         return { type: command.type, agent };
       return { type: command.type, agent, away: true };
     }
+    case "importHomes":
+      return { type: "importHomes", ...importPath(command.path) };
+    case "importPreview":
+      return { type: "importPreview", home: importHome(command.home), ...importPath(command.path) };
+    case "importStart":
+      if (command.agent !== "claude" && command.agent !== "codex") throw new Error("invalid agent");
+      return {
+        type: "importStart",
+        home: importHome(command.home),
+        ...importPath(command.path),
+        bots: importSources(command.bots),
+        agent: command.agent,
+      };
+    case "importStop":
+    case "importResult":
+      return { type: command.type, importId: id(command.importId, "import") };
+    case "importUndo":
+      return {
+        type: "importUndo",
+        importId: id(command.importId, "import"),
+        sources: importSources(command.sources),
+      };
     case "dismissBotCreation":
       return command.failedOnly === true
         ? { type: "dismissBotCreation", failedOnly: true }
@@ -2896,8 +3000,22 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         computer: oneOf(command.computer, ["this", "other"] as const, "computer"),
       };
     case "otherComputerForget":
-    case "otherComputerPhoneCode":
+    case "phoneWifiCode":
+    case "phoneWifiOn":
+    case "sharingOff":
       return { type: command.type };
+    case "otherComputerPhoneCode":
+      if (command.retry === undefined) return { type: command.type };
+      if (typeof command.retry !== "boolean") throw new Error("Invalid retry.");
+      return { type: command.type, retry: command.retry };
+    case "phoneAddressCode":
+      if (typeof command.address !== "string" || command.address.length > MAX_PHONE_ADDRESS_CHARS)
+        throw new Error("That isn't an address Clawtrate can use.");
+      return { type: "phoneAddressCode", address: command.address };
+    case "phoneRemove":
+      if (typeof command.deviceId !== "string" || command.deviceId.length > MAX_ID_CHARS)
+        throw new Error("Invalid device.");
+      return { type: "phoneRemove", deviceId: command.deviceId };
     case "machineAdd":
       if (typeof command.name !== "string" || command.name.length > MAX_SSH_NAME_CHARS)
         throw new Error("That isn't a machine's name.");
@@ -2912,6 +3030,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "machineUse",
         computer: oneOf(command.computer, ["this", "machine"] as const, "computer"),
       };
+    case "machinePhoneRemove":
+      if (typeof command.deviceId !== "string" || command.deviceId.length > MAX_ID_CHARS)
+        throw new Error("Invalid device.");
+      return { type: "machinePhoneRemove", deviceId: command.deviceId };
     case "machinesFound":
     case "machineConnectAgain":
     case "machineRemove":
@@ -4149,6 +4271,11 @@ class ViewerSession implements BridgeSession {
       case "otherComputerUse":
       case "otherComputerForget":
       case "otherComputerPhoneCode":
+      case "phoneWifiCode":
+      case "phoneWifiOn":
+      case "phoneAddressCode":
+      case "phoneRemove":
+      case "sharingOff":
       case "machinesFound":
       case "machineAdd":
       case "machineShown":
@@ -4156,6 +4283,7 @@ class ViewerSession implements BridgeSession {
       case "machineRemove":
       case "machineForget":
       case "machineUse":
+      case "machinePhoneRemove":
         throw new Error(NO_OTHER_COMPUTER);
       case "cancelClaudeCodeSignIn":
         return;
@@ -4169,7 +4297,13 @@ class ViewerSession implements BridgeSession {
       case "signInAgent":
       case "stopAgentSignIn":
       case "sendAgentSignInCode":
-        // Only the engine sets its agents' programs up.
+      case "importHomes":
+      case "importPreview":
+      case "importStart":
+      case "importStop":
+      case "importResult":
+      case "importUndo":
+        // Only the engine sets its agents' programs up, and brings bots over.
         throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
       case "loadModelCatalog":
         return this.fitList(await client.loadModelCatalog(command.provider));

@@ -6,6 +6,7 @@
 // once, the first time. What cannot be computed is drawn only at its next run.
 
 import type { Bot, Routine, RoutineRun, RoutineSchedule } from "@clawtrate/core";
+import { atStart } from "../format.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -255,10 +256,14 @@ export function scheduleWords(schedule: RoutineSchedule): { text: string; writte
 }
 
 /** The zone as a row says it: ", New York", ", gateway's time", "" for a repeating schedule. */
-export function zoneWords(schedule: RoutineSchedule): string {
+export function zoneWords(
+  schedule: RoutineSchedule,
+  /** On the engine, the machine whose time a zone-less schedule runs in. */
+  on?: string,
+): string {
   if (schedule.kind === "every" || schedule.kind === "other") return "";
   const tz = routineZone(schedule);
-  return tz ? zoneCity(tz) : "gateway's time";
+  return tz ? zoneCity(tz) : `${on ?? "gateway"}'s time`;
 }
 
 /** Whether occurrences can be computed from the schedule, beyond the next run. */
@@ -274,9 +279,11 @@ export function computable(routine: Routine): boolean {
  * What starts a routine, as far as the gateway says (automation.md section 6):
  * its schedule, a check or spacing set on it, or a trigger of another kind.
  */
-export function triggerWords(routine: Routine): string {
+export function triggerWords(routine: Routine, on?: string): string {
   if (routine.schedule.kind === "other")
-    return `The gateway's "${routine.schedule.name}" trigger, not a clock schedule.`;
+    return on === undefined
+      ? `The gateway's "${routine.schedule.name}" trigger, not a clock schedule.`
+      : `${atStart(on)}'s ${routine.schedule.name} trigger, not a clock schedule.`;
   if (routine.gated) return "Its schedule, then a check or spacing set on it.";
   return "Its schedule only.";
 }

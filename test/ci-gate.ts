@@ -1,6 +1,6 @@
 // What ci.yml's path gates are checked against: tracked files, and the files code reaches
-// through its relative imports. Shared by test/ci-macos-gate.test.ts and
-// test/ci-scenarios-gate.test.ts.
+// through its relative imports, or also through the workspace packages it imports. Shared by
+// test/ci-macos-gate.test.ts, test/ci-scenarios-gate.test.ts and test/ci-plan.test.ts.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
@@ -22,22 +22,41 @@ function resolveImport(from: string, specifier: string): string | undefined {
   );
 }
 
+/** A workspace package's file that `@clawtrate/<name>[/<entry>]` names, by its package's exports. */
+function resolvePackage(specifier: string): string | undefined {
+  const match = /^@clawtrate\/([^/]+)(\/.+)?$/.exec(specifier);
+  if (!match) return undefined;
+  const dir = ["packages", "apps", "tools"]
+    .map((base) => join(ROOT, base, match[1]!))
+    .find((each) => existsSync(join(each, "package.json")));
+  if (!dir) return undefined;
+  const { exports } = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as {
+    exports?: Record<string, string>;
+  };
+  const entry = exports?.[`.${match[2] ?? ""}`];
+  return entry ? resolveImport(join(dir, "package.json"), entry) : undefined;
+}
+
 /**
  * The files `entries` reach through relative imports. The walk stops at packages/: each gate
- * says why its job need not run for a change to shared code.
+ * says why its job need not run for a change to shared code. With `packages`, it goes on into
+ * them, and through `@clawtrate/...` imports too, each by its package's exports.
  */
-export function reached(entries: string[]): Set<string> {
+export function reached(entries: string[], { packages = false } = {}): Set<string> {
   const seen = new Set<string>();
   const visit = (file: string) => {
     // Git's paths use forward slashes on every system.
     const path = relative(ROOT, file).split(sep).join("/");
-    if (seen.has(path) || path.startsWith("packages/")) return;
+    if (seen.has(path) || (!packages && path.startsWith("packages/"))) return;
     seen.add(path);
     if (!/\.(ts|tsx|mts)$/.test(file)) return;
     const { importedFiles } = ts.preProcessFile(readFileSync(file, "utf8"), true, true);
     for (const { fileName } of importedFiles) {
-      if (!fileName.startsWith(".")) continue;
-      const target = resolveImport(file, fileName);
+      const target = fileName.startsWith(".")
+        ? resolveImport(file, fileName)
+        : packages
+          ? resolvePackage(fileName)
+          : undefined;
       if (target) visit(target);
     }
   };

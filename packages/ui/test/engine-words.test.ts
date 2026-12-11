@@ -1,0 +1,475 @@
+// On the engine no line says "gateway": the not-run line, the bot dialogs, cards, routines and
+// the connection screen name the machine the bots live on ("this Mac", or its name) instead. On a
+// gateway every line keeps its gateway words.
+import {
+  emptyActivity,
+  initialState,
+  newRun,
+  type BotDeleteOutcome,
+  type ClawtrateBridge,
+  type ConnectionError,
+  type ConnectionState,
+  type HostInfo,
+  type Run,
+  type Transcript,
+} from "@clawtrate/core";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { BridgeProvider } from "../src/bridge.tsx";
+import { copyUnavailable, elsewhereLine, unconfirmedLine } from "../src/bots/copy-words.ts";
+import {
+  changedLine,
+  finalLine,
+  folderOption,
+  keepsHeading,
+  removesHeading,
+  resultView,
+} from "../src/bots/delete-words.ts";
+import { instructionsAbout } from "../src/bots/Instructions.tsx";
+import { approvalView, resolvedView } from "../src/cards/model.ts";
+import { rawPlace } from "../src/cards/raw-format.ts";
+import { settlingRaw } from "../src/cards/raw.ts";
+import { ConnectScreen } from "../src/ConnectScreen.tsx";
+import { atStart, machineName } from "../src/format.ts";
+import { endingOf, notRunWords, turnErrorOf, type RunEnding } from "../src/live.ts";
+import { RunEnding as RunEndingCard } from "../src/LiveTurn.tsx";
+import { CUT_WORDS, cutWords, wholeMessageText } from "../src/message-words.ts";
+import { problems, type Draft } from "../src/routines/draft.ts";
+import { triggerWords, zoneWords } from "../src/routines/schedule.ts";
+import { nextRunZoneWords, omittedWords } from "../src/routines/words.ts";
+import { Deadline, SEARCH_WORDS, searchStatus } from "../src/search/rules.ts";
+import { deleteQuestion } from "../src/task-menu.ts";
+import { unconfirmed, UNCONFIRMED } from "../src/task-model.ts";
+import { restartWaitingMessages } from "../src/update-restart.ts";
+import { ENGINE_USAGE_COUNTING, limitsErrorOn, USAGE_COUNTING } from "../src/usage/words.ts";
+
+const MAC = { engine: true as const, computer: "this Mac" };
+const NOW = 1_795_000_000_000;
+
+/** A run that failed before it was handed to the agent, with `message` as its failure. */
+const notRun = (message: string): Run => ({
+  ...newRun("run-1", { state: "running", origin: "local", bound: true }, NOW),
+  state: "failed",
+  outcomeKnown: true,
+  endedAt: NOW + 300,
+  error: { message, kind: null },
+});
+
+type NotRunEnding = Extract<RunEnding, { kind: "not-run" | "not-started" }>;
+const endingFor = (message: string) => endingOf(notRun(message)) as NotRunEnding;
+const cause = (kind: string, words: string | null = null) =>
+  ({ kind: "not-run", cause: { kind, words } }) as NotRunEnding;
+
+describe("the not-run line on the engine", () => {
+  it("names no gateway: its titles, and each reason the desk worded", () => {
+    const on = (ending: NotRunEnding, earlier = false) => notRunWords(ending, "Otto", earlier, MAC);
+    expect(on({ kind: "not-started" }).title).toBe("This message didn't run");
+    expect(on({ kind: "not-started" }, true).title).toBe("An earlier message didn't run");
+    expect(on({ kind: "not-run", cause: null }).title).toBe("This message didn't run");
+    expect(on({ kind: "not-started" }).reason).toBe("No reason was given.");
+    expect(on({ kind: "not-run", cause: null }).reason).toBe("No reason was given.");
+    expect(on(cause("unsaid")).reason).toBe("No reason was given.");
+    expect(on(cause("still-setting-up")).reason).toBe("The task was still being set up.");
+    expect(on(cause("passing-fault")).reason).toBe("A passing fault on this Mac stopped it.");
+    expect(
+      notRunWords(cause("passing-fault"), "Otto", false, { engine: true, computer: "studio" })
+        .reason,
+    ).toBe("A passing fault on studio stopped it.");
+    expect(on(cause("other", "This bot no longer exists."))).toEqual({
+      title: "This message didn't run",
+      reason: "The reason is under Details.",
+      ways: [],
+    });
+    // The model way and the Computer Use timeout don't name the gateway: as they are.
+    expect(on(cause("other", "The model refused this turn."))).toEqual({
+      title: "This message didn't run",
+      reason: "Try again, or choose another model for this bot.",
+      ways: ["model"],
+    });
+    expect(on(cause("computer-use-timeout")).reason).toBe(
+      notRunWords(cause("computer-use-timeout"), "Otto").reason,
+    );
+  });
+
+  it("asks for Try again on the card where one is offered", () => {
+    const transcript = {
+      ...emptyActivity,
+      sessionKey: "agent:otto:task",
+      status: "ready",
+      items: [],
+      runs: [],
+      outbox: [],
+      error: null,
+      hasMore: false,
+    } as unknown as Transcript;
+    const run = notRun("session changed before sessions.create");
+    const ending = endingOf(run)!;
+    const turn = turnErrorOf(run, ending as never, transcript, "agent:otto:task", "Otto", MAC);
+    expect(turn.title).not.toMatch(/gateway/i);
+    expect(turn.reason ?? "").not.toMatch(/gateway/i);
+  });
+
+  it("keeps the gateway's words on a gateway", () => {
+    expect(notRunWords(endingFor(""), "Otto").title).toBe("The gateway couldn't run this message");
+    expect(notRunWords(endingFor(""), "Otto", true).title).toBe(
+      "The gateway couldn't run an earlier message",
+    );
+    expect(notRunWords(endingFor(""), "Otto").reason).toBe("The gateway didn't say why.");
+    expect(notRunWords(cause("other", "Something odd."), "Otto").reason).toBe(
+      "The gateway's reason is under Details.",
+    );
+    expect(notRunWords({ kind: "not-started" }, "Otto").title).toBe(
+      "The gateway didn't start a run for this message",
+    );
+  });
+});
+
+describe("the machine's name", () => {
+  it("is this Mac, its name, or your machine; at a sentence's head, capitalised only as words", () => {
+    expect(machineName({ computer: "this Mac" })).toBe("this Mac");
+    expect(machineName({ computer: "studio" })).toBe("studio");
+    expect(machineName({ computer: "this computer" })).toBe("your machine");
+    expect(machineName({})).toBe("your machine");
+    expect(atStart("this Mac")).toBe("This Mac");
+    expect(atStart("your machine")).toBe("Your machine");
+    expect(atStart("studio")).toBe("studio");
+  });
+});
+
+describe("each changed line, on the engine and on a gateway", () => {
+  it("deleting a bot", () => {
+    const read = { folder: "own" as const, createdAt: 1, sharedWith: [], sharedOmitted: 0 };
+    // The box has no line on the engine: where the folder goes is said after the delete.
+    expect(folderOption("Otto", read, "this Mac").line).toBeNull();
+    expect(folderOption("Otto", read).line).toMatch(/gateway's machine/);
+    expect(removesHeading("this Mac")).toBe("This Mac removes");
+    expect(removesHeading()).toBe("The gateway removes");
+    expect(keepsHeading("this Mac")).toBe("Clawtrate asks this Mac to keep");
+    // Nothing goes to a Trash on the engine: the line says only what doesn't come back.
+    expect(finalLine("Otto", true, "this Mac")).toBe(
+      "This can't be undone. Otto and its tasks won't come back.",
+    );
+    expect(finalLine("Otto", true)).toMatch(/folders the gateway removes/);
+    const gone = { kind: "changed", reason: "gone", read: {} } as unknown as BotDeleteOutcome;
+    expect(changedLine("Otto", gone, "this Mac")).toBe(
+      "Otto is no longer on this Mac. Nothing was sent.",
+    );
+    expect(changedLine("Otto", gone)).toBe(
+      "Otto is no longer listed on the gateway. Nothing was sent.",
+    );
+    const answered = {
+      kind: "answered",
+      deleteFiles: true,
+      removedBindings: 0,
+      removed: [],
+      removedOmitted: 0,
+      missingOmitted: 0,
+      failed: [],
+      failedOmitted: 0,
+      purgeFailed: true,
+      listed: false,
+    } as BotDeleteOutcome;
+    const lines = resultView("Otto", answered, "this Mac")!.lines.map((line) => line.text);
+    expect(lines).toEqual([
+      "Otto is no longer on this Mac.",
+      "This Mac couldn't clear its task records.",
+      "What is left has to be handled on this Mac.",
+    ]);
+    const unconfirmedDelete = {
+      kind: "unconfirmed",
+      message: "lost",
+      deleteFiles: false,
+      listed: null,
+    } as BotDeleteOutcome;
+    expect(resultView("Otto", unconfirmedDelete, "this Mac")!.title).toBe(
+      "This Mac didn't confirm the delete",
+    );
+  });
+
+  it("duplicating and adding a bot", () => {
+    expect(copyUnavailable("Otto", "offline", "this Mac")).toBe(
+      "Not connected to this Mac. Duplicating Otto needs the connection.",
+    );
+    expect(copyUnavailable("Otto", "offline")).toMatch(/the gateway/);
+    expect(unconfirmedLine("Otto", true, "this Mac")).toBe(
+      "Couldn't confirm creation. This Mac lists a bot called Otto. Open it to review it.",
+    );
+    expect(elsewhereLine("gateway", true)).toMatch(/another machine/);
+  });
+
+  it("a bot's instructions name its agent", () => {
+    expect(instructionsAbout("Otto", "Claude Code")).toBe(
+      "What Otto was told: how it works (AGENTS.md) and its personality (SOUL.md). Claude Code decides when it reads these files and how much of them it uses. Memory is separate, under Memory.",
+    );
+    expect(instructionsAbout("Otto")).toMatch(/as the gateway has them/);
+  });
+
+  it("a message read whole", async () => {
+    expect(cutWords(true)).toMatchObject({
+      gone: "This message is no longer there.",
+      gatewayCut: "Only the start of this message came through.",
+      changed: "This conversation changed first. Try again.",
+    });
+    expect(cutWords(false)).toBe(CUT_WORDS);
+    const cut = { itemId: "i", messageId: "m", clipped: false, part: 0 };
+    const message = { role: "assistant" as const, text: "a", cut };
+    await expect(
+      wholeMessageText(message, { read: async () => null, engine: true }),
+    ).rejects.toThrow("This message is no longer there.");
+    await expect(wholeMessageText(message, { read: async () => null })).rejects.toThrow(
+      CUT_WORDS.gone,
+    );
+  });
+
+  it("a task's delete and model lines", () => {
+    expect(deleteQuestion("Disk", "Otto", false, "this Mac").body[0]).toBe(
+      "This removes the task and its conversation from this Mac. It can't be undone. What Otto saved to memory during it stays.",
+    );
+    expect(deleteQuestion("Disk", "Otto", false).body[0]).toMatch(/from the gateway/);
+    expect(unconfirmed("this Mac")).toBe("Couldn't confirm the change. Showing what this Mac has.");
+    expect(unconfirmed()).toBe(UNCONFIRMED);
+  });
+
+  it("approvals and their Raw", () => {
+    const card = {
+      kind: "plugin",
+      status: "pending",
+      agentId: null,
+      relation: null,
+      plugin: { title: "Write", detail: null, pluginId: null, toolName: null, severity: null },
+      systemAgent: null,
+      exec: null,
+      allowedDecisions: ["allow-once", "allow-always"],
+    } as never;
+    expect(approvalView(card, [], undefined, "this Mac").form.sentence).toBe(
+      "Clawtrate remembers this for the same kind of request.",
+    );
+    expect(approvalView(card, [], undefined).form.sentence).toBe(
+      "The gateway will remember this decision for requests it treats as the same.",
+    );
+    const closed = { ...(card as object), status: "closed", decision: null } as never;
+    expect(resolvedView(closed, [], undefined, undefined, "this Mac").sentence).toBe(
+      "This request was settled while this app was not watching. How it was settled wasn't recorded.",
+    );
+    expect(settlingRaw(true, [], [], "this Mac").notes[0]).toBe(
+      "This app did not receive this Mac's record of how it was settled.",
+    );
+    expect(rawPlace("this Mac")).toEqual({
+      region: "What this Mac sent",
+      loading: "Loading what this Mac sent…",
+      failed: "Couldn't load what this Mac sent.",
+    });
+  });
+
+  it("routines", () => {
+    expect(omittedWords(2, "this Mac")).toBe("This Mac has 2 more routines than Clawtrate keeps.");
+    expect(omittedWords(2)).toMatch(/^The gateway has/);
+    const cron = { kind: "cron", expr: "0 8 * * *", tz: null } as never;
+    expect(zoneWords(cron, "this Mac")).toBe("this Mac's time");
+    expect(zoneWords(cron)).toBe("gateway's time");
+    const routine = { enabled: true, nextRunAt: NOW, schedule: cron } as never;
+    expect(nextRunZoneWords(routine, NOW, "this Mac")).toBe(
+      "Your time. The schedule itself runs in this Mac's time zone.",
+    );
+    const other = { schedule: { kind: "other", name: "inbox" }, gated: false } as never;
+    expect(triggerWords(other, "this Mac")).toBe("This Mac's inbox trigger, not a clock schedule.");
+  });
+
+  it("a routine's instruction takes the engine's limit, and says so past it", () => {
+    const draft = {
+      name: "Morning",
+      text: "x".repeat(64 * 1024 + 1),
+      when: "every",
+      count: "1",
+      unit: "hours",
+      cron: "",
+      locked: true,
+    } as unknown as Draft;
+    expect(problems(draft, NOW, false, "this Mac").text).toBe(
+      "This instruction is longer than a routine can hold. Shorten it to save a change.",
+    );
+    expect(problems({ ...draft, text: "x".repeat(5_000) }, NOW, false, "this Mac").text).toBe(
+      undefined,
+    );
+  });
+
+  it("search, usage and an update's restart", () => {
+    expect(new Deadline("this Mac").message).toBe("this Mac didn't answer in 8 seconds");
+    expect(new Deadline().message).toBe("the gateway didn't answer in 8 seconds");
+    expect(SEARCH_WORDS.botsStaleOn("this Mac")).toBe(
+      "Couldn't load the bots on this Mac. Showing the ones loaded before.",
+    );
+    expect(limitsErrorOn("this Mac")).toBe("Couldn't read the limits from this Mac.");
+    expect(ENGINE_USAGE_COUNTING).not.toBe(USAGE_COUNTING);
+    const waiting = (connection: Partial<ConnectionState>) => ({
+      connection: { ...initialState.connection, ...connection },
+      bots: [{ id: "otto", name: "Otto" }],
+      tasksByBot: { otto: [{ key: "task" }] },
+      transcripts: { task: { outbox: [{ status: "queued" }] } },
+    });
+    expect(restartWaitingMessages(waiting(MAC) as never)).toBe(
+      "1 message to Otto hasn't been sent yet. Restarting discards it: it isn't kept as a draft. Runs on this Mac keep going.",
+    );
+    expect(restartWaitingMessages(waiting({}) as never)).toMatch(/Runs on the gateway keep going/);
+  });
+});
+
+/** The engine's screens as drawn: none says "gateway". */
+describe("no engine screen says gateway", () => {
+  const info: HostInfo = { kind: "desktop", version: "test", devGateway: null, engine: true };
+  const bridgeOf = (connection: ConnectionState) =>
+    ({
+      info,
+      getState: () => ({ ...initialState, connection }),
+      subscribe: () => () => {},
+      send: async () => {},
+      invoke: async () => undefined,
+    }) as unknown as ClawtrateBridge;
+  const connectScreen = (change: Partial<ConnectionState>, mismatch: ConnectionError | null) => {
+    const connection = { ...initialState.connection, ...change };
+    return renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge: bridgeOf(connection),
+        children: createElement(ConnectScreen, {
+          info,
+          connection,
+          discovery: initialState.discovery,
+          mismatch,
+        }),
+      }),
+    );
+  };
+  const version: ConnectionError = {
+    code: "PROTOCOL_MISMATCH",
+    message: "This engine does not speak protocol 1.",
+    hint: null,
+    protocol: { gateway: null, client: 1 },
+  };
+  const other = {
+    engine: true as const,
+    computer: "studio",
+    otherComputer: { name: "studio", host: "studio.example.net", current: true, here: "this Mac" },
+  };
+  const notRunCard = (message: string) => {
+    const run = notRun(message);
+    const transcript = {
+      ...emptyActivity,
+      sessionKey: "agent:otto:task",
+      status: "ready",
+      items: [],
+      runs: [run],
+      outbox: [],
+      error: null,
+      hasMore: false,
+    } as unknown as Transcript;
+    const connection = { ...initialState.connection, status: "connected" as const, ...MAC };
+    return renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge: bridgeOf(connection),
+        children: createElement(RunEndingCard, {
+          run,
+          bot: { id: "otto", name: "Otto" },
+          transcript,
+          taskKey: "agent:otto:task",
+          connection,
+        } as never),
+      }),
+    );
+  };
+
+  /** Search's status lines when the bot list couldn't be read and no bot matched. */
+  const staleSearch = (where?: string) =>
+    searchStatus({
+      query: "disk",
+      pending: false,
+      groups: [{ id: "bots", count: 0 }],
+      firstReply: null,
+      discoveryFailed: true,
+      connected: true,
+      notSearched: null,
+      gatewayName: "this Mac",
+      ...(where === undefined ? {} : { where }),
+    }).join(" ");
+  // The engine's delete read: always the bot's own folder, with its creation time, so the lines
+  // for no creation record and an unknown folder are never drawn there.
+  const ownFolder = { folder: "own" as const, createdAt: 1, sharedWith: [], sharedOmitted: 0 };
+
+  const screens: Array<[string, string]> = [
+    ["search, a bot list that couldn't be read", staleSearch("this Mac")],
+    ["the delete dialog's folder box", folderOption("Otto", ownFolder, "this Mac").line ?? ""],
+    ["starting", connectScreen({ status: "connecting", gatewayUrl: "ws://127.0.0.1:1/ws" }, null)],
+    ["loading", connectScreen({ status: "connected", ...MAC }, null)],
+    [
+      "didn't start",
+      connectScreen(
+        { status: "error", error: { code: "AUTH_TOKEN_MISMATCH", message: "", hint: null } },
+        null,
+      ),
+    ],
+    ["stopped", connectScreen({ status: "disconnected" }, null)],
+    ["this Mac's version", connectScreen({ status: "error", error: version, ...MAC }, version)],
+    [
+      "another machine's version",
+      connectScreen({ status: "error", error: version, ...other }, version),
+    ],
+    ["not run, no reason", notRunCard("")],
+    ["not run, the engine's reason", notRunCard("This bot no longer exists.")],
+    ["not run, still setting up", notRunCard("session changed before sessions.create")],
+  ];
+
+  it("keeps the gateway's search line on a gateway", () => {
+    expect(staleSearch()).toContain(SEARCH_WORDS.botsStaleStatus);
+    expect(staleSearch("this Mac")).toContain(
+      "Couldn't load the bots on this Mac. Searched the ones loaded before.",
+    );
+  });
+
+  it.each(screens)("%s", (_, html) => {
+    expect(html).not.toMatch(/gateway/i);
+  });
+
+  it("draws the connecting screen's words, with no form, address or token", () => {
+    const drawn = (name: string) => screens.find(([each]) => each === name)![1];
+    const starting = drawn("starting");
+    const failed = drawn("didn't start");
+    const version = drawn("this Mac's version");
+    const otherVersion = drawn("another machine's version");
+    const title = (html: string) => /<h2[^>]*>([^<]*)<\/h2>/.exec(html)?.[1];
+    const lede = (html: string) => /<p class="panel-lede">([^<]*)<\/p>/.exec(html)?.[1];
+    expect(title(starting)).toBe("Starting Clawtrate on this Mac…");
+    expect(title(failed)).toBe("Couldn&#x27;t start Clawtrate");
+    expect(lede(failed)).toBe("Press Try again.");
+    expect(title(otherVersion)).toBe("studio runs another version");
+    expect(lede(otherVersion)).toBe("Update Clawtrate there, then press Try again.");
+    expect(title(version)).toBe("Clawtrate&#x27;s engine is from another version");
+    expect(lede(version)).toBe("Quit Clawtrate and open it again.");
+    expect(version).not.toContain("<button");
+    // Try again is the screen's main button, wherever it is offered.
+    for (const html of [failed, otherVersion])
+      expect(html).toMatch(/<button[^>]*data-variant="primary"[^>]*>Try again<\/button>/);
+    for (const html of [starting, failed, version, otherVersion]) {
+      expect(html).not.toMatch(/<input|<form|token/i);
+      // The logo and the name, with no tagline.
+      expect(html).toContain("<h1>Clawtrate</h1>");
+      expect(html).not.toContain("orchestrated");
+    }
+  });
+
+  it("keeps the tagline on the gateway's connection screen", () => {
+    const connection = { ...initialState.connection, status: "connecting" as const };
+    const gatewayInfo: HostInfo = { kind: "desktop", version: "test", devGateway: null };
+    const html = renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge: { ...bridgeOf(connection), info: gatewayInfo } as ClawtrateBridge,
+        children: createElement(ConnectScreen, {
+          info: gatewayInfo,
+          connection,
+          discovery: initialState.discovery,
+          mismatch: null,
+        }),
+      }),
+    );
+    expect(html).toContain("orchestrated");
+  });
+});
