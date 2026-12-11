@@ -8,7 +8,6 @@ import {
   NOT_OPEN_IN_VIEW,
   type BridgeCommand,
   type ClawtrateState,
-  type EngineAgentKind,
   type HostInfo,
   type NoticeTarget,
   type Transcript,
@@ -92,7 +91,13 @@ import { BringBotsOver, BringNotice, type View as BringView } from "./import/Bri
 import { setBringOverHandler } from "./import/door.ts";
 import { useBringOver, useFound, type ChosenNote } from "./import/run.ts";
 import { WhereBotsLive } from "./setup/WhereBotsLive.tsx";
-import { setAgentsPageHandler } from "./setup/agents-page.ts";
+import {
+  backToProviders,
+  pageOf,
+  setAgentsPageHandler,
+  signedInBack,
+  type AgentsPage,
+} from "./setup/agents-page.ts";
 import { sendSetup, setSetupAskHandler, type SetupAsk } from "./bots/setup-ask.ts";
 import {
   askAnswered,
@@ -494,11 +499,15 @@ export function Shell({
   // (with its agent's row open); Start goes on to New bot. A paired app's sign-ins go by code.
   const engineAgents =
     state.connection.engine && state.connection.canAdmin ? (state.engineAgents ?? []) : [];
-  // `first`: opened by the welcome's Get started, as the first run.
-  const [agentsPage, setAgentsPage] = useState<
-    { open: EngineAgentKind | null; first?: true } | false | null
-  >(null);
-  useEffect(() => setAgentsPageHandler((open) => setAgentsPage({ open })), []);
+  // `first`: opened by the welcome's Get started, as the first run; `from`: Providers' Sign in.
+  const [agentsPage, setAgentsPage] = useState<AgentsPage | false | null>(null);
+  useEffect(() => setAgentsPageHandler((open, from) => setAgentsPage(pageOf(open, from))), []);
+  // Opened from Providers, it closes by itself once the record shows its agent signed in.
+  const [signedInBacks, setSignedInBacks] = useState(0);
+  if (signedInBack(agentsPage, engineAgents)) {
+    setAgentsPage(false);
+    setSignedInBacks((count) => count + 1);
+  }
   const agentsPageOpen =
     interactive && engineAgents.length > 0 && (agentsPage === null ? firstBotSetup : !!agentsPage);
   // Bring your bots over, opened from the first run or the machine's ready page, at its sources or
@@ -787,6 +796,22 @@ export function Shell({
   useEffect(() => {
     if (broughtOver) gatewaySeen();
   }, [broughtOver, gatewaySeen]);
+  // First run closed: back to Settings › Providers when it was opened from there.
+  const closeAgentsPage = useCallback(() => {
+    const back = backToProviders(agentsPage);
+    setAgentsPage(false);
+    gatewaySeen();
+    if (back) onOpenSettings("accounts");
+  }, [agentsPage, gatewaySeen, onOpenSettings]);
+  // Opened from Providers, it closed by itself once the record showed its agent signed in: back
+  // there, once for each such close.
+  const shownBack = useRef(0);
+  useEffect(() => {
+    if (signedInBacks === shownBack.current) return;
+    shownBack.current = signedInBacks;
+    gatewaySeen();
+    onOpenSettings("accounts");
+  }, [signedInBacks, gatewaySeen, onOpenSettings]);
   useEffect(
     () =>
       bridge.onReopenRefused?.((key, error) => {
@@ -1857,10 +1882,7 @@ export function Shell({
               setAgentsPage(false);
               openNewBot();
             }}
-            onClose={() => {
-              setAgentsPage(false);
-              gatewaySeen();
-            }}
+            onClose={closeAgentsPage}
           />
         )}
         {bringOpen !== null && state.connection.engine && (

@@ -364,6 +364,113 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       expect((await commands(page)).map((each) => each.type)).toEqual(["importHomes"]);
     });
 
+    test("Sign in from Providers: once the record shows it signed in, back on Providers", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page, true);
+      await settings.locator('li:has([data-account="codex:codex"]) [data-bs="sign-in"]').click();
+      const firstRun = page.getByTestId("first-run");
+      await expect(firstRun).toBeVisible();
+      await expect(settings).toHaveCount(0);
+      // The engine's record: Codex's own is signed in now.
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          engineAgents: state.engineAgents?.map((each) =>
+            each.agent === "codex" ? { ...each, state: "ready" as const } : each,
+          ),
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.map((each) =>
+              each.id === "codex:codex" ? { ...each, status: "ok" } : each,
+            ),
+          },
+        }));
+      });
+      await expect(firstRun).toHaveCount(0);
+      await expect(settings.locator("#b-section-title")).toHaveText("Providers");
+      await expect(settings.locator('[data-account="codex:codex"]')).toHaveText(
+        "Codex · Plus1 bot",
+      );
+      await expect(settings.locator('[data-bs="sign-in"]')).toHaveCount(0);
+    });
+
+    test("Sign in from Providers, then Done or Esc: back on Providers", async ({ page }) => {
+      const settings = await openProviders(page, true);
+      const firstRun = page.getByTestId("first-run");
+      const signIn = settings.locator('li:has([data-account="codex:codex"]) [data-bs="sign-in"]');
+      await signIn.click();
+      await firstRun.getByRole("button", { name: "Done" }).click();
+      await expect(firstRun).toHaveCount(0);
+      await expect(settings.locator("#b-section-title")).toHaveText("Providers");
+
+      await signIn.click();
+      await expect(firstRun).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(firstRun).toHaveCount(0);
+      await expect(settings.locator("#b-section-title")).toHaveText("Providers");
+      await expect(signIn).toBeVisible();
+    });
+
+    test("first run opened from a chat's card still closes to the chat", async ({ page }) => {
+      await openFixture(page, `scene=not-run-no-account&access=admin&${OTTO_DISK}`);
+      await expect(page.getByTestId("turn-error")).toBeVisible();
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        const row = (agent: "claude" | "codex", state: "ready" | "not-signed-in") => ({
+          agent,
+          state,
+          canInstall: true,
+          canSignIn: true,
+          installCommand: null,
+          installing: false,
+          installUnfinished: false,
+          signingIn: false,
+          lastSignIn: null,
+        });
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: {
+            ...state.connection,
+            engine: true,
+            computer: "this Mac",
+            scopes: ["read", "operate", "manage", "owner"],
+          },
+          engineAgents: [row("claude", "not-signed-in"), row("codex", "ready")],
+          accounts: {
+            ...state.accounts,
+            bindings: state.accounts.bindings.map((each) =>
+              each.botId === "otto" ? { ...each, provider: "claude" } : each,
+            ),
+          },
+          transcripts: Object.fromEntries(
+            Object.entries(state.transcripts).map(([key, transcript]) => [
+              key,
+              {
+                ...transcript,
+                runs: transcript.runs.map((run) =>
+                  run.error ? { ...run, error: { message: "", kind: "not-signed-in" } } : run,
+                ),
+              },
+            ]),
+          ),
+        }));
+      });
+      const card = page.getByTestId("agent-missing");
+      await card.getByRole("button", { name: "Sign in" }).click();
+      const firstRun = page.getByTestId("first-run");
+      await expect(firstRun).toBeVisible();
+      await firstRun.getByRole("button", { name: "Done" }).click();
+      await expect(firstRun).toHaveCount(0);
+      await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
+      await expect(card).toBeVisible();
+    });
+
     test("one subscription: its name, plan and bots; renamed in one write", async ({ page }) => {
       const settings = await openProviders(page);
       await settings.locator('[data-account="claude:work"]').click();
