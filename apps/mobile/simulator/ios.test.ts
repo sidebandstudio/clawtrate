@@ -12705,7 +12705,6 @@ describe("the iOS app", () => {
             see(lit(MACHINE_WORDS.forgetTitle(computer))),
           ]);
           await shoot(`engine-machines-forget-${tag}`, "dark");
-          // Cancelled: the check forgets nothing.
           await steps(`engine-machines-kept-${tag}`, [
             tap("Cancel"),
             see({ id: "forget-computer" }),

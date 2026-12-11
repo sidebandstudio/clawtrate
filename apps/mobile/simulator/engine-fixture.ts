@@ -580,10 +580,7 @@ export function enginePicture(url: string, credential: string, botId: string) {
   });
 }
 
-/**
- * The link the computer's Clawtrate shows for a new code, made as the owner makes one: for the
- * engine's own address, or for `host`, an address that reaches it.
- */
+/** The link the computer's Clawtrate shows for a new code, made as the owner makes one. */
 export function engineLink(
   url: string,
   credential: string,

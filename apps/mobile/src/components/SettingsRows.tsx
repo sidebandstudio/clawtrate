@@ -95,7 +95,6 @@ export function SettingsRow({
   rowRef,
 }: {
   label: string;
-  /** One grey line under the name. */
   line?: string;
   lineID?: string;
   value?: string;

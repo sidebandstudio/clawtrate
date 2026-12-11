@@ -123,10 +123,9 @@ export function phoneMachine(
   return machineName({ computer: connection.computer ?? session?.computer });
 }
 
-/** Whether this phone reaches the machine at `url` over Tailscale, else on the same Wi-Fi. */
+/** This phone reaches the machine at `url` over Tailscale, else on the same Wi-Fi. */
 export const overTailscale = (url: string | null): boolean => tailscaleAddress(url ?? "");
 
-/** How this phone reaches the machine at `url`. */
 export const reachWords = (url: string | null): string =>
   overTailscale(url) ? "Over Tailscale" : "On your Wi-Fi";
 

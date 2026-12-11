@@ -459,8 +459,7 @@ export function Settings({
   const leftPageUsesBar = indexUsesBar && !split;
   const { label: status, dot } = GATEWAY_APPEARANCE[gatewayState(connection)];
   const actions = gatewayActions(connection);
-  // On the engine, Settings › Machines › the machine's page, as on the Mac; on a gateway, Gateway
-  // › Gateways. Each page's parent is the one under it.
+  // Each page's parent: on the engine, Machines under a machine's page; on a gateway, Gateway.
   const machine = engine ? redact(phoneMachine(connection, engineSession)) : undefined;
   const under: Page | null = engine
     ? page === "gateway"
@@ -693,7 +692,6 @@ export function Settings({
       />
     </ScreenFrame>
   );
-  // The Machines page, with its one machine: no other is added until several can be.
   const machinesPage = () => (
     <ScreenFrame rail={leftPageUsesBar} top={fullScreen} style={{ flex: 1 }}>
       {header(

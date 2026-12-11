@@ -1546,7 +1546,6 @@ it("F-526: the saved gateway menu names only the address shown, including with V
 });
 
 describe("iPhone Settings on the engine", () => {
-  /** A Tailscale name, from its parts: no tracked file carries one. */
   const tailnet = ["garden", "example", "ts", "net"].join(".");
   const connected = {
     ...initialState.connection,

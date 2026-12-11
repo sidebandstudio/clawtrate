@@ -372,8 +372,7 @@ function Screens({
             onScan={() => setCodeSource("scan")}
           />
         );
-      // On the engine, the machine in use, by name. Another is joined by a code, and replaces this
-      // one only once it connects (`engine-join.ts`).
+      // On the engine; another machine replaces this one only once its code connects.
       if (engineView && !adding && !codeSource) {
         const machine = phoneMachine(connection, engineSession);
         const onAnother = setupCodes

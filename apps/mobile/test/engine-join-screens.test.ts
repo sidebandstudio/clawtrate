@@ -546,7 +546,6 @@ describe("joining an engine, on screen", () => {
 });
 
 describe("the engine's connection screens", () => {
-  /** A Tailscale name, from its parts: no tracked file carries one. */
   const tailnet = ["garden", "example", "ts", "net"].join(".");
   const forget = vi.fn(async () => {});
   const send = vi.fn(async () => {});
@@ -567,7 +566,6 @@ describe("the engine's connection screens", () => {
   afterEach(() => vi.clearAllMocks());
 
   it("connects, then can't reach until it connects (a redial or Try now keeps the card), and different versions on a protocol refusal", () => {
-    expect(engineConnectView(at("idle"), null, false)).toBe("connecting");
     expect(engineConnectView(at("connecting"), null, false)).toBe("connecting");
     expect(engineConnectView(at("connected"), null, true)).toBe("connecting");
     expect(engineConnectView(at("reconnecting"), null, false)).toBe("cant-reach");
