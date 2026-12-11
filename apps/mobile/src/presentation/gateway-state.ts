@@ -5,7 +5,6 @@ import type { ConnectionState } from "@clawtrate/core";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { machineName } from "../../../../packages/ui/src/format.ts";
 import { tailscaleAddress } from "../../../../packages/ui/src/tailscale.ts";
-import { machineOf } from "../engine-link.ts";
 import { ENGINE_CONNECT_WORDS, failureTitle, pairingGateway } from "./connect-words.ts";
 
 export const GATEWAY_APPEARANCE = {
@@ -121,14 +120,14 @@ export const MACHINE_WORDS = {
 
 /**
  * On the engine, the machine's name (`machineName`): its own once it let this phone in, else the
- * host its code named (`machineOf`); "your machine" only with neither.
+ * session's (the last hello's, or its code's host); "your machine" only with neither.
  */
 export function phoneMachine(
   connection: Pick<ConnectionState, "computer">,
-  session?: { host: string },
+  session?: { computer: string },
 ): string {
   const told = connection.computer === "this computer" ? undefined : connection.computer;
-  return machineName({ computer: told ?? (session && machineOf(session.host)) });
+  return machineName({ computer: told ?? session?.computer });
 }
 
 /** This phone reaches the machine at `url` over Tailscale, else on the same Wi-Fi. */

@@ -429,7 +429,8 @@ export function Settings({
   const split = layout?.kind === "split" && usage !== null ? layout : null;
   const leftCovered = usage !== null && !split;
   const settingsShown = page === null && !leftCovered;
-  const gatewayShown = visible && page === "gateway" && !leftCovered;
+  // The page the Settings row opens: VoiceOver goes to its heading, and back to the row on Back.
+  const gatewayShown = visible && page === (engine ? "gateways" : "gateway") && !leftCovered;
   useEffect(() => {
     if (gatewayWasShown.current === gatewayShown) return;
     gatewayWasShown.current = gatewayShown;
@@ -692,7 +693,7 @@ export function Settings({
       />
     </ScreenFrame>
   );
-  const machinesPage = () => (
+  const machinesPage = (heading?: ReactNode) => (
     <ScreenFrame rail={leftPageUsesBar} top={fullScreen} style={{ flex: 1 }}>
       {header(
         M.machines,
@@ -700,6 +701,7 @@ export function Settings({
         { label: M.backToSettings, id: "gateways-back", press: () => goBack() },
         !split,
         "machines-title",
+        heading,
       )}
       <ScrollView testID="machines" contentContainerStyle={sheetBody}>
         <SettingsGroup>
@@ -776,7 +778,9 @@ export function Settings({
             preview={under ? () => (under === "gateway" ? gatewayPage() : machinesPage()) : null}
           >
             {page === "gateways" && engine ? (
-              machinesPage()
+              machinesPage(
+                <SettingsHeading title={M.machines} testID="machines-title" ref={gatewayHeading} />,
+              )
             ) : page === "gateways" ? (
               <GatewaysPage
                 connection={connection}
