@@ -74,23 +74,26 @@ export async function foundMachines(
     const lower = name.toLowerCase();
     if (owner.has(lower)) continue;
     if (owner.size >= SETTINGS_NAMES_LIMIT) break;
-    const { target, user, port } = settingsOf(settings, name);
+    const { target, user, port, proxied } = settingsOf(settings, name);
     if (user === "git" || CODE_HOSTS.has(bare(name)) || (target && CODE_HOSTS.has(target))) {
       continue;
     }
     // A name that only shares a short name with a device, while its HostName leads elsewhere,
     // is not that device: only the target is looked up. Another port on it (a forward, a box
-    // behind it) is another machine, not the device itself.
-    const peer = target === null || port !== SSH_PORT ? null : (peerOf.get(target) ?? null);
+    // behind it) is another machine, not the device itself, and so is a name reached through a
+    // jump host or a proxy command: each keeps a row of its own.
+    const direct = target !== null && port === SSH_PORT && !proxied;
+    const peer = direct ? (peerOf.get(target) ?? null) : null;
     const key = peer
       ? `peer:${peer.full}`
-      : target !== null
+      : target !== null && !proxied
         ? `to:${onTailnet(target, tailnet?.suffix ?? null)}:${port}`
         : `name:${lower}`;
     let group = groups.get(key);
     if (group === undefined) groups.set(key, (group = { names: [], targets: [], peer }));
     group.names.push(name);
-    if (target !== null) group.targets.push(target);
+    // Only a target reached directly on ssh's own port is a name of the machine.
+    if (direct) group.targets.push(target);
     owner.set(lower, group);
   }
   for (const peer of peers) {
@@ -109,7 +112,9 @@ export async function foundMachines(
       ...group.targets,
       ...(peer ? [...short, peer.full, ...peer.addresses] : []),
     ]);
-    if (peer?.self || names.some((each) => each.toLowerCase() === here)) continue;
+    // This computer: Tailscale's Self for a device it lists, else this computer's own host name
+    // (which another computer may share: Tailscale names them apart).
+    if (peer ? peer.self : names.some((each) => each.toLowerCase() === here)) continue;
     const from: FoundFrom[] = [];
     if (group.names.length > 0) from.push("ssh");
     if (peer) from.push("tailscale");
@@ -122,8 +127,9 @@ export async function foundMachines(
     });
   }
   const rank = ({ online }: FoundMachine) => (online === true ? 0 : online === null ? 1 : 2);
-  // A stable sort: within each state, the settings' order, then Tailscale's.
-  return machines.sort((a, b) => rank(a) - rank(b)).slice(0, FOUND_LIMIT);
+  // The bound first, so the settings' machines are kept before a large tailnet's; then a stable
+  // sort: within each state, the settings' order, then Tailscale's.
+  return machines.slice(0, FOUND_LIMIT).sort((a, b) => rank(a) - rank(b));
 }
 
 /** The port `ssh` uses when the settings name none. */
@@ -153,18 +159,20 @@ function onTailnet(target: string, suffix: string | null): string {
 
 /**
  * What the settings say of `name`, as `ssh` reads them: the first `HostName`, `User` and `Port` of
- * any block whose `Host` patterns match it, `Host *` among them, the texts in the order given.
- * The target is the `HostName` (`%h` in it is the name), else the name, in lower case without a
- * trailing dot; null when the `HostName` holds another `%` token. The port is 22 when none is
- * given. A `Match` block's conditions can't be read without `ssh`: its lines are passed over.
+ * any block whose `Host` patterns match it, `Host *` among them, the texts in the order given,
+ * and whether it is reached through a `ProxyJump` or `ProxyCommand` (not `none`). The target is
+ * the `HostName` (`%h` in it is the name), else the name, in lower case without a trailing dot;
+ * null when the `HostName` holds another `%` token. The port is 22 when none is given. A `Match`
+ * block's conditions can't be read without `ssh`: its lines are passed over.
  */
 function settingsOf(
   texts: readonly string[],
   name: string,
-): { target: string | null; user: string | null; port: string } {
+): { target: string | null; user: string | null; port: string; proxied: boolean } {
   let hostName: string | null = null;
   let user: string | null = null;
   let port: string | null = null;
+  let proxy: string | null = null;
   for (const text of texts) {
     let active = true; // the part before any Host line applies to every host
     for (const raw of text.split("\n")) {
@@ -175,9 +183,15 @@ function settingsOf(
       else if (active && line.keyword === "hostname") hostName ??= words(line.value)[0] ?? null;
       else if (active && line.keyword === "user") user ??= words(line.value)[0] ?? null;
       else if (active && line.keyword === "port") port ??= words(line.value)[0] ?? null;
+      else if (active && (line.keyword === "proxyjump" || line.keyword === "proxycommand"))
+        proxy ??= words(line.value)[0] ?? null;
     }
   }
-  const to = { user, port: port ?? SSH_PORT };
+  const to = {
+    user,
+    port: port ?? SSH_PORT,
+    proxied: proxy !== null && proxy.toLowerCase() !== "none",
+  };
   if (hostName === null) return { target: bare(name), ...to };
   const target = hostName.replaceAll("%h", name);
   return { target: target.includes("%") ? null : bare(target), ...to };

@@ -26,17 +26,22 @@ import { Welcome } from "./Welcome.tsx";
 import "./first-run.css";
 
 /**
- * The machine found one of whose names is a gateway's host: the host itself, or its first label (a
- * Tailscale name for its full address). An IP address matches only itself. The host comes
- * unbracketed, as the desktop host reads it: an IPv6 address is bare.
+ * The machine found one of whose names is a gateway's host: the host itself first, then its first
+ * label (a Tailscale name for its full address); at each, a machine Tailscale lists before one only
+ * the settings name. An IP address matches only itself. The host comes unbracketed, as the desktop
+ * host reads it: an IPv6 address is bare.
  */
 export function gatewayMachine(host: string, found: readonly FoundMachine[]): FoundMachine | null {
   const full = host.toLowerCase();
-  const short = /^[\d.]+$|:/.test(full) ? full : full.split(".")[0];
-  return (
-    found.find((each) => each.names.some((name) => [full, short].includes(name.toLowerCase()))) ??
-    null
-  );
+  const short = /^[\d.]+$|:/.test(full) ? full : full.split(".")[0]!;
+  const named = (name: string) =>
+    found.filter((each) => each.names.some((one) => one.toLowerCase() === name));
+  for (const name of [full, short]) {
+    const matches = named(name);
+    const match = matches.find((each) => each.from.includes("tailscale")) ?? matches[0];
+    if (match) return match;
+  }
+  return null;
 }
 
 /** A name ssh reaches over Tailscale: one of a machine's found there, or a Tailscale address. */

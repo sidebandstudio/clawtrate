@@ -128,9 +128,10 @@ describe("foundMachines", () => {
 
   it("keeps apart names that share a HostName on different ports; no Port is 22", async () => {
     const settings = `Host vm1\n  HostName localhost\n  Port 2222\nHost vm2\n  HostName localhost\n  Port 2223\nHost vm1-again\n  HostName localhost\n  Port 2222\nHost box\n  HostName 192.168.1.20\nHost box-22\n  HostName 192.168.1.20\n  Port 22\n`;
+    // A forward's target is not a name of the machine behind it.
     expect((await found(settings)).map(({ name, names }) => ({ name, names }))).toEqual([
-      { name: "vm1", names: ["vm1", "vm1-again", "localhost"] },
-      { name: "vm2", names: ["vm2", "localhost"] },
+      { name: "vm1", names: ["vm1", "vm1-again"] },
+      { name: "vm2", names: ["vm2"] },
       { name: "box", names: ["box", "box-22", "192.168.1.20"] },
     ]);
     // Another port on a tailnet device is not the device: nothing of its is carried over.
@@ -145,11 +146,20 @@ describe("foundMachines", () => {
       },
       {
         name: "garden-vm",
-        names: ["garden-vm", "100.70.0.9"],
+        names: ["garden-vm"],
         from: ["ssh"],
         windows: false,
         online: null,
       },
+    ]);
+  });
+
+  it("gives a name reached through a jump host or a proxy command a row of its own", async () => {
+    const settings = `Host office-pc\n  HostName 192.168.1.20\n  ProxyJump office-gw\nHost nas\n  HostName 192.168.1.20\nHost lab\n  HostName 192.168.1.20\n  ProxyCommand nc %h %p\nHost plain\n  HostName 192.168.1.20\n  ProxyJump none\n`;
+    expect((await found(settings)).map(({ name, names }) => ({ name, names }))).toEqual([
+      { name: "office-pc", names: ["office-pc"] },
+      { name: "nas", names: ["nas", "plain", "192.168.1.20"] },
+      { name: "lab", names: ["lab"] },
     ]);
   });
 
@@ -302,6 +312,23 @@ describe("foundMachines", () => {
     ]);
   });
 
+  it("knows this computer by Tailscale's Self, not by a host name another device shares", async () => {
+    const status = peers(
+      {
+        "nodekey:m": { DNSName: "macbook-pro.tailnet.example.", OS: "macOS", Online: true },
+      },
+      "tailnet.example",
+    );
+    // This computer is Self (this-mac) to Tailscale; its own host name is the other Mac's too.
+    expect((await found("", status, "MacBook-Pro")).map((each) => each.name)).toEqual([
+      "macbook-pro",
+    ]);
+    // A machine only the settings name still goes by the host name.
+    expect(
+      (await found("Host macbook-pro\nHost lab\n", null, "MacBook-Pro")).map((each) => each.name),
+    ).toEqual(["lab"]);
+  });
+
   it("lists the settings alone when Tailscale is not on this computer", async () => {
     expect((await found("Host one two\n")).map((machine) => machine.name)).toEqual(["one", "two"]);
   });
@@ -340,6 +367,20 @@ describe("foundMachines", () => {
     );
     const found = await foundMachines(fakeTransport({ settings: [], peers: backwards }));
     expect(found.map((machine) => machine.name)).toEqual(names.slice(0, FOUND_LIMIT));
+  });
+
+  it("keeps the settings' machines within the bound before a large tailnet's", async () => {
+    const devices = Object.fromEntries(
+      Array.from({ length: FOUND_LIMIT + 6 }, (_, at) => [
+        `nodekey:${at}`,
+        on(`device-${String(at).padStart(3, "0")}`, `100.70.1.${at}`),
+      ]),
+    );
+    const rows = await found("Host cloud-box\n  HostName 203.0.113.7\n", peers(devices, TAILNET));
+    expect(rows).toHaveLength(FOUND_LIMIT);
+    expect(rows.map((each) => each.name)).toContain("cloud-box");
+    // Still online first: the settings' machine, whose state isn't known, comes after them.
+    expect(rows.at(-1)?.name).toBe("cloud-box");
   });
 
   it("counts its bound in rows, after the names are grouped", async () => {

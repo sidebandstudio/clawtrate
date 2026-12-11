@@ -98,6 +98,29 @@ describe("the gateway's machine", () => {
     expect(gatewayMachine("homelab.local", FOUND)).toBeNull();
   });
 
+  it("takes the machine with the host's own name before one that only shares its first label", () => {
+    // The settings' "attic" leads elsewhere; the tailnet's attic, offline, is the gateway's.
+    const alias: FoundMachine = {
+      ...machine("attic"),
+      names: ["attic", "192.168.1.20"],
+      from: ["ssh"],
+    };
+    const device: FoundMachine = {
+      ...machine("attic.tailnet.example"),
+      names: ["attic.tailnet.example", "100.70.0.2"],
+      online: false,
+    };
+    expect(gatewayMachine("attic.tailnet.example", [alias, device])).toBe(device);
+    // At one name, a machine Tailscale lists comes before one only the settings name.
+    const named: FoundMachine = {
+      ...machine("loft"),
+      names: ["loft", "100.70.0.5"],
+      from: ["ssh"],
+    };
+    const listed: FoundMachine = { ...machine("attic"), names: ["attic", "100.70.0.5"] };
+    expect(gatewayMachine("100.70.0.5", [named, listed])).toBe(listed);
+  });
+
   it("on this Mac: This Mac first, the one main button", () => {
     const { rows } = list({ at: "here" });
     expect(rows[0]).toBe("This Mac Your OpenClaw gateway is here. Ready now. [Use this Mac]");
