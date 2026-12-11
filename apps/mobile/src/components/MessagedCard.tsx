@@ -176,7 +176,7 @@ export function MessagedCard({
   onOpen: ((target: OpenTarget) => void) | null;
 }) {
   const { c } = useTheme();
-  const { redact } = useRuntime();
+  const { redact, engine } = useRuntime();
   const { fontScale } = useWindowDimensions();
   const [open, setOpen] = useView<boolean>(taskKey, viewKey, false);
   const [rawOpen, setRawOpen] = useView<boolean>(taskKey, `raw:${viewKey}`, false);
@@ -348,7 +348,7 @@ export function MessagedCard({
               </>
             ) : (
               <Txt size={S["text-base"]} color="text-muted">
-                {W.noText}
+                {engine ? W.noTextHere : W.noText}
               </Txt>
             )}
           </Item>

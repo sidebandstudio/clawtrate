@@ -73,7 +73,7 @@ test("F-034: the one + menu offers New task and New bot with ⌘N; New bot opens
   await expect(menu.getByRole("menuitem")).toHaveText([
     "New task for Otto⌥T",
     "New bot⌘N",
-    "Import a bot…",
+    "Import a bot file…",
   ]);
   await expect(menu.getByRole("menuitem").first()).toBeFocused();
   await page.keyboard.press("ArrowDown");

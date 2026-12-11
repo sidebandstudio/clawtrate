@@ -235,7 +235,7 @@ test("F-265: the file is imported on a second gateway after the review, each set
       .click();
   // Read-only: Import a bot… is shown and not offered; a bot's settings' access bar gets admin.
   await gatewayMenu();
-  const item = page.getByRole("menuitem", { name: "Import a bot…" });
+  const item = page.getByRole("menuitem", { name: "Import a bot file…" });
   await expect(item).toBeDisabled();
   await expect(item).toHaveAccessibleDescription("Importing a bot needs admin access.");
   await page.keyboard.press("Escape");

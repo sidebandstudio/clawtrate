@@ -28,9 +28,10 @@ export const KNOWN_SCHEMA = { state: 42, agent: 47, hermes: 35 } as const;
 /**
  * Every table the reader queries in each database, with each column it reads there: the
  * queries in chats.ts, cold-archive.ts, schedules.ts and `schemaVersion` below. A column a query
- * starts reading goes on this list. An OpenClaw database newer than the reader knows is read
- * when it still has every one; Hermes's queries ask for its columns first (hermes/chats.ts), so
- * only its names are listed and a newer Hermes is refused.
+ * starts reading goes on this list, unless the query reads it only where it exists
+ * (`session_started_at`, which OpenClaw 2026.10.6 lacks). An OpenClaw database newer than the
+ * reader knows is read when it still has every one; Hermes's queries ask for its columns first
+ * (hermes/chats.ts), so only its names are listed and a newer Hermes is refused.
  */
 const READS = {
   state: {
@@ -55,7 +56,6 @@ const READS = {
       "session_key",
       "current_session_id",
       "entry_json",
-      "session_started_at",
       "created_at",
       "updated_at",
       "label",

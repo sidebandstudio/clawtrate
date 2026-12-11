@@ -178,6 +178,7 @@ import {
 } from "../presentation/strip.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { liveFlags } from "../../../../packages/ui/src/live-flags.ts";
+import { engineMachine } from "../../../../packages/ui/src/format.ts";
 import { replyCount } from "../presentation/reply-thread.ts";
 import {
   chatFaceEnding,
@@ -901,6 +902,8 @@ export function Chat({
   const { send, redact, redactExcerpt = redact, readOn } = runtime;
   const { c } = useTheme();
   const transcript = state.transcripts[task.key];
+  // On the engine, its machine's name, said where the gateway was.
+  const machine = engineMachine(state.connection);
   // Each row scrubbed once for the credentials known now, and each row as last drawn: a draw
   // while a reply streams scrubs and draws again only what changed (`presentation/kept.ts`).
   const [scrubbed] = useState(() => createKept<ShownRow, ShownRow>());
@@ -1117,7 +1120,7 @@ export function Chat({
             showThinking: thinkingHere,
             writes: sends,
             bots: state.bots,
-            engine: runtime.engine === true,
+            on: machine,
             modelChanges: visibleChanges,
           }),
           transcript,
@@ -1126,7 +1129,7 @@ export function Chat({
           sends,
           here,
           state.bots,
-          runtime.engine === true,
+          machine,
         ).map((row) =>
           scrubbed(row, generation, [], () => redactRow(row, redact, cards?.ctx, redactExcerpt)),
         ),
@@ -1190,7 +1193,7 @@ export function Chat({
   );
   const running = runningRow?.kind === "activity" ? runningRow.running : runningRow;
   // A failed turn is heard in its card's words, whose reason core may have cut.
-  useRunAnnouncement(bot.name, transcript, redact, redactExcerpt, obscured);
+  useRunAnnouncement(bot.name, transcript, redact, redactExcerpt, obscured, machine);
   const note = refreshNoteShown(state, phase, failed) ? refreshNoteWords(failed) : null;
   // The note is above every row: when it comes, goes or changes, the rows move at the same width,
   // and the reader goes back to the same place as after a change of width. Before the rows

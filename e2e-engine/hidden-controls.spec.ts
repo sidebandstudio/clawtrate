@@ -147,14 +147,14 @@ test("a bot on the engine is copied, exported and imported from its four places"
   // The connection menu.
   await page.locator(".rail-footer .gateway-pill").click();
   const connection = page.getByRole("menu", { name: "Machine and settings" });
-  await expect(item(connection, "Import a bot…")).toBeVisible();
+  await expect(item(connection, "Import a bot file…")).toBeVisible();
   await noEmptyRule(connection);
   await page.keyboard.press("Escape");
 
   // The "+" menu: New task and New bot.
   await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
   const plus = page.getByRole("menu", { name: "New" });
-  await expect(item(plus, "Import a bot…")).toBeVisible();
+  await expect(item(plus, "Import a bot file…")).toBeVisible();
   await noEmptyRule(plus);
   await page.keyboard.press("Escape");
 

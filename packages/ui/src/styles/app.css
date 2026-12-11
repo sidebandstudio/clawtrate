@@ -31,6 +31,12 @@ textarea {
   color: inherit;
 }
 
+/* Body text wraps pretty, so a short paragraph doesn't end on one word alone either (rule 26).
+   Before the titles' rule: a title that is a paragraph stays balanced. */
+:where(p, li) {
+  text-wrap: pretty;
+}
+
 /* Titles wrap balanced, so none leaves one word alone on its last line (UI standard rule 26):
    headings, the sheets' and dialogs' titles among them, and cards' titles. */
 :where(h1, h2, h3, h4, .settings-card-title, .turn-error-title) {

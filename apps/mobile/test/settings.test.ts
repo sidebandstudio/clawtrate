@@ -113,6 +113,7 @@ vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Pa
 // The address screens' parts Settings shows for a plain address and Use another gateway.
 vi.mock("../src/screens/Connect.tsx", () => ({
   Cleartext: () => null,
+  ForgetComputer: (props: object) => createElement("ForgetComputer", props),
   UseAnotherGateway: ({
     destructive,
     pill,
@@ -170,11 +171,13 @@ function settings(
   onClose = () => {},
   store: ReadsStore = { get: () => null, set: () => {} },
   engine = false,
+  more: Partial<Runtime> = {},
 ) {
   const redact = (text: string) => text;
   const status = createStore({ busy: false });
   const runtime = {
     ...(engine && { engine: true }),
+    ...more,
     send,
     redact,
     gateways: { status: status.get, subscribe: status.subscribe },
@@ -1543,6 +1546,7 @@ it("F-526: the saved gateway menu names only the address shown, including with V
 });
 
 describe("iPhone Settings on the engine", () => {
+  const tailnet = ["garden", "example", "ts", "net"].join(".");
   const connected = {
     ...initialState.connection,
     status: "connected" as const,
@@ -1571,6 +1575,43 @@ describe("iPhone Settings on the engine", () => {
     expect(rows(engine)).toContain("usage-open");
     expect(byRole(engine, "header", "Chats")).toEqual([]);
     expect(byRole(engine, "header", "Tools")).toHaveLength(1);
+  });
+
+  it("Machines: the row names the machine and its state, its page how it's reached with no Add, and the machine's page Forget it", () => {
+    const session = { computer: tailnet, host: "", name: "", forget: vi.fn() };
+    const open = (connection: Partial<ConnectionState>) =>
+      settings(vi.fn(), { ...connected, ...connection }, null, () => {}, undefined, true, {
+        engineSession: session,
+      }).renderer;
+    const named = (renderer: ReactTestRenderer, id: string) =>
+      textOf(renderer.root.findByProps({ testID: id }));
+    const renderer = open({ gatewayUrl: `wss://${tailnet}/ws`, computer: "Garden Mac" });
+    expect(rows(renderer)).not.toContain("disconnect");
+    expect(byRole(renderer, "button", "Machines, Garden Mac · Connected")).toHaveLength(1);
+    press(renderer, "gateway-details-open");
+    expect(named(renderer, "machines-title")).toBe("Machines");
+    expect(byRole(renderer, "button", "Garden Mac, Over Tailscale")).toHaveLength(1);
+    expect(byRole(renderer, "button", "Back to Settings")).toHaveLength(1);
+    expect(textOf(renderer.root)).not.toMatch(/gateway|Add a machine/i);
+    press(renderer, "machine-open");
+    expect(named(renderer, "gateway-details-heading")).toBe("Garden Mac");
+    expect(byRole(renderer, "button", "Back to Machines")).toHaveLength(1);
+    expect(named(renderer, "machine-reach")).toBe("Over Tailscale");
+    expect(rows(renderer)).not.toContain("gateways-open");
+    expect(renderer.root.findByType("ForgetComputer" as never).props).toEqual(
+      expect.objectContaining({ computer: "Garden Mac", destructive: true }),
+    );
+    // Before the engine says its name, its code's; on the same Wi-Fi, and not reached.
+    const away = open({
+      status: "reconnecting",
+      error: { code: "UNREACHABLE", message: "No answer.", hint: null },
+    });
+    const name = tailnet;
+    expect(byRole(away, "button", `Machines, ${name} · Can't reach right now`)).toHaveLength(1);
+    press(away, "gateway-details-open");
+    press(away, "machine-open");
+    expect(named(away, "machine-reach")).toBe("On your Wi-Fi");
+    expect(named(away, "gateway-problem")).toContain(`Can't reach ${name}`);
   });
 
   function accessLine(

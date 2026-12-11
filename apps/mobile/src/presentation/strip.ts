@@ -7,7 +7,7 @@ import {
   type ClawtrateState,
   type Transcript,
 } from "@clawtrate/core";
-import { gatewayTitle } from "../../../../packages/ui/src/format.ts";
+import { engineMachine, gatewayTitle } from "../../../../packages/ui/src/format.ts";
 import { detailText } from "../../../../packages/ui/src/strip-detail.ts";
 import { SIZE_TOKENS as S } from "../theme/tokens.ts";
 import { CONVERSATION_WORDS } from "./conversation-words.ts";
@@ -144,8 +144,8 @@ export function stripFor(
     case "error":
       return {
         tone: "danger",
-        text: `Can't reach ${gatewayTitle(connection)}`,
-        ...(!connection.gatewayName && { short: "Can't reach the gateway" }),
+        text: `Can't reach ${engineMachine(connection) ?? gatewayTitle(connection)}`,
+        ...(!connection.gatewayName && !connection.engine && { short: "Can't reach the gateway" }),
         more: connection.error?.message ?? "showing saved messages",
         action: "retry",
         countdown: false,
@@ -205,6 +205,9 @@ export function stripDetail(strip: Strip, redact: (text: string) => string): str
 
 /** The disclosure's name, as the desktop's: its button and its panel. */
 export const STRIP_DETAIL_LABEL = "Gateway's message";
+/** The same on the engine (`on`, its machine). */
+export const detailLabel = (on?: string) =>
+  on === undefined ? STRIP_DETAIL_LABEL : `Message from ${on}`;
 
 /** The strip's height at the usual text size (visual-language.md, section 11), in points. */
 export const STRIP_HEIGHT = 34;

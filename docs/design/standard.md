@@ -41,7 +41,7 @@ The one list every screen is built and checked against, on the desktop and the i
 <!-- numbered across the sections -->
 
 25. A copyable command wraps only between words: never at a hyphen or inside a word, unless one word alone is longer than the line. Copy copies it exactly.
-26. A title never leaves one word alone on its last line. Titles wrap balanced; one that still breaks badly is reworded.
+26. A title never leaves one word alone on its last line. Titles wrap balanced; one that still breaks badly is reworded. Body text wraps pretty, so a short paragraph doesn't end on one word alone either.
 
 ## Motion
 

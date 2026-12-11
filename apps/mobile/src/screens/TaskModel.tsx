@@ -22,7 +22,7 @@ import {
   liveRead,
   modelChangeWords,
   rowAfter,
-  UNCONFIRMED,
+  unconfirmed,
 } from "../../../../packages/ui/src/task-model.ts";
 import { FastModeRow } from "../components/FastModeRow.tsx";
 import { Button, Choice, Txt } from "../components/ui.tsx";
@@ -38,6 +38,7 @@ import {
 } from "../presentation/task-model.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
+import { engineMachine } from "../../../../packages/ui/src/format.ts";
 
 const TOO_OLD = "This gateway is too old to change a chat's model.";
 const FILTER_AT = 12;
@@ -145,7 +146,7 @@ export function TaskModel({
           receipt.patch,
           read,
         );
-        if (!confirmed) throw new Error(UNCONFIRMED);
+        if (!confirmed) throw new Error(unconfirmed(engineMachine(client.store.get().connection)));
         const after = client.store.get().transcripts[key]?.runs ?? [];
         const text = modelChangeWords(
           receipt.patch,

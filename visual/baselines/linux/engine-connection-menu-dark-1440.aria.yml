@@ -51,7 +51,7 @@
     - menuitemradio "Accent" [checked]
     - menuitemradio "Neutral"
     - separator
-    - menuitem "Import a bot…"
+    - menuitem "Import a bot file…"
     - menuitem "Settings"
 - separator "Sidebar width"
 - region "Conversation":

@@ -28,7 +28,6 @@ export const JOBS: readonly (readonly string[])[] = [
   [
     "F-001 F-009 F-263:", // 18 (10 to 23)
     "F-002 F-003 F-009:", // 17 (12 to 22), waits for a pairing request to expire
-    "on iPhone, the app switcher covers Settings", // 4 (3 to 6)
     "on iPhone, a dropped connection", // 6 (3 to 14)
     "F-068 F-073 F-097 F-106:", // 16, on one run
     "F-647:", // pairs with write and resends after a pre-run failure
@@ -216,6 +215,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: on iPhone, Home lists", // runs on an engine, with no gateway
   "on the engine: hidden controls:", // runs on an engine, with no gateway
   "on the engine: joins by a setup code:", // runs on an engine, with no gateway
+  "on the engine: connecting, can't reach and Machines:", // runs on an engine, with no gateway
   "on the engine: not available yet:", // runs on an engine, with no gateway
   "on the engine: sends a file:", // runs on an engine, with no gateway
   "on the engine: a bot's file and picture:", // runs on an engine, with no gateway
@@ -228,7 +228,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-667:", // runs on an engine, with no gateway
   "on the engine: F-064:", // runs on an engine, with no gateway
   "on the engine: F-017:", // runs on an engine, with no gateway
-  "on the engine: on iPhone, the app switcher shows the privacy cover", // runs on an engine, with no gateway
+  "on the engine: on iPhone, the app switcher shows Home", // runs on an engine, with no gateway
   "on the engine: F-427:", // runs on an engine, with no gateway
   "on the engine: on iPhone, a bot's Tasks list", // runs on an engine, with no gateway
   "on the engine: F-618:", // runs on an engine, with no gateway

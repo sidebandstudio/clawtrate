@@ -20,11 +20,15 @@ import {
   GATEWAY_CHOICE,
   sharedAccounts,
 } from "../../../../packages/ui/src/bots/words.ts";
+import { atStart } from "../../../../packages/ui/src/format.ts";
 
 export const STARTER = firstChoice("clawling", "blue");
 export const PICTURE_FAILED = "Couldn't draw that picture. Choose it again, or choose another.";
 export const NO_ACCOUNTS_POINTER =
   "Connect an account in Clawtrate's Settings › Accounts on a computer connected to this gateway.";
+/** On the engine, `on` its machine. */
+export const noAccountsOn = (on: string) =>
+  `Set up Claude Code or Codex on ${on} from Clawtrate on your computer.`;
 export const READ_ACCOUNTS_AGAIN = "Read again";
 export const READING_ACCOUNTS = "Reading…";
 
@@ -121,6 +125,8 @@ export function newBotFoot(
   pending: boolean,
   failed: boolean,
   ready: boolean,
+  /** On the engine, its machine's name. */
+  on?: string,
 ) {
   const busy = pending || creation?.status === "creating" || creation?.status === "checking";
   return {
@@ -132,7 +138,9 @@ export function newBotFoot(
         ? "Still creating. What you entered is kept."
         : null
       : creation?.status === "failed" && creation.uncertain
-        ? `The gateway didn't confirm whether it made your bot. ${CREATE_AND_SET_UP} checks before trying again.`
+        ? on === undefined
+          ? `The gateway didn't confirm whether it made your bot. ${CREATE_AND_SET_UP} checks before trying again.`
+          : `${atStart(on)} didn't confirm whether it made your bot. Clawtrate checks before trying again.`
         : failed || creation?.status === "failed"
           ? "Could not create the bot. Please try again."
           : null,

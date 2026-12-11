@@ -38,6 +38,8 @@ import {
 } from "../profile-read.ts";
 import { agentNameOf, agentSkillWords } from "../engine-profile.ts";
 import { useRuntime } from "../runtime.ts";
+import { useMachine } from "../machine.ts";
+import { notConnected } from "../presentation/gateway-state.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { Usage } from "./Usage.tsx";
 import { barBack } from "../presentation/vertical-bar.ts";
@@ -240,6 +242,7 @@ export function BotProfile({
 }: Props) {
   const runtime = useRuntime();
   const { client, send, engine } = runtime;
+  const machine = useMachine();
   const { c } = useTheme();
   const foldedBar = useFoldedVerticalBar(visible);
   const [detail, setDetail] = useState<Detail | null>(null);
@@ -595,7 +598,7 @@ export function BotProfile({
                 )}
               </View>
               {at === null ? (
-                <Txt color="text-muted">Not connected to the gateway.</Txt>
+                <Txt color="text-muted">{notConnected(machine)}</Txt>
               ) : (
                 <>
                   <Section name="Instructions">
@@ -739,7 +742,7 @@ export function BotProfile({
                 >
                   {!sideIndicators && !foldedBar && <Title text={detailTitle} active={visible} />}
                   {at === null ? (
-                    <Txt color="text-muted">Not connected to the gateway.</Txt>
+                    <Txt color="text-muted">{notConnected(machine)}</Txt>
                   ) : (
                     <>
                       {detail.kind === "instruction" && (

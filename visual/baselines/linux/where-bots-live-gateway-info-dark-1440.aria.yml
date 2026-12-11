@@ -1,0 +1,54 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "main, primary bot": main
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "main, no task selected. Show details.": main
+  - button "Show work panel"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - text: Bots on another machine? Use this Mac to work with them.
+  - button "Connect"
+  - status
+- dialog "Clawtrate now runs your bots itself":
+  - heading "Clawtrate now runs your bots itself" [level=2]
+  - paragraph:
+    - text: Bring your bots over with their chats. Your OpenClaw stays as it is.
+    - button "About Clawtrate now runs your bots itself" [expanded]
+  - note:
+    - text: Clawtrate no longer connects to an OpenClaw gateway. It runs your bots itself, with the Claude Code or Codex you have. Bringing bots over only reads OpenClaw, so your gateway and its bots keep running there until you stop them. Clawtrate 0.1.1-beta.20261209.1 still connects to an OpenClaw gateway, and stays available until December 25.
+    - link "Download 0.1.1-beta.20261209.1":
+      - /url: https://github.com/sidebandstudio/clawtrate/releases/tag/v0.1.1-beta.20261209.1
+  - heading "Where your bots live" [level=3]
+  - text: You can add more later.
+  - list:
+    - listitem:
+      - paragraph: This Mac
+      - paragraph: Your OpenClaw gateway is here. Ready now.
+      - button "Use this Mac"
+    - listitem:
+      - paragraph: studio
+      - paragraph: Found on your Tailscale and in your SSH settings
+      - button "Use studio"
+    - listitem:
+      - paragraph: mac-mini
+      - paragraph: Found in your SSH settings
+      - button "Use mac-mini"
+    - listitem:
+      - paragraph: gamebox
+      - paragraph: Clawtrate can't run bots on Windows yet.
+    - listitem:
+      - button "Another machine A server or another computer, over SSH or with a setup code"
+  - button "Skip for now"
+  - button "Start" [disabled]
+- status
