@@ -12614,8 +12614,8 @@ describe("the iOS app", () => {
       onTestFinished(() => proxy.stop());
       const through = new URL(engine.url);
       through.port = String(proxy.port);
-      // Named by its code until the engine says its name. `silent` never answers: connecting.
-      const named = through.hostname;
+      // Named as its last hello named it, kept from the join. `silent` never answers: connecting.
+      const named = computer;
       const silent = createServer();
       onTestFinished(() => void silent.close());
       const release = () => {
