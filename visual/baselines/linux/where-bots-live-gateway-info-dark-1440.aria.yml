@@ -26,7 +26,7 @@
     - text: Bring your bots over with their chats. Your OpenClaw stays as it is.
     - button "About Clawtrate now runs your bots itself" [expanded]
   - note:
-    - text: Clawtrate no longer connects to an OpenClaw gateway. It runs your bots itself, with the Claude Code or Codex you have. Bringing bots over only reads OpenClaw, so your gateway and its bots keep running there until you stop them. Clawtrate 0.1.1-beta.20261209.1 still connects to an OpenClaw gateway, and stays available until December 30.
+    - text: Clawtrate no longer connects to an OpenClaw gateway. It runs your bots itself, with the Claude Code or Codex you have. Bringing bots over only reads OpenClaw, so your gateway and its bots keep running there until you stop them. Clawtrate 0.1.1-beta.20261209.1 still connects to an OpenClaw gateway, and stays available until December 25.
     - link "Download 0.1.1-beta.20261209.1":
       - /url: https://github.com/sidebandstudio/clawtrate/releases/tag/v0.1.1-beta.20261209.1
   - heading "Where your bots live" [level=3]

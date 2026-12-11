@@ -365,7 +365,9 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
     expect(body).toContain("const dir = process.env.CLAWTRATE_IOS_SHOTS;");
     expect(body).toContain("if (!dir) return;");
     expect(body).toContain("mkdirSync(dir, { recursive: true });");
-    expect(body).toContain("screenshot(join(dir, `${name}-${appearance}.png`));");
+    expect(body).toContain("const file = join(dir, `${name}-${appearance}.png`);");
+    // A picture is the screen, or the app switcher's snapshot of the app that a check read.
+    expect(body).toContain("if (picture) copyFileSync(picture, file);\n    else screenshot(file);");
   });
 
   it("keeps the Maestro screenshots, hierarchies and development logs for 3 days on failure", () => {
