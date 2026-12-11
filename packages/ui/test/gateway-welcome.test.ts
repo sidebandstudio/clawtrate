@@ -58,9 +58,9 @@ function list(before: GatewayBefore | undefined, found: readonly FoundMachine[] 
 
 describe("the way back", () => {
   it("is two weeks from the merge, as a month and day in the person's locale", () => {
-    expect(ENGINE_MERGE_DAY).toBe("2026-12-16");
-    expect(wayBackUntil("en-US")).toBe("December 30");
-    expect(wayBackUntil("de-DE")).toBe("30. Dezember");
+    expect(ENGINE_MERGE_DAY).toBe("2026-12-11");
+    expect(wayBackUntil("en-US")).toBe("December 25");
+    expect(wayBackUntil("de-DE")).toBe("25. Dezember");
   });
 
   it("links to the version's release page", () => {
