@@ -81,10 +81,13 @@ export const ownName = (account: GatewayAccount): string | null =>
 export const agentName = (account: GatewayAccount): string =>
   ENGINE_AGENT_NAMES[account.provider] ?? account.provider;
 
-/** "Claude Code · Work"; the agent alone when it has no name of its own. */
+/**
+ * "Claude Code · Work"; the agent alone when it has no name of its own. No-break spaces around the
+ * "·", so a sentence never breaks a name there.
+ */
 export function subscriptionName(account: GatewayAccount): string {
   const own = ownName(account);
-  return own === null ? agentName(account) : `${agentName(account)} · ${own}`;
+  return own === null ? agentName(account) : `${agentName(account)}\u00a0·\u00a0${own}`;
 }
 
 /** The agent's own signed out: its bots wait. Only the agent's own is looked at by itself. */

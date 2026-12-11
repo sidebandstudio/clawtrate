@@ -302,12 +302,14 @@ export function useProvidersSection({
         {named &&
           admin &&
           (to === undefined ? (
-            <div className="b-actions">{removeButton()}</div>
+            <div className="b-actions b-subscription-remove">{removeButton()}</div>
           ) : (
             <div className="facts settings-card">
               <div className="settings-card-row">
                 <span className="settings-card-text">
-                  <small id="b-subscription-moves">{W.movesTo(on, subscriptionName(to))}</small>
+                  <small id="b-subscription-moves" className="b-subscription-moves">
+                    {W.movesTo(on, subscriptionName(to))}
+                  </small>
                 </span>
                 {removeButton("b-subscription-moves")}
               </div>

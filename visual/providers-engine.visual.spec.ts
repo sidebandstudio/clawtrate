@@ -380,6 +380,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(settings.getByTestId("subscription").locator("dd.b-wrap-value")).toHaveText(
         "None yet",
       );
+      // The lone Remove… sits 12px under the card above it, touching nothing.
+      const gap = await settings
+        .locator(".b-subscription-remove")
+        .evaluate(
+          (row) =>
+            row.getBoundingClientRect().top -
+            row.previousElementSibling!.getBoundingClientRect().bottom,
+        );
+      expect(gap).toBe(12);
       await keepCommands(page);
       await settings.locator('[data-bs="remove-subscription"]').click();
       const ask = page.getByRole("alertdialog", { name: "Remove Codex · Side project?" });

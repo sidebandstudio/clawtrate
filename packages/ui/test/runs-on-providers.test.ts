@@ -207,12 +207,18 @@ afterAll(() => {
 describe("a subscription's words", () => {
   it("names it by its agent and its name, the agent's own by its plan, else the agent alone", () => {
     const state = folded();
-    expect(subscriptionName(byId(state, "claude:claude"))).toBe("Claude Code · Max");
-    expect(subscriptionName(byId(state, "claude:work"))).toBe("Claude Code · Work");
+    expect(subscriptionName(byId(state, "claude:claude"))).toBe("Claude Code\u00a0·\u00a0Max");
+    expect(subscriptionName(byId(state, "claude:work"))).toBe("Claude Code\u00a0·\u00a0Work");
     expect(subscriptionName(byId(state, "codex:codex"))).toBe("Codex");
     // A plan this app doesn't know is not shown.
     const odd: GatewayAccount = { ...byId(state, "claude:claude"), plan: "self_serve_x" };
     expect(subscriptionName(odd)).toBe("Claude Code");
+  });
+
+  it("never breaks a name at its dot: no-break spaces on both sides", () => {
+    const name = subscriptionName(byId(folded(), "claude:work"));
+    expect(name).toBe("Claude Code\u00a0·\u00a0Work");
+    expect(name).not.toMatch(/[ \t\n]·|·[ \t\n]/);
   });
 
   it("says the tightest limit with its reset, amber at 20% left or less", () => {
@@ -294,13 +300,13 @@ describe("a bot's Runs on row", () => {
     const html = tab(folded(), BOTS[0]!);
     const row = /<button[^>]*data-bs="subscription"[\s\S]*?<\/button>/.exec(html)![0];
     expect(row).toContain(
-      'aria-label="Runs on, Claude Code · Max, 62% left, resets in 2 h 14 min. Open."',
+      'aria-label="Runs on, Claude Code\u00a0·\u00a0Max, 62% left, resets in 2 h 14 min. Open."',
     );
     // In this order, so a narrow panel stacks them: "Runs on", what it runs on, then the limit.
     const shown = row.replace(/<span class="agent-tile[^"]*"[^>]*>.*?<\/span>/, "");
     expect(shown).toContain(
       '<span class="b-open-body b-runs-on"><span class="b-row-main"><span>Runs on</span></span>' +
-        '<span class="b-open-value"><span>Claude Code · Max</span></span>' +
+        '<span class="b-open-value"><span>Claude Code\u00a0·\u00a0Max</span></span>' +
         '<small class="b-runs-on-line">62% left, resets in 2 h 14 min</small></span>',
     );
     expect(html).not.toContain('data-bs="account"');
@@ -389,10 +395,10 @@ describe("Settings › Providers", () => {
     const list = /data-testid="providers"[\s\S]*?<\/ul>/.exec(html)![0];
     const rows = [...list.matchAll(/aria-label="([^"]+)"/g)].map((m) => m[1]);
     expect(rows).toEqual([
-      "Claude Code · Max, 1 bot · New bots start here. Open.",
-      "Claude Code · Work, Team · 1 bot. Open.",
+      "Claude Code\u00a0·\u00a0Max, 1 bot · New bots start here. Open.",
+      "Claude Code\u00a0·\u00a0Work, Team · 1 bot. Open.",
       "Codex, Signed out. Its bot waits. Open.",
-      "Codex · Side, Plus · No bots yet · New bots start here. Open.",
+      "Codex\u00a0·\u00a0Side, Plus · No bots yet · New bots start here. Open.",
     ]);
     expect(list).toContain('<span data-tone="warn">Signed out. Its bot waits.</span>');
   });
@@ -488,9 +494,9 @@ describe("where new bots start, and where a removed one's bots move", () => {
         onClose: () => {},
       }),
     );
-    expect(html).toContain('aria-label="Claude Code · Max, 1 bot. Open."');
+    expect(html).toContain('aria-label="Claude Code\u00a0·\u00a0Max, 1 bot. Open."');
     expect(html).toContain(
-      'aria-label="Claude Code · Work, Team · 1 bot · New bots start here. Open."',
+      'aria-label="Claude Code\u00a0·\u00a0Work, Team · 1 bot · New bots start here. Open."',
     );
   });
 
@@ -500,10 +506,10 @@ describe("where new bots start, and where a removed one's bots move", () => {
     const to = movesTo(work, state.accounts.accounts)!;
     expect(to.id).toBe("claude:claude");
     expect(RUNS_ON_WORDS.movesTo(["Juniper"], subscriptionName(to))).toBe(
-      "Juniper moves to Claude Code · Max.",
+      "Juniper moves to Claude Code\u00a0·\u00a0Max.",
     );
     expect(RUNS_ON_WORDS.movesTo(["Juniper", "Otto"], subscriptionName(to))).toBe(
-      "Juniper and Otto move to Claude Code · Max.",
+      "Juniper and Otto move to Claude Code\u00a0·\u00a0Max.",
     );
   });
 
@@ -519,7 +525,9 @@ describe("where new bots start, and where a removed one's bots move", () => {
 
   it("asks once before removing, in its own words", () => {
     expect(RUNS_ON_WORDS.removeAsk).toBe("Remove…");
-    expect(RUNS_ON_WORDS.removeTitle("Claude Code · Work")).toBe("Remove Claude Code · Work?");
+    expect(RUNS_ON_WORDS.removeTitle("Claude Code\u00a0·\u00a0Work")).toBe(
+      "Remove Claude Code\u00a0·\u00a0Work?",
+    );
     expect(RUNS_ON_WORDS.signInAgain).toBe("Adding it back means signing in again.");
   });
 
