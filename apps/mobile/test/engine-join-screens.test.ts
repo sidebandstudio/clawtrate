@@ -367,11 +367,12 @@ describe("joining an engine, on screen", () => {
         }),
         runtime,
       );
-    expect(ids(await welcome({ devGateway: null }))).not.toContain("connect-a-gateway");
-    expect(texts(await welcome({ devGateway: null }))).not.toContain(SETUP_CODE_WORDS.advanced);
-    expect(
-      ids(await welcome({ devGateway: { url: "ws://127.0.0.1:1", instance: null } })),
-    ).toContain("connect-a-gateway");
+    expect(ids(await welcome({}))).not.toContain("connect-a-gateway");
+    expect(texts(await welcome({}))).not.toContain(SETUP_CODE_WORDS.advanced);
+    // A check's protected gateway isn't loopback, so the launch, not the accepted hint, decides.
+    expect(ids(await welcome({ devGateway: null, devGatewayLaunch: true }))).toContain(
+      "connect-a-gateway",
+    );
     for (const engine of [false, true]) {
       const { pasteButtons } = await pasteAndReview("paired", { engine });
       expect(pasteButtons).not.toContain("setup-code-advanced");

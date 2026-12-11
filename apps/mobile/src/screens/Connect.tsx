@@ -559,7 +559,7 @@ export function Welcome({
   connection: ConnectionState;
 }) {
   const { c } = useTheme();
-  const { send, redact, engine, devGateway } = useRuntime();
+  const { send, redact, engine, devGatewayLaunch } = useRuntime();
   // A gateway kept from an earlier install, or after Disconnect, is a choice, never a default.
   const saved = !onBack && connection.status === "disconnected" ? connection.gatewayUrl : null;
   const advanced = (
@@ -618,7 +618,7 @@ export function Welcome({
       )}
       {/* A setup code is the way in: the gateway's address form is left only to a development
           gateway's own launch, whose checks pair through it until gateway mode goes. */}
-      {!onBack && !engine && devGateway && advanced}
+      {!onBack && !engine && devGatewayLaunch && advanced}
       <Foot>{`${PRODUCT_NAME} ${APP_VERSION}`}</Foot>
     </Column>
   );
