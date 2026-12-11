@@ -3353,6 +3353,11 @@ button.thread-link:hover {
   padding: 14px 18px;
 }
 
+/* A button under a row (Check again, Confirm): clear of the divider under it. */
+.settings-account-rows > li > .button {
+  margin-bottom: 12px;
+}
+
 .settings-account-main {
   display: flex;
   flex: 1;

@@ -181,6 +181,8 @@ export type GatewayAccount = {
   nameMax?: number;
   /** On the engine, on the one subscription of its agent that new bots start on. */
   startsHere?: true;
+  /** On the engine, on one whose folder has moved or changed until the person confirms it. */
+  homeChanged?: true;
 };
 
 /** What the person does in a sign-in, predicted from the method; the steps decide. */

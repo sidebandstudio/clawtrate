@@ -571,6 +571,11 @@ export function engineSetPicture(url: string, credential: string, botId: string,
   });
 }
 
+/** Sets the bot's model to `model`, which the engine takes whether or not its agent lists it. */
+export function engineModel(url: string, credential: string, botId: string, model: string) {
+  return asOwner(url, credential, (client) => client.command("bot.update", { botId, model }));
+}
+
 /**
  * A task of the bot's whose second reply, `ENGINE_WORKING`, goes on until it is stopped: resolves
  * with its key once the bot works on it.

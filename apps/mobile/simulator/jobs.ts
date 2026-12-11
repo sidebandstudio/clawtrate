@@ -234,6 +234,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-015 F-017 F-019:", // runs on an engine, with no gateway
   "on the engine: F-673:", // runs on an engine, with no gateway
   "on the engine: F-063 F-065:", // runs on an engine, with no gateway
+  "on the engine: on iPhone, long names:", // runs on an engine, with no gateway
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */

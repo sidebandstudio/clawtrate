@@ -42,7 +42,7 @@ const EVERY: Record<Kind, 0> = {
   importHomes: 0, importPreview: 0, importStart: 0, importStop: 0, importResult: 0, importUndo: 0,
   loadModelCatalog: 0, refreshModels: 0, checkLock: 0,
   startSignIn: 0, answerSignIn: 0, cancelSignIn: 0, dismissSignIn: 0, recheckSignIn: 0,
-  chooseSignInAccount: 0, saveApiKey: 0, setAccountLabel: 0, disconnectAccount: 0, setNewBotsStart: 0, createBot: 0,
+  chooseSignInAccount: 0, saveApiKey: 0, setAccountLabel: 0, disconnectAccount: 0, setNewBotsStart: 0, confirmAccountHome: 0, createBot: 0,
   dismissBotCreation: 0, sendSetupMessage: 0, undoNewBot: 0, dismissNewBot: 0, readBotJob: 0,
   setBotJob: 0, finishBot: 0, changeBotAccount: 0, setBotModel: 0, removeBotFallbacks: 0,
   setModelDefaults: 0, putBackModelDefaults: 0, changeGatewaySetting: 0, saveGatewaySettings: 0,
