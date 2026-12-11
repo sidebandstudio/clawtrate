@@ -13173,8 +13173,9 @@ describe("the iOS app", () => {
       await goOn(key);
       await steps("status-line-ended", [
         waitGone({ id: "running" }, 240_000),
-        // The reply's last words: the turn wrote it whole.
-        waitFor(lit(heldDone(asked)), 60_000),
+        // The reply's last words, below the screen once the chat shows the reply from its start:
+        // the turn wrote it whole.
+        scrollTo({ text: lit(heldDone(asked)) }, "DOWN", 180_000),
         { scrollUntilVisible: { element: { text: reply }, direction: "UP", timeout: 60_000 } },
         tap({ id: "back" }),
         waitFor(taskRow, 20_000),
