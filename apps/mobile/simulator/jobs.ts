@@ -98,7 +98,7 @@ export const DUO_CHECKS = [
   "on the engine: F-666:",
   "on the engine: F-667:",
   "F-675:",
-  "F-678:",
+  "on the engine: F-678:",
   "F-684:",
   "F-685:",
   "F-686:",
@@ -143,7 +143,6 @@ export const OWN_START: readonly string[] = [
   "F-685:", // pairs with write for New bot and a waiting task
   "F-686:", // pairs with write to show both bot actions
   "F-235:", // pairs read-only through a relay that answers usage.status
-  "F-678:", // opens setup before pairing with its own gateway
   "F-684:", // visits sample bots before pairing with its own gateway
   "F-675:", // launches fresh and stays offline
   "F-001 F-009 F-263:", // launches the app fresh
@@ -226,6 +225,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-662:", // runs on an engine, with no gateway
   "on the engine: F-663:", // runs on an engine, with no gateway
   "on the engine: F-091 F-093 F-293 F-429 F-430 F-431:", // runs on an engine, with no gateway
+  "on the engine: F-678:", // runs on an engine, with no gateway
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */
