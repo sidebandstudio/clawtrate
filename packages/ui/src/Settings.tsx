@@ -192,7 +192,13 @@ export const SETTINGS_SECTIONS: Array<[Section, string, string]> = [
  * place is the machines the bots live on, named Machines, and Accounts is Providers.
  */
 export const sectionNameOn = (engine: boolean, id: SettingsSection, name: string) =>
-  !engine ? name : id === "gateway" ? MACHINES_WORDS.name : id === "accounts" ? RUNS_ON_WORDS.section : name;
+  !engine
+    ? name
+    : id === "gateway"
+      ? MACHINES_WORDS.name
+      : id === "accounts"
+        ? RUNS_ON_WORDS.section
+        : name;
 
 /** A page one level down: the section whose row opens it, and its heading. */
 export type SettingsPage =

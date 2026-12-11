@@ -51,8 +51,7 @@ export function SubscriptionRow({
 }) {
   const lineOf = useSubscriptionLine();
   const line =
-    account &&
-    lineOf(account, bindings.filter((each) => each.account === account.id).length);
+    account && lineOf(account, bindings.filter((each) => each.account === account.id).length);
   const logo = account ? engineAgentLogo(account.provider) : null;
   const name = account ? subscriptionName(account) : null;
   return (

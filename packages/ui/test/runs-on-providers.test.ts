@@ -337,7 +337,7 @@ describe("Settings › Providers", () => {
     const list = /data-testid="providers"[\s\S]*?<\/ul>/.exec(html)![0];
     const rows = [...list.matchAll(/aria-label="([^"]+)"/g)].map((m) => m[1]);
     expect(rows).toEqual([
-      "Claude Code · Max, Max · 1 bot. Open.",
+      "Claude Code · Max, 1 bot. Open.",
       "Claude Code · Work, Team · 1 bot. Open.",
       "Codex, Signed out. Its bot waits. Open.",
       "Codex · Side, Plus. Open.",

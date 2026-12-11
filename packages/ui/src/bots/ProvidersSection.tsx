@@ -3,18 +3,20 @@
 // is renamed and, with no bot on it, removed.
 
 import type { AccountsState, Bot, ConnectionState, GatewayAccount } from "@clawtrate/core";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { engineAgentLogo } from "../agent-logos.ts";
 import { useBridge } from "../bridge.tsx";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
+import { LookAgain } from "./AccountChoices.tsx";
 import type { SectionView } from "./AccountsSection.tsx";
 import {
   botsOn,
   botsWord,
   isAgentsOwn,
   openLabel,
+  ownName,
   planWord,
   RUNS_ON_WORDS as W,
   signedOut,
@@ -22,6 +24,7 @@ import {
   subscriptionGroups,
   subscriptionName,
 } from "./runs-on-words.ts";
+import { stateWord } from "./words.ts";
 
 export function useProvidersSection({
   accounts,
@@ -62,7 +65,8 @@ export function useProvidersSection({
   if (account) return subscriptionPage(account);
 
   const rows = subscriptionGroups(accounts.accounts).flatMap((group) => group.accounts);
-  const loading = rows.length === 0 && (accounts.status === "loading" || accounts.status === "idle");
+  const loading =
+    rows.length === 0 && (accounts.status === "loading" || accounts.status === "idle");
   const body = (
     <div className="settings-cards settings-accounts">
       {loading ? (
@@ -257,17 +261,26 @@ function ProviderRow({
   bots: number;
   onOpen: () => void;
 }) {
+  const self = useRef<HTMLButtonElement>(null);
   const logo = engineAgentLogo(account.provider);
   const name = subscriptionName(account);
-  const out = signedOut(account);
-  const line = out
-    ? signedOutLine(bots)
-    : [planWord(account), botsWord(bots)].filter(Boolean).join(" · ");
+  // Its agent's program couldn't be looked at: nothing is known of it but that, with Check again.
+  const unchecked = isAgentsOwn(account) && account.status === "unchecked";
+  const out = signedOut(account) || unchecked;
+  const line = unchecked
+    ? stateWord(account, 0, true).word
+    : out
+      ? signedOutLine(bots)
+      : // Its plan, unless that is already its name, then its bots.
+        [planWord(account) !== ownName(account) ? planWord(account) : null, botsWord(bots)]
+          .filter(Boolean)
+          .join(" · ");
   return (
     <li>
       <button
         type="button"
         className="b-choice"
+        ref={self}
         data-account={account.id}
         aria-label={openLabel([name, line])}
         onClick={onOpen}
@@ -285,6 +298,7 @@ function ProviderRow({
         </span>
         <ChevronIcon />
       </button>
+      {unchecked && <LookAgain account={account} row={() => self.current} />}
     </li>
   );
 }
