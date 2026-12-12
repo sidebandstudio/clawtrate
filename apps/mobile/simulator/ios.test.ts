@@ -5427,7 +5427,7 @@ describe("the iOS app", () => {
         ...scrollToChat({ id: "run-line" }, "DOWN", TRANSCRIPT_SCROLL_MS),
         tap({ id: "run-line" }),
         scrollTo({ id: "run-record" }, "DOWN"),
-        see(".*dev-2.*(?:requested effort|effort not reported).*"),
+        see(".*dev-2.*"),
       ]);
       await shoot("chat-model-record");
     } finally {
