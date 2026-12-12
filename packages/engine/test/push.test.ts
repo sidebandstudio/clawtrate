@@ -1,5 +1,12 @@
 // Notifications to a closed phone: the push address a device keeps with its choices, the five kinds
 // sent to a stand-in sender, and the ping that ends a socket that stopped answering.
+import {
+  createDecipheriv,
+  createECDH,
+  hkdfSync,
+  randomBytes,
+  type ECDH as Ecdh,
+} from "node:crypto";
 import { createServer as createTcpServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -28,6 +35,13 @@ import {
   pushKindOf,
   pushUrlAllowed,
 } from "../src/devices/push.ts";
+import {
+  BRIEF_MAX_CHARS,
+  briefOf,
+  pushKeyFrom,
+  sealBrief,
+  type PushKey,
+} from "../src/devices/brief.ts";
 import type { StateView, StoredEvent } from "../src/types.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { standInSender, type StandInSender } from "./push-sender.ts";
@@ -37,6 +51,35 @@ const ADDRESS = "sealed-push-address-7f3a9c";
 const NO_DEVICE = "Only a paired device can keep a push address.";
 const BAD_ADDRESS = "That push address can't be used.";
 const BAD_CHOICES = "Those notification choices can't be used.";
+const BAD_KEY = "That notification key can't be used.";
+
+/** A phone's key pair for its briefs, made for the test: the key it gives, and what opens a brief. */
+function phoneKey(): { key: PushKey; open(sealed: string): string } {
+  const own = createECDH("prime256v1");
+  own.generateKeys();
+  const auth = randomBytes(16);
+  return {
+    key: { p256dh: own.getPublicKey().toString("base64url"), auth: auth.toString("base64url") },
+    open: (sealed) => openBrief(sealed, own, auth),
+  };
+}
+
+/** RFC 8291's receiving side, written apart from the engine's: the brief's words, or a throw. */
+function openBrief(sealed: string, own: Ecdh, auth: Buffer): string {
+  const body = Buffer.from(sealed, "base64url");
+  const salt = body.subarray(0, 16);
+  const idLength = body.readUInt8(20);
+  const theirs = body.subarray(21, 21 + idLength);
+  const record = body.subarray(21 + idLength);
+  const info = Buffer.concat([Buffer.from("WebPush: info\0"), own.getPublicKey(), theirs]);
+  const ikm = Buffer.from(hkdfSync("sha256", own.computeSecret(theirs), auth, info, 32));
+  const derive = (label: string, length: number) =>
+    Buffer.from(hkdfSync("sha256", ikm, salt, `Content-Encoding: ${label}\0`, length));
+  const decipher = createDecipheriv("aes-128-gcm", derive("aes128gcm", 16), derive("nonce", 12));
+  decipher.setAuthTag(record.subarray(-16));
+  const padded = Buffer.concat([decipher.update(record.subarray(0, -16)), decipher.final()]);
+  return padded.subarray(0, padded.lastIndexOf(2)).toString("utf8");
+}
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** Long enough for a send that was going to happen to have come. */
@@ -219,6 +262,35 @@ describe("a device's push address", () => {
     expect(kept()).toEqual({ push_address: ADDRESS, push_choices_json: null });
   });
 
+  it("F-697: keeps the key given with the address, refuses one that can't be used, and drops it with an address alone", async () => {
+    const path = recordPath();
+    const { port, me } = await setUp(testRecord(path));
+    const device = await pairDevice(port, me);
+    const kept = () => {
+      const db = new DatabaseSync(path, { readOnly: true });
+      try {
+        return db.prepare("SELECT push_key_json FROM devices WHERE id = ?").get(device.id);
+      } finally {
+        db.close();
+      }
+    };
+    const { key } = phoneKey();
+    expect(await ask(device.peer, "call", "device.push.set", { address: ADDRESS, key })).toEqual({
+      value: null,
+    });
+    expect(kept()).toEqual({ push_key_json: JSON.stringify(key) });
+    for (const bad of [{ p256dh: key.p256dh }, { ...key, auth: "short" }, "key", null]) {
+      expect(
+        await ask(device.peer, "call", "device.push.set", { address: ADDRESS, key: bad }),
+      ).toEqual({ refused: BAD_KEY });
+    }
+    expect(kept()).toEqual({ push_key_json: JSON.stringify(key) });
+    expect(await ask(device.peer, "call", "device.push.set", { address: ADDRESS })).toEqual({
+      value: null,
+    });
+    expect(kept()).toEqual({ push_key_json: null });
+  });
+
   it("is in no stored event, receipt, effect or answer, and goes with a revoked device or sharing off", async () => {
     const path = recordPath();
     const { port, me } = await setUp(testRecord(path));
@@ -362,6 +434,106 @@ describe("pushKindOf", () => {
   });
 });
 
+describe("sealBrief", () => {
+  it("F-697: seals RFC 8291's example to the RFC's own bytes", () => {
+    // RFC 8291, section 5: the example's keys, salt and words, published for this check.
+    const own = createECDH("prime256v1");
+    own.setPrivateKey(Buffer.from("yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw", "base64url"));
+    const sealed = sealBrief(
+      {
+        p256dh:
+          "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
+        auth: "BTBZMqHH6r4Tts7J_aSIgg",
+      },
+      "When I grow up, I want to be a watermelon",
+      own,
+      Buffer.from("DGv6ra1nlYgDCS1FRnbzlw", "base64url"),
+    );
+    expect(sealed).toBe(
+      "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN",
+    );
+  });
+
+  it("F-697: seals each brief afresh, and only the phone's own key opens it", () => {
+    const phone = phoneKey();
+    const other = phoneKey();
+    const first = sealBrief(phone.key, "Cleared the cache.");
+    expect(sealBrief(phone.key, "Cleared the cache.")).not.toBe(first);
+    expect(phone.open(first)).toBe("Cleared the cache.");
+    expect(() => other.open(first)).toThrow();
+  });
+});
+
+describe("pushKeyFrom", () => {
+  it("F-697: takes a P-256 point and a 16-byte auth secret, base64url, and nothing else", () => {
+    const { key } = phoneKey();
+    expect(pushKeyFrom(key)).toEqual(key);
+    const notOnCurve = Buffer.alloc(65, 1);
+    notOnCurve[0] = 4;
+    for (const bad of [
+      null,
+      "key",
+      [key.p256dh, key.auth],
+      { p256dh: key.p256dh },
+      { ...key, extra: 1 },
+      { ...key, auth: randomBytes(15).toString("base64url") },
+      { ...key, auth: `${key.auth}=` },
+      { ...key, p256dh: notOnCurve.toString("base64url") },
+      { ...key, p256dh: Buffer.from(key.p256dh, "base64url").toString("base64") },
+    ]) {
+      expect(pushKeyFrom(bad)).toBeUndefined();
+    }
+  });
+});
+
+describe("briefOf", () => {
+  const turn = { id: "turn", taskId: "task", messageId: "start" };
+  /** The brief of a finished turn whose reply is `text`, in a routine's run when `routine` names one. */
+  const finished = (text: string, routine?: string) => {
+    const start = { id: "start", role: "person", checkInId: routine ? "routine" : null };
+    const reply = { role: "bot", turnId: "turn", text, file: null };
+    const state = {
+      turn: () => turn,
+      message: () => start,
+      messages: () => [start, { ...reply, turnId: "earlier", text: "An earlier reply." }, reply],
+      checkIn: () => (routine ? { name: routine } : undefined),
+    } as unknown as StateView;
+    const event = { kind: "turn.ended", payload: { turnId: "turn", status: "finished" } };
+    return briefOf(event as unknown as StoredEvent, state, routine ? "routine" : "finished");
+  };
+  const asked = (prompt: string, kind: "question" | "approval" = "question") =>
+    briefOf(
+      { kind: "request.changed", payload: { prompt } } as unknown as StoredEvent,
+      {} as StateView,
+      kind,
+    );
+
+  it("F-697: is a reply's first sentence, plain, and a question's first line, cut to 120 characters", () => {
+    expect(finished("Cleared 14 GB of old transcodes on the media box. Then I tidied up.")).toBe(
+      "Cleared 14 GB of old transcodes on the media box.",
+    );
+    expect(
+      finished("## Done\n\n**Cleared** `14.5 GB`, see [the log](https://example.invalid)."),
+    ).toBe("Done Cleared 14.5 GB, see the log.");
+    expect(finished("Two notes need an answer.", "Morning digest")).toBe(
+      "Morning digest: Two notes need an answer.",
+    );
+    expect(asked("\n  Which route on Saturday?\nThe coast or the hills.")).toBe(
+      "Which route on Saturday?",
+    );
+    const long = finished("word ".repeat(100));
+    expect([...long!]).toHaveLength(BRIEF_MAX_CHARS);
+    expect(long!.endsWith("word…")).toBe(true);
+  });
+
+  it("F-697: is none for an approval, a failure, or a reply with no words", () => {
+    expect(asked("rm -rf ./build", "approval")).toBeUndefined();
+    expect(finished(" \n ")).toBeUndefined();
+    const failed = { kind: "turn.ended", payload: { turnId: "turn", status: "failed" } };
+    expect(briefOf(failed as unknown as StoredEvent, {} as StateView, "failed")).toBeUndefined();
+  });
+});
+
 describe("pushAllowed", () => {
   const at = (hour: number, minute = 0) => ({ hour, minute });
   const paris = { from: at(22), to: at(8), timeZone: "Europe/Paris" };
@@ -386,32 +558,33 @@ describe("pushAllowed", () => {
 });
 
 describe("pushBody", () => {
-  it("holds the six fields alone and cuts a bot name of 10,000 characters to the bound", () => {
+  it("F-697: holds the five fields and, with a key, the brief sealed to it, within the bound", () => {
     const moment = {
       kind: "finished" as const,
       engineId: "e".repeat(36),
       botId: "b".repeat(36),
       taskId: "t".repeat(36),
     };
-    // The longest address, all of it characters JSON escapes.
+    const fields = ["address", "kind", "engineId", "botId", "taskId"];
+    const phone = phoneKey();
+    expect(Object.keys(JSON.parse(pushBody("a", moment, phone.key)))).toEqual(fields);
+    // The longest address, all of it characters JSON escapes, and the longest brief in bytes.
     const address = '"'.repeat(PUSH_ADDRESS_MAX_CHARS);
-    for (const botName of ["x".repeat(10_000), "\u{1f469}‍\u{1f4bb}".repeat(10_000)]) {
-      const body = pushBody(address, { ...moment, botName });
-      expect(Buffer.byteLength(body)).toBeLessThanOrEqual(PUSH_BODY_MAX_BYTES);
-      const parsed = JSON.parse(body) as Record<string, string>;
-      expect(Object.keys(parsed)).toEqual([
-        "address",
-        "kind",
-        "engineId",
-        "botId",
-        "taskId",
-        "botName",
-      ]);
-      expect(parsed.botName!.length).toBeGreaterThan(100);
-      expect(botName.startsWith(parsed.botName!)).toBe(true);
-    }
-    const cleaned = JSON.parse(pushBody("a", { ...moment, botName: " Ada\n‮\u0007 Bot " }));
-    expect(cleaned.botName).toBe("Ada Bot");
+    const brief = briefOf(
+      {
+        kind: "request.changed",
+        payload: { prompt: "\u{1f469}‍\u{1f4bb}".repeat(10_000) },
+      } as never,
+      {} as StateView,
+      "question",
+    )!;
+    const body = pushBody(address, { ...moment, brief }, phone.key);
+    expect(Buffer.byteLength(body)).toBeLessThanOrEqual(PUSH_BODY_MAX_BYTES);
+    const parsed = JSON.parse(body) as Record<string, string>;
+    expect(Object.keys(parsed)).toEqual([...fields, "brief"]);
+    expect(phone.open(parsed.brief!)).toBe(brief);
+    // No key, no brief.
+    expect(Object.keys(JSON.parse(pushBody("a", { ...moment, brief }, null)))).toEqual(fields);
   });
 
   it("takes the sender's address from the environment, https only, and says when one set can't be used", () => {
@@ -467,10 +640,13 @@ describe("pushBody", () => {
       engineId: "e",
       botId: "b",
       taskId: "t",
-      botName: "",
     };
     const targets = (count: number, from = 0) =>
-      Array.from({ length: count }, (_, at) => ({ id: `d${from + at}`, address: `a${from + at}` }));
+      Array.from({ length: count }, (_, at) => ({
+        id: `d${from + at}`,
+        address: `a${from + at}`,
+        key: null,
+      }));
     notifier.notify(targets(PUSH_MAX_IN_FLIGHT), moment);
     while (held.length < PUSH_MAX_IN_FLIGHT) await sleep(5);
     expect(lines).toEqual([]);
@@ -578,7 +754,7 @@ const parsed = (sender: StandInSender) =>
   sender.bodies.map((body) => JSON.parse(body) as Record<string, string>);
 
 describe("notifications to a closed device", () => {
-  it("sends each kind once, with the six fields alone, to a device with an address and no socket", async () => {
+  it("sends each kind once, with the five fields alone and no bot name, to a device with an address and no socket", async () => {
     const sender = await standInSender();
     const { engine, me, lines } = await engineWith([[say("Done"), FAIL, APPROVAL], [QUESTION]], {
       pushUrl: sender.url,
@@ -591,7 +767,6 @@ describe("notifications to a closed device", () => {
       engineId: engine.engineId,
       botId,
       taskId: task,
-      botName: "Ada",
     });
 
     await message(me, taskId);
@@ -609,10 +784,53 @@ describe("notifications to a closed device", () => {
     expect(parsed(sender)[3]).toEqual(expected("question", other));
     await settle();
     expect(sender.bodies).toHaveLength(4);
-    for (const words of ["Done", "Private", "Hi"]) {
+    for (const words of ["Done", "Private", "Hi", "Ada"]) {
       expect(sender.bodies.join("\n")).not.toContain(words);
     }
     expect(lines.join("\n")).not.toContain(ADDRESS);
+  });
+
+  it("F-697: seals each brief to the device's own key, with no word of it nor the bot's name in the body", async () => {
+    const sender = await standInSender();
+    const reply = "Cleared 14 GB of old transcodes on the media box. Then I slept.";
+    const sessions = [[say(reply), FAIL, APPROVAL], [QUESTION]];
+    const { engine, me } = await engineWith(sessions, { pushUrl: sender.url });
+    const { botId, taskId } = await botAndTask(me);
+    const phone = phoneKey();
+    const device = await pairDevice(engine.port, me);
+    await ask(device.peer, "call", "device.push.set", { address: ADDRESS, key: phone.key });
+    await closeDevice(me, device);
+    // A device that gave no key gets the same moments with no brief.
+    await closedDevice(engine.port, me, "keyless-address");
+    const sealed = (index: number) =>
+      parsed(sender).filter((body) => body.address === ADDRESS)[index];
+
+    await message(me, taskId);
+    await sender.received(2);
+    expect(phone.open(sealed(0)!.brief!)).toBe("Cleared 14 GB of old transcodes on the media box.");
+    await message(me, taskId);
+    await message(me, taskId, "request.changed");
+    await message(me, await newTask(me, botId), "request.changed");
+    await sender.received(8);
+    await settle();
+    expect(sender.bodies).toHaveLength(8);
+    expect(sealed(1)).toMatchObject({ kind: "failed" });
+    expect(sealed(2)).toMatchObject({ kind: "approval" });
+    expect(Object.keys(sealed(1)!)).not.toContain("brief");
+    expect(Object.keys(sealed(2)!)).not.toContain("brief");
+    expect(sealed(3)).toMatchObject({ kind: "question" });
+    expect(phone.open(sealed(3)!.brief!)).toBe("Private question?");
+    for (const body of parsed(sender).filter(({ address }) => address !== ADDRESS)) {
+      expect(Object.keys(body)).not.toContain("brief");
+    }
+    const all = sender.bodies.join("\n");
+    for (const word of [
+      ...reply.split(/\W+/).filter((each) => each.length > 3),
+      "Private",
+      "Ada",
+    ]) {
+      expect(all).not.toContain(word);
+    }
   });
 
   it("sends nothing while the device has a socket open, nor with no sender set", async () => {
@@ -730,7 +948,7 @@ describe("notifications to a closed device", () => {
       "question",
       "approval",
     ]);
-    expect(parsed(sender)[0]).toMatchObject({ taskId: replied, botId, botName: "Ada" });
+    expect(parsed(sender)[0]).toMatchObject({ taskId: replied, botId });
     expect(parsed(sender)[2]?.taskId).toBe(asked);
     expect(sender.bodies.join("\n")).not.toContain("Checked");
 

@@ -634,6 +634,14 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE devices ADD COLUMN push_choices_json TEXT;
     `,
   },
+  {
+    version: 34,
+    // The device's key for its notifications' briefs, given with its push address: its P-256
+    // public key and auth secret, base64url, as JSON; null when it gave none.
+    sql: `
+      ALTER TABLE devices ADD COLUMN push_key_json TEXT;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
