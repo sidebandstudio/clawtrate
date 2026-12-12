@@ -4955,7 +4955,7 @@ describe("the iOS app", () => {
   }
 
   it(
-    "on the engine: F-322 F-450: on iPhone, task info lists changed files, opens a workspace file with share actions, and Back restores the chat",
+    "on the engine: F-322 F-450: on iPhone, task info lists changed files, opens a workspace file with share actions, and Back restores the chat; with no files it shows no sort or Refresh",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -4970,6 +4970,22 @@ describe("the iOS app", () => {
       const file = { id: "task-file-row", text: "2026-transcode-cache\\.md, .*" };
       const folder = { id: "task-folder-row", text: "changes, .*" };
       launch({ fresh: true, engine: true });
+      // Heath's main conversation touched no files (#2432).
+      await steps("task-files-none", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${heath}` }, 60_000),
+        tap({ id: `bot-${heath}` }),
+        waitFor({ id: "composer-field" }, 60_000),
+        ...chatAction("Task details"),
+        waitFor({ id: "task-info-details" }),
+        scrollTo({ text: "No files yet" }, "DOWN"),
+        see({ id: "task-folder-row", text: "Heath's workspace, .*" }),
+        notSee({ text: "Sort: .*" }),
+        notSee("Refresh"),
+        notSee({ text: "Checked .*" }),
+      ]);
+      await shoot("task-files-none");
+      launch({ engine: true });
       await steps("task-files", [
         waitFor({ id: "home" }, 120_000),
         waitFor({ id: `bot-${heath}` }, 60_000),
@@ -4981,6 +4997,11 @@ describe("the iOS app", () => {
         waitFor({ id: "task-info-details" }),
         waitFor(file, 60_000),
         see({ text: "Changed" }),
+        see({ text: "Sort: Modified.*" }),
+        see("Refresh"),
+      ]);
+      await shoot("task-files");
+      await steps("task-files-open", [
         scrollTo({ id: "task-folder-row", text: "Heath's workspace, .*" }, "DOWN"),
         tap({ id: "task-folder-row", text: "Heath's workspace, .*" }),
         waitFor(folder, 60_000),
