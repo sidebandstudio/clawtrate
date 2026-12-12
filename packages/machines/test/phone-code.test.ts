@@ -2,7 +2,6 @@
 // that the code is in the one field of `made` and nowhere else.
 import { describe, expect, it } from "vitest";
 import { phoneCode } from "../src/connect.ts";
-import { shownCommands } from "../src/shown.ts";
 import type { Answer, PhoneCodeResult } from "../src/transport.ts";
 import { fakeTransport, stopped } from "./fake.ts";
 import { CODE, EXPIRES, PHONE_HOST, PHONE_PAIR, tailnetName } from "./fixtures.ts";
@@ -18,12 +17,16 @@ const refused = (word: string) => json({ refused: word }, { code: 1 });
 /** The box answers `pair --json` with `pair`, and nothing else is there to run. */
 const box = (pair: Partial<Answer>) => fakeTransport({ run: { [PHONE_PAIR]: pair } });
 
+/** What the transport was given: every call's arguments. */
+const given = (transport: ReturnType<typeof fakeTransport>) =>
+  transport.calls.map((call) => JSON.stringify(call.args));
+
 /** Everything of a result a person or a log could see, but its `code` field. */
 const allBut = (result: PhoneCodeResult) =>
   JSON.stringify(result, (key, value: unknown) => (key === "code" ? undefined : value));
 
 describe("phoneCode", () => {
-  it("makes a code for the box's Tailscale address with the one command shown", async () => {
+  it("makes a code for the box's Tailscale address with its one command", async () => {
     const transport = box(made(PHONE_HOST, { extra: "ignored" }));
     expect(await phoneCode(transport, "studio")).toEqual({
       state: "made",
@@ -36,9 +39,6 @@ describe("phoneCode", () => {
     expect(PHONE_PAIR).toContain("pair --tailscale --json");
     expect(PHONE_PAIR).not.toContain("--host");
     expect(PHONE_PAIR).not.toContain("--here");
-    expect(shownCommands("phone", "studio")).toEqual([
-      `ssh -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o VerifyHostKeyDNS=no -o NoHostAuthenticationForLocalhost=no studio ${PHONE_PAIR}`,
-    ]);
   });
 
   it("passes on the code's id when the engine gives one, and makes the code without it from an older engine", async () => {
@@ -210,10 +210,11 @@ describe("phoneCode", () => {
       json({ code: CODE, host: PHONE_HOST, expiresAt: "soon" }),
       { ...made(PHONE_HOST), code: 255 },
     ]) {
-      const result = await phoneCode(box(loud(pair)), "studio");
+      const transport = box(loud(pair));
+      const result = await phoneCode(transport, "studio");
       states.add(result.state);
       if (result.state === "made") expect(result.code).toBe(CODE);
-      seen.push(allBut(result));
+      seen.push(allBut(result), ...given(transport));
     }
     const bad = await phoneCode(box(made(PHONE_HOST)), "studio; reboot");
     states.add(bad.state);
@@ -228,10 +229,10 @@ describe("phoneCode", () => {
         return answered;
       };
       await phoneCode(during, "studio", { signal: stop.signal });
+      seen.push(...given(during));
     } catch (error) {
       seen.push(String(error), JSON.stringify(error));
     }
-    seen.push(...shownCommands("phone", "studio"));
     expect([...states].sort()).toEqual([
       "bad-name",
       "made",

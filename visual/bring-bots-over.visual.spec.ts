@@ -3,7 +3,7 @@
 // (8), choosing (3) and again later (9), bringing over (4), what came (5) and what stayed behind
 // (6), and the line where a conversation brought over ends (10). The engine's answers are the
 // test's, as its client would give them; every bot and name is made up.
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import type {
   ClawtrateState,
   EngineAgent,
@@ -18,10 +18,11 @@ import {
   openFixture,
   OTTO_DISK,
   picture,
+  settle,
   SIZES,
   type Theme,
 } from "./fixture.ts";
-import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
+import { OPEN, TASK, onEngine, reconnect, type Fixture } from "./link-chips-helpers.ts";
 
 const FIRST = "scene=first-bot&access=admin&accounts=none";
 const OC = "openclaw-0123456789abcdef";
@@ -573,13 +574,42 @@ for (const theme of ["dark", "light"] as const) {
           const opened = await sheet(page, theme, { folder: true });
           const finish = await holdFolderPicker(page);
           await opened.getByRole("button", { name: "Choose folder" }).click();
-          await connection(page, "reconnecting");
+          await reconnect(page, "dropped");
           await finish();
-          await connection(page, "connected");
+          // The first run it was opened from stays under it, from the drop until the bots are
+          // read again, rather than opening again on top (#2416).
+          await stays(page);
+          await reconnect(page, "greeted");
+          await stays(page);
+          await reconnect(page, "read");
           await expect(opened.getByTestId("bring-folder-note")).toHaveText(
             "That folder wasn't checked because the connection changed. Choose it again.",
           );
           expect(await chosenPaths(page)).toEqual([]);
+          await settle(page);
+          const onTop = await opened.evaluate((sheet) => {
+            const box = sheet.getBoundingClientRect();
+            const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+            return sheet.contains(hit);
+          });
+          expect(onTop).toBe(true);
+          await picture(page, name("folder-interrupted"));
+        });
+
+        test("the Welcome stays while the connection comes back, and is still the first run", async ({
+          page,
+        }) => {
+          const shown = await firstRun(page, theme);
+          await reconnect(page, "dropped");
+          await stays(page);
+          await expect(shown.getByRole("heading", { name: "What your bots run on" })).toBeVisible();
+          await picture(page, name("welcome-reconnecting"));
+          await reconnect(page, "greeted");
+          await stays(page);
+          await shown.getByRole("button", { name: "Make a new bot" }).click();
+          await expect(
+            page.getByTestId("new-bot").getByRole("heading", { name: "Make your first bot" }),
+          ).toBeVisible();
         });
 
         const typedSheet = async (page: Page, answer: Record<string, unknown>) => {
@@ -848,14 +878,10 @@ async function onTheMachine(page: Page) {
 }
 
 /** The connection to the same engine, dropped or back. */
-async function connection(page: Page, status: "connected" | "reconnecting") {
-  await page.evaluate((status) => {
-    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
-    clawtrateFixture.setState((state) => ({
-      ...state,
-      connection: { ...state.connection, status },
-    }));
-  }, status);
+/** The first run is still open, drawn after the last change to the connection. */
+async function stays(page: Page) {
+  await settle(page);
+  await expect(page.getByTestId("first-run")).toHaveCount(1);
 }
 
 test.describe("Bring your bots over, on a machine set up from the first run", () => {
@@ -873,6 +899,23 @@ test.describe("Bring your bots over, on a machine set up from the first run", ()
     await onTheMachine(page);
     await expect(shown.getByTestId("bring-found")).toContainText("Found 4 in OpenClaw on homelab");
     await expect(shown.locator('[data-variant="primary"]')).toHaveText("Bring them over");
+    // Rule 24: a card of more than one line starts level with its icon's top. The faces and Bring
+    // them over sit on the title's line, and the line under it.
+    const found = shown.getByTestId("bring-found");
+    const middle = async (target: Locator) => {
+      const { y, height } = (await target.boundingBox())!;
+      return y + height / 2;
+    };
+    const title = found.locator(".fr-name");
+    const { y: titleTop } = (await title.boundingBox())!;
+    const titleLine =
+      titleTop +
+      (await title.evaluate((element) => parseFloat(getComputedStyle(element).lineHeight))) / 2;
+    expect(Math.abs((await middle(found.locator(".bring-stack"))) - titleLine)).toBeLessThan(1);
+    expect(
+      Math.abs((await middle(found.getByRole("button", { name: "Bring them over" }))) - titleLine),
+    ).toBeLessThan(1);
+    expect((await found.locator(".fr-line").boundingBox())!.y).toBeGreaterThan(titleTop + 20);
     await picture(page, "bring-bots-over-machine-connected-dark-1440.png");
   });
 
@@ -906,13 +949,14 @@ test.describe("Bring your bots over, on a machine set up from the first run", ()
     const shown = await firstRun(page, "dark", { homes: "refused", hermes: false });
     await expect(shown.getByTestId("bring-found")).toHaveCount(0);
     // The same engine, back after a drop, answers this time.
-    await connection(page, "reconnecting");
+    await reconnect(page, "dropped");
     await answers(page, {
       importHomes: homes(false),
       importPreview: { [OC]: { product: "openclaw", bots: FOUR } },
     });
     await expect(shown.getByTestId("bring-found")).toHaveCount(0);
-    await connection(page, "connected");
+    await reconnect(page, "greeted");
+    await reconnect(page, "read");
     await expect(shown.getByTestId("bring-found")).toContainText("Found 4 in OpenClaw");
   });
 });

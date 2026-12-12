@@ -181,8 +181,9 @@ describe("F-488 every kind of 8.1 has its words, its kind and its outcome", () =
       },
     );
     expect(words(c)).toBe("Ran du");
+    // The detail does not name the program again: "Ran du -sh /srv/media/*" (#2470).
     expect(line(c)).toMatchObject({
-      detail: "du -sh /srv/media/*",
+      detail: "-sh /srv/media/*",
       mono: true,
       exit: "",
       outcome: "done",

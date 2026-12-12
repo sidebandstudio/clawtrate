@@ -16,8 +16,11 @@
   --presence-surface: var(--bg-bubble);
 }
 
+/* A reply the run draws after its card (`RunReply`) is a turn of its own: as far from it as one
+   history draws. */
 .card + .msg,
-.msg + .card {
+.msg + .card,
+.card + .turn[data-role="assistant"] {
   margin-top: 8px;
 }
 
@@ -391,6 +394,11 @@
 
 .messaged > summary:hover {
   background: var(--bg-hover);
+}
+
+/* A routine's message: "Routine" in the place of who sent it. */
+.messaged[data-target="routine"] > summary {
+  grid-template-columns: auto minmax(0, 1fr) auto 12px;
 }
 
 .messaged-verb {
@@ -1260,6 +1268,10 @@
     gap: 0 8px;
     padding-top: 8px;
     padding-bottom: 8px;
+  }
+
+  .messaged[data-target="routine"] > summary {
+    grid-template-columns: minmax(0, 1fr) auto 12px;
   }
 
   .messaged-verb,
