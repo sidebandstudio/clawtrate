@@ -598,7 +598,7 @@ describe("the app started again on a machine it was using", () => {
     await closed;
   });
 
-  it("F-287 keeps a task Search only looks at from taking the held chat's place", async () => {
+  it("F-287 keeps a result Search previews from taking the held chat's place, and keeps one accepted", async () => {
     const local = await thisMac();
     const box = await engineBox();
     await seedBox(box.owner);
@@ -625,11 +625,35 @@ describe("the app started again on a machine it was using", () => {
     expect(again.client.state.connection.saved).toMatchObject({ tasks: [key] });
     bots.resolve();
     await until(again.client.store, (state) => Boolean(state.discovery.botsRead));
+    // Cancelled: the kept chat stays the held one.
     await window.apply({ type: "closeSession", key: other });
     expect(again.client.state.connection.saved).toMatchObject({ tasks: [key] });
     expect(words(again.client.state, key)).toEqual([QUESTION, "Hi"]);
     history.resolve();
     await until(again.client.store, (state) => state.connection.saved === undefined);
+    await again.close();
+    let view = await savedViews(kept.views, kept.box).load({
+      kind: "machine",
+      device: await deviceOf(kept),
+    });
+    expect(view!.selected).toBe(key);
+    // Accepted: Search's preview, then the chat's own open of it, the last one left. It is the
+    // window's open task, and the one kept as open.
+    const later = await host(local, kept, fake.transport);
+    const shown = later.session({});
+    await shown.apply({ type: "openSession", key });
+    await until(later.client.store, (state) => state.connection.saved === undefined);
+    await shown.apply({ type: "openSession", key: other, preview: true });
+    await shown.apply({ type: "openSession", key: other });
+    await shown.apply({ type: "closeSession", key });
+    await until(later.client.store, (state) => state.transcripts[other]?.status === "ready");
+    await later.close();
+    view = await savedViews(kept.views, kept.box).load({
+      kind: "machine",
+      device: await deviceOf(kept),
+    });
+    expect(view!.selected).toBe(other);
+    expect(view!.chat!.sessionKey).toBe(other);
   });
 
   it("F-287 lets the held chat go once no window has it open", async () => {
