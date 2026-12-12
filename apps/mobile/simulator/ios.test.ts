@@ -105,7 +105,7 @@ import {
 import { scriptedPicture } from "../../../tools/dev-gateway/src/scripted-images.ts";
 import { trailMap } from "../../../tools/dev-gateway/src/seed-files.ts";
 import { LOOKED_AT_TEXT } from "../../../tools/dev-gateway/src/scenarios.ts";
-import { MAIN_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
+import { MAIN_BOT, SHELL_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { TASKS_FAILED } from "../src/lists.ts";
 import { SAMPLE_REPLY } from "../src/sample-bots.ts";
@@ -1386,6 +1386,60 @@ describe("the iOS app", () => {
       await until("Show all has the whole message", async () => pasteboard() === message);
     } finally {
       await gatewayCall("sessions.delete", { key: long.key, deleteTranscript: true });
+    }
+  });
+
+  // On the engine a step carries no time, so only a gateway's commands can be told apart from the check.
+  it("F-448: on iPhone, an empty file list says commands ran since it was checked, with Refresh and no sort", async ({
+    annotate,
+  }) => {
+    await firstRun(SHELL_BOT, annotate);
+    const task = await gatewayTask(SHELL_BOT, "Commands since");
+    const approver = await operator("Clawtrate commands check", ["operator.approvals"]);
+    onTestFinished(() => approver.close());
+    try {
+      await steps("files-command-before", [
+        ...openBotTasks(SHELL_BOT),
+        waitFor({ id: `bot-tasks-${SHELL_BOT}` }, 20_000),
+        waitFor({ id: `task-${lit(task.key)}` }, 60_000),
+        tap({ id: `task-${lit(task.key)}` }),
+        waitFor({ id: "composer-field" }, 60_000),
+        ...chatAction("Task details"),
+        waitFor({ id: "task-info-details" }),
+        waitFor("No files yet", 60_000),
+        notSee("Refresh"),
+      ]);
+      // The scripted model's command, sent while Task info is open: its list was checked before.
+      await gatewayCall("chat.send", {
+        sessionKey: task.key,
+        message: "#exit-code",
+        idempotencyKey: task.key,
+      });
+      const asked = await approver.waitFor(
+        "the command's approval request",
+        (event) => event.event === "exec.approval.requested",
+        120_000,
+      );
+      await approver.request("exec.approval.resolve", {
+        id: (asked.payload as { id: string }).id,
+        decision: "allow-once",
+      });
+      await steps("files-command", [
+        waitFor({ text: "Commands ran since then.*" }, 120_000),
+        see("No files yet"),
+        see("Refresh"),
+        notSee({ text: "Sort: .*" }),
+      ]);
+      await shoot("task-files-command");
+      await steps("files-command-home", [
+        tap({ id: "back", text: "Back to chat" }),
+        tap({ id: "back" }),
+        waitFor({ id: `bot-tasks-${SHELL_BOT}` }, 20_000),
+        ...backToBots(),
+        waitFor({ id: "home" }, 20_000),
+      ]);
+    } finally {
+      await gatewayCall("sessions.delete", { key: task.key, deleteTranscript: true });
     }
   });
 
@@ -3942,7 +3996,7 @@ describe("the iOS app", () => {
   }
 
   it(
-    "on the engine: F-322 F-450: on iPhone, task info lists changed files, sorts them from a menu, opens a workspace file with share actions, and Back restores the chat; with no files it shows no sort, and Refresh only once commands ran",
+    "on the engine: F-322 F-450: on iPhone, task info lists changed files, sorts them from a menu, opens a workspace file with share actions, and Back restores the chat; with no files it shows no sort or Refresh",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -4025,36 +4079,6 @@ describe("the iOS app", () => {
         ...backToBots(),
         waitFor({ id: "home" }),
       ]);
-      // Fennel's turns run commands and touch no file: sent while Task info is open, one leaves the
-      // list empty with its check older than the commands.
-      const [fennel] = await engineBots(engine.url, engine.credential, ["Fennel"], ENGINE_READER);
-      await engineFile(
-        engine.url,
-        engine.credential,
-        fennel!,
-        "memory/notes.md",
-        "Water the beds.",
-      );
-      const quiet = await engineNewTask(engine.url, engine.credential, fennel!, "Read the notes");
-      await steps("task-files-command-before", [
-        ...openBotTasks(fennel!),
-        waitFor({ id: `bot-tasks-${fennel}` }, 20_000),
-        waitFor({ id: `task-${lit(quiet)}` }, 60_000),
-        tap({ id: `task-${lit(quiet)}` }),
-        waitFor({ id: "composer-field" }, 60_000),
-        ...chatAction("Task details"),
-        waitFor({ id: "task-info-details" }),
-        waitFor("No files yet", 60_000),
-        notSee("Refresh"),
-      ]);
-      await engineSend(engine.url, engine.credential, quiet, "Read me notes.md.");
-      await steps("task-files-command", [
-        waitFor({ text: "Commands ran since then.*" }, 120_000),
-        see("No files yet"),
-        see("Refresh"),
-        notSee({ text: "Sort: .*" }),
-      ]);
-      await shoot("task-files-command");
     },
   );
 
