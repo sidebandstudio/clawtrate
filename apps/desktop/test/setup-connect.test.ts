@@ -614,6 +614,22 @@ describe("Connect on this computer", () => {
     h.client.stop();
   });
 
+  it("F-492: Connect on this Mac says the gateway didn't finish after a minted code was sent", async () => {
+    const h = harness();
+    const reply = h.gateway.connectReply;
+    h.gateway.connectReply = (params, url) => {
+      h.gateway.dropAll();
+      return reply(params, url);
+    };
+    await h.client.start();
+    await h.setup.look();
+    await h.setup.connect();
+    await until(() => h.setup.current.phase === "failed");
+    expect(minted(h.requests)).toHaveLength(1);
+    expect(h.gateway.connects).toHaveLength(1);
+    expect(h.setup.current.failure?.kind).toBe("unanswered");
+  });
+
   it("a saved pairing's Connect that nothing answers yet keeps retrying, and connects once the gateway answers", async () => {
     const gateway = new FakeGateway();
     gateway.connectReply = () => ({

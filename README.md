@@ -56,7 +56,7 @@ In **Settings** → **Updates**, choose **Check for Updates**, **Download** and 
 
 Work in progress, not yet in the Mac beta:
 
-- Connecting to another computer over SSH. Choosing **Another computer** directs you to **Use Advanced**.
+- Connecting to another computer over SSH. For now, **Another computer** opens the address and token form.
 - Per-bot tool permissions to allow, ask or never run individual tools, separate from command approval files in **Settings** → **Machines**.
 - Per-bot browser watching through the Computer plugin in a published beta, and taking control of a bot's browser.
 - Claude subscription sign-in with a pasted setup token.

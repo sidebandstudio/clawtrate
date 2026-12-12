@@ -157,6 +157,33 @@ export function CommandLine({ command, label }: { command: string; label: string
   );
 }
 
+export function ApprovalNote({ note, command }: { note: string | null; command: string | null }) {
+  const id = useId();
+  if (!note) return null;
+  const profile = command?.startsWith("openclaw devices ");
+  const [before, after] = PROFILE_LINE.split("--profile <name>");
+  return (
+    <>
+      <p className="approve-note">
+        {note}
+        {profile && (
+          <>
+            {" "}
+            <InfoTip id={id} about="OpenClaw profiles" describes={false} />
+          </>
+        )}
+      </p>
+      {profile && (
+        <InfoCard id={id}>
+          {before}
+          <span style={{ whiteSpace: "nowrap" }}>{"--profile <name>"}</span>
+          {after}
+        </InfoCard>
+      )}
+    </>
+  );
+}
+
 function Countdown({ until }: { until: number | null }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -446,7 +473,7 @@ function PairingPanel({
           </p>
         </div>
       )}
-      {pairing.approveNote && <p className="approve-note">{pairing.approveNote}</p>}
+      <ApprovalNote note={pairing.approveNote} command={pairing.approveCommand} />
       <CommandLine command={pairing.approveCommand} label="Copy approve command" />
       <SetupSteps
         connection={connection}

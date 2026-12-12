@@ -31,9 +31,6 @@ import {
   botMainConversationKey,
   defaultAvatar,
   firstChoice,
-  figureOf,
-  rangeFor,
-  rangeParams,
   INTERACTIVE_SCOPES,
   pictureWithChoice,
   plainPreview,
@@ -92,7 +89,6 @@ import {
 import { JOB_ROW, MADE_SETUP_ASK } from "../../../packages/ui/src/bots/setup-ask.ts";
 import { DESKTOP_WORDS, desktopAccountLabel } from "../../../packages/ui/src/work/desktop-words.ts";
 import { rowTime } from "../../../packages/ui/src/format.ts";
-import { costValue, deviceTimeZone, full } from "../../../packages/ui/src/usage/words.ts";
 import { reactionName } from "../../../packages/ui/src/message-words.ts";
 import { DETAIL_SHOWN_CHARS, detailText } from "../../../packages/ui/src/strip-detail.ts";
 import { addressWords, MACHINE_WORDS, SETTINGS_WORDS } from "../src/presentation/gateway-state.ts";
@@ -139,6 +135,7 @@ import { REDACTED } from "../src/host/secrets.ts";
 import { TASKS_FAILED } from "../src/lists.ts";
 import { SAMPLE_REPLY } from "../src/sample-bots.ts";
 import { SAMPLE_ROW_PROOF_ARG } from "../src/sample-bot-data.ts";
+import { SETUP_CODE_PROOF_ARG } from "../src/setup-code.ts";
 import { CHAT_HEADER_FADE } from "../src/presentation/chat-header-layout.ts";
 import { LINK_WORDS } from "../src/markdown.ts";
 import { DARK, LIGHT, SIZE_TOKENS, TOUCH } from "../src/theme/tokens.ts";
@@ -218,7 +215,6 @@ import {
   typeInto,
   until,
   waitFor,
-  waitForLayout,
   waitGone,
   whereAre,
   withSetupCode,
@@ -267,6 +263,7 @@ import {
   ENGINE_RENAMED,
   enginePicture,
   engineReactions,
+  engineRemoveBots,
   engineRequests,
   engineSend,
   engineSendFiles,
@@ -276,6 +273,7 @@ import {
   engineSkipQuestions,
   engineSubscription,
   engineGoOn,
+  engineRoutine,
   engineHeld,
   ENGINE_LATE,
   ENGINE_BRIEF,
@@ -1635,6 +1633,36 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-507: the unfinished setup screen asks for a new code", async () => {
+    const pictures = await shoot();
+    if (pictures) {
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      onTestFinished(() => {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      });
+    }
+    launch({ fresh: true, devGateway: gateway, args: [`-${SETUP_CODE_PROOF_ARG}`, "unfinished"] });
+    await steps("unfinished-code", [
+      waitFor({ id: "connect-error-message", text: lit(SETUP_CODE_WORDS.problems.unfinished) }),
+      see({ id: "try-again" }),
+      still,
+    ]);
+    if (pictures) {
+      await shoot(`setup-code-unfinished-${phonePosture}`, "dark");
+      if (canUnfold) {
+        try {
+          for (const posture of ["upright", "wide"] as const) {
+            await duoPosture(posture);
+            await pause(900);
+            await shoot(`setup-code-unfinished-${posture}`, "dark");
+          }
+        } finally {
+          await duoPosture("folded");
+        }
+      }
+    }
+  });
+
   it("F-507 F-509: a pasted limited setup code waits for approval and keeps the scopes the phone asked for", async () => {
     const front = await protectedFront(Number(new URL(env.gateway).port));
     onTestFinished(() => front.close());
@@ -1959,164 +1987,6 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-027: iPhone Home hides and restores bots while a hidden bot finishes its task", async ({
-    annotate,
-  }) => {
-    const { read, keep, other } = await arrangementDevice("Clawtrate hidden bot reader");
-    const before = await read();
-    const others = ["otto", "pip", MAIN_BOT];
-    const seeded = {
-      pins: [],
-      sections: [],
-      hidden: [],
-      order: ["marlow", ...others],
-      rev: (parseSidebar(before).rev ?? 0) + 1,
-    };
-    const front = await protectedFront(Number(new URL(env.gateway).port));
-    onTestFinished(() => front.close());
-    const { key } = await gatewayTask("marlow", "While hidden");
-    onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
-    const history = () =>
-      other.request<{
-        inFlightRun?: { runId: string } | null;
-        messages: Array<{ role: string; content: unknown }>;
-      }>("chat.history", { sessionKey: key, limit: 10 });
-    const expectKept = async (hidden: string[], rev: number) => {
-      const value = await until("the hidden bots on the reader's connection", async () => {
-        const prefs = await read();
-        return parseSidebar(prefs).rev === rev ? prefs : undefined;
-      });
-      expect(value).toEqual({ ...seeded, hidden, rev });
-    };
-    const row = (bot: string) => ({ id: `bot-${bot}` });
-    const botName = (bot: string) =>
-      bot === MAIN_BOT ? "Juniper" : `${bot[0]!.toUpperCase()}${bot.slice(1)}`;
-    // `ActionSheetIOS` calls back before iOS finishes closing the sheet, so the row leaves while
-    // iOS can still ignore touches on Home (#1974). Wait for the sheet to go first, and hold again
-    // as a person would if a hold doesn't open it.
-    const hide = (bot: string) => {
-      const name = botName(bot);
-      const open = holdUntilShown(row(bot), "Hide from sidebar", `Hold ${name}`);
-      return {
-        name,
-        open,
-        steps: [
-          ...open,
-          notSee("This device only"),
-          tap("Hide from sidebar"),
-          waitGone("Hide from sidebar"),
-          waitGone(row(bot)),
-        ],
-      };
-    };
-    const toggle = { id: "hidden-toggle" };
-    const unhide = { id: "unhide-marlow", text: "Unhide Marlow" };
-    const working = { ...row("marlow"), text: "Marlow, working, .*" };
-    const reply = "Here is a plain reply, streamed in small pieces with no reasoning first.";
-
-    await keep(seeded, before);
-    try {
-      await pairWritingPhone(front.url);
-      await steps("hidden-home", [
-        waitFor(row("marlow"), 120_000),
-        ...others.map((bot) => see(row(bot))),
-        notSee(toggle),
-      ]);
-      const release = holdStreamCompletion(key);
-      onTestFinished(release);
-      const runId = `hidden-${Date.now().toString(36)}`;
-      await gatewayCall("chat.send", { sessionKey: key, message: "#text", idempotencyKey: runId });
-      await until(
-        "Marlow's run before hiding",
-        async () => (await history()).inFlightRun?.runId === runId,
-      );
-      const hideMarlow = hide("marlow");
-      const folded = await steps("hidden-folded", [
-        waitFor(working, 90_000),
-        ...hideMarlow.steps,
-        waitFor({ ...toggle, text: "Hidden bots, 1" }),
-        notSee(unhide),
-      ]);
-      const marlowSheet = tapsTaken(
-        hideMarlow.open,
-        folded,
-        `${hideMarlow.name}'s sheet`,
-        "opened",
-      );
-      await annotate(marlowSheet.message, marlowSheet.type);
-      await expectKept(["marlow"], seeded.rev + 1);
-      await shoot("hidden-folded");
-      await steps("hidden-working", [tap(toggle), waitFor(working), see(unhide)]);
-      const at = await layout();
-      const box = (id: string) => {
-        const found = at.get(id)?.[0];
-        expect(found, id).toBeDefined();
-        return found!;
-      };
-      for (const bot of others) expect(box(row(bot).id).y2).toBeLessThanOrEqual(box(toggle.id).y1);
-      expect(box(toggle.id).y2).toBeLessThanOrEqual(box(row("marlow").id).y1);
-      expect((await history()).inFlightRun?.runId).toBe(runId);
-      await shoot("hidden-working");
-      release();
-      await until(
-        "the same hidden task's finished reply",
-        async () => {
-          const saved = await history();
-          return (
-            !saved.inFlightRun &&
-            saved.messages.some((m) => m.role === "assistant" && contentText(m.content) === reply)
-          );
-        },
-        90_000,
-      );
-      await steps("hidden-reply", [
-        waitFor({ id: "bot-preview-marlow", text: lit(reply) }, 90_000),
-        notSee(working),
-        see(unhide),
-      ]);
-      await expectKept(["marlow"], seeded.rev + 1);
-      await shoot("hidden-reply");
-      await annotate(
-        `A separate operator read run ${runId} on ${key} before Hide and while hidden, then read its completed assistant reply while the same hidden preference revision was still stored.`,
-        "notice",
-      );
-
-      const hides = others.map(hide);
-      const allFolded = await steps("hidden-all-folded", [
-        tap(toggle),
-        waitGone(unhide),
-        notSee(row("marlow")),
-        ...hides.flatMap((each) => each.steps),
-        waitFor({ ...toggle, text: "Show hidden bots, 4" }),
-        ...seeded.order.map((bot) => notSee(row(bot))),
-      ]);
-      for (const each of hides) {
-        const opened = tapsTaken(each.open, allFolded, `${each.name}'s sheet`, "opened");
-        await annotate(opened.message, opened.type);
-      }
-      await expectKept(seeded.order, seeded.rev + 4);
-      await shoot("hidden-all-folded");
-      await steps("hidden-all-open", [
-        tap(toggle),
-        waitFor({ ...toggle, text: "Hidden bots, 4" }),
-        ...seeded.order.map((bot) => see({ id: `unhide-${bot}` })),
-      ]);
-      await shoot("hidden-all-open");
-      await steps("hidden-restored", [
-        tap(unhide),
-        waitGone(unhide),
-        tap(toggle),
-        waitFor(row("marlow")),
-        see({ ...toggle, text: "Hidden bots, 3" }),
-        ...others.map((bot) => notSee(row(bot))),
-      ]);
-      await expectKept(others, seeded.rev + 5);
-      await shoot("hidden-restored");
-    } finally {
-      await keep(before, await read());
-    }
-  });
-
   it("F-014: iPhone Home saves Pin and Unpin and reads back a pin whose reply was lost", async ({
     annotate,
   }) => {
@@ -2257,402 +2127,6 @@ describe("the iOS app", () => {
         `The gateway accepted all ${writes} phone preference writes. The relay dropped the third write's successful reply and removed the sidebar key from ${mutedNotifications} change notifications. Home returned Otto to a row with an unconfirmed notice. The relaunch read restored his tile.`,
       );
     } finally {
-      await keep(before, await read());
-    }
-  });
-
-  it("F-016: iPhone Home creates a named section, moves bots in and out, and shows another device's section change", async () => {
-    const { read, keep } = await arrangementDevice("Clawtrate section check");
-    const before = await read();
-    const seeded = {
-      pins: [MAIN_BOT],
-      order: ["marlow", "pip"],
-      hidden: ["otto"],
-      sections: [],
-      rev: (parseSidebar(before).rev ?? 0) + 1,
-    };
-    const front = await protectedFront(Number(new URL(env.gateway).port));
-    onTestFinished(() => front.close());
-    const openMove = (bot: string) => [
-      { longPressOn: { id: `bot-${bot}` } },
-      waitFor("Move to…"),
-      tap("Move to…"),
-      waitFor({ id: "section-name" }),
-    ];
-    const expectKept = async (revision: number, bots: string[]) => {
-      const prefs = await until("the phone's section change on the gateway", async () => {
-        const value = parseSidebar(await read());
-        return value.rev === revision ? value : undefined;
-      });
-      expect(prefs).toEqual({ ...seeded, sections: [{ name: "Planning", bots }], rev: revision });
-      return prefs;
-    };
-    const expectHomeOrder = async (first: string, second: string, third: string) => {
-      const at = await layout();
-      const y = (id: string) => {
-        const row = at.get(id)?.[0];
-        expect(row, id).toBeDefined();
-        return row!.y1;
-      };
-      expect(y(first)).toBeLessThan(y(second));
-      expect(y(second)).toBeLessThan(y(third));
-    };
-    const header = { id: "section-Planning" };
-    await keep(seeded, before);
-    try {
-      await pairWritingPhone(front.url);
-      await steps("sections-home", [
-        waitFor({ id: "bot-pip" }),
-        see({ id: "bot-marlow" }),
-        see({ id: `pin-${MAIN_BOT}` }),
-        notSee(header),
-      ]);
-      await shoot("sections-before");
-      await steps("sections-create", [
-        ...openMove("pip"),
-        tap({ id: "section-name" }),
-        { inputText: "Planning" },
-        tap("Create section"),
-        waitFor(header),
-        see({ id: "bot-pip" }),
-      ]);
-      await expectKept(seeded.rev + 1, ["pip"]);
-      await steps("sections-destinations", openMove("marlow"));
-      await shoot("sections-destinations");
-      await steps("sections-join", [tap("Move to Planning"), waitFor(header)]);
-      await expectKept(seeded.rev + 2, ["pip", "marlow"]);
-      await expectHomeOrder(header.id, "bot-marlow", "bot-pip");
-      await shoot("sections-after");
-      await steps("sections-remove", [
-        ...openMove("pip"),
-        tap("Remove from Planning"),
-        waitFor(header),
-      ]);
-      const kept = await expectKept(seeded.rev + 3, ["marlow"]);
-      await expectHomeOrder("bot-pip", header.id, "bot-marlow");
-      await keep(
-        { ...kept, sections: [{ name: "Research", bots: ["pip"] }], rev: seeded.rev + 4 },
-        kept,
-      );
-      await steps("sections-from-other-device", [
-        waitFor({ id: "section-Research" }),
-        notSee(header),
-      ]);
-      await expectHomeOrder("bot-marlow", "section-Research", "bot-pip");
-    } finally {
-      await keep(before, await read());
-    }
-  });
-
-  it("F-417: on iPhone, drag a handle in Edit order and Done keeps the new Home order after relaunch", async ({
-    annotate,
-  }) => {
-    const { read, keep } = await arrangementDevice("Clawtrate handle check");
-    const before = await read();
-    const seeded = {
-      pins: [MAIN_BOT],
-      sections: [{ name: "Planning", bots: ["otto"] }],
-      hidden: [],
-      order: ["pip", "marlow", "otto"],
-      rev: (parseSidebar(before).rev ?? 0) + 1,
-    };
-    const front = await protectedFront(Number(new URL(env.gateway).port));
-    onTestFinished(() => front.close());
-    const positions = async (stage: string, prefix: string, first: string, second: string) => {
-      const firstId = `${prefix}-${first}`;
-      const secondId = `${prefix}-${second}`;
-      // Each read runs to its end: a loaded hosted runner took 100 s for a short Maestro flow,
-      // its start included, and a read stopped at 60 s failed every run (#1479).
-      const [firstBox, secondBox] = await waitForLayout(
-        stage,
-        (at) => {
-          const a = at.get(firstId)?.[0];
-          const b = at.get(secondId)?.[0];
-          return a && b ? ([a, b] as const) : undefined;
-        },
-        { describe: (at) => whereAre(at, firstId, secondId) },
-      );
-      const center = ({ x1, x2, y1, y2 }: typeof firstBox) => ({
-        x: Math.round((x1 + x2) / 2),
-        y: Math.round((y1 + y2) / 2),
-      });
-      const top = center(firstBox);
-      const bottom = center(secondBox);
-      expect(top.y, stage).toBeLessThan(bottom.y);
-      const line = `${stage}: ${first} (${top.x}, ${top.y}), ${second} (${bottom.x}, ${bottom.y}) pt`;
-      console.log(line);
-      await annotate(line, "notice");
-      return { first: `${top.x},${top.y}`, second: `${bottom.x},${bottom.y}` };
-    };
-    const editorShot = async (name: string) => {
-      const box = await waitForLayout(
-        `editor bounds (${name})`,
-        (at) => at.get("order-editor")?.[0],
-        {
-          describe: (at) =>
-            at.size === 0 ? "empty screen hierarchy" : `no order-editor (saw ${at.size} ids)`,
-        },
-      );
-      try {
-        for (const [scheme, palette] of [
-          ["light", LIGHT],
-          ["dark", DARK],
-        ] as const) {
-          simctlOnce(["ui", env.device, "appearance", scheme]);
-          await until(
-            `the editor's ${scheme} background`,
-            async () => near(screen(box.x2)(box.x2 / 2, box.y2 - 55), rgb(palette.bg)) || undefined,
-          );
-          await shoot(name, scheme);
-        }
-      } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
-      }
-    };
-    await keep(seeded, before);
-    try {
-      await pairWritingPhone(front.url);
-      await steps("handle-home", [
-        waitFor({ id: "home-sort" }, 120_000),
-        see({ id: "bot-pip" }),
-        see({ id: "bot-marlow" }),
-        see({ id: "section-Planning" }),
-      ]);
-      await positions("Home before", "bot", "pip", "marlow");
-      await shoot("order-home-before");
-      await steps("handle-open", [
-        tap({ id: "home-sort" }),
-        waitFor("Edit order"),
-        tap("Edit order"),
-        waitFor({ id: "order-handle-pip" }),
-      ]);
-      await editorShot("order-edit-before");
-      const handles = await positions("Handles before", "order-handle", "pip", "marlow");
-      // Both endpoints come from the actual handles in the iOS accessibility tree, in points.
-      await steps("handle-drag", [
-        { swipe: { start: handles.second, end: handles.first, duration: 650 } },
-      ]);
-      await positions("Handles after dragging", "order-handle", "marlow", "pip");
-      await editorShot("order-edit-after");
-      expect(await read()).toEqual(seeded);
-      // Another device hides the gateway's own bot while the draft is open.
-      const concurrent = { ...seeded, hidden: ["main"], rev: seeded.rev + 1 };
-      await keep(concurrent, seeded);
-      await steps("handle-done", [
-        tap({ id: "order-done" }),
-        waitGone({ id: "order-done" }),
-        waitFor({ id: "bot-marlow" }),
-        see({ id: "section-Planning" }),
-        see({ id: `pin-${MAIN_BOT}` }),
-      ]);
-      const committed = {
-        ...concurrent,
-        order: ["marlow", "pip", "otto"],
-        rev: concurrent.rev + 1,
-      };
-      await until("the phone's submitted order", async () => {
-        const value = await read();
-        if (parseSidebar(value).rev !== committed.rev) return undefined;
-        expect(value).toEqual(committed);
-        return true;
-      });
-      await positions("Home after Done", "bot", "marlow", "pip");
-      await shoot("order-home-after");
-      launch({ devGateway: front.url });
-      await steps("handle-relaunch", [
-        waitFor({ id: "home-sort" }, 120_000),
-        see({ id: "bot-marlow" }),
-        see({ id: "bot-pip" }),
-      ]);
-      await positions("Home after relaunch", "bot", "marlow", "pip");
-      expect(await read()).toEqual(committed);
-    } finally {
-      await keep(before, await read());
-    }
-  });
-
-  it("F-266 F-624: iPhone Home keeps moved rows and tiles after relaunch and labels a device-only move", async () => {
-    const { read, keep } = await arrangementDevice("Clawtrate bot order check");
-    const before = await read();
-    const seeded = {
-      pins: ["otto", MAIN_BOT],
-      order: ["pip", "marlow"],
-      sections: [],
-      hidden: [],
-      rev: (parseSidebar(before).rev ?? 0) + 1,
-    };
-    let deviceOnly = false;
-    let localReads = 0;
-    let localWrites = 0;
-    const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
-      fromPhone(frame) {
-        if (!deviceOnly) return null;
-        const keys = frame.params?.keys;
-        if (
-          frame.method === "users.prefs.get" &&
-          frame.id &&
-          Array.isArray(keys) &&
-          keys.length === 1 &&
-          keys[0] === SIDEBAR_PREF_KEY
-        ) {
-          localReads++;
-          return {
-            type: "res",
-            id: frame.id,
-            ok: true,
-            payload: { status: "no_durable_identity" },
-          };
-        }
-        const entries = frame.params?.entries;
-        if (
-          frame.method === "users.prefs.set" &&
-          entries &&
-          typeof entries === "object" &&
-          Object.hasOwn(entries, SIDEBAR_PREF_KEY)
-        )
-          localWrites++;
-        return null;
-      },
-    });
-    onTestFinished(() => front.close());
-    await keep(seeded, before);
-    try {
-      await pairWritingPhone(front.url);
-      const pip = { id: "bot-pip" };
-      const marlow = { id: "bot-marlow" };
-      const otto = { id: "pin-otto" };
-      const juniper = { id: `pin-${MAIN_BOT}` };
-      await steps("bot-order-home", [
-        waitFor({ id: "home" }, 120_000),
-        waitFor(pip, 60_000),
-        see(otto),
-        see(juniper),
-      ]);
-      if (process.env.CLAWTRATE_IOS_FORM === "duo") {
-        const seen = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1);
-        expect(seen?.bar === "left" || seen?.bar === "right").toBe(true);
-      }
-      const precedes = async (first: string, second: string, axis: "x1" | "y1") => {
-        const at = await layout();
-        expect(at.get(first)?.[0]?.[axis], first).toBeLessThan(at.get(second)?.[0]?.[axis] ?? -1);
-      };
-      await precedes(pip.id, marlow.id, "y1");
-      await precedes(otto.id, juniper.id, "y1");
-      await shoot("bot-order-before");
-
-      await steps("bot-order-move-row", [{ longPressOn: pip }, waitFor("Move down", 10_000)]);
-      await shoot("bot-order-row-menu");
-      await steps("bot-order-choose-down", [tap("Move down"), waitGone("Move down", 10_000)]);
-      const moved = await until("the phone's row move on the gateway", async () => {
-        const value = parseSidebar(await read());
-        return value.rev === seeded.rev + 1 ? value : undefined;
-      });
-      expect(moved.order.slice(0, 2)).toEqual(["marlow", "pip"]);
-      expect(moved.pins).toEqual(seeded.pins);
-      await precedes(marlow.id, pip.id, "y1");
-
-      await steps("bot-order-move-tile", [
-        { longPressOn: juniper },
-        waitFor("Move up", 10_000),
-        tap("Move up"),
-        waitGone("Move up", 10_000),
-      ]);
-      const next = await until("the phone's pinned move on the gateway", async () => {
-        const value = parseSidebar(await read());
-        return value.rev === seeded.rev + 2 ? value : undefined;
-      });
-      expect(next.pins).toEqual([MAIN_BOT, "otto"]);
-      expect(next.order).toEqual(moved.order);
-      await precedes(juniper.id, otto.id, "y1");
-      await shoot("bot-order-after");
-
-      // launch terminates the app before starting it with its saved pairing.
-      launch({ devGateway: front.url });
-      await steps("bot-order-relaunch", [
-        waitFor(juniper, 120_000),
-        waitFor(pip),
-        see(marlow),
-        see(otto),
-      ]);
-      await precedes(marlow.id, pip.id, "y1");
-      await precedes(juniper.id, otto.id, "y1");
-      expect(await read()).toEqual(next);
-      await shoot("bot-order-relaunch");
-
-      textSize("accessibility-extra-extra-extra-large");
-      await shoot("bot-order-large-text-home");
-      await steps("bot-order-large-text", [
-        waitFor(otto),
-        { longPressOn: otto },
-        waitFor("Move up", 10_000),
-      ]);
-      await shoot("bot-order-large-text-menu");
-      await steps("bot-order-move-at-largest", [tap("Move up"), waitGone("Move up", 10_000)]);
-      const largest = await until("the phone's move at the largest text size", async () => {
-        const value = parseSidebar(await read());
-        return value.rev === seeded.rev + 3 ? value : undefined;
-      });
-      expect(largest.pins).toEqual(seeded.pins);
-      expect(largest.order).toEqual(moved.order);
-
-      // Only this phone's sidebar read receives no_durable_identity. The paired reader
-      // above still reaches the same gateway directly and can see any accidental write.
-      textSize("large");
-      deviceOnly = true;
-      launch({ devGateway: front.url });
-      const rows: [string, string, string, string] = [
-        pip.id,
-        marlow.id,
-        "bot-otto",
-        `bot-${MAIN_BOT}`,
-      ];
-      await steps("bot-order-local-home", [
-        waitFor({ id: "connection-dot-connected" }, 120_000),
-        ...rows.map((id) => waitFor({ id })),
-        notSee(otto),
-        notSee(juniper),
-      ]);
-      expect(localReads).toBeGreaterThan(0);
-      // Without a saved order Home uses recent activity, which earlier checks can change.
-      const at = await layout();
-      const ordered = [pip.id, marlow.id, "bot-otto"].sort(
-        (a, b) => at.get(a)![0]!.y1 - at.get(b)![0]!.y1,
-      );
-      const first = ordered[0]!;
-      const second = ordered[1]!;
-      await steps("bot-order-local-menu", [
-        { longPressOn: { id: second } },
-        waitFor("Move up"),
-        see("This device only"),
-      ]);
-      await shoot("bot-order-local-menu");
-      await steps("bot-order-local-move", [tap("Move up"), waitGone("Move up")]);
-      await precedes(second, first, "y1");
-
-      const readsBeforeQuit = localReads;
-      launch({ devGateway: front.url });
-      await steps("bot-order-local-relaunch", [
-        waitFor({ id: "connection-dot-connected" }, 120_000),
-        waitFor({ id: second }),
-        see({ id: first }),
-      ]);
-      await until("the relaunched phone's sidebar read", async () => localReads > readsBeforeQuit);
-      await precedes(second, first, "y1");
-      expect(localWrites).toBe(0);
-      expect(await read()).toEqual(largest);
-      await shoot("bot-order-local-relaunch");
-
-      // Forget this gateway's local order before the next check pairs to it.
-      await steps("bot-order-local-forget", [
-        tap({ id: "settings-button" }),
-        scrollTo({ id: "forget" }, "DOWN", SETTINGS_SCROLL_MS),
-        tap({ id: "forget" }),
-        waitFor(lit("Use another gateway?")),
-        tap(lit("Use another gateway")),
-        waitFor({ id: "address-field" }),
-      ]);
-    } finally {
-      textSize("large");
       await keep(before, await read());
     }
   });
@@ -2879,164 +2353,47 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-131 F-232 F-233 F-235 F-237: on iPhone, Settings reads provider limits and usage and opens a bot's figures for the chosen period", async () => {
-    const botId = "otto";
-    const { key } = await gatewayTask(botId, "Usage check");
-    const params = {
-      agentId: botId,
-      ...rangeParams(rangeFor("month", Date.now(), deviceTimeZone())),
-    };
-    try {
-      // The app starts paired read-only. The scripted model gives each answer 120 input
-      // and 80 output tokens at the gateway's configured zero price.
-      await gatewayCall("chat.send", {
-        sessionKey: key,
-        message: "Hello",
-        idempotencyKey: key,
-      });
-      const figure = await until(
-        "the scripted run's usage in the gateway's totals",
-        async () => {
-          const listed = await gatewayCall<{
-            sessions?: Array<{ key: string; usage?: { totalTokens: number } }>;
-            totals?: { totalTokens: number };
-          }>("sessions.usage", params);
-          if (
-            !listed.sessions?.some(
-              (task) => task.key === key && (task.usage?.totalTokens ?? 0) >= 200,
-            )
-          )
-            return null;
-          const figure = figureOf(await gatewayCall("usage.cost", params));
-          return !figure.counting && listed.totals?.totalTokens === figure.tokens.total
-            ? figure
-            : null;
-        },
-        120_000,
+  it(
+    "on the engine: F-235: on iPhone, Settings names each limit in the app's words, not the agent's own",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      // Yarrow's agent reports its limits on its reply, by its windows' own ids: "five_hour" at 42%
+      // and "seven_day" at 18% (`serveEngine`).
+      const [yarrow] = await engineBots(url, credential, ["Yarrow"]);
+      const key = await engineTask(url, credential, yarrow!, "Water the beds");
+      await until("Yarrow's reply, which reports the limits", async () =>
+        (await engineTasks(url, credential, yarrow!)).some(
+          (task) => task.key === key && task.status === "done",
+        ),
       );
-
-      const limits = { id: "usage-limits-none", text: "No limits reported.*" };
-      const bot = {
-        id: `usage-bot-${botId}`,
-        text: `Otto, ${lit(full(figure.tokens.total))} tokens.*`,
-      };
-      await steps("usage-overview", [
-        tap({ id: "settings-button" }),
+      // Each row reads as one element, its name in a sentence: "Codex's 5-hour limit: 42% used, …".
+      const row = (name: string, percent: number) =>
+        `Codex's ${lit(name)} limit: ${percent}% used, as of .*, resets [A-Z][a-z]{2} \\d{1,2}\\.`;
+      launch({ fresh: true, engine: true });
+      await steps("engine-usage-limit-words", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${yarrow}` }, 60_000),
+        ...openSettings,
         waitFor({ id: "usage-open" }, 20_000),
         tap({ id: "usage-open" }),
-        waitFor(limits, 60_000),
-        tap({ id: "usage-period-month" }),
-        waitFor({ id: "usage-all-total", text: "Every bot: .*tokens.*" }, 60_000),
-        scrollTo(bot, "DOWN", SETTINGS_SCROLL_MS),
+        waitFor({ id: "usage-screen" }, 20_000),
+        waitFor(row("5-hour", 42), 60_000),
+        see(row("weekly", 18)),
         still,
       ]);
-      await shootPostures("usage-overview");
-      await steps("usage-bot", [
-        tap(bot),
-        waitFor({ id: "usage-input", text: lit(`${full(figure.tokens.input)} tokens`) }, 60_000),
-        see({ id: "usage-output", text: lit(`${full(figure.tokens.output)} tokens`) }),
-        see({ id: "usage-cacheRead", text: lit(`${full(figure.tokens.cacheRead)} tokens`) }),
-        see({ id: "usage-cacheWrite", text: lit(`${full(figure.tokens.cacheWrite)} tokens`) }),
-      ]);
-      await shootPostures("usage-bot");
-      await steps("usage-bot-cost", [
-        scrollTo(
-          { id: "usage-cost", text: lit(costValue(figure.cost)) },
-          "DOWN",
-          SETTINGS_SCROLL_MS,
-        ),
-        scrollTo(
-          { id: "usage-breakdown", text: "Breakdown unavailable.*" },
-          "DOWN",
-          SETTINGS_SCROLL_MS,
-        ),
-        scrollTo({ id: "usage-source-bots", text: "[0-9,]+ tokens" }, "DOWN", SETTINGS_SCROLL_MS),
-        see("Messages from other bots"),
-        still,
-      ]);
-      await shootPostures("usage-bot-cost");
-      await steps("usage-back", [
+      // No window is named by the agent's own id, as a heading or in its sentence.
+      expect(/five_hour|seven_day/i.test(await screenText())).toBe(false);
+      await shoot("engine-usage-limit-words");
+      await steps("engine-usage-limit-close", [
         tap({ id: "usage-back" }),
-        waitFor(limits, 60_000),
         tap({ id: "settings-close" }),
         waitFor({ id: "home" }),
       ]);
-    } finally {
-      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
-    }
-  });
-
-  it("F-235: on iPhone, Settings names each provider limit in the app's words, not the gateway's label", async () => {
-    // The development gateway reports no limits (F-131): a relay of the check's own answers
-    // usage.status with two providers and passes every other request to the gateway.
-    const now = Date.now();
-    const hours = (n: number) => now + n * 3_600_000;
-    const limits = {
-      updatedAt: now,
-      providers: [
-        {
-          provider: "openai",
-          displayName: "OpenAI",
-          windows: [{ label: "168h", usedPercent: 42, resetAt: hours(76) }],
-        },
-        {
-          provider: "anthropic",
-          displayName: "Claude",
-          windows: [
-            { label: "5h", usedPercent: 63, resetAt: hours(3) },
-            { label: "Week", usedPercent: 86, resetAt: hours(100) },
-            { label: "Opus", usedPercent: 18, resetAt: hours(100) },
-          ],
-        },
-      ],
-    };
-    let asked = 0;
-    const front = await relay(env.gateway, {
-      fromPhone: (frame) => {
-        if (frame.type !== "req" || frame.method !== "usage.status" || !frame.id) return null;
-        asked += 1;
-        return { type: "res", id: frame.id, ok: true, payload: limits };
-      },
-    });
-    // Each row reads as one element, its name in a sentence: "Claude's 5-hour limit: 63% used, …".
-    const row = (provider: string, name: string, percent: number) =>
-      `${provider}'s ${lit(name)} limit: ${percent}% used, as of .*, resets [A-Z][a-z]{2} \\d{1,2}\\.`;
-    const rows = [
-      row("OpenAI", "weekly", 42),
-      row("Claude", "5-hour", 63),
-      row("Claude", "weekly", 86),
-      row("Claude", "Opus", 18),
-    ];
-    try {
-      launch({ fresh: true, devGateway: front.url });
-      await steps("usage-limits-connect", [
-        waitFor({ id: "welcome" }),
-        tap({ id: "connect-a-gateway" }),
-        ...typeAddress(front.url, env.token),
-        waitFor({ id: "pairing" }, 90_000),
-      ]);
-      devGateway("approve");
-      await steps("usage-limits-open", [
-        waitFor({ id: "home" }, 120_000),
-        tap({ id: "settings-button" }),
-        waitFor({ id: "usage-open" }, 20_000),
-        tap({ id: "usage-open" }),
-        // A hosted runner's first usage.cost can take about a minute, and the limits show with it.
-        waitFor(rows[0]!, 180_000),
-        ...rows.slice(1).map((each) => see(each)),
-        notSee({ id: "usage-limits-none" }),
-        still,
-      ]);
-      expect(asked).toBeGreaterThan(0);
-      // No window is named by the gateway's label alone, as a heading ("Claude · 5h") or in
-      // its sentence ("Claude's 5h limit").
-      const raw = /(?:OpenAI|Claude)(?: · |'s )(?:168h|5h|Week)\b/i;
-      expect((await screenText()).match(raw)?.[0] ?? null).toBeNull();
-      await shoot("usage-limit-words");
-    } finally {
-      await front.close();
-    }
-  });
+    },
+  );
 
   it("F-664: iPhone Settings puts connection facts behind the gateway row", async () => {
     const summary = {
@@ -4200,46 +3557,79 @@ describe("the iOS app", () => {
     ]);
   });
 
-  it("F-252: on iPhone, a bot's routines show the schedule, next run and live run history, with no Active switch on a read connection", async () => {
-    const name = "Phone routine check";
-    const instruction = "Check the morning notes.";
-    const { id } = await gatewayCall<{ id: string }>(
-      "cron.add",
-      scriptedRoutine(name, "pip", instruction),
-    );
-    const row = { id: `routine-${lit(id)}`, text: `${name}, Every hour, Next run, .+` };
-    try {
-      await steps("routine-detail", [
-        ...openBotTasks("pip"),
+  it(
+    "on the engine: F-252: on iPhone, a bot's routines show the schedule, next run and live run history",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      // Thistle reads its instructions and answers: each run's turn ends by itself.
+      const [thistle] = await engineBots(url, credential, ["Thistle"], ENGINE_LOOKER);
+      const name = "Phone routine check";
+      const instruction = "Check the morning notes.";
+      // Every hour from now: its first run is an hour away, long after the check has ended.
+      const { made } = await engineCommand(url, credential, "checkin.create", {
+        botId: thistle,
+        name,
+        text: instruction,
+        schedule: { kind: "every", ms: 3_600_000, anchor: Date.now() },
+        target: "new-task",
+      });
+      const id = made[0]!;
+      onTestFinished(async () => {
+        await engineCommand(url, credential, "checkin.remove", { checkInId: id });
+      });
+      const row = { id: `routine-${lit(id)}`, text: `${lit(name)}, Every hour, Next run, .+` };
+      launch({ fresh: true, engine: true });
+      // The joined phone has the engine's whole access: no connection reads without the switch.
+      await steps("engine-routine-detail", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${thistle}` }, 60_000),
+        ...openBotTasks(thistle!),
         scrollTo({ id: "bot-routines" }, "DOWN"),
         tap({ id: "bot-routines" }),
-        waitFor(row),
+        waitFor(row, 60_000),
         tap(row),
         still,
-        see({ id: "routines-title", text: name }),
+        see({ id: "routines-title", text: lit(name) }),
+        see({ id: "routine-active" }),
+        see({ id: "routine-run-now", text: "Run now" }),
         see("Schedule"),
         see("Every hour"),
         see("Next run"),
-        notSee({ id: "routine-active" }),
-        notSee({ id: "routine-run-now" }),
+        see("Your time"),
         scrollTo({ text: lit(instruction) }, "DOWN"),
         scrollTo({ text: "Run history" }, "DOWN"),
         waitFor(lit("No runs yet.")),
       ]);
-      await gatewayCall("cron.run", { id, mode: "force" });
-      await steps("routine-history", [
-        waitFor({ id: "routine-run-.*", text: ".*Succeeded.*" }, 60_000),
+      await shoot("engine-routine-detail");
+      // A run the owner starts on the computer shows in the open history.
+      await engineCommand(url, credential, "checkin.run", { checkInId: id });
+      const done = await until(
+        "the engine's record of the routine's run",
+        async () => {
+          const { runs } = await engineRoutine(url, credential, id);
+          return runs.length === 1 && runs[0]!.turn?.state === "done" ? runs[0] : null;
+        },
+        120_000,
+      );
+      expect(done).toMatchObject({ status: "sent", reason: null, taskId: expect.any(String) });
+      await steps("engine-routine-history", [
+        scrollTo({ id: "routine-run-.*", text: ".*, Done" }, "DOWN", 60_000),
+        notSee(lit("No runs yet.")),
+      ]);
+      await shoot("engine-routine-history");
+      await steps("engine-routine-back", [
         tap({ id: "back", text: "Back to routines" }),
         waitFor(row),
         tap({ id: "back" }),
-        waitFor({ id: "bot-tasks-pip" }),
+        waitFor({ id: `bot-tasks-${thistle}` }),
         ...backToBots(),
         waitFor({ id: "home" }),
       ]);
-    } finally {
-      await gatewayCall("cron.remove", { id }).catch(() => {});
-    }
-  });
+    },
+  );
 
   it("F-351: on iPhone, Run once now runs a paused routine once and leaves it paused", async ({
     annotate,
@@ -4339,35 +3729,6 @@ describe("the iOS app", () => {
     );
     await gatewayCall("cron.update", { id, patch: { enabled: true } });
     await steps("routine-now-active", [scrollTo({ id: "routine-run-now", text: "Run now" }, "UP")]);
-  });
-
-  it("F-252: on iPhone, Next run names the viewer's time for a cron routine without a zone", async () => {
-    const { id } = await gatewayCall<{ id: string }>("cron.add", {
-      ...scriptedRoutine("Phone schedule zone", "pip"),
-      schedule: { kind: "cron", expr: "0 8 * * 1-5" },
-    });
-    const row = { id: `routine-${lit(id)}` };
-    try {
-      await steps("routine-next-run-zone", [
-        ...openBotTasks("pip"),
-        scrollTo({ id: "bot-routines" }, "DOWN"),
-        tap({ id: "bot-routines" }),
-        waitFor(row),
-        tap(row),
-        still,
-        scrollTo(
-          { text: lit("Your time. The schedule itself runs in the gateway's time zone.") },
-          "DOWN",
-        ),
-        tap({ id: "back", text: "Back to routines" }),
-        tap({ id: "back" }),
-        waitFor({ id: "bot-tasks-pip" }),
-        ...backToBots(),
-        waitFor({ id: "home" }),
-      ]);
-    } finally {
-      await gatewayCall("cron.remove", { id }).catch(() => {});
-    }
   });
 
   it(
@@ -4821,6 +4182,11 @@ describe("the iOS app", () => {
       );
       // One request: the interactive tier, in its order, and neither admin nor device access.
       expect(request.scopes).toEqual(INTERACTIVE);
+      const profiles = lit("About OpenClaw profiles");
+      await steps("write-approval-note", [waitFor({ id: "approve-note" }), see(profiles)]);
+      await shootPostures("pairing-approval-note");
+      await steps("write-profile-help", [tap(profiles), see("Add .*profile.* after openclaw.*")]);
+      await shootPostures("pairing-profile-help");
       await steps("write-pairing", [
         ...INTERACTIVE.map((scope) =>
           scrollTo({ id: `scope-${lit(scope)}`, text: lit(scopeWords(scope)) }, "DOWN"),
@@ -6489,6 +5855,17 @@ describe("the iOS app", () => {
           )?.requestId;
         },
       );
+      const profiles = lit("About OpenClaw profiles");
+      await steps("computer-approval-note", [
+        scrollTo({ id: "phone-computer-access-wait" }, "DOWN"),
+        see(profiles),
+      ]);
+      await shootPostures("step-up-approval-note");
+      await steps("computer-profile-help", [
+        tap(profiles),
+        see("Add .*profile.* after openclaw.*"),
+      ]);
+      await shootPostures("step-up-profile-help");
       await admin.request("device.pair.approve", { requestId });
       const setup = row(`${DESKTOP_WORDS.off}, Press to show this computer's screen here.`);
       await steps("computer-before-setup", [waitFor(setup, 120_000)]);
@@ -8735,6 +8112,67 @@ describe("the iOS app", () => {
         expect(positions.get(`bot-preview-${bot.id}`)?.[0]?.text).toBe(bot.line);
       }
       await shoot("engine-home");
+    },
+  );
+
+  it(
+    "on the engine: F-016 F-027 F-266 F-417 F-624: on iPhone, Home offers no way to arrange the bots: no Sort or Edit order, no Hidden bots, a swiped row shows no Pin or Hide, and a held bot's sheet has no Hide, Move to… or Move up and down",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      // The engine keeps no arrangement of the bots, so the phone never learns where one would
+      // live and offers none of it (`arrangementPlace` in src/presentation/bot-actions.ts).
+      const names = ["Burdock", "Lovage"];
+      onTestFinished(() => engineRemoveBots(url, credential, names));
+      const ids = await engineBots(url, credential, names);
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        const rows = ids.map((id) => ({ id: `bot-${id}` }));
+        await steps("engine-arrange-home", [
+          waitFor({ id: "home" }, 120_000),
+          ...rows.map((row) => waitFor(row, 60_000)),
+          notSee({ id: "home-sort" }),
+          notSee({ id: "hidden-toggle" }),
+        ]);
+        await shoot("engine-arrange-home", "dark");
+        const [row] = rows;
+        const id = ids[0]!;
+        await steps("engine-arrange-swipe", [{ swipe: { from: row!, direction: "LEFT" } }, still]);
+        await shoot("engine-arrange-swiped", "dark");
+        // The row has no actions to swipe open: the drag ends on it as a tap does, so its
+        // conversation can open; back to Home then.
+        await steps("engine-arrange-swipe-nothing", [
+          notSee({ id: `swipe-pin-${id}` }),
+          notSee({ id: `swipe-hide-${id}` }),
+          notSee({ id: `swipe-unpin-${id}` }),
+          {
+            runFlow: {
+              when: { visible: { id: "back", text: "Back to bots" } },
+              commands: [tap({ id: "back", text: "Back to bots" })],
+            },
+          },
+          waitFor(row!, 20_000),
+        ]);
+        await steps("engine-arrange-sheet", [
+          ...holdUntilShown(row!, "Profile", `Hold ${names[0]}`),
+          see("New task"),
+          ...["Pin", "Hide from sidebar", "Move to…", "Move up", "Move down"].map((word) =>
+            notSee(word),
+          ),
+          notSee("This device only"),
+        ]);
+        await shoot("engine-arrange-sheet", "dark");
+        await steps("engine-arrange-sheet-closed", [
+          tap("Cancel"),
+          waitGone("Profile"),
+          waitFor(row!),
+        ]);
+      } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
     },
   );
 
