@@ -99,7 +99,7 @@ describe("F-530: without commands shown, an action reads in plain words", () => 
     );
     const labels = (quiet: boolean) =>
       readableOf(ran, quiet ? QUIET : {}).rows.map((row) => row.label);
-    expect(labels(false)).toEqual(expect.arrayContaining(["Command", "Folder"]));
+    expect(labels(false)).toContain("Folder");
     expect(labels(true)).not.toContain("Command");
     expect(labels(true)).not.toContain("Folder");
     expect(readableOf(ran, QUIET).block?.text).toContain("all clear");

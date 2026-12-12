@@ -556,6 +556,27 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     client.stop();
   });
 
+  it("F-293: an open command card shows its command once, whole, and no sentence over the output that answers it (#2428)", async () => {
+    const { client, task } = await opened();
+    const drawn = await draw(client, { task });
+    const sizes = card(drawn, "Ran du");
+    await press(sizes);
+    const box = shell(sizes);
+    const command = "du -sh /srv/media/*";
+    const leaves = box.findAll(
+      (node) =>
+        typeof node.type === "string" &&
+        node.children.length > 0 &&
+        node.children.every((child) => typeof child === "string") &&
+        node.children.join("") === command,
+    );
+    expect(leaves).toHaveLength(1);
+    expect(one(drawn, "action-detail", box).props.numberOfLines).toBeUndefined();
+    expect(textOf(one(drawn, "action-readable", box))).toContain("Runs on");
+    expect(textOf(box)).not.toContain("does not say whether the work was done");
+    client.stop();
+  });
+
   it("F-293: opening holds the reader's place: the tapped line stays under the finger, the end isn't followed, and new cards still arrive", async () => {
     let rows = HISTORY;
     const { client, gateway, task } = await opened({ rows: () => rows });
@@ -853,10 +874,45 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     ]);
     expect(card(drawn, "Ran du").props.accessibilityActions).toEqual([
       { name: "copy", label: "Copy result" },
+      { name: "copyCommand", label: "Copy command" },
     ]);
     // A hold never moves the conversation.
     expect(scroll.scrollTo).not.toHaveBeenCalled();
     expect(scroll.scrollToEnd).not.toHaveBeenCalled();
+    client.stop();
+  });
+
+  it("F-431: a command card's touch and hold offers Copy command, which copies the whole command as the line shows it, scrubbed (#2428)", async () => {
+    const command = `rsync -a --password-file=${SECRET} /srv/media/films/ /mnt/backup/media/films/ --exclude '*.part' --delete-after`;
+    const rows = [
+      {
+        role: "user",
+        content: "Back up the films.",
+        timestamp: AT,
+        __openclaw: { id: "u1", seq: 1 },
+      },
+      assistant("a1", 2, [toolCall("c1", "exec", { command })]),
+      result("c1", "exec", 3, "sent 12G"),
+    ];
+    const { client, task } = await opened({ rows: () => rows });
+    const drawn = await draw(client, { task });
+    const ran = card(drawn, "Ran rsync");
+    await hold(drawn, ran);
+    expect(native.sheets.at(-1)!.options.options).toEqual([
+      "Copy result",
+      "Copy command",
+      "Cancel",
+    ]);
+    await choose("Copy command");
+    await settle(() => native.copied.length === 1);
+    const shown = command.replaceAll(SECRET, REDACTED);
+    expect(native.copied).toEqual([shown]);
+    expect(textOf(one(drawn, "action-detail", shell(ran)))).toBe(shown);
+    expect(native.announced).toContain("Copied command");
+    expect(ran.props.accessibilityActions).toContainEqual({
+      name: "copyCommand",
+      label: "Copy command",
+    });
     client.stop();
   });
 
@@ -1189,8 +1245,10 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     expect(textOf(one(drawn, "action-result", body))).toBe("12G\t/srv/media/films");
     await stream(4, "12G\t/srv/media/films\n3G\t/srv/media/music");
     expect(textOf(one(drawn, "action-result"))).toBe("12G\t/srv/media/films\n3G\t/srv/media/music");
-    // While it runs there is no result to copy.
-    expect(line().props.accessibilityActions).toEqual([]);
+    // While it runs there is no result to copy; its command is there.
+    expect(line().props.accessibilityActions).toEqual([
+      { name: "copyCommand", label: "Copy command" },
+    ]);
     // Opening and streaming asked the gateway for nothing.
     expect(asked()).toEqual(before);
     // The connection lost: what was running is last seen running, and stays open.

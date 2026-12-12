@@ -2884,7 +2884,9 @@ export function readableOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): 
     }
     case "command":
       // Without commands shown, what ran is not spelled out; where and what came back are (7.11).
-      if (!ctx.quiet) add(LABELS.command, a.command ?? a.task, true);
+      // Nor is it where the card's line shows it already, whole once opened (rule 16).
+      if (!ctx.quiet && lineOf(given, ctx).detail !== (a.command ?? a.task))
+        add(LABELS.command, a.command ?? a.task, true);
       if (call.name !== "code_execution")
         add(LABELS.runsOn, str(a.host) || ctx.runsOn || LABELS.gatewayHost);
       if (!ctx.quiet) add(LABELS.folder, a.workdir ?? a.cwd, true);
@@ -3017,6 +3019,8 @@ export function readableOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): 
       ? quietOutput(received)
       : received;
   if (text) {
+    // The result is there to read: the "call made" sentence would only say it can't be judged.
+    if (o.outcome === "made") view.sentence = null;
     view.block = {
       label: open ? LABELS.outputSoFar : call.isError ? LABELS.error : label,
       text,

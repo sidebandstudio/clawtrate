@@ -182,7 +182,17 @@ function LineSummary({
   title: string;
 }) {
   return (
-    <summary aria-label={spoken} title={title}>
+    <summary
+      aria-label={spoken}
+      title={title}
+      onClick={(event) => {
+        // A drag that selects the line's text (an opened command, which Readable doesn't repeat)
+        // copies it; it doesn't close the card.
+        const selected = window.getSelection();
+        if (selected && !selected.isCollapsed && event.currentTarget.contains(selected.anchorNode))
+          event.preventDefault();
+      }}
+    >
       <span className="action-sentence">
         <span className="action-verb">{verb}</span>{" "}
         <span className="action-what">

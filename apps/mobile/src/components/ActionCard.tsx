@@ -409,7 +409,8 @@ function LineView({ line, open, sentence }: { line: ShownLine; open: boolean; se
   const tone = line.state.type === "word" ? line.state.tone : null;
   // At the largest sizes the state takes a line of its own, so the sentence keeps its room.
   const stack = stacked(fontScale);
-  const wholeReason = open ? line.uncut : undefined;
+  // Opened, the detail is whole: Readable leaves out a command the line shows (rule 16).
+  const whole = open ? (line.uncut ?? line.detail) : line.detail;
   const right = (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 }}>
       {state !== null && (
@@ -449,7 +450,7 @@ function LineView({ line, open, sentence }: { line: ShownLine; open: boolean; se
           testID="action-detail"
           size={S["text-md"]}
           color={line.detailTone === "danger" ? "danger" : "text-muted"}
-          numberOfLines={wholeReason === undefined ? 1 : undefined}
+          numberOfLines={open ? undefined : 1}
         >
           {line.detail ? (
             <Txt
@@ -457,7 +458,7 @@ function LineView({ line, open, sentence }: { line: ShownLine; open: boolean; se
               color={line.detailTone === "danger" ? "danger" : "text-muted"}
               style={line.mono ? { fontFamily: FONTS.mono } : undefined}
             >
-              {wholeReason ?? line.detail}
+              {whole}
             </Txt>
           ) : null}
           {line.exit ? (
@@ -536,16 +537,39 @@ export function ActionCard({
         readableShown(calls[0]!, ctx, cutByGateway(calls[0]!, cards.stepOf(first)?.step)),
       )
     : null;
-  const copyChoice = single
-    ? result && {
-        label: W.copyResult,
-        act: () =>
-          void copy(result.text, copiedWords("result", result.cut ? W.received : undefined)),
-      }
-    : {
-        label: W.copyList,
-        act: () => void copy(listToCopy(calls, ctx), copiedWords("list")),
-      };
+  const copyChoices = single
+    ? [
+        ...(result
+          ? [
+              {
+                name: "copy",
+                label: W.copyResult,
+                act: () =>
+                  void copy(
+                    result.text,
+                    copiedWords("result", result.cut ? W.received : undefined),
+                  ),
+              },
+            ]
+          : []),
+        // Readable leaves out the command the line shows, and the line isn't selectable.
+        ...(line.mono && line.detail
+          ? [
+              {
+                name: "copyCommand",
+                label: W.copyCommand,
+                act: () => void copy(line.uncut ?? line.detail, copiedWords("command")),
+              },
+            ]
+          : []),
+      ]
+    : [
+        {
+          name: "copy",
+          label: W.copyList,
+          act: () => void copy(listToCopy(calls, ctx), copiedWords("list")),
+        },
+      ];
   // How many times the conversation had scrolled when the finger went down.
   const heldAt = useRef<number | null>(null);
   const hold = () => {
@@ -553,7 +577,7 @@ export function ActionCard({
     if (!held || heldAt.current !== held.scrolls()) return;
     held.sheet(
       row.text,
-      copyChoice ? [{ label: copyChoice.label, writes: false, act: copyChoice.act }] : [],
+      copyChoices.map(({ label, act }) => ({ label, writes: false, act })),
     );
   };
 
@@ -580,9 +604,9 @@ export function ActionCard({
         accessibilityLabel={open && line.uncut !== undefined ? undefined : row.spoken}
         accessibilityState={{ expanded: open }}
         accessibilityValue={open ? undefined : { text: W.collapsed }}
-        accessibilityActions={copyChoice ? [{ name: "copy", label: copyChoice.label }] : []}
+        accessibilityActions={copyChoices.map(({ name, label }) => ({ name, label }))}
         onAccessibilityAction={({ nativeEvent }: AccessibilityActionEvent) => {
-          if (nativeEvent.actionName === "copy") copyChoice?.act();
+          copyChoices.find((each) => each.name === nativeEvent.actionName)?.act();
         }}
         delayLongPress={HOLD_MS}
         onPressIn={() => {
