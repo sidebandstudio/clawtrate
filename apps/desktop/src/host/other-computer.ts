@@ -135,6 +135,8 @@ export type OtherComputerRuntime = EngineHostRuntime & {
   forget(): Promise<void>;
   /** `retry`: on a machine reached over SSH, keep its engine running first; nothing here. */
   phoneCode(retry?: boolean): Promise<OtherComputerPhoneCode>;
+  /** This device's session on the kept computer, and whether it is in use; null when none is kept. */
+  paired(): { device: string; current: boolean } | null;
 };
 
 export async function withOtherComputer(
@@ -417,6 +419,7 @@ export async function withOtherComputer(
       switched();
       await revoke(client, device.id);
     },
+    paired: () => kept && { device: kept.device.id, current: kept.current },
     async phoneCode() {
       if (!kept?.current || remote?.state.connection.status !== "connected")
         return { kind: "failed" };

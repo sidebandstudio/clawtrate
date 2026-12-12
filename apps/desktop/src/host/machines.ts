@@ -16,6 +16,7 @@ import {
   type PhoneJoined,
   type PhoneRemoval,
   type Store,
+  type Transcript,
 } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
 import {
@@ -53,6 +54,7 @@ import { windowSession } from "./engine-runtime.ts";
 import { throughSocket } from "./machine-socket.ts";
 import { keep as keepLatest } from "./phone-wifi.ts";
 import { JOIN_WAIT_MS, REVOKE_WAIT_MS, type OtherComputerRuntime } from "./other-computer.ts";
+import { pairingId, type Pairing, type SavedView, type SavedViews } from "./saved-view.ts";
 
 /** What the machine's cards read once its engine let this device go, whichever client saw it. */
 const SESSION_ENDED: ConnectionError = {
@@ -149,6 +151,8 @@ export type MachinesOptions = {
   revokeWaitMs?: number;
   /** The first wait before reconnecting by itself; each failed try doubles it, up to `RETRY_MAX_MS`. */
   retryFirstMs?: number;
+  /** Where the last view of the machine or computer in use is kept, to reopen on it at once. */
+  views?: SavedViews;
 };
 
 /** The runtime the windows use, and what only the host's own page may ask of it. */
@@ -198,11 +202,45 @@ export function withCarried(own: ClawtrateState, held: ClawtrateState): Clawtrat
   };
 }
 
+/** Whether `key` is one of the tasks listed. */
+const listed = (state: ClawtrateState, key: string) =>
+  Object.values(state.tasksByBot).some((tasks) => tasks.some((task) => task.key === key));
+
+/**
+ * The live state with the saved view of the same pairing and engine where its own reads haven't
+ * come, carried as a reconnect's are (`withCarried`): its bots and tasks until the bot list lands,
+ * and its chat until that task's own read does, while the task is still listed. Marked as saved
+ * while any of it shows; null once none does. Never the discovery, connection or access it had.
+ */
+export function withSaved(own: ClawtrateState, view: SavedView): ClawtrateState | null {
+  const sidebarLive = Boolean(own.discovery.botsRead);
+  const chat = view.chat;
+  const mine = chat === null ? undefined : own.transcripts[chat.sessionKey];
+  const carry =
+    chat !== null &&
+    (mine === undefined || mine.status === "loading") &&
+    (!sidebarLive || listed(own, chat.sessionKey));
+  if (sidebarLive && !carry) return null;
+  const transcripts: Record<string, Transcript> = carry ? { [chat.sessionKey]: chat } : {};
+  const state = sidebarLive
+    ? { ...own, transcripts: { ...own.transcripts, ...transcripts } }
+    : withCarried(own, {
+        ...own,
+        bots: view.bots,
+        tasksByBot: view.tasksByBot,
+        transcripts,
+        discovery: own.discovery,
+      });
+  const saved = { at: view.at, tasks: carry ? [chat.sessionKey] : [], url: view.url };
+  return { ...state, connection: { ...state.connection, saved } };
+}
+
 /** The forward a client dials through. */
 type Held = { close(): Promise<void> };
 
 export async function withMachines(options: MachinesOptions): Promise<MachinesRuntime> {
   const { computers, transport, store: kept$, pkg, deviceName } = options;
+  const views = options.views ?? null;
   const open = options.open ?? throughSocket;
   const joinWaitMs = options.joinWaitMs ?? JOIN_WAIT_MS;
   const revokeWaitMs = options.revokeWaitMs ?? REVOKE_WAIT_MS;
@@ -250,6 +288,14 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   const phonesJoined = new Set<string>();
   /** The latest phone that joined with a code made here, as the machine's engine said it. */
   let phoneJoined: PhoneJoined | null = null;
+  /**
+   * The view kept of the pairing the app started on, shown until its live one has replaced it, and
+   * never again after; the task a window opened last; and the sessions whose views are known.
+   */
+  let saved: { id: string; view: SavedView } | null = null;
+  let selected: string | null = null;
+  let pairedMachine: string | null = null;
+  let pairedComputer: string | null = null;
 
   const using = () => kept?.current === true && client !== null;
   const free = () => !busy && !closed && removing === null;
@@ -264,7 +310,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
             run,
           };
     if (!using()) {
-      const state = computers.client.state;
+      const state = savedOver(computers.client.state, false);
       return machine === null ? state : { ...state, connection: { ...state.connection, machine } };
     }
     const here = computers.client.state.connection;
@@ -276,7 +322,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       !own.discovery.botsRead
         ? carried.state
         : null;
-    const state = held ? withCarried(own, held) : own;
+    const state = savedOver(held ? withCarried(own, held) : own, revoked || mismatch !== null);
     // A session that engine ended reads as such on the machine's cards, whichever client says it.
     // Otherwise, until it is connected, the wait: the client before its first try is connecting.
     const { status } = state.connection;
@@ -311,8 +357,60 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       },
     };
   };
+  /** This device's session on the machine or computer in use, while one is. */
+  const pairingNow = (): Pairing | null => {
+    if (using()) return { kind: "machine", device: kept!.device.id };
+    const other = computers.paired();
+    return other?.current ? { kind: "computer", device: other.device } : null;
+  };
+  /**
+   * `state` with the saved view, while it is of the pairing in use and of the engine that answers,
+   * and that pairing can be used. An engine of another id there replaced the one it was kept from.
+   */
+  function savedOver(state: ClawtrateState, refused: boolean): ClawtrateState {
+    if (saved === null) return state;
+    const pairing = pairingNow();
+    const { error, gatewayId } = state.connection;
+    const ended =
+      refused || error?.code === DEVICE_SESSION_ENDED || error?.code === "PROTOCOL_MISMATCH";
+    const replaced = gatewayId !== null && gatewayId !== saved.view.engineId;
+    const over =
+      pairing === null || pairingId(pairing) !== saved.id || ended || replaced
+        ? null
+        : withSaved(state, saved.view);
+    if (over !== null) return over;
+    if (replaced && pairing !== null && pairingId(pairing) === saved.id) void views?.clear(pairing);
+    saved = null;
+    return state;
+  }
+  /**
+   * A session no longer of use here (forgotten, removed, replaced, or ended by that engine) takes
+   * what was kept of its view with it; the live view of the one in use is kept, now and then.
+   */
+  const keepViews = () => {
+    if (views === null) return;
+    const machineNow = kept?.device.id ?? null;
+    if (pairedMachine !== null && (machineNow !== pairedMachine || revoked))
+      void views.forget({ kind: "machine", device: pairedMachine });
+    pairedMachine = revoked ? null : machineNow;
+    const other = computers.paired();
+    const otherEnded =
+      other?.current === true &&
+      !using() &&
+      computers.client.state.connection.error?.code === DEVICE_SESSION_ENDED;
+    const computerNow = other?.device ?? null;
+    if (pairedComputer !== null && (computerNow !== pairedComputer || otherEnded))
+      void views.forget({ kind: "computer", device: pairedComputer });
+    pairedComputer = otherEnded ? null : computerNow;
+    const pairing = pairingNow();
+    if (pairing === null || (using() && revoked)) return;
+    views.keep(pairing, using() ? client!.state : computers.client.state, selected);
+  };
   const store: Store<ClawtrateState> = createStore(shown());
-  const refresh = () => store.set(shown());
+  const refresh = () => {
+    keepViews();
+    store.set(shown());
+  };
   computers.client.store.subscribe(refresh);
   let unfollow = (): void => {};
   const follow = () => {
@@ -808,6 +906,17 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     reconnect(true);
   }
   follow();
+  // The view kept of the pairing in use, read while it connects: the first the windows see.
+  const launch = pairingNow();
+  if (views !== null && launch !== null) {
+    const view = await views.load(launch).catch(() => null);
+    const now = pairingNow();
+    if (view !== null && now !== null && pairingId(now) === pairingId(launch)) {
+      saved = { id: pairingId(launch), view };
+      selected = view.selected;
+    }
+    refresh();
+  }
 
   const refuseClosed = () => {
     if (closed) throw new Error("Closed.");
@@ -831,7 +940,14 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       const held = { inner: sessionOf(policy), policy };
       sessions.add(held);
       return {
-        apply: (command) => held.inner.apply(command),
+        apply: (command) => {
+          // The task opened last is the one the view keeps as open.
+          if (command.type === "openSession") {
+            selected = command.key;
+            keepViews();
+          }
+          return held.inner.apply(command);
+        },
         openTasks: () => held.inner.openTasks(),
         computerViewer: () => null,
         dispose() {
@@ -937,8 +1053,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     get closed() {
       return closed;
     },
+    paired: () => computers.paired(),
     async close() {
       closed = true;
+      await views?.flush();
       await endRun();
       client?.stop();
       client = null;

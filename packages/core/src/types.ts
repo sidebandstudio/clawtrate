@@ -191,6 +191,12 @@ export type ConnectionState = {
    * failed since. A new wait starts on each; absent once it is connected.
    */
   wait?: MachineWait;
+  /**
+   * The desktop app on another machine's engine, while the window shows the copy it kept of that
+   * machine's last view: when the engine last confirmed it, the tasks whose chat shown is that copy,
+   * and the address its drafts are kept under. Absent once everything shown is live.
+   */
+  saved?: SavedMark;
   /** On the engine, to its owner: the engine on the local network; absent where it can't listen. */
   lan?: LanState;
   /** On the engine, to its owner: the latest phone or app that joined with a code. */
@@ -199,6 +205,9 @@ export type ConnectionState = {
 
 /** A wait for another machine's engine (`ConnectionState.wait`). */
 export type MachineWait = { since: number; failed: number };
+
+/** A kept view of another machine's engine, shown until its live one (`ConnectionState.saved`). */
+export type SavedMark = { at: number; tasks: string[]; url: string | null };
 
 /**
  * Where a screen's values were read: the gateway's identity and the host's target then. A write
