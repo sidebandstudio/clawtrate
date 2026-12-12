@@ -1411,7 +1411,8 @@ describe("the iOS app", () => {
         waitFor({ id: `bot-tasks-${SHELL_BOT}` }, 20_000),
         waitFor({ id: `task-${lit(task.key)}` }, 60_000),
         tap({ id: `task-${lit(task.key)}` }),
-        waitFor({ id: "composer-field" }, 60_000),
+        // The session is read-only: the chat has no composer, but its menu.
+        waitFor({ id: "chat-more" }, 60_000),
         ...chatAction("Task details"),
         waitFor({ id: "task-info-details" }),
         waitFor("No files yet", 60_000),
