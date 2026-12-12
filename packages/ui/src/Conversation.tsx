@@ -10,7 +10,7 @@ import type {
   Transcript,
   TranscriptItem,
 } from "@clawtrate/core";
-import { WayInRow } from "./OtherComputer.tsx";
+import { OTHER_WORDS, SavedWait, syncHold, WayInRow } from "./OtherComputer.tsx";
 import {
   browserUse,
   cutRow,
@@ -147,7 +147,16 @@ function Turn({
   const role = item.role === "user" ? "user" : "assistant";
   const time = item.timestamp === null ? undefined : fullDate(item.timestamp);
   return (
-    <div className="turn" data-role={role} data-item={item.id} data-testid="transcript-turn">
+    <div
+      className="turn"
+      data-role={role}
+      data-item={item.id}
+      // A turn with words: one a machine's kept view keeps, so a reader's place can be held by it.
+      data-words={
+        item.blocks.some((block) => block.kind === "text" && block.text !== "") || undefined
+      }
+      data-testid="transcript-turn"
+    >
       <ReplyQuote item={item} />
       {role === "assistant" ? (
         <>
@@ -348,6 +357,16 @@ function caretTop(caret: Caret): number | null {
   return rect.height > 0 ? rect.top : null;
 }
 
+/** How long after the reader stops scrolling their place goes to the host. */
+const PLACE_WAIT_MS = 400;
+
+/** Where a transcript's reading line is drawn: just under the band at its top. */
+function readingLine(element: HTMLElement): number {
+  const inner = element.firstElementChild;
+  const band = inner ? Number.parseFloat(getComputedStyle(inner).paddingTop) || 0 : 0;
+  return element.getBoundingClientRect().top + band;
+}
+
 /**
  * The reader's place survives a change of width: opening, closing, docking or
  * undocking Work, or resizing the window, late reflows such as fonts
@@ -532,7 +551,11 @@ function TranscriptView({
   const contentSize = `${items.length}:${itemIdentity(items.at(-1)?.id)}:${live.signature}`;
   // A skill note, folded or not, and a failed run's hidden error row are not new activity (F-560, #1277).
   const activity = `${activitySignature(items, live.echoes, live.signature)}`;
-  const [atEnd, setAtEnd] = useState(true);
+  // The kept view of this chat opens where its reader was (`ConnectionState.saved`), not at the end.
+  const [opensAt] = useState(() =>
+    connection.saved?.tasks.includes(task.key) ? (connection.saved.place ?? null) : null,
+  );
+  const [atEnd, setAtEnd] = useState(opensAt === null);
   const [seenActivity, setSeenActivity] = useState(activity);
   const [now] = useState(() => Date.now());
   const newActivity = !atEnd && activity !== seenActivity;
@@ -540,7 +563,7 @@ function TranscriptView({
   // Whether the view follows the end, and where it last put the end. A scroll
   // the reader did not make (the content grew under a followed end) keeps
   // following; only the reader moving up stops it.
-  const following = useRef(true);
+  const following = useRef(opensAt === null);
   const followTop = useRef<number | null>(null);
   // The transcript's floor (its ::after) keeps the scrollable area at least one
   // view below where the end was put, so the browser never clamps the scroll
@@ -653,9 +676,64 @@ function TranscriptView({
     if (!loadingEarlier) askEarlier(true);
   }, [askEarlier, loadingEarlier]);
 
+  // On another machine's engine, where the reader is goes to the host once they stop scrolling: the
+  // message at the reading line and how far its top is from it, or the end.
+  const otherMachine = connection.otherComputer?.current === true;
+  const placeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const placeSent = useRef("");
+  const report = useCallback(() => {
+    const element = scroller.current;
+    if (!element) return;
+    const line = readingLine(element);
+    // The turn with words at the reading line, else the nearest one above it (a tool's turn, or a
+    // line, isn't kept), else the first below.
+    const turns = following.current
+      ? []
+      : [...element.querySelectorAll<HTMLElement>("[data-item][data-words]")];
+    const at = turns.findIndex((node) => node.getBoundingClientRect().bottom > line + 1);
+    const turn =
+      at < 0
+        ? turns.at(-1)
+        : at > 0 && turns[at]!.getBoundingClientRect().top > line
+          ? turns[at - 1]
+          : turns[at];
+    const place = turn
+      ? { item: turn.dataset.item!, offset: Math.round(turn.getBoundingClientRect().top - line) }
+      : { item: null, offset: 0 };
+    const said = JSON.stringify(place);
+    if (said === placeSent.current) return;
+    placeSent.current = said;
+    void send({ type: "keepPlace", key: task.key, ...place }).catch(() => {});
+  }, [send, task.key]);
+  const keepPlace = useCallback(() => {
+    clearTimeout(placeTimer.current);
+    placeTimer.current = undefined;
+    if (!otherMachine) return;
+    placeTimer.current = setTimeout(() => {
+      placeTimer.current = undefined;
+      report();
+    }, PLACE_WAIT_MS);
+  }, [otherMachine, report]);
+  // Leaving the task before the wait is over: the place goes now, measured before the chat is
+  // taken down.
+  const reportNow = useRef(report);
+  useLayoutEffect(() => {
+    reportNow.current = report;
+  }, [report]);
+  useLayoutEffect(
+    () => () => {
+      if (placeTimer.current === undefined) return;
+      clearTimeout(placeTimer.current);
+      placeTimer.current = undefined;
+      reportNow.current();
+    },
+    [],
+  );
+
   const onScroll = useCallback(() => {
     const element = scroller.current;
     if (!element) return;
+    keepPlace();
     fromEnd.current = element.scrollHeight - element.scrollTop;
     askEarlier(false);
     const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
@@ -667,7 +745,7 @@ function TranscriptView({
     following.current = near;
     setAtEnd(near);
     if (near) setSeenActivity(activity);
-  }, [activity, toEnd, pinAt, askEarlier]);
+  }, [activity, toEnd, pinAt, askEarlier, keepPlace]);
 
   // Show all draws a message's rest below where the reader is: their place stays (#1257).
   const holdPlace = useCallback(() => {
@@ -698,6 +776,17 @@ function TranscriptView({
     if (atEnd) follow();
   }, [contentSize, atEnd, follow]);
 
+  // Opened where the reader of the kept view was: that message at the reading line, as far from it as
+  // it was; the window's start when the kept window no longer holds it. The place is held from here.
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (!element || opensAt === null) return;
+    const turn = element.querySelector(`[data-item="${CSS.escape(opensAt.item)}"]`);
+    if (turn === null) element.scrollTop = 0;
+    else
+      element.scrollTop += turn.getBoundingClientRect().top - readingLine(element) - opensAt.offset;
+    pinAt(null);
+  }, [opensAt, pinAt]);
   useHoldPlace(scroller, following, follow);
 
   // A centred stamp before the first message, and wherever more than ten
@@ -1439,6 +1528,9 @@ export function Conversation({
   // gateway yet (docs/design/bot-opens-main.md).
   const firstRun = !!onFirstBot && (!task || (task.isMain === true && taskCount === 0));
   // The bot's main conversation is the bot: its name alone. A task adds its title.
+  // The view kept of the machine, shown while it answers: Send waits until this task's own read.
+  const { saved } = connection;
+  const held = task ? syncHold(connection, task.key, transcript) : null;
   const pillName = bot
     ? task && !firstRun
       ? task.isMain === true
@@ -1649,6 +1741,14 @@ export function Conversation({
         </button>
       </EmptyState>
     );
+  } else if (
+    held !== null &&
+    (!transcript || (transcript.status === "loading" && itemCount === 0)) &&
+    !hasLive
+  ) {
+    // The view kept of a machine, with no words kept for this chat: its bot, and one line, until
+    // the chat's own answer.
+    body = <EmptyState bot={bot} title={OTHER_WORDS.loadingMessages} body={null} />;
   } else if (!online && (!transcript || itemCount === 0) && !hasLive) {
     // Nothing was saved for this task, and nothing can load until the gateway is back.
     body = (
@@ -1795,6 +1895,9 @@ export function Conversation({
             type="button"
             className="title-pill"
             aria-label={pillName}
+            aria-description={
+              saved ? `${OTHER_WORDS.syncing} ${OTHER_WORDS.lastSynced(saved.at)}` : undefined
+            }
             title={task && !firstRun ? (task.isMain !== true ? task.title : bot.name) : undefined}
             onClick={onOpenPanel}
           >
@@ -1802,6 +1905,12 @@ export function Conversation({
             <bdi className="title-pill-name">{bot.name}</bdi>
             {task && !firstRun && task.isMain !== true && (
               <span className="title-pill-task">{task.title}</span>
+            )}
+            {/* Where the rail isn't, the pill says it syncs. */}
+            {saved && (
+              <span className="title-pill-sync" title={OTHER_WORDS.lastSynced(saved.at)}>
+                {OTHER_WORDS.syncing}
+              </span>
             )}
           </button>
         ) : (
@@ -1853,19 +1962,21 @@ export function Conversation({
         <JobLine bot={bot} connection={connection} readOnly={info.readOnly} />
       )}
       {task?.isMain === true && !firstRun && bot && <NewBotLines bot={bot} />}
-      {task && !firstRun && bot && interactive && (
+      {task && !firstRun && bot && saved && <SavedWait connection={connection} />}
+      {task && !firstRun && bot && (interactive || saved) && (
         <>
           {/* Where the composer stands in the conversation, when the reading view hasn't it. */}
           <div className="composer-place" ref={composerPlace} />
           {createPortal(
             <Composer
-              key={`composer:${connection.gatewayUrl ?? ""}:${task.key}`}
+              key={`composer:${connection.gatewayUrl ?? saved?.url ?? ""}:${task.key}`}
               bot={bot}
-              gateway={connection.gatewayUrl}
+              gateway={connection.gatewayUrl ?? saved?.url ?? null}
               gatewayId={connection.gatewayId}
               taskKey={task.key}
               transcript={transcript}
-              connected={online}
+              // A held Send says why itself: the field isn't told it is offline.
+              connected={online || held !== null}
               limits={connection.sendLimits}
               notices={[
                 ...stopNotices.map((notice) => ({
@@ -1896,12 +2007,13 @@ export function Conversation({
               }}
               onAnnounce={onAnnounce}
               focusRef={fieldRef}
+              holding={held}
             />,
             composerHost,
           )}
         </>
       )}
-      {task && !firstRun && bot && !interactive && (
+      {task && !firstRun && bot && !interactive && !saved && (
         <AccessBar bot={bot.name} connection={connection} info={info} />
       )}
       <p className="visually-hidden" role="status" aria-live="polite" data-testid="announcer">

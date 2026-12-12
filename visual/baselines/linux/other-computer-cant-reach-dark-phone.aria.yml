@@ -7,7 +7,9 @@
   - button "New"
   - list
   - status
-  - text: Can't reach studio Clawtrate keeps trying. Your bots keep running there. Check that studio is on and online. Reconnecting…
+  - status:
+    - heading "Still connecting to studio…" [level=2]
+    - paragraph: Check that the machine is online.
   - button "Try now"
   - button "studio, reconnecting."
   - button "Settings"

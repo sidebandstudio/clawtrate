@@ -745,6 +745,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           title,
           detail: detail ?? null,
           ...changed,
+          ...(event.startedTaskId === undefined ? {} : { startedTaskId: event.startedTaskId }),
         });
         return;
       }

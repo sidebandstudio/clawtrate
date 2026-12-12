@@ -16,8 +16,11 @@
   --presence-surface: var(--bg-bubble);
 }
 
+/* A reply the run draws after its card (`RunReply`) is a turn of its own: as far from it as one
+   history draws. */
 .card + .msg,
-.msg + .card {
+.msg + .card,
+.card + .turn[data-role="assistant"] {
   margin-top: 8px;
 }
 

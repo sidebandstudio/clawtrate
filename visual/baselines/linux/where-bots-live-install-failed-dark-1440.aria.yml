@@ -22,13 +22,12 @@
   - status
 - dialog "Couldn't install Clawtrate on homelab.":
   - button "Back"
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Your bots work around the clock on a machine you choose, with the Claude Code or Codex you already have.
+  - heading "Where your bots live" [level=3]
   - list:
     - listitem:
       - heading "Couldn't install Clawtrate on homelab." [level=2]
       - paragraph: Press Try again.
       - button "Try again"
-      - button "Show what runs" [expanded]
-      - list:
-        - listitem:
-          - code: ssh -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o VerifyHostKeyDNS=no homelab 'sh -s -- 0.9.0 https://example.com/engine.tgz' < install.sh
 - status

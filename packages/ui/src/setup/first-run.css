@@ -1,19 +1,41 @@
 /* The engine's first-run page, "What your bots run on": a screen centred as a whole, one column. */
 
+/* It fills the window at every width: no narrow sheet's margin above it. */
 .b-dialog[data-kind="page"] {
   width: 100vw;
   height: 100dvh;
   max-height: none;
+  margin: 0;
   border-radius: 0;
   background: var(--bg);
   box-shadow: none;
+  overflow-x: hidden;
   overflow-y: auto;
 }
 
+/* The block sits in the middle of the window, a little above it; one taller than the window starts
+   at the top and scrolls. */
+.b-dialog[data-kind="page"][open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.b-dialog[data-kind="page"][open]::after {
+  content: "";
+  flex: 0 1 8vh;
+}
+
+/* The first run's pages are a step bigger than the app's lists: these sizes, and the tokens
+   `--text-lg` for names and `--text-md` for lines, are theirs alone. */
 .fr-page {
-  width: min(620px, 100%);
-  margin: 0 auto;
-  padding: 48px 16px 32px;
+  --fr-mark: 40px;
+  --fr-row: 68px;
+  --fr-name-line: calc(var(--text-lg) * 1.3);
+
+  flex: none;
+  width: min(680px, 100%);
+  margin: auto;
+  padding: 32px 16px;
 }
 
 .fr-hero {
@@ -29,7 +51,7 @@
 
 .fr-hero h2 {
   margin: 12px 0 6px;
-  font-size: 22px;
+  font-size: 24px;
   font-weight: var(--weight-strong);
 }
 
@@ -131,6 +153,43 @@
   text-wrap: pretty;
 }
 
+/* The first run's pages: names, lines and labels a step bigger, rows taller, marks larger. */
+.fr-page :is(.fr-name, .fr-title) {
+  font-size: var(--text-lg);
+}
+
+.fr-page :is(.fr-line, .fr-state, .fr-part h3, h2.wbl-part, .fr-part .fr-note) {
+  font-size: var(--text-md);
+}
+
+.fr-page .fr-row {
+  min-height: var(--fr-row);
+}
+
+.fr-page .fr-mark {
+  width: var(--fr-mark);
+  height: var(--fr-mark);
+}
+
+/* Rule 24: a row of one line is centred on its icon; one of more lines starts level with its icon's
+   top, and what sits beside the words (the bring card's faces, a button, a state) sits on the
+   name's line. */
+.fr-page .fr-row:has(> .fr-grow > .fr-line) {
+  align-items: flex-start;
+}
+
+.fr-page .fr-row:has(> .fr-grow > .fr-line) > :is(.bring-stack, .button[data-size="sm"]) {
+  margin-top: calc((var(--fr-name-line) - 30px) / 2);
+}
+
+.fr-page .fr-row:has(> .fr-grow > .fr-line) > .fr-state {
+  min-height: var(--fr-name-line);
+}
+
+.fr-page .fr-row:has(> .fr-grow > .fr-line) > .wbl-chev {
+  margin-top: calc((var(--fr-name-line) - 16px) / 2);
+}
+
 .fr-link {
   padding: 0;
   border: 0;
@@ -180,16 +239,23 @@
 }
 
 .fr-steps {
-  margin: 0 0 6px 48px;
+  margin: 0 0 6px calc(var(--fr-mark) + 12px);
   padding: 0;
   list-style: none;
 }
 
+/* A step is a row of the list: its number the size of a row's mark, its words centred on it, and
+   level with its top once they are more than one line (rule 24). */
 .fr-step {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 12px;
-  padding: 11px 0;
+  min-height: var(--fr-row);
+  padding: 13px 0;
+}
+
+.fr-step:has(> .fr-grow > :nth-child(2)) {
+  align-items: flex-start;
 }
 
 .fr-step + .fr-step {
@@ -208,11 +274,10 @@
   display: grid;
   flex: none;
   place-items: center;
-  width: 24px;
-  height: 24px;
-  margin-top: 1px;
+  width: var(--fr-mark);
+  height: var(--fr-mark);
   border-radius: 50%;
-  font-size: 12px;
+  font-size: var(--text-base);
   font-weight: 700;
   background: var(--bg-bubble);
   color: var(--text-muted);
@@ -307,6 +372,32 @@
   padding: 0 4px;
 }
 
+/* The page's last row (Start, or Skip for now) stays at the bottom of the window while the page
+   scrolls, on the page's background with a hairline above it. */
+.fr-page .fr-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin-top: 10px;
+  padding-block: 12px;
+  container-type: scroll-state;
+}
+
+.fr-page .fr-foot::before {
+  content: "";
+  position: absolute;
+  inset: 0 calc(50% - 50vw);
+  z-index: -1;
+  border-top: 1px solid transparent;
+  background: var(--bg);
+}
+
+@container scroll-state(stuck: bottom) {
+  .fr-page .fr-foot::before {
+    border-top-color: var(--border);
+  }
+}
+
 .fr-quiet {
   padding: 0;
   border: 0;
@@ -331,13 +422,15 @@
   margin: 0;
 }
 
-/* Words a light crosses while the engine looks or installs, as the working phrase does. */
+/* Words a light crosses while the engine looks or installs, as the chat's working phrase does: its
+   colours and speed, and its light as wide as on the phrase (18px each side of its middle), so on
+   longer words it reads as clearly. */
 .fr-shim {
   background: linear-gradient(
       100deg,
-      var(--text-muted) 0 40%,
+      var(--text-muted) calc(50% - 18px),
       var(--text) 50%,
-      var(--text-muted) 60% 100%
+      var(--text-muted) calc(50% + 18px)
     )
     0 0 / 300% 100%;
   -webkit-background-clip: text;
@@ -382,10 +475,6 @@
 
 /* Phone width: the same page, one column, Start across it. */
 @media (max-width: 520px) {
-  .fr-page {
-    padding-top: 32px;
-  }
-
   .fr-steps {
     margin-left: 0;
   }
@@ -396,6 +485,19 @@
 
   .fr-foot > .button[data-variant="primary"] {
     flex: 1 1 100%;
+  }
+
+  /* A long machine name puts its Use button under it, left-aligned with the name. */
+  .fr-row[data-long-name] {
+    flex-wrap: wrap;
+  }
+
+  .fr-row[data-long-name] > .fr-grow {
+    flex-basis: calc(100% - var(--fr-mark) - 12px);
+  }
+
+  .fr-row[data-long-name] > .button {
+    margin-left: calc(var(--fr-mark) + 12px);
   }
 }
 
@@ -448,6 +550,19 @@
   margin-top: 0;
 }
 
+/* A run's Back, level with the welcome's creature and out of the page's flow, so the welcome
+   stays where the machines' list had it. */
+.fr-page:has(> .wbl-back) {
+  position: relative;
+}
+
+.s-top.wbl-back {
+  position: absolute;
+  top: 44px;
+  left: 16px;
+  margin: 0;
+}
+
 h2.wbl-part {
   margin: 0;
   font-size: var(--text-sm);
@@ -487,44 +602,6 @@ h2.wbl-title {
   align-items: flex-start;
 }
 
-/* "Show what runs": words that unfold in place, with a small chevron that turns. */
-.fr-link.wbl-unfold {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 4px;
-  font-size: var(--text-sm);
-}
-
-.wbl-unfold .icon {
-  width: 12px;
-  height: 12px;
-  transition: transform 160ms var(--ease-out);
-}
-
-.wbl-unfold[aria-expanded="true"] .icon {
-  transform: rotate(90deg);
-}
-
-.wbl-runs {
-  display: grid;
-  gap: 6px;
-  margin: 8px 0 2px;
-  padding: 10px 12px;
-  list-style: none;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--bg-inset);
-}
-
-.wbl-runs code {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-  color: var(--text-muted);
-}
-
 /* Add a machine: the way to a setup code on the left, Add on the right. */
 .b-actions.wbl-add-foot {
   justify-content: space-between;
@@ -540,16 +617,6 @@ h2.wbl-title {
 .wbl-code .icon {
   width: 12px;
   height: 12px;
-}
-
-[data-motion="reduce"] .wbl-unfold .icon {
-  transition: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .wbl-unfold .icon {
-    transition: none;
-  }
 }
 
 /* What the Add sheet says of a machine Clawtrate can't run bots on: words, not a refusal. */

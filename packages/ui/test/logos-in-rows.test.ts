@@ -128,7 +128,7 @@ describe("the account picker (New bot, Change account)", () => {
     ])
       expect(html).toMatch(
         new RegExp(
-          `aria-label="Your ${provider} plan, Through ${provider} on this Mac\\."[^>]*data-value="${provider}:default"[^>]*><span class="agent-tile b-agent-logo" data-logo="${logo}"`,
+          `aria-label="Your ${provider} plan, Through ${provider} on this Mac"[^>]*data-value="${provider}:default"[^>]*><span class="agent-tile b-agent-logo" data-logo="${logo}"`,
         ),
       );
     expect(html).toMatch(/data-value="acme:default"[^>]*><span class="b-choice-text">/);

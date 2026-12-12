@@ -103,19 +103,21 @@ const CONNECTED = "Connected";
 
 /**
  * The state word for an account, as the gateway's status gives it (section
- * 4): nothing for `ok` and `static`; "Needs sign-in" for `missing` (and the
- * engine's `not-found`); an expiry
+ * 4): nothing for `ok` and `static`; "Needs sign-in" for `missing`; an expiry
  * only for a kind the gateway cannot renew by itself (a `token`). A sign-in
  * that still works has no tone, its expiry plain words: amber only once it has
- * run out. On the engine (`engine`), an agent that couldn't be checked says so.
+ * run out. On the engine (`computer`, the one its bots run on), an agent that
+ * couldn't be checked says so, and one whose program isn't there says where.
  */
 export function stateWord(
   account: GatewayAccount,
   now: number,
-  engine = false,
+  computer?: string,
 ): { tone: "warn" | "danger" | null; word: string } {
-  if (engine && account.status === "unchecked")
+  if (computer !== undefined && account.status === "unchecked")
     return { tone: "warn", word: uncheckedLine(account) };
+  if (computer !== undefined && account.status === "not-found")
+    return { tone: "warn", word: `Not on ${computer}` };
   if (account.status === "missing" || account.status === "not-found")
     return { tone: "warn", word: "Needs sign-in" };
   if (account.type === "token" && account.status === "expired")
@@ -136,7 +138,7 @@ export function stateWord(
  * On the engine, an account whose agent's program couldn't be looked at: nothing is known of it,
  * so nothing is offered but to look again.
  */
-function uncheckedLine(account: GatewayAccount): string {
+export function uncheckedLine(account: GatewayAccount): string {
   return `Couldn't check ${uncheckedAgent(account)}.`;
 }
 

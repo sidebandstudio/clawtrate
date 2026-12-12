@@ -36,11 +36,7 @@ export function Dialog({
     const fallback = fallbackFocus?.current;
     if (!dialog) return;
     if (!dialog.open) dialog.showModal();
-    // The first control that asks for focus, or the title.
-    const target =
-      dialog.querySelector<HTMLElement>("[data-b-focus]:not([disabled])") ??
-      dialog.querySelector<HTMLElement>("h2[tabindex], h3[tabindex]");
-    target?.focus();
+    focusInside(dialog);
     return () => {
       if (dialog.open) dialog.close();
       requestAnimationFrame(() => {
@@ -59,6 +55,11 @@ export function Dialog({
       aria-describedby={describedBy}
       role={role}
       data-testid={testId}
+      onFocus={(event) => {
+        // The sheet itself never holds focus, as it does when the control that had it went away
+        // or none could take it as it opened: one of its controls does.
+        if (event.target === event.currentTarget) focusInside(event.currentTarget);
+      }}
       onCancel={(event) => {
         // Escape: the dialog closes as the screen decides, not by itself; a dialog inside
         // this one (a confirmation) handles its own.
@@ -95,6 +96,18 @@ export function Dialog({
       {children}
     </dialog>
   );
+}
+
+/**
+ * Focus inside a dialog: the first control that asks for it, else the title, else its first
+ * control that can take it (the Close button of a sheet whose other buttons wait).
+ */
+function focusInside(dialog: HTMLDialogElement) {
+  const target =
+    dialog.querySelector<HTMLElement>("[data-b-focus]:not([disabled])") ??
+    dialog.querySelector<HTMLElement>("h2[tabindex], h3[tabindex]") ??
+    dialog.querySelector<HTMLElement>("button:not([disabled]), a[href], input:not([disabled])");
+  target?.focus();
 }
 
 /** A confirmation: a small card, focus on Cancel, the action and Cancel. */

@@ -8,6 +8,7 @@ import {
   type BridgePolicy,
   type BridgeSession,
   type ClawtrateState,
+  type MachineWait,
   type OtherComputer,
   type OtherComputerAnswer,
   type OtherComputerPhoneCode,
@@ -134,6 +135,16 @@ export type OtherComputerRuntime = EngineHostRuntime & {
   forget(): Promise<void>;
   /** `retry`: on a machine reached over SSH, keep its engine running first; nothing here. */
   phoneCode(retry?: boolean): Promise<OtherComputerPhoneCode>;
+  /**
+   * This device's session on the kept computer; null when none is kept. `current` only while the
+   * client in use is that session's own, with its own state (`state`); and this computer's engine.
+   */
+  paired(): {
+    device: string;
+    current: boolean;
+    state: ClawtrateState | null;
+    here: string | null;
+  } | null;
 };
 
 export async function withOtherComputer(
@@ -146,6 +157,8 @@ export async function withOtherComputer(
   const localClient = local.client as EngineClient;
   let kept = await kept$.load();
   let remote: EngineClient | null = null;
+  /** The session `remote` is this device's, so a client is never taken for another's. */
+  let remoteFor: string | null = null;
   /**
    * When each of the latest codes was first seen here: one refused past its five minutes has
    * expired. Only the latest few are kept.
@@ -157,6 +170,12 @@ export async function withOtherComputer(
     for (const old of seen.keys()) if (seen.size > SEEN_CODES) seen.delete(old);
   };
   let pairing = false;
+  /**
+   * The wait for the other computer's engine, until it is connected: from when it was chosen, the
+   * app started on it, or it dropped, with the tries that failed since; and the latest try's time.
+   */
+  let wait: MachineWait | null = null;
+  let triedAt: number | null = null;
 
   const deviceClient = (device: PairedDevice) =>
     createEngineClient({ device, open, fileLimits: ENGINE_SEND_LIMITS });
@@ -170,9 +189,10 @@ export async function withOtherComputer(
     const name = (on && remote!.state.connection.gatewayName) || kept.name || computerOf(kept.host);
     const here = localClient.state.connection.computer ?? "this computer";
     const otherComputer: OtherComputer = { name, host: kept.host, current: on, here };
+    const waiting = wait !== null && state.connection.status !== "connected" ? { wait } : {};
     const connection = on
       ? // Its engine, said by its name, before its first welcome too.
-        { ...state.connection, engine: true as const, computer: name, otherComputer }
+        { ...state.connection, engine: true as const, computer: name, otherComputer, ...waiting }
       : { ...state.connection, otherComputer };
     return { ...state, connection };
   };
@@ -184,6 +204,7 @@ export async function withOtherComputer(
     unfollow();
     const client = current();
     unfollow = client.store.subscribe(() => {
+      if (client === remote) waited(client.state.connection);
       const named = client === remote ? client.state.connection.gatewayName : null;
       if (kept !== null && named && named !== kept.name) {
         kept = { ...kept, name: named };
@@ -206,9 +227,22 @@ export async function withOtherComputer(
     follow();
   };
 
+  /**
+   * Each try by itself that failed is a new time for the next one (`retryAt`): the first after a
+   * connection is a drop, which starts a wait of its own, and each later one a failed try.
+   */
+  const waited = ({ status, retryAt }: ClawtrateState["connection"]) => {
+    if (status === "connected") wait = null;
+    else if (status === "reconnecting" && retryAt !== null && retryAt !== triedAt)
+      wait = wait === null ? { since: now(), failed: 0 } : { ...wait, failed: wait.failed + 1 };
+    triedAt = retryAt;
+  };
   const startRemote = (device: PairedDevice, host: string) => {
     remote?.stop();
     remote = deviceClient(device);
+    remoteFor = device.id;
+    wait = { since: now(), failed: 0 };
+    triedAt = null;
     void remote.connect({ url: engineUrl(host) });
   };
   const keep = async (next: KeptComputer | null) => {
@@ -395,6 +429,16 @@ export async function withOtherComputer(
       await keep(null);
       switched();
       await revoke(client, device.id);
+    },
+    paired: () => {
+      if (kept === null) return null;
+      const own = kept.current && remote !== null && remoteFor === kept.device.id ? remote : null;
+      return {
+        device: kept.device.id,
+        current: own !== null,
+        state: own?.state ?? null,
+        here: localClient.state.connection.gatewayId,
+      };
     },
     async phoneCode() {
       if (!kept?.current || remote?.state.connection.status !== "connected")

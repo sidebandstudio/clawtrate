@@ -157,9 +157,9 @@ No new tokens.
 - "Where does OpenClaw run?" (17/500), the screen's heading.
 - One choice list with two rows, each opening the next screen (a chevron at its end):
   - "This computer", with "Clawtrate looks for OpenClaw here." under it.
-  - "Another computer", with "A computer you reach with SSH, such as a server or a desktop at home." under it.
+  - "Another computer", with "A server or a desktop at home, reached by its address and a token." under it. Until reaching it over SSH is built (section 5, #9), it opens the address-and-token form with the address empty, and no screen comes between. Once SSH is built, the line names SSH again.
 - Under the list, two quiet links on one line: "Have a setup code?" and "Advanced". "Advanced" opens the address-and-token form exactly as it was built (`connect.html`, F-493). In the packaged Mac app the form also shows `setup-effortless.md` ยง2's consent line above Connect for a `wss://` address that isn't loopback, where the first pairing asks for full control (F-522).
-- One hint (13, faint): "New to OpenClaw? Choose where it should run, and Clawtrate offers to set it up there." On Windows the hint is "New to OpenClaw? Choose Another computer to use or set up OpenClaw on a Mac or a Linux computer." (section 10).
+- One hint (13, faint): "New to OpenClaw? Choose This computer, and Clawtrate says what it finds there." On Windows the hint is "New to OpenClaw? Choose Another computer to use or set up OpenClaw on a Mac or a Linux computer." (section 10).
 
 The person never chooses between "I already use OpenClaw" and "I am new to OpenClaw"; those are the two results of the look (section 6). The row of bots stands along the foot as before, and is hidden below 640 px of height.
 
@@ -484,15 +484,16 @@ Off loopback the gateway does not approve a device by its code alone (research ย
 
 **How a connect with the code can end without a pairing**, each with "Use another code" (primary), which returns to an empty field, and Back:
 
-| The connect ended                                                              | Line                                                               |
-| ------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
-| The gateway refused the code (invalid, expired, revoked and used answer alike) | "This code didn't work. Ask for a fresh one."                      |
-| Tried already in this run                                                      | "This code was already used here. Ask for a fresh one."            |
-| Expired while connecting                                                       | "This code has expired. Make a new one on the gateway's computer." |
-| Nothing answered at its address                                                | "Nothing answered at gateway.example."                             |
-| The request ended without approval                                             | "This request is no longer pending."                               |
-| The gateway speaks an older protocol                                           | "This OpenClaw is too old for Clawtrate."                          |
-| Anything else                                                                  | "Clawtrate couldn't connect with this code."                       |
+| The connect ended                                                              | Line                                                                                                         |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| The gateway refused the code (invalid, expired, revoked and used answer alike) | "This code didn't work. Ask for a fresh one."                                                                |
+| Tried already in this run                                                      | "This code was already used here. Ask for a fresh one."                                                      |
+| Expired while connecting                                                       | "This code has expired. Make a new one on the gateway's computer."                                           |
+| Nothing answered at its address                                                | "Nothing answered at gateway.example."                                                                       |
+| The gateway closed after the code was sent and before it answered              | "gateway.example was reached but didn't finish checking the code. Make a new one on the gateway's computer." |
+| The request ended without approval                                             | "This request is no longer pending."                                                                         |
+| The gateway speaks an older protocol                                           | "This OpenClaw is too old for Clawtrate."                                                                    |
+| Anything else                                                                  | "Clawtrate couldn't connect with this code."                                                                 |
 
 **On iPhone** (F-001, F-507), first launch:
 

@@ -22,18 +22,21 @@ import { BringOverRow } from "../import/BringBotsOver.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { notAvailableWords } from "../NotAvailable.tsx";
 import {
-  CantReachCard,
   EndedCard,
+  loadingWord,
+  machineView,
   OtherPhone,
   otherState,
   OTHER_WORDS,
+  useWait,
+  WaitCard,
 } from "../OtherComputer.tsx";
 import { requestAgentsPage } from "./agents-page.ts";
 import { Code } from "./FirstRun.tsx";
 import { FIRST_RUN_WORDS } from "./first-run-words.ts";
 import { AddIcon, LaptopIcon, ServerIcon } from "./machine-icons.tsx";
 import { MACHINE_WORDS, MACHINES_WORDS as W, removeFailed } from "./machine-words.ts";
-import { ShowRuns, tailscaleName, WhereBotsLive } from "./WhereBotsLive.tsx";
+import { tailscaleName, WhereBotsLive } from "./WhereBotsLive.tsx";
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -126,10 +129,13 @@ function State({ tone, children }: { tone?: "ok" | "danger"; children: ReactNode
   );
 }
 
-/** Where the bots live: the words at its row's end, as the rail says them. */
-function listState(machine: Machine) {
+/**
+ * Where the bots live: the words at its row's end, as the rail's foot says them (`waiting`: the
+ * word for the wait's stage while its bots load).
+ */
+function listState(machine: Machine, waiting: string | null) {
   if (machine.state === "connected") return <State tone="ok">{W.connectedWord}</State>;
-  if (machine.state === "trying") return <State>{OTHER_WORDS.trying}</State>;
+  if (machine.state === "trying") return <State>{waiting ?? OTHER_WORDS.trying}</State>;
   if (machine.state === "ended") return <State tone="danger">{W.notConnected}</State>;
   return null;
 }
@@ -155,7 +161,11 @@ function MachinesList({
 }) {
   const bridge = useBridge();
   const infoId = useId();
-  const { bots } = useClawtrateState();
+  const { bots, connection, discovery } = useClawtrateState();
+  const wait = useWait(connection);
+  const waiting = connection.otherComputer?.current
+    ? loadingWord(machineView({ connection, discovery }, wait.now, wait.trying))
+    : null;
   const living = machines.find((each) => each.current)!;
   const use = (machine: Machine) =>
     void bridge.send(
@@ -213,11 +223,11 @@ function MachinesList({
                 machine.kind === "here" ? (
                   hereState
                 ) : (
-                  listState(machine)
+                  listState(machine, waiting)
                 )
               ) : (
                 <>
-                  {machine.state === "ended" && listState(machine)}
+                  {machine.state === "ended" && listState(machine, null)}
                   <button
                     type="button"
                     className="button"
@@ -302,7 +312,7 @@ export const machineCode = (code: MadeCode, name: string): ShownPhoneCode => ({
 
 /**
  * The machine's Connect a phone row: Make a code ("Making a code…" while one is made), or what
- * stopped it in the row's grey line with its one button; then Show what runs, and the sheet.
+ * stopped it in the row's grey line with its one button; then the sheet.
  */
 export function MachinePhoneRow({
   name,
@@ -348,9 +358,6 @@ export function MachinePhoneRow({
                 : MACHINE_WORDS.tryAgain}
         </button>
       </div>
-      <div className="mh-phone-runs">
-        <ShowRuns step="phone" />
-      </div>
       {children}
     </div>
   );
@@ -359,7 +366,7 @@ export function MachinePhoneRow({
 /**
  * A phone's code for a machine added over SSH, made by its engine there and shown in the shared
  * code sheet, with the phone that joined with it as that engine says it; what stopped it in the
- * row's grey line with its one button; and Show what runs. The code is kept only in the sheet.
+ * row's grey line with its one button. The code is kept only in the sheet.
  */
 function MachinePhone({ name }: { name: string }) {
   const bridge = useBridge();
@@ -472,7 +479,7 @@ export function MachinePage({
         {live && <BringOverRow name={here} onClose={onClose} />}
       </div>
     ) : machine.state === "trying" && other ? (
-      <CantReachCard other={other} />
+      <WaitCard connection={connection} />
     ) : machine.state === "ended" ? (
       <EndedCard other={card} ssh={machine.kind === "ssh"} again={machine.current} />
     ) : machine.state === "connected" ? (
@@ -584,7 +591,7 @@ const lingerOf = (result: MachineResult) => {
 };
 
 /**
- * Remove, for a machine added over SSH: what it does, Show what runs, then Remove. A failure keeps
+ * Remove, for a machine added over SSH: what it does, then Remove. A failure keeps
  * the sheet, with Try again and Only remove it from this computer. `removal`: the host's last.
  */
 export function RemoveSheet({
@@ -665,11 +672,6 @@ export function RemoveSheet({
           <p id="machine-remove-line">
             {ssh ? W.removeSshLine(name, here) : W.removeCodeLine(name)}
           </p>
-        )}
-        {ssh && (
-          <div className="mh-runs">
-            <ShowRuns step="remove" />
-          </div>
         )}
         {failed ? (
           // Failed: Try again first, then only here, one under the other; the ✕ closes it.
