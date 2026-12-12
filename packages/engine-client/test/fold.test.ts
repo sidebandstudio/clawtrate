@@ -785,7 +785,11 @@ describe("a routine's message", () => {
     ...ended("u4"),
   ];
   const whose = (transcript: ReturnType<typeof transcriptOf>) =>
-    transcript.items.map((item) => [item.id, item.sender ?? "person", isPersonsOwn(item)]);
+    transcript.items.map((item) => [
+      item.id,
+      item.sender ?? "person",
+      isPersonsOwn(item, transcript.interSession),
+    ]);
   const THEIRS = [
     ["byBot", "check-in", false],
     ["byPerson", "check-in", false],

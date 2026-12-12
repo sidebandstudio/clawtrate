@@ -326,12 +326,13 @@ export function repeatedNotRun(
 /**
  * The person's message a run is known to have started from: its keyed anchor only (#686), and
  * only a message of theirs: another session's message that started it (#645), and on the engine a
- * routine's or another bot's (`isPersonsOwn`), is not sent again as theirs. A position decides
- * where a run is drawn, never what Try again sends.
+ * routine's or another bot's (`isPersonsOwn`), is not sent again as theirs. The gateway's own
+ * incoming list is not read here: a task's brief can be in it, and Try again sends that again
+ * (#1314). A position decides where a run is drawn, never what Try again sends.
  */
 function keyedAnchor(run: Run, transcript: Transcript) {
   return run.anchorKeyed
-    ? transcript.items.find((item) => item.id === run.anchorItemId && isPersonsOwn(item))
+    ? transcript.items.find((item) => item.id === run.anchorItemId && isPersonsOwn(item, []))
     : undefined;
 }
 

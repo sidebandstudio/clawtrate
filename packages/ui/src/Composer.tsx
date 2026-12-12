@@ -1194,7 +1194,7 @@ export function Composer({
       const last = (
         transcript?.outbox.filter((message) => !shelf.includes(message)).at(-1)?.text ??
         transcript?.items
-          .findLast(isPersonsOwn)
+          .findLast((item) => isPersonsOwn(item, transcript.interSession))
           ?.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : []))
           .join("\n")
       )?.trim();
