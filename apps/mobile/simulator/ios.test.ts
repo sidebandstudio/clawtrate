@@ -7895,7 +7895,12 @@ describe("the iOS app", () => {
             waitFor({ id: `bot-tasks-${ada}` }, 20_000),
             tap({ id: "bot-name", text: "Ada" }),
             waitFor({ id: "bot-profile" }, 20_000),
-            waitFor({ id: "profile-model-value", text: lit("Codex's default") }, 30_000),
+            // Below "What it's for" at the largest text size, so it is scrolled to.
+            scrollTo(
+              { id: "profile-model-value", text: lit("Codex's default") },
+              "DOWN",
+              SETTINGS_SCROLL_MS,
+            ),
             scrollTo(fast, "DOWN", SETTINGS_SCROLL_MS),
             still,
             waitFor({ ...fast, enabled: true }, 30_000),
@@ -7971,6 +7976,8 @@ describe("the iOS app", () => {
           await steps(`engine-profile-routines-${tag}`, [
             // To the profile's top: a row just under the header counts as in view but isn't pressable.
             ...profileTop,
+            // At the largest text size "What it's for" pushes the row below the screen.
+            scrollTo({ id: "profile-routines" }, "DOWN", SETTINGS_SCROLL_MS),
             // A tap while the long scroll still settles only stops it: tapped again, as a person would.
             ...tapUntilShown(
               { id: "profile-routines" },
