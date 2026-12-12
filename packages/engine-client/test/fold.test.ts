@@ -1,5 +1,12 @@
 // Each fold alone: the engine's frames in, the state's part out.
-import { callFromStep, cutRow, initialState, lineOf, recentActions } from "@clawtrate/core";
+import {
+  callFromStep,
+  cutRow,
+  initialState,
+  lineOf,
+  recentActions,
+  retryPlan,
+} from "@clawtrate/core";
 import type { AgentRequest, ServerFrame, StoredEvent, WorkItem } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
 import { approvalCard, drawnAs, optionFor } from "../src/fold/cards.ts";
@@ -645,6 +652,22 @@ describe("who wrote a message", () => {
     expect(recentActions(transcript, (step) => step.title).map((each) => each.trigger)).toEqual([
       { kind: "bot", name: "Pip" },
     ]);
+  });
+
+  it("F-125: Try again never sends another bot's message as the person's", () => {
+    const failed = (id: string, turnId: string, ordinal: number, from = {}) => [
+      sent(id, turnId, ordinal, from),
+      event("turn.began", { turnId, canSteer: false }),
+      event("turn.ended", { turnId, status: "failed", failureMessage: "down" }),
+    ];
+    const record = applyEvents(started, [
+      ...failed("m1", "u1", 1, { fromBot: "pip" }),
+      ...failed("m2", "u2", 2),
+    ]);
+    const transcript = transcriptOf("t1", record, 5);
+    const [pips, persons] = transcript.runs;
+    expect(retryPlan(pips!, transcript)).toBeNull();
+    expect(retryPlan(persons!, transcript)).toMatchObject({ kind: "text", text: "m2" });
   });
 
   it("F-437: names the task it came from only when the task says that bot started it", () => {

@@ -67,8 +67,11 @@ const turn = (n: number, text: string, reply: string, from: Record<string, unkno
   event("turn.ended", { turnId: `u${n}`, status: "finished" }),
 ];
 
-/** Otto's task as the engine client folds it: Marlow's message, Otto's reply, then the person's. */
-function folded(): Transcript {
+/**
+ * Otto's task as the engine client folds it: Marlow's message and Otto's reply, then, with
+ * `followUp`, the person's message and Otto's reply.
+ */
+function folded(followUp: boolean): Transcript {
   // The same times in every scene, whichever ran before it in this worker.
   sequence = 0;
   const empty = fromSnapshot({
@@ -89,16 +92,18 @@ function folded(): Transcript {
       "The build server's data disk has 18 GB left of 300 GB. The backup needs about 25 GB, so it stops partway.",
       { fromBot: "marlow" },
     ),
-    ...turn(
-      2,
-      "Clear the old build caches first, then run the backup again.",
-      "Cleared 41 GB of old build caches. The backup ran again and finished.",
-    ),
+    ...(followUp
+      ? turn(
+          2,
+          "Clear the old build caches first, then run the backup again.",
+          "Cleared 41 GB of old build caches. The backup ran again and finished.",
+        )
+      : []),
   ]);
   return transcriptOf(TASK, record, NOW.getTime());
 }
 
-async function withMessage(page: Page) {
+async function withMessage(page: Page, followUp = true) {
   await openFixture(page, OPEN);
   await onEngine(page);
   await page.evaluate(
@@ -109,7 +114,7 @@ async function withMessage(page: Page) {
         transcripts: { ...state.transcripts, [task]: transcript },
       }));
     },
-    { task: TASK, transcript: folded() },
+    { task: TASK, transcript: folded(followUp) },
   );
 }
 
@@ -132,3 +137,21 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
   });
 }
+
+test.describe("Up in the empty field on the engine", () => {
+  test.use(contextFor(SIZES[0]!));
+
+  test("F-125: never brings Marlow's words back as the person's; brings the person's own", async ({
+    page,
+  }) => {
+    await withMessage(page, false);
+    const field = page.getByRole("textbox", { name: "Message Otto" });
+    await field.click();
+    await page.keyboard.press("ArrowUp");
+    await expect(field).toHaveValue("");
+    await withMessage(page);
+    await field.click();
+    await page.keyboard.press("ArrowUp");
+    await expect(field).toHaveValue("Clear the old build caches first, then run the backup again.");
+  });
+});
