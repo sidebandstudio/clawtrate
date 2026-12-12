@@ -1,0 +1,181 @@
+// A routine's message, or another bot's, queued behind a turn still running: its received row says
+// Queued, with no note, until its own turn starts; then Working, then Completed. Drawn from the
+// engine client's fold of the task's events. Every name and text is invented.
+
+import {
+  initialConnectionState,
+  type Bot,
+  type ClawtrateBridge,
+  type Transcript,
+} from "@clawtrate/core";
+import type { StoredEvent, Task } from "@clawtrate/engine/wire";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
+import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
+import { BridgeProvider } from "../src/bridge.tsx";
+import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
+import { ReceivedCardView } from "../src/cards/MessagedCard.tsx";
+import { routineMessage } from "../src/cards/model.ts";
+
+// The "Show commands" switch reads the device's storage, which a markup render has none of.
+vi.mock("../src/preferences.ts", async (original) => ({
+  ...(await original<Record<string, unknown>>()),
+  useShowCommands: () => [false, () => {}],
+}));
+
+const TASK = "t1";
+const INSTRUCTION = "Check the free space on every disk.";
+const otto = { id: "otto", name: "Otto" } as Bot;
+const pip = { id: "pip", name: "Pip" } as Bot;
+
+const task = {
+  id: TASK,
+  botId: "otto",
+  title: "Disks",
+  status: "running",
+  waitingFor: null,
+  agentSessionId: null,
+  agentSubscription: null,
+  titleSource: "person",
+  pinned: false,
+  unread: false,
+  archivedAt: null,
+  startedBy: null,
+  isMain: false,
+  model: null,
+  effort: null,
+  fast: null,
+  fastUnavailable: false,
+  createdAt: 0,
+  updatedAt: 0,
+  lastSequence: 0,
+} satisfies Task;
+
+let sequence = 0;
+const event = (kind: string, payload: Record<string, unknown>): StoredEvent => ({
+  sequence: ++sequence,
+  eventId: `e${sequence}`,
+  commandId: `c${sequence}`,
+  taskId: TASK,
+  kind,
+  occurredAt: sequence * 1000,
+  payload,
+});
+
+/** The person's message running, then `from`'s message queued behind it. */
+const queuedBehind = (from: Record<string, unknown>) => [
+  event("message.sent", {
+    messageId: "m1",
+    role: "person",
+    text: "Hi",
+    ordinal: 1,
+    startsTurn: "u1",
+  }),
+  event("turn.began", { turnId: "u1", canSteer: false }),
+  event("message.sent", {
+    messageId: "m2",
+    role: "person",
+    text: INSTRUCTION,
+    ordinal: 2,
+    startsTurn: "u2",
+    ...from,
+  }),
+];
+const started = () => [
+  event("turn.ended", { turnId: "u1", status: "finished" }),
+  event("turn.began", { turnId: "u2", canSteer: false }),
+];
+const finished = () => [
+  event("bot.message", {
+    messageId: "b2",
+    turnId: "u2",
+    text: "Done.",
+    status: "whole",
+    ordinal: 3,
+  }),
+  event("turn.ended", { turnId: "u2", status: "finished" }),
+];
+
+/** The task as the engine client folds `events`; each list numbered from 1. */
+function folded(events: StoredEvent[]): Transcript {
+  const empty = fromSnapshot({
+    t: "task.snapshot",
+    taskId: TASK,
+    sequence: 0,
+    task,
+    messages: [],
+    turns: [],
+    items: [],
+    requests: [],
+    earlier: false,
+  });
+  const numbered = events.map((each, i) => ({ ...each, sequence: i + 1, eventId: `e${i + 1}` }));
+  return transcriptOf(TASK, applyEvents(empty, numbered), 0, undefined, [otto, pip]);
+}
+
+/** m2's received row as the conversation draws it, and its words. */
+function row(transcript: Transcript, connected = true) {
+  const env: CardEnv = {
+    taskKey: TASK,
+    bot: otto,
+    bots: [otto, pip],
+    transcript,
+    connection: { ...initialConnectionState, status: connected ? "connected" : "reconnecting" },
+    connected,
+    invoke: () => Promise.reject(new Error("not in this test")),
+    send: () => Promise.reject(new Error("not in this test")),
+    runOf: (id) => transcript.runs.find((run) => run.id === id),
+    transcripts: {},
+    openTask: null,
+  };
+  const item = transcript.items.find((each) => each.id === "m2")!;
+  const run = transcript.runs.find((each) => each.anchorItemId === "m2");
+  const incoming = transcript.interSession.find((each) => each.itemId === "m2");
+  const card =
+    item.sender === "check-in"
+      ? createElement(ReceivedCardView, { message: routineMessage(item), run, routine: true })
+      : createElement(ReceivedCardView, { message: incoming!, run });
+  const markup = renderToStaticMarkup(
+    createElement(BridgeProvider, {
+      bridge: {} as ClawtrateBridge,
+      children: createElement(CardEnvContext.Provider, { value: env, children: card }),
+    }),
+  );
+  const state = /data-state="([^"]+)"/.exec(markup)?.[1];
+  const label = /aria-label="([^"]+)"/.exec(markup)?.[1]?.replace(/&#x27;/g, "'");
+  const words = markup
+    .split(/<[^>]*>/)
+    .join(" ")
+    .replace(/&#x27;/g, "'")
+    .replace(/\s+/g, " ")
+    .trim();
+  return { state, label, words };
+}
+
+describe("a message queued behind a turn still running", () => {
+  for (const [name, from, lead] of [
+    ["a routine's", { checkInId: "daily-disks" }, "Routine"],
+    ["another bot's", { fromBot: "pip" }, "Message from Pip"],
+  ] as const) {
+    it(`F-125: ${name} says Queued with no note until its turn starts, then Working, then Completed`, () => {
+      const queued = row(folded(queuedBehind(from)));
+      expect(queued.state).toBe("queued");
+      expect(queued.label).toBe(`${lead}: ${INSTRUCTION} Queued.`);
+      expect(queued.words).toContain("Queued");
+      expect(queued.words).not.toMatch(/Working|finished|ended|Otto/);
+      // Not "Last seen working" when the connection is lost.
+      expect(row(folded(queuedBehind(from)), false).words).not.toMatch(/Working|working/);
+
+      const running = row(folded([...queuedBehind(from), ...started()]));
+      expect(running.state).toBe("working");
+      expect(running.label).toBe(`${lead}: ${INSTRUCTION} Working.`);
+
+      const done = row(folded([...queuedBehind(from), ...started(), ...finished()]));
+      expect(done.state).toBe("completed");
+      expect(done.label).toBe(`${lead}: ${INSTRUCTION} Completed.`);
+      expect(done.words).toContain("This run has finished.");
+    });
+  }
+});
