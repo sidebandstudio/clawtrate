@@ -87,20 +87,13 @@ export function ProfileEffort({
     setOpen(false);
     setSave({ busy: false, problem: null });
   };
+  const label = { weight: "medium", accessibilityRole: "header" } as const;
   const row = (
     <NameValueRow
       label="Effort"
-      labelProps={{ weight: "medium", accessibilityRole: "header" }}
+      labelProps={label}
       value={value}
       valueProps={{ testID: "profile-effort-value" }}
-      valueAccessory={
-        levels.status === "ready" &&
-        levels.value.length > 0 && (
-          <View style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}>
-            <ChevronIcon color={c["text-faint"]} size={12} />
-          </View>
-        )
-      }
     />
   );
   if (levels.status === "error")
@@ -114,17 +107,41 @@ export function ProfileEffort({
   if (levels.status !== "ready" || !levels.value.length) return row;
   return (
     <>
-      <Pressable
-        testID="profile-effort"
-        accessibilityRole="button"
-        accessibilityLabel={`Effort, ${value}`}
-        accessibilityState={{ expanded: open, disabled: busy }}
-        disabled={busy}
-        onPress={() => (open ? close() : setOpen(true))}
-        style={{ minHeight: TOUCH.taskRow, justifyContent: "center" }}
+      {/* Only the value is the button: "Effort" stays a heading of its own for VoiceOver's
+          Headings rotor, which a button would swallow (#1947). */}
+      <View
+        style={{
+          flexDirection: "row",
+          flexWrap: "wrap",
+          alignItems: "center",
+          columnGap: S["space-3"],
+        }}
       >
-        {row}
-      </Pressable>
+        <Txt {...label} style={{ flexGrow: 1 }}>
+          Effort
+        </Txt>
+        <Pressable
+          testID="profile-effort"
+          accessibilityRole="button"
+          accessibilityLabel={`Effort, ${value}`}
+          accessibilityState={{ expanded: open, disabled: busy }}
+          disabled={busy}
+          onPress={() => (open ? close() : setOpen(true))}
+          style={{
+            minHeight: TOUCH.taskRow,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: S["space-1"],
+          }}
+        >
+          <Txt size={S["text-sm"]} color="text-muted" testID="profile-effort-value">
+            {value}
+          </Txt>
+          <View style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}>
+            <ChevronIcon color={c["text-faint"]} size={12} />
+          </View>
+        </Pressable>
+      </View>
       {open && (
         <>
           <View

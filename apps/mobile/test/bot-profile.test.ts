@@ -913,6 +913,16 @@ async function checkProfileEffort(available: boolean) {
         1,
       );
       expect(view!.root.findAll((n) => n.props.accessibilityLabel === "Change effort")).toEqual([]);
+      // "Effort" stays a heading of its own, outside any button, so VoiceOver's Headings rotor
+      // still stops on it (#1947): a button reads its contents as one element.
+      const effortHeading = view!.root.find(
+        (n) =>
+          n.type === ("Text" as ReactTestInstance["type"]) &&
+          n.props.accessibilityRole === "header" &&
+          n.children.join("") === "Effort",
+      );
+      for (let up = effortHeading.parent; up; up = up.parent)
+        expect(up.props.accessibilityRole === "button" || up.props.accessible === true).toBe(false);
       await press(change()[0]!);
       expect(change()[0]!.props.accessibilityState.expanded).toBe(true);
       expect(
@@ -1220,9 +1230,10 @@ it("F-040 F-211 #2433: an empty job is one grey line, no job heading stands alon
     const session = createBridgeSession(client);
     const hash = "a".repeat(64);
     let roots: string[] = [];
+    let job: string | null = null;
     const send = vi.fn((command: BridgeCommand) =>
       command.type === "readBotJob"
-        ? Promise.resolve({ job: null, stamp })
+        ? Promise.resolve({ job, stamp })
         : command.type === "listMemory"
           ? Promise.resolve({ files: [], notesError: null, truncated: false })
           : command.type === "readMemory"
@@ -1265,12 +1276,16 @@ it("F-040 F-211 #2433: an empty job is one grey line, no job heading stands alon
         .map((node) => node.children.map(String).join(""));
     const muted = themeFor("dark").c["text-muted"];
 
-    await draw();
-    const value = view!.root.find(
-      (node) => typeof node.type === "string" && node.props.testID === "bot-job-value",
-    );
-    expect(value.children).toEqual(["Not set yet"]);
-    expect(JSON.stringify(value.props.style)).toContain(muted);
+    // No SOUL.md, and on the engine an empty or blank one, which is how the job reads there.
+    for (const unset of [null, "", "\n"]) {
+      job = unset;
+      await draw();
+      const value = view!.root.find(
+        (node) => typeof node.type === "string" && node.props.testID === "bot-job-value",
+      );
+      expect(value.children).toEqual(["Not set yet"]);
+      expect(JSON.stringify(value.props.style)).toContain(muted);
+    }
     // No memory file and no notes: the one line says so.
     expect(texts().filter((text) => text === "No notes yet")).toHaveLength(1);
 
