@@ -99,11 +99,15 @@ export function foundByProduct(found: Found): { product: ImportProduct; bots: nu
   return [...by].map(([product, bots]) => ({ product, bots }));
 }
 
-/** A home listed, then its bots read: none when it can't be read, saying why when the engine does. */
+/**
+ * A home listed, then its bots read: none when it can't be read, saying why when the engine does.
+ * `unanswered` hears of a read of its bots that failed or got no answer, by the home's id.
+ */
 async function previewed(
   bridge: ClawtrateBridge,
   home: ImportHome,
   path?: string,
+  unanswered?: (home: string) => void,
 ): Promise<FoundHome> {
   const { id, product, name, readable, why } = home;
   const at = { id, product, name, ...(path === undefined ? {} : { path }) };
@@ -116,71 +120,119 @@ async function previewed(
     });
     return { ...at, bots: preview.bots };
   } catch {
+    unanswered?.(id);
     return { ...at, bots: null };
   }
 }
 
 /** What a chosen folder that brought nothing says under Choose folder. */
-export type ChosenNote = "refused" | "empty";
+export type ChosenNote = "refused" | "empty" | "failed";
 
 /**
- * Reads what the engine found once `enabled`, and again on `again`, with the folders the person
- * chose (`choose`), each read again as found ones are; one the engine refuses is not kept.
+ * The engine's refusal of a chosen folder, its `CHOSEN_REFUSED` (held equal by a test), found
+ * inside the message as it arrives over the desktop's IPC and the web host's socket. Any other
+ * rejection is the check failing, not the folder.
  */
-export function useFound(bridge: ClawtrateBridge, enabled: boolean) {
+export const ENGINE_CHOSEN_REFUSED = "That folder isn't an OpenClaw or Hermes home of yours.";
+
+/**
+ * Reads what the engine found once `enabled` and connected to it (`engine`: the engine the app is
+ * connected to now, null while it isn't), again on each other engine it connects to, and again on
+ * `again`, with the folders the person chose (`choose`), each read again as found ones are; one the
+ * engine refuses is not kept. Nothing is read while the app isn't connected. A read that failed or
+ * got no answer is not "nothing found": what this engine showed stays, a home whose bots didn't
+ * answer keeps the bots it showed, and the engine is read again once the app is connected again.
+ */
+export function useFound(bridge: ClawtrateBridge, enabled: boolean, engine: string | null) {
   const [found, setFound] = useState<Found>({ status: "idle", homes: [] });
   const reads = useRef(0);
   const chosen = useRef<string[]>([]);
-  const read = useCallback(async () => {
-    const at = ++reads.current;
-    let homes: FoundHome[] = [];
-    try {
-      const listed = await bridge.invoke({ type: "importHomes" });
-      homes = await Promise.all(listed.map((home) => previewed(bridge, home)));
-    } catch {
-      // Nowhere to look, or no answer: nothing found.
-    }
-    for (const path of chosen.current) {
-      try {
-        const [home] = await bridge.invoke({ type: "importHomes", path });
-        if (home !== undefined && !homes.some((each) => each.id === home.id))
-          homes.push(await previewed(bridge, home, path));
-      } catch {
-        // No longer a home of the person's: left out.
+  /** The engine whose homes `found` holds; null before any. */
+  const shownOn = useRef<string | null>(null);
+  /** The engine last read whole; null after a read that failed or a home that didn't answer. */
+  const readOn = useRef<string | null>(null);
+  const read = useCallback(
+    async (on: string) => {
+      const at = ++reads.current;
+      if (on !== shownOn.current) {
+        // Another engine's homes are not this one's, nor are the folders chosen on it: none shows
+        // while this one is read.
+        if (shownOn.current !== null) chosen.current = [];
+        shownOn.current = on;
+        setFound({ status: "looking", homes: [] });
       }
-    }
-    if (at === reads.current) setFound({ status: "ready", homes });
-  }, [bridge]);
+      const missed = new Set<string>();
+      const unanswered = (home: string) => missed.add(home);
+      let homes: FoundHome[];
+      try {
+        const listed = await bridge.invoke({ type: "importHomes" });
+        homes = await Promise.all(
+          listed.map((home) => previewed(bridge, home, undefined, unanswered)),
+        );
+      } catch {
+        // Nowhere to look, or no answer: not "nothing found". What this engine showed stays.
+        if (at !== reads.current) return;
+        readOn.current = null;
+        setFound((was) =>
+          was.homes.length > 0 ? { ...was, status: "ready" } : { status: "idle", homes: [] },
+        );
+        return;
+      }
+      for (const path of chosen.current) {
+        try {
+          const [home] = await bridge.invoke({ type: "importHomes", path });
+          if (home !== undefined && !homes.some((each) => each.id === home.id))
+            homes.push(await previewed(bridge, home, path, unanswered));
+        } catch {
+          // No longer a home of the person's: left out.
+        }
+      }
+      if (at !== reads.current) return;
+      readOn.current = missed.size === 0 ? on : null;
+      // A home whose bots didn't answer keeps the bots this engine showed for it.
+      setFound((was) => ({
+        status: "ready",
+        homes: homes.map((home) =>
+          missed.has(home.id) ? (was.homes.find((each) => each.id === home.id) ?? home) : home,
+        ),
+      }));
+    },
+    [bridge],
+  );
   /**
    * The home in a folder the person chose, read with the rest, by its id; "refused" when the
-   * engine refuses the folder, "empty" when it has no bots, neither of which is kept.
+   * engine refuses the folder, "empty" when it has no bots, "failed" when it couldn't be asked,
+   * none of which is kept.
    */
   const choose = useCallback(
     async (path: string): Promise<{ home: string } | ChosenNote> => {
+      if (engine === null) return "refused";
       let home: ImportHome | undefined;
       try {
         home = (await bridge.invoke({ type: "importHomes", path }))[0];
-      } catch {
-        return "refused";
+      } catch (error) {
+        return error instanceof Error && error.message.includes(ENGINE_CHOSEN_REFUSED)
+          ? "refused"
+          : "failed";
       }
       if (home === undefined) return "refused";
       if ((await previewed(bridge, home, path)).bots?.length === 0) return "empty";
       if (!chosen.current.includes(path)) chosen.current = [...chosen.current, path];
-      await read();
+      await read(engine);
       return { home: home.id };
     },
-    [bridge, read],
+    [bridge, read, engine],
   );
   const again = useCallback(() => {
+    if (engine === null) return;
     setFound((was) => ({ ...was, status: "looking" }));
-    void read();
-  }, [read]);
-  const looked = useRef(false);
+    void read(engine);
+  }, [read, engine]);
   useEffect(() => {
-    if (!enabled || looked.current) return;
-    looked.current = true;
-    void read();
-  }, [enabled, read]);
+    // Once connected, on each other engine, and again after a read that wasn't whole.
+    if (!enabled || engine === null || readOn.current === engine) return;
+    void read(engine);
+  }, [enabled, engine, read]);
   return { found, again, choose };
 }
 
@@ -260,6 +312,7 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
   const [run, setRun] = useState<BringRun | null>(null);
   const held = useRef<BringRun | null>(null);
   const checking = useRef(false);
+  const askedAgain = useRef(false);
   const put = useCallback((next: BringRun | null) => {
     held.current = next;
     setRun(next);
@@ -291,15 +344,26 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
 
   /** Whether the run under way has ended; if so, its result is kept and the next one starts. */
   const check = useCallback(async () => {
-    const was = held.current;
-    if (was?.current == null || checking.current) return;
+    // Asked while a read is out, it reads again after: the run may have ended after that read was
+    // answered, and no later shell would ask.
+    if (checking.current) {
+      askedAgain.current = true;
+      return;
+    }
     checking.current = true;
     try {
-      const result = await bridge.invoke({ type: "importResult", importId: was.current });
-      if (result.status === "running" || held.current !== was) return;
-      await next({ ...was, results: [...was.results, result], current: null });
-    } catch {
-      // Asked again with the next shell.
+      do {
+        askedAgain.current = false;
+        const was = held.current;
+        if (was?.current == null) return;
+        try {
+          const result = await bridge.invoke({ type: "importResult", importId: was.current });
+          if (result.status !== "running" && held.current === was)
+            await next({ ...was, results: [...was.results, result], current: null });
+        } catch {
+          // Asked again with the next shell.
+        }
+      } while (askedAgain.current);
     } finally {
       checking.current = false;
     }
