@@ -137,13 +137,20 @@ function itemOf(message: Message): TranscriptItem {
   return item;
 }
 
+/** A bot by its id and name, as the state lists it. */
+type Named = { id: string; name: string };
+
 /**
  * A message another bot sent this task's bot (`message_bot`), as the cards draw a message from
  * another bot: who sent it is the message's own `fromBot`, never the task's `startedBy` or where the
- * message sits. A bot's own check-in names its own bot and is not one. The task it came from is
- * `startedBy`'s only when that names the same bot.
+ * message sits, and it is named as `bots` names that bot. A bot's own check-in names its own bot
+ * and is not one. The task it came from is `startedBy`'s only when that names the same bot.
  */
-function incomingOf(message: Message, task: Task | null): InterSessionMessage | null {
+function incomingOf(
+  message: Message,
+  task: Task | null,
+  bots: readonly Named[],
+): InterSessionMessage | null {
   if (message.fromBot === null || task === null || message.fromBot === task.botId) return null;
   const from = task.startedBy?.botId === message.fromBot ? task.startedBy.taskId : null;
   return {
@@ -151,7 +158,7 @@ function incomingOf(message: Message, task: Task | null): InterSessionMessage | 
     text: message.text,
     sourceSessionKey: from,
     sourceTool: null,
-    senderLabel: null,
+    senderLabel: bots.find((bot) => bot.id === message.fromBot)?.name ?? null,
     senderAgentId: message.fromBot,
     timestamp: message.createdAt,
   };
@@ -217,13 +224,15 @@ function reactionsOf(record: TaskRecord): Record<string, MessageReaction[]> {
 
 /**
  * `turnLimitMinutes` is the engine's turn limit now: a turn the engine stopped at its limit
- * (`stopReason` `limit`, nothing else) is drawn as one the limit stopped.
+ * (`stopReason` `limit`, nothing else) is drawn as one the limit stopped. `bots` name the bots
+ * that sent a message here.
  */
 export function transcriptOf(
   key: string,
   record: TaskRecord,
   loadedAt: number | null,
   turnLimitMinutes?: number,
+  bots: readonly Named[] = [],
 ): Transcript {
   const running = record.turns.some((turn) => turn.status === "running");
   const waiting = new Map<string, Turn>();
@@ -235,7 +244,7 @@ export function transcriptOf(
   const incoming: InterSessionMessage[] = [];
   for (const message of record.messages) {
     const turn = waiting.get(message.id);
-    const from = incomingOf(message, record.task);
+    const from = incomingOf(message, record.task, bots);
     // The person's own queued message waits in the outbox, also while nothing runs in its task
     // (the engine's lanes are all busy), so Send now and Cancel stay within reach. A check-in's
     // waits there only while a turn runs. Another bot's never does: it is that bot's, in place.

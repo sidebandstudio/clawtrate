@@ -1,5 +1,5 @@
 // Each fold alone: the engine's frames in, the state's part out.
-import { callFromStep, cutRow, initialState, lineOf } from "@clawtrate/core";
+import { callFromStep, cutRow, initialState, lineOf, recentActions } from "@clawtrate/core";
 import type { AgentRequest, ServerFrame, StoredEvent, WorkItem } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
 import { approvalCard, drawnAs, optionFor } from "../src/fold/cards.ts";
@@ -625,6 +625,25 @@ describe("who wrote a message", () => {
     expect(transcriptOf("t1", record, 5).items.map((item) => [item.id, item.role])).toEqual([
       ["m1", "user"],
       ["m2", "user"],
+    ]);
+  });
+
+  it("F-125: names the bot as the bots list does, in its card and in a run's recent actions", () => {
+    const record = applyEvents(started, [
+      sent("m1", "u1", 1, { fromBot: "pip" }),
+      event("turn.began", { turnId: "u1", canSteer: false }),
+      event("item.changed", {
+        turnId: "u1",
+        itemId: "i1",
+        kind: "command",
+        status: "completed",
+        title: "df -h",
+      }),
+    ]);
+    const transcript = transcriptOf("t1", record, 5, undefined, [{ id: "pip", name: "Pip" }]);
+    expect(transcript.interSession[0]?.senderLabel).toBe("Pip");
+    expect(recentActions(transcript, (step) => step.title).map((each) => each.trigger)).toEqual([
+      { kind: "bot", name: "Pip" },
     ]);
   });
 
