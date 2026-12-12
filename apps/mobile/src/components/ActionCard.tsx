@@ -409,7 +409,8 @@ function LineView({ line, open, sentence }: { line: ShownLine; open: boolean; se
   const tone = line.state.type === "word" ? line.state.tone : null;
   // At the largest sizes the state takes a line of its own, so the sentence keeps its room.
   const stack = stacked(fontScale);
-  const wholeReason = open ? line.uncut : undefined;
+  // Opened, the detail is whole: Readable leaves out a command the line shows (rule 16).
+  const whole = open ? (line.uncut ?? line.detail) : line.detail;
   const right = (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 }}>
       {state !== null && (
@@ -449,7 +450,7 @@ function LineView({ line, open, sentence }: { line: ShownLine; open: boolean; se
           testID="action-detail"
           size={S["text-md"]}
           color={line.detailTone === "danger" ? "danger" : "text-muted"}
-          numberOfLines={wholeReason === undefined ? 1 : undefined}
+          numberOfLines={open ? undefined : 1}
         >
           {line.detail ? (
             <Txt
@@ -457,7 +458,7 @@ function LineView({ line, open, sentence }: { line: ShownLine; open: boolean; se
               color={line.detailTone === "danger" ? "danger" : "text-muted"}
               style={line.mono ? { fontFamily: FONTS.mono } : undefined}
             >
-              {wholeReason ?? line.detail}
+              {whole}
             </Txt>
           ) : null}
           {line.exit ? (

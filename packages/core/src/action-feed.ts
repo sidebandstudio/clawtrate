@@ -495,7 +495,9 @@ export function runLineOf(
   // Only times the gateway reported: its lifecycle start, and an end that is not a history row's.
   const start = run.reportedStartAt;
   const end = run.endFromRows ? null : run.endedAt;
-  const after = start !== null && end !== null && end > start ? durationWords(end - start) : null;
+  // Under a second reads as no duration: "Worked for 0s" looks like a fault.
+  const after =
+    start !== null && end !== null && end - start >= 1000 ? durationWords(end - start) : null;
   const label =
     run.state === "stopped"
       ? RUN_LINE.stopped(after)

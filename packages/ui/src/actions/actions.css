@@ -107,6 +107,17 @@
   font-size: var(--text-xs);
 }
 
+/* Opened, the detail is whole: Readable leaves out a command the line shows (rule 16). */
+.action[open] > summary > .action-detail,
+.step[open] > summary > .step-detail {
+  white-space: normal;
+}
+
+.action[open] > summary > .action-detail > span:first-child,
+.step[open] > summary > .step-detail > span {
+  overflow-wrap: anywhere;
+}
+
 .action-detail[data-tone="danger"] {
   color: var(--danger);
 }

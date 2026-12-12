@@ -556,6 +556,27 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     client.stop();
   });
 
+  it("F-293: an open command card shows its command once, whole, and no sentence over the output that answers it (#2428)", async () => {
+    const { client, task } = await opened();
+    const drawn = await draw(client, { task });
+    const sizes = card(drawn, "Ran du");
+    await press(sizes);
+    const box = shell(sizes);
+    const command = "du -sh /srv/media/*";
+    const leaves = box.findAll(
+      (node) =>
+        typeof node.type === "string" &&
+        node.children.length > 0 &&
+        node.children.every((child) => typeof child === "string") &&
+        node.children.join("") === command,
+    );
+    expect(leaves).toHaveLength(1);
+    expect(one(drawn, "action-detail", box).props.numberOfLines).toBeUndefined();
+    expect(textOf(one(drawn, "action-readable", box))).toContain("Runs on");
+    expect(textOf(box)).not.toContain("does not say whether the work was done");
+    client.stop();
+  });
+
   it("F-293: opening holds the reader's place: the tapped line stays under the finger, the end isn't followed, and new cards still arrive", async () => {
     let rows = HISTORY;
     const { client, gateway, task } = await opened({ rows: () => rows });

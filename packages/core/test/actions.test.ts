@@ -2025,3 +2025,39 @@ describe("where a command ran, in its readable view (#2374)", () => {
     expect(ran({ command: "ls", host: "node" }, "this Mac")).toBe("node");
   });
 });
+
+describe("an opened action says each thing once (#2428)", () => {
+  const labels = (c: ActionCall) => readableOf(c).rows.map((row) => row.label);
+  it("leaves out the command where the card's line shows it, and keeps it where the line doesn't", () => {
+    const ran = call("exec", { command: "cat AGENTS.md" }, { details: { exitCode: 0 } });
+    expect(lineOf(ran).detail).toBe("cat AGENTS.md");
+    expect(labels(ran)).not.toContain("Command");
+    const timedOut = call(
+      "exec",
+      { command: "sleep 99", timeout: 5 },
+      { isError: true, text: "Command timed out", details: { status: "timeout" } },
+    );
+    expect(lineOf(timedOut).detail).not.toContain("sleep 99");
+    expect(readableOf(timedOut).rows).toContainEqual({
+      label: "Command",
+      value: "sleep 99",
+      mono: true,
+    });
+  });
+  it("says a call was made without a verdict only where no result shows", () => {
+    const made = "The call returned. Its result does not say whether the work was done.";
+    const withOutput = call("exec", { command: "cat AGENTS.md" }, { text: "# Agents" });
+    expect(lineOf(withOutput).outcome).toBe("made");
+    expect(readableOf(withOutput).sentence).toBeNull();
+    expect(readableOf(withOutput).block?.text).toBe("# Agents");
+    const silent = call("exec", { command: "true" }, { text: "" });
+    expect(readableOf(silent).sentence).toBe(made);
+  });
+  it("a run under a second names no duration", () => {
+    const base = { state: "completed" as const, startedAt: 0, reportedStartAt: 0 };
+    const calls = [call("read", { path: "a" })];
+    expect(runLineOf({ ...base, endedAt: 400 }, calls)?.text).toBe("Worked · 1 action");
+    expect(runLineOf({ ...base, endedAt: 999 }, calls)?.text).toBe("Worked · 1 action");
+    expect(runLineOf({ ...base, endedAt: 1_000 }, calls)?.text).toBe("Worked for 1s · 1 action");
+  });
+});

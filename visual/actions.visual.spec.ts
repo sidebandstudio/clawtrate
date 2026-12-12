@@ -114,6 +114,17 @@ const BASELINES: Array<{ scene: string; rows: string; prepare?: (page: Page) => 
   },
   {
     scene: "actions-short",
+    rows: "F-293",
+    prepare: async (page) => {
+      // The command open on Readable, its command said once, on the line.
+      const command = cards(page).nth(1);
+      await line(command).click();
+      await expect(command.getByRole("tabpanel")).toContainText("Runs on");
+      await atReadingLine(line(command));
+    },
+  },
+  {
+    scene: "actions-short",
     rows: "F-093",
     prepare: async (page) => {
       // Raw open on the command.
@@ -556,14 +567,15 @@ test.describe("action cards", () => {
     await line(command).click();
     await expect(command).toHaveAttribute("open", "");
     await expect(page.locator(".transcript details.card.action[open]")).toHaveCount(1);
-    // Readable first: the command, where it runs, its output and its exit code.
+    // Readable first: where it runs, its output and its exit code. The command is the line's, and
+    // isn't said again (rule 16).
     await expect(command.getByRole("tab", { name: "Readable" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
-    await expect(command.getByRole("tabpanel")).toContainText(
-      "tail -n 2 logs/backup-2026-11-15.log",
-    );
+    await expect(line(command)).toContainText("tail -n 2 logs/backup-2026-11-15.log");
+    await expect(command.getByRole("tabpanel")).not.toContainText("tail -n 2");
+    await expect(command.getByRole("tabpanel")).toContainText("Runs on");
     await expect(command.getByRole("tabpanel")).toContainText("Exit code");
     // Nothing above it moved.
     expect((await cards(page).nth(0).boundingBox())!.y).toBe(before!.y);
