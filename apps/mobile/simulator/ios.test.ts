@@ -8724,6 +8724,26 @@ describe("the iOS app", () => {
           see({ id: "profile-document", text: lit("Water the beds at dawn.") }),
         ]);
         await shoot("profile-tidy-instruction", "dark");
+        // A memory file goes by what it holds; its page names the file one level down.
+        await steps("profile-tidy-memory", [
+          tap({ id: "back", text: "Back to profile" }),
+          waitFor({ id: "bot-profile" }, 20_000),
+          scrollTo({ id: "profile-MEMORY.md" }, "DOWN", SETTINGS_SCROLL_MS),
+          see({ id: "profile-MEMORY.md", text: "What Pip remembers.*" }),
+          notSee("No notes yet"),
+          still,
+        ]);
+        await shoot("profile-tidy-memory", "dark");
+        await steps("profile-tidy-memory-page", [
+          ...tapUntilShown(
+            { id: "profile-MEMORY.md" },
+            { id: "profile-file-name" },
+            "Open What Pip remembers",
+          ),
+          see({ id: "profile-file-name", text: lit("Kept in the bot's workspace as MEMORY.md.") }),
+          see("What Pip remembers"),
+        ]);
+        await shoot("profile-tidy-memory-page", "dark");
       } finally {
         simctlOnce(["ui", env.device, "appearance", "light"]);
       }
