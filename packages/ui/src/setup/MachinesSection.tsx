@@ -22,11 +22,14 @@ import { BringOverRow } from "../import/BringBotsOver.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { notAvailableWords } from "../NotAvailable.tsx";
 import {
-  CantReachCard,
   EndedCard,
+  loadingWord,
+  machineView,
   OtherPhone,
   otherState,
   OTHER_WORDS,
+  useWait,
+  WaitCard,
 } from "../OtherComputer.tsx";
 import { requestAgentsPage } from "./agents-page.ts";
 import { Code } from "./FirstRun.tsx";
@@ -126,10 +129,13 @@ function State({ tone, children }: { tone?: "ok" | "danger"; children: ReactNode
   );
 }
 
-/** Where the bots live: the words at its row's end, as the rail says them. */
-function listState(machine: Machine) {
+/**
+ * Where the bots live: the words at its row's end, as the rail's foot says them (`waiting`: the
+ * word for the wait's stage while its bots load).
+ */
+function listState(machine: Machine, waiting: string | null) {
   if (machine.state === "connected") return <State tone="ok">{W.connectedWord}</State>;
-  if (machine.state === "trying") return <State>{OTHER_WORDS.trying}</State>;
+  if (machine.state === "trying") return <State>{waiting ?? OTHER_WORDS.trying}</State>;
   if (machine.state === "ended") return <State tone="danger">{W.notConnected}</State>;
   return null;
 }
@@ -155,7 +161,11 @@ function MachinesList({
 }) {
   const bridge = useBridge();
   const infoId = useId();
-  const { bots } = useClawtrateState();
+  const { bots, connection, discovery } = useClawtrateState();
+  const wait = useWait(connection);
+  const waiting = connection.otherComputer?.current
+    ? loadingWord(machineView({ connection, discovery }, wait.now, wait.trying))
+    : null;
   const living = machines.find((each) => each.current)!;
   const use = (machine: Machine) =>
     void bridge.send(
@@ -213,11 +223,11 @@ function MachinesList({
                 machine.kind === "here" ? (
                   hereState
                 ) : (
-                  listState(machine)
+                  listState(machine, waiting)
                 )
               ) : (
                 <>
-                  {machine.state === "ended" && listState(machine)}
+                  {machine.state === "ended" && listState(machine, null)}
                   <button
                     type="button"
                     className="button"
@@ -472,7 +482,7 @@ export function MachinePage({
         {live && <BringOverRow name={here} onClose={onClose} />}
       </div>
     ) : machine.state === "trying" && other ? (
-      <CantReachCard other={other} />
+      <WaitCard connection={connection} />
     ) : machine.state === "ended" ? (
       <EndedCard other={card} ssh={machine.kind === "ssh"} again={machine.current} />
     ) : machine.state === "connected" ? (

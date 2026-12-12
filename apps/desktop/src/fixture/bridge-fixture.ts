@@ -1848,7 +1848,11 @@ export function createFixtureBridge(
         },
         (ms, run) => deferred(run, ms),
         setupName === "found-protocol" ? "protocol" : refusedToken ? "token-refused" : "connected",
-        options.code === "refused" ? "refused" : "connected",
+        options.code === "refused"
+          ? "code-refused"
+          : options.code === "unfinished"
+            ? "unfinished"
+            : "connected",
       )
     )
       return;

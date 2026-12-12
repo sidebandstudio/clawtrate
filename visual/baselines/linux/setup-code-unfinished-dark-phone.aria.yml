@@ -1,0 +1,7 @@
+- status
+- main:
+  - button "Back"
+  - heading "Use a setup code" [level=2]
+  - alert: gateway.example was reached but didn't finish checking the code. Make a new one on the gateway's computer.
+  - button "Use another code"
+  - paragraph: Use a setup code

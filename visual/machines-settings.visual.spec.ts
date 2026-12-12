@@ -1,5 +1,5 @@
-// Settings › Machines on this Mac's engine (panel 9), a machine's page connected, unreachable and
-// no longer connected (panels 7 and 8 on it), its phone's code (making one, the shared code sheet
+// Settings › Machines on this Mac's engine (panel 9), a machine's page connected, waiting for it
+// and no longer connected (panel 8 on it), its phone's code (making one, the shared code sheet
 // with the code, the phone that joined and the code expired, and what stopped it), the Remove sheet
 // with Show what runs, a failed removal, the removed line with its "i", and a computer added with a
 // setup code: its page and its Remove sheet. The host is the desktop app; the machine commands are
@@ -311,11 +311,18 @@ for (const theme of ["dark", "light"] as const) {
           });
       }
 
-      test("the SSH machine's page, unreachable", async ({ page }) => {
-        const settings = await open(page, theme, onBox({ status: "reconnecting" }));
+      test("F-150: the SSH machine's page while it waits: the wait's words, and Try now", async ({
+        page,
+      }) => {
+        const wait = { since: NOW.getTime() - 3 * 60_000, failed: 2 };
+        const settings = await open(page, theme, onBox({ status: "reconnecting", wait }));
         await machinePage(page, settings, "ssh");
-        await expect(settings.getByText("Can't reach homelab", { exact: true })).toBeVisible();
-        await expect(settings.getByRole("button", { name: "Try now" })).toBeVisible();
+        const card = settings.getByTestId("other-waiting");
+        await expect(card.getByRole("status")).toHaveText(
+          "Still connecting to homelab…Check that the machine is online.",
+        );
+        await expect(card.getByRole("button", { name: "Try now" })).toBeVisible();
+        await expect(settings.getByText(/Can't reach/)).toHaveCount(0);
         await picture(page, name("ssh-unreachable"));
       });
 

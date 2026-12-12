@@ -42,6 +42,7 @@ export const JOBS: readonly (readonly string[])[] = [
   [
     "F-507: on iPhone, a device without a camera", // no-camera and paste field
     "F-507: setup sends no credential", // exercises the Simulator TLS and redirect policy
+    "F-507: the unfinished setup screen",
     "F-507 F-509:", // pastes a code and waits for approval
     "F-519:", // 13 (8 to 21)
     "F-014 F-027 F-244 F-399:", // new, not timed yet
@@ -49,7 +50,6 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-230 F-389 F-390:",
     "F-526:",
     "on iPhone, Use another gateway lets go", // new, not timed yet, before Settings forgets it
-    "F-131 F-232 F-233 F-235 F-237:", // new, with the job's read-only pairing
     "F-664:",
     "on iPhone, Settings shows", // 17 (9 to 25)
     "on iPhone, a bot whose tasks the gateway failed", // 6 (5 to 10)
@@ -59,14 +59,9 @@ export const JOBS: readonly (readonly string[])[] = [
     "on iPhone, long names:", // 16 (11 to 24)
     "F-535:",
     "F-040 F-042 F-242:", // with the job's read pairing
-    "F-252: on iPhone, a bot's routines", // with the job's read pairing
-    "F-252: on iPhone, Next run",
-    "F-034 F-035 F-472 F-520 F-627:",
     "F-660 F-661:",
   ],
   [
-    "F-520:", // pairs with write and checks both first runs
-    "F-035:", // pairs with write to open New bot
     "F-648:",
     "F-067 F-243 F-260 F-283:", // 25, on one slow run
     "F-119 F-121 F-122 F-123 F-124 F-125 F-440:", // new, not timed yet, pairs read-only first, after Pip's and Marlow's first runs
@@ -74,7 +69,6 @@ export const JOBS: readonly (readonly string[])[] = [
   [
     "F-070 F-071:", // new, not timed yet
     "F-071:",
-    "F-235:", // new, not timed yet, pairs through a relay that answers usage.status
   ],
 ];
 
@@ -128,31 +122,24 @@ export const PAIRING = "F-002 F-003 F-009:";
  * pairing check pairs that way first (ios.test.ts).
  */
 export const OWN_START: readonly string[] = [
-  "F-235:", // pairs read-only through a relay that answers usage.status
   PAIRING, // launches the app fresh and opens the address screen
   "on iPhone, a paired gateway that repeats",
   "on iPhone, a bot whose tasks the gateway failed",
   "on iPhone, long names:",
   "F-507: on iPhone, a device without a camera", // launches fresh to check camera fallback
   "F-507: setup sends no credential", // launches fresh to check TLS and redirects
+  "F-507: the unfinished setup screen", // launches with the failure fixture
   "F-507 F-509:", // pairs from a code at a protected address
   "F-535:", // pairs at a protected address of its own
   "F-683:", // pairs at a protected address of its own
   "F-002:", // pairs with write at a protected address of its own
-  "F-027:", // pairs with write to hide and restore bots
   "F-014:", // pairs with write to pin and unpin
-  "F-016:", // pairs with write to change sections
-  "F-417:", // pairs with write to drag a bot by its handle
-  "F-266 F-624:", // pairs with write and checks the shared and device-only arrangements
   "F-044 F-045:", // pairs with write at a protected address of its own
   "F-045:", // pairs with write to change a task's fast mode
   "F-660 F-661:", // pairs, requests admin and changes the scripted computer's sign-in
   "F-037 F-038:", // pairs and requests admin from the profile
   "F-351:", // pairs and requests admin before running a routine
-  "F-035:", // pairs with write to open New bot
-  "F-520:", // pairs with write and requests admin
   "F-059:", // pairs with write at a protected address of its own
-  "F-034 F-035 F-472 F-520 F-627:", // pairs with write and requests admin
   "F-068 F-073 F-097 F-106:", // pairs with write at a protected address of its own
   "F-670 F-671:", // pairs with write to paste and send a task's link
   "F-649: task picker:", // pairs with write to choose and send a task
@@ -169,6 +156,8 @@ export const OWN_START: readonly string[] = [
   "on the engine: a bot's file and picture:", // runs on an engine, with no gateway
   "on the engine: a bot's picture:", // runs on an engine, with no gateway
   "on the engine: New bot's set-up ask:", // runs on an engine, with no gateway
+  "on the engine: F-035:", // runs on an engine, with no gateway
+  "on the engine: F-034 F-035 F-472 F-520 F-627:", // runs on an engine, with no gateway
   "on the engine: the bot profile:", // runs on an engine, with no gateway
   "on the engine: F-043: on iPhone", // runs on an engine, with no gateway
   "on the engine: F-022 F-056 F-277 F-278:", // runs on an engine, with no gateway
@@ -188,6 +177,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-665:", // runs on an engine, with no gateway
   "on the engine: on iPhone, a dropped connection", // runs on an engine, with no gateway
   "on the engine: F-015 F-017 F-019:", // runs on an engine, with no gateway
+  "on the engine: F-016 F-027 F-266 F-417 F-624:", // runs on an engine, with no gateway
   "on the engine: F-673:", // runs on an engine, with no gateway
   "on the engine: F-063 F-065:", // runs on an engine, with no gateway
   "on the engine: on iPhone, long names:", // runs on an engine, with no gateway
@@ -216,6 +206,8 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-647:", // runs on an engine, with no gateway
   "on the engine: F-095 F-433:", // runs on an engine, with no gateway
   "on the engine: F-675:", // runs on an engine, with no gateway
+  "on the engine: F-252:", // runs on an engine, with no gateway
+  "on the engine: F-235:", // runs on an engine, with no gateway
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */

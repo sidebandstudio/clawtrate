@@ -134,6 +134,8 @@ export type ReadingContext = {
    * leaves out command lines, exit codes and the readable view's command.
    */
   quiet?: boolean;
+  /** Where a command that names no host ran, when not the gateway's host (`Transcript.runsOn`). */
+  runsOn?: string;
 };
 
 // Small helpers ----------------------------------------------------------------------
@@ -2883,7 +2885,8 @@ export function readableOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): 
     case "command":
       // Without commands shown, what ran is not spelled out; where and what came back are (7.11).
       if (!ctx.quiet) add(LABELS.command, a.command ?? a.task, true);
-      if (call.name !== "code_execution") add(LABELS.runsOn, str(a.host) || LABELS.gatewayHost);
+      if (call.name !== "code_execution")
+        add(LABELS.runsOn, str(a.host) || ctx.runsOn || LABELS.gatewayHost);
       if (!ctx.quiet) add(LABELS.folder, a.workdir ?? a.cwd, true);
       label = LABELS.output;
       // Without commands shown, no exit code either (7.11).

@@ -80,6 +80,7 @@ export function codeFailure(kind: string, triedHere: boolean): SetupCodeFailure 
   if (
     kind === "expired" ||
     kind === "unreachable" ||
+    kind === "unfinished" ||
     kind === "pairing-ended" ||
     kind === "too-old"
   )
@@ -1826,15 +1827,15 @@ export class SetupController implements SetupHost {
               ? "grant"
               : code === "AUTH_BOOTSTRAP_TOKEN_INVALID"
                 ? "code-refused"
-                : code === "UNREACHABLE"
-                  ? local
-                    ? "unanswered"
-                    : "unreachable"
-                  : code === SETUP_ENDPOINT_CHANGED
-                    ? "changed"
-                    : code === "LOCAL_UNVERIFIED"
-                      ? "unverified"
-                      : "other",
+                : code === "UNFINISHED" || (local && code === "UNREACHABLE")
+                  ? "unanswered"
+                  : code === "UNREACHABLE"
+                    ? "unreachable"
+                    : code === SETUP_ENDPOINT_CHANGED
+                      ? "changed"
+                      : code === "LOCAL_UNVERIFIED"
+                        ? "unverified"
+                        : "other",
           port,
         });
       }

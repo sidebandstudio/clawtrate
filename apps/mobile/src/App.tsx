@@ -18,6 +18,7 @@ import {
   AppState,
   Keyboard,
   LayoutAnimation,
+  Settings as LaunchSettings,
   StatusBar,
   StyleSheet,
   useColorScheme,
@@ -100,7 +101,12 @@ import {
   useRuntime,
   type Runtime,
 } from "./runtime.ts";
-import { setupWindowInsets, type SetupCodeProblem, type SetupCodeSource } from "./setup-code.ts";
+import {
+  SETUP_CODE_PROOF_ARG,
+  setupWindowInsets,
+  type SetupCodeProblem,
+  type SetupCodeSource,
+} from "./setup-code.ts";
 import {
   S,
   ThemeContext,
@@ -130,7 +136,8 @@ function Screens({
 }) {
   const state = useClawtrateState();
   const taskSync = useTaskSync(state);
-  const { client, gateways, reads, send, setupCodes, sample, engine, engineSession } = useRuntime();
+  const { client, gateways, reads, send, setupCodes, sample, engine, engineSession, devGateway } =
+    useRuntime();
   const entries = useSyncExternalStore(gateways.store.subscribe, gateways.store.entries);
   const gatewayStatus = useGatewayStatus();
   const [adding, setAdding] = useState(false);
@@ -144,8 +151,13 @@ function Screens({
   const [readProfile] = useState(createProfileReader);
   const [addressOpen, setAddressOpen] = useState(false);
   const [codeSource, setCodeSource] = useState<SetupCodeSource | null>(null);
-  const [codeTarget, setCodeTarget] = useState<number | null>(null);
-  const [codeProblem, setCodeProblem] = useState<SetupCodeProblem | null>(null);
+  // The Simulator takes this picture without putting a gateway address on the screen.
+  const [codeProblem, setCodeProblem] = useState<SetupCodeProblem | null>(() =>
+    devGateway && LaunchSettings.get(SETUP_CODE_PROOF_ARG) === "unfinished" ? "unfinished" : null,
+  );
+  const [codeTarget, setCodeTarget] = useState<number | null>(
+    codeProblem ? state.connection.target : null,
+  );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [newBotOpen, setNewBotOpen] = useState(false);
   const [, updateSetup] = useReducer((version: number) => version + 1, 0);
