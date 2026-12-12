@@ -8,7 +8,6 @@ import {
   type ClawtrateBridge,
   type Transcript,
 } from "@clawtrate/core";
-import type { StoredEvent, Task } from "@clawtrate/engine/wire";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -24,6 +23,9 @@ vi.mock("../src/preferences.ts", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   useShowCommands: () => [false, () => {}],
 }));
+
+type StoredEvent = Parameters<typeof applyEvents>[1][number];
+type Task = Parameters<typeof fromSnapshot>[0]["task"];
 
 const TASK = "t1";
 const INSTRUCTION = "Check the free space on every disk.";
