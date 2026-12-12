@@ -1,0 +1,15 @@
+- status
+- navigation "Bots":
+  - text: Clawtrate
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list
+  - status
+  - status:
+    - heading "Loading your bots" [level=2]
+    - paragraph: Connected to studio
+  - button "studio, running."
+  - button "Settings"
+- status

@@ -128,24 +128,30 @@ export function App({
   const [staged, setStaged] = useState(false);
   if (staged && state.setup?.phase === "done" && status === "connected") setStaged(false);
   // The other machine in use: its bots once they were read there, else its own cover, never the
-  // setup steps; another version's screen is the connection screen's.
+  // setup steps; another version's screen is the connection screen's. Which one is never the
+  // clock's: only the cover's own words are.
   const other = state.connection.otherComputer;
-  const onOther = other?.current === true ? machineView(state, Date.now()) : null;
+  const onOther = other?.current === true ? machineView(state, 0) : null;
   const screen =
     mismatch || setupHolds(info, state.setup) || staged
       ? "connect"
       : onOther === "bots"
         ? "shell"
         : screenFor(state);
+  // The other computer's bots aren't there to show: they are loading, or it let this one go. Of
+  // another version: the connection screen says so instead.
+  const otherScreen = onOther !== null && onOther !== "bots" && onOther !== "mismatch" && !mismatch;
   // When one screen replaces another and takes focus with it, focus the first
-  // control of the new one. Not on launch: nothing had focus to lose.
-  const shown = useRef(screen);
+  // control of the new one. Not on launch: nothing had focus to lose. The other
+  // computer's cover is the shell's: focus stays through its wait.
+  const drawn = screen === "shell" || otherScreen ? "shell" : "connect";
+  const shown = useRef(drawn);
   useEffect(() => {
-    if (shown.current === screen) return;
-    shown.current = screen;
+    if (shown.current === drawn) return;
+    shown.current = drawn;
     if (document.activeElement && document.activeElement !== document.body) return;
     firstControl()?.focus();
-  }, [screen]);
+  }, [drawn]);
   // One flag for the whole window: while the connection is anything but
   // connected, nothing that stands for the gateway's work moves; it is last
   // seen. A load still being tried, or one that failed, is not a lost
@@ -177,9 +183,6 @@ export function App({
     setHelpOpen(true);
   }, []);
   const covered = settingsOpen || helpOpen;
-  // The other computer's bots aren't there to show: they are loading, or it let this one go. Of
-  // another version: the connection screen says so instead.
-  const otherScreen = onOther !== null && onOther !== "bots" && onOther !== "mismatch" && !mismatch;
   return (
     <OtherComputerSheetProvider
       here={state.connection.otherComputer?.here ?? state.connection.computer ?? "this computer"}
@@ -188,7 +191,7 @@ export function App({
         {/* Get help has no checks on the engine yet: it isn't offered there. */}
         <HelpProvider open={info.engine === true || state.connection.engine ? null : openHelp}>
           <div className="app" data-connection={lost ? "lost" : undefined}>
-            {(screen === "shell" || otherScreen) && (
+            {drawn === "shell" && (
               <TitleBar
                 reading={updated}
                 waitingMessages={waitingMessages}
@@ -227,7 +230,7 @@ export function App({
                 onOpenBot={screen === "shell" ? openBot : null}
               />
             )}
-            {screen === "shell" || otherScreen ? (
+            {drawn === "shell" ? (
               <OpenOpenClawUpdates.Provider value={openOpenClawUpdates}>
                 <Shell
                   // While the other computer's bots aren't there to show, the app's frame stays

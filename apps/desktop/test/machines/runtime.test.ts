@@ -408,7 +408,9 @@ describe("a machine reached over SSH", () => {
     const failed = await until(
       runtime.client.store,
       (state) =>
-        state.connection.wait?.failed === 1 && state.connection.retryAt && state.connection,
+        state.connection.wait?.failed === 1 &&
+        state.connection.retryAt !== null &&
+        state.connection,
     );
     // The next try by itself waits twice as long, in the same wait.
     expect(failed.retryAt! - Date.now()).toBeGreaterThan(15_000);
