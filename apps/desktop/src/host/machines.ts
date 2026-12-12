@@ -256,7 +256,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           discovery: {
             ...own.discovery,
             tasksRead: held.discovery.tasksRead,
-            botsRead: held.discovery.botsRead,
+            botsRead: held.discovery.botsRead ?? null,
           },
         }
       : own;
