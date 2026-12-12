@@ -196,6 +196,22 @@ describe("the sources found", () => {
     expect(text(sheet({ where: "homelab" }))).toContain("\n4 bots on homelab\n");
   });
 
+  it("names OpenClaw in nothing found only where its home was found, empty", () => {
+    const hermes = { id: "hermes-0123456789abcdef", product: "hermes" as const, name: ".hermes" };
+    const none = (homes: FoundHome[]) =>
+      text(sheet({ where: "homelab", found: { status: "ready", homes } }));
+    expect(none([])).toContain("\nNo bots found on homelab.\n");
+    expect(none([{ ...hermes, bots: [] }])).toContain("\nNo bots found on homelab.\n");
+    expect(none(found([]).homes)).toContain("\nNo bots found in OpenClaw on homelab.\n");
+  });
+
+  it("puts each row's line in a polite live region, so its count is heard when it comes back", () => {
+    const line = (status: Found["status"]) =>
+      sheet({ found: { ...found(FOUR), status } }).match(/<p class="fr-line"[^>]*>/)![0];
+    expect(line("looking")).toContain('aria-live="polite"');
+    expect(line("ready")).toContain('aria-live="polite"');
+  });
+
   it("knows a chosen folder's refusal by the engine's own sentence, so any other error is a failed check", () => {
     expect(ENGINE_CHOSEN_REFUSED).toBe(CHOSEN_REFUSED);
   });

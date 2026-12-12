@@ -28,11 +28,16 @@
   flex-direction: column;
 }
 
-/* The sheet itself never draws a focus ring: when it holds focus (no control could take it),
-   Dialog moves focus to one of its controls. */
+/* The sheet itself draws a focus ring only when nothing inside it could take focus as it opened;
+   a click on its blank space focuses it, with no ring. */
 .b-dialog:focus,
 .b-dialog:focus-visible {
   outline: none;
+}
+
+.b-dialog[data-ring]:focus {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
 }
 
 .b-dialog::backdrop {
