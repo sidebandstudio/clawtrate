@@ -5258,7 +5258,7 @@ describe("the iOS app", () => {
       const { engine, link, launchThrough } = await cuttableEngine();
       const { url, credential } = engine;
       onTestFinished(() => engineRemoveBots(url, credential, ["Orache"]));
-      // Orache's turns say nothing for a while: its run shows Thinking.
+      // Orache's turns say nothing for two minutes: its run shows Thinking.
       const [orache] = await engineBots(url, credential, ["Orache"], ENGINE_PONDERER);
       const key = await engineNewTask(url, credential, orache!, "Seed order");
       const pictures = await shoot();
@@ -5304,7 +5304,7 @@ describe("the iOS app", () => {
           notSee({ id: "outgoing-waiting" }),
         ]);
         await shoot(`sending-thinking-${size}`, "dark");
-        await steps(`sending-answered-${size}`, [waitGone({ id: "running" }, 120_000)]);
+        await steps(`sending-answered-${size}`, [waitGone({ id: "running" }, 240_000)]);
         // The engine's own record holds each message once.
         sent.push(text);
         const persons = (await engineMessages(url, credential, key)).filter(

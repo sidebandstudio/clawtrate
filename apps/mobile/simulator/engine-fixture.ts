@@ -112,7 +112,8 @@ export const ENGINE_DRAFT_REPLY =
 
 /** The job of a bot that says nothing for `PONDER_MS` of each turn, then `ENGINE_REPLY`. */
 export const ENGINE_PONDERER = "Thinks a while before it answers.";
-const PONDER_MS = 20_000;
+// Longer than the check holds the engine's frames, on a hosted runner too.
+const PONDER_MS = 120_000;
 
 /** The job of a bot that answers each message with "Noted: " and the message. */
 export const ENGINE_NOTER = "Notes down what it is told.";
