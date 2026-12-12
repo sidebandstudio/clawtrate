@@ -60,8 +60,6 @@ export const JOBS: readonly (readonly string[])[] = [
     "on iPhone, long names:", // 16 (11 to 24)
     "F-535:",
     "F-040 F-042 F-242:", // with the job's read pairing
-    "F-252: on iPhone, a bot's routines", // with the job's read pairing
-    "F-252: on iPhone, Next run",
     "F-034 F-035 F-472 F-520 F-627:",
     "F-660 F-661:",
   ],
@@ -219,6 +217,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-647:", // runs on an engine, with no gateway
   "on the engine: F-095 F-433:", // runs on an engine, with no gateway
   "on the engine: F-675:", // runs on an engine, with no gateway
+  "on the engine: F-252:", // runs on an engine, with no gateway
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */
