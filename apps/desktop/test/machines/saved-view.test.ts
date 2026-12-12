@@ -11,14 +11,7 @@ import {
   type TranscriptItem,
 } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
-import {
-  existsSync,
-  readdirSync,
-  readFileSync,
-  statSync,
-  utimesSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
@@ -57,7 +50,7 @@ const unsealed = (path: string) =>
 const PAIRING: Pairing = { kind: "machine", device: "device-1" };
 const ENGINE = "engine-1";
 
-const text = (id: string, role: "user" | "assistant", words: string): TranscriptItem => ({
+const text = (id: string, role: TranscriptItem["role"], words: string): TranscriptItem => ({
   id,
   role,
   timestamp: 1_700_000_000_000,

@@ -1,0 +1,429 @@
+// The app quit and started again, a fresh host on the same test folders, on the machine it was
+// using: its last view is there at once, from the copy it kept, while the machine answers. Real
+// engines in this process stand in for the machine reached over SSH and for a computer paired by a
+// setup code; a made-up sealing stands in for secure storage. Times are measured and printed.
+import type { ClawtrateState } from "@clawtrate/core";
+import type { SecretBox } from "@clawtrate/core/node";
+import { createEngineClient, engineLink, type EngineSocket } from "@clawtrate/engine-client";
+import { startEngine } from "@clawtrate/engine";
+import type { Transport } from "@clawtrate/machines";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { WebSocket } from "ws";
+import { tempDir } from "../../../../test/temp-dir.ts";
+import { throughSocket } from "../../src/host/machine-socket.ts";
+import { sealedMachineStore, withMachines } from "../../src/host/machines.ts";
+import { sealedComputerStore, withOtherComputer } from "../../src/host/other-computer.ts";
+import { startHostRuntime } from "../../src/host/runtime.ts";
+import { savedViews } from "../../src/host/saved-view.ts";
+import { agents, boxTransport, engineBox, PKG, seedBox, until } from "./engine-box.ts";
+
+/** A stand-in for the system's secure storage: what it seals isn't the text. */
+const testBox = (): SecretBox => ({
+  available: async () => true,
+  encrypt: async (text) => Buffer.from(text, "utf8").map((byte) => byte ^ 0x5a),
+  decrypt: async (data) =>
+    Buffer.from(Buffer.from(data).map((byte) => byte ^ 0x5a)).toString("utf8"),
+});
+
+const QUESTION = "How many photos made the cut?";
+
+/** This Mac's engine, as the app runs it. */
+async function thisMac() {
+  const runtime = await startHostRuntime({
+    kind: "desktop",
+    displayName: "Clawtrate Desktop",
+    version: "0.2.0",
+    engine: { home: join(tempDir("mac-"), "home"), agents: agents(), env: {} },
+  });
+  onTestFinished(() => runtime.stop());
+  return runtime;
+}
+
+/** Where the app keeps things between starts: one profile's data folder. */
+const profile = () => {
+  const dir = tempDir("profile-");
+  return {
+    machine: join(dir, "machine"),
+    computer: join(dir, "other-computer"),
+    views: join(dir, "machine-views"),
+    box: testBox(),
+  };
+};
+type Profile = ReturnType<typeof profile>;
+
+/**
+ * Sockets that hold what the engine says after its welcome: its bot list until `bots`, and a
+ * task's history until `history`, each in its order.
+ */
+function staggered(gates: { bots?: Promise<void>; history?: Promise<void> }) {
+  return (inner: EngineSocket): EngineSocket => {
+    const outer: EngineSocket = {
+      get readyState() {
+        return inner.readyState;
+      },
+      send: (data) => inner.send(data),
+      close: (code) => inner.close(code),
+      onopen: null,
+      onmessage: null,
+      onclose: null,
+      onerror: null,
+    };
+    let bots = Promise.resolve();
+    let history = Promise.resolve();
+    inner.onopen = ((event: never) => outer.onopen?.(event)) as never;
+    inner.onclose = ((event: never) => outer.onclose?.(event)) as never;
+    inner.onerror = ((event: never) => outer.onerror?.(event)) as never;
+    inner.onmessage = ((event: { data: unknown }) => {
+      const kind = (JSON.parse(String(event.data)) as { t?: string }).t ?? "";
+      const pass = () => outer.onmessage?.(event as never);
+      if (kind === "shell" && gates.bots) bots = bots.then(() => gates.bots).then(pass);
+      else if (kind.startsWith("task.") && gates.history)
+        history = history.then(() => gates.history).then(pass);
+      else pass();
+    }) as never;
+    return outer;
+  };
+}
+
+/** The app's host on `kept`, with this Mac's engine under it. */
+async function host(
+  local: Awaited<ReturnType<typeof thisMac>>,
+  kept: Profile,
+  transport: Transport,
+  hold: ReturnType<typeof staggered> = (socket) => socket,
+  sealed: SecretBox | null = kept.box,
+) {
+  const computers = await withOtherComputer({
+    local,
+    store: sealedComputerStore(kept.computer, sealed),
+    open: (url) => hold(new WebSocket(url) as unknown as EngineSocket),
+    deviceName: "Studio Mac",
+  });
+  const runtime = await withMachines({
+    computers,
+    transport,
+    store: sealedMachineStore(kept.machine, sealed),
+    views: savedViews(kept.views, sealed, { writeMs: 5 }),
+    pkg: PKG,
+    deviceName: "Studio Mac",
+    revokeWaitMs: 2_000,
+    open: (socketPath, url) => hold(throughSocket(socketPath, url)),
+  });
+  hosts.push(runtime);
+  return runtime;
+}
+/** Each host closed before the test's folders go: its last write lands before then. */
+const hosts: Awaited<ReturnType<typeof withMachines>>[] = [];
+afterEach(async () => {
+  for (const runtime of hosts.splice(0)) await runtime.close();
+});
+type Host = Awaited<ReturnType<typeof host>>;
+
+/** A window's chat in the first task of Ada: asked, answered, and open. */
+async function chatIn(runtime: Host) {
+  await until(runtime.client.store, (state) => state.bots.some((bot) => bot.name === "Ada"));
+  const window = runtime.session({});
+  const botId = runtime.client.state.bots.find((bot) => bot.name === "Ada")!.id;
+  const { key } = await window.apply({ type: "createTask", botId, text: QUESTION, label: null });
+  await window.apply({ type: "openSession", key });
+  await until(
+    runtime.client.store,
+    (state) =>
+      state.transcripts[key]?.items.some((item) => item.role === "assistant") &&
+      state.tasksByBot[botId]?.some((task) => task.key === key),
+  );
+  return key;
+}
+
+/** What a window sees of the chat: each message's words, in order. */
+const words = (state: ClawtrateState, key: string) =>
+  (state.transcripts[key]?.items ?? []).map((item) =>
+    item.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join(""),
+  );
+
+/**
+ * Every state a window is sent, from the first: the kept view is never covered by a wait or an
+ * empty list, a message is never shown twice, nothing kept looks live, and the chat never empties.
+ */
+function watch(runtime: Host, key: string) {
+  const states: ClawtrateState[] = [runtime.client.state];
+  const stop = runtime.client.store.subscribe(() => states.push(runtime.client.state));
+  onTestFinished(stop);
+  const check = () => {
+    for (const state of states) {
+      const ids = (state.transcripts[key]?.items ?? []).map((item) => item.id);
+      expect(new Set(ids).size).toBe(ids.length);
+      expect(ids.length).toBeGreaterThanOrEqual(2);
+      expect(state.bots.map((bot) => bot.name)).toContain("Ada");
+      if (state.connection.saved === undefined) continue;
+      // Kept: nothing runs, waits, is unread or asks for anything, until its own reads come.
+      const tasks = Object.values(state.tasksByBot).flat();
+      if (!state.discovery.botsRead)
+        expect(tasks.every((task) => task.status === "idle" && !task.unread)).toBe(true);
+      if (state.connection.saved.tasks.includes(key)) {
+        const chat = state.transcripts[key]!;
+        expect([chat.runs, chat.approvals, chat.questions, chat.outbox]).toEqual([[], [], [], []]);
+      }
+    }
+  };
+  return { states, check };
+}
+
+const ms = (since: number) => Math.round(performance.now() - since);
+
+describe("the app started again on a machine it was using", () => {
+  it("F-003 F-104 over SSH held 110 s: the kept chat first, then the bot list, then the chat", async () => {
+    const local = await thisMac();
+    const box = await engineBox();
+    await seedBox(box.owner);
+    const fake = boxTransport(box);
+    const kept = profile();
+    const first = await host(local, kept, fake.transport);
+    first.add("box");
+    await until(first.client.store, (state) => state.connection.machine?.run?.status === "done");
+    const key = await chatIn(first);
+    await first.close();
+
+    // Started again: its SSH connection held, then its list, then the chat's history.
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    onTestFinished(() => void vi.useRealTimers());
+    const ssh = Promise.withResolvers<void>();
+    const bots = Promise.withResolvers<void>();
+    const history = Promise.withResolvers<void>();
+    const held: Transport = {
+      ...fake.transport,
+      run: async (...args) => (await ssh.promise, fake.transport.run(...args)),
+    };
+    const started = performance.now();
+    const again = await host(
+      local,
+      kept,
+      held,
+      staggered({ bots: bots.promise, history: history.promise }),
+    );
+    const usable = ms(started);
+    const seen = watch(again, key);
+    const shown = again.client.state;
+    expect(shown.connection.saved).toMatchObject({ tasks: [key] });
+    expect(shown.connection.status).not.toBe("connected");
+    expect(words(shown, key)).toEqual([QUESTION, "Hi"]);
+    // A window opens what it had open.
+    const window = again.session({});
+    await window.apply({ type: "openSession", key });
+
+    // 110 seconds on the clock with the first try still under way: the kept view stays.
+    vi.setSystemTime(Date.now() + 110_000);
+    await new Promise((done) => setTimeout(done, 50));
+    expect(again.client.state.connection.saved).toBeDefined();
+    expect(again.client.state.connection.wait?.failed).toBe(0);
+
+    const answered = performance.now();
+    ssh.resolve();
+    await until(again.client.store, (state) => state.connection.status === "connected");
+    expect(again.client.state.connection.saved).toMatchObject({ tasks: [key] });
+    bots.resolve();
+    // The list is the engine's own now; the chat is still the kept one.
+    const listed = await until(again.client.store, (state) =>
+      state.discovery.botsRead && state.connection.saved ? state : undefined,
+    );
+    expect(listed.connection.saved!.tasks).toEqual([key]);
+    expect(words(listed, key)).toEqual([QUESTION, "Hi"]);
+    history.resolve();
+    const live = await until(
+      again.client.store,
+      (state) => state.connection.saved === undefined && state,
+    );
+    const liveAfter = ms(answered);
+    expect(words(live, key)).toEqual([QUESTION, "Hi"]);
+    seen.check();
+    console.log(
+      `relaunch over SSH held 110 s: first usable chat ${usable} ms; live answer 110 s + ${liveAfter} ms after the machine answered`,
+    );
+  });
+
+  it("F-003 F-104 with instant answers, and over a setup code", async () => {
+    // Over SSH, nothing held.
+    const local = await thisMac();
+    const box = await engineBox();
+    await seedBox(box.owner);
+    const fake = boxTransport(box);
+    const kept = profile();
+    const first = await host(local, kept, fake.transport);
+    first.add("box");
+    await until(first.client.store, (state) => state.connection.machine?.run?.status === "done");
+    const key = await chatIn(first);
+    await first.close();
+    let started = performance.now();
+    const again = await host(local, kept, fake.transport);
+    const usable = ms(started);
+    const seen = watch(again, key);
+    expect(words(again.client.state, key)).toEqual([QUESTION, "Hi"]);
+    await again.session({}).apply({ type: "openSession", key });
+    await until(again.client.store, (state) => state.connection.saved === undefined);
+    seen.check();
+    console.log(
+      `relaunch over SSH, instant: first usable chat ${usable} ms; live answer ${ms(started)} ms`,
+    );
+
+    // A computer paired by a setup code.
+    const studio = await startEngine({
+      home: join(tempDir("studio-"), "home"),
+      ownerSecret: "owner-secret-4e2d-9b1c-7a3f-55aa",
+      agents: agents(),
+      env: {},
+      computer: { host: "studio", os: "macOS 26.1", arch: "arm64" },
+    });
+    onTestFinished(() => studio.close());
+    const owner = createEngineClient({
+      credential: "owner-secret-4e2d-9b1c-7a3f-55aa",
+      open: (url) => new WebSocket(url) as unknown as EngineSocket,
+    });
+    onTestFinished(() => owner.stop());
+    void owner.connect({ url: `ws://127.0.0.1:${studio.port}/ws` });
+    await until(owner.store, (state) => state.connection.status === "connected");
+    await seedBox(owner);
+    const paired = profile();
+    // An app of its own, stopped as a quit stops it.
+    const coded = await host(await thisMac(), paired, fake.transport);
+    const { code } = (await owner.call("device.code.create", {})) as { code: string };
+    expect(await coded.connect(engineLink(`127.0.0.1:${studio.port}`, code))).toEqual({
+      kind: "connected",
+    });
+    const codeKey = await chatIn(coded);
+    await coded.close();
+    await coded.stop();
+    const bots = Promise.withResolvers<void>();
+    started = performance.now();
+    const reopened = await host(local, paired, fake.transport, staggered({ bots: bots.promise }));
+    const codeUsable = ms(started);
+    expect(reopened.client.state.connection.saved).toMatchObject({ tasks: [codeKey] });
+    expect(words(reopened.client.state, codeKey)).toEqual([QUESTION, "Hi"]);
+    await reopened.session({}).apply({ type: "openSession", key: codeKey });
+    const coding = watch(reopened, codeKey);
+    bots.resolve();
+    await until(reopened.client.store, (state) => state.connection.saved === undefined);
+    coding.check();
+    console.log(
+      `relaunch over a setup code: first usable chat ${codeUsable} ms; live answer ${ms(started)} ms`,
+    );
+  });
+
+  it("F-104 with many large kept chats, reads only the one it opens", async () => {
+    const local = await thisMac();
+    const box = await engineBox();
+    await seedBox(box.owner);
+    const fake = boxTransport(box);
+    const kept = profile();
+    const first = await host(local, kept, fake.transport);
+    first.add("box");
+    await until(first.client.store, (state) => state.connection.machine?.run?.status === "done");
+    const key = await chatIn(first);
+    // Thirty more chats of a full window each, kept for the same machine and engine, once the app
+    // that kept the first has quit: one writer at a time, as in one app.
+    const state = first.client.state;
+    await first.close();
+    const big = "x".repeat(1_000_000);
+    const many = Object.fromEntries(
+      Array.from({ length: 30 }, (_, at) => [
+        `big-${at}`,
+        {
+          ...state.transcripts[key]!,
+          sessionKey: `big-${at}`,
+          items: [
+            {
+              id: `u${at}`,
+              role: "user" as const,
+              timestamp: 1,
+              blocks: [{ kind: "text" as const, text: "Long one" }],
+              model: null,
+            },
+            {
+              id: `a${at}`,
+              role: "assistant" as const,
+              timestamp: 2,
+              blocks: [{ kind: "text" as const, text: big }],
+              model: null,
+            },
+          ],
+        },
+      ]),
+    );
+    const botId = state.bots.find((bot) => bot.name === "Ada")!.id;
+    const filler = savedViews(kept.views, kept.box, { writeMs: 5 });
+    filler.keep(
+      {
+        kind: "machine",
+        device: (
+          JSON.parse(await kept.box.decrypt(readFileSync(kept.machine))) as {
+            device: { id: string };
+          }
+        ).device.id,
+      },
+      {
+        ...state,
+        tasksByBot: {
+          ...state.tasksByBot,
+          [botId]: [
+            ...state.tasksByBot[botId]!,
+            ...Object.keys(many).map((each) => ({
+              ...state.tasksByBot[botId]![0]!,
+              key: each,
+              isMain: false,
+            })),
+          ],
+        },
+        transcripts: { ...state.transcripts, ...many },
+      },
+      key,
+    );
+    await filler.flush();
+    const opened = vi.spyOn(kept.box, "decrypt");
+    const started = performance.now();
+    const again = await host(local, kept, fake.transport);
+    const usable = ms(started);
+    expect(words(again.client.state, key)).toEqual([QUESTION, "Hi"]);
+    // This device's session, the sidebar and the chat: nothing of the other chats.
+    expect(opened).toHaveBeenCalledTimes(3);
+    await again.session({}).apply({ type: "openSession", key });
+    await until(again.client.store, (state) => state.connection.saved === undefined);
+    console.log(
+      `relaunch with 30 kept chats of 1 MB: first usable chat ${usable} ms; live answer ${ms(started)} ms`,
+    );
+  });
+
+  it("F-150 shows no kept view without secure storage, or after Forget", async () => {
+    const local = await thisMac();
+    const box = await engineBox();
+    await seedBox(box.owner);
+    const fake = boxTransport(box);
+    const kept = profile();
+    const first = await host(local, kept, fake.transport);
+    first.add("box");
+    await until(first.client.store, (state) => state.connection.machine?.run?.status === "done");
+    const key = await chatIn(first);
+    await first.close();
+    // Without secure storage, nothing kept is read: the loader's path, its wait and all.
+    const ssh = Promise.withResolvers<void>();
+    onTestFinished(() => ssh.resolve());
+    const held: Transport = {
+      ...fake.transport,
+      run: async (...args) => (await ssh.promise, fake.transport.run(...args)),
+    };
+    const unsealed = await host(local, { ...kept, box: testBox() }, held, undefined, null);
+    expect(unsealed.client.state.connection.saved).toBeUndefined();
+    expect(unsealed.client.state.bots).toEqual([]);
+    await unsealed.close();
+    // Kept, then Forget: gone, and not back on the next start.
+    const again = await host(local, kept, fake.transport);
+    expect(words(again.client.state, key)).toEqual([QUESTION, "Hi"]);
+    await until(again.client.store, (state) => state.connection.status === "connected");
+    await again.forgetHere();
+    await again.close();
+    const after = await host(local, kept, fake.transport);
+    expect(after.client.state.connection.saved).toBeUndefined();
+    expect(after.client.state.transcripts[key]).toBeUndefined();
+    expect(after.client.state.bots.map((bot) => bot.name)).not.toContain("Ada");
+  });
+});

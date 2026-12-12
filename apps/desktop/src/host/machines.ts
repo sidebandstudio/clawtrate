@@ -388,7 +388,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
    * what was kept of its view with it; the live view of the one in use is kept, now and then.
    */
   const keepViews = () => {
-    if (views === null) return;
+    // After a quit, nothing more is kept.
+    if (views === null || closed) return;
     const machineNow = kept?.device.id ?? null;
     if (pairedMachine !== null && (machineNow !== pairedMachine || revoked))
       void views.forget({ kind: "machine", device: pairedMachine });
@@ -452,10 +453,13 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       },
     };
   };
-  const switched = () => {
+  /** `reopen`: the same engine again, where what each window had open is read afresh. */
+  const switched = (reopen = false) => {
     for (const held of sessions) {
+      const open = reopen ? [...held.inner.openTasks()] : [];
       held.inner.dispose();
       held.inner = sessionOf(held.policy);
+      for (const key of open) void held.inner.apply({ type: "openSession", key }).catch(() => {});
     }
     follow();
   };
@@ -667,7 +671,12 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     const current = pairsOnPress || (kept?.current ?? false);
     if (current && kept?.current !== true) await computers.use("this");
     await keep({ name, device, current });
-    switched();
+    // The same machine's engine again, the one its last client or its kept view had (read now: the
+    // view may have been read meanwhile).
+    switched(
+      before.kept?.name === name &&
+        (before.client?.state.connection.gatewayId ?? saved?.view.engineId ?? null) === engineId,
+    );
     return null;
   };
 
