@@ -46,7 +46,14 @@ import {
   takeArrival,
   takeReturnPoint,
 } from "./MessagedCard.tsx";
-import { botMessageKey, mayDispatch, nameOf, sentToTask, sentVerb } from "./model.ts";
+import {
+  botMessageKey,
+  mayDispatch,
+  nameOf,
+  routineMessage,
+  sentToTask,
+  sentVerb,
+} from "./model.ts";
 import { Announcer } from "./parts.tsx";
 import { cardDomId, codingCalls, placeCards, type CardRef } from "./placement.ts";
 import { LateQuestionCard } from "./LateQuestionCard.tsx";
@@ -108,7 +115,6 @@ export function CardScope({
         sessionKey: transcript.sessionKey,
         runs: transcript.runs,
         items: transcript.items,
-        interSession: transcript.interSession,
         outbox: transcript.outbox,
         questions: transcript.questions,
       }),
@@ -116,7 +122,6 @@ export function CardScope({
       transcript.sessionKey,
       transcript.runs,
       transcript.items,
-      transcript.interSession,
       transcript.outbox,
       transcript.questions,
     ],
@@ -444,7 +449,8 @@ function recipientBot(env: CardEnv, id: string | null) {
 /**
  * One transcript item and the cards that follow it. An inter-session message
  * that started a run here becomes a "Message from <bot>" card; one that did
- * not becomes a "Message from" line.
+ * not becomes a "Message from" line. A routine's message on the engine becomes
+ * the same card, as "Routine".
  */
 export function CardSlot({ item, children }: { item: TranscriptItem; children: ReactNode }) {
   const { placement } = useScope();
@@ -453,7 +459,10 @@ export function CardSlot({ item, children }: { item: TranscriptItem; children: R
   const incoming = placement.incoming.get(item.id);
   const refs = (placement.afterItem.get(item.id) ?? []).filter((ref) => !placed.has(refKey(ref)));
   let own: ReactNode = children;
-  if (incoming) {
+  if (item.sender === "check-in") {
+    const run = env.transcript.runs.find((each) => each.anchorItemId === item.id);
+    own = <ReceivedCardView message={routineMessage(item)} run={run} routine />;
+  } else if (incoming) {
     const run = env.transcript.runs.find((each) => each.anchorItemId === item.id);
     own = run ? (
       <ReceivedCardView message={incoming} run={run} />

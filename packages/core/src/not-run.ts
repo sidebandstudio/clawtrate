@@ -7,7 +7,7 @@
 
 import { sha256Hex, utf8Bytes } from "./bytes.ts";
 import { cleanLine } from "./gateway-names.ts";
-import { asRecord, rowSaysFailed, settingUpRun, stillSettingUp } from "./mapping.ts";
+import { asRecord, isPersonsOwn, rowSaysFailed, settingUpRun, stillSettingUp } from "./mapping.ts";
 import type { OutgoingAttachment } from "./client.ts";
 import type { OutgoingMessage, Run } from "./runs.ts";
 import { attachmentsCut, MAX_ID_CHARS, wordsCut } from "./state-bounds.ts";
@@ -325,12 +325,13 @@ export function repeatedNotRun(
 
 /**
  * The person's message a run is known to have started from: its keyed anchor only (#686), and
- * only a message of theirs: another session's message that started it (#645) is not sent again
- * as theirs. A position decides where a run is drawn, never what Try again sends.
+ * only a message of theirs: another session's message that started it (#645), and on the engine a
+ * routine's or another bot's (`isPersonsOwn`), is not sent again as theirs. A position decides
+ * where a run is drawn, never what Try again sends.
  */
 function keyedAnchor(run: Run, transcript: Transcript) {
   return run.anchorKeyed
-    ? transcript.items.find((item) => item.id === run.anchorItemId && item.role === "user")
+    ? transcript.items.find((item) => item.id === run.anchorItemId && isPersonsOwn(item))
     : undefined;
 }
 

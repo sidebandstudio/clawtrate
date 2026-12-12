@@ -33,6 +33,7 @@ import {
   receivedPending,
   receivedState,
   recipientName,
+  ROUTINE,
   recipientPhrase,
   recipientTask,
   resultLink,
@@ -535,13 +536,18 @@ export function T3CodeCardView({ card, read }: { card: McpCallCard; read: StepRa
 
 // "Message from <bot>" --------------------------------------------------------------
 
-/** The receiving side: the message that started a run here, with that run's state. */
+/**
+ * The receiving side: the message that started a run here, with that run's state. A `routine`'s
+ * says "Routine" in the place of its sender, and shows its words with no avatar.
+ */
 export function ReceivedCardView({
   message,
   run,
+  routine = false,
 }: {
   message: InterSessionMessage;
   run: Run | undefined;
+  routine?: boolean;
 }) {
   const env = useCardEnv();
   const raw = useRawDisclosure();
@@ -558,18 +564,23 @@ export function ReceivedCardView({
     <details
       className="card messaged"
       data-run-id={run?.id}
-      data-target="from"
+      data-target={routine ? "routine" : "from"}
       data-state={state}
       data-connection={lost ? "lost" : undefined}
       data-testid="received-card"
       id={`received-${message.itemId.replace(/[^\w-]/g, "_")}`}
     >
-      <summary aria-label={`Message from ${senderName}: ${first} ${word}.`} title={first}>
-        <span className="messaged-verb">Message from</span>
-        <span className="messaged-who">
-          <Avatar bot={sender} />
-          {senderName}
-        </span>
+      <summary
+        aria-label={`${routine ? ROUTINE : `Message from ${senderName}`}: ${first} ${word}.`}
+        title={first}
+      >
+        <span className="messaged-verb">{routine ? ROUTINE : "Message from"}</span>
+        {!routine && (
+          <span className="messaged-who">
+            <Avatar bot={sender} />
+            {senderName}
+          </span>
+        )}
         <span className="messaged-first">{first}</span>
         <span className="state" data-tone={tone ?? undefined}>
           <Glyph state={mark} />
@@ -579,7 +590,14 @@ export function ReceivedCardView({
       </summary>
       <div className="messaged-body">
         <ol className="exchange">
-          <SentItem sender={sender} verb="sent" at={message.timestamp} text={message.text} />
+          {routine ? (
+            <li className="exchange-item">
+              <span />
+              <div className="exchange-text">{message.text}</div>
+            </li>
+          ) : (
+            <SentItem sender={sender} verb="sent" at={message.timestamp} text={message.text} />
+          )}
           {state !== "working" && (
             <NoteItem lead={env.bot ? <Avatar bot={env.bot} /> : <span />} who={me}>
               <p className="exchange-note">{receivedNote(state, me, pending?.kind ?? null, run)}</p>

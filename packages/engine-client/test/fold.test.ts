@@ -1,5 +1,13 @@
 // Each fold alone: the engine's frames in, the state's part out.
-import { callFromStep, cutRow, initialState, lineOf, recentActions } from "@clawtrate/core";
+import {
+  callFromStep,
+  cutRow,
+  initialState,
+  isPersonsOwn,
+  lineOf,
+  recentActions,
+  retryPlan,
+} from "@clawtrate/core";
 import {
   MAX_STARTED_TASK_ID_CHARS,
   type AgentRequest,
@@ -747,5 +755,117 @@ describe("who wrote a message", () => {
       sent("m2", "u2", 2),
     ]);
     expect(fromPip(record)).toEqual([]);
+  });
+});
+
+describe("a routine's message", () => {
+  // Ada's task t1. A routine Ada made names Ada in fromBot; one the person made, or Run now, names
+  // no bot.
+  const sent = (id: string, turnId: string, ordinal: number, from: Record<string, unknown> = {}) =>
+    event("message.sent", {
+      messageId: id,
+      role: "person",
+      text: `${id} words`,
+      ordinal,
+      startsTurn: turnId,
+      ...from,
+    });
+  const ended = (turnId: string, status = "finished") => [
+    event("turn.began", { turnId, canSteer: false }),
+    event("turn.ended", { turnId, status, failureMessage: status === "failed" ? "down" : null }),
+  ];
+  const routines = [
+    sent("byBot", "u1", 1, { checkInId: "c1", fromBot: "ada" }),
+    ...ended("u1"),
+    sent("byPerson", "u2", 2, { checkInId: "c2" }),
+    ...ended("u2"),
+    sent("runNow", "u3", 3, { checkInId: "c2" }),
+    ...ended("u3"),
+    sent("mine", "u4", 4),
+    ...ended("u4"),
+  ];
+  const whose = (transcript: ReturnType<typeof transcriptOf>) =>
+    transcript.items.map((item) => [item.id, item.sender ?? "person", isPersonsOwn(item)]);
+  const THEIRS = [
+    ["byBot", "check-in", false],
+    ["byPerson", "check-in", false],
+    ["runNow", "check-in", false],
+    ["mine", "person", true],
+  ];
+
+  it("F-125: a routine's, made by a bot or the person or run now, is the routine's, live; the person's after it stays theirs", () => {
+    const transcript = transcriptOf("t1", applyEvents(empty, routines), 5);
+    expect(whose(transcript)).toEqual(THEIRS);
+    expect(transcript.items[0]?.blocks).toEqual([{ kind: "text", text: "byBot words" }]);
+    expect(transcript.interSession).toEqual([]);
+  });
+
+  it("F-125: the same, read back from the record after a restart", () => {
+    const live = applyEvents(empty, routines);
+    const record = fromSnapshot({
+      t: "task.snapshot",
+      taskId: "t1",
+      sequence: 99,
+      task,
+      messages: live.messages,
+      turns: live.turns,
+      items: [],
+      requests: [],
+      earlier: false,
+    });
+    expect(whose(transcriptOf("t1", record, 5))).toEqual(THEIRS);
+  });
+
+  it("F-125: one with a check-in and another bot is the routine's, never a message from that bot", () => {
+    const record = applyEvents(empty, [sent("m1", "u1", 1, { checkInId: "c1", fromBot: "pip" })]);
+    const transcript = transcriptOf("t1", record, 5);
+    expect(transcript.items[0]?.sender).toBe("check-in");
+    expect(transcript.interSession).toEqual([]);
+  });
+
+  it("F-125: never waits in the person's outbox; the person's queued message does", () => {
+    const record = applyEvents(empty, [
+      sent("m1", "u1", 1),
+      event("turn.began", { turnId: "u1", canSteer: false }),
+      sent("m2", "u2", 2, { checkInId: "c1" }),
+      sent("m3", "u3", 3),
+    ]);
+    const transcript = transcriptOf("t1", record, 5);
+    expect(transcript.outbox.map((message) => message.id)).toEqual(["m3"]);
+    expect(transcript.items.map((item) => item.id)).toEqual(["m1", "m2"]);
+  });
+
+  it("F-125: Try again never sends a routine's or another bot's words as the person's", () => {
+    const record = applyEvents(empty, [
+      sent("m1", "u1", 1, { checkInId: "c1" }),
+      ...ended("u1", "failed"),
+      sent("m2", "u2", 2, { fromBot: "pip" }),
+      ...ended("u2", "failed"),
+      sent("m3", "u3", 3),
+      ...ended("u3", "failed"),
+    ]);
+    const transcript = transcriptOf("t1", record, 5);
+    expect(transcript.runs.map((run) => retryPlan(run, transcript))).toEqual([
+      null,
+      null,
+      { kind: "text", text: "m3 words", replyToId: null },
+    ]);
+  });
+
+  it("leaves a missed run's line as it was", () => {
+    const missed = 'The routine "Daily check" was missed at 9:00 AM.';
+    const record = applyEvents(empty, [
+      event("message.sent", {
+        messageId: "s1",
+        role: "system",
+        text: missed,
+        status: "whole",
+        ordinal: 1,
+        checkInId: "c1",
+      }),
+    ]);
+    const [line] = transcriptOf("t1", record, 5).items;
+    expect(line).toMatchObject({ role: "system", blocks: [{ kind: "text", text: missed }] });
+    expect(line?.sender).toBeUndefined();
   });
 });

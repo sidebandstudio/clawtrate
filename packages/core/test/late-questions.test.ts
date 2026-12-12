@@ -93,7 +93,7 @@ const cards = (
   items: TranscriptItem[] = [person("u0"), called("a1")],
   outbox: OutgoingMessage[] = [],
   questions: QuestionCard[] = [],
-) => selectLateQuestions({ sessionKey: KEY, runs, items, interSession: [], outbox, questions });
+) => selectLateQuestions({ sessionKey: KEY, runs, items, outbox, questions });
 
 describe("a question's kind is its id's prefix and nothing else", () => {
   it("needs_, default_, or neither", () => {
@@ -122,25 +122,11 @@ describe("cut 1: a card is open until a message of the person's follows its call
     ).toBe("open");
   });
 
-  it("another bot's message after its call is not the person's, and closes nothing", () => {
-    const fromPip = {
-      itemId: "u2",
-      text: "Lake loop",
-      sourceSessionKey: null,
-      sourceTool: null,
-      senderLabel: null,
-      senderAgentId: "pip",
-      timestamp: null,
-    };
-    const late = selectLateQuestions({
-      sessionKey: KEY,
-      runs: [run([step()])],
-      items: [person("u0"), called("a1"), person("u2", "Lake loop")],
-      interSession: [fromPip],
-      outbox: [],
-      questions: [],
-    });
-    expect(late[0]!.state).toBe("open");
+  it("a routine's or another bot's message after its call is not the person's, and closes nothing", () => {
+    for (const sender of ["check-in", "bot"] as const) {
+      const theirs = { ...person("u2", "Lake loop"), sender };
+      expect(cards([run([step()])], [person("u0"), called("a1"), theirs])[0]!.state).toBe("open");
+    }
   });
 
   it("a message on its way follows it; one that failed, was cancelled or not sent doesn't", () => {
