@@ -136,7 +136,12 @@ export function App({
   // setup steps; another version's screen is the connection screen's. Which one is never the
   // clock's: only the cover's own words are.
   const other = state.connection.otherComputer;
-  const onOther = other?.current === true ? machineView(state, 0) : null;
+  const view = other?.current === true ? machineView(state, 0) : null;
+  // The view kept of it is its bots too, shown at once while it answers.
+  const onOther =
+    view !== null && state.connection.saved && view !== "ended" && view !== "mismatch"
+      ? "bots"
+      : view;
   const screen =
     mismatch || setupHolds(info, state.setup) || staged
       ? "connect"

@@ -950,6 +950,23 @@ export function interSessionStart(message: RawRecord): string | null {
   return started && (named === null || named === started) ? started : null;
 }
 
+/**
+ * Whether an item in the person's place is the person's own message: not one a routine or another
+ * bot sent, which the engine marks (`TranscriptItem.sender`), and not one from another session,
+ * which `interSession` lists by the item's id (the gateway's mark). Every lookup of the person's
+ * own message reads it from here, so none takes those words as theirs.
+ */
+export function isPersonsOwn(
+  item: Pick<TranscriptItem, "id" | "role" | "sender">,
+  interSession: Transcript["interSession"],
+): boolean {
+  return (
+    item.role === "user" &&
+    item.sender === undefined &&
+    !interSession.some((message) => message.itemId === item.id)
+  );
+}
+
 const SYSTEM_ROW_TEXT: Record<string, string> = {
   compaction: "Earlier messages were compacted",
   reset: "Session was reset",
