@@ -19,6 +19,7 @@ import {
   type ClawtrateState,
   type Run,
   type OutgoingMessage,
+  type Task,
   type Transcript,
 } from "@clawtrate/core";
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
@@ -41,12 +42,20 @@ import {
 import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import { PHONE_CLIENT } from "../src/client-options.ts";
+import { ChevronIcon } from "../src/components/icons.tsx";
+import type { MessageEnv } from "../src/components/MessageActions.tsx";
+import { RunActivity } from "../src/components/RunActivity.tsx";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts } from "../src/drafts.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { COMPOSER_WORDS } from "../src/presentation/composer.ts";
-import { endingRows, stopNotices, type EndingRow } from "../src/presentation/endings.ts";
+import {
+  endingRows,
+  stopNotices,
+  type EndingRow,
+  type RunLineRow,
+} from "../src/presentation/endings.ts";
 import { withOutgoing } from "../src/presentation/outbox.ts";
 import { createQuestionDrafts } from "../src/question-drafts.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
@@ -54,7 +63,12 @@ import { Chat } from "../src/screens/Chat.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { chatRows } from "../src/transcript.ts";
 
+type Sheet = {
+  options: { title?: string; options: string[]; cancelButtonIndex?: number };
+  choose: (index: number) => void;
+};
 const native = vi.hoisted(() => ({
+  sheets: [] as Sheet[],
   announced: [] as string[],
   copied: [] as string[],
   focused: [] as number[],
@@ -85,7 +99,11 @@ vi.mock("react-native", async () => {
     ),
     Linking: { openURL: async () => {} },
     useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
-    ActionSheetIOS: { showActionSheetWithOptions: () => {}, dismissActionSheet: () => {} },
+    ActionSheetIOS: {
+      showActionSheetWithOptions: (options: Sheet["options"], choose: Sheet["choose"]) =>
+        native.sheets.push({ options, choose }),
+      dismissActionSheet: () => {},
+    },
     AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
     findNodeHandle: (node: { focusId?: number } | null) => node?.focusId ?? null,
     AccessibilityInfo: {
@@ -155,6 +173,7 @@ const TASK = {
 const LINK = { connected: true, closed: false };
 
 beforeEach(() => {
+  native.sheets = [];
   native.announced = [];
   native.copied = [];
   native.focused = [];
@@ -805,6 +824,7 @@ async function draw(
   client: ClawtrateClient,
   shape: (state: ClawtrateState) => ClawtrateState = (state) => state,
   liveTask = false,
+  task: Task = TASK,
 ): Promise<Drawn> {
   const store = new AttachmentStore({ newId: () => "held-file" });
   const session = createBridgeSession(client, { attachments: store });
@@ -829,7 +849,7 @@ async function draw(
     return createElement(Chat, {
       state: shape(live),
       bot: BOT,
-      task: (liveTask && live.tasksByBot.otto?.find((row) => row.key === TASK.key)) || TASK,
+      task: (liveTask && live.tasksByBot.otto?.find((row) => row.key === TASK.key)) || task,
       now: 0,
       onBack: () => {},
       onRead: () => {},
@@ -1385,20 +1405,57 @@ describe("#55: the failed turn's card, pressed", () => {
     }
   });
 
-  it("F-090: a tap on the run line opens the run's record, the model, the effort the task asks for and the run id, with Copy run id", async () => {
-    const { client, id } = await failedOwn();
+  it("F-090: a tap on the run line opens the run's record, only what the gateway reported and no run id", async () => {
+    const { client } = await failedOwn();
     try {
       const drawn = await draw(client);
       expect(all(drawn, "run-record")).toHaveLength(0);
       await press(one(drawn, "run-line"));
-      expect(textOf(one(drawn, "run-record"))).toContain(
-        "model not reported · requested effort high",
-      );
-      expect(textOf(one(drawn, "run-id"))).toBe(id);
-      await press(one(drawn, "copy-run-id"));
-      expect(native.copied).toEqual([id]);
+      expect(textOf(one(drawn, "run-record"))).toBe("requested effort high");
+      expect(all(drawn, "run-id")).toHaveLength(0);
+      expect(all(drawn, "copy-run-id")).toHaveLength(0);
       await press(one(drawn, "run-line"));
       expect(all(drawn, "run-record")).toHaveLength(0);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("F-090: with no model and no effort reported, the opened run line has no record", async () => {
+    const { client, id } = await failedOwn();
+    try {
+      const { effort: _effort, ...noEffort } = TASK;
+      const drawn = await draw(client, undefined, false, noEffort);
+      await press(one(drawn, "run-line"));
+      expect(all(drawn, "run-record")).toHaveLength(0);
+      const shown = textOf(drawn.renderer.root);
+      expect(shown).not.toContain("not reported");
+      expect(shown).not.toContain(id);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("F-090: touch and hold on the run line offers Copy run id, under the run's id", async () => {
+    const { client, id } = await failedOwn();
+    try {
+      const drawn = await draw(client);
+      const line = one(drawn, "run-line");
+      await act(async () => {
+        line.props.onPressIn({ nativeEvent: {} });
+        line.props.onLongPress({ nativeEvent: {} });
+      });
+      const sheet = native.sheets.at(-1)!;
+      expect(sheet.options.title).toBe(id);
+      const choices = sheet.options.options.filter((_, i) => i !== sheet.options.cancelButtonIndex);
+      expect(choices).toEqual(["Copy run id"]);
+      await act(async () => sheet.choose(sheet.options.options.indexOf("Copy run id")));
+      expect(native.copied).toEqual([id]);
+      // VoiceOver reaches the same copy as an action on the line.
+      await act(async () =>
+        line.props.onAccessibilityAction({ nativeEvent: { actionName: "copy" } }),
+      );
+      expect(native.copied).toEqual([id, id]);
     } finally {
       client.stop();
     }
@@ -1417,6 +1474,87 @@ describe("#55: the failed turn's card, pressed", () => {
     } finally {
       client.stop();
     }
+  });
+});
+
+describe("the iPhone run line", () => {
+  const RUN = "run-plain";
+  const finished: RunLineRow = {
+    kind: "run-line",
+    id: `run-line:${RUN}`,
+    runId: RUN,
+    head: "Worked · 1 action",
+    failed: null,
+    problems: "",
+    text: "Worked · 1 action",
+    model: null,
+  };
+  type SheetChoice = Parameters<MessageEnv["sheet"]>[1][number];
+  async function drawLine(hasDetails: boolean) {
+    const toggled: boolean[] = [];
+    const sheets: { title: string; choices: SheetChoice[] }[] = [];
+    const held = {
+      scrolls: () => 0,
+      sheet: (title: string, choices: SheetChoice[]) => sheets.push({ title, choices }),
+    } as unknown as MessageEnv;
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(
+        createElement(
+          ThemeContext.Provider,
+          { value: themeFor("dark") },
+          createElement(RunActivity, {
+            id: RUN,
+            taskKey: KEY,
+            line: null,
+            finished,
+            text: finished.text,
+            hasDetails,
+            bot: BOT,
+            open: false,
+            // Off screen it doesn't move, so a press only toggles.
+            onScreen: false,
+            onToggle: (_key, _id, open) => toggled.push(open),
+            held,
+          }),
+        ),
+        { createNodeMock },
+      );
+    });
+    const line = renderer.root.find(
+      (node) => typeof node.type === "string" && node.props.testID === "run-line",
+    );
+    return { renderer, line, toggled, sheets };
+  }
+
+  it("F-090: with nothing to unfold it is its words alone, with no chevron, and touch and hold still copies its id", async () => {
+    const { renderer, line, sheets } = await drawLine(false);
+    expect(renderer.root.findAllByType(ChevronIcon)).toHaveLength(0);
+    expect(line.props.onPress).toBeUndefined();
+    expect(line.props.accessibilityRole).toBe("text");
+    expect(line.props.accessibilityState).toBeUndefined();
+    expect(line.props.accessibilityValue).toBeUndefined();
+    await act(async () => {
+      line.props.onPressIn({ nativeEvent: {} });
+      line.props.onLongPress({ nativeEvent: {} });
+    });
+    expect(sheets.map(({ title, choices }) => [title, choices.map(({ label }) => label)])).toEqual([
+      [RUN, ["Copy run id"]],
+    ]);
+    await act(async () => sheets[0]!.choices[0]!.act());
+    await act(async () =>
+      line.props.onAccessibilityAction({ nativeEvent: { actionName: "copy" } }),
+    );
+    expect(native.copied).toEqual([RUN, RUN]);
+  });
+
+  it("F-090: with something to unfold it keeps its chevron and opens", async () => {
+    const { renderer, line, toggled } = await drawLine(true);
+    expect(renderer.root.findAllByType(ChevronIcon)).toHaveLength(1);
+    expect(line.props.accessibilityRole).toBe("button");
+    expect(line.props.accessibilityState).toEqual({ expanded: false });
+    await act(async () => line.props.onPress({ nativeEvent: {} }));
+    expect(toggled).toEqual([true]);
   });
 });
 

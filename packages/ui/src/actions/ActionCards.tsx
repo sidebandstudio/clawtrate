@@ -765,7 +765,7 @@ export function RunLineView({
   const [open, setOpen] = useView<boolean>(env.taskKey, viewKeys.run(runId), false);
   // A turn's own record where the view keeps them, never the task's level now; elsewhere the task's.
   const effort = env.runEfforts ? (env.runEfforts.get(runId) ?? null) : env.effort;
-  const record = `${model ?? actionWords.RUN_LINE.modelNotReported} · ${actionWords.RUN_LINE.effort(effort)}`;
+  const record = actionWords.RUN_LINE.record(model, effort);
   const named = notes ? `${line.text} · ${notes.words}` : line.text;
   return (
     <details
@@ -775,7 +775,7 @@ export function RunLineView({
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary className="event-line" title={record} aria-label={named}>
+      <summary className="event-line" title={record || undefined} aria-label={named}>
         <span className="run-label">{line.label}</span>
         <span aria-hidden="true">·</span>
         <span className="run-count">
@@ -810,8 +810,12 @@ export function RunLineView({
       {children && <div className="run-actions">{children}</div>}
       {notes?.body}
       <p className="run-record">
-        <span>{record}</span>
-        <span aria-hidden="true">·</span>
+        {record && (
+          <>
+            <span>{record}</span>
+            <span aria-hidden="true">·</span>
+          </>
+        )}
         <span className="mono">{runId}</span>
         <CopyButton what="run id" text={runId} />
       </p>

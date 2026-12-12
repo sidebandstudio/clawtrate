@@ -525,7 +525,7 @@ const BEFORE: Record<string, Drawing> = {
       [
         "foot",
         "line-run-a",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line model not reported · effort not reported · run-a",
+        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-a",
       ],
     ],
     incomplete: [],
@@ -540,15 +540,11 @@ const BEFORE: Record<string, Drawing> = {
       [
         "end",
         "line-run-b",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line model not reported · effort not reported · run-b",
+        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-b",
       ],
       ["foot", "feed-run-a", ""],
       ["foot", "end-run-a", ""],
-      [
-        "foot",
-        "line-run-a",
-        "Worked · 1 action Read a file 1 line model not reported · effort not reported · run-a",
-      ],
+      ["foot", "line-run-a", "Worked · 1 action Read a file 1 line run-a"],
     ],
     incomplete: [],
     echoes: [],
@@ -562,14 +558,14 @@ const BEFORE: Record<string, Drawing> = {
       [
         "end",
         "line-run-b",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line model not reported · effort not reported · run-b",
+        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-b",
       ],
       ["foot", "feed-run-a", ""],
       ["foot", "end-run-a", ""],
       [
         "foot",
         "line-run-a",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line model not reported · effort not reported · run-a",
+        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-a",
       ],
     ],
     incomplete: [],
@@ -584,14 +580,14 @@ const BEFORE: Record<string, Drawing> = {
       [
         "end",
         "line-run-b",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line model not reported · effort not reported · run-b",
+        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-b",
       ],
       ["foot", "feed-run-a", ""],
       ["foot", "end-run-a", ""],
       [
         "foot",
         "line-run-a",
-        "Worked · 3 actions Read 3 times a file Read a file 1 line Read a file 1 line Read a file 1 line model not reported · effort not reported · run-a",
+        "Worked · 3 actions Read 3 times a file Read a file 1 line Read a file 1 line Read a file 1 line run-a",
       ],
     ],
     incomplete: [],
@@ -606,7 +602,7 @@ const BEFORE: Record<string, Drawing> = {
       [
         "end",
         "line-run-b",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line model not reported · effort not reported · run-b",
+        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-b",
       ],
       ["foot", "feed-run-a", ""],
       [
@@ -617,7 +613,7 @@ const BEFORE: Record<string, Drawing> = {
       [
         "foot",
         "line-run-a",
-        "Stopped · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line model not reported · effort not reported · run-a",
+        "Stopped · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-a",
       ],
     ],
     incomplete: [],
@@ -632,15 +628,11 @@ const BEFORE: Record<string, Drawing> = {
       [
         "end",
         "line-run-b",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line model not reported · effort not reported · run-b",
+        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-b",
       ],
       ["foot", "feed-run-a", "First the folder list."],
       ["foot", "end-run-a", ""],
-      [
-        "foot",
-        "line-run-a",
-        "Worked · 1 action Read a file 1 line model not reported · effort not reported · run-a",
-      ],
+      ["foot", "line-run-a", "Worked · 1 action Read a file 1 line run-a"],
     ],
     incomplete: [],
     echoes: [],
@@ -654,14 +646,14 @@ const BEFORE: Record<string, Drawing> = {
       [
         "end",
         "line-run-b",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line model not reported · effort not reported · run-b",
+        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-b",
       ],
       ["foot", "feed-run-a", "Moved all three folders."],
       ["foot", "end-run-a", ""],
       [
         "foot",
         "line-run-a",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line model not reported · effort not reported · run-a",
+        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-a",
       ],
     ],
     incomplete: [],
@@ -673,24 +665,20 @@ const BEFORE: Record<string, Drawing> = {
   "three runs with the same time, the middle one started by the bot": {
     pieces: [
       ["end", "end-run-c", ""],
-      [
-        "end",
-        "line-run-c",
-        "Worked · 1 action Read a file 1 line model not reported · effort not reported · run-c",
-      ],
+      ["end", "line-run-c", "Worked · 1 action Read a file 1 line run-c"],
       ["foot", "feed-run-a", ""],
       ["foot", "end-run-a", ""],
       [
         "foot",
         "line-run-a",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line model not reported · effort not reported · run-a",
+        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-a",
       ],
       ["foot", "feed-run-r", ""],
       ["foot", "end-run-r", ""],
       [
         "foot",
         "line-run-r",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line model not reported · effort not reported · run-r",
+        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-r",
       ],
     ],
     incomplete: [],
@@ -702,11 +690,7 @@ const BEFORE: Record<string, Drawing> = {
   "an earlier stopped run ends at a call of a turn the bot started": {
     pieces: [
       ["end", "end-run-c", ""],
-      [
-        "end",
-        "line-run-c",
-        "Worked · 1 action Read a file 1 line model not reported · effort not reported · run-c",
-      ],
+      ["end", "line-run-c", "Worked · 1 action Read a file 1 line run-c"],
       ["foot", "feed-run-a", ""],
       [
         "foot",
@@ -716,15 +700,11 @@ const BEFORE: Record<string, Drawing> = {
       [
         "foot",
         "line-run-a",
-        "Stopped · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line model not reported · effort not reported · run-a",
+        "Stopped · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-a",
       ],
       ["foot", "feed-run-r", ""],
       ["foot", "end-run-r", ""],
-      [
-        "foot",
-        "line-run-r",
-        "Worked · 1 action Read a file 1 line model not reported · effort not reported · run-r",
-      ],
+      ["foot", "line-run-r", "Worked · 1 action Read a file 1 line run-r"],
     ],
     incomplete: [],
     echoes: [],
@@ -735,11 +715,7 @@ const BEFORE: Record<string, Drawing> = {
   "an earlier stopped run, a turn the bot started after it at the same time": {
     pieces: [
       ["end", "end-run-c", ""],
-      [
-        "end",
-        "line-run-c",
-        "Worked · 1 action Read a file 1 line model not reported · effort not reported · run-c",
-      ],
+      ["end", "line-run-c", "Worked · 1 action Read a file 1 line run-c"],
       ["foot", "feed-run-r", ""],
       ["foot", "end-run-r", ""],
       ["foot", "line-run-r", ""],
@@ -752,7 +728,7 @@ const BEFORE: Record<string, Drawing> = {
       [
         "foot",
         "line-run-a",
-        "Stopped · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line model not reported · effort not reported · run-a",
+        "Stopped · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-a",
       ],
     ],
     incomplete: [],
@@ -764,11 +740,7 @@ const BEFORE: Record<string, Drawing> = {
   "an earlier stopped run, a turn the bot started after it, both on the page": {
     pieces: [
       ["end", "end-run-c", ""],
-      [
-        "end",
-        "line-run-c",
-        "Worked · 1 action Read a file 1 line model not reported · effort not reported · run-c",
-      ],
+      ["end", "line-run-c", "Worked · 1 action Read a file 1 line run-c"],
       ["foot", "feed-run-a", ""],
       [
         "foot",
@@ -778,7 +750,7 @@ const BEFORE: Record<string, Drawing> = {
       [
         "foot",
         "line-run-a",
-        "Stopped · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line model not reported · effort not reported · run-a",
+        "Stopped · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-a",
       ],
       ["foot", "feed-run-r", ""],
       ["foot", "end-run-r", ""],
@@ -796,14 +768,14 @@ const BEFORE: Record<string, Drawing> = {
       [
         "end",
         "line-run-b",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line model not reported · effort not reported · run-b",
+        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-b",
       ],
       ["foot", "feed-run-a", ""],
       ["foot", "end-run-a", ""],
       [
         "foot",
         "line-run-a",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line model not reported · effort not reported · run-a",
+        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-a",
       ],
     ],
     incomplete: [],
@@ -818,15 +790,11 @@ const BEFORE: Record<string, Drawing> = {
       [
         "end",
         "line-run-b",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line model not reported · effort not reported · run-b",
+        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-b",
       ],
       ["foot", "feed-run-a", ""],
       ["foot", "end-run-a", ""],
-      [
-        "foot",
-        "line-run-a",
-        "Worked · 1 action Read a file 1 line model not reported · effort not reported · run-a",
-      ],
+      ["foot", "line-run-a", "Worked · 1 action Read a file 1 line run-a"],
     ],
     incomplete: [],
     echoes: [],
@@ -840,14 +808,14 @@ const BEFORE: Record<string, Drawing> = {
       [
         "end",
         "line-run-b",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line model not reported · effort not reported · run-b",
+        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-b",
       ],
       ["foot", "feed-run-a", ""],
       ["foot", "end-run-a", ""],
       [
         "foot",
         "line-run-a",
-        "Worked · 3 actions Read 3 times a file Read a file 1 line Read a file 1 line Read a file 1 line model not reported · effort not reported · run-a",
+        "Worked · 3 actions Read 3 times a file Read a file 1 line Read a file 1 line Read a file 1 line run-a",
       ],
     ],
     incomplete: [],
@@ -862,14 +830,14 @@ const BEFORE: Record<string, Drawing> = {
       [
         "end",
         "line-run-b",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line model not reported · effort not reported · run-b",
+        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-b",
       ],
       ["foot", "feed-run-a", ""],
       ["foot", "end-run-a", ""],
       [
         "foot",
         "line-run-a",
-        "Worked · 3 actions · 1 failed Read 2 times couldn&#x27;t read a file 1 failed Couldn&#x27;t read a file no such file Failed Read a file 1 line Read a file 1 line model not reported · effort not reported · run-a",
+        "Worked · 3 actions · 1 failed Read 2 times couldn&#x27;t read a file 1 failed Couldn&#x27;t read a file no such file Failed Read a file 1 line Read a file 1 line run-a",
       ],
     ],
     incomplete: [],
@@ -884,14 +852,14 @@ const BEFORE: Record<string, Drawing> = {
       [
         "end",
         "line-run-b",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line model not reported · effort not reported · run-b",
+        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-b",
       ],
       ["foot", "feed-run-a", ""],
       ["foot", "end-run-a", ""],
       [
         "foot",
         "line-run-a",
-        "Worked · 3 actions · 1 failed Read 2 times couldn&#x27;t read a file 1 failed Couldn&#x27;t read a file no such file Failed Read a file 1 line Read a file 1 line model not reported · effort not reported · run-a",
+        "Worked · 3 actions · 1 failed Read 2 times couldn&#x27;t read a file 1 failed Couldn&#x27;t read a file no such file Failed Read a file 1 line Read a file 1 line run-a",
       ],
     ],
     incomplete: [],
@@ -903,11 +871,7 @@ const BEFORE: Record<string, Drawing> = {
   "the latest run, its page starting at its stopped partial reply": {
     pieces: [
       ["end", "end-run-a", ""],
-      [
-        "end",
-        "line-run-a",
-        "Worked · 3 actions · 0 shown model not reported · effort not reported · run-a",
-      ],
+      ["end", "line-run-a", "Worked · 3 actions · 0 shown run-a"],
       ["foot", "feed-run-b", ""],
       [
         "foot",
@@ -917,7 +881,7 @@ const BEFORE: Record<string, Drawing> = {
       [
         "foot",
         "line-run-b",
-        "Stopped · 3 actions Read 3 times a file Read a file 1 line Read a file 1 line Read a file 1 line model not reported · effort not reported · run-b",
+        "Stopped · 3 actions Read 3 times a file Read a file 1 line Read a file 1 line Read a file 1 line run-b",
       ],
     ],
     incomplete: [],
@@ -929,17 +893,13 @@ const BEFORE: Record<string, Drawing> = {
   "the latest run, a later page starting at its reply": {
     pieces: [
       ["end", "end-run-a", ""],
-      [
-        "end",
-        "line-run-a",
-        "Worked · 3 actions · 0 shown model not reported · effort not reported · run-a",
-      ],
+      ["end", "line-run-a", "Worked · 3 actions · 0 shown run-a"],
       ["foot", "feed-run-b", ""],
       ["foot", "end-run-b", ""],
       [
         "foot",
         "line-run-b",
-        "Worked · 3 actions Read 3 times a file Read a file 1 line Read a file 1 line Read a file 1 line model not reported · effort not reported · run-b",
+        "Worked · 3 actions Read 3 times a file Read a file 1 line Read a file 1 line Read a file 1 line run-b",
       ],
     ],
     incomplete: [],
@@ -951,11 +911,7 @@ const BEFORE: Record<string, Drawing> = {
   "the latest run started at an older time, its partial reply with none": {
     pieces: [
       ["end", "end-run-a", ""],
-      [
-        "end",
-        "line-run-a",
-        "Worked · 2 actions · 0 shown model not reported · effort not reported · run-a",
-      ],
+      ["end", "line-run-a", "Worked · 2 actions · 0 shown run-a"],
       ["foot", "feed-run-b", ""],
       [
         "foot",
@@ -965,7 +921,7 @@ const BEFORE: Record<string, Drawing> = {
       [
         "foot",
         "line-run-b",
-        "Stopped · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line model not reported · effort not reported · run-b",
+        "Stopped · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-b",
       ],
     ],
     incomplete: [],
@@ -985,7 +941,7 @@ const BEFORE: Record<string, Drawing> = {
       [
         "foot",
         "line-run-a",
-        "Stopped · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line model not reported · effort not reported · run-a",
+        "Stopped · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-a",
       ],
     ],
     incomplete: [],
@@ -1085,7 +1041,7 @@ const BEFORE: Record<string, Drawing> = {
       [
         "end",
         "line-run-x",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line model not reported · effort not reported · run-x",
+        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-x",
       ],
     ],
     incomplete: [],
@@ -1101,7 +1057,7 @@ const BEFORE: Record<string, Drawing> = {
       [
         "foot",
         "line-run-x",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line model not reported · effort not reported · run-x",
+        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-x",
       ],
     ],
     incomplete: [],
@@ -1120,7 +1076,7 @@ const BEFORE: Record<string, Drawing> = {
       [
         "end",
         "line-run-x",
-        "Stopped · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line model not reported · effort not reported · run-x",
+        "Stopped · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-x",
       ],
     ],
     incomplete: ["run-x-a0:1"],
@@ -1140,7 +1096,7 @@ const BEFORE: Record<string, Drawing> = {
       [
         "foot",
         "line-run-x",
-        "Stopped · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line model not reported · effort not reported · run-x",
+        "Stopped · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-x",
       ],
     ],
     incomplete: [],
@@ -1159,7 +1115,7 @@ const BEFORE: Record<string, Drawing> = {
       [
         "end",
         "line-run-x",
-        "Failed · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line model not reported · effort not reported · run-x",
+        "Failed · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-x",
       ],
     ],
     incomplete: [],
@@ -1179,7 +1135,7 @@ const BEFORE: Record<string, Drawing> = {
       [
         "foot",
         "line-run-x",
-        "Failed · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line model not reported · effort not reported · run-x",
+        "Failed · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-x",
       ],
     ],
     incomplete: [],
