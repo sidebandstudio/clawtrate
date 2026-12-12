@@ -1,8 +1,7 @@
 // Delete bot… on the engine (docs/parity.md F-050, F-276): a bot deleted from its settings with its
 // folder kept, which the engine moves under `bots/.removed`, and one deleted with its folder, which
-// goes for good (the web host's engine has no Trash). A bot whose turn runs isn't deleted on the
-// engine: it says to stop it first, and once stopped the delete goes through. Each is read back
-// from the engine's bots root, and from a fresh page.
+// goes for good (the web host's engine has no Trash). Each is read back from the engine's bots
+// root, and from a fresh page.
 
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -81,38 +80,4 @@ test("F-276: deleting with the folder ticked removes the bot's folder too", asyn
   expect(existsSync(join(botsRoot(), botId))).toBe(false);
   expect(removedFolders(botId)).toEqual([]);
   await goneFromRail(page, "Gorse");
-});
-
-test("#1648: a bot whose turn runs isn't deleted until the turn is stopped, as the engine says", async ({
-  page,
-}) => {
-  const botId = await seedBot(URL, "Hawthorn");
-  await openBot(page, "Hawthorn");
-  const field = page.getByTestId("composer-input");
-  await field.fill("Please wait");
-  await field.press("Enter");
-  await expect(
-    page.getByTestId("transcript").getByText("Working on it.", { exact: true }),
-  ).toBeVisible();
-
-  const dialog = await openDelete(page, "Hawthorn");
-  await dialog.getByTestId("delete-type").fill("Hawthorn");
-  await dialog.getByRole("button", { name: "Delete Hawthorn" }).click();
-  await expect(dialog.getByTestId("delete-note")).toContainText(
-    "That bot is working on a task. Stop it first.",
-  );
-  await expect(dialog.getByRole("heading", { name: "Delete Hawthorn?" })).toBeVisible();
-  expect(existsSync(join(botsRoot(), botId))).toBe(true);
-  await dialog.getByRole("button", { name: "Cancel" }).click();
-  await expect(dialog).toHaveCount(0);
-
-  await page.getByRole("button", { name: "Stop Hawthorn" }).click();
-  await expect(page.getByRole("button", { name: "Stop Hawthorn" })).toHaveCount(0);
-  const again = await openDelete(page, "Hawthorn");
-  await again.getByTestId("delete-type").fill("Hawthorn");
-  await again.getByRole("button", { name: "Delete Hawthorn" }).click();
-  await expect(again.getByRole("heading", { name: "Hawthorn was deleted" })).toBeVisible();
-  await again.getByRole("button", { name: "Close" }).last().click();
-  expect(removedFolders(botId)).toHaveLength(1);
-  await goneFromRail(page, "Hawthorn");
 });

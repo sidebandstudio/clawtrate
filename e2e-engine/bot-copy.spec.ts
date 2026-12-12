@@ -3,8 +3,8 @@
 // source's settings, read back from its own `bot.json`, and the source's own files as they were.
 
 import { expect, test } from "@playwright/test";
-import { botFile, botNamed, keptBot } from "./bot-folder.ts";
-import { seedFullBot } from "./seed.ts";
+import { botFile, botNamed, keptBot, pictureBytes } from "./bot-folder.ts";
+import { PNG, seedFullBot } from "./seed.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
 const AGENTS = "# Umber\n\nKeep the garden notes short.\n";
@@ -43,8 +43,10 @@ test("F-048: the copy has the source's picture, label, model, effort and files, 
     model: "gpt-5",
     effort: "high",
   });
-  expect(copy.picture).not.toBeNull();
-  expect(copy.picture).toEqual(source.picture);
+  // The picture's own bytes, in each bot's folder: the copy's file is the source's.
+  const picture = pictureBytes(sourceId);
+  expect(picture).toEqual(Buffer.from(PNG.split(",")[1]!, "base64"));
+  expect(pictureBytes(copyId!)).toEqual(picture);
   expect(botFile(copyId!, "AGENTS.md")).toBe(AGENTS);
   expect(botFile(copyId!, "SOUL.md")).toBe(`${JOB}\n`);
   // The source is as it was.

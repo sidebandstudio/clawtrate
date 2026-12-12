@@ -5,7 +5,7 @@
 
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
-import { botFile, botNamed, keptBot } from "./bot-folder.ts";
+import { botFile, botNamed, keptBot, pictureBytes } from "./bot-folder.ts";
 import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
 import { PNG, seedFullBot } from "./seed.ts";
 
@@ -87,7 +87,10 @@ test("F-049 F-265: a bot exported to a file holding exactly what it showed is im
       model: null,
       effort: null,
     });
-    expect(made.picture).toEqual(keptBot(botId)!.picture);
+    // The picture's own bytes there are the file's, which are the exported bot's own.
+    const picture = Buffer.from(String(exported.bot.picture).split(",")[1]!, "base64");
+    expect(pictureBytes(botId)).toEqual(picture);
+    expect(pictureBytes(madeId!, record.run)).toEqual(picture);
     expect(botFile(madeId!, "AGENTS.md", record.run)).toBe(AGENTS);
     expect(botFile(madeId!, "SOUL.md", record.run)).toBe(`${JOB}\n`);
   } finally {

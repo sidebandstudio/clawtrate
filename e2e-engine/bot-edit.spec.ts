@@ -52,6 +52,13 @@ test("F-038: the name is renamed in place in the Work pane, and Escape sends not
   await field.press("Escape");
   await expect(field).toHaveCount(0);
   await expect(hero(page).getByRole("button", { name: "Birch. Rename" })).toBeVisible();
+  // A write sent after the Escape, from the same page, and seen landing: a rename the Escape had
+  // sent would have reached the engine before it, so the name read now is the engine's answer.
+  await hero(page).getByRole("button", { name: "Add a label to Birch" }).click();
+  const label = page.getByRole("textbox", { name: "Birch's label" });
+  await label.fill("After Escape");
+  await label.press("Enter");
+  await expect.poll(() => keptBot(botId)?.label).toBe("After Escape");
   expect(keptBot(botId)?.name).toBe("Birch");
 
   await hero(page).getByRole("button", { name: "Birch. Rename" }).click();

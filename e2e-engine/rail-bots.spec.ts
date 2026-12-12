@@ -4,7 +4,10 @@
 // window, whose rail is its own, as a run started anywhere but this page.
 
 import { expect, test, type Page } from "@playwright/test";
-import { seedBot, seedConnection, seedTask } from "./seed.ts";
+import { stopChild } from "../e2e/global-setup.ts";
+import { engineIdInRecord } from "./bot-folder.ts";
+import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
+import { seedBot, seedTask } from "./seed.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
 
@@ -20,34 +23,42 @@ async function send(page: Page, text: string): Promise<void> {
 test("F-013 F-027 F-266: this device keeps its pins and hidden bots under the engine's own identity", async ({
   page,
 }) => {
-  const botId = await seedBot(URL, "Willow");
-  const { gatewayId } = await seedConnection(URL, botId);
-  await page.goto(URL);
-  await botRow(page, "Willow").click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Pin" }).click();
-  const pin = page.locator(`.pin-grid .pin[data-bot="${botId}"]`);
-  await expect(pin).toBeVisible();
-  const keys = await page.evaluate(() =>
-    Object.keys(localStorage).filter((key) => key.startsWith("clawtrate.roster")),
-  );
-  expect(keys).toEqual([`clawtrate.roster:gateway:${gatewayId}`]);
-  const kept = await page.evaluate((key) => localStorage.getItem(key), keys[0]!);
-  expect(JSON.parse(kept!).pinned).toEqual([botId]);
-  // Kept through a reload, then taken away.
-  await page.reload();
-  await expect(pin).toBeVisible();
-  await pin.click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Unpin" }).click();
-  await expect(page.locator(".pin-grid")).toHaveCount(0);
-  // A hidden bot is kept in the same place.
-  await botRow(page, "Willow").click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Hide from sidebar" }).click();
-  await expect(page.getByRole("button", { name: /^Hidden bots/ })).toBeVisible();
-  await expect
-    .poll(async () =>
-      JSON.parse((await page.evaluate((key) => localStorage.getItem(key), keys[0]!))!),
-    )
-    .toMatchObject({ pinned: [], hidden: [botId] });
+  // An engine of its own, whose record is read once its host has stopped: the id the arrangement
+  // is kept under is checked against the engine's own, not the one the screens were given.
+  const record = engineRecord();
+  try {
+    const host = await startEngineHost(record, process.env.CLAWTRATE_E2E_STATIC!);
+    const botId = await seedBot(host.url, "Willow");
+    await page.goto(host.url);
+    await botRow(page, "Willow").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Pin" }).click();
+    const pin = page.locator(`.pin-grid .pin[data-bot="${botId}"]`);
+    await expect(pin).toBeVisible();
+    const keys = await page.evaluate(() =>
+      Object.keys(localStorage).filter((key) => key.startsWith("clawtrate.roster")),
+    );
+    expect(keys).toHaveLength(1);
+    const kept = () => page.evaluate((key) => localStorage.getItem(key), keys[0]!);
+    expect(JSON.parse((await kept())!).pinned).toEqual([botId]);
+    // Kept through a reload, then taken away.
+    await page.reload();
+    await expect(pin).toBeVisible();
+    await pin.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Unpin" }).click();
+    await expect(page.locator(".pin-grid")).toHaveCount(0);
+    // A hidden bot is kept in the same place.
+    await botRow(page, "Willow").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Hide from sidebar" }).click();
+    await expect(page.getByRole("button", { name: /^Hidden bots/ })).toBeVisible();
+    await expect
+      .poll(async () => JSON.parse((await kept())!))
+      .toMatchObject({ pinned: [], hidden: [botId] });
+
+    await stopChild(host.child);
+    expect(keys).toEqual([`clawtrate.roster:gateway:${engineIdInRecord(record.run)}`]);
+  } finally {
+    cleanUpEngine(record);
+  }
 });
 
 test("F-027: a hidden bot keeps working: a run shows in the Hidden bots section, then its reply", async ({
@@ -79,7 +90,11 @@ test("F-027: a hidden bot keeps working: a run shows in the Hidden bots section,
     await send(other, "Please wait");
     await expect(task).toHaveAttribute("data-status", "running");
     await other.getByRole("button", { name: "Stop Tansy" }).click();
+    // Stop goes as soon as it is pressed; the turn has ended once it no longer says Stopping and
+    // the engine's task reads stopped.
     await expect(other.getByRole("button", { name: "Stop Tansy" })).toHaveCount(0);
+    await expect(other.getByText("Stopping…", { exact: true })).toHaveCount(0);
+    await expect(task).toHaveAttribute("data-status", "stopped");
     await send(other, "Say hello");
     await expect(task).toHaveAttribute("data-status", "done");
   } finally {
