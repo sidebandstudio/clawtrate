@@ -65,6 +65,7 @@ export {
 export {
   pushBody,
   PUSH_BODY_MAX_BYTES,
+  PUSH_CHOICES_MAX,
   PUSH_FAILED_LINE,
   PUSH_GONE_STATUS,
   PUSH_MAX_IN_FLIGHT,

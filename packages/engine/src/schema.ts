@@ -589,6 +589,14 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE devices ADD COLUMN push_address TEXT;
     `,
   },
+  {
+    version: 30,
+    // What the device chose about its notifications, given with its push address: quiet hours,
+    // the bots switched off and the tasks' own settings, as JSON; null when it gave none.
+    sql: `
+      ALTER TABLE devices ADD COLUMN push_choices_json TEXT;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

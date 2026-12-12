@@ -5,7 +5,7 @@ import { WebSocket, WebSocketServer, type RawData } from "ws";
 import type { AgentWork } from "./agents/setup.ts";
 import type { DirectRequest } from "./bots/work.ts";
 import { createDevices, deviceCalls, type Caller } from "./devices/devices.ts";
-import { createPushNotifier, pushKindOf } from "./devices/push.ts";
+import { createPushNotifier, pushAllowed, pushKindOf } from "./devices/push.ts";
 import { LAN_HOST, type Lan } from "./lan/lan.ts";
 import { FOLLOW_PAGE } from "./log.ts";
 import type { EngineRecord } from "./record.ts";
@@ -833,7 +833,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           : { kind, botId: bot.id, botName: bot.name };
       });
       if (moment === undefined) return;
-      notifier.notify(targets, { ...moment, engineId: record.engineId, taskId });
+      const now = clock.now();
+      const allowed = targets.filter(({ choices }) =>
+        pushAllowed(choices, moment.botId, taskId, now),
+      );
+      notifier.notify(allowed, { ...moment, engineId: record.engineId, taskId });
     } catch (error) {
       lastError = error;
     }
