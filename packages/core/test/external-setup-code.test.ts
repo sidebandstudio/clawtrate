@@ -328,6 +328,25 @@ describe("external setup codes", () => {
     expect(ordinarySocket).not.toHaveBeenCalled();
   });
 
+  it("tries the next address when the first socket opens and closes before sending the code", async () => {
+    const { client, gateway } = setup();
+    gateway.connectReply = () => ({
+      ok: true,
+      payload: helloOk(["operator.read"], "device-token"),
+    });
+    const earlyClose = new FakeGateway();
+    earlyClose.closeBeforeChallenge = true;
+    const createSocket = vi.fn((url: string) =>
+      (url === FIRST ? earlyClose : gateway).createWebSocket(url),
+    );
+    const attempt = openSetupCode(client, ready(encoded({ urls: [FIRST, SECOND] }).value), {
+      createSocket,
+    });
+    expect(await attempt.result).toEqual({ kind: "paired", url: SECOND });
+    expect(createSocket.mock.calls).toEqual([[FIRST], [SECOND]]);
+    expect(earlyClose.connects).toHaveLength(0);
+  });
+
   it("does not try another address after sending a credential, and says the gateway was reached (#2027)", async () => {
     const { client, gateway } = setup();
     // The gateway closes before it answers, as a busy one does on its own time limit.
