@@ -27,7 +27,6 @@
             - listitem:
               - paragraph: Connecting over SSH…
               - paragraph: With your own SSH setup.
-              - button "Show what runs"
             - listitem:
               - paragraph: Install Clawtrate on homelab
             - listitem:

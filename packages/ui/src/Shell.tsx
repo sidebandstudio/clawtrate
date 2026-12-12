@@ -202,7 +202,8 @@ export function Shell({
   cover?: ReactNode;
 }) {
   const send = useCommand();
-  const interactive = canWrite(state.connection, info);
+  // The view kept of a machine is there to read: its rows and chat act on nothing until it is live.
+  const interactive = canWrite(state.connection, info) && state.connection.saved === undefined;
 
   // The one-time offer of full control (setup-effortless.md §6): it opens once per gateway in
   // this window while it is unanswered, stays open while its request runs, and once closed
@@ -499,11 +500,37 @@ export function Shell({
         onlyBot.isDefault &&
         !onlyBot.ownerless &&
         (state.tasksByBot.main?.length ?? 0) === 0));
+  // A reconnect keeps everything open (setup.md, Failover and failback). From the drop, which takes
+  // `canAdmin` away, until the bots are read again after the hello, on the same target, the first
+  // run reads as it did before the drop: it stays where it was, under a sheet opened from it, and
+  // never opens again on top (#2416).
+  const comingBack =
+    state.connection.status === "reconnecting" ||
+    state.connection.status === "connecting" ||
+    (state.connection.status === "connected" &&
+      (firstGateway === null || state.discovery.status === "loading"));
+  const canAdmin = state.connection.canAdmin;
+  const [lastSettled, setLastSettled] = useState({
+    target: firstTarget,
+    first: firstBotSetup,
+    canAdmin,
+  });
+  const holding = comingBack && lastSettled.target === firstTarget;
+  if (
+    !holding &&
+    (lastSettled.target !== firstTarget ||
+      lastSettled.first !== firstBotSetup ||
+      lastSettled.canAdmin !== canAdmin)
+  )
+    setLastSettled({ target: firstTarget, first: firstBotSetup, canAdmin });
+  const firstRunOn = holding ? lastSettled.first : firstBotSetup;
   // On the engine, the first run of a connection that may set agents up opens on what the bots run
   // on (FirstRun): by itself, and again from the welcome's Get started, Settings or a chat's card
   // (with its agent's row open); Start goes on to New bot. A paired app's sign-ins go by code.
   const engineAgents =
-    state.connection.engine && state.connection.canAdmin ? (state.engineAgents ?? []) : [];
+    state.connection.engine && (holding ? lastSettled.canAdmin : canAdmin)
+      ? (state.engineAgents ?? [])
+      : [];
   // `first`: opened by the welcome's Get started, as the first run; `from`: Providers' Sign in.
   const [agentsPage, setAgentsPage] = useState<AgentsPage | false | null>(null);
   useEffect(() => setAgentsPageHandler((open, from) => setAgentsPage(pageOf(open, from))), []);
@@ -520,7 +547,7 @@ export function Shell({
     setSignedInBacks((count) => count + 1);
   }
   const agentsPageOpen =
-    interactive && engineAgents.length > 0 && (agentsPage === null ? firstBotSetup : !!agentsPage);
+    interactive && engineAgents.length > 0 && (agentsPage === null ? firstRunOn : !!agentsPage);
   // Bring your bots over, opened from the first run or the machine's ready page, at its sources or
   // at a chosen folder's bots.
   const [bringOpen, setBringOpen] = useState<BringView | null>(null);
@@ -530,7 +557,7 @@ export function Shell({
   const onMachine = onSavedMachine(state.connection);
   const [hereChosen, setHereChosen] = useState(false);
   const whereFirst =
-    firstBotSetup &&
+    firstRunOn &&
     (agentsPage === null || (agentsPage !== false && agentsPage.first === true)) &&
     !onMachine &&
     !hereChosen &&
@@ -597,9 +624,9 @@ export function Shell({
     firstPromptedTarget === firstTarget &&
     (state.accounts.creation?.status === "partial" || state.accounts.creation?.uncertain === true);
   const openNewBot = useCallback(() => {
-    if (firstBotSetup) setFirstPromptedTarget(firstTarget);
-    setNewBot(firstBotSetup || finishingFirstBot ? "first" : "regular");
-  }, [firstBotSetup, finishingFirstBot, firstTarget]);
+    if (firstRunOn) setFirstPromptedTarget(firstTarget);
+    setNewBot(firstRunOn || finishingFirstBot ? "first" : "regular");
+  }, [firstRunOn, finishingFirstBot, firstTarget]);
   const mac = isMac();
   useEffect(() => {
     if (inert || shellDialogOpen) return;
@@ -847,12 +874,16 @@ export function Shell({
   // left unread, and so is one another device marked unread while it was open here
   // (the gateway's explicit marker), until it is opened again.
   const keptRef = useRef(selection.keptUnread);
+  // The view kept of the machine reads nothing there: what it shows wasn't seen live.
+  const savedView = state.connection.saved !== undefined;
+  const savedRef = useRef(savedView);
   const taskUnread = task?.unread === true;
   const marker = task?.unreadMarker ?? null;
   // Each listed task's explicit marker, as it was, for the read made on leaving it.
   const markersRef = useRef<Record<string, number | null>>({});
   useEffect(() => {
     keptRef.current = selection.keptUnread;
+    savedRef.current = savedView;
     markersRef.current = Object.fromEntries(
       Object.values(state.tasksByBot)
         .flat()
@@ -863,7 +894,11 @@ export function Shell({
   const forgetRead = selection.forgetReadHere;
   const readTask = useCallback(
     (key: string, explicitToo: boolean) => {
-      if (keptRef.current.has(key) || (!explicitToo && (markersRef.current[key] ?? null) !== null))
+      if (
+        savedRef.current ||
+        keptRef.current.has(key) ||
+        (!explicitToo && (markersRef.current[key] ?? null) !== null)
+      )
         return;
       void send({ type: "markTask", key, unread: false, opened: true }).catch(() =>
         forgetRead(key),
@@ -877,12 +912,19 @@ export function Shell({
   useEffect(() => {
     // Covered by Routines, it is not open: coming back opens it again.
     if (!conversationVisible) openedKey.current = null;
-    if (!taskKey || !connectedNow || !conversationVisible || conversationFailedRef.current) return;
+    if (
+      !taskKey ||
+      !connectedNow ||
+      savedView ||
+      !conversationVisible ||
+      conversationFailedRef.current
+    )
+      return;
     if (openedKey.current !== taskKey) {
       openedKey.current = taskKey;
       readTask(taskKey, true);
     } else if (taskUnread && marker === null) readTask(taskKey, false);
-  }, [taskKey, taskUnread, marker, connectedNow, readTask, conversationVisible]);
+  }, [taskKey, taskUnread, marker, connectedNow, savedView, readTask, conversationVisible]);
   const visibleRef = useRef(conversationVisible);
   useEffect(() => {
     visibleRef.current = conversationVisible;
@@ -1421,7 +1463,8 @@ export function Shell({
   const { connected: online, current } = liveFlags(state, phase, taskKey);
   // Access arriving reconnects with the new grant: "Access granted" is the
   // news then, unless something failed.
-  const connectionStrip = stripFor(state, phase, taskKey);
+  // The view kept of a machine says it syncs in the rail, with no warning over it.
+  const connectionStrip = state.connection.saved ? null : stripFor(state, phase, taskKey);
   // OpenClaw updating on this gateway, as the update engine knows it: the strip, the footer and
   // the conversation's announcement say so (#590).
   const updating = state.connection.engine ? null : updatingHere(state);
@@ -1705,7 +1748,7 @@ export function Shell({
                       {...(state.connection.engine ? {} : { onShowComputer: showComputer })}
                       updatingWords={updating ? updatingStripWords(updating).text : null}
                       onFirstBot={
-                        !firstBotSetup
+                        !firstRunOn
                           ? null
                           : engineAgents.length > 0
                             ? () => setAgentsPage({ open: null, first: true })
@@ -1881,7 +1924,7 @@ export function Shell({
             computer={state.connection.computer ?? "this computer"}
             away={!state.connection.scopes.includes("owner")}
             hello={state.connection.hello}
-            first={firstBotSetup}
+            first={firstRunOn}
             opened={agentsPage ? agentsPage.open : null}
             machine={
               onMachine
@@ -1891,7 +1934,7 @@ export function Shell({
             found={found}
             onBringOver={openBring}
             folderNote={folderNote}
-            gateway={firstBotSetup && info.gatewayBefore !== undefined}
+            gateway={firstRunOn && info.gatewayBefore !== undefined}
             onChooseFolder={
               chooseFolder
                 ? () =>

@@ -26,6 +26,45 @@ export const onEngine = (page: Page, status: "connected" | "reconnecting" = "con
   }, status);
 
 /**
+ * The connection coming back, a step at a time, as `packages/core/src/client.ts` sets it: `dropped`,
+ * as a socket close leaves it, with no access until the next hello; `greeted`, that hello, before
+ * the bots are read again, with no gateway identity yet; `read`, the bots read again.
+ */
+export const reconnect = (page: Page, step: "dropped" | "greeted" | "read") =>
+  page.evaluate((step) => {
+    const host = window as unknown as {
+      clawtrateFixture: Fixture;
+      beforeDrop?: ClawtrateState["connection"];
+    };
+    host.clawtrateFixture.setState((state) => {
+      if (step === "dropped") {
+        host.beforeDrop = state.connection;
+        const connection = {
+          ...state.connection,
+          status: "reconnecting" as const,
+          canWrite: false,
+          canAnswer: false,
+          canApprove: false,
+          canAdmin: false,
+        };
+        return { ...state, connection };
+      }
+      const was = host.beforeDrop!;
+      if (step === "read") {
+        const connection = { ...state.connection, gatewayId: was.gatewayId };
+        return { ...state, connection, discovery: { ...state.discovery, status: "ready" } };
+      }
+      const connection = {
+        ...was,
+        connectedAt: (was.connectedAt ?? 0) + 1,
+        hello: was.hello + 1,
+        gatewayId: null,
+      };
+      return { ...state, connection, discovery: { ...state.discovery, status: "loading" } };
+    });
+  }, step);
+
+/**
  * A message of the person's at the end of the task, linking a thread archived since (its title
  * long) and one deleted since; with `unlinked`, a third the person unlinked from it.
  */

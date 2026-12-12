@@ -625,14 +625,18 @@ export function SearchPalette({
         else setOpening((now) => (now === open ? { ...open, reread: false } : now));
       };
       bridge
-        .send({ type: open.reread ? "reloadSession" : "openSession", key: open.key })
+        .send(
+          open.reread
+            ? { type: "reloadSession", key: open.key }
+            : { type: "openSession", key: open.key, preview: true },
+        )
         .then(read, (error: unknown) => {
           if (!open.reread || !reason(error).endsWith(NOT_OPEN_IN_VIEW)) return failed(error);
           if (open.gen !== generation.current || asked.current !== open) return;
           if (opened.current && opened.current !== open.key)
             void bridge.send({ type: "closeSession", key: opened.current });
           opened.current = open.key;
-          bridge.send({ type: "openSession", key: open.key }).then(reopened, failed);
+          bridge.send({ type: "openSession", key: open.key, preview: true }).then(reopened, failed);
         });
     },
     [bridge],

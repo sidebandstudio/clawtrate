@@ -23,9 +23,7 @@ describe("a name that is not one", () => {
     const exported = (Object.entries(machines) as [string, unknown][]).filter(
       (entry): entry is [string, (...args: unknown[]) => unknown] => typeof entry[1] === "function",
     );
-    expect(exported.map(([key]) => key)).toEqual(
-      expect.arrayContaining(["reach", "look", "shownCommands"]),
-    );
+    expect(exported.map(([key]) => key)).toEqual(expect.arrayContaining(["reach", "look"]));
     for (const name of HOSTILE) {
       for (const [key, exportedFunction] of exported) {
         const transport = fakeTransport({ settings: [], peers: null });
@@ -44,12 +42,11 @@ describe("a name that is not one", () => {
     }
   });
 
-  it("is bad-name for reach and look, and shows nothing", async () => {
+  it("is bad-name for reach and look", async () => {
     for (const name of HOSTILE) {
       const transport = fakeTransport({});
       expect(await machines.reach(transport, name)).toEqual({ state: "bad-name" });
       expect(await machines.look(transport, name)).toEqual({ state: "bad-name" });
-      expect(machines.shownCommands("connected", name)).toEqual([]);
       expect(transport.calls).toEqual([]);
     }
   });

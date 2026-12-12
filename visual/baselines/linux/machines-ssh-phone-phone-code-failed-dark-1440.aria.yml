@@ -20,7 +20,6 @@
     - text: Connect a phone
     - alert: Couldn't make a code for your phone. Press Try again.
     - button "Try again"
-    - button "Show what runs"
     - button "Details"
     - button "Remove Clawtrate from homelab…"
   - status

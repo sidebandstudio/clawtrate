@@ -210,7 +210,11 @@ test.describe("the default conversation (7.11)", () => {
     expect(await page.evaluate(() => localStorage.getItem("clawtrate.commands"))).toBe("show");
     await page.keyboard.press("Escape");
     await expect(looseCards(page)).toHaveCount(2);
-    await expect(looseCards(page).nth(1)).toContainText("tail -n 2 logs/backup-2026-11-15.log");
+    // The command is back, its program named once: "Ran tail -n 2 logs/…".
+    await expect(looseCards(page).nth(1).locator(":scope > summary")).toHaveAttribute(
+      "aria-label",
+      /^Ran tail -n 2 logs\/backup-2026-11-15\.log\b/,
+    );
     // Kept: a reload opens with the cards.
     await page.reload();
     await expect(looseCards(page)).toHaveCount(2);
