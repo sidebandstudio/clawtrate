@@ -697,23 +697,22 @@ export function earlierPlace(
 }
 
 /**
- * The first row after a run's message that starts a run still queued behind it, such as a
- * routine's or another bot's message (#2485): the run's live block ends above it, at the end of its
- * own turn. Null where none follows, or the run's message is not on the page.
+ * The first row after a run's message that starts another run, such as a routine's or another
+ * bot's message queued behind it, whatever that run's state (#2485): the run's live block ends
+ * above it, after the run's own rows. Null where none follows, the run's message is not on the
+ * page, or that row is not a message the conversation draws endings before.
  */
-export function queuedRowAfter(
+export function nextRunRow(
   run: Run,
   transcript: Pick<Transcript, "items" | "runs">,
 ): string | null {
   const at = transcript.items.findIndex((item) => item.id === run.anchorItemId);
   if (at < 0) return null;
-  const queued = new Set(
-    transcript.runs.filter((each) => each.state === "queued").map((each) => each.anchorItemId),
+  const starts = new Set(
+    transcript.runs.filter((each) => each !== run).map((each) => each.anchorItemId),
   );
-  return (
-    transcript.items.slice(at + 1).find((item) => item.role === "user" && queued.has(item.id))
-      ?.id ?? null
-  );
+  const next = transcript.items.slice(at + 1).find((item) => starts.has(item.id));
+  return next?.role === "user" ? next.id : null;
 }
 
 /**

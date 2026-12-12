@@ -51,6 +51,11 @@
       - button "Add a reaction"
       - button "Reply in a thread"
       - button "More"
+    - paragraph: Cleared 9 GB of old logs on the media box. Checking the other machines next.
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
     - group: Routine Check the free space on every disk and say which ones are under 20%. Working
     - group "Otto, thinking.": Thinking
     - group: Message from Pip When the disks are clear, start the nightly backup again. Queued

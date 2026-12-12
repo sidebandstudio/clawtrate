@@ -83,7 +83,7 @@ import {
   heldByEngine,
   earlierPlace,
   historyEnding,
-  queuedRowAfter,
+  nextRunRow,
   lifecycleWords,
   outgoingBubbles,
   resentCopies,
@@ -1233,10 +1233,10 @@ export function buildLive(
     );
   }
 
-  // The live run's block and its status line end its own turn, above the rows queued behind it
-  // (#2485): not in the foot, under them.
+  // The live run's block and its status line end its own turn, after its own rows and above the
+  // next run's message, such as one queued behind it (#2485): not in the foot, under them.
   const liveRun = active ?? options.leaving?.run;
-  const queuedAt = liveRun ? queuedRowAfter(liveRun, transcript) : null;
+  const nextAt = liveRun ? nextRunRow(liveRun, transcript) : null;
   const liveBlock: ReactNode[] = [];
 
   const engineRuns: Run[] = [];
@@ -1298,11 +1298,11 @@ export function buildLive(
       // under its own rows, in one piece.
       endingsBefore.set(to, [...(endingsBefore.get(to) ?? []), ...foot.splice(start)]);
     }
-    if (run === active && queuedAt !== null) liveBlock.push(...foot.splice(start));
+    if (run === active && nextAt !== null) liveBlock.push(...foot.splice(start));
   }
   for (const message of outgoingBubbles(transcript)) bubble(message.id);
 
-  const statusRows = queuedAt === null ? foot : liveBlock;
+  const statusRows = nextAt === null ? foot : liveBlock;
   let status: StatusLineView | null = null;
   if (active) {
     status = statusLineFor(active, transcript, options);
@@ -1340,8 +1340,8 @@ export function buildLive(
     );
   }
 
-  if (queuedAt !== null)
-    endingsBefore.set(queuedAt, [...(endingsBefore.get(queuedAt) ?? []), ...liveBlock]);
+  if (nextAt !== null)
+    endingsBefore.set(nextAt, [...(endingsBefore.get(nextAt) ?? []), ...liveBlock]);
 
   const needsYou = oldestPending(transcript, options.may) !== null;
   return {
