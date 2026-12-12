@@ -12,7 +12,7 @@ const io = vi.hoisted(() => {
   const titles = [
     "the iOS app > F-535: bot pictures",
     "the iOS app > F-059: context use",
-    "the iOS app > F-252: on iPhone, a bot's routines",
+    "the iOS app > on iPhone, long names: a long pinned name",
   ];
   const runtimes = JSON.stringify({
     runtimes: [
@@ -192,7 +192,7 @@ describe("the Simulator check stopped early", () => {
   it.each([
     ["the focused picture check", "F-535:", true],
     ["another focused check", "F-059:", false],
-    ["the picture shard", jobPattern(4), true],
+    ["the mixed picture shard before the picture check", jobPattern(4), false],
     ["the remaining checks shard", jobPattern(6), false],
   ] as const)(
     "starts the gateway with the tools selected for %s",

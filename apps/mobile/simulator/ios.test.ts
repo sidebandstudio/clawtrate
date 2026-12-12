@@ -9538,7 +9538,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-044 F-045: on iPhone, a task's fast mode and model change in Task details, the engine keeps each on the task alone, and the chat shows one line for each",
+    "on the engine: F-045: on iPhone, a task's fast mode and model change in Task details, the engine keeps each on the task alone, and the chat shows one line for each",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
