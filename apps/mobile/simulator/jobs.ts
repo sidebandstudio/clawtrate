@@ -138,7 +138,6 @@ export const OWN_START: readonly string[] = [
   "F-045:", // pairs with write to change a task's fast mode
   "F-660 F-661:", // pairs, requests admin and changes the scripted computer's sign-in
   "F-037 F-038:", // pairs and requests admin from the profile
-  "F-351:", // pairs and requests admin before running a routine
   "F-059:", // pairs with write at a protected address of its own
   "F-068 F-073 F-097 F-106:", // pairs with write at a protected address of its own
   "F-670 F-671:", // pairs with write to paste and send a task's link
@@ -209,6 +208,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-252:", // runs on an engine, with no gateway
   "on the engine: F-235:", // runs on an engine, with no gateway
   "on the engine: on iPhone, Search opens", // runs on an engine, with no gateway
+  "on the engine: F-351:", // runs on an engine, with no gateway
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */
