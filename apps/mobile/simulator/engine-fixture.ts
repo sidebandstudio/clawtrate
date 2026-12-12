@@ -1227,6 +1227,44 @@ export function engineBotSettings(url: string, credential: string, botId: string
   });
 }
 
+/** The task's own model, effort and fast mode as the engine keeps them, each null for its bot's. */
+export function engineTaskSettings(url: string, credential: string, botId: string, key: string) {
+  return asOwner(url, credential, (client) =>
+    settled(client, "the task", (state) => {
+      const task = state.tasksByBot[botId]?.find((each) => each.key === key);
+      return (
+        task && {
+          model: task.modelOverride ?? null,
+          effort: task.effort ?? null,
+          fast: task.fast?.from === "task" ? (task.fast.own ?? null) : null,
+        }
+      );
+    }),
+  );
+}
+
+/**
+ * Where the task is as the engine keeps it: among its bot's tasks with its title, status and unread
+ * mark, archived with its title, or gone.
+ */
+export function engineTaskPlace(url: string, credential: string, botId: string, key: string) {
+  return asOwner(url, credential, async (client) => {
+    const tasks = await settled(client, "the bot's tasks", (state) => state.tasksByBot[botId]);
+    const listed = tasks.find((task) => task.key === key);
+    if (listed !== undefined) {
+      const { title, status, unread } = listed;
+      return { place: "listed" as const, title, status, unread };
+    }
+    const read = (await client.read("tasks.archived", { botId, limit: 50 })) as {
+      tasks: { id: string; title: string }[];
+    };
+    const archived = read.tasks.find((task) => task.id === key);
+    return archived === undefined
+      ? { place: "gone" as const }
+      : { place: "archived" as const, title: archived.title };
+  });
+}
+
 /**
  * A task of the bot's whose second reply, `ENGINE_WORKING`, goes on until it is stopped: resolves
  * with its key once the bot works on it.

@@ -16,7 +16,7 @@ import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { AGENT_FACTS } from "../setup/first-run-words.ts";
+import { AGENT_FACTS, FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
 import { requestBringOver } from "./door.ts";
 import {
   botStates,
@@ -31,6 +31,7 @@ import {
   type BringRun,
   type Found,
   type FoundHome,
+  shownHome,
   useFound,
   type ChosenNote,
 } from "./run.ts";
@@ -127,6 +128,8 @@ function Sources({
   homes,
   where,
   looking,
+  ready,
+  failed,
   removed,
   onChoose,
   onAgain,
@@ -139,6 +142,10 @@ function Sources({
   where: string;
   /** Read again as the sheet opens: a home's bots are chosen from the new read only. */
   looking: boolean;
+  /** The engine answered: what it found is all there is. */
+  ready: boolean;
+  /** The look got no answer and nothing was shown: Try again looks again. */
+  failed: boolean;
   removed: string | undefined;
   onChoose: (home: FoundHome) => void;
   onAgain: () => void;
@@ -151,7 +158,7 @@ function Sources({
   /** What the last folder chosen brought instead of bots. */
   folderNote: ChosenNote | null;
 }) {
-  const shown = homes.filter((home) => home.bots === null || home.bots.length > 0);
+  const shown = homes.filter(shownHome);
   const [path, setPath] = useState("");
   const typed = resolved(path);
   // The path typed now, for an answer that arrives after an edit.
@@ -165,6 +172,29 @@ function Sources({
       <p className="bring-lede" data-testid={removed ? "bring-removed" : undefined}>
         {removed ?? W.lede}
       </p>
+      {shown.length === 0 && (
+        // Never blank: where the rows will be, it looks, or it says nothing was found.
+        <div className="fr-card">
+          <div className="fr-row bring-row" data-testid="bring-looking">
+            <div className="fr-grow">
+              <p className="fr-name" role="status">
+                {ready ? (
+                  W.noneFoundOn(where)
+                ) : failed ? (
+                  W.cantLook(where)
+                ) : (
+                  <span className="fr-shim">{FIRST_RUN_WORDS.looking(where)}</span>
+                )}
+              </p>
+            </div>
+            {failed && (
+              <button type="button" className="button" data-size="sm" onClick={onAgain}>
+                {W.tryAgain}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       {shown.length > 0 && (
         <ul className="fr-card">
           {shown.map((home) => {
@@ -180,7 +210,12 @@ function Sources({
                 <AgentLogo logo={home.product} className="fr-mark" />
                 <div className="fr-grow">
                   <p className="fr-name">{homeName(home.product, home.name)}</p>
-                  {home.bots === null ? (
+                  {looking ? (
+                    // Read again: the wait shows, and its end, when the line comes back.
+                    <p className="fr-line">
+                      <span className="fr-shim">{W.lookingAgain}</span>
+                    </p>
+                  ) : home.bots === null ? (
                     <p className="fr-line">{stop}</p>
                   ) : (
                     <p className="fr-line">{W.onThisComputer(home.bots.length, where)}</p>
@@ -705,6 +740,8 @@ export function BringBotsOver({
         homes={found.homes}
         where={where}
         looking={found.status === "looking"}
+        ready={found.status === "ready" && found.failed !== true}
+        failed={found.failed === true}
         removed={removed}
         onChoose={(home) => setView({ at: "choose", home: home.id })}
         onAgain={onAgain}
