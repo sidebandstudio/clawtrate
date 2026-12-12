@@ -7,8 +7,11 @@ import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.
 /** Takes the push choices' migration back out, for a test that stands in for a record from before it. */
 export const BEFORE_PUSH_CHOICES = "ALTER TABLE devices DROP COLUMN push_choices_json;";
 
+/** Takes the message command's migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_MESSAGE_COMMAND = `${BEFORE_PUSH_CHOICES} ALTER TABLE messages DROP COLUMN command_id;`;
+
 /** Takes the started task's migration back out, for a test that stands in for a record from before it. */
-export const BEFORE_STARTED_TASK = `${BEFORE_PUSH_CHOICES} ALTER TABLE items DROP COLUMN started_task_id;`;
+export const BEFORE_STARTED_TASK = `${BEFORE_MESSAGE_COMMAND} ALTER TABLE items DROP COLUMN started_task_id;`;
 
 /** Takes the push address's migration back out, for a test that stands in for a record from before it. */
 export const BEFORE_PUSH_ADDRESS = `${BEFORE_STARTED_TASK} ALTER TABLE devices DROP COLUMN push_address;`;

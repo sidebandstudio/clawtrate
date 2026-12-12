@@ -10,7 +10,7 @@ import type {
   Turn,
   WorkItem,
 } from "@clawtrate/engine/wire";
-import { begin, PROJECT } from "./events.ts";
+import { begin, commandIdOf, PROJECT } from "./events.ts";
 
 export interface TaskRecord {
   /** The last event sequence this record reflects. */
@@ -37,9 +37,20 @@ export interface TaskRecord {
 
 type Snapshot = Extract<ServerFrame, { t: "task.snapshot" }>;
 
+/**
+ * The messages as the engine read them, each one's command id kept when it is one and null
+ * otherwise (as from an engine that sends none); a row already right is the same row.
+ */
+const withCommandIds = (messages: readonly Message[]): Message[] =>
+  messages.map((message) => {
+    const commandId = commandIdOf(message.commandId);
+    return message.commandId === commandId ? message : { ...message, commandId };
+  });
+
 /** A record from a snapshot; streamed text the snapshot does not hold yet is kept. */
 export function fromSnapshot(frame: Snapshot, held?: TaskRecord): TaskRecord {
-  const { sequence, task, messages, turns, items, requests, earlier } = frame;
+  const { sequence, task, turns, items, requests, earlier } = frame;
+  const messages = withCommandIds(frame.messages);
   const live = held?.live ?? {};
   // What this client saw begin stays known through a snapshot taken again.
   const begun = held?.begun === undefined ? {} : { begun: held.begun };
@@ -62,7 +73,7 @@ const ofTurn = (row: { turnId: string; id: string }) => `${row.turnId}\n${row.id
  */
 export function withEarlier(record: TaskRecord, page: EarlierPage): TaskRecord {
   const messages = [
-    ...missing(record.messages, page.messages, (row) => row.id),
+    ...withCommandIds(missing(record.messages, page.messages, (row) => row.id)),
     ...record.messages,
   ];
   const ordinal = new Map(messages.map((message) => [message.id, message.ordinal]));

@@ -214,15 +214,14 @@ describe("#1284: one copy of a run's reply at every update, from its last words 
       expect(seen.map((each) => each.copies)).toEqual(seen.map(() => 1));
       expect(seen.map((each) => each.at)).toEqual(seen.map(() => 1));
       expect(seen.at(-1)!.id).toBe("a-2:1:t0");
-      // From the stop on: the reply, said to be cut off, then how it ended, once, and nothing
-      // that says it runs.
+      // From the stop on: the reply, then how it ended, once, its note alone saying it was cut
+      // off (#2430), and nothing that says it runs.
       const stopped = updates.filter((update) => update.transcript.runs[0]!.state === "stopped");
       expect(stopped.length).toBeGreaterThanOrEqual(2);
       for (const update of stopped) {
-        expect(kinds(update)).toEqual(["user", "bot", "note", "ending"]);
-        expect(update.rows[2]).toMatchObject({ text: "Incomplete" });
-        expect(update.rows[3]!.id).toBe("ending:run-9");
-        expect(update.rows[3]).toMatchObject({ text: expect.stringMatching(/^Stopped after /) });
+        expect(kinds(update)).toEqual(["user", "bot", "ending"]);
+        expect(update.rows[2]!.id).toBe("ending:run-9");
+        expect(update.rows[2]).toMatchObject({ text: expect.stringMatching(/^Stopped after /) });
       }
     } finally {
       client.stop();

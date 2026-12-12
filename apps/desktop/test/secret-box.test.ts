@@ -197,10 +197,10 @@ describe("the Keychain through safeStorage", () => {
       ].join("\n"),
     );
     expect(client).toContain("return consent?.() === true;");
-    // The main process gives the host the Keychain box only in the branch that uses it.
+    // The main process makes the Keychain box only in the branch that uses it.
     const main = readFileSync(join(ROOT, "apps/desktop/src/main/index.ts"), "utf8");
     expect(main).toMatch(
-      /hasSwitch\(MOCK_KEYCHAIN_SWITCH\),\s*\)\s*\?\s*(\/\/[^\n]*\n\s*)?\{\s*secretBox: safeStorageBox\(safeStorage, process\.platform\)\s*\}\s*:\s*\{\}/,
+      /hasSwitch\(MOCK_KEYCHAIN_SWITCH\),\s*\)\s*\?\s*safeStorageBox\(safeStorage, process\.platform\)\s*:\s*null;/,
     );
     // The runtime says so to the interface only with a box, and never on a read-only host.
     const runtime = readFileSync(join(ROOT, "apps/desktop/src/host/runtime.ts"), "utf8");
