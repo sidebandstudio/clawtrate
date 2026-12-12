@@ -63,13 +63,13 @@ function callOf(item: WorkItem): { toolName: string | null; args: Record<string,
 
 const text = (value: string) => ({ text: value, totalChars: value.length });
 
-/** The bot a call messaged and the task the call started it in (`messagedOf`). */
-export type Messaged = { botId: string; taskId: string };
+/** The bot a call messaged, by its id and its name, and the task the call started (`messagedOf`). */
+export type Messaged = { botId: string; name: string; taskId: string };
 
 /**
- * `messaged`: the bot and task a `message_bot` call reached, which draws the call as the Messaged
- * card: the card reads the bot from the call's arguments and the task from its result, as it reads
- * a gateway's send.
+ * `messaged`: the bot and task a `message_bot` call reached. The call is then the Messaged card's
+ * (`Step.messaged`), and its line names the bot (`label`). Its Raw is the engine's record alone: its
+ * tool, its result and the task it started; the engine keeps no input.
  */
 export function stepOf(item: WorkItem, messaged: Messaged | null = null): Step {
   const reasoning = item.kind === "thinking";
@@ -79,7 +79,7 @@ export function stepOf(item: WorkItem, messaged: Messaged | null = null): Step {
   const { toolName, args } =
     messaged === null
       ? callOf(item)
-      : { toolName: BOT_MESSAGE_TOOL, args: { agentId: messaged.botId } };
+      : { toolName: BOT_MESSAGE_TOOL, args: { label: messaged.name } };
   return {
     id: `${reasoning ? "reasoning" : "tool"}:${item.id}`,
     kind: reasoning ? "reasoning" : "tool",
@@ -107,11 +107,12 @@ export function stepOf(item: WorkItem, messaged: Messaged | null = null): Step {
         : {
             source: "live",
             runId: item.turnId,
-            call: { args },
-            result: { details: { status: "ok", sessionKey: messaged.taskId } },
+            call: { tool: item.title },
+            result: { detail: item.detail, startedTaskId: messaged.taskId },
           },
     rawSize: null,
     ...(reasoning ? {} : { args }),
+    ...(messaged === null ? {} : { messaged: { botId: messaged.botId, taskId: messaged.taskId } }),
     ...(item.kind === "command" ? { commandBearing: true } : {}),
   };
 }

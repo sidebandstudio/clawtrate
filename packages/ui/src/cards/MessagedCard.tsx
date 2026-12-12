@@ -22,6 +22,7 @@ import {
   botMessageNote,
   callRaw,
   clockOf as clock,
+  conversationLine,
   firstLineOf,
   incomingRaw,
   LIVE_STATES,
@@ -82,7 +83,6 @@ function SentItem({
   text: string | null;
   chips?: ReactNode;
 }) {
-  const engine = useCardEnv().connection.engine === true;
   return (
     <li className="exchange-item">
       <Avatar bot={sender} />
@@ -95,11 +95,7 @@ function SentItem({
         {text !== null ? (
           <div className="exchange-text">{text}</div>
         ) : (
-          <p className="exchange-note">
-            {engine
-              ? "This call's record has no message text."
-              : "The gateway's record of this call has no message text."}
-          </p>
+          <p className="exchange-note">The gateway's record of this call has no message text.</p>
         )}
         {chips}
       </div>
@@ -165,7 +161,10 @@ export function BotMessageCardView({
   const sender = env.bot ?? botFor(env.bots, null, "The bot");
   const lost = env.connection.status !== "connected";
   const [, word] = MESSAGED_STATES[key];
+  const shown = lost && LIVE_STATES.has(key) ? `Last seen ${word.toLowerCase()}` : word;
   const first = firstLineOf(card.text);
+  // The engine gave neither the message nor a reply: the conversation is in the recipient's task.
+  const onlyTask = env.connection.engine === true && card.text === null && card.reply === null;
   const domId = cardDomId({ kind: "bot-message", id: card.id });
   const names = { sender: sender.name, recipient: recipient.name, task: task?.title ?? null };
 
@@ -231,7 +230,12 @@ export function BotMessageCardView({
       id={domId}
       data-testid="messaged-card"
     >
-      <summary aria-label={`${verb} ${target}: ${first} ${word}.`} title={first}>
+      <summary
+        aria-label={
+          first ? `${verb} ${target}: ${first} ${shown}.` : `${verb} ${target}. ${shown}.`
+        }
+        title={first}
+      >
         <span className="messaged-verb">{verb}</span>
         <span className="messaged-who">
           <Avatar bot={recipientBot} />
@@ -249,7 +253,9 @@ export function BotMessageCardView({
             {sender.name} and {recipient.name} may be missing.
           </p>
         )}
-        {full ? (
+        {onlyTask ? (
+          <p className="exchange-note">{conversationLine(recipient.name)}</p>
+        ) : full ? (
           <ol
             className="exchange"
             aria-label={

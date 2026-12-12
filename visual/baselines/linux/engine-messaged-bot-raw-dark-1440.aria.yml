@@ -1,0 +1,35 @@
+- group:
+  - text: Messaged Marlow Sent
+  - paragraph: The conversation is in Marlow's task.
+  - button "Open this message in Marlow's task": Open in Marlow
+  - button "Raw" [expanded]
+  - region "What this Mac sent":
+    - term: Tool
+    - definition:
+      - text: "clawtrate: message_bot"
+      - button "Copy tool name"
+    - paragraph: Arguments
+    - paragraph: Arguments weren't kept.
+    - paragraph: Result
+    - button "Copy result"
+    - text: "{ \"detail\": \"Marlow: Cleared 41 GB of old build caches.\", \"startedTaskId\": \"3c9e8a1f-5b2d-4e7a-9f61-0d4c8b2a7e15\" }"
+    - paragraph: Timing
+    - term: Started
+    - definition: not reported
+    - term: Ended
+    - definition: not reported
+    - term: Took
+    - definition: not reported
+    - paragraph: Identifiers
+    - term: Tool call
+    - definition:
+      - text: i1
+      - button "Copy tool call id"
+    - term: Run
+    - definition:
+      - text: u1
+      - button "Copy run id"
+    - term: Recipient session
+    - definition:
+      - text: 3c9e8a1f-5b2d-4e7a-9f61-0d4c8b2a7e15
+      - button "Copy recipient session id"

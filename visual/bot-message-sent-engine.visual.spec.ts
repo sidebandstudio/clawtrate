@@ -1,6 +1,7 @@
 // A message to another bot on the engine, against approved baselines, dark, at 1440 and at phone
-// width: Otto's `message_bot` call that started a task of Marlow's shows "Messaged Marlow", and
-// "Open in Marlow" goes to that task. The transcript is the engine client's fold of the task's
+// width: Otto's `message_bot` call that started a task of Marlow's shows "Messaged Marlow", opened
+// it says the conversation is in Marlow's task, its Raw is the engine's record, and "Open in Marlow"
+// goes to that task. The transcript is the engine client's fold of the task's
 // events (packages/engine-client/src/fold/transcript.ts), with the bots and tasks the state lists.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState, Task as ListedTask, Transcript } from "../packages/core/src/index.ts";
@@ -76,6 +77,7 @@ function folded(state: ClawtrateState): Transcript {
       kind: "tool_call",
       status: "completed",
       title: "clawtrate: message_bot",
+      detail: "Marlow: Cleared 41 GB of old build caches.",
       startedTaskId: STARTED,
     }),
     event(4, "bot.message", {
@@ -90,8 +92,9 @@ function folded(state: ClawtrateState): Transcript {
   return transcriptOf(TASK, record, NOW.getTime(), undefined, state.bots, state.tasksByBot);
 }
 
-async function withMessage(page: Page) {
-  await openFixture(page, OPEN);
+/** `commands`: with "Show commands" on, so each card offers its Raw. */
+async function withMessage(page: Page, commands = false) {
+  await openFixture(page, commands ? `${OPEN}&commands=show` : OPEN);
   await onEngine(page);
   const listed: ListedTask = {
     key: STARTED,
@@ -140,6 +143,28 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`engine-messaged-bot-dark-${size.name}.png`);
+    });
+
+    test("F-119: the opened card, then its Raw", async ({ page }) => {
+      await withMessage(page, true);
+      const card = page.getByTestId("messaged-card");
+      await expect(card.locator("summary")).toHaveAttribute("aria-label", "Messaged Marlow. Sent.");
+      await card.locator("summary").click();
+      await expect(card).toContainText("The conversation is in Marlow's task.");
+      await expect(card).not.toContainText("No reply yet");
+      await expect(
+        card.getByRole("button", { name: "Open this message in Marlow's task" }),
+      ).toBeVisible();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(card).toHaveScreenshot(`engine-messaged-bot-open-dark-${size.name}.png`);
+      await card.getByRole("button", { name: "Raw" }).click();
+      await expect(card).toContainText("clawtrate: message_bot");
+      await expect(card).toContainText("Cleared 41 GB of old build caches.");
+      await expect(card).not.toContainText("sessions_send");
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(card).toHaveScreenshot(`engine-messaged-bot-raw-dark-${size.name}.png`);
     });
   });
 }

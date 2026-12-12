@@ -189,7 +189,8 @@ function messagedOf(
   if (item.kind !== "tool_call" || item.status !== "completed" || taskId === undefined) return null;
   const botId = Object.keys(tasks).find((id) => tasks[id]!.some((each) => each.key === taskId));
   if (botId === undefined || task === null || botId === task.botId) return null;
-  return bots.some((bot) => bot.id === botId) ? { botId, taskId } : null;
+  const name = bots.find((bot) => bot.id === botId)?.name;
+  return name === undefined ? null : { botId, name, taskId };
 }
 
 /** A link written as `threadLinkMarkdown` writes it, and a run of them, as `withThreadLinks` does. */
