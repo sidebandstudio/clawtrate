@@ -249,6 +249,7 @@ import {
   ENGINE_RENAMED,
   enginePicture,
   engineReactions,
+  engineIdOf,
   engineRemoveBots,
   engineRemoveSubscription,
   engineRequests,
@@ -9092,14 +9093,18 @@ describe("the iOS app", () => {
       const [borage] = await engineBots(url, credential, ["Borage"], ENGINE_NOTER);
       const destination = "Backup schedule";
       const key = await engineTask(url, credential, lungwort!, "Plan the backups", destination);
-      const conversation = await engineTask(url, credential, borage!, "Collect links", "Links");
+      // Sent in Borage's empty main chat, the pasted link is its first message: the one a chip's
+      // `childOf: turn-user` finds, apart from the noter's reply, which says the link back.
+      const borageMain = (await engineTasks(url, credential, borage!)).find((task) => task.isMain)!;
+      const conversation = borageMain.key;
+      const engineId = await engineIdOf(url, credential);
       const removed = await engineTask(url, credential, lungwort!, "Reset it", "Old router setup");
       await engineCommand(url, credential, "task.delete", { taskId: removed });
       const main = (await engineTasks(url, credential, lungwort!)).find((task) => task.isMain)!;
       const row = { id: `task-${key}` };
-      const recipient = { id: `task-${conversation}` };
       const field = { id: "composer-field" };
       const openChip = { id: "thread-link-open", text: lit(destination) };
+      const sentChip = { ...openChip, childOf: { id: "turn-user" } };
       const goneChip = {
         id: "thread-link-gone",
         text: lit(`Old router setup, ${THREAD_LINK_WORDS.gone}`),
@@ -9122,8 +9127,7 @@ describe("the iOS app", () => {
         const mainLink = await until("the main task's link on the pasteboard", async () =>
           parseThreadLinkMarkdown(pasteboard()),
         );
-        expect(mainLink.link.key).toBe(main.key);
-        const engineId = mainLink.link.gateway;
+        expect(mainLink.link).toEqual({ gateway: engineId, key: main.key });
         // A task's, from its row.
         await steps("engine-link-copy-menu", [
           ...openBotTasks(lungwort!),
@@ -9139,9 +9143,7 @@ describe("the iOS app", () => {
         await steps("engine-link-send", [
           ...backToBots(),
           waitFor({ id: `bot-${borage}` }, 60_000),
-          ...openBotTasks(borage!),
-          waitFor(recipient, 60_000),
-          tap(recipient),
+          tap({ id: `bot-${borage}` }),
           waitFor(field, 60_000),
           tap(field),
           still,
@@ -9156,7 +9158,7 @@ describe("the iOS app", () => {
           tap("Paste"),
           waitFor({ ...field, text: `.*${lit(THREAD_LINK_PREFIX)}.*` }, 15_000),
           tap({ id: "send" }),
-          waitFor(openChip, 90_000),
+          waitFor(sentChip, 90_000),
           waitGone({ id: "outgoing" }, 90_000),
         ]);
         // The engine keeps the link as the message's words.
@@ -9166,10 +9168,12 @@ describe("the iOS app", () => {
           ),
         );
         await shoot("engine-link-sent", "dark");
-        // Links sent from the owner's other device: one to the task deleted, one on another engine.
+        // Links sent from the owner's other device: one to the task deleted, one on another engine,
+        // and the destination's under an older title, last, so the noter's reply says it back too.
         const gone = threadLinkMarkdown({ gateway: engineId, key: removed }, "Old router setup")!;
         const elsewhere = threadLinkMarkdown({ gateway: "f".repeat(64), key }, "Trip plan")!;
-        await engineSend(url, credential, conversation, `${gone}\n\n${elsewhere}`);
+        const older = threadLinkMarkdown({ gateway: engineId, key }, "Backups")!;
+        await engineSend(url, credential, conversation, `${gone}\n\n${elsewhere}\n\n${older}`);
         await steps("engine-link-others", [
           {
             runFlow: {
@@ -9181,18 +9185,24 @@ describe("the iOS app", () => {
           see(otherChip),
           tap(goneChip),
           tap(otherChip),
-          // Neither opens anything: the chat is still Borage's.
+          // Neither opens anything: once the screen settles, the chat is still Borage's.
+          still,
           see(goneChip),
-          see({ text: "Borage" }),
+          notSee({ id: "task-line", text: lit(destination) }),
         ]);
-        // The noter's reply says the last link back: a reply's chip says so too.
-        await until("the chip in the message and in the reply", async () =>
-          (await layout()).get("thread-link-elsewhere")?.length === 2 ? true : null,
+        // The link written "Backups" shows the task's current title, in the message and the reply.
+        await until("the older link under the current title, twice", async () =>
+          ((await layout()).get("thread-link-open") ?? []).filter(
+            ({ text }) => text === destination,
+          ).length >= 2
+            ? true
+            : null,
         );
+        await steps("engine-link-current-title", [notSee({ text: ".*Backups.*" })]);
         await shoot("engine-link-others", "dark");
         await steps("engine-link-open", [
-          scrollTo(openChip, "UP"),
-          tap(openChip),
+          scrollTo(sentChip, "UP"),
+          tap(sentChip),
           waitFor({ id: "task-line", text: lit(destination) }, 30_000),
         ]);
       } finally {

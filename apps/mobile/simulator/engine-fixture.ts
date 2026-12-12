@@ -901,6 +901,11 @@ export function engineBots(
   });
 }
 
+/** The engine's id, as it stamps its links and its owner's commands. */
+export function engineIdOf(url: string, credential: string) {
+  return asOwner(url, credential, async (client) => client.state.connection.gatewayId!);
+}
+
 /** Removes the bots of these names, as `engineBots` frees a name: a check leaves none it made. */
 export function engineRemoveBots(url: string, credential: string, names: readonly string[]) {
   return asOwner(url, credential, async (client, session) => {
