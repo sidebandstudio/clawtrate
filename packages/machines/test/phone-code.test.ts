@@ -219,20 +219,20 @@ describe("phoneCode", () => {
     const bad = await phoneCode(box(made(PHONE_HOST)), "studio; reboot");
     states.add(bad.state);
     seen.push(allBut(bad));
+    const stop = new AbortController();
+    const during = box(loud(made(PHONE_HOST)));
+    const run = during.run.bind(during);
+    during.run = async (name, command, options) => {
+      const answered = await run(name, command, options);
+      stop.abort(new Error("stopped"));
+      return answered;
+    };
     try {
-      const stop = new AbortController();
-      const during = box(loud(made(PHONE_HOST)));
-      const run = during.run.bind(during);
-      during.run = async (name, command, options) => {
-        const answered = await run(name, command, options);
-        stop.abort(new Error("stopped"));
-        return answered;
-      };
       await phoneCode(during, "studio", { signal: stop.signal });
-      seen.push(...given(during));
     } catch (error) {
       seen.push(String(error), JSON.stringify(error));
     }
+    seen.push(...given(during));
     expect([...states].sort()).toEqual([
       "bad-name",
       "made",

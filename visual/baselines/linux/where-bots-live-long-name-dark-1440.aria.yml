@@ -1,0 +1,39 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "main, primary bot": main
+  - status
+  - button "Studio-MacBook-Pro-Upstairs-Office-Desk2, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "main, no task selected. Show details.": main
+  - button "Show work panel"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - text: Bots on another machine? Use Studio-MacBook-Pro-Upstairs-Office-Desk2 to work with them.
+  - button "Connect"
+  - status
+- dialog "Where your bots live":
+  - heading "Where your bots live" [level=2]
+  - text: Studio-MacBook-Pro-Upstairs-Office-Desk2
+  - heading "What your bots run on" [level=3]
+  - text: On Studio-MacBook-Pro-Upstairs-Office-Desk2
+  - list:
+    - listitem:
+      - paragraph: Claude Code
+      - paragraph: Not signed in
+      - button "Sign in"
+    - listitem:
+      - paragraph: Codex
+      - paragraph: Your ChatGPT plan. Not on Studio-MacBook-Pro-Upstairs-Office-Desk2.
+      - button "Set up"
+  - button "Skip for now"
+  - button "Start" [disabled]
+- status
