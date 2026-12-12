@@ -127,11 +127,11 @@ async function answer(page: Page, step: "connected" | "listed" | "current") {
     ({ key, step }) => {
       const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
       const live = (window as unknown as { liveState: ClawtrateState }).liveState;
-      fixture.setState((state) => {
+      fixture.setState((state): ClawtrateState => {
         // Still studio's engine, as it answers.
         const connection = {
           ...live.connection,
-          engine: true,
+          engine: true as const,
           computer: "studio",
           otherComputer: state.connection.otherComputer!,
           saved: state.connection.saved!,
@@ -378,7 +378,7 @@ test.describe("The draft through the restore", () => {
       KEY,
     );
     expect(places.at(-1)).toMatchObject({ type: "keepPlace", key: KEY });
-    expect((places.at(-1) as { item: string | null }).item).not.toBeNull();
+    expect((places.at(-1) as unknown as { item: string | null }).item).not.toBeNull();
   });
 
   test("F-287 F-003: nothing is sent until the task is current and Send is pressed, once", async ({
