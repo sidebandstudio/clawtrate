@@ -1,0 +1,445 @@
+// What the app keeps of a machine's last view: bounded, sealed, read back only for the pairing and
+// engine that wrote it, and gone with the pairing. A made-up sealing stands in for secure storage.
+import {
+  emptyActivity,
+  GATEWAY_CUT_NOTE,
+  initialState,
+  type Bot,
+  type ClawtrateState,
+  type Task,
+  type Transcript,
+  type TranscriptItem,
+} from "@clawtrate/core";
+import type { SecretBox } from "@clawtrate/core/node";
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { tempDir } from "../../../../test/temp-dir.ts";
+import { withSaved } from "../../src/host/machines.ts";
+import {
+  chatItems,
+  pairingId,
+  recentWindow,
+  SAVED_TASK_GUARD,
+  SAVED_WINDOW_BYTES,
+  savedTranscript,
+  savedViews,
+  visibleItems,
+  type Pairing,
+} from "../../src/host/saved-view.ts";
+
+/** A stand-in for the system's secure storage: what it seals isn't the text. Counts its opens. */
+const testBox = (available = true) => {
+  const box = {
+    opened: 0,
+    available: async () => available,
+    encrypt: async (text: string) => Buffer.from(text, "utf8").map((byte) => byte ^ 0x5a),
+    decrypt: async (data: Uint8Array) => {
+      box.opened += 1;
+      return Buffer.from(Buffer.from(data).map((byte) => byte ^ 0x5a)).toString("utf8");
+    },
+  };
+  return box satisfies SecretBox;
+};
+const unsealed = (path: string) =>
+  JSON.parse(Buffer.from(readFileSync(path).map((byte) => byte ^ 0x5a)).toString("utf8")) as Record<
+    string,
+    unknown
+  >;
+
+const PAIRING: Pairing = { kind: "machine", device: "device-1" };
+const ENGINE = "engine-1";
+
+const text = (id: string, role: "user" | "assistant", words: string): TranscriptItem => ({
+  id,
+  role,
+  timestamp: 1_700_000_000_000,
+  blocks: [{ kind: "text", text: words }],
+  model: null,
+});
+/** `turns` exchanges: a question and its answer each, `size` characters of answer. */
+const turns = (count: number, size = 10) =>
+  Array.from({ length: count }, (_, at) => [
+    text(`u${at}`, "user", `Question ${at}`),
+    text(`a${at}`, "assistant", `${at}`.padEnd(size, "x")),
+  ]).flat();
+const chat = (key: string, items: TranscriptItem[], status: Transcript["status"] = "ready") =>
+  ({ ...savedTranscript(key, []), items, status }) as Transcript;
+
+const bot: Bot = {
+  id: "otto",
+  name: "Otto",
+  emoji: null,
+  avatarUrl: "https://example.com/otto.png",
+  theme: "Keeps the studio",
+  model: "codex/default",
+  isDefault: false,
+};
+const task = (key: string): Task => ({
+  key,
+  botId: "otto",
+  sessionId: "s",
+  title: `Task ${key}`,
+  preview: "The latest words",
+  updatedAt: 1_700_000_000_000,
+  status: "running",
+  unread: true,
+  waitingFor: "approval",
+});
+
+/** The machine's live state: connected to `engine`, its bot list read, with these chats open. */
+function live(
+  transcripts: Record<string, Transcript>,
+  keys = Object.keys(transcripts),
+  engine = ENGINE,
+): ClawtrateState {
+  return {
+    ...initialState,
+    connection: {
+      ...initialState.connection,
+      status: "connected",
+      gatewayId: engine,
+      gatewayUrl: "ws://127.0.0.1:4100/ws",
+    },
+    discovery: {
+      ...initialState.discovery,
+      botsRead: { gatewayId: engine, target: 1, connectedAt: 1 },
+    },
+    bots: [bot],
+    tasksByBot: { otto: keys.map(task) },
+    transcripts,
+  };
+}
+
+const folder = (dir: string, pairing = PAIRING) => join(dir, pairingId(pairing));
+const files = (dir: string, pairing = PAIRING) =>
+  existsSync(folder(dir, pairing)) ? readdirSync(folder(dir, pairing)).sort() : [];
+
+describe("a chat's kept window", () => {
+  it("F-104 keeps the latest 10 user turns with their replies", () => {
+    const kept = recentWindow(visibleItems(chat("t", turns(14))));
+    expect(kept.map((item) => item.id)).toEqual(
+      turns(14)
+        .slice(8)
+        .map((item) => item.id),
+    );
+  });
+
+  it("F-104 keeps whole turns within 1 MiB, the oldest left out", () => {
+    const kept = recentWindow(visibleItems(chat("t", turns(10, 300_000))));
+    expect(Buffer.byteLength(JSON.stringify(kept))).toBeLessThanOrEqual(SAVED_WINDOW_BYTES);
+    expect(kept.map((item) => item.id)).toEqual(["u7", "a7", "u8", "a8", "u9", "a9"]);
+    expect(kept.every((item) => item.blocks.every((block) => block.clipped === undefined))).toBe(
+      true,
+    );
+  });
+
+  it("F-104 marks an excerpt of a last answer too large alone, never a silent cut", () => {
+    const kept = recentWindow(visibleItems(chat("t", turns(1, 3_000_000))));
+    expect(Buffer.byteLength(JSON.stringify(kept))).toBeLessThanOrEqual(SAVED_WINDOW_BYTES);
+    const answer = kept.find((item) => item.id === "a0")!.blocks[0]!;
+    expect(answer.clipped).toBe(true);
+    expect(answer.text.endsWith(GATEWAY_CUT_NOTE)).toBe(true);
+    expect(kept.find((item) => item.id === "u0")!.blocks[0]).toEqual({
+      kind: "text",
+      text: "Question 0",
+    });
+  });
+
+  it("F-104 grows while open within 4,194,304 code units, else keeps the recent window", () => {
+    const items = visibleItems(chat("t", turns(30, 1_000)));
+    expect(chatItems(items, "u5")[0]!.id).toBe("u5");
+    expect(chatItems(items, "u5")).toHaveLength(50);
+    // History read by scrolling up starts before where it began: never written.
+    expect(chatItems(items, "missing")[0]!.id).toBe("u20");
+    const large = visibleItems(chat("t", turns(30, 200_000)));
+    expect(JSON.stringify(large.slice(10)).length).toBeGreaterThan(SAVED_TASK_GUARD);
+    expect(chatItems(large, "u5")).toEqual(recentWindow(large));
+  });
+
+  it("F-104 keeps completed words only", () => {
+    const items: TranscriptItem[] = [
+      {
+        ...text("u0", "user", "Here is the photo"),
+        attachments: [{ name: "photo.png", mimeType: "image/png", bytes: 10 } as never],
+      },
+      {
+        id: "a0",
+        role: "assistant",
+        timestamp: 1,
+        model: "codex/default",
+        runId: "run-done",
+        messageId: "m-1",
+        pictures: [{ id: "p" } as never],
+        blocks: [
+          { kind: "reasoning", text: "hidden reasoning" },
+          { kind: "tool-call", callId: "c", name: "exec", args: '{"cmd":"ls"}' } as never,
+          { kind: "text", text: "It is ready.", messageId: "m-1" },
+        ],
+      },
+      { ...text("s0", "system", "A gateway line"), gatewayEvent: true },
+      { ...text("a1", "assistant", "Half a sentence"), runId: "run-live" },
+    ];
+    const transcript = {
+      ...chat("t", items),
+      runs: [
+        { id: "run-done", state: "completed" },
+        { id: "run-live", state: "running" },
+      ] as never,
+    };
+    expect(visibleItems(transcript)).toEqual([
+      {
+        id: "u0",
+        role: "user",
+        timestamp: 1_700_000_000_000,
+        blocks: [{ kind: "text", text: "Here is the photo" }],
+      },
+      {
+        id: "a0",
+        role: "assistant",
+        timestamp: 1,
+        blocks: [{ kind: "text", text: "It is ready." }],
+      },
+    ]);
+  });
+});
+
+describe("the saved views on disk", () => {
+  it("F-104 writes versioned sealed records at once, the sidebar and each open chat", async () => {
+    const dir = tempDir("views-");
+    const views = savedViews(dir, testBox(), { writeMs: 5 });
+    views.keep(PAIRING, live({ a: chat("a", turns(2)) }, ["a", "b"]), "a");
+    await views.flush();
+    const names = files(dir);
+    expect(names).toHaveLength(2);
+    expect(names.some((name) => name.endsWith(".next"))).toBe(false);
+    const sidebar = unsealed(join(folder(dir), "sidebar"));
+    expect(sidebar).toMatchObject({ v: 1, kind: "sidebar", engine: ENGINE, selected: "a" });
+    // No status, unread mark, waiting, preview, session or picture from elsewhere.
+    expect((sidebar.tasksByBot as Record<string, unknown[]>).otto![0]).toEqual({
+      key: "a",
+      botId: "otto",
+      sessionId: null,
+      title: "Task a",
+      preview: null,
+      updatedAt: 1_700_000_000_000,
+      status: "idle",
+      unread: false,
+    });
+    expect((sidebar.bots as Bot[])[0]!.avatarUrl).toBeNull();
+    const record = readFileSync(
+      join(
+        folder(dir),
+        names.find((name) => name !== "sidebar")!,
+      ),
+    );
+    expect(record.includes(Buffer.from("Question 1"))).toBe(false);
+  });
+
+  it("F-104 reads only the sidebar and the chat it had open at launch", async () => {
+    const dir = tempDir("views-");
+    const box = testBox();
+    const views = savedViews(dir, box, { writeMs: 5 });
+    const many = Object.fromEntries(["a", "b", "c", "d"].map((key) => [key, chat(key, turns(3))]));
+    views.keep(PAIRING, live(many), "c");
+    await views.flush();
+    expect(files(dir)).toHaveLength(5);
+    box.opened = 0;
+    const view = await savedViews(dir, box).load(PAIRING);
+    expect(box.opened).toBe(2);
+    expect(view).toMatchObject({ engineId: ENGINE, selected: "c", url: "ws://127.0.0.1:4100/ws" });
+    expect(view!.chat!.sessionKey).toBe("c");
+    expect(view!.chat!.items.map((item) => item.id)).toEqual(turns(3).map((item) => item.id));
+  });
+
+  it("F-104 evicts the coldest chats first past the total bound", async () => {
+    const dir = tempDir("views-");
+    const views = savedViews(dir, testBox(), { writeMs: 5, totalBytes: 250_000 });
+    const made: string[] = [];
+    for (const [at, key] of ["a", "b", "c"].entries()) {
+      const before = files(dir);
+      views.keep(PAIRING, live({ [key]: chat(key, turns(1, 100_000)) }, ["a", "b", "c"]), key);
+      await views.flush();
+      const name = files(dir).find((each) => each !== "sidebar" && !before.includes(each));
+      if (name === undefined) continue;
+      made.push(name);
+      // Each used longer ago than the next.
+      utimesSync(join(folder(dir), name), 1_000 + at, 1_000 + at);
+    }
+    // a, b and c at 100 KB each pass the bound: the coldest, a, went when c was written.
+    expect(made).toHaveLength(3);
+    expect(files(dir)).toEqual([made[1], made[2], "sidebar"].sort());
+    const view = await savedViews(dir, testBox()).load(PAIRING);
+    expect(view!.chat!.sessionKey).toBe("c");
+  });
+
+  it("F-150 writes nothing without secure storage", async () => {
+    for (const box of [null, testBox(false)]) {
+      const dir = tempDir("views-");
+      const views = savedViews(dir, box, { writeMs: 5 });
+      views.keep(PAIRING, live({ a: chat("a", turns(2)) }), "a");
+      await views.flush();
+      expect(readdirSync(dir)).toEqual([]);
+      expect(await views.load(PAIRING)).toBeNull();
+    }
+  });
+
+  it("F-150 refuses and removes corrupt records, another version's, profile's or pairing's", async () => {
+    const write = async (dir: string, pairing = PAIRING) => {
+      const views = savedViews(dir, testBox(), { writeMs: 5 });
+      views.keep(pairing, live({ a: chat("a", turns(2)) }), "a");
+      await views.flush();
+    };
+    // Corrupt.
+    const corrupt = tempDir("views-");
+    await write(corrupt);
+    writeFileSync(join(folder(corrupt), "sidebar"), "not a record");
+    expect(await savedViews(corrupt, testBox()).load(PAIRING)).toBeNull();
+    expect(existsSync(folder(corrupt))).toBe(false);
+    // Another version.
+    const later = tempDir("views-");
+    await write(later);
+    const record = unsealed(join(folder(later), "sidebar"));
+    const reseal = (path: string, value: unknown) =>
+      writeFileSync(
+        path,
+        Buffer.from(JSON.stringify(value), "utf8").map((byte) => byte ^ 0x5a),
+      );
+    reseal(join(folder(later), "sidebar"), { ...record, v: 2 });
+    expect(await savedViews(later, testBox()).load(PAIRING)).toBeNull();
+    // Another pairing's record, put where this pairing's would be.
+    const other: Pairing = { kind: "machine", device: "device-2" };
+    const swapped = tempDir("views-");
+    await write(swapped, other);
+    await write(swapped);
+    reseal(join(folder(swapped), "sidebar"), unsealed(join(folder(swapped, other), "sidebar")));
+    expect(await savedViews(swapped, testBox()).load(PAIRING)).toBeNull();
+    // A computer paired by a code with the same session id is another pairing.
+    expect(
+      await savedViews(swapped, testBox()).load({ kind: "computer", device: "device-2" }),
+    ).toBeNull();
+    // Another profile's folder: copied in, it isn't this profile's.
+    const mine = tempDir("views-");
+    const theirs = tempDir("views-");
+    await write(theirs);
+    await write(mine);
+    reseal(join(folder(mine), "sidebar"), unsealed(join(folder(theirs), "sidebar")));
+    expect(await savedViews(mine, testBox()).load(PAIRING)).toBeNull();
+    // A chat of another engine than the sidebar's is not shown.
+    const replaced = tempDir("views-");
+    await write(replaced);
+    const name = files(replaced).find((each) => each !== "sidebar")!;
+    reseal(join(folder(replaced), name), {
+      ...unsealed(join(folder(replaced), name)),
+      engine: "engine-2",
+    });
+    const view = await savedViews(replaced, testBox()).load(PAIRING);
+    expect(view!.chat).toBeNull();
+    expect(files(replaced)).toEqual(["sidebar"]);
+  });
+
+  it("F-150 removes everything on Forget, a late write included, and writes again only after clear", async () => {
+    const dir = tempDir("views-");
+    const views = savedViews(dir, testBox(), { writeMs: 5 });
+    views.keep(PAIRING, live({ a: chat("a", turns(2)) }), "a");
+    await views.flush();
+    expect(files(dir)).toHaveLength(2);
+    // A write asked for before Forget, landing after it.
+    views.keep(PAIRING, live({ a: chat("a", turns(3)) }), "a");
+    const forgotten = views.forget(PAIRING);
+    views.keep(PAIRING, live({ a: chat("a", turns(4)) }), "a");
+    await forgotten;
+    await views.flush();
+    expect(existsSync(folder(dir))).toBe(false);
+    expect(await views.load(PAIRING)).toBeNull();
+    // Replaced there: cleared now, kept again from the new engine.
+    const other: Pairing = { kind: "computer", device: "device-9" };
+    views.keep(other, live({ a: chat("a", turns(2)) }), "a");
+    await views.flush();
+    await views.clear(other);
+    expect(existsSync(folder(dir, other))).toBe(false);
+    views.keep(other, live({ a: chat("a", turns(2)) }, ["a"], "engine-2"), "a");
+    await views.flush();
+    expect((await views.load(other))!.engineId).toBe("engine-2");
+  });
+
+  it("F-150 lets a deleted task's chat go, and keeps none from a list not read", async () => {
+    const dir = tempDir("views-");
+    const views = savedViews(dir, testBox(), { writeMs: 5 });
+    views.keep(PAIRING, live({ a: chat("a", turns(2)), b: chat("b", turns(2)) }), "a");
+    await views.flush();
+    expect(files(dir)).toHaveLength(3);
+    views.keep(PAIRING, live({ b: chat("b", turns(2)) }, ["b"]), "b");
+    await views.flush();
+    expect(files(dir)).toHaveLength(2);
+    // Before the bot list or while not connected: nothing.
+    const quiet = tempDir("views-");
+    const notRead = live({ a: chat("a", turns(2)) });
+    const unread = savedViews(quiet, testBox(), { writeMs: 5 });
+    unread.keep(PAIRING, { ...notRead, discovery: initialState.discovery }, "a");
+    unread.keep(
+      PAIRING,
+      { ...notRead, connection: { ...notRead.connection, status: "reconnecting" } },
+      "a",
+    );
+    await unread.flush();
+    expect(readdirSync(quiet)).toEqual([]);
+  });
+});
+
+describe("the kept view over the live state", () => {
+  const view = {
+    at: 1_700_000_000_000,
+    engineId: ENGINE,
+    url: "ws://127.0.0.1:4100/ws",
+    bots: [{ ...bot, avatarUrl: null }],
+    tasksByBot: { otto: [{ ...task("a"), status: "idle" as const, unread: false }] },
+    selected: "a",
+    chat: savedTranscript("a", visibleItems(chat("a", turns(2)))),
+  };
+  const opening: ClawtrateState = {
+    ...initialState,
+    connection: { ...initialState.connection, status: "connecting" },
+    transcripts: { a: chat("a", [], "loading") },
+  };
+
+  it("F-003 shows the kept bots, tasks and chat before anything is read, marked, and nothing live", () => {
+    const shown = withSaved(opening, view)!;
+    expect(shown.bots).toEqual(view.bots);
+    expect(shown.tasksByBot).toEqual(view.tasksByBot);
+    expect(shown.transcripts.a).toBe(view.chat);
+    expect(shown.connection).toEqual({
+      ...opening.connection,
+      saved: { at: view.at, tasks: ["a"], url: view.url },
+    });
+    expect(shown.discovery).toEqual(opening.discovery);
+    expect(shown.transcripts.a!.approvals).toEqual(emptyActivity.approvals);
+  });
+
+  it("F-003 keeps the kept chat through the bot list until that task's own read", () => {
+    const listed = live({ a: chat("a", [], "loading") });
+    const shown = withSaved(listed, view)!;
+    expect(shown.bots).toBe(listed.bots);
+    expect(shown.transcripts.a).toBe(view.chat);
+    expect(shown.connection.saved!.tasks).toEqual(["a"]);
+    // Fresh data first: its own chat at once, its list once read.
+    const fresh = chat("a", turns(3));
+    expect(withSaved({ ...opening, transcripts: { a: fresh } }, view)!.transcripts.a).toBe(fresh);
+    expect(
+      withSaved({ ...opening, transcripts: { a: fresh } }, view)!.connection.saved!.tasks,
+    ).toEqual([]);
+    expect(withSaved(live({ a: fresh }), view)).toBeNull();
+  });
+
+  it("F-150 lets a fresh empty list, a removed task or a reset apply at once", () => {
+    expect(withSaved({ ...live({}), bots: [], tasksByBot: {} }, view)).toBeNull();
+    expect(withSaved(live({ b: chat("b", turns(1)) }), view)).toBeNull();
+  });
+});
