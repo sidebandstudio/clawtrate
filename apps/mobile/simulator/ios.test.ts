@@ -6432,8 +6432,8 @@ describe("the iOS app", () => {
       // Touch and hold the bot's message: the system's sheet with what applies.
       const holdAnswer = (name: string, choice: string) =>
         steps(name, [
-          // The title above it: the message itself counts as in view under the header's band.
-          scrollTo({ id: "task-line" }, "UP", TRANSCRIPT_SCROLL_MS),
+          // The transcript's start above it: the message itself counts as in view under the header's band.
+          scrollTo({ id: "transcript-start" }, "UP", TRANSCRIPT_SCROLL_MS),
           still,
           { longPressOn: { text: lit(answer) } },
           waitFor("Select Text", 10_000),
@@ -6635,8 +6635,8 @@ describe("the iOS app", () => {
       ];
       await steps("engine-read-disk", [
         ...openTask,
-        // Opened at its start: the title is in view without scrolling.
-        see({ id: "stamp", text: stampOf(askedFrom, askedTo), below: { id: "task-line" } }),
+        // Short enough that, opened at its end, its start is in view too.
+        see({ id: "stamp", text: stampOf(askedFrom, askedTo), below: { id: "transcript-start" } }),
         see(lit(ASK)),
         // The markdown is drawn, not shown as marks.
         notSee(".*\\*\\*.*"),
@@ -6692,8 +6692,10 @@ describe("the iOS app", () => {
       const browserText = `${lit(browserUrl)}${beside("this iPhone")}`;
       await steps("engine-read-own", [
         ...openTask,
-        see({ id: "stamp", text: stampOf(askedFrom, askedTo) }),
-        // Jump to latest goes to the end, and goes.
+        // It opens at its end, the later reply's last link in view.
+        waitFor(browserText, 20_000),
+        scrollTo({ id: "stamp", text: stampOf(askedFrom, askedTo) }, "UP", TRANSCRIPT_SCROLL_MS),
+        // Back up at its start, Jump to latest goes to the end, and goes.
         tap({ id: "jump-to-latest", text: `${lit(CONVERSATION_WORDS.jumpToLatest)}.*` }),
         waitFor(browserText, 20_000),
         waitGone({ id: "jump-to-latest" }, 20_000),
@@ -8686,9 +8688,11 @@ describe("the iOS app", () => {
       const engine = env.engine;
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
       const { url, credential } = engine;
-      // A task that isn't the bot's main conversation, whose reply is several screens long.
+      // A task that isn't the bot's main conversation, whose reply is several screens long, and
+      // whose name takes two lines.
+      const title = "Garden round: water every bed and pull the weeds along its edge";
       const [quince] = await engineBots(url, credential, ["Quince"], ENGINE_TALKER);
-      const task = await engineTask(url, credential, quince!, "Water every bed", "Garden round");
+      const task = await engineTask(url, credential, quince!, "Water every bed", title);
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
         launch({ fresh: true, engine: true });
@@ -8705,7 +8709,7 @@ describe("the iOS app", () => {
         await shoot("engine-task-latest", "dark");
         await steps("engine-task-latest-end", [
           see({ text: lit(ENGINE_LONG_END) }),
-          see({ id: "task-line", text: "Garden round" }),
+          see({ id: "task-line", text: lit(title) }),
           notSee({ text: lit("Water every bed") }),
           notSee({ id: "jump-to-latest" }),
         ]);
