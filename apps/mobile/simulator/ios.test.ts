@@ -6944,6 +6944,10 @@ describe("the iOS app", () => {
       });
       await engineCommand(url, credential, "bot.update", { botId: pip, label: "Trips" });
       await engineTask(url, credential, otto!, "Water the beds", "Garden");
+      if (await shoot()) {
+        simctlOnce(["ui", env.device, "appearance", "dark"]);
+        onTestFinished(() => simctlOnce(["ui", env.device, "appearance", "light"]));
+      }
       launch({ fresh: true, engine: true });
       await steps("engine-home-jobs", [
         waitFor({ id: "home" }, 120_000),
