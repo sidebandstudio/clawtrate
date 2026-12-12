@@ -326,7 +326,7 @@ export async function startHostRuntime(
     if (saved && saved.url !== devOnly.url) throw new SavedGatewayRefusedError(saved.url);
   }
   await client.start({ resume: options.resume !== false });
-  // A session-only start never asks for full control (`SESSION_ONLY`), so it shows no consent line.
+  // A session-only start never asks for full control, so it shows no consent line.
   const fullControl = full && (await host.credentialStatus?.()) !== "session";
   // As core checks before it pairs with a setup code: secure storage, on a host that writes.
   const takesSetupCodes = full && (await host.secureCredentials?.().catch(() => false)) === true;

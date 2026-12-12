@@ -152,6 +152,7 @@ import {
   messagedKey,
   messagedView,
   receivedView,
+  routineView,
   type MessagedEnv,
   type MessagedView,
 } from "../presentation/messaged.ts";
@@ -1093,6 +1094,7 @@ export function Chat({
       const message = transcript.interSession.find((each) => each.itemId === row.itemId);
       const run = transcript.runs.find((each) => each.id === row.runId);
       const item = transcript.items.find((each) => each.id === row.itemId);
+      if (row.routine) return item ? routineView(item, run, messagedEnv) : null;
       return message ? receivedView(message, run, messagedEnv, item) : null;
     }
     return null;

@@ -1,10 +1,11 @@
 // A message between bots in a task's chat on iPhone (conversation.md, section 10; F-119 F-121
 // F-122 F-123 F-124 F-125 F-437 F-438 F-439 F-440). Closed, the card is two lines: "Messaged",
 // the recipient's avatar and name and the state on the first, the message's first line on the
-// second; on the receiving side "Message from" and the sender. Tapped, it opens in place and holds
-// the reader's place as an action card does, and tapped again it closes: what was sent, with its
-// time, then what came back (the reply with its time, the recipient's live status while it works,
-// or the desktop's sentence), "Open in <bot>", and Raw a step further, scrubbed as an action's is.
+// second; on the receiving side "Message from" and the sender, or "Routine" alone for a routine's.
+// Tapped, it opens in place and holds the reader's place as an action card does, and tapped again
+// it closes: what was sent, with its time, then what came back (the reply with its time, the
+// recipient's live status while it works, or the desktop's sentence), "Open in <bot>", and Raw a
+// step further, scrubbed as an action's is.
 // Touch and hold offers "Copy message" and "Copy raw", which VoiceOver also has as actions. What is
 // open is kept under the call's id (`view-state.ts`), as an action card's is. The words are the
 // view's (presentation/messaged.ts). Nothing but the avatars moves, and they hold still with Reduce
@@ -313,11 +314,15 @@ export function MessagedCard({
       >
         <View style={{ flexDirection: "row", alignItems: "flex-start", gap: S["space-2"] }}>
           <Txt testID="messaged-who" size={TOUCH.bodyText} color="text-muted" style={{ flex: 1 }}>
-            {`${view.verb} `}
-            <Avatar bot={view.who} size={20} />
-            <Txt size={TOUCH.bodyText} weight="medium">
-              {` ${view.who.name}`}
-            </Txt>
+            {view.who ? `${view.verb} ` : view.verb}
+            {view.who && (
+              <>
+                <Avatar bot={view.who} size={20} />
+                <Txt size={TOUCH.bodyText} weight="medium">
+                  {` ${view.who.name}`}
+                </Txt>
+              </>
+            )}
           </Txt>
           {!stack && state}
           <Chevron open={open} />

@@ -193,6 +193,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-235:", // runs on an engine, with no gateway
   "on the engine: on iPhone, Search opens", // runs on an engine, with no gateway
   "on the engine: F-351:", // runs on an engine, with no gateway
+  "on the engine: a routine's message:", // runs on an engine, with no gateway
   "on the engine: F-125 F-440:", // runs on an engine, with no gateway
   "on the engine: F-119 F-121 F-122 F-124 F-440:", // runs on an engine, with no gateway
 ];

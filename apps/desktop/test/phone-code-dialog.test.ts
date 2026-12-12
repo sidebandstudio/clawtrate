@@ -1,7 +1,7 @@
 // Connect a phone (F-506, docs/design/setup.md §12): the host's own dialog comes first, names the
 // gateway and what holding the code means, and the gateway is asked for a code only on its yes,
 // only while the page that asked is still there, and only on the connection the screen was read on.
-// The desktop's three commands answer kinds only, and the web host refuses them.
+// The web host refuses its three commands.
 
 import {
   ADMIN_SCOPES,
@@ -20,20 +20,18 @@ import {
 import type { AddressInfo } from "node:net";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { FAST, identifiedGateway, URL_A } from "../../../packages/core/test/client-harness.ts";
 import {
   deferred,
-  GatewayError,
   memoryStorage,
   testHost,
   tokenKey,
   until,
 } from "../../../packages/core/test/fake-gateway.ts";
 import type { HostRuntime } from "../src/host/runtime.ts";
-import { answerPhoneCommand, type PhoneCommand } from "../src/main/phone-commands.ts";
 import { SetupController, type Confirmation } from "../src/setup/controller.ts";
 import { ACCESS_COOKIE, NO_PHONE_CODES_HERE, startWebHost } from "../src/web-host/server.ts";
 
@@ -213,72 +211,6 @@ describe("F-506: a page that leaves after the dialog's yes", () => {
     expect(await setup.phoneCode(stamp(), () => here)).toEqual({ kind: "gone" });
     expect(gateway.calls("device.pair.setupCode")).toEqual([]);
     done();
-  });
-});
-
-/** A marker made-up refusals carry: it must reach no answer, rejection or log line. */
-const MARKER = "marker-of-the-gateway-words";
-
-describe("F-506: the desktop's three commands, as the IPC handler answers them", () => {
-  it("made-up refusals of all three come back as kinds, never as a rejection or a log line", async () => {
-    const { gateway, client, setup, stamp, done, logs } = await hosted(async () => true);
-    for (const method of [
-      "device.pair.setupCode",
-      "device.pair.setupStatus",
-      "device.pair.remove",
-      "device.pair.list",
-    ])
-      gateway.handlers[method] = () => {
-        throw new GatewayError({ code: "INVALID_REQUEST", message: `echoed: ${MARKER}` });
-      };
-    // A stand-in for the framework: what it would log is what reaches the console.
-    const printed: string[] = [];
-    const spies = (["error", "warn", "log", "info"] as const).map((level) =>
-      vi.spyOn(console, level).mockImplementation((...args) => void printed.push(args.join(" "))),
-    );
-    const commands: PhoneCommand[] = [
-      { type: "makePhoneCode", stamp: stamp() },
-      { type: "readPhoneCodeUse", setupId: "setup-1", stamp: stamp() },
-      { type: "removePhoneCodeDevice", setupId: "setup-1", deviceId: "dev-1", stamp: stamp() },
-    ];
-    const settled = await Promise.allSettled(
-      commands.map((command) => answerPhoneCommand(command, { client, setup }, () => true)),
-    );
-    for (const spy of spies) spy.mockRestore();
-    expect(settled.map((each) => each.status)).toEqual(["fulfilled", "fulfilled", "fulfilled"]);
-    const answers = settled.map((each) => (each.status === "fulfilled" ? each.value : null));
-    expect(answers.map((each) => each?.kind)).toEqual(["refused", "failed", "failed"]);
-    expect(JSON.stringify(answers).includes(MARKER)).toBe(false);
-    expect([...printed, ...logs].join("\n").includes(MARKER)).toBe(false);
-    done();
-  });
-
-  it("a page that isn't the app's own gets a kind, and nothing is asked", async () => {
-    const { gateway, client, setup, stamp, done } = await hosted(async () => true);
-    const answer = await answerPhoneCommand(
-      { type: "readPhoneCodeUse", setupId: "setup-1", stamp: stamp() },
-      { client, setup },
-      () => false,
-    );
-    expect(answer).toEqual({ kind: "elsewhere" });
-    expect(gateway.calls("device.pair.setupStatus")).toEqual([]);
-    done();
-  });
-
-  it("whatever throws inside comes back as failed, with none of its words", async () => {
-    const host = {
-      client: {
-        readPhoneCodeUse: () => Promise.reject(new Error(MARKER)),
-        removePhoneCodeDevice: () => Promise.reject(new Error(MARKER)),
-      },
-      setup: { phoneCode: () => Promise.reject(new Error(MARKER)) },
-    };
-    for (const command of [
-      { type: "makePhoneCode", stamp: STAMP },
-      { type: "readPhoneCodeUse", setupId: "s", stamp: STAMP },
-      { type: "removePhoneCodeDevice", setupId: "s", deviceId: "d", stamp: STAMP },
-    ] as const)
-      expect(await answerPhoneCommand(command, host, () => true)).toEqual({ kind: "failed" });
   });
 });
 

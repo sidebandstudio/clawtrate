@@ -23,6 +23,7 @@ import {
   type Bot,
   type Run,
   type Transcript,
+  isPersonsOwn,
 } from "@clawtrate/core";
 import {
   botOfSession,
@@ -203,7 +204,8 @@ function stopNote(
 /**
  * What a failed turn's card says and sends, as the desktop's (`RunEnding`). On the engine, Try
  * again sends the run's own message again, with its links and files, from what the engine holds:
- * what this device still holds of it doesn't matter there (`again`).
+ * what this device still holds of it doesn't matter there (`again`). A routine's message, or another
+ * bot's, is not the person's to send again (`isPersonsOwn`, as the engine client refuses it).
  */
 export function turnErrorPlan(
   run: Run,
@@ -214,7 +216,9 @@ export function turnErrorPlan(
   on: string | undefined,
 ) {
   const said = turnErrorOf(run, ending, transcript, transcript.sessionKey, bot, onEngine(on));
-  const again = on !== undefined && run.anchorItemId ? run.anchorItemId : null;
+  // Only the person's own message: a routine's or another bot's is never sent again as theirs.
+  const anchor = transcript.items.find((item) => item.id === run.anchorItemId);
+  const again = on !== undefined && anchor && isPersonsOwn(anchor, []) ? anchor.id : null;
   return again === null
     ? said
     : { ...said, resend: { kind: "again", messageId: again } as const, retry: null };

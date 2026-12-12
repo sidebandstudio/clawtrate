@@ -1,0 +1,295 @@
+// A bot's question card in a task's chat on iPhone on the engine (#57, #54), rendered over a real
+// engine in this process whose agent answers your first message and asks in your second's turn
+// (fixtures/engine-chat.ts): the
+// composer's field and the card's own answer take the app's appearance and follow it; a hold on
+// the bot's message above the card offers that message's actions and leaves the card as it is;
+// and files sent while the question is open go with their message, which the engine keeps queued
+// behind the turn until the card is answered. The same over a gateway's client, with Reply,
+// is in questions-with-actions.test.ts; the address screen's fields in keyboard-appearance.test.ts.
+// Every name and text is invented.
+
+import { toBase64 } from "@clawtrate/core";
+import type { ReactElement } from "react";
+import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type * as StripModule from "../src/components/Strip.tsx";
+import type * as GatewayReadModule from "../src/gateway-read.ts";
+import { createAttached } from "../src/attached.ts";
+import type { Picked, Pickers } from "../src/host/pickers.ts";
+import { chatScreen, drawAppearing, engineChat, type ScriptStep } from "./fixtures/engine-chat.ts";
+import { sleep, until } from "./fixtures/waits.ts";
+
+type Sheet = {
+  options: { title?: string; options: string[]; cancelButtonIndex?: number };
+  choose: (index: number) => void;
+};
+const native = vi.hoisted(() => ({ sheets: [] as Sheet[] }));
+
+vi.mock("react-native", async () => {
+  const { createElement, forwardRef } = await import("react");
+  const motion = (await import("./animated-native.ts")).animatedNative();
+  return {
+    ...motion,
+    View: "View",
+    Text: "Text",
+    ScrollView: "ScrollView",
+    Pressable: "Pressable",
+    Modal: "Modal",
+    TextInput: forwardRef<unknown, object>((props, ref) =>
+      createElement("TextInput", { ...props, ref }),
+    ),
+    Keyboard: { addListener: () => ({ remove: () => {} }), metrics: () => undefined },
+    Linking: { openURL: async () => {} },
+    useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
+    ActionSheetIOS: {
+      showActionSheetWithOptions: (options: Sheet["options"], choose: Sheet["choose"]) =>
+        native.sheets.push({ options, choose }),
+      dismissActionSheet: () => {},
+    },
+    AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+    AccessibilityInfo: {
+      ...motion.AccessibilityInfo,
+      announceForAccessibilityWithOptions: (words: string) => void words,
+      sendAccessibilityEvent: () => {},
+      addEventListener: () => ({ remove: () => {} }),
+      isReduceMotionEnabled: async () => false,
+    },
+  };
+});
+vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
+vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
+vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
+vi.mock("../src/components/SentFiles.tsx", () => ({ SentFiles: "SentFiles" }));
+vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
+vi.mock("../src/components/Strip.tsx", async (load) => ({
+  ...(await load<typeof StripModule>()),
+  StatusStrip: "StatusStrip",
+}));
+// The chat's read mark has tests of its own (engine-task-read.test.ts).
+vi.mock("../src/gateway-read.ts", async (load) => ({
+  ...(await load<typeof GatewayReadModule>()),
+  useGatewayRead: () => {},
+}));
+vi.mock("../src/host/index.ts", () => ({
+  createIosHost: () => {
+    throw new Error("the unit tests start no iOS host");
+  },
+}));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const ASK = "Plan Saturday";
+const BOT_TEXT = "Saturday looks dry.";
+const ROUTE = "Which route should I plan for Saturday?";
+const PICK = "Pick a route for me";
+/** Your first message's turn: the bot answers it. */
+const ANSWERED: ScriptStep[] = [{ type: "say", pieces: [BOT_TEXT] }];
+/** Your second message's turn: the bot asks, and waits for the answer. */
+const ASKING: ScriptStep[] = [
+  {
+    type: "ask",
+    id: "route",
+    kind: "question",
+    prompt: ROUTE,
+    options: [
+      { id: "lake", label: "Lake loop" },
+      { id: "ridge", label: "Ridge trail" },
+    ],
+  },
+];
+/** The turn of a message sent after the answer. */
+const AFTER: ScriptStep[] = [{ type: "say", pieces: ["Noted."] }];
+
+beforeEach(() => {
+  native.sheets = [];
+  vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
+});
+afterEach(() => vi.unstubAllGlobals());
+
+const createNodeMock = (element: ReactElement) =>
+  element.type === "ScrollView"
+    ? {
+        scrollTo: () => {},
+        scrollToEnd: () => {},
+        measureInWindow: (done: (...at: number[]) => void) => done(0, 0, 390, 700),
+      }
+    : element.type === "TextInput"
+      ? { focus: () => {} }
+      : { measureInWindow: (done: (...at: number[]) => void) => done(0, 300, 390, 48) };
+
+/**
+ * The system's pickers: Files gives what the test sets, Photos and Camera nothing, and a copy
+ * reads as its content. Each says when it was asked.
+ */
+const NOTES = Uint8Array.from("Trail map notes\n", (char) => char.charCodeAt(0));
+const NOTES_URI = "file:///cache/DocumentPicker/notes.txt";
+function fakePickers() {
+  const pickers = {
+    next: { status: "cancelled" } as Picked,
+    asked: [] as string[],
+    files: async () => (pickers.asked.push("files"), pickers.next),
+    photos: async (): Promise<Picked> => (pickers.asked.push("photos"), { status: "cancelled" }),
+    camera: async (): Promise<Picked> => (pickers.asked.push("camera"), { status: "cancelled" }),
+    read: async () => toBase64(NOTES),
+    write: async () => "file:///cache/Edited/notes",
+    remove: () => {},
+    sweep: () => {},
+  };
+  return pickers;
+}
+
+/**
+ * The bot answered your first message, and asks in the turn of your second; the chat is drawn
+ * with its card open.
+ */
+async function asked() {
+  const chat = await engineChat([ANSWERED, ASKING, AFTER]);
+  const transcript = () => chat.me.client.state.transcripts[chat.key]!;
+  const send = (text: string) =>
+    chat.session.apply({
+      type: "sendMessage",
+      key: chat.key,
+      text,
+      mode: "auto",
+      attachmentIds: [],
+    });
+  await send(ASK);
+  await until(() => transcript().runs[0]?.state === "completed");
+  await send(PICK);
+  await until(() => transcript().questions[0]?.status === "pending");
+  const pickers = fakePickers();
+  const runtime = chat.runtime({
+    pickers: pickers as Pickers,
+    attached: createAttached(chat.files, pickers),
+  });
+  const drawn = await drawAppearing(chat, chatScreen(chat), { runtime, createNodeMock });
+  // The bot's message drawn in its place, above the card.
+  await settle(() => all(drawn.renderer, "turn-bot").length === 1);
+  return { chat, transcript, pickers, ...drawn };
+}
+
+const all = (renderer: ReactTestRenderer, id: string) =>
+  renderer.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+const one = (renderer: ReactTestRenderer, id: string) => {
+  const found = all(renderer, id);
+  expect(found, id).toHaveLength(1);
+  return found[0]!;
+};
+/** A press, with the event React Native hands it. */
+const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
+const settle = (check: () => boolean) => act(() => until(check));
+/** Touch and hold a bubble, then choose in the system's sheet by the words on its button. */
+async function holdAndChoose(bubble: ReactTestInstance, label: string) {
+  await act(async () => {
+    bubble.props.onPressIn({ nativeEvent: {} });
+    bubble.props.onLongPress({ nativeEvent: {} });
+  });
+  const last = native.sheets.at(-1)!;
+  const index = last.options.options.indexOf(label);
+  expect(index, label).toBeGreaterThanOrEqual(0);
+  await act(async () => last.choose(index));
+}
+/** The order of the bubbles and the card down the chat. */
+const order = (renderer: ReactTestRenderer) =>
+  renderer.root
+    .findAll(
+      (node) =>
+        typeof node.type === "string" &&
+        ["turn-user", "turn-bot", "question-card"].includes(node.props.testID as string),
+    )
+    .map((node) => node.props.testID as string);
+/** Each field's keyboard appearance, by its test id. */
+const keyboards = (renderer: ReactTestRenderer, ids: string[]) =>
+  Object.fromEntries(
+    ids.map((id) => {
+      const fields = renderer.root.findAll(
+        (node: ReactTestInstance) =>
+          (node.type as unknown) === "TextInput" && node.props.testID === id,
+      );
+      expect(fields, id).toHaveLength(1);
+      return [id, fields[0]!.props.keyboardAppearance as unknown];
+    }),
+  );
+
+describe("a bot's question card in a chat on the engine", () => {
+  it("the composer's field and a question card's own answer take the appearance, and follow it while open", async () => {
+    const { renderer, appearance } = await asked();
+    const ids = ["composer-field", "question-own"];
+    expect(keyboards(renderer, ids)).toEqual({
+      "composer-field": "light",
+      "question-own": "light",
+    });
+    await appearance("dark");
+    expect(keyboards(renderer, ids)).toEqual({
+      "composer-field": "dark",
+      "question-own": "dark",
+    });
+  });
+
+  it("a hold on a message above the card offers the message's actions, no Reply, and leaves the card as it is", async () => {
+    const { chat, renderer, transcript } = await asked();
+    expect(order(renderer)).toEqual(["turn-user", "turn-bot", "turn-user", "question-card"]);
+    await holdAndChoose(one(renderer, "turn-bot"), "Cancel");
+    const sheet = native.sheets.at(-1)!.options;
+    // The engine's messages keep no reply's reference: no Reply (#2467). The engine keeps
+    // reactions, so React is offered.
+    expect(sheet.options.filter((_, i) => i !== sheet.cancelButtonIndex)).toEqual([
+      "React",
+      "Copy",
+      "Select Text",
+    ]);
+    expect(all(renderer, "question-card")).toHaveLength(1);
+    expect(transcript().questions[0]).toMatchObject({ status: "pending", submitting: false });
+    expect(one(renderer, "question-option-A").props.accessibilityState).toMatchObject({
+      selected: false,
+      disabled: false,
+    });
+    await act(() => sleep(20));
+    expect(chat.sent("request.answer")).toEqual([]);
+  });
+
+  it("files sent while the question is open go with their message, which waits queued behind the turn until the card is answered, then runs", async () => {
+    const { chat, renderer, transcript, pickers } = await asked();
+    await act(async () => one(renderer, "composer-field").props.onChangeText("Take these too"));
+    pickers.next = {
+      status: "picked",
+      files: [{ uri: NOTES_URI, name: "notes.txt", mimeType: "text/plain", bytes: NOTES.length }],
+    };
+    await press(one(renderer, "attach"));
+    const files = native.sheets.at(-1)!.options.options.indexOf("Files");
+    expect(files).toBeGreaterThanOrEqual(0);
+    await act(async () => {
+      native.sheets.at(-1)!.choose(files);
+      await sleep(0);
+    });
+    expect(pickers.asked).toEqual(["files"]);
+    await press(one(renderer, "send"));
+    // The engine has the message and its file at once, and keeps it queued behind the turn
+    // that asks: the row says Queued, with its file under it and Cancel.
+    await settle(() => transcript().outbox[0]?.status === "queued");
+    expect(chat.sent("message.send")).toHaveLength(3);
+    expect(chat.sent("message.send")[2]).toMatchObject({ text: "Take these too" });
+    expect((chat.sent("message.send")[2] as { files?: unknown[] }).files).toHaveLength(1);
+    expect(one(renderer, "outgoing-waiting").props.accessibilityLabel).toBe(
+      "Take these too, Queued",
+    );
+    expect(
+      one(renderer, "outgoing").findAll((node) => node.type === ("SentFiles" as never)),
+    ).toHaveLength(1);
+    expect(all(renderer, "outgoing-cancelQueued")).toHaveLength(1);
+    // Answered, the asking turn ends and the queued message runs, with its file.
+    await press(one(renderer, "question-option-B"));
+    expect(chat.sent("request.answer")).toHaveLength(1);
+    await settle(
+      () => transcript().runs.length === 3 && transcript().runs[2]!.state === "completed",
+    );
+    const persons = chat.me.client.record(chat.key)!.messages.filter((m) => m.role === "person");
+    expect(persons.map((message) => [message.text, message.files.length])).toEqual([
+      [ASK, 0],
+      [PICK, 0],
+      ["Take these too", 1],
+    ]);
+    expect(transcript().outbox).toEqual([]);
+  });
+});
