@@ -31,6 +31,7 @@ export const JOBS: readonly (readonly string[])[] = [
   ],
   [
     "F-562:", // 2, on one run
+    "on iPhone, Search opens", // new, not timed yet, in the job's pairing after F-562
     "F-243:", // the long-message case split from F-063 F-065
     "F-020 F-323:", // 16 (9 to 20)
     "F-002:", // new, not timed yet
@@ -76,7 +77,7 @@ export const DUO_CHECKS = [
   "on the engine: F-622:",
   "on the engine: F-622 F-665:",
   "on the engine: F-622 F-668:",
-  "on the engine: F-622 F-693:",
+  "F-622 F-693:",
   "on the engine: F-666:",
   "on the engine: F-667:",
   "on the engine: F-675:",
@@ -167,6 +168,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-667:", // runs on an engine, with no gateway
   "on the engine: F-064:", // runs on an engine, with no gateway
   "on the engine: F-017:", // runs on an engine, with no gateway
+  "on the engine: F-017 jobs:", // runs on an engine, with no gateway
   "on the engine: on iPhone, the app switcher shows Home", // runs on an engine, with no gateway
   "on the engine: F-427:", // runs on an engine, with no gateway
   "on the engine: on iPhone, a bot's Tasks list", // runs on an engine, with no gateway
@@ -208,7 +210,6 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-675:", // runs on an engine, with no gateway
   "on the engine: F-252:", // runs on an engine, with no gateway
   "on the engine: F-235:", // runs on an engine, with no gateway
-  "on the engine: on iPhone, Search opens", // runs on an engine, with no gateway
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */
