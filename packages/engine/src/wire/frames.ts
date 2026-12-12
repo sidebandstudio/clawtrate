@@ -88,9 +88,18 @@ export interface Message {
   line: TaskLine | null;
   /** The emoji a person put on it, in the order they were added; empty for none. Never the bot's. */
   reactions: string[];
+  /**
+   * The id of the command whose `message.sent` event wrote it, for a message a client sent; null
+   * for every other message: a bot's, a system line, a check-in's, an imported one, one the engine
+   * wrote by itself and one a bot's agent sent with `message_bot`.
+   */
+  commandId: string | null;
   createdAt: number;
   ordinal: number;
 }
+
+/** A message's `commandId` is at most this long, as a command's id is; a client drops a longer one. */
+export const MAX_MESSAGE_COMMAND_ID_CHARS = 256;
 
 /** A reaction is at most this many bytes in UTF-8. */
 export const MAX_REACTION_BYTES = 64;

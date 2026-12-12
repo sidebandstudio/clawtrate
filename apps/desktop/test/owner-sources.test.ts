@@ -84,7 +84,6 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/computer-node.ts:REFERENCES": "static, the contract's four window fields",
   "packages/core/src/computer-node.ts:NUMBERS": "static, the four coordinate fields",
   "packages/core/src/computer-node.ts:COUNTS": "static, the four whole-number fields",
-  "apps/desktop/src/main/computer.ts:PILL_FADE": "static, the pill's four fade steps",
   "packages/core/src/node/computer-hands.ts:helperHands>listeners":
     "who is told of the helper's end: the one running node, removed when it stops",
   "packages/core/src/node/computer-hands.ts:helperHands>waitingOn":
@@ -163,7 +162,6 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/scopes.ts:INTERACTIVE_SCOPES": "static, four scopes",
   "packages/core/src/scopes.ts:ADMIN_SCOPES": "static, five scopes",
   "packages/core/src/scopes.ts:FULL_SCOPES": "static, six scopes",
-  "apps/desktop/src/main/secret-box.ts:RECOVERY_BUTTONS": "static, two button labels",
   "packages/core/src/accounts-engine.ts:CERTAIN_REFUSALS": "static, seven error codes",
   "packages/core/src/accounts.ts:KIND_RECORDS": "static, the four kinds Clawtrate records",
   "packages/core/src/accounts.ts:SIGN_IN_BILLING":
