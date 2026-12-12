@@ -13,6 +13,10 @@ import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { TaskInfo } from "../src/screens/TaskInfo.tsx";
 import { themeFor, ThemeContext } from "../src/theme/index.ts";
 
+const sheets = vi.hoisted(
+  () => [] as Array<{ options: string[]; choose: (index: number) => void }>,
+);
+
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
   View: "View",
@@ -22,6 +26,13 @@ vi.mock("react-native", async () => ({
   Pressable: "Pressable",
   TextInput: "TextInput",
   ActivityIndicator: "ActivityIndicator",
+  ActionSheetIOS: {
+    showActionSheetWithOptions: (
+      { options }: { options: string[] },
+      choose: (index: number) => void,
+    ) => sheets.push({ options, choose }),
+    dismissActionSheet: () => {},
+  },
   Keyboard: {
     dismiss: () => {},
     addListener: () => ({ remove: () => {} }),
@@ -67,6 +78,7 @@ const drawn: ReactTestRenderer[] = [];
 
 afterEach(() => {
   for (const renderer of drawn.splice(0)) act(() => renderer.unmount());
+  sheets.length = 0;
 });
 
 async function draw(
@@ -74,6 +86,7 @@ async function draw(
   listTaskFiles: () => Promise<unknown>,
   engine: boolean,
   shown = state,
+  transcript?: unknown,
 ) {
   const send = vi.fn(async (command: BridgeCommand) => {
     if (command.type === "listTaskFiles") return listTaskFiles();
@@ -101,7 +114,7 @@ async function draw(
             opened: stamp,
             task: { ...task, status: "idle", updatedAt: 1, preview: null, unread: false },
             bot: BOT,
-            transcript: undefined,
+            transcript,
             onClose: () => {},
             left: 0,
             onPreviewChat: undefined,
@@ -171,6 +184,82 @@ describe("Task details", () => {
     expect(texts(renderer)).not.toContain("Checking…");
     // The bot's own folder is still there: the engine answers it.
     expect(texts(renderer)).toContain("Ada's workspace");
+  });
+
+  const listed = (files: Array<{ name: string; updatedAt: number }>) => () =>
+    Promise.resolve({
+      key: TASK.key,
+      files: files.map((file) => ({
+        ...file,
+        path: file.name,
+        workspacePath: file.name,
+        kind: "modified",
+        missing: false,
+        size: 45,
+      })),
+      omitted: 0,
+      checkedAt: 2,
+    });
+  const fileRows = (renderer: ReactTestRenderer) =>
+    byId(renderer, "task-file-row").map((row) => row.props.accessibilityLabel as string);
+
+  it("F-446: with no files, shows only No files yet and the workspace, with no sort, Refresh or Checked line (#2432)", async () => {
+    const renderer = await draw(TASK, listed([]), false);
+    expect(texts(renderer)).toContain("No files yet");
+    expect(texts(renderer)).toContain("Ada's workspace");
+    expect(buttons(renderer).some((label) => label?.startsWith("Sort"))).toBe(false);
+    expect(buttons(renderer)).not.toContain("Refresh");
+    expect(texts(renderer).some((text) => /Checked|Checking/.test(text))).toBe(false);
+  });
+
+  it("F-448: with no files, still offers Refresh once commands ran since the check (#2432)", async () => {
+    const commanded = {
+      items: [],
+      runs: [
+        {
+          steps: [
+            { kind: "tool", toolName: "exec", commandBearing: true, startedAt: 3, endedAt: 4 },
+          ],
+        },
+      ],
+    };
+    const renderer = await draw(TASK, listed([]), false, state, commanded);
+    expect(texts(renderer)).toContain("Commands ran since then. Refresh to see what they changed.");
+    expect(buttons(renderer)).toContain("Refresh");
+    expect(buttons(renderer).some((label) => label?.startsWith("Sort"))).toBe(false);
+  });
+
+  it("F-446: with files, Sort says its order and its menu sorts by name and back by modified time (#2432)", async () => {
+    const renderer = await draw(
+      TASK,
+      listed([
+        { name: "a.txt", updatedAt: 1 },
+        { name: "z.txt", updatedAt: 5 },
+      ]),
+      false,
+    );
+    expect(buttons(renderer)).toContain("Refresh");
+    expect(fileRows(renderer).join()).toMatch(/^z\.txt.*,a\.txt/);
+    const choose = async (option: string) => {
+      const sort = renderer.root.find(
+        (node) =>
+          (node.type as unknown) === "Pressable" &&
+          String(node.props.accessibilityLabel).startsWith("Sort: "),
+      );
+      await act(async () => sort.props.onPress());
+      const sheet = sheets.at(-1)!;
+      expect(sheet.options).toEqual(["Name", "Modified, newest first", "Cancel"]);
+      await act(async () => sheet.choose(sheet.options.indexOf(option)));
+    };
+    expect(buttons(renderer)).toContain("Sort: Modified, newest first");
+    await choose("Name");
+    expect(buttons(renderer)).toContain("Sort: Name");
+    expect(fileRows(renderer).join()).toMatch(/^a\.txt.*,z\.txt/);
+    await choose("Cancel");
+    expect(fileRows(renderer).join()).toMatch(/^a\.txt.*,z\.txt/);
+    await choose("Modified, newest first");
+    expect(buttons(renderer)).toContain("Sort: Modified, newest first");
+    expect(fileRows(renderer).join()).toMatch(/^z\.txt.*,a\.txt/);
   });
 
   it.each([true, false])(
