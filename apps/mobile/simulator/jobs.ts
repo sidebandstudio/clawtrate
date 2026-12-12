@@ -37,7 +37,6 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-002:", // new, not timed yet
     "F-044 F-045:", // pairs with write and runs one turn
     "F-045:", // pairs with write to change a task's fast mode
-    "F-059:", // reads the task back after two turns
   ],
   [
     "F-507: on iPhone, a device without a camera", // no-camera and paste field
@@ -62,7 +61,6 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-252: on iPhone, a bot's routines", // with the job's read pairing
     "F-252: on iPhone, Next run",
     "F-034 F-035 F-472 F-520 F-627:",
-    "F-660 F-661:",
   ],
   [
     "F-520:", // pairs with write and checks both first runs
@@ -74,7 +72,6 @@ export const JOBS: readonly (readonly string[])[] = [
   ],
   [
     "F-070 F-071:", // new, not timed yet
-    "F-071:",
     "F-235:", // new, not timed yet, pairs through a relay that answers usage.status
   ],
 ];
@@ -147,12 +144,10 @@ export const OWN_START: readonly string[] = [
   "F-266 F-624:", // pairs with write and checks the shared and device-only arrangements
   "F-044 F-045:", // pairs with write at a protected address of its own
   "F-045:", // pairs with write to change a task's fast mode
-  "F-660 F-661:", // pairs, requests admin and changes the scripted computer's sign-in
   "F-037 F-038:", // pairs and requests admin from the profile
   "F-351:", // pairs and requests admin before running a routine
   "F-035:", // pairs with write to open New bot
   "F-520:", // pairs with write and requests admin
-  "F-059:", // pairs with write at a protected address of its own
   "F-034 F-035 F-472 F-520 F-627:", // pairs with write and requests admin
   "F-068 F-073 F-097 F-106:", // pairs with write at a protected address of its own
   "F-670 F-671:", // pairs with write to paste and send a task's link
@@ -161,7 +156,6 @@ export const OWN_START: readonly string[] = [
   "F-648:", // pairs with write at a protected address of its own
   "F-067 F-243 F-260 F-283:", // pairs with write at a protected address of its own
   "F-070 F-071:", // pairs with write at a protected address of its own
-  "F-071:", // pairs with write to attach a library skill
   "on the engine: on iPhone, Home lists", // runs on an engine, with no gateway
   "on the engine: hidden controls:", // runs on an engine, with no gateway
   "on the engine: joins by a setup code:", // runs on an engine, with no gateway
