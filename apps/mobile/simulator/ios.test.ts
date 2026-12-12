@@ -332,46 +332,6 @@ async function gatewayTask(botId: string, label: string): Promise<{ key: string;
   return { key, title };
 }
 
-/** How long a bot's first run in a job may take on the gateway, with nothing waiting for it. */
-const FIRST_RUN_S = 600;
-/** The bots that have run in this job. */
-const ran = new Set<string>();
-/**
- * A bot's first run in this job, on the gateway and to its end, in a task of its own: the gateway
- * loads what that bot's runs need first, and on a busy hosted runner a run stood at "Gathering
- * context" for three minutes before its model was asked. Its time is said in the run's report.
- */
-async function firstRun(
-  botId: string,
-  annotate: (message: string, type?: string) => Promise<unknown>,
-) {
-  if (ran.has(botId)) return;
-  const { key } = await gatewayTask(botId, "First run");
-  const started = Date.now();
-  try {
-    await openclaw([
-      "agent",
-      "--agent",
-      botId,
-      "--session-key",
-      key,
-      "--message",
-      "Hello",
-      "--thinking",
-      "low",
-      "--timeout",
-      String(FIRST_RUN_S),
-      "--json",
-    ]);
-  } finally {
-    await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
-  }
-  ran.add(botId);
-  await annotate(
-    `${botId}'s first run on the gateway took ${Math.round((Date.now() - started) / 1000)} s, the command and its task included.`,
-  );
-}
-
 /** `bot`'s working avatar on Home, if `shown` has one: an `avatar-working` in the bot's row. */
 function workingAvatar(shown: Awaited<ReturnType<typeof layout>>, bot: string) {
   const row = shown.get(`bot-${bot}`)?.[0];
@@ -3991,149 +3951,6 @@ describe("the iOS app", () => {
     },
   );
 
-  it("F-119 F-121 F-122 F-123 F-124 F-440: on iPhone, a Messaged card opens to the exchange and collapses in place; touch and hold copies the message, and after reopening, Back from the recipient's task or its deletion returns to the open card", async ({
-    annotate,
-  }) => {
-    await firstRun("pip", annotate);
-    await firstRun("marlow", annotate);
-    const { key } = await gatewayTask("pip", "Messaged check");
-    // The task of Marlow's the message goes to: one the gateway can delete, as it can't a main task.
-    const there = await gatewayTask("marlow", "Messaged here");
-    // Pip messages it, and Marlow replies in the same call (the scripted model's `#message`).
-    const sent = "#reply Could you look over the plan?";
-    const reply = "Happy to help. The plan looks sound; I would leave half an hour earlier.";
-    const card = { id: "messaged-toggle", text: lit(`Messaged Marlow: ${sent} Replied.`) };
-    const body = { id: "messaged-body" };
-    const sentText = { id: "messaged-sent", text: lit(sent) };
-    const replyText = { id: "messaged-reply", text: lit(reply) };
-    // Maestro counts Open as shown while the transcript's lower edge cuts it off, and then taps the
-    // read-only bar below it (#1961), so Open is tapped once it is wholly in the transcript.
-    const openButton = /^Open this message in Marlow's task$/;
-    try {
-      await gatewayCall("chat.send", {
-        sessionKey: key,
-        message: `#message ${there.key}`,
-        idempotencyKey: `ios-messaged-${Date.now().toString(36)}`,
-      });
-      await until(
-        "the check's run to end",
-        async () => {
-          const row = (await sessions()).find((each) => each.key === key);
-          return row && !row.hasActiveRun && row.status !== "running" ? row : null;
-        },
-        // As long as a `#message` run may take: `SAME_CALL_RUN_MS` in tools/dev-gateway's scenarios.
-        300_000,
-      );
-      // Leave more transcript below the exchange than fits on screen, so a jump to the end is visible.
-      await inject(
-        key,
-        Array.from({ length: 20 }, (_, i) => `Stop ${i + 1} on the route.`).join("\n\n"),
-      );
-      await steps("messaged-card", [
-        ...openBotTasks("pip"),
-        waitFor({ id: `task-${lit(key)}` }, 60_000),
-        tap({ id: `task-${lit(key)}` }),
-        // History can arrive after the chat opens. Start the search above the card, even if
-        // the phone is already showing the later route note at the bottom.
-        waitFor({ id: "turn-bot" }, 60_000),
-        scrollTo({ id: "task-line" }, "UP", TRANSCRIPT_SCROLL_MS),
-        still,
-        ...scrollToChat({ id: "run-line", text: ".*actions?.*" }, "DOWN", TRANSCRIPT_SCROLL_MS),
-        tap({ id: "run-line", text: ".*actions?.*" }),
-        scrollTo(card, "DOWN", TRANSCRIPT_SCROLL_MS),
-        still,
-        see({ id: "jump-to-latest" }),
-        notSee(body),
-      ]);
-      // The user's directive above the toggle and Pip's final answer below it are transcript
-      // anchors. Maestro reads their bounds in screen points, including any scroll offset.
-      const box = (shown: Awaited<ReturnType<typeof layout>>, id: string) => {
-        // iOS can expose both a paragraph and its nested text with the same label and frame.
-        const first = shown.get(id)?.[0];
-        expect(first, id).toBeDefined();
-        return first!;
-      };
-      const answer = "Marlow replied:";
-      const closed = await layout(answer);
-      await shoot("messaged-closed");
-      expect(box(closed, "turn-user").y2).toBeLessThanOrEqual(box(closed, card.id).y1);
-      expect(box(closed, card.id).y2).toBeLessThanOrEqual(box(closed, answer).y1);
-      // F-440: a placeholder, read back first, makes a Copy that did nothing fail the check.
-      setPasteboard("messaged-hold", "Clawtrate messaged check: before Copy message");
-      await steps("messaged-hold", [
-        { longPressOn: card },
-        waitFor("Copy message", 10_000),
-        see("Copy raw"),
-        tap("Copy message"),
-        waitGone("Copy message", 10_000),
-      ]);
-      expect(pasteboard()).toBe(sent);
-      await steps("messaged-open", [tap(card), waitFor(replyText, 10_000), see(sentText), still]);
-      const open = await layout();
-      await shoot("messaged-open");
-      for (const id of ["turn-user", card.id]) expect(box(open, id)).toEqual(box(closed, id));
-      // No scroll or navigation between these taps: compare the same three native elements.
-      await steps("messaged-reclose", [
-        tap(card),
-        waitGone(body, 10_000),
-        notSee(sentText),
-        notSee(replyText),
-        see(card),
-        still,
-      ]);
-      const reclosed = await layout(answer);
-      await shoot("messaged-reclosed");
-      for (const id of ["turn-user", card.id, answer])
-        expect(box(reclosed, id)).toEqual(box(closed, id));
-      await annotate(
-        `After collapse, the prompt, Messaged row and answer returned to y = ${["turn-user", card.id, answer].map((id) => box(reclosed, id).y1).join(", ")} points.`,
-      );
-      await steps("messaged-recipient-scroll", [
-        tap(card),
-        waitFor(replyText, 10_000),
-        see(sentText),
-        ...scrollToChat({ id: "messaged-open" }, "DOWN"),
-      ]);
-      await steps("messaged-recipient", [
-        await transcriptLinkTap(openButton),
-        // Marlow's task, at the Message from Pip card of the run this message started, open.
-        waitFor({ id: "messaged-toggle", text: "Message from Pip: .*" }, 60_000),
-        still,
-        see({ id: "messaged-sent" }),
-      ]);
-      await shoot("messaged-recipient");
-      await steps("messaged-back-scroll", [
-        tap({ id: "back" }),
-        waitFor(card, 20_000),
-        see({ id: "messaged-reply" }),
-        ...scrollToChat({ id: "messaged-open" }, "DOWN"),
-      ]);
-      await steps("messaged-back", [
-        await transcriptLinkTap(openButton),
-        waitFor({ id: "messaged-toggle", text: "Message from Pip: .*" }, 60_000),
-        still,
-      ]);
-      // Marlow's task deleted on the gateway while it shows: the phone goes back to Pip's chat,
-      // the card still open.
-      await gatewayCall("sessions.delete", { key: there.key, deleteTranscript: true });
-      await steps("messaged-gone", [
-        waitFor(card, 60_000),
-        see({ id: "messaged-reply" }),
-        notSee({ id: "messaged-toggle", text: "Message from Pip: .*" }),
-      ]);
-      await shoot("messaged-gone");
-      await steps("messaged-home", [
-        tap({ id: "back" }),
-        waitFor({ id: "bot-tasks-pip" }, 20_000),
-        ...backToBots(),
-        waitFor({ id: "home" }, 20_000),
-      ]);
-    } finally {
-      for (const each of [key, there.key])
-        await gatewayCall("sessions.delete", { key: each, deleteTranscript: true }).catch(() => {});
-    }
-  });
-
   it(
     "on the engine: F-125 F-440: on iPhone, another bot's message shows in the task it started as Message from that bot, never as yours, opens to the message and collapses in place, and touch and hold copies it",
     { tags: ["engine"] },
@@ -4235,6 +4052,166 @@ describe("the iOS app", () => {
         launch({ engine: true });
         await steps("engine-message-from-ax5", [...open(true), notSee({ id: "turn-user" })]);
         await shoot("engine-message-from-ax5", "dark");
+      } finally {
+        textSize("large");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
+    "on the engine: F-119 F-121 F-122 F-124 F-440: on iPhone, a Messaged card says the conversation is in the recipient's task and collapses in place; touch and hold copies its Raw, Open in goes to the task the message started, and Back from that task or its deletion returns to the open card",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const names = ["Bunting", "Tern"];
+      onTestFinished(() => engineRemoveBots(url, credential, names));
+      const [bunting] = await engineBots(url, credential, names);
+      // Bunting's agent messages Tern with the engine's `message_bot`, which starts Tern's task.
+      const sent = await engineMessagedBot(url, credential, bunting!, "Tern");
+      // The engine's record: Bunting's call started exactly the task Tern's message is in, and
+      // that message is Bunting's, from the task whose turn made the call.
+      expect(sent.opens).toEqual([sent.there]);
+      expect(sent.received).toEqual([
+        { text: ENGINE_PASSED, senderId: bunting, fromTask: sent.key, sender: "bot" },
+      ]);
+      const [first] = ENGINE_PASSED.split("\n") as [string];
+      // The engine keeps no message text or reply on the call: the card says Sent, and nothing more.
+      const card = { id: "messaged-toggle", text: lit("Messaged Tern. Sent.") };
+      const body = { id: "messaged-body" };
+      const line = { id: "messaged-note", text: lit("The conversation is in Tern's task.") };
+      const openIn = { id: "messaged-open", text: lit("Open this message in Tern's task") };
+      const openButton = /^Open this message in Tern's task$/;
+      const received = {
+        id: "messaged-toggle",
+        text: lit(`Message from Bunting: ${first} Completed.`),
+      };
+      const toCard: Step[] = [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${bunting}` }, 60_000),
+        ...openBotTasks(bunting!),
+        waitFor({ id: `task-${lit(sent.key)}` }, 60_000),
+        tap({ id: `task-${lit(sent.key)}` }),
+        waitFor({ id: "transcript" }, 60_000),
+        ...scrollToChat({ id: "run-line", text: ".*actions?.*" }, "DOWN", TRANSCRIPT_SCROLL_MS),
+        tap({ id: "run-line", text: ".*actions?.*" }),
+        ...scrollToChat(card, "DOWN", TRANSCRIPT_SCROLL_MS),
+      ];
+      const box = (shown: Awaited<ReturnType<typeof layout>>, id: string) => {
+        const found = shown.get(id)?.[0];
+        expect(found, id).toBeDefined();
+        return found!;
+      };
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-messaged-card", [
+          ...toCard,
+          see({ id: "messaged-who", text: "Messaged.*Tern" }),
+          notSee(body),
+        ]);
+        const closed = await layout();
+        await shoot("engine-messaged-closed", "dark");
+        // F-440: the engine kept no message text, so touch and hold offers Copy raw alone. A
+        // placeholder, read back first, makes a Copy that did nothing fail the check.
+        setPasteboard("engine-messaged-hold", "Clawtrate engine check: before Copy raw");
+        await steps("engine-messaged-hold", [
+          { longPressOn: card },
+          waitFor("Copy raw", 10_000),
+          notSee("Copy message"),
+          tap("Copy raw"),
+          waitGone("Copy raw", 10_000),
+        ]);
+        const raw = pasteboard();
+        expect(raw).toContain("clawtrate: message_bot");
+        expect(raw).toContain(`Recipient task: ${sent.there}`);
+        await steps("engine-messaged-open", [
+          tap(card),
+          waitFor(body, 10_000),
+          see(line),
+          see(openIn),
+          notSee({ id: "messaged-sent" }),
+          notSee(lit("This call's record has no message text.")),
+          still,
+        ]);
+        await shoot("engine-messaged-open", "dark");
+        expect(box(await layout(), card.id)).toEqual(box(closed, card.id));
+        // No scroll or navigation between these taps: the card closes back to where it was.
+        await steps("engine-messaged-reclose", [
+          tap(card),
+          waitGone(body, 10_000),
+          notSee(line),
+          see(card),
+          still,
+        ]);
+        const reclosed = await layout();
+        for (const id of ["turn-user", card.id]) expect(box(reclosed, id)).toEqual(box(closed, id));
+        // The opened card at the largest text size, for the desk, then back at the default size.
+        textSize("accessibility-extra-extra-extra-large");
+        launch({ engine: true });
+        // Taller than the screen: its top as it opens, then its foot.
+        await steps("engine-messaged-ax5-top", [
+          ...toCard,
+          tap(card),
+          waitFor(body, 10_000),
+          still,
+        ]);
+        await shoot("engine-messaged-open-ax5-top", "dark");
+        await steps("engine-messaged-ax5", [
+          // The opened card is taller than the room between the header and the composer, and
+          // Maestro counts what is behind the composer in view: from the chat's end, below the
+          // run's details, Open in is brought to the middle, its line above it.
+          { tapOn: { id: "jump-to-latest", optional: true } },
+          waitGone({ id: "jump-to-latest" }, 20_000),
+          {
+            scrollUntilVisible: {
+              element: openIn,
+              direction: "UP",
+              timeout: TRANSCRIPT_SCROLL_MS,
+              centerElement: true,
+            },
+          },
+          still,
+          see(line),
+          see(openIn),
+        ]);
+        await shoot("engine-messaged-open-ax5", "dark");
+        textSize("large");
+        launch({ engine: true });
+        await steps("engine-messaged-again", toCard);
+        await steps("engine-messaged-recipient-scroll", [
+          tap(card),
+          waitFor(line, 10_000),
+          ...scrollToChat(openIn, "DOWN"),
+        ]);
+        // Open in is found where it is now, once the card is open.
+        await steps("engine-messaged-recipient", [
+          await transcriptLinkTap(openButton),
+          // Tern's task the message started, at its Message from Bunting row.
+          waitFor(received, 60_000),
+          still,
+        ]);
+        await shoot("engine-messaged-recipient", "dark");
+        await steps("engine-messaged-back", [
+          tap({ id: "back" }),
+          // Bunting's task, the card still open.
+          waitFor(line, 20_000),
+          see(card),
+          ...scrollToChat(openIn, "DOWN"),
+        ]);
+        await shoot("engine-messaged-back", "dark");
+        await steps("engine-messaged-recipient-again", [
+          await transcriptLinkTap(openButton),
+          waitFor(received, 60_000),
+          still,
+        ]);
+        // Tern's task deleted on the engine while it shows: the phone goes back to Bunting's task,
+        // the card still open.
+        await engineCommand(url, credential, "task.delete", { taskId: sent.there });
+        await steps("engine-messaged-gone", [waitFor(line, 60_000), see(card), notSee(received)]);
+        await shoot("engine-messaged-gone", "dark");
       } finally {
         textSize("large");
         simctlOnce(["ui", env.device, "appearance", "light"]);

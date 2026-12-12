@@ -52,10 +52,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "on iPhone, long names:", // 16 (11 to 24)
     "F-535:",
   ],
-  [
-    "F-648:",
-    "F-119 F-121 F-122 F-123 F-124 F-440:", // new, not timed yet, pairs read-only first, after Pip's and Marlow's first runs
-  ],
+  ["F-648:"],
   // F-664 reads only Settings: the last job, which also runs every check no list names.
   ["F-664:"],
 ];
@@ -194,6 +191,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: on iPhone, Search opens", // runs on an engine, with no gateway
   "on the engine: F-351:", // runs on an engine, with no gateway
   "on the engine: F-125 F-440:", // runs on an engine, with no gateway
+  "on the engine: F-119 F-121 F-122 F-124 F-440:", // runs on an engine, with no gateway
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */
