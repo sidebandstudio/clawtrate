@@ -113,7 +113,7 @@ describe("the iOS job lists", () => {
         expect.stringMatching(/^on the engine: F-666:/),
         expect.stringMatching(/^on the engine: F-667:/),
       ];
-      const sample = expect.stringMatching(/^F-675:/);
+      const sample = expect.stringMatching(/^on the engine: F-675:/);
       const firstRun = expect.stringMatching(/^on the engine: F-684:/);
       const nameValue = expect.stringMatching(/^on the engine: F-685:/);
       const lists = expect.stringMatching(/^on the engine: F-686:/);
@@ -362,13 +362,13 @@ describe("the pattern for one check, by the start of its title (#1198)", () => {
       const [one, none, several] = await Promise.all([
         run("F-519:"),
         run("Gone:"),
-        run("F-043: on iPhone"),
+        run("on the engine: F-115:"),
       ]);
       expect(one).toMatchObject({ code: 0, stdout: `${checkPattern("F-519:", titles)}\n` });
       expect(none).toMatchObject({ code: 1, stdout: "" });
       expect(none.stderr).toContain(`"Gone:" starts no iOS check's title`);
       expect(several).toMatchObject({ code: 1, stdout: "" });
-      expect(several.stderr).toContain(`"F-043: on iPhone" starts 2 iOS checks' titles`);
+      expect(several.stderr).toContain(`"on the engine: F-115:" starts 2 iOS checks' titles`);
     },
     LISTING,
   );
