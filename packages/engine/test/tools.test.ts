@@ -1291,7 +1291,9 @@ describe("tools for agents", () => {
     for (const resolve of e.held.splice(1)) resolve();
     calls.push(...(await Promise.all(waiting)), await call("start_task", { message: "Last" }));
     const overLimit = await call("start_task", { message: "One too many" });
-    expect([...refused, overLimit]).toEqual(Array.from({ length: 5 }, () => ({ error: true, links: [] })));
+    expect([...refused, overLimit]).toEqual(
+      Array.from({ length: 5 }, () => ({ error: true, links: [] })),
+    );
 
     const started = calls.map((each) => {
       expect(each.error).toBe(false);
