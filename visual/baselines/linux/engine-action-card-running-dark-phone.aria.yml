@@ -1,0 +1,37 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:39 PM
+    - paragraph: Read your instructions
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - group:
+      - text: Ran cat cat AGENTS.md Call made
+      - tablist "Detail view":
+        - tab "Readable" [selected]
+        - tab "Raw"
+      - tabpanel "Readable":
+        - term: Command
+        - definition: cat AGENTS.md
+        - term: Runs on
+        - definition: this Mac
+        - paragraph: The call returned. Its result does not say whether the work was done.
+        - paragraph: Output
+        - button "Copy output"
+        - text: "# Otto Keep the disks under 80% full."
+    - paragraph: Your instructions say to keep the disks under 80% full.
+    - group "Otto, thinking.": Thinking · 1 action
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Stop Otto"
+  - button "Request a steer" [disabled]
+  - status: Otto is working
+- status
