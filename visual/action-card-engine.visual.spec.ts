@@ -138,7 +138,9 @@ const transcript = (page: Page) => page.getByTestId("transcript");
 
 /** The command's card, opened where it is, on Readable. */
 async function opened(page: Page) {
-  const card = transcript(page).locator("details.card.action", { hasText: COMMAND });
+  const card = transcript(page)
+    .locator("details.card.action")
+    .filter({ has: page.locator(`:scope > summary[aria-label*="${COMMAND}"]`) });
   await card.locator(":scope > summary").click();
   await expect(card.getByRole("tab", { name: "Readable" })).toHaveAttribute(
     "aria-selected",
