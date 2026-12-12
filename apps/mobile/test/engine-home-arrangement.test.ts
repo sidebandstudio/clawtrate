@@ -1,0 +1,399 @@
+// Home's arrangement on iPhone on the engine (#2379 item 58), rendered over a real engine in this
+// process (fixtures/engine-chat.ts) whose bots Otto and Pip have a task each. The engine keeps no
+// arrangement: this iPhone keeps Hide, Unhide, the order and sections, per engine ID, and says so
+// ("This device only"), in the sheets and in VoiceOver's actions. A swipe shows Hide alone. A bot
+// is never pinned on the engine: no Pin or Unpin in the sheet, the swipe or VoiceOver. Hidden bots
+// stay reachable when every bot is hidden; the arrangement holds over a reload and stays with its
+// engine when another has a bot of the same ID; and nothing of it is asked of the engine.
+// Every name is invented.
+
+import { createElement } from "react";
+import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { bot } from "../../../packages/engine-client/test/engine.ts";
+import type * as StripModule from "../src/components/Strip.tsx";
+import { createArrangements, type Arrangements } from "../src/arrangements.ts";
+import { BOT_ACTION_WORDS as W } from "../src/presentation/bot-actions.ts";
+import { Home } from "../src/screens/Home.tsx";
+import { drawOver, engineChat, type EngineChat } from "./fixtures/engine-chat.ts";
+import { sleep } from "./fixtures/waits.ts";
+
+type Sheet = {
+  options: { title?: string; message?: string; options: string[]; cancelButtonIndex?: number };
+  choose: (index: number) => void;
+};
+/** A touch as React Native's responder reports it. */
+type Touch = { nativeEvent: { pageX: number; pageY: number; timestamp: number } };
+type Handlers = {
+  onStartShouldSetResponderCapture: (touch: Touch) => boolean;
+  onMoveShouldSetResponder: (touch: Touch) => boolean;
+  onResponderGrant: (touch: Touch) => void;
+  onResponderMove: (touch: Touch) => void;
+  onResponderRelease: (touch: Touch) => void;
+};
+const touch = (pageX: number, pageY: number, timestamp: number): Touch => ({
+  nativeEvent: { pageX, pageY, timestamp },
+});
+const native = vi.hoisted(() => ({
+  window: { width: 390, height: 844, fontScale: 1, scale: 3 },
+  announced: [] as string[],
+  copied: [] as string[],
+  sheets: [] as Sheet[],
+  /** Times the app put an open sheet away. */
+  dismissed: 0,
+  reduceMotion: false,
+  /** What moved a swiped row: set at once, or a spring. */
+  moves: [] as Array<{ how: "set" | "spring"; to: number }>,
+  /** Where Home's list was asked to scroll. */
+  scrolls: [] as Array<{ index: number; viewPosition?: number }>,
+}));
+
+vi.mock("react-native", async () => {
+  const { createElement, forwardRef } = await import("react");
+  class Value {
+    value: number;
+    constructor(value: number) {
+      this.value = value;
+    }
+    setValue(to: number) {
+      this.value = to;
+      native.moves.push({ how: "set", to });
+    }
+  }
+  return {
+    FlatList: (await import("./flat-list-native.ts")).FlatList,
+    View: "View",
+    Text: "Text",
+    ScrollView: "ScrollView",
+    Pressable: "Pressable",
+    RefreshControl: "RefreshControl",
+    Modal: "Modal",
+    TextInput: forwardRef<unknown, object>((props, ref) =>
+      createElement("TextInput", { ...props, ref }),
+    ),
+    useWindowDimensions: () => native.window,
+    Animated: {
+      View: "Animated.View",
+      Value,
+      spring: (value: Value, config: { toValue: number }) => ({
+        start: () => {
+          value.value = config.toValue;
+          native.moves.push({ how: "spring", to: config.toValue });
+        },
+      }),
+    },
+    ActionSheetIOS: {
+      showActionSheetWithOptions: (options: Sheet["options"], choose: Sheet["choose"]) =>
+        native.sheets.push({ options, choose }),
+      dismissActionSheet: () => void (native.dismissed += 1),
+    },
+    Alert: { alert: () => {} },
+    StyleSheet: { hairlineWidth: 0.5 },
+    AccessibilityInfo: {
+      announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
+      addEventListener: () => ({ remove: () => {} }),
+      isReduceMotionEnabled: async () => native.reduceMotion,
+    },
+    AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+  };
+});
+vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
+vi.mock("expo-clipboard", () => ({
+  setStringAsync: async (text: string) => !!native.copied.push(text),
+}));
+vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
+vi.mock("../src/components/Strip.tsx", async (load) => ({
+  ...(await load<typeof StripModule>()),
+  StatusStrip: "StatusStrip",
+}));
+vi.mock("../src/host/index.ts", () => ({
+  createIosHost: () => {
+    throw new Error("the unit tests start no iOS host");
+  },
+}));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+beforeEach(() => {
+  native.announced = [];
+  native.copied = [];
+  native.sheets = [];
+  native.dismissed = 0;
+  native.reduceMotion = false;
+  native.moves = [];
+  native.scrolls = [];
+});
+
+/** Where this iPhone keeps its arrangements, in memory; a reload reads it again. */
+function settings() {
+  const data = new Map<string, string>();
+  return {
+    get: (key: string) => data.get(key) ?? null,
+    set: (k: string, v: string) => void data.set(k, v),
+  };
+}
+type Store = ReturnType<typeof settings>;
+
+/** An engine with Otto and Pip, a task each. */
+async function engineWithBots() {
+  const chat = await engineChat([]);
+  const pip = await bot(chat.me, "Pip", "Plans the week.");
+  await chat.session.apply({ type: "newTask", botId: pip, label: "Plan" });
+  await settle(() => (chat.me.client.state.tasksByBot[pip]?.length ?? 0) > 0);
+  return chat;
+}
+
+type Drawn = { renderer: ReactTestRenderer; chat: EngineChat; arrangements: Arrangements };
+
+/** Home over `chat`'s engine, with this iPhone's arrangements read from `store`. */
+async function home(chat: EngineChat, store: Store = settings()): Promise<Drawn> {
+  const arrangements = createArrangements(store);
+  const renderer = await drawOver(
+    chat,
+    (state) =>
+      createElement(Home, {
+        state,
+        seen: {},
+        now: Date.now(),
+        kept: null,
+        onOpenBot: () => {},
+        onNewBot: () => {},
+        onProfile: () => {},
+        onNewTask: () => {},
+        onSettings: () => {},
+        onSearch: () => {},
+      }),
+    { runtime: chat.runtime({ arrangements } as never) },
+  );
+  return { renderer, chat, arrangements };
+}
+
+function textOf(node: ReactTestInstance | string): string {
+  return typeof node === "string" ? node : node.children.map(textOf).join("");
+}
+const all = (drawn: Drawn, id: string) =>
+  drawn.renderer.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+const one = (drawn: Drawn, id: string) => {
+  const found = all(drawn, id);
+  expect(found, id).toHaveLength(1);
+  return found[0]!;
+};
+const has = (drawn: Drawn, id: string) => all(drawn, id).length > 0;
+const button = (drawn: Drawn, label: string) =>
+  drawn.renderer.root.find(
+    (node) => (node.type as unknown) === "Pressable" && node.props.accessibilityLabel === label,
+  );
+/** Waits, a turn of React at a time so each update is drawn, until `check` passes. */
+async function settle(check: () => boolean) {
+  for (let left = 400; !check(); left -= 1) {
+    if (left <= 0) throw new Error("condition not met in time");
+    await act(() => sleep(10));
+  }
+}
+/** A press, with the event React Native hands it. */
+const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
+/** The bots Home shows as tiles and as rows. */
+const where = (drawn: Drawn) => {
+  const ids = (prefix: string) =>
+    drawn.renderer.root
+      .findAll(
+        (node) =>
+          (node.type as unknown) === "Pressable" &&
+          typeof node.props.testID === "string" &&
+          new RegExp(`^${prefix}-[a-z]+$`).test(node.props.testID),
+      )
+      .map((node) => (node.props.testID as string).slice(prefix.length + 1));
+  return { pinned: ids("pin"), rows: ids("bot") };
+};
+/** The engine's ID, which this iPhone keeps its arrangement under. */
+const engineId = (chat: EngineChat) => chat.me.client.state.connection.gatewayId!;
+/** What this iPhone keeps for the engine, read again from its store. */
+const kept = (drawn: Drawn) => drawn.arrangements.get(engineId(drawn.chat));
+/** Touch and hold a bot's row: the sheet it opened. */
+async function hold(drawn: Drawn, id: string): Promise<Sheet> {
+  const before = native.sheets.length;
+  await act(async () => {
+    const target = one(drawn, id);
+    target.props.onPressIn?.({ nativeEvent: {} });
+    target.props.onLongPress?.({ nativeEvent: {} });
+  });
+  expect(native.sheets.length).toBe(before + 1);
+  return native.sheets.at(-1)!;
+}
+const choose = (sheet: Sheet, words: string) =>
+  act(async () => {
+    const index = sheet.options.options.indexOf(words);
+    expect(index, words).toBeGreaterThanOrEqual(0);
+    sheet.choose(index);
+  });
+/** The swipeable wrapper around a bot's row: the element the responder's handlers are on. */
+const swipeOf = (drawn: Drawn, botId: string) =>
+  drawn.renderer.root.find(
+    (node) =>
+      (node.type as unknown) === "Animated.View" &&
+      node.findAll((inner) => inner.props.testID === `bot-${botId}`).length > 0,
+  );
+/** A sideways touch on a row, as the responder hears it. Whether the row took it. */
+async function swipe(drawn: Drawn, botId: string, dx: number, dy = 2): Promise<boolean> {
+  const handlers = swipeOf(drawn, botId).props as Handlers;
+  expect(handlers.onStartShouldSetResponderCapture(touch(300, 100, 0))).toBe(false);
+  if (!handlers.onMoveShouldSetResponder(touch(300 + dx, 100 + dy, 50))) return false;
+  await act(async () => {
+    handlers.onResponderGrant(touch(300 + dx, 100 + dy, 50));
+    handlers.onResponderMove(touch(300 + dx, 100 + dy, 100));
+    handlers.onResponderRelease(touch(300 + dx, 100 + dy, 150));
+  });
+  return true;
+}
+/** Nothing of the arrangement asked of the engine: no command and no frame. */
+function askedNothing(drawn: Drawn) {
+  expect(drawn.chat.commands.filter((command) => command.type === "changeSidebar")).toEqual([]);
+  const frames = drawn.chat.me.sockets
+    .flatMap((socket) => socket.sent)
+    .map((frame) => String(frame.kind ?? ""))
+    .filter((kind) => /sidebar|prefs|arrange/i.test(kind));
+  expect(frames).toEqual([]);
+}
+const editOrder = async (drawn: Drawn) => {
+  await press(one(drawn, "home-sort"));
+  const sheet = native.sheets.at(-1)!;
+  await choose(sheet, "Edit order");
+  return sheet;
+};
+const adjust = (drawn: Drawn, id: string, actionName: "increment" | "decrement") =>
+  act(async () =>
+    one(drawn, `order-handle-${id}`).props.onAccessibilityAction({ nativeEvent: { actionName } }),
+  );
+
+describe("Home's arrangement on the engine, kept on this iPhone", () => {
+  it("a bot's sheet offers Hide, Move and its section, said as this device's only, and never Pin", async () => {
+    const drawn = await home(await engineWithBots());
+    const sheet = await hold(drawn, "bot-otto");
+    expect(sheet.options.message).toBe(W.deviceOnly);
+    expect(sheet.options.options).toEqual([
+      "New task",
+      "Profile",
+      "Move to…",
+      "Move down",
+      "Copy link",
+      "Hide from sidebar",
+      "Cancel",
+    ]);
+    // VoiceOver has the same choices, each saying where it is kept.
+    expect(one(drawn, "bot-otto").props.accessibilityActions).toEqual([
+      { name: "new", label: "New task" },
+      { name: "profile", label: "Profile" },
+      { name: "section", label: "Move to…, this device only" },
+      { name: "move-down", label: "Move down, this device only" },
+      { name: "copy", label: "Copy link" },
+      { name: "hide", label: "Hide from sidebar, this device only" },
+    ]);
+    askedNothing(drawn);
+  });
+
+  it("a Pin VoiceOver is not offered is refused when it is made, and nothing is kept", async () => {
+    const drawn = await home(await engineWithBots());
+    const row = one(drawn, "bot-otto");
+    await act(async () => row.props.onAccessibilityAction({ nativeEvent: { actionName: "pin" } }));
+    await act(() => sleep(50));
+    expect(where(drawn)).toEqual({ pinned: [], rows: ["otto", "pip"] });
+    expect(kept(drawn)?.pins ?? []).toEqual([]);
+    askedNothing(drawn);
+  });
+
+  it("a swipe shows Hide alone, which hides the bot here", async () => {
+    const drawn = await home(await engineWithBots());
+    expect(await swipe(drawn, "otto", -120)).toBe(true);
+    expect(has(drawn, "swipe-pin-otto")).toBe(false);
+    expect(has(drawn, "swipe-unpin-otto")).toBe(false);
+    expect(textOf(one(drawn, "swipe-hide-otto"))).toBe("Hide");
+    await press(one(drawn, "swipe-hide-otto"));
+    await settle(() => kept(drawn)?.hidden.includes("otto") === true);
+    expect(where(drawn)).toEqual({ pinned: [], rows: ["pip"] });
+    askedNothing(drawn);
+  });
+
+  it("F-027 F-399: Hide moves the bot into a Hidden bots section at the foot, folded, where it keeps its row; Unhide brings it back", async () => {
+    const drawn = await home(await engineWithBots());
+    await choose(await hold(drawn, "bot-otto"), "Hide from sidebar");
+    expect(native.announced).toContain("Otto is hidden. Hidden bots keep working.");
+    await settle(() => kept(drawn)?.hidden.includes("otto") === true);
+    expect(where(drawn)).toEqual({ pinned: [], rows: ["pip"] });
+    const toggle = one(drawn, "hidden-toggle");
+    expect(toggle.props.accessibilityLabel).toBe("Hidden bots, 1");
+    expect(toggle.props.accessibilityState).toEqual({ expanded: false });
+    await press(toggle);
+    expect(where(drawn)).toEqual({ pinned: [], rows: ["pip", "otto"] });
+    const sheet = await hold(drawn, "bot-otto");
+    expect(sheet.options.options).toEqual(["New task", "Profile", "Copy link", "Unhide", "Cancel"]);
+    expect(sheet.options.message).toBe(W.deviceOnly);
+    await press(one(drawn, "unhide-otto"));
+    await settle(() => !has(drawn, "hidden-toggle"));
+    expect(where(drawn)).toEqual({ pinned: [], rows: ["otto", "pip"] });
+    expect(kept(drawn)).toMatchObject({ hidden: [] });
+    askedNothing(drawn);
+  });
+
+  it("F-027: with every bot hidden, Show hidden bots opens them, and Unhide brings one back", async () => {
+    const chat = await engineWithBots();
+    const store = settings();
+    const before = createArrangements(store);
+    for (const id of ["otto", "pip"])
+      before.change(engineId(chat), { op: "hide", botId: id, hidden: true });
+    const drawn = await home(chat, store);
+    expect(where(drawn)).toEqual({ pinned: [], rows: [] });
+    expect(textOf(one(drawn, "hidden-toggle"))).toBe("Show hidden bots2");
+    await press(one(drawn, "hidden-toggle"));
+    expect(where(drawn).rows).toEqual(["otto", "pip"]);
+    await choose(await hold(drawn, "bot-otto"), "Unhide");
+    await settle(() => kept(drawn)?.hidden.includes("otto") === false);
+    expect(kept(drawn)?.hidden).toEqual(["pip"]);
+    expect(where(drawn).rows[0]).toBe("otto");
+    askedNothing(drawn);
+  });
+
+  it("F-016: Move to… keeps a new section on this iPhone for this engine", async () => {
+    const drawn = await home(await engineWithBots());
+    await choose(await hold(drawn, "bot-otto"), "Move to…");
+    expect(textOf(drawn.renderer.root)).toContain(W.deviceOnly);
+    await act(async () => one(drawn, "section-name").props.onChangeText("Planning"));
+    await press(button(drawn, "Create section"));
+    await settle(() => (kept(drawn)?.sections.length ?? 0) === 1);
+    expect(kept(drawn)?.sections).toEqual([{ name: "Planning", bots: ["otto"] }]);
+    askedNothing(drawn);
+  });
+
+  it("F-417: Edit order says this device only, and Done keeps the order over a reload", async () => {
+    const chat = await engineWithBots();
+    const store = settings();
+    const drawn = await home(chat, store);
+    expect((await editOrder(drawn)).options.message).toBe(W.deviceOnly);
+    await adjust(drawn, "otto", "increment");
+    await press(one(drawn, "order-done"));
+    await settle(() => where(drawn).rows.join() === "pip,otto");
+    // The app launched again: the arrangement read again from this iPhone's store.
+    const reloaded = await home(chat, store);
+    expect(where(reloaded).rows).toEqual(["pip", "otto"]);
+    askedNothing(drawn);
+  });
+
+  it("holds a hidden bot over a reload, and keeps it to its engine when another has a bot of the same ID", async () => {
+    const store = settings();
+    const first = await engineWithBots();
+    const drawn = await home(first, store);
+    await choose(await hold(drawn, "bot-otto"), "Hide from sidebar");
+    await settle(() => kept(drawn)?.hidden.includes("otto") === true);
+    // A reload: the same engine, the arrangement read again.
+    const reloaded = await home(first, store);
+    expect(where(reloaded).rows).toEqual(["pip"]);
+    // Another engine, whose Otto has the same ID: nothing of the first engine's applies.
+    const second = await engineWithBots();
+    expect(engineId(second)).not.toBe(engineId(first));
+    const there = await home(second, store);
+    expect(where(there).rows).toEqual(["otto", "pip"]);
+    expect(createArrangements(store).get(engineId(second))).toBeNull();
+    askedNothing(drawn);
+    askedNothing(there);
+  });
+});

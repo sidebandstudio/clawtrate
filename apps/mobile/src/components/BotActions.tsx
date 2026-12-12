@@ -97,7 +97,9 @@ export function useBotActions({
   const gatewayId = state.connection.gatewayId;
   const stamp = gatewayStamp(state.connection);
   const local = useSyncExternalStore(arrangements.subscribe, () => arrangements.get(gatewayId));
-  const place = arrangementPlace(state.sidebar, writes, gatewayId);
+  // An engine keeps no arrangement and no bot pins: this phone keeps its own (#2379 item 58).
+  const engine = state.connection.engine === true;
+  const place = arrangementPlace(state.sidebar, writes, gatewayId, engine);
   const [pending, setPending] = useState<PendingChange[]>([]);
   const still = stillPending(pending, state.sidebar, stamp);
   if (still !== pending) setPending(still);
@@ -108,7 +110,7 @@ export function useBotActions({
   } | null>(null);
   // Keep open while a same-gateway reconnect reads `gateway.identity.get` (`gatewayId` is briefly null).
   const editingPlace = editing
-    ? arrangementPlace(state.sidebar, writes, stamp.gatewayId ?? editing.offer.at.gatewayId)
+    ? arrangementPlace(state.sidebar, writes, stamp.gatewayId ?? editing.offer.at.gatewayId, engine)
     : place;
   if (
     editing &&
@@ -120,7 +122,7 @@ export function useBotActions({
     setEditing(null);
   const [moving, setMoving] = useState<{ bot: Bot; offer: Offer } | null>(null);
   const movingPlace = moving
-    ? arrangementPlace(state.sidebar, writes, stamp.gatewayId ?? moving.offer.at.gatewayId)
+    ? arrangementPlace(state.sidebar, writes, stamp.gatewayId ?? moving.offer.at.gatewayId, engine)
     : place;
   if (
     moving &&
@@ -132,6 +134,7 @@ export function useBotActions({
         !botActions({
           writes,
           editable: place.editable,
+          pins: !engine,
           ...placeOf(arrangement, moving.bot.id),
         }).includes("section")))
   )
@@ -197,7 +200,8 @@ export function useBotActions({
     const at = gatewayStamp(now.connection);
     if (!sameStamp(offer.at, at)) return tell(TASK_ACTION_WORDS.connectionChanged);
     const writes = canWrite(now.connection);
-    const where = arrangementPlace(now.sidebar, writes, at.gatewayId);
+    const onEngine = now.connection.engine === true;
+    const where = arrangementPlace(now.sidebar, writes, at.gatewayId, onEngine);
     const local = arrangements.get(at.gatewayId);
     const shown = shownArrangement(where, now.sidebar, local, latest.current.pending, at);
     const botPlace = placeOf(shown, bot.id);
@@ -217,6 +221,7 @@ export function useBotActions({
       !botActions({
         writes,
         editable: where.editable,
+        pins: !onEngine,
         ...botPlace,
         moves: move && isMove(action) ? [action] : [],
       }).includes(action)
@@ -293,7 +298,12 @@ export function useBotActions({
     const now = client.store.get();
     const at = gatewayStamp(now.connection);
     const writes = canWrite(now.connection);
-    const where = arrangementPlace(now.sidebar, writes, at.gatewayId);
+    const where = arrangementPlace(
+      now.sidebar,
+      writes,
+      at.gatewayId,
+      now.connection.engine === true,
+    );
     if (!sameStamp(offer.at, at) || !writes || !where.editable || where.synced !== offer.synced)
       throw new Error(W.changed);
     const local = arrangements.get(at.gatewayId);
@@ -397,7 +407,13 @@ export function useBotActions({
       sendWait(stamp, state) === null
         ? mainTaskForCopy(bot.id, state.tasksByBot[bot.id] ?? [])
         : null;
-    const actions = botActions({ writes, editable: place.editable, ...shown, copy: main !== null });
+    const actions = botActions({
+      writes,
+      editable: place.editable,
+      pins: !engine,
+      ...shown,
+      copy: main !== null,
+    });
     const offer: Offer = { at: stamp, synced: place.synced, pinned: shown.pinned };
     const choose = (action: BotAction | undefined) => {
       if (action === "copy" && main) void copyMain(main, offer.at);
@@ -446,7 +462,13 @@ export function useBotActions({
     if (stamp.gatewayId === null) return [];
     const offer: Offer = { at: stamp, synced: place.synced };
     return swipeActions(
-      botActions({ writes, editable: place.editable, pinned: false, hidden: false }),
+      botActions({
+        writes,
+        editable: place.editable,
+        pins: !engine,
+        pinned: false,
+        hidden: false,
+      }),
     ).map((action) => ({
       testID: `swipe-${action}-${redact(bot.id)}`,
       label: action === "hide" ? W.swipeHide : botActionWords(action),

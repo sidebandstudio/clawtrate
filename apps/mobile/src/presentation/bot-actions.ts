@@ -36,13 +36,17 @@ export type ArrangementPlace = {
  * read-only connection with the gateway's arrangement offers neither. On this phone, once the
  * gateway has answered whether it keeps one for this connection: before that, a change could land
  * where nothing shows it. Either way only once the gateway has named itself, since a change acts
- * only on the gateway it was offered on, and this phone keeps its own under that name.
+ * only on the gateway it was offered on, and this phone keeps its own under that name. An engine
+ * keeps none (#2379 item 58): this phone keeps its own, per engine, once the engine has named
+ * itself, and asks it nothing.
  */
 export function arrangementPlace(
   sidebar: SidebarState | undefined,
   writes: boolean,
   gatewayId: string | null,
+  engine = false,
 ): ArrangementPlace {
+  if (engine) return { synced: false, editable: gatewayId !== null };
   const synced = sidebar?.status === "ok" && (sidebar.prefs !== null || writes);
   const answered = sidebar !== undefined && sidebar.status !== "unknown";
   return { synced, editable: gatewayId !== null && (synced ? writes : answered) };
@@ -158,7 +162,9 @@ export function botMove(
 
 /**
  * The held bot's choices. Profile is available on read connections. New task and the choices
- * that change the sidebar depend on what this connection can do.
+ * that change the sidebar depend on what this connection can do. `pins` is false on an engine,
+ * where a bot is never pinned (#2379 item 58): no Pin or Unpin, in the sheet, the swipe or
+ * VoiceOver's actions.
  */
 export function botActions(options: {
   writes: boolean;
@@ -167,12 +173,13 @@ export function botActions(options: {
   hidden: boolean;
   moves?: MoveAction[];
   copy?: boolean;
+  pins?: boolean;
 }): BotAction[] {
-  const { writes, editable, pinned, hidden, moves = [], copy = false } = options;
+  const { writes, editable, pinned, hidden, moves = [], copy = false, pins = true } = options;
   return [
     ...(writes ? (["new"] as const) : []),
     "profile",
-    ...(editable && !hidden ? [pinned ? ("unpin" as const) : ("pin" as const)] : []),
+    ...(editable && pins && !hidden ? [pinned ? ("unpin" as const) : ("pin" as const)] : []),
     ...(writes && editable && !hidden && !pinned ? (["section"] as const) : []),
     ...(writes && editable && !hidden ? moves : []),
     ...(copy ? (["copy"] as const) : []),
@@ -180,7 +187,7 @@ export function botActions(options: {
   ];
 }
 
-/** A row's swipe: Pin or Unpin, and Hide. */
+/** A row's swipe: Pin or Unpin, and Hide; Hide alone on an engine. */
 export function swipeActions(actions: BotAction[]): ArrangementAction[] {
   return actions.filter(
     (action) => action === "pin" || action === "unpin" || action === "hide" || action === "unhide",
