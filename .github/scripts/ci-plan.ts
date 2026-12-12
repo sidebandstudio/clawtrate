@@ -216,6 +216,10 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/src/wire/frames.ts",
   "packages/agents/package.json",
   "packages/agents/src/text.ts",
+  // Where your bots live's pictures list machines with the real grouping (found.ts).
+  "packages/machines/src/found.ts",
+  "packages/machines/src/checks.ts",
+  "packages/machines/src/transport.ts",
 ];
 
 /** A git :(glob) pathspec as a test of one path: `**` crosses folders, `*` and `?` do not. */

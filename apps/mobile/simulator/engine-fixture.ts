@@ -2,7 +2,7 @@
 // instead of a development gateway. The real engine in a home of its own, its bots' agent
 // scripted, and an owner's secret made for this run alone.
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { WebSocket } from "ws";
@@ -71,6 +71,38 @@ export const ENGINE_SKILLS = [
   { name: "seed", kind: "skill", description: "Sows the next row." },
   { name: "review", kind: "command", description: "Reviews the changes." },
 ] as const;
+
+/**
+ * The job of a bot whose every turn holds its reply part-written, the reply still being written, and
+ * goes on a stage each time a check lets it (`engineGoOn`): `HELD_FIRST` as the turn starts, then
+ * `HELD_LONG`, several screens long, then that with `heldDone` of what it was asked, which ends the
+ * turn.
+ */
+export const ENGINE_HOLDER = "Writes a long answer slowly, and goes on only when told to.";
+export const HELD_FIRST = "Here is a long answer, streamed slowly.";
+/** A brief bot's reply once it has gone on, still being written. */
+export const HELD_GROWN = `${HELD_FIRST} Still writing, part 1 of 4, part 2 of 4, part 3 of 4, part 4 of 4.`;
+export const HELD_LONG = [
+  HELD_FIRST,
+  ...Array.from({ length: 24 }, (_, part) => `Still writing, part ${part + 1} of 24.`),
+].join("\n\n");
+/** The job of a bot whose turns hold as the holder's do, its reply `HELD_FIRST`, `HELD_GROWN`, then done. */
+export const ENGINE_BRIEF = "Writes a short answer slowly, and goes on only when told to.";
+/** The job of a brief bot whose agent's program doesn't start the first time it is asked. */
+export const ENGINE_LATE = `Starts only on the second try. ${ENGINE_BRIEF}`;
+/** The last words of a held reply, which name what it was asked. */
+export const heldDone = (text: string) => `Done with: ${text}`;
+/** A check's "go on" (`engineGoOn`): one file each, in the bot's own memory folder. */
+const GO_ON = /^go-on-[0-9a-f]+\.md$/;
+
+/** How many times a check has let the bot whose folder is `cwd` go on. */
+function goneOn(cwd: string): number {
+  try {
+    return readdirSync(join(cwd, "memory")).filter((name) => GO_ON.test(name)).length;
+  } catch {
+    return 0;
+  }
+}
 
 /** The job of a bot whose sessions answer with `ENGINE_DRAFT_REPLY`. */
 export const ENGINE_DRAFTER = "Drafts replies about the garden for other places.";
@@ -249,6 +281,16 @@ const ASKER_TURNS: readonly (readonly [ScriptStep, string])[] = [
   [ROUTE_ASK, "I'll plan without it."],
 ];
 
+/**
+ * The job of a bot whose first turn asks `ENGINE_ROUTE` with the engine's own question tool, stops
+ * waiting for the answer, says `ENGINE_LATE_WAIT` and ends; its next turn, the answer's, says
+ * `engineLateReply` of the answer it was given.
+ */
+export const ENGINE_LATE_ASKER = "Plans the routes, and asks when it has to.";
+export const ENGINE_LATE_WAIT = "I'll wait for your answer before I plan the route.";
+/** What the late asker replies to the answer it was given. */
+export const engineLateReply = (answer: string) => `Planning ${answer} now.`;
+
 /** The job of a bot whose first turn writes `ENGINE_ITINERARY`, and whose next asks the trip's name. */
 export const ENGINE_LONG_ASKER = "Writes out the trips day by day, then asks their names.";
 export const ENGINE_ITINERARY = Array.from(
@@ -256,6 +298,11 @@ export const ENGINE_ITINERARY = Array.from(
   (_, day) =>
     `Day ${day + 1}. The itinerary leaves time for a walk and a stop for lunch before we check in.`,
 ).join("\n\n");
+
+/** The job of a bot whose agent thinks `ENGINE_THOUGHT` before it replies `ENGINE_THOUGHT_REPLY`. */
+export const ENGINE_THINKER = "Thinks before it plants.";
+export const ENGINE_THOUGHT = "This will take a while, so I will think it through slowly.";
+export const ENGINE_THOUGHT_REPLY = "The seedlings go in on Sunday.";
 
 /**
  * Gives the bot's folder `cwd` its skills, `OWN_SKILL` and `SKILLS_IN_THE_WAY`, with a file in the
@@ -313,13 +360,134 @@ async function makeAndRename(server: ToolServer) {
   await callTool(server, "rename_bot", { name: ENGINE_RENAMED });
 }
 
+/** Tells whoever listens to `session` an event of the fixture's, as its program would. */
+function heard(session: AgentSession): (event: AgentEvent) => void {
+  const listeners = new Set<(event: AgentEvent) => void>();
+  const subscribe = session.subscribe.bind(session);
+  session.subscribe = (listener) => {
+    listeners.add(listener);
+    const stop = subscribe(listener);
+    return () => {
+      listeners.delete(listener);
+      stop();
+    };
+  };
+  return (event) => {
+    for (const listener of listeners) listener(event);
+  };
+}
+
+/**
+ * `session`, whose turns hold their reply as `ENGINE_HOLDER` says, or as `ENGINE_BRIEF` says when
+ * `brief`, its bot's folder `cwd`.
+ */
+function holding(session: AgentSession, cwd: string, brief: boolean): AgentSession {
+  const tell = heard(session);
+  const start = session.startTurn.bind(session);
+  session.startTurn = async (turn) => {
+    const from = goneOn(cwd);
+    const before = pauses.length;
+    await start(turn);
+    // The turn's pause began as it started, and its end lets the turn finish.
+    const wake = pauses[before];
+    const reply = brief ? HELD_GROWN : HELD_LONG;
+    const stages = [HELD_FIRST, reply, `${reply}\n\n${heldDone(turn.text)}`];
+    const say = (stage: number) =>
+      tell({
+        type: "message",
+        turnId: turn.turnId,
+        id: `${turn.turnId}:held`,
+        text: stages[stage]!,
+        streaming: stage < stages.length - 1,
+      });
+    let said = 0;
+    say(said);
+    const timer = setInterval(() => {
+      const stage = Math.min(goneOn(cwd) - from, stages.length - 1);
+      if (stage <= said) return;
+      said = stage;
+      say(stage);
+      if (stage === stages.length - 1) wake?.();
+    }, 250);
+    const stop = session.subscribe((event) => {
+      if (event.type !== "turn_ended" || event.turnId !== turn.turnId) return;
+      clearInterval(timer);
+      stop();
+    });
+  };
+  return session;
+}
+
+/**
+ * The late asker's turns, as its agent: the first asks `ENGINE_ROUTE` with the engine's
+ * `ask_question` while its pause holds it, and stops waiting once the engine holds the question;
+ * the answer's turn says `engineLateReply` of the answer. Each pause then ends.
+ */
+function askingLate(session: AgentSession, server: ToolServer): AgentSession {
+  const listeners = new Set<(event: AgentEvent) => void>();
+  const subscribe = session.subscribe.bind(session);
+  session.subscribe = (listener) => {
+    listeners.add(listener);
+    const stop = subscribe(listener);
+    return () => {
+      listeners.delete(listener);
+      stop();
+    };
+  };
+  const start = session.startTurn.bind(session);
+  session.startTurn = async (turn) => {
+    const before = pauses.length;
+    await start(turn);
+    const wake = pauses.length > before ? pauses[pauses.length - 1] : undefined;
+    if (wake === undefined) return;
+    // The engine sends a late answer as `Answer to "<question>": <answer>`.
+    const answer = /^Answer to ".*": (.+)$/s.exec(turn.text)?.[1];
+    if (answer !== undefined) {
+      const reply = {
+        turnId: turn.turnId,
+        id: `${turn.turnId}:reply`,
+        text: engineLateReply(answer),
+      };
+      for (const listener of listeners) listener({ type: "message", ...reply, streaming: false });
+      return wake();
+    }
+    const call = new AbortController();
+    const asked = fetch(server.url, {
+      method: "POST",
+      signal: call.signal,
+      headers: {
+        authorization: `Bearer ${server.bearerToken}`,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "ask_question",
+          arguments: { question: ENGINE_ROUTE, options: ENGINE_ROUTES },
+        },
+      }),
+    }).catch(() => {});
+    void questionOpen(turn.turnId)
+      .catch((error: unknown) => console.error(`The late question didn't open: ${String(error)}`))
+      .finally(() => {
+        call.abort();
+        void asked.finally(wake);
+      });
+  };
+  return session;
+}
+
 /**
  * A scripted agent whose program a look finds signed in, with its models. A session of a bot with
  * the talker's job runs the talker's script instead, and one with the drafter's job the drafter's:
  * its own job, not another bot's the engine names to it, and an asker's that asker's. One with a
  * job in `SCRIPTS` runs that job's. A turn asked for `ENGINE_HAND_OVER` hands its files over while
  * its pause holds it, then goes on to its end. One asked for
- * `ENGINE_SET_UP_SKILLS` leaves the bot its skills (`leaveSkills`) and offers `OFFERED`.
+ * `ENGINE_SET_UP_SKILLS` leaves the bot its skills (`leaveSkills`) and offers `OFFERED`. A session of
+ * a bot with the holder's or the brief job holds each turn's reply (`holding`).
  */
 class LookedAgent extends ScriptedAgent {
   readonly #talker = new ScriptedAgent({
@@ -344,8 +512,46 @@ class LookedAgent extends ScriptedAgent {
   readonly #longAsker = new ScriptedAgent({
     turns: [[{ type: "say", pieces: [ENGINE_ITINERARY] }], [TRIP_NAME_ASK]],
   });
+  readonly #lateAsker = new ScriptedAgent({
+    clock,
+    turns: [
+      [
+        { type: "say", pieces: [ENGINE_LATE_WAIT] },
+        { type: "pause", ms: WAIT_MS },
+      ],
+      // Its reply, which says the answer, comes from `askingLate` while this pause holds it.
+      [{ type: "pause", ms: WAIT_MS }],
+    ],
+  });
+  readonly #thinker = new ScriptedAgent({
+    turns: [
+      [
+        {
+          type: "work",
+          id: "thought",
+          kind: "thinking",
+          title: "Thinking",
+          detail: ENGINE_THOUGHT,
+        },
+        { type: "say", pieces: [ENGINE_THOUGHT_REPLY] },
+      ],
+    ],
+  });
   readonly #drafter = new ScriptedAgent({
     turns: [[{ type: "say", pieces: [ENGINE_DRAFT_REPLY] }]],
+  });
+
+  /** The folders of the late bots whose program has refused to start once (`ENGINE_LATE`). */
+  readonly #refused = new Set<string>();
+  /**
+   * Each turn waits until a check lets it go on, or it is stopped, for at most an hour: longer than
+   * a check holds one on a hosted runner, which is about four times slower than here. It can be
+   * steered.
+   */
+  readonly #holder = new ScriptedAgent({
+    clock: { sleep: (ms) => clock.sleep(ms) },
+    capabilities: { canSteer: true },
+    turns: Array.from({ length: 20 }, () => [{ type: "pause", ms: 60 * 60_000 }] as const),
   });
 
   async look(): Promise<AgentLook> {
@@ -359,32 +565,34 @@ class LookedAgent extends ScriptedAgent {
     if (own.includes(ENGINE_DRAFTER)) return this.#drafter.openSession(input);
     if (input !== undefined && own.includes(ENGINE_CHANGER)) return changer(input);
     if (own.includes(ENGINE_REFUSER)) return this.#refuser.openSession(input);
+    if (own.includes(ENGINE_THINKER)) return this.#thinker.openSession(input);
     if (input !== undefined && own.includes(ENGINE_NOTER)) return noter(input);
     if (input !== undefined && own.includes(ENGINE_READER)) return reader(input);
     if (input !== undefined && own.includes(ENGINE_FILER)) return filer(input);
     if (own.includes(ENGINE_ASKER)) return this.#asker.openSession(input);
     if (own.includes(ENGINE_LONG_ASKER)) return this.#longAsker.openSession(input);
+    if (own.includes(ENGINE_LATE) && !this.#refused.has(input!.cwd)) {
+      this.#refused.add(input!.cwd);
+      throw new Error("The program didn't start.");
+    }
+    // A late bot's job holds the brief bot's.
+    const brief = own.includes(ENGINE_BRIEF);
+    if (own.includes(ENGINE_HOLDER) || brief)
+      return holding(await this.#holder.openSession(input), input!.cwd, brief);
+    if (own.includes(ENGINE_LATE_ASKER) && input?.toolServer)
+      return askingLate(await this.#lateAsker.openSession(input), input.toolServer);
     const script = [...SCRIPTS].find(([job]) => own.includes(job));
     if (script) return new ScriptedAgent({ turns: script[1] }).openSession(input);
     const session = await super.openSession(input);
     const server = input?.toolServer;
     if (input === undefined || server === undefined) return session;
     // Who listens to the session, so the list it offers goes to them as a program's would.
-    const listeners = new Set<(event: AgentEvent) => void>();
-    const subscribe = session.subscribe.bind(session);
-    session.subscribe = (listener) => {
-      listeners.add(listener);
-      const stop = subscribe(listener);
-      return () => {
-        listeners.delete(listener);
-        stop();
-      };
-    };
+    const tell = heard(session);
     const start = session.startTurn.bind(session);
     session.startTurn = async (turn) => {
       if (turn.text.includes(ENGINE_SET_UP_SKILLS)) {
         leaveSkills(input.cwd);
-        for (const listener of listeners) listener({ type: "commands", commands: OFFERED });
+        tell({ type: "commands", commands: OFFERED });
       }
       const before = pauses.length;
       await start(turn);
@@ -550,6 +758,7 @@ export async function serveEngine() {
       env: {},
       computer: { host: ENGINE_COMPUTER, os: "macOS 27.0", arch: "arm64" },
     });
+    served = { url: `ws://127.0.0.1:${engine.port}/ws`, credential };
     return {
       url: `ws://127.0.0.1:${engine.port}/ws`,
       credential,
@@ -600,6 +809,30 @@ async function asOwner<T>(
     session.dispose();
     client.stop();
   }
+}
+
+/** The engine `serveEngine` serves, once it has started: what a scripted turn reads it through. */
+let served: { url: string; credential: string } | undefined;
+
+/** Resolves once the engine holds an open request of the turn, as its owner sees it. */
+function questionOpen(turnId: string) {
+  if (served === undefined) return Promise.reject(new Error("No engine is served."));
+  const { url, credential } = served;
+  return asOwner(url, credential, (client, session) => {
+    const opened = new Set<string>();
+    return settled(client, "the turn's question", (state) => {
+      for (const task of Object.values(state.tasksByBot).flat())
+        if (WORKING.includes(task.status) && !opened.has(task.key)) {
+          opened.add(task.key);
+          void session.apply({ type: "openSession", key: task.key }).catch(() => {});
+        }
+      return [...opened].some((key) =>
+        client
+          .record(key)
+          ?.requests.some((each) => each.turnId === turnId && each.status === "open"),
+      );
+    });
+  });
 }
 
 /** A task's status while its bot works on it. */
@@ -728,11 +961,17 @@ export function engineFile(
   );
 }
 
-/** Sends the task a message as its owner. */
-export function engineSend(url: string, credential: string, key: string, text: string) {
+/** Sends the task a message as its owner, as Enter (`auto`) or Queue after this turn (`queue`) sends it. */
+export function engineSend(
+  url: string,
+  credential: string,
+  key: string,
+  text: string,
+  mode: "auto" | "queue" = "auto",
+) {
   return asOwner(url, credential, async (_client, session) => {
     await session.apply({ type: "openSession", key });
-    await session.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
+    await session.apply({ type: "sendMessage", key, text, mode, attachmentIds: [] });
   });
 }
 
@@ -862,6 +1101,37 @@ function settled<T>(client: EngineClient, what: string, pick: (state: ClawtrateS
     };
     const stop = client.store.subscribe(check);
     check();
+  });
+}
+
+/**
+ * Resolves once the task's running turn holds its reply (`HELD_FIRST`): the turn has read how many
+ * times its bot has gone on, so the next `engineGoOn` counts for it.
+ */
+export function engineHeld(url: string, credential: string, key: string) {
+  return asOwner(url, credential, async (client, session) => {
+    await session.apply({ type: "openSession", key });
+    await settled(client, "the held reply", (state) =>
+      state.transcripts[key]?.runs.some(
+        (run) => run.state === "running" && run.text.startsWith(HELD_FIRST),
+      ),
+    );
+  });
+}
+
+/** Lets each held turn of the bot's go on a stage (`ENGINE_HOLDER`), as the owner writes in its folder. */
+export function engineGoOn(url: string, credential: string, botId: string) {
+  const name = `memory/go-on-${randomBytes(4).toString("hex")}.md`;
+  return asOwner(url, credential, (client) =>
+    client.call("bot.file.write", { botId, name, text: "Go on.\n", hash: null }),
+  );
+}
+
+/** A task for the bot with no message yet, as the owner makes one: resolves with its key. */
+export function engineNewTask(url: string, credential: string, botId: string, label: string) {
+  return asOwner(url, credential, async (_client, session) => {
+    const { key } = await session.apply({ type: "newTask", botId, label });
+    return key;
   });
 }
 
@@ -1084,6 +1354,21 @@ export function engineRequests(url: string, credential: string, key: string) {
       (state) => state.transcripts[key]?.status === "ready",
     );
     return client.record(key)?.requests ?? [];
+  });
+}
+
+/** Resolves once the task's turn has ended and left a question open, as its owner sees it. */
+export function engineQuestionOpen(url: string, credential: string, key: string) {
+  return asOwner(url, credential, async (client, session) => {
+    await session.apply({ type: "openSession", key });
+    await settled(client, "an open question after the turn", (state) => {
+      const record = client.record(key);
+      return (
+        state.transcripts[key]?.status === "ready" &&
+        record?.requests.some((each) => each.status === "open") &&
+        record.turns.every((turn) => turn.status !== "queued" && turn.status !== "running")
+      );
+    });
   });
 }
 

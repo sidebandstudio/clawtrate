@@ -6,6 +6,8 @@ export type BarItem = {
   symbol: string;
   title: string;
   label?: string;
+  /** What VoiceOver reads after the label. */
+  value?: string;
   hint?: string;
   group: "leading" | "pinned" | "trailing";
   quiet?: boolean;
@@ -23,7 +25,7 @@ export function barAction(
   title: string,
   group: BarItem["group"],
   press: () => void,
-  options: Pick<BarItem, "label" | "hint"> = {},
+  options: Pick<BarItem, "label" | "value" | "hint"> = {},
 ): BarButton {
   return { id, symbol, title, group, enabled: true, press, ...options };
 }

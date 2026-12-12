@@ -10,7 +10,12 @@ import * as SecureStore from "expo-secure-store";
 import { Settings, type ViewProps } from "react-native";
 import { devEngineHint, type DevEngineHint, type SimulatorCheck } from "./dev-engine.ts";
 import { createEngineSessions, type EngineSessions } from "./engine-session.ts";
-import { approvalInstructionsFor, devGatewayHint, type DevGatewayHint } from "./dev-gateway.ts";
+import {
+  approvalInstructionsFor,
+  DEV_GATEWAY_URL_ARG,
+  devGatewayHint,
+  type DevGatewayHint,
+} from "./dev-gateway.ts";
 import { createHostFetch, type NativeFetch } from "./fetch.ts";
 import { createSetupSocketFactory, type NativeSetupSocket } from "./setup-socket.ts";
 import { createSocketFactory, type WebSocketConstructor } from "./socket.ts";
@@ -46,6 +51,11 @@ export type IosHost = {
   createSetupSocket: WebSocketFactory;
   gateways: GatewayStore;
   devGateway: DevGatewayHint | null;
+  /**
+   * Launched with a development gateway's address, as only the Simulator checks launch the app,
+   * whether or not it is one `devGateway` accepts (a check's protected gateway is not loopback).
+   */
+  devGatewayLaunch?: true;
   /** An engine the app runs on instead of a gateway, named only by the Simulator checks. */
   devEngine: DevEngineHint | null;
   /** The engine session this phone joined by a code, in the Keychain. */
@@ -133,6 +143,9 @@ export function createIosHost(): IosHost {
   return {
     createSetupSocket: createSetupSocketFactory(fetch),
     devGateway,
+    ...(typeof Settings.get(DEV_GATEWAY_URL_ARG) === "string" && {
+      devGatewayLaunch: true as const,
+    }),
     devEngine: devEngineHint(fetch),
     engineSessions: createEngineSessions(SecureStore, accessible, secrets.learn),
     deviceModel: () => fetch.deviceModel(),

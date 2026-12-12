@@ -6,6 +6,8 @@
 /** A machine the person may pick, listed only, never reached: the package's `FoundMachine`. */
 export type FoundMachine = {
   name: string;
+  /** Every name of the machine, `name` first. */
+  names: readonly string[];
   from: ("ssh" | "tailscale")[];
   windows: boolean;
   online: boolean | null;

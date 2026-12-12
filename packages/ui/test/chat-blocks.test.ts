@@ -12,7 +12,7 @@ import { RunReply } from "../src/LiveTurn.tsx";
 import { Markdown } from "../src/Markdown.tsx";
 import { StatusLine } from "../src/StatusLine.tsx";
 import { replyBlockOf } from "../src/work/CodeBlock.tsx";
-import { arrivesWhole, seenWriting } from "../src/whole-reply.ts";
+import { arrivesWhole, seenWriting, WRITTEN_KEPT } from "../src/whole-reply.ts";
 
 const md = (text: string) => renderToStaticMarkup(createElement(Markdown, { text }));
 const fence = (tag: string, body: string) => md(`Here it is:\n\n\`\`\`${tag}\n${body}\n\`\`\`\n`);
@@ -129,6 +129,12 @@ describe("a reply that arrives whole", () => {
     seenWriting("msg-seen");
     expect(arrivesWhole("msg-seen")).toBe(true);
     expect(arrivesWhole("msg-seen")).toBe(false);
+  });
+
+  it("forgets the oldest reply seen being written past the most kept, one never shown included", () => {
+    for (let n = 0; n <= WRITTEN_KEPT; n++) seenWriting(`msg-kept-${n}`);
+    expect(arrivesWhole("msg-kept-0")).toBe(false);
+    expect(arrivesWhole(`msg-kept-${WRITTEN_KEPT}`)).toBe(true);
   });
 
   it("leaves the work live: the status line counts the run's actions so far", () => {

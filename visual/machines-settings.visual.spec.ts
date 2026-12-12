@@ -105,6 +105,7 @@ async function open(
         machineRemove: removal,
         machineForget: undefined,
         machineUse: undefined,
+        machineAdd: undefined,
         machineConnectAgain: undefined,
         otherComputerPhoneCode: phone,
         machinePhoneRemove: { kind: "removed" },
@@ -410,3 +411,78 @@ for (const theme of ["dark", "light"] as const) {
     });
   }
 }
+
+test.describe("Settings › Machines › Add a machine, dark, at 1440", () => {
+  test.use(
+    contextFor(
+      SIZES.find(({ name }) => name === "1440")!,
+      "dark",
+    ),
+  );
+
+  const setRun = (page: Page, status: "running" | "stopped") =>
+    page.evaluate((status) => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+      };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: {
+          ...state.connection,
+          machine: {
+            kept: null,
+            run: {
+              name: "homelab",
+              step: "connected",
+              status,
+              results: status === "stopped" ? { reach: { state: "unreachable" } } : {},
+            },
+          },
+        },
+      }));
+    }, status);
+  const addHomelab = async (page: Page) => {
+    const settings = await open(page, "dark");
+    await settings.getByRole("button", { name: /^Add a machine/ }).click();
+    const sheet = page.getByTestId("add-machine");
+    await sheet.getByRole("textbox").fill("homelab");
+    await sheet.getByRole("button", { name: "Add" }).click();
+    return settings;
+  };
+
+  test("a setup that stopped goes back to Add a machine, with the name still in it, by Back or Escape", async ({
+    page,
+  }) => {
+    await addHomelab(page);
+    await setRun(page, "stopped");
+    const run = page.getByTestId("machine-run");
+    await expect(run.getByRole("heading", { name: "Can't reach homelab." })).toBeVisible();
+    await picture(page, "machines-add-stopped-dark-1440.png");
+    await run.getByRole("button", { name: "Back" }).click();
+    await expect(run).toHaveCount(0);
+    const field = page.getByTestId("add-machine").getByRole("textbox");
+    await expect(field).toHaveValue("homelab");
+    await page.getByTestId("add-machine").getByRole("button", { name: "Add" }).click();
+    await expect(run.getByRole("heading", { name: "Can't reach homelab." })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(field).toHaveValue("homelab");
+  });
+
+  test("Back while a setup runs closes Add a machine; opening it again shows that setup, and once it stopped, why", async ({
+    page,
+  }) => {
+    const settings = await addHomelab(page);
+    await setRun(page, "running");
+    const run = page.getByTestId("machine-run");
+    await picture(page, "machines-add-running-dark-1440.png");
+    await run.getByRole("button", { name: "Back" }).click();
+    await expect(run).toHaveCount(0);
+    await expect(page.getByTestId("add-machine")).toHaveCount(0);
+    await settings.getByRole("button", { name: /^Add a machine/ }).click();
+    await expect(run.getByText("Connecting over SSH…")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await setRun(page, "stopped");
+    await settings.getByRole("button", { name: /^Add a machine/ }).click();
+    await expect(run.getByRole("heading", { name: "Can't reach homelab." })).toBeVisible();
+  });
+});

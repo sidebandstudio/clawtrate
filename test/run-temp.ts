@@ -79,16 +79,59 @@ export function leftMessage(root: string, left: string[], checkout: string): str
     const prefix = /^(.+[-_.])[A-Za-z0-9]{6}$/.exec(name)?.[1] ?? name;
     byPrefix.set(prefix, [...(byPrefix.get(prefix) ?? []), name]);
   }
-  const lines = [...byPrefix].map(([prefix, names]) => {
+  const lines = [...byPrefix].flatMap(([prefix, names]) => {
     const files = namedIn(checkout, prefix);
     const where = files.length ? `named in ${files.join(", ")}` : "no tracked file names it";
-    return `  ${names.length} × ${prefix} (${names[0]}): "${prefix}" is ${where}`;
+    const held = heldIn(join(root, names[0]!));
+    return [
+      `  ${names.length} × ${prefix} (${names[0]}): "${prefix}" is ${where}`,
+      ...(held === null ? [] : [`    ${names[0]} holds ${held}`]),
+    ];
   });
   return [
     `Tests passed but left ${left.length} ${left.length === 1 ? "entry" : "entries"} in the run's temporary folder (${root}):`,
     ...lines,
     "Remove what a test makes when the test ends, pass or fail: `tempDir` (test/temp-dir.ts) does that for a folder.",
   ].join("\n");
+}
+
+/**
+ * The files a folder left behind holds, up to five, by their path inside it: when two tests use one
+ * prefix, they tell which test made it. Null for anything but a folder. A link is named and never
+ * opened, so nothing outside the folder is listed and a link back into it can't loop; a folder that
+ * can't be read is passed over.
+ */
+function heldIn(dir: string): string | null {
+  try {
+    if (!lstatSync(dir).isDirectory()) return null;
+  } catch {
+    return null;
+  }
+  const named: string[] = [];
+  let more = 0;
+  const walk = (at: string) => {
+    let names: string[];
+    try {
+      names = readdirSync(join(dir, at)).sort();
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      const path = join(at, name);
+      let folder: boolean;
+      try {
+        folder = lstatSync(join(dir, path)).isDirectory();
+      } catch {
+        continue;
+      }
+      if (folder) walk(path);
+      else if (named.length < 5) named.push(path);
+      else more += 1;
+    }
+  };
+  walk("");
+  if (named.length === 0) return "no file";
+  return more > 0 ? `${named.join(", ")} and ${more} more` : named.join(", ");
 }
 
 function namedIn(checkout: string, prefix: string): string[] {
