@@ -12,7 +12,7 @@ import {
 import { createElement, useState, useSyncExternalStore, type ReactElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
-import { deferred } from "../../../packages/core/test/fake-gateway.ts";
+import { deferred } from "./fixtures/waits.ts";
 import { ProfileFastMode } from "../src/components/ProfileFastMode.tsx";
 import { modelChanges } from "../src/presentation/task-model.ts";
 import { TaskModel } from "../src/screens/TaskModel.tsx";

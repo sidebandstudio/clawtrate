@@ -5,7 +5,7 @@
 
 import type { ArchivedTask, Task } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { memoryStorage } from "../../../packages/core/test/fake-gateway.ts";
+import { memoryStorage } from "./fixtures/waits.ts";
 import {
   archivedMenuItems,
   deleteQuestion,
