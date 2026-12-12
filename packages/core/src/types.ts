@@ -185,11 +185,20 @@ export type ConnectionState = {
   otherComputer?: OtherComputer;
   /** The desktop app on its engine: the machine reached over SSH it keeps, and its latest run. */
   machine?: MachineState;
+  /**
+   * The desktop app on another machine's engine, while it isn't connected: when this wait for it
+   * began (it was chosen, the app started on it, or its connection dropped) and how many tries
+   * failed since. A new wait starts on each; absent once it is connected.
+   */
+  wait?: MachineWait;
   /** On the engine, to its owner: the engine on the local network; absent where it can't listen. */
   lan?: LanState;
   /** On the engine, to its owner: the latest phone or app that joined with a code. */
   joined?: PhoneJoined;
 };
+
+/** A wait for another machine's engine (`ConnectionState.wait`). */
+export type MachineWait = { since: number; failed: number };
 
 /**
  * Where a screen's values were read: the gateway's identity and the host's target then. A write

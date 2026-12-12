@@ -21,13 +21,7 @@ import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { BringOverRow } from "../import/BringBotsOver.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { notAvailableWords } from "../NotAvailable.tsx";
-import {
-  CantReachCard,
-  EndedCard,
-  OtherPhone,
-  otherState,
-  OTHER_WORDS,
-} from "../OtherComputer.tsx";
+import { EndedCard, OtherPhone, otherState, OTHER_WORDS, WaitCard } from "../OtherComputer.tsx";
 import { requestAgentsPage } from "./agents-page.ts";
 import { Code } from "./FirstRun.tsx";
 import { FIRST_RUN_WORDS } from "./first-run-words.ts";
@@ -472,7 +466,7 @@ export function MachinePage({
         {live && <BringOverRow name={here} onClose={onClose} />}
       </div>
     ) : machine.state === "trying" && other ? (
-      <CantReachCard other={other} />
+      <WaitCard connection={connection} />
     ) : machine.state === "ended" ? (
       <EndedCard other={card} ssh={machine.kind === "ssh"} again={machine.current} />
     ) : machine.state === "connected" ? (

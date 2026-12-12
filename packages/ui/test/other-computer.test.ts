@@ -1,6 +1,6 @@
 // Bots on another computer, as drawn: the sheet says where a link leads before Connect; Settings ›
-// Machines lists it, and the window says it can't reach it, or was let go, in the design's words;
-// a gateway is drawn as before.
+// Machines lists it, and the window says its bots are loading, or it was let go, in the design's
+// words; a gateway is drawn as before.
 import {
   initialAccountsState,
   initialState,
@@ -19,6 +19,7 @@ import {
   connectProblem,
   ConnectOtherBody,
   isTailscaleHost,
+  machineView,
   OTHER_WORDS,
   OtherComputerCover,
   WayInRow,
@@ -213,22 +214,33 @@ describe("Settings › Machines", () => {
     expect(computerSection(studio({ status: "reconnecting" }))).toContain(">Reconnecting…<");
   });
 
-  it("covers the window with one thing to do, and no way back to an empty Mac", () => {
+  it("covers the window while its bots load, and with no way back to an empty Mac", () => {
     const cover = (connection: ConnectionState) =>
       unescape(
         renderToStaticMarkup(
           createElement(BridgeProvider, {
             bridge: bridgeOf({ ...initialState, connection }),
-            children: createElement(OtherComputerCover, { connection }),
+            children: createElement(OtherComputerCover, {
+              state: { connection, discovery: initialState.discovery },
+            }),
           }),
         ),
       );
-    const trying = cover(studio({ status: "reconnecting" }));
+    const opening = cover(studio({ status: "connecting", wait: { since: Date.now(), failed: 0 } }));
+    expect(opening).toContain(">Loading your bots<");
+    expect(opening).toContain("Connecting to studio…");
+    expect(opening).toContain('role="status"');
+    expect(opening).not.toContain("<button");
+    const long = { since: Date.now() - 3 * 60_000, failed: 2 };
+    const trying = cover(studio({ status: "reconnecting", wait: long }));
+    expect(trying).toContain(">Still connecting to studio…<");
+    expect(trying).toContain("Check that the machine is online.");
     expect(trying).toContain(">Try now<");
     expect(trying).not.toContain("Use this Mac instead");
     const tailnet = cover(
       studio({
         status: "reconnecting",
+        wait: long,
         otherComputer: {
           name: "studio",
           host: "studio.example-tailnet.ts.net",
@@ -237,7 +249,7 @@ describe("Settings › Machines", () => {
         },
       }),
     );
-    expect(tailnet).toContain("Check that studio is on and connected to Tailscale.");
+    expect(tailnet).toContain("Check that studio is connected to Tailscale.");
     const ended = cover(
       studio({
         status: "error",
@@ -247,6 +259,73 @@ describe("Settings › Machines", () => {
     expect(ended).toContain(">Paste a setup code<");
     expect(ended).not.toContain("Use this Mac instead");
     expect(ended.match(/<button/g)).toHaveLength(1);
+  });
+
+  describe("loading its bots", () => {
+    const at = 1_000_000;
+    const read = (change: Partial<ClawtrateState["discovery"]["botsRead"] & object> = {}) => ({
+      gatewayId: "gw",
+      target: 1,
+      connectedAt: 9,
+      ...change,
+    });
+    const view = (
+      change: Partial<ConnectionState>,
+      waited: number,
+      failed = 0,
+      botsRead: ClawtrateState["discovery"]["botsRead"] = null,
+      trying = false,
+    ) =>
+      machineView(
+        {
+          connection: studio({ status: "reconnecting", wait: { since: at, failed }, ...change }),
+          discovery: { status: "loading", botsRead },
+        },
+        at + waited,
+        trying,
+      );
+
+    it("opens, is slow at 15 seconds, and says what to check only after 2 minutes and 2 failed tries", () => {
+      expect(view({ status: "connecting" }, 0)).toBe("opening");
+      expect(view({}, 14_999, 1)).toBe("opening");
+      expect(view({}, 15_000)).toBe("slow");
+      // A first try still pending, past 2 minutes: still slow.
+      expect(view({ status: "connecting" }, 10 * 60_000, 0)).toBe("slow");
+      expect(view({}, 119_999, 2)).toBe("slow");
+      expect(view({}, 120_000, 2)).toBe("waiting");
+      expect(view({}, 3 * 60_000, 1)).toBe("slow");
+      // Try now, pressed: trying again until that try ends.
+      expect(view({}, 3 * 60_000, 2, null, true)).toBe("trying");
+    });
+
+    it("is connected until this target's read of this engine's bots, and opens them, none included", () => {
+      expect(view({ status: "connected" }, 0)).toBe("connected");
+      // A connected machine preparing its list never says what to check.
+      expect(view({ status: "connected" }, 10 * 60_000, 5)).toBe("connected");
+      expect(view({ status: "connected" }, 0, 0, read())).toBe("bots");
+      expect(view({ status: "connected" }, 0, 0, read({ target: 2 }))).toBe("connected");
+      expect(view({ status: "connected" }, 0, 0, read({ gatewayId: "other" }))).toBe("connected");
+      expect(view({ status: "connected" }, 0, 0, read({ gatewayId: null }))).toBe("connected");
+    });
+
+    it("shows an ended session and another version at once, during a wait", () => {
+      const ended = { code: "DEVICE_SESSION_ENDED", message: "", hint: null };
+      expect(view({ status: "error", error: ended }, 0)).toBe("ended");
+      const mismatch = { code: "PROTOCOL_MISMATCH", message: "", hint: null };
+      expect(view({ status: "error", error: mismatch }, 0)).toBe("mismatch");
+    });
+
+    it("keeps an open list and chat through a later drop on the same machine", () => {
+      expect(view({ status: "reconnecting" }, 10 * 60_000, 4, read())).toBe("bots");
+      expect(view({ status: "connecting", connectedAt: 12 }, 0, 0, read())).toBe("bots");
+    });
+
+    it("says to check Tailscale for a Tailscale address, and that the machine is online otherwise", () => {
+      expect(OTHER_WORDS.check("studio", true)).toBe(
+        "Check that studio is connected to Tailscale.",
+      );
+      expect(OTHER_WORDS.check("studio", false)).toBe("Check that the machine is online.");
+    });
   });
 
   it("knows a Tailscale address by its name or its range, and nothing else", () => {
@@ -279,7 +358,7 @@ describe("Settings › Machines", () => {
       "Bots on another machine?",
       "Bots on another computer?",
       "Your bots",
-      "Can't reach",
+      "Loading your bots",
     ])
       expect(html).not.toContain(words);
   });

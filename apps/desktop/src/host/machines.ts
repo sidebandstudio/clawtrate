@@ -208,6 +208,11 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   /** Reconnecting by itself after a drop: the wait, and how many tries failed in a row. */
   let retry: ReturnType<typeof setTimeout> | undefined;
   let attempt = 0;
+  /** When the next try by itself is due, while one is waiting; and whether a try is under way. */
+  let retryAt: number | null = null;
+  let dialing = false;
+  /** When the wait for the machine in use began: it was chosen, the app started, or it dropped. */
+  let waitSince = Date.now();
   /** Counts each stop of the reconnect, so a try waiting for the fence knows it was stopped. */
   let retryStops = 0;
   /** The ids of the codes made here for a phone, and of the phones that joined with them. */
@@ -236,15 +241,23 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     const here = computers.client.state.connection;
     const name = kept!.name;
     // A session that engine ended reads as such on the machine's cards, whichever client says it.
-    const ended =
-      revoked && state.connection.status !== "connected"
-        ? { status: "error" as const, error: SESSION_ENDED, retryAt: null }
-        : {};
+    // Otherwise, until it is connected, the wait: the client before its first try is connecting.
+    const { status } = state.connection;
+    const unconnected =
+      status === "connected"
+        ? {}
+        : revoked
+          ? { status: "error" as const, error: SESSION_ENDED, retryAt: null }
+          : {
+              status: status === "idle" ? ("connecting" as const) : status,
+              retryAt,
+              wait: { since: waitSince, failed: attempt },
+            };
     return {
       ...state,
       connection: {
         ...state.connection,
-        ...ended,
+        ...unconnected,
         // Its engine, said by its name, and shown as the other computer is, before its welcome too.
         engine: true,
         computer: name,
@@ -349,6 +362,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   const stopRetry = () => {
     clearTimeout(retry);
     retry = undefined;
+    retryAt = null;
     retryStops++;
   };
   /** Ends what holds the fence, and waits for it; the wait before a reconnect goes too. */
@@ -467,12 +481,13 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       const failed: ConnectResult = { state: "connect-failed", at: "pair" };
       return failed;
     }
-    // A forward that drops by itself is closed, and the machine in use reconnects by itself. The
-    // app's own close takes it out of `forward` first.
+    // A forward that drops by itself is closed, and the machine in use reconnects by itself, in a
+    // wait of its own. The app's own close takes it out of `forward` first.
     const dropped = () => {
       if (forward !== held) return;
       forward = null;
       void held.close();
+      waitSince = Date.now();
       reconnect();
     };
     void ended.then(dropped, dropped);
@@ -497,14 +512,16 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
 
   /**
    * Reconnects the machine in use by itself, with this device's session only, waiting longer
-   * after each failed try (`now`: at once). Never once that engine ended the session, after a
-   * switch away, or after a quit.
+   * after each failed try (`now`: at once, as Try now; nothing more while a try is under way).
+   * Never once that engine ended the session, after a switch away, or after a quit.
    */
   function reconnect(now = false) {
+    if (now && dialing) return;
     stopRetry();
-    if (kept === null || !kept.current || revoked || closed || removing !== null) return;
+    if (kept === null || !kept.current || revoked || closed || removing !== null) return refresh();
     const go = async () => {
       retry = undefined;
+      retryAt = null;
       const stops = retryStops;
       // Something may hold the fence, a phone's code for minutes: this try waits for it.
       while (busy) await running;
@@ -512,16 +529,23 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       if (stops !== retryStops || name === null || revoked || removing !== null) return;
       const tried = fenced((signal) => link(name, signal, "auto"));
       if (tried === null) return;
+      dialing = true;
       void tried.then(
         (failed) => {
+          dialing = false;
           attempt = failed === null ? 0 : attempt + 1;
           if (failed !== null) reconnect();
         },
-        () => {},
+        () => (dialing = false),
       );
     };
     if (now) void go();
-    else retry = setTimeout(() => void go(), Math.min(retryFirstMs * 2 ** attempt, RETRY_MAX_MS));
+    else {
+      const wait = Math.min(retryFirstMs * 2 ** attempt, RETRY_MAX_MS);
+      retryAt = Date.now() + wait;
+      retry = setTimeout(() => void go(), wait);
+    }
+    refresh();
   }
 
   const finish = (status: "done" | "stopped") => {
@@ -705,7 +729,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   };
 
   if (kept?.current) {
-    // Shown at once as the machine, not reached yet, while it reconnects.
+    // Shown at once as the machine, connecting, while it reconnects.
     client = deviceClient(kept.device, "");
     reconnect(true);
   }
@@ -831,6 +855,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       });
       if (on !== true) return;
       attempt = 0;
+      waitSince = Date.now();
       reconnect(true);
     },
     get closed() {

@@ -1,5 +1,5 @@
 import type { ConnectionError, HelpSubject, HostInfo } from "@clawtrate/core";
-import { OtherComputerCover, OtherComputerSheetProvider, otherState } from "./OtherComputer.tsx";
+import { machineView, OtherComputerCover, OtherComputerSheetProvider } from "./OtherComputer.tsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { ConnectScreen } from "./ConnectScreen.tsx";
@@ -127,7 +127,16 @@ export function App({
   // screen shows it, bots or not, until it is let go or its Connect connected.
   const [staged, setStaged] = useState(false);
   if (staged && state.setup?.phase === "done" && status === "connected") setStaged(false);
-  const screen = mismatch || setupHolds(info, state.setup) || staged ? "connect" : screenFor(state);
+  // The other machine in use: its bots once they were read there, else its own cover, never the
+  // setup steps; another version's screen is the connection screen's.
+  const other = state.connection.otherComputer;
+  const onOther = other?.current === true ? machineView(state, Date.now()) : null;
+  const screen =
+    mismatch || setupHolds(info, state.setup) || staged
+      ? "connect"
+      : onOther === "bots"
+        ? "shell"
+        : screenFor(state);
   // When one screen replaces another and takes focus with it, focus the first
   // control of the new one. Not on launch: nothing had focus to lose.
   const shown = useRef(screen);
@@ -168,13 +177,9 @@ export function App({
     setHelpOpen(true);
   }, []);
   const covered = settingsOpen || helpOpen;
-  // The other computer's bots aren't there to show: it can't be reached yet, or it let this one go.
-  const other = state.connection.otherComputer;
-  // Of another version: the connection screen says so instead.
-  const otherScreen =
-    other?.current === true &&
-    !mismatch &&
-    (screen === "connect" || otherState(state.connection) === "ended");
+  // The other computer's bots aren't there to show: they are loading, or it let this one go. Of
+  // another version: the connection screen says so instead.
+  const otherScreen = onOther !== null && onOther !== "bots" && onOther !== "mismatch" && !mismatch;
   return (
     <OtherComputerSheetProvider
       here={state.connection.otherComputer?.here ?? state.connection.computer ?? "this computer"}
@@ -228,9 +233,7 @@ export function App({
                   // While the other computer's bots aren't there to show, the app's frame stays
                   // with none listed, and the card where a chat would be.
                   state={otherScreen ? { ...state, bots: [], tasksByBot: {} } : state}
-                  {...(otherScreen
-                    ? { cover: <OtherComputerCover connection={state.connection} /> }
-                    : {})}
+                  {...(otherScreen ? { cover: <OtherComputerCover state={state} /> } : {})}
                   info={info}
                   theme={theme}
                   onTheme={setTheme}
