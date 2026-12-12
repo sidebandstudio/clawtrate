@@ -112,6 +112,7 @@ describe("the iOS job lists", () => {
       const open = [
         expect.stringMatching(/^on the engine: F-666:/),
         expect.stringMatching(/^on the engine: F-667:/),
+        expect.stringMatching(/^on the engine: F-694 F-695:/),
       ];
       const sample = expect.stringMatching(/^on the engine: F-675:/);
       const firstRun = expect.stringMatching(/^on the engine: F-684:/);

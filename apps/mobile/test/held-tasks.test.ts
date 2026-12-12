@@ -401,17 +401,17 @@ async function draw(
             onTaskGone: (key: string) => void gone.push(key),
           })
         : createElement(BotTasks, {
-        state,
-        bot,
-        seen: {},
-        now: Date.now(),
-        openKey: screen.openKey ?? null,
-        onBack: () => {},
-        onProfile: () => {},
-        onOpenTask: () => {},
-        onOpenMain: screen.split ? () => {} : undefined,
-        onTaskGone: (key: string) => void gone.push(key),
-      }),
+            state,
+            bot,
+            seen: {},
+            now: Date.now(),
+            openKey: screen.openKey ?? null,
+            onBack: () => {},
+            onProfile: () => {},
+            onOpenTask: () => {},
+            onOpenMain: screen.split ? () => {} : undefined,
+            onTaskGone: (key: string) => void gone.push(key),
+          }),
       screen.openKey ? createElement(ChatReads, { state, taskKey: screen.openKey }) : null,
     );
   }
@@ -1097,7 +1097,9 @@ describe("swiping a task, and holding one beside a chat (F-695)", () => {
     const beside = (await hold(drawn, BACKUPS))!;
     expect(beside.options).toEqual(own.options);
     expect(row(drawn, BACKUPS).props.accessibilityActions).toEqual(
-      expect.arrayContaining([{ name: "archive", label: "Archive: ends anything running in this task." }]),
+      expect.arrayContaining([
+        { name: "archive", label: "Archive: ends anything running in this task." },
+      ]),
     );
     await act(async () => beside.choose(beside.options.cancelButtonIndex!));
     await swipeLeft(drawn, DISK);

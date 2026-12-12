@@ -7284,6 +7284,45 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: F-695: on iPhone, a left swipe on a task in a bot's Tasks list shows Archive, which archives it, and the line after offers Restore, which brings it back",
+    { tags: ["engine"] },
+    async () => {
+      const { otto, backup } = await engineGarden();
+      const row = { id: `task-${backup}` };
+      const archive = { id: `swipe-archive-${backup}` };
+      launch({ fresh: true, engine: true });
+      await steps("engine-task-swipe", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${otto}` }, 60_000),
+        ...openBotTasks(otto),
+        waitFor({ id: `bot-tasks-${otto}` }, 20_000),
+        { longPressOn: row },
+        waitFor("Archive", 10_000),
+      ]);
+      await shoot("engine-task-held");
+      await steps("engine-task-swiped", [
+        tap("Cancel"),
+        { swipe: { from: row, direction: "LEFT" } },
+        waitFor({ ...archive, text: "Archive" }, 10_000),
+      ]);
+      await shoot("engine-task-swiped");
+      await steps("engine-task-archived", [
+        tap(archive),
+        waitGone(row, 20_000),
+        waitFor({ id: "task-notice-restore" }, 20_000),
+        see({ id: "task-notice-text", text: "Archived Backup check." }),
+      ]);
+      await shoot("engine-task-archived");
+      await steps("engine-task-restored", [
+        tap({ id: "task-notice-restore" }),
+        waitFor(row, 20_000),
+        ...backToBots(),
+        waitFor({ id: "home" }, 20_000),
+      ]);
+    },
+  );
+
+  it(
     "on the engine: F-618: on iPhone, a left-edge swipe returns from a task to its list, the bot conversation and Home, while a short drag stays in chat",
     { tags: ["engine"] },
     async () => {
@@ -7583,6 +7622,48 @@ describe("the iOS app", () => {
           waitFor({ id: "conversation-list" }),
           see({ id: "title-pill", text: "Pip" }),
         ]);
+      } finally {
+        await duoPosture("folded");
+      }
+    },
+  );
+
+  it(
+    "on the engine: F-694 F-695: beside a chat on the open iPhone Duo, a bot's chevron folds its tasks, a task swipes open to Archive and a hold opens its actions",
+    { tags: ["engine"] },
+    async ({ skip }) => {
+      if (!canUnfold) return skip("The Simulator must be an iPhone Duo with a posture tool.");
+      const { otto, backup } = await engineGarden();
+      await openEngineDuoChat(otto);
+      try {
+        await duoPosture("upright");
+        const fold = { id: `pane-fold-${otto}` };
+        const row = { id: `pane-task-${backup}` };
+        await steps("engine-duo-list-unfolded", [
+          waitFor({ id: "conversation-list" }),
+          see(fold),
+          see(row),
+        ]);
+        await shoot("engine-duo-list-unfolded");
+        await steps("engine-duo-list-folded", [tap(fold), waitGone(row), see(fold)]);
+        await shoot("engine-duo-list-folded");
+        await steps("engine-duo-list-swiped", [
+          tap(fold),
+          waitFor(row),
+          { swipe: { from: row, direction: "LEFT" } },
+          waitFor({ id: `swipe-archive-${backup}`, text: "Archive" }, 10_000),
+        ]);
+        await shoot("engine-duo-list-swiped");
+        await steps("engine-duo-list-held", [
+          // A tap on a row closes the one swiped open, and opens nothing.
+          tap(row),
+          waitGone({ id: `swipe-archive-${backup}` }),
+          { longPressOn: row },
+          waitFor("Archive", 10_000),
+          see("Rename"),
+        ]);
+        await shoot("engine-duo-list-held");
+        await steps("engine-duo-list-held-cancel", [tap("Cancel"), waitFor(row)]);
       } finally {
         await duoPosture("folded");
       }

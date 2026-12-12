@@ -385,7 +385,7 @@ export function ConversationList({
   if (swiped !== null && !rows.some((row) => row.key === swiped)) setSwiped(null);
   const open = useCallback<OpenConversation>(
     (target) => (swiped !== null ? setSwiped(null) : onOpen(target)),
-    [swiped, onOpen],
+    [swiped, onOpen, setSwiped],
   );
   // Show fewer takes away the rows between the bot and the press. A bot scrolled out of view comes
   // back to the top, so the person isn't left among another bot's tasks.
@@ -431,7 +431,7 @@ export function ConversationList({
           onFold={toggleFold}
         />
       ),
-    [open, stack, toggleShowAll, toggleFold, state.tasksByBot, hosts, swiped],
+    [open, stack, toggleShowAll, toggleFold, state.tasksByBot, hosts, swiped, setSwiped],
   );
   return (
     <ScreenFrame rail pane="list" style={{ flex: 1, backgroundColor: c.bg }}>

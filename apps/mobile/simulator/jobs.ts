@@ -89,6 +89,7 @@ export const DUO_CHECKS = [
   "on the engine: F-685:",
   "on the engine: F-686:",
   "on the engine: F-687:",
+  "on the engine: F-694 F-695:",
 ] as const;
 
 export function duoPattern(): string {
