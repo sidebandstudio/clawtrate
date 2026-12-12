@@ -115,6 +115,8 @@ export type StatusLineView = {
   badge: "waiting" | "blocked" | null;
   /** The phrase. Never empty. */
   phrase: string;
+  /** Its accessible name, where it says nothing of the bot (a send on its way); else the bot's. */
+  name?: string;
   /** The phrase's colour family: shimmering, warning or plain. */
   tone: "live" | "warn" | "muted";
   /** The run's reported start, for the elapsed time; null when it is hidden. */
@@ -268,6 +270,28 @@ export function statusLineFor(
   const minutes = options.nothingNewFor ?? null;
   if (minutes !== null && canGoQuiet(run, transcript)) view.nothingNew = nothingNewWords(minutes);
   return view;
+}
+
+/**
+ * The status line while a message of yours goes, connected, to a task where nothing runs:
+ * "Sending", once however many go, until a run takes the line. Null for a message going into or
+ * after a run, and for one the engine never answered, which is not going any more.
+ */
+export function sendingLineFor(transcript: Transcript, connected: boolean): StatusLineView | null {
+  const going = transcript.outbox.some(
+    (message) => message.mode === "new" && message.status === "sending" && !message.unanswered,
+  );
+  if (!connected || !going) return null;
+  const phrase = actionWords.VERBS.send[0];
+  return {
+    state: "thinking",
+    badge: null,
+    phrase,
+    name: phrase,
+    tone: "live",
+    startedAt: null,
+    callId: null,
+  };
 }
 
 /**

@@ -138,32 +138,43 @@ export async function sendWithFiles(
   // A file taken back is on the engine already, under the id the composer names it by.
   const own = ids.filter((id) => !taken.has(id));
   const files = store.get(own);
-  const links = await checkedLinks(client, botOf(client, taskId), linkKeys);
-  const fileIds: string[] = [];
-  /** What this send put, by the host's id: the composer may let a file go meanwhile. */
-  const putAs = new Map<string, string>();
-  try {
-    for (const [index, file] of files.entries()) {
-      const fileId = await put(client, taskId, file);
-      fileIds.push(fileId);
-      putAs.set(own[index]!, fileId);
-      held.set(own[index]!, fileId);
+  // As it shows while it goes, in the order sent: each file by this host's copy, or a file taken
+  // back by the engine's, which still holds it.
+  const ownFile = new Map(own.map((id, at) => [id, files[at]!]));
+  const shown = ids.map((id) => {
+    const file = ownFile.get(id);
+    if (file !== undefined) {
+      const { fileName, mimeType, content } = file;
+      return { info: { fileName, mimeType, sizeBytes: sizeOf(content) }, from: { content } };
     }
-    const { made } = await client.command("message.send", {
-      taskId,
-      text,
-      files: ids.map((id) => putAs.get(id) ?? id),
-      ...links,
-    });
-    store.release(own);
-    for (const id of ids) taken.delete(id);
-    return made[0]!;
-  } catch (error) {
-    drop(client, fileIds);
-    throw error;
-  } finally {
-    for (const id of own) held.delete(id);
-  }
+    return { info: taken.get(id)!, from: { fileId: id } };
+  });
+  const attachments = shown.map(({ info }) => info);
+  const sources = shown.map(({ from }) => from);
+  return client.sending(taskId, { text, attachments, files: sources }, async (outgoing) => {
+    const links = await checkedLinks(client, botOf(client, taskId), linkKeys);
+    const fileIds: string[] = [];
+    /** What this send put, by the host's id: the composer may let a file go meanwhile. */
+    const putAs = new Map<string, string>();
+    try {
+      for (const [index, file] of files.entries()) {
+        const fileId = await put(client, taskId, file);
+        fileIds.push(fileId);
+        putAs.set(own[index]!, fileId);
+        held.set(own[index]!, fileId);
+      }
+      const payload = { taskId, text, files: ids.map((id) => putAs.get(id) ?? id), ...links };
+      const { made } = await client.command("message.send", payload, outgoing);
+      store.release(own);
+      for (const id of ids) taken.delete(id);
+      return made[0]!;
+    } catch (error) {
+      drop(client, fileIds);
+      throw error;
+    } finally {
+      for (const id of own) held.delete(id);
+    }
+  });
 }
 
 /** Every byte of a file of the task, a read at a time. */
@@ -197,10 +208,31 @@ export const FILE_COMMANDS = {
     for (const id of command.attachmentIds) held.delete(id);
     drop(client, fileIds);
   },
-  /** A picture you sent, by its message and its place among the message's files. */
+  /**
+   * A picture you sent, by its message and its place among the message's files; while it is still
+   * on its way, from where its bytes are meanwhile.
+   */
   async readSentPicture(command, viewer): Promise<SentPictureRead> {
     const { client, transfers, policy } = viewer;
     const key = viewer.mine(command.key);
+    const going = client.going(key, command.messageKey);
+    if (going !== undefined) {
+      const info = going.attachments[command.index];
+      const from = going.files[command.index];
+      if (info === undefined || from === undefined) return { status: "gone" };
+      if (!isShownPictureType(info.mimeType) || info.sizeBytes > MAX_PICTURE_BYTES) {
+        return { status: "not-a-picture" };
+      }
+      const bytes =
+        "content" in from ? null : await readWhole(client, key, from.fileId, info.sizeBytes);
+      if (!("content" in from) && bytes === null) {
+        return { status: "failed", message: "The picture didn't load." };
+      }
+      const content = "content" in from ? from.content : toBase64(bytes!);
+      return ownPictureRead({ mimeType: info.mimeType, content }, (whole) =>
+        transfers.start(viewer, whole, policy.maxResultChars),
+      );
+    }
     // Drawn on an earlier connection: never read on this one.
     if (command.stamp !== undefined) {
       try {

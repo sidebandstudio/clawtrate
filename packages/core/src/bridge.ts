@@ -1689,12 +1689,16 @@ export type BridgeServerMessage =
       error: string;
       taskId?: string;
       linkState?: RefusedLinkState;
+      /** A send that went, whose answer never came (`unansweredSend`). */
+      unanswered?: true;
+      /** With `unanswered`: a new task's first message, sent after its task was made (`newTaskMade`). */
+      taskMade?: true;
     };
 
 /**
  * The task a refused command named that its refusal is for, when the host said so (on the engine,
  * a thread a message links that it can't); null for any other error, and always on a gateway.
- * The one field a bridge error carries besides its words.
+ * One of the fields a bridge error carries besides its words (`refusalFields`).
  */
 export function refusedTaskId(error: unknown): string | null {
   const taskId =
@@ -1712,33 +1716,87 @@ export function refusedLinkState(error: unknown): RefusedLinkState | null {
   return state === "archived" || state === "gone" ? state : null;
 }
 
-/** A refusal's task and, with it, its link state, as fields to copy onto what crosses a host. */
-export function refusalFields(error: unknown): { taskId?: string; linkState?: RefusedLinkState } {
-  const taskId = refusedTaskId(error);
-  if (taskId === null) return {};
-  const linkState = refusedLinkState(error);
-  return linkState === null ? { taskId } : { taskId, linkState };
+/**
+ * A message the engine-client sent and never had an answer for: it is in its task, or still on its
+ * way there (`OutgoingMessage.unanswered`), so the composer never gives it back to be sent twice.
+ * Said by the error's own field, never by its words; a gateway's errors never carry it.
+ */
+export function unansweredSend(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { unanswered?: unknown }).unanswered === true
+  );
 }
 
 /**
- * A refusal that names its task, as a value: how it crosses a host whose transport keeps only an
- * error's words (Electron's IPC). The window throws it again with `bridgeError`.
+ * An unanswered send that was a new task's first message, sent after the engine said the task was
+ * made: the task is there, and only the message's own answer was lost. Without it, a new task's
+ * unanswered send may or may not have made its task (one `task.create` with its message in it).
+ * Said by the error's own field, never by its words; only ever beside `unanswered`.
  */
-export type CrossedRefusal = {
-  refusedFor: { error: string; taskId: string; linkState?: RefusedLinkState };
-};
-
-/** On such a host: a refusal that names its task as a value; any other error thrown as it is. */
-export function crossedRefusal(error: unknown): CrossedRefusal {
-  const fields = refusalFields(error);
-  if (fields.taskId === undefined) throw error;
-  return { refusedFor: { error: (error as Error).message, ...fields, taskId: fields.taskId } };
+export function newTaskMade(error: unknown): boolean {
+  return unansweredSend(error) && (error as { taskMade?: unknown }).taskMade === true;
 }
 
-/** A bridge error as it arrives: its words, and the task it is for (and why) when one is named. */
-export function bridgeError(error: string, taskId?: unknown, linkState?: unknown): Error {
-  const fields = refusalFields({ taskId, linkState });
-  return fields.taskId === undefined ? new Error(error) : Object.assign(new Error(error), fields);
+/**
+ * A refusal's task and, with it, its link state, and whether it is an unanswered send (and of a
+ * task made), as fields to copy onto what crosses a host.
+ */
+export function refusalFields(error: unknown): {
+  taskId?: string;
+  linkState?: RefusedLinkState;
+  unanswered?: true;
+  taskMade?: true;
+} {
+  const unanswered = !unansweredSend(error)
+    ? {}
+    : newTaskMade(error)
+      ? { unanswered: true as const, taskMade: true as const }
+      : { unanswered: true as const };
+  const taskId = refusedTaskId(error);
+  if (taskId === null) return unanswered;
+  const linkState = refusedLinkState(error);
+  return linkState === null ? { taskId, ...unanswered } : { taskId, linkState, ...unanswered };
+}
+
+/**
+ * A refusal that names its task, or an unanswered send, as a value: how it crosses a host whose
+ * transport keeps only an error's words (Electron's IPC). The window throws it again with
+ * `bridgeError`.
+ */
+export type CrossedRefusal = {
+  refusedFor: {
+    error: string;
+    taskId?: string;
+    linkState?: RefusedLinkState;
+    unanswered?: true;
+    taskMade?: true;
+  };
+};
+
+/** On such a host: a refusal that names its task, or an unanswered send, as a value; any other error thrown as it is. */
+export function crossedRefusal(error: unknown): CrossedRefusal {
+  const fields = refusalFields(error);
+  if (fields.taskId === undefined && fields.unanswered === undefined) throw error;
+  return { refusedFor: { error: (error as Error).message, ...fields } };
+}
+
+/**
+ * A bridge error as it arrives: its words, the task it is for (and why) when one is named, and
+ * whether it is an unanswered send (and of a task made).
+ */
+export function bridgeError(
+  error: string,
+  taskId?: unknown,
+  linkState?: unknown,
+  unanswered?: unknown,
+  taskMade?: unknown,
+): Error {
+  const fields = refusalFields({ taskId, linkState, unanswered, taskMade });
+  return Object.keys(fields).length === 0
+    ? new Error(error)
+    : Object.assign(new Error(error), fields);
 }
 
 /** Messages a renderer sends over a web bridge socket. */
