@@ -36,13 +36,9 @@ describe("a command's line names its program once", () => {
   });
 
   it("keeps a path, a wrapper and a real repeat as they are", () => {
-    for (const [command, object] of [
-      ["/bin/cat x", "cat"],
-      ["sudo cat x", "cat"],
-      ["env X=1 cat x", "cat"],
-    ]) {
-      expect(shown(ran(command))).toBe(`Ran ${object} ${command}`);
-      expect(spoken(ran(command))).toContain(`Ran ${object}, ${command},`);
+    for (const command of ["/bin/cat x", "sudo cat x", "env X=1 cat x"]) {
+      expect(shown(ran(command))).toBe(`Ran cat ${command}`);
+      expect(spoken(ran(command))).toContain(`Ran cat, ${command},`);
     }
     expect(shown(ran("echo echo"))).toBe("Ran echo echo");
     expect(spoken(ran("echo echo"))).toBe("Ran echo echo, 0.6 seconds");
@@ -53,7 +49,11 @@ describe("a command's line names its program once", () => {
     expect(shown(c, true)).toBe("Ran a command");
     expect(spoken(c, true)).not.toMatch(/cat|AGENTS/);
     expect(lineOf(c, { quiet: true }).title).toBe("Ran a command");
-    expect(readableOf(c, { quiet: true }).rows.map((r) => r.value).join(" ")).not.toMatch(/cat/);
+    expect(
+      readableOf(c, { quiet: true })
+        .rows.map((r) => r.value)
+        .join(" "),
+    ).not.toMatch(/cat/);
   });
 
   it("Readable, Raw and Copy keep the whole command", () => {
