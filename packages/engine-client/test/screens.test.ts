@@ -144,7 +144,7 @@ describe("the UI's screens on the engine's state", () => {
     // with the decisions the agent's options have.
     const text = conversation.replace(/<svg.*?<\/svg>/gs, "").replace(/<[^>]+>/g, " ");
     expect(text).toContain("Looked at the files.");
-    expect(text).toMatch(/Ran\s+ls\s+ls -la src/);
+    expect(text).toMatch(/Ran\s+ls\s+-la src/);
     expect(text).toContain("Delete b.ts?");
     expect(conversation).toContain('data-decision="allow-once"');
     expect(conversation).toContain('data-decision="deny"');

@@ -105,6 +105,8 @@ export type MessageEnv = {
   botName: string;
   /** The connection writes: Reply, React and Add to Chat can be offered. */
   writes: boolean;
+  /** A reply keeps the message it answers, as a gateway's does: Reply can be offered. */
+  replies: boolean;
   /** How many times the conversation has scrolled: a hold it scrolled during opens nothing. */
   scrolls: () => number;
   reply: (target: ReplyTarget) => void;
@@ -443,6 +445,7 @@ export function useMessageActions({
           transcript,
           botName,
           writes,
+          replies: !engine,
           scrolls: () => scrolls.current,
           reply: (target) => setReplying({ draft: here(latest.current), target }),
           threads,
@@ -651,6 +654,7 @@ function HeldBubble(props: Held) {
   const actions = messageActions({
     writes: env.writes,
     reacts: reactsIn(env.transcript),
+    replies: env.replies,
     words: bubbleText.trim() !== "",
   });
   const text = () => shownSource(bubbleText, redact);

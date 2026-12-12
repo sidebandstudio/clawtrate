@@ -198,6 +198,8 @@ export function startHost(
     readOnly?: boolean;
     env?: Record<string, string>;
     gatewayBot?: "shown" | "default";
+    /** The port to listen on; else the system picks one. */
+    port?: number;
   } = {},
 ) {
   if (options.gatewayBot === "shown" && dataDir !== null) showGatewayBot(dataDir);
@@ -210,7 +212,7 @@ export function startHost(
       "127.0.0.1",
       // The system picks a free port; the host prints the one it bound.
       "--port",
-      "0",
+      String(options.port ?? 0),
       "--instance",
       instance,
       "--static-dir",

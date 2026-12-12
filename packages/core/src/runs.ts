@@ -200,6 +200,11 @@ export type Step = {
   /** Paths of fields cut to their bound (`bounds.ts`); the transcript or `readStepRaw` holds them whole. */
   cut?: string[];
   /**
+   * On the engine, a `message_bot` call that started a task of another bot: that bot and that task,
+   * which draw the call as its Messaged card (`selectMessageCards`). `raw` stays the engine's record.
+   */
+  messaged?: { botId: string; taskId: string };
+  /**
    * The raw call and result as known so far, inline when its JSON form is at
    * most `RAW_INLINE_LIMIT` characters (set at the tool's start and again when
    * it finishes). Otherwise null; read it with the client's `stepRaw` (bridge

@@ -1,11 +1,11 @@
 // The pairing code is in the one field of a connect's result, and nowhere else: not in another
-// field, a state, an error or a shown command, after a whole connect, a failed one and another.
+// field, a state, an error or a command given to the transport, after a whole connect, a failed one
+// and another.
 import { describe, expect, it } from "vitest";
 import { connect } from "../src/connect.ts";
-import { shownCommands } from "../src/shown.ts";
 import type { Answer, ConnectResult } from "../src/transport.ts";
 import { fakeTransport, type Table } from "./fake.ts";
-import { CODE, LINUX, PAIR, PAIRED, PKG, RUNNING, STATUS } from "./fixtures.ts";
+import { CODE, PAIR, PAIRED, RUNNING, STATUS } from "./fixtures.ts";
 
 /** Everything of a result a person or a log could see, but its `code` field. */
 const allBut = (result: ConnectResult) =>
@@ -32,8 +32,9 @@ describe("the pairing code", () => {
     ];
     let whole = 0;
     for (const pair of attempts) {
+      const transport = fakeTransport(loud(pair));
       try {
-        const result = await connect(fakeTransport(loud(pair)), "box");
+        const result = await connect(transport, "box");
         if (result.state === "connected") {
           whole += 1;
           expect(result.code).toBe(CODE);
@@ -42,11 +43,9 @@ describe("the pairing code", () => {
       } catch (error) {
         seen.push(String(error), JSON.stringify(error));
       }
+      seen.push(...transport.calls.map((call) => JSON.stringify(call.args)));
     }
     expect(whole).toBe(2);
-    for (const step of ["connected", "installing", "keep-running", "connect", "phone"] as const) {
-      seen.push(...shownCommands(step, "box", { looked: LINUX, pkg: PKG }));
-    }
     for (const text of seen) expect(text).not.toContain(CODE);
   });
 });

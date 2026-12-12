@@ -9,6 +9,7 @@ import type {
   WorkItemStatus,
 } from "../adapter.ts";
 import { turnText } from "../context.ts";
+import { startedTaskOf } from "../engine-tools.ts";
 import { isPicture } from "../files.ts";
 import type { FileUpdateChange } from "./protocol/v2/FileUpdateChange.ts";
 import type { ThreadItem } from "./protocol/v2/ThreadItem.ts";
@@ -40,6 +41,7 @@ export interface WorkItemView {
   readonly title: string;
   readonly detail?: string;
   readonly changes?: readonly ChangedFile[];
+  readonly startedTaskId?: string;
 }
 
 const OUTPUT_LINES = 10;
@@ -59,11 +61,13 @@ function changedFiles(change: FileUpdateChange): ChangedFile[] {
 /**
  * A work item as shown, or null for what is not one (messages, the person's own input, the rest).
  * `hide` hides secrets before a command's output is cut, so a cut never leaves part of one.
+ * `engineServer`: the engine's tool server's name, whose calls may name a task they started.
  */
 export function workItem(
   item: ThreadItem,
   completed: boolean,
   hide: (text: string) => string = (text) => text,
+  engineServer?: string,
 ): WorkItemView | null {
   const status = (itemStatus?: string): WorkItemStatus =>
     !completed
@@ -88,12 +92,17 @@ export function workItem(
     }
     case "webSearch":
       return { kind: "search", status: status(), title: item.query };
-    case "mcpToolCall":
-      return {
+    case "mcpToolCall": {
+      const shown = {
         kind: "tool_call",
         status: status(item.status),
         title: `${item.server}: ${item.tool}`,
-      };
+      } as const;
+      // Only the engine's own server names a task it started, on that call's own result.
+      const ours = shown.status === "completed" && item.server === engineServer;
+      const started = ours ? startedTaskOf(item.result?.content) : undefined;
+      return started === undefined ? shown : { ...shown, startedTaskId: started };
+    }
     case "dynamicToolCall":
       return { kind: "tool_call", status: status(item.status), title: item.tool };
     case "reasoning": {

@@ -59,7 +59,7 @@
           - button "Old tickets cleanup"
           - button "More for Old tickets cleanup"
         - listitem:
-          - button "Show fewer"
+          - button "Show fewer" [expanded]
         - listitem:
           - button "New task"
         - listitem:

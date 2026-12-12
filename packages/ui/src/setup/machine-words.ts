@@ -64,7 +64,6 @@ export const MACHINE_WORDS = {
   connectingLine: "With your own SSH setup.",
   connectedLine: (user: string) => `As ${user}, with your own SSH setup.`,
   installingLine: "In your own folder there. Nothing needs admin rights.",
-  showRuns: "Show what runs",
   keepRunningLine: (name: string) => `It starts with ${name} and keeps going.`,
   phone: "Where Tailscale is on, your phone can reach it too.",
   noSession: (name: string) => `Set up. It starts each time you sign in on ${name}.`,
@@ -143,8 +142,6 @@ export type StopWords = {
   /** The explanation behind an "i". */
   info?: LinePart[];
   button?: "tryAgain" | "installAgain";
-  /** "Show what runs" stays open below, for this step. */
-  shown?: string;
   /**
    * Said under Add a machine's field instead, where another name can be typed: `refused`, a name
    * ssh can't use; `said`, a machine Clawtrate can't run bots on, which isn't a wrong name.
@@ -254,7 +251,6 @@ export function stopWords(
       return {
         title: W.installFailed(name),
         line: [W.pressTryAgain],
-        shown: "installing",
         ...tryAgain,
       };
     case "no-package":

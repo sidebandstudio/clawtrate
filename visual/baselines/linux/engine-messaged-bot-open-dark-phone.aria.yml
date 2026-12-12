@@ -1,0 +1,5 @@
+- group:
+  - text: Messaged Marlow Sent
+  - paragraph: The conversation is in Marlow's task.
+  - button "Open this message in Marlow's task": Open in Marlow
+  - button "Raw"
