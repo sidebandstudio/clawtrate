@@ -57,7 +57,7 @@ async function onEngine(page: Page, bound = false, listed = false) {
             }),
             account("claude:claude", {
               title: "Your Claude plan",
-              detail: "Through Claude Code on this Mac.",
+              detail: "Through Claude Code.",
               status: "not-found",
             }),
           ]

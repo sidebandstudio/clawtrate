@@ -25,7 +25,7 @@ const FOUND = [
 /**
  * Made-up SSH settings and `tailscale status --json`, grouped by the machines package itself:
  * one machine under three names, a code host, one no longer online, a Windows PC under its name
- * and its address, the gateway's machine under two names, and a phone.
+ * and its address, the gateway's machine under two names, a phone, and a shared device named attic.
  */
 const SETTINGS = `Host studio
 Host work studio.tailnet-example.ts.net
@@ -55,14 +55,18 @@ const STATUS = JSON.stringify({
     "nodekey:1": device("studio", "198.51.100.2", "macOS", true),
     "nodekey:2": device("old-mini", "198.51.100.3", "macOS", false),
     "nodekey:3": device("garden-pc", "198.51.100.9", "windows", true),
+    "nodekey:6": {
+      ...device("attic", "198.51.100.6", "linux", true),
+      DNSName: "attic.elsewhere.ts.net.",
+    },
     "nodekey:4": device("attic", "198.51.100.4", "linux", true),
     "nodekey:5": device("pocket", "198.51.100.5", "iOS", true),
   },
 });
-const grouped = () =>
+const grouped = (settings = SETTINGS, status: string | null = STATUS) =>
   foundMachines({
-    settingsText: async () => [{ path: "/made-up/ssh/config", text: SETTINGS }],
-    peersText: async () => STATUS,
+    settingsText: async () => [{ path: "/made-up/ssh/config", text: settings }],
+    peersText: async () => status,
   } as unknown as Transport);
 
 /** What "Show what runs" lists for the install step, for the machine named in place of NAME. */
@@ -667,6 +671,53 @@ test.describe("Where your bots live, after an OpenClaw gateway", () => {
         await expect(mainButtons(page)).toHaveText(["Use this Mac"]);
         await picture(page, `where-bots-live-gateway-here-dark-${size.name}.png`);
       });
+
+      test("each machine once: its names in one row, the gateway's under either, no code host", async ({
+        page,
+      }) => {
+        const shown = await open(page, await grouped(), "dark", { at: "host", host: "loft" });
+        await expect(shown.locator("li[data-machine]")).toHaveCount(6);
+        const rows = await shown
+          .locator("li[data-machine]")
+          .evaluateAll((items) => items.map((item) => item.getAttribute("data-machine")));
+        expect(rows).toEqual([
+          "attic",
+          "studio",
+          "attic.elsewhere.ts.net",
+          "old-mini",
+          "here",
+          "garden-pc",
+        ]);
+        await expect(firstRow(page)).toContainText("Your OpenClaw gateway is here.");
+        await expect(mainButtons(page)).toHaveText(["Use attic"]);
+        const offline = shown.locator('[data-machine="old-mini"]');
+        await expect(offline).toContainText("Not online right now.");
+        await expect(offline.getByRole("button", { name: "Use old-mini" })).toBeVisible();
+        await expect(shown.locator('[data-machine="garden-pc"]')).toContainText(
+          "Clawtrate can't run bots on Windows yet.",
+        );
+        await expect(shown.getByText("attic.elsewhere.ts.net", { exact: true })).toBeVisible();
+        if (size.name === "phone") {
+          // Beside its long name, "Use attic.elsewhere.ts.net" would squeeze the name to a few letters a line.
+          const shared = shown.locator('[data-machine="attic.elsewhere.ts.net"]');
+          const words = (await shared.locator(".fr-grow").boundingBox())!;
+          const use = (await shared.getByRole("button").boundingBox())!;
+          expect(use.y).toBeGreaterThanOrEqual(words.y + words.height);
+        }
+        await picture(page, `where-bots-live-gateway-grouped-dark-${size.name}.png`);
+      });
+
+      test("without Tailscale, the short name and full name have separate rows", async ({
+        page,
+      }) => {
+        const found = await grouped("Host attic attic.tailnet-example.ts.net", null);
+        const shown = await open(page, found, "dark");
+        await expect(shown.getByRole("button", { name: "Use attic", exact: true })).toBeVisible();
+        await expect(
+          shown.getByRole("button", { name: "Use attic.tailnet-example.ts.net", exact: true }),
+        ).toBeVisible();
+        await picture(page, `where-bots-live-no-tailnet-dark-${size.name}.png`);
+      });
     });
   }
 
@@ -679,26 +730,6 @@ test.describe("Where your bots live, after an OpenClaw gateway", () => {
       await expect(firstRow(page)).toContainText("Your OpenClaw gateway is here.");
       await expect(mainButtons(page)).toHaveText(["Use studio"]);
       await picture(page, "where-bots-live-gateway-there-dark-1440.png");
-    });
-
-    test("each machine once: its names in one row, the gateway's under either, no code host", async ({
-      page,
-    }) => {
-      const shown = await open(page, await grouped(), "dark", { at: "host", host: "loft" });
-      await expect(shown.locator("li[data-machine]")).toHaveCount(5);
-      const rows = await shown
-        .locator("li[data-machine]")
-        .evaluateAll((items) => items.map((item) => item.getAttribute("data-machine")));
-      expect(rows).toEqual(["attic", "studio", "old-mini", "here", "garden-pc"]);
-      await expect(firstRow(page)).toContainText("Your OpenClaw gateway is here.");
-      await expect(mainButtons(page)).toHaveText(["Use attic"]);
-      const offline = shown.locator('[data-machine="old-mini"]');
-      await expect(offline).toContainText("Not online right now.");
-      await expect(offline.getByRole("button", { name: "Use old-mini" })).toBeVisible();
-      await expect(shown.locator('[data-machine="garden-pc"]')).toContainText(
-        "Clawtrate can't run bots on Windows yet.",
-      );
-      await picture(page, "where-bots-live-gateway-grouped-dark-1440.png");
     });
 
     test("on a host not found: named by it, and Use goes to Add a machine with it", async ({

@@ -37,6 +37,10 @@
       - paragraph: Found on your Tailscale and in your SSH settings
       - button "Use studio"
     - listitem:
+      - paragraph: attic.elsewhere.ts.net
+      - paragraph: Found on your Tailscale
+      - button "Use attic.elsewhere.ts.net"
+    - listitem:
       - paragraph: old-mini
       - paragraph: Not online right now.
       - button "Use old-mini"

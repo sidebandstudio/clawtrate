@@ -2,9 +2,9 @@
 // hooks: state, refs, callbacks and effects, each kept by its place and re-run on each change, so
 // the engine's answers can be held and let go in the order a busy computer gives them.
 
-import type { ClawtrateBridge, EngineImport, ImportResult } from "@clawtrate/core";
+import type { ClawtrateBridge, EngineImport, ImportHome, ImportResult } from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
-import { useBringOver, type BringRun } from "../src/import/run.ts";
+import { useBringOver, useFound, type BringRun } from "../src/import/run.ts";
 
 const harness = vi.hoisted(() => {
   const slots: unknown[] = [];
@@ -81,6 +81,52 @@ const ended = (status: ImportResult["status"]): ImportResult => ({
   id: "import-1",
   status,
   bots: [{ source: BOT.source, botId: "pebble", came: {}, left: {}, paused: 0 }],
+});
+
+describe("choosing a folder", () => {
+  it.each([
+    { step: "the chosen home lookup", held: 1 },
+    { step: "the chosen home preview", held: 2 },
+    { step: "the default homes lookup", held: 3 },
+    { step: "the chosen home lookup on refresh", held: 4 },
+    { step: "the chosen home preview on refresh", held: 5 },
+  ])("drops the choice if the app moves during $step, before a redraw", async ({ held }) => {
+    const home: ImportHome = {
+      id: "openclaw-test",
+      product: "openclaw",
+      name: ".openclaw",
+      readable: true,
+    };
+    const connection = { engine: true, status: "connected", gatewayId: "this-mac", target: 1 };
+    const commands: { type: string; path?: string }[] = [];
+    const answers = [[home], { bots: [BOT] }, [], [home], { bots: [BOT] }];
+    let answer!: () => void;
+    const bridge = {
+      getState: () => ({ connection }),
+      invoke(command: (typeof commands)[number]) {
+        const result = answers[commands.length];
+        commands.push(command);
+        if (commands.length === held)
+          return new Promise((resolve) => {
+            answer = () => resolve(result);
+          });
+        return Promise.resolve(result);
+      },
+    } as unknown as ClawtrateBridge;
+    const on = `${connection.gatewayId}#${connection.target}`;
+    let found!: ReturnType<typeof useFound>;
+    harness.run(() => {
+      found = useFound(bridge, false, on);
+    });
+    const choice = found.choose("/path/to/.openclaw");
+    await settle();
+    connection.gatewayId = "machine";
+    connection.target += 1;
+    answer();
+    const result = await choice;
+    expect(commands).toHaveLength(held);
+    expect(result).toBeNull();
+  });
 });
 
 describe("bringing bots over", () => {

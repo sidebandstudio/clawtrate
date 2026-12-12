@@ -299,6 +299,9 @@ export function Routines({
   );
 }
 
+/** A task's statuses once its turn has finished. */
+const TURN_ENDED: ReadonlySet<string> = new Set(["done", "failed", "stopped"]);
+
 function RoutineDetail({
   state,
   routine,
@@ -393,8 +396,29 @@ function RoutineDetail({
   const [kept, setKept] = useState<{ connection: string; history: RoutineRuns } | null>(null);
   if (readHistory && (kept?.history !== readHistory || kept.connection !== historyConnection))
     setKept({ connection: historyConnection, history: readHistory });
+  // On the engine a run's turn ends with no new run: once the task of a run the history shows
+  // running has finished, the history is read again, once a run, and shown as it was meanwhile.
+  const [reread, setReread] = useState<{ on: string | null; runs: ReadonlySet<string> }>({
+    on: null,
+    runs: new Set(),
+  });
+  const refreshing = first.status === "loading" && reread.on === readKey;
   const history =
-    readHistory ?? (ranOnce && kept?.connection === historyConnection ? kept.history : null);
+    readHistory ??
+    ((ranOnce || refreshing) && kept?.connection === historyConnection ? kept.history : null);
+  const ended =
+    engine === true && !refreshing
+      ? history?.runs.find((run) => {
+          const task = run.turn === "running" ? runTask(state, run) : undefined;
+          const key = runKey(run.jobId, run.runId, run.runAt);
+          return task && TURN_ENDED.has(task.status) && !reread.runs.has(key);
+        })
+      : undefined;
+  if (ended) {
+    const key = runKey(ended.jobId, ended.runId, ended.runAt);
+    setReread({ on: readKey, runs: new Set(reread.runs).add(key) });
+    retry();
+  }
   const running =
     !gone && routine.runningAt !== null ? runTime(routine.runningAt, now, viewerZone()) : null;
   const loadOlder = () => {
@@ -483,7 +507,7 @@ function RoutineDetail({
           <Txt color="text-muted">Running…</Txt>
         </Row>
       )}
-      {first.status === "loading" && !gone && (
+      {first.status === "loading" && !gone && !refreshing && (
         <Txt color="text-muted">
           {connection.status === "connected" ? "Loading runs…" : "Couldn't load runs."}
         </Txt>

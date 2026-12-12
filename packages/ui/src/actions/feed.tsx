@@ -656,7 +656,7 @@ export function ActionScope({
   children: ReactNode;
 }) {
   // The gateway's name map, tool inventory and workspace root: what the reading may know at a start.
-  const { mcpTools, builtinTools, workspaceRoot } = transcript;
+  const { mcpTools, builtinTools, workspaceRoot, runsOn } = transcript;
   // Commands and raw calls only when the person chose to see them (7.11).
   const [commandsShown] = useShowCommands();
   const quiet = !commandsShown;
@@ -665,10 +665,10 @@ export function ActionScope({
   const ctx = useMemo(
     () => ({
       ...given,
-      ...readingContextOf({ mcpTools, builtinTools, workspaceRoot }),
+      ...readingContextOf({ mcpTools, builtinTools, workspaceRoot, runsOn }),
       ...(quiet ? { quiet: true } : {}),
     }),
-    [given, mcpTools, builtinTools, workspaceRoot, quiet],
+    [given, mcpTools, builtinTools, workspaceRoot, runsOn, quiet],
   );
   const scope = useScopeCards();
   const handover = useStepHandover();

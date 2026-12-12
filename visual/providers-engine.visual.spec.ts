@@ -298,6 +298,25 @@ async function usedUp(
   }, shown);
 }
 
+/** The subscription `id`'s program is no longer on the computer, as the engine's client folds it. */
+const notFound = (page: Page, id: string) =>
+  page.evaluate((id) => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+    };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      accounts: {
+        ...state.accounts,
+        accounts: state.accounts.accounts.map((each) =>
+          each.id === id
+            ? { ...each, status: "not-found" as const, detail: "Through Claude Code." }
+            : each,
+        ),
+      },
+    }));
+  }, id);
+
 async function openProviders(page: Page, signedOut = false, none = false, changed = false) {
   await openFixture(page, ADMIN);
   await providers(page, signedOut, none, changed);
@@ -406,6 +425,30 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       expect(under).toBe(12);
       await picture(page, `providers-signed-out-dark-${size.name}.png`);
+    });
+
+    test("Settings › Providers: a subscription whose program isn't on this Mac says so in amber", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page);
+      await notFound(page, "claude:work");
+      const row = settings.locator('[data-account="claude:work"]');
+      await expect(row).toHaveText("Claude Code · WorkNot on this Mac");
+      await expect(row.getByText("Not on this Mac")).toHaveAttribute("data-tone", "warn");
+      await expect(settings.getByText("Needs sign-in")).toHaveCount(0);
+      await picture(page, `providers-not-found-dark-${size.name}.png`);
+    });
+
+    test("a bot's Runs on row: a subscription whose program isn't on this Mac says so in amber", async ({
+      page,
+    }) => {
+      await openFixture(page, PANE);
+      await providers(page);
+      await notFound(page, "claude:claude");
+      const row = page.getByTestId("bot-settings").locator('[data-bs="subscription"]');
+      await expect(row).toHaveAccessibleName("Runs on, Claude Code · Max, Not on this Mac. Open.");
+      await expect(row.getByText("Not on this Mac")).toBeVisible();
+      await picture(page, `providers-runs-on-not-found-dark-${size.name}.png`);
     });
 
     test("Sign in on a signed-out row opens first run's sign-in at that agent, adding nothing", async ({
