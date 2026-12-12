@@ -186,7 +186,7 @@ test.describe("action cards", () => {
       "Edited house-log.md",
       "Saved to memory",
       'Searched memory for "boiler service"',
-      "Ran du",
+      "Ran du -sh /srv/media/*",
       "Looked at shared terminals",
       'Searched the web for "cold climate heat pump"',
       'Searched posts on X for "heat pump rebate"',
@@ -481,7 +481,7 @@ test.describe("action cards", () => {
     await open(page, "run-waiting");
     const waiting = cards(page).last();
     await expect(line(waiting)).toHaveAccessibleName(
-      /^Wants to run rm, rm -rf \/srv\/media\/cache\/thumbs, waiting for you$/,
+      /^Wants to run rm -rf \/srv\/media\/cache\/thumbs, waiting for you$/,
     );
     // The approval card follows it directly, ending the column.
     await expect(waiting.locator("xpath=following-sibling::*[1]")).toHaveAttribute(
@@ -508,7 +508,7 @@ test.describe("action cards", () => {
     const rows = commands.locator(".fold-rows .step > summary");
     // A non-zero exit is the command's answer, not a failure.
     await expect(rows.nth(0)).toHaveAccessibleName(
-      "Ran grep, grep -c transcode /etc/backup/exclude, exit 1, done",
+      "Ran grep -c transcode /etc/backup/exclude, exit 1, done",
     );
     await expect(rows.nth(1)).toHaveAccessibleName("Timed out: rsync, its 120s limit, timed out");
     await expect(line(cards(page).nth(2))).toHaveAccessibleName(
@@ -544,7 +544,9 @@ test.describe("action cards", () => {
          : step) }));
        return { ...state, transcripts: { ...state.transcripts, [key]: { ...t, runs } } };`,
     );
-    await expect(line(cards(page).nth(1))).toHaveAccessibleName(/^Didn't run tail, .*, denied$/);
+    await expect(line(cards(page).nth(1))).toHaveAccessibleName(
+      /^Didn't run tail -n 2 .*, denied$/,
+    );
   });
 
   test("F-293: one card opens to its readable view, with Raw one step further; a fold lists its actions, each opening to its own", async ({
@@ -713,9 +715,7 @@ test.describe("action cards", () => {
     await open(page, "actions-running");
     const status = page.getByTestId("status-line");
     const running = cards(page).last();
-    await expect(line(running)).toHaveAccessibleName(
-      /^Running du, du -sh \/srv\/media\/\*, running$/,
-    );
+    await expect(line(running)).toHaveAccessibleName(/^Running du -sh \/srv\/media\/\*, running$/);
     await expect(status.getByTestId("status-phrase")).toHaveText("Running du");
     await expect(status).toHaveAttribute("title", "Running du");
     await expect(status).toHaveAccessibleName("Otto, working: Running du. Show the action.");
@@ -918,7 +918,7 @@ test.describe("action cards", () => {
        return { ...state, transcripts: { ...state.transcripts, [key]: { ...t, runs } } };`,
     );
     const arrived = page.locator('.transcript details.card.action[data-call="call_new"]');
-    await expect(line(arrived)).toHaveAccessibleName(/^Running df, df -h \/srv, running$/);
+    await expect(line(arrived)).toHaveAccessibleName(/^Running df -h \/srv, running$/);
     await expect(arrived).toBeVisible();
     // That card then updates in view: its command finishes.
     await setState(
@@ -930,7 +930,7 @@ test.describe("action cards", () => {
              details: { status: "completed", exitCode: 0 } } : s) }));
        return { ...state, transcripts: { ...state.transcripts, [key]: { ...t, runs } } };`,
     );
-    await expect(line(arrived)).toHaveAccessibleName(/^Ran df, df -h \/srv, /);
+    await expect(line(arrived)).toHaveAccessibleName(/^Ran df -h \/srv, /);
     await expect(arrived.locator(".action-verb")).toHaveText("Ran");
     await settle(page);
     // The opened card stays open, on Readable, and has not moved.

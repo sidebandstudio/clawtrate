@@ -12,7 +12,7 @@
       - button "More"
     - group: Read backup-2026-11-15.log 6 lines
     - group:
-      - text: Ran tail tail -n 2 logs/backup-2026-11-15.log
+      - text: Ran tail -n 2 logs/backup-2026-11-15.log
       - tablist "Detail view":
         - tab "Readable"
         - tab "Raw" [selected]

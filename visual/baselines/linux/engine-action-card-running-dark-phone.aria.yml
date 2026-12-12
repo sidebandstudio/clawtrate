@@ -13,7 +13,7 @@
       - button "Reply in a thread"
       - button "More"
     - group:
-      - text: Ran cat cat AGENTS.md Call made
+      - text: Ran cat AGENTS.md Call made
       - tablist "Detail view":
         - tab "Readable" [selected]
         - tab "Raw"
