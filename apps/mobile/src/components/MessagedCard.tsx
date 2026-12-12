@@ -334,7 +334,8 @@ export function MessagedCard({
           testID="messaged-body"
           style={{ paddingHorizontal: 14, paddingBottom: S["space-3"], gap: S["space-3"] }}
         >
-          {view.only !== undefined && (
+          {/* A task this phone doesn't list can't be opened: its own line says so, alone. */}
+          {view.only !== undefined && !(view.open && "line" in view.open) && (
             <Txt testID="messaged-note" size={S["text-base"]} color="text-muted">
               {view.only}
             </Txt>

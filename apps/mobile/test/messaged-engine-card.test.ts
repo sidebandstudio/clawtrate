@@ -13,7 +13,7 @@ import type { StoredEvent, Task } from "../../../packages/engine/src/wire/frames
 import { applyEvents, fromSnapshot } from "../../../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../../packages/engine-client/src/fold/transcript.ts";
 import { viewKeys, writeView } from "../../../packages/ui/src/actions/view-state.ts";
-import { callRaw } from "../../../packages/ui/src/cards/model.ts";
+import { callRaw, NOT_LISTED_LINE } from "../../../packages/ui/src/cards/model.ts";
 import { stepRawState } from "../../../packages/ui/src/cards/raw-reads.ts";
 import { MessagedCard } from "../src/components/MessagedCard.tsx";
 import { messagedView, type MessagedEnv } from "../src/presentation/messaged.ts";
@@ -207,43 +207,62 @@ afterEach(async () => {
   drawn = undefined;
 });
 
+/** The card for `view`, drawn open on the engine: each element by its test id, and all its words. */
+async function drawnOpen(view: ReturnType<typeof messagedView>, stepId: string) {
+  const store = { subscribe: () => () => {}, get: () => initialState };
+  runtime.mockReturnValue({ client: { store }, redact: (text: string) => text, engine: true });
+  writeView("t1", viewKeys.call(stepId), true);
+  await act(async () => {
+    drawn = create(
+      createElement(
+        ThemeContext.Provider,
+        { value: themeFor("dark") },
+        createElement(MessagedCard, {
+          view,
+          viewKey: viewKeys.call(stepId),
+          taskKey: "t1",
+          cards: null,
+          held: null,
+          column: { above: false, below: false },
+          onDisclosureChange: () => {},
+          onOpen: () => {},
+        }),
+      ),
+    );
+  });
+  const words = (node: { children: unknown[] }): string =>
+    node.children
+      .map((each) => (typeof each === "string" ? each : words(each as { children: unknown[] })))
+      .join("");
+  const byId = (id: string) =>
+    drawn!.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+  return { byId, words, all: words(drawn!.root as unknown as { children: unknown[] }) };
+}
+
 describe("the engine's Messaged card, opened on iPhone (#2473)", () => {
   it("draws the one quiet line and Open in Marlow, with no empty bubble and no line that the record has no text", async () => {
     const { card, step, run } = engineCard();
-    const view = messagedView(card, step, run, ENV);
-    const store = { subscribe: () => () => {}, get: () => initialState };
-    runtime.mockReturnValue({ client: { store }, redact: (text: string) => text, engine: true });
-    writeView("t1", viewKeys.call(card.stepId), true);
-    await act(async () => {
-      drawn = create(
-        createElement(
-          ThemeContext.Provider,
-          { value: themeFor("dark") },
-          createElement(MessagedCard, {
-            view,
-            viewKey: viewKeys.call(card.stepId),
-            taskKey: "t1",
-            cards: null,
-            held: null,
-            column: { above: false, below: false },
-            onDisclosureChange: () => {},
-            onOpen: () => {},
-          }),
-        ),
-      );
-    });
-    const byId = (id: string) =>
-      drawn!.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
-    const words = (node: { children: unknown[] }): string =>
-      node.children
-        .map((each) => (typeof each === "string" ? each : words(each as { children: unknown[] })))
-        .join("");
+    const { byId, words, all } = await drawnOpen(messagedView(card, step, run, ENV), card.stepId);
     expect(byId("messaged-body")).toHaveLength(1);
     expect(byId("messaged-note").map(words)).toEqual(["The conversation is in Marlow's task."]);
     expect(byId("messaged-sent")).toHaveLength(0);
     expect(byId("messaged-open")).toHaveLength(1);
-    const all = words(drawn!.root as unknown as { children: unknown[] });
     expect(all).not.toContain("This call's record has no message text.");
     expect(all).toContain("Open in Marlow");
+  });
+
+  it("says only that the task isn't listed here once this phone no longer lists it: no line that points to it, no Open in, no empty bubble", async () => {
+    const { card, step, run } = engineCard();
+    const view = messagedView(card, step, run, { ...ENV, listed: () => false });
+    const { byId, words, all } = await drawnOpen(view, card.stepId);
+    expect(byId("messaged-not-listed").map(words)).toEqual([NOT_LISTED_LINE]);
+    expect(byId("messaged-note")).toHaveLength(0);
+    expect(all).not.toContain("The conversation is in Marlow's task.");
+    expect(byId("messaged-open")).toHaveLength(0);
+    expect(byId("messaged-sent")).toHaveLength(0);
+    expect(all).not.toContain("This call's record has no message text.");
+    // Sent and Raw stay.
+    expect(view.state?.word).toBe("Sent");
+    expect(byId("messaged-raw-toggle")).toHaveLength(1);
   });
 });

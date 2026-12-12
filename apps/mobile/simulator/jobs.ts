@@ -52,7 +52,10 @@ export const JOBS: readonly (readonly string[])[] = [
     "on iPhone, long names:", // 16 (11 to 24)
     "F-535:",
   ],
-  ["F-648:"],
+  [
+    "F-648:",
+    "F-119 F-121 F-122 F-123 F-124 F-440:", // new, not timed yet, pairs read-only first, after Pip's and Marlow's first runs
+  ],
   // F-664 reads only Settings: the last job, which also runs every check no list names.
   ["F-664:"],
 ];
