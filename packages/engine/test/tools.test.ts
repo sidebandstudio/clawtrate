@@ -910,7 +910,8 @@ describe("tools for agents", () => {
     const taskId = /^Started task (.+) of Bo\.$/.exec(sent.text)?.[1] ?? "";
     expect(e.record.snapshot(taskId)).toMatchObject({
       task: { botId: "bo", startedBy: { botId: "ada", taskId: mine.taskId, depth: 1 } },
-      messages: [{ role: "person", text: "Can you help?", fromBot: "ada" }],
+      // Sent by a bot's agent, not a client: it keeps no command.
+      messages: [{ role: "person", text: "Can you help?", fromBot: "ada", commandId: null }],
     });
 
     // A loop: each bot's task messages the other, until the chain is too long.
