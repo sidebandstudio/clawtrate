@@ -550,6 +550,23 @@ it.each([true, false])(
   },
 );
 
+it.each([true, false])(
+  "F-646: an empty task shows its creature large, and a task with messages a compact header (empty=%s)",
+  async (empty) => {
+    const { client } = await phone({ empty });
+    try {
+      const drawn = await draw(client);
+      expect(all(drawn, "chat-header-overlay")).toHaveLength(empty ? 1 : 0);
+      expect(all(drawn, "chat-header-compact")).toHaveLength(empty ? 0 : 1);
+      const face = one(drawn, "chat-face").find((node) => String(node.type) === "Avatar");
+      expect(face.props.size).toBe(empty ? 76 : 20);
+      expect(one(drawn, "task-line").props.numberOfLines).toBe(empty ? 2 : 1);
+    } finally {
+      client.stop();
+    }
+  },
+);
+
 it("F-694: a task that isn't its bot's main conversation opens at its latest message, its name in view", async () => {
   const { client } = await phone();
   try {

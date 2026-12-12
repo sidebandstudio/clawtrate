@@ -5420,10 +5420,10 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-646: on iPhone, the chat has a large bot face, a profile pill and a menu for its other actions",
+    "on the engine: F-646: on iPhone, an empty chat has a large bot face and a task with messages a compact header, each with a profile pill and a menu for its other actions",
     { tags: ["engine"] },
     async () => {
-      const { otto } = await engineGarden();
+      const { otto, disk } = await engineGarden();
       const profile = { id: "title-pill", text: "Otto" };
       const color = rgb(AVATAR_COLORS[defaultAvatar(otto).color]);
       const expectFace = (
@@ -5452,10 +5452,15 @@ describe("the iOS app", () => {
         see({ id: "chat-more" }),
         notSee({ id: "conversation-tasks" }),
       ]);
+      // A fresh engine's main conversation is empty: the large creature is its face.
       const chat = await layout();
       const pill = chat.get("title-pill")![0]!;
+      expect(chat.get("chat-header-overlay")).toHaveLength(1);
       expectFace(chat.get("chat-header")![0]!.x2, pill);
-      expect(chat.get("back")![0]!.x2).toBeLessThan(pill.x1);
+      const back = chat.get("back")![0]!;
+      // The folded Duo puts Back beside More, away from its hinge side.
+      if (isDuo) expect(back.x1).toBeGreaterThan(pill.x2);
+      else expect(back.x2).toBeLessThan(pill.x1);
       expect(chat.get("chat-more")![0]!.x1).toBeGreaterThan(pill.x2);
       await shoot("engine-chat-face");
       await steps("engine-chat-more", [
@@ -5476,6 +5481,26 @@ describe("the iOS app", () => {
         tap({ id: "back", text: "Back to bots" }),
         waitFor({ id: `bot-${otto}` }),
       ]);
+      // A task with messages gives them the room: a compact header, and nothing under it at rest.
+      await steps("engine-chat-history", [
+        ...openBotTasks(otto),
+        waitFor({ id: `bot-tasks-${otto}` }, 20_000),
+        tap({ id: `task-${disk}` }),
+        waitFor({ id: "task-line", text: "Disk almost full on the media box" }, 20_000),
+        waitFor({ id: "turn-user" }, 60_000),
+        see(lit("What is eating the space?")),
+        still,
+      ]);
+      await shoot("engine-chat-history");
+      const history = await layout();
+      expect(history.get("chat-header-overlay")).toBeUndefined();
+      const header = history.get("chat-header-compact")![0]!;
+      const small = history.get("title-pill")![0]!;
+      expect(small.y2 - small.y1).toBeLessThan(TOUCH.avatarRow);
+      expect(header.y2).toBeLessThanOrEqual(history.get("transcript")![0]!.y1 + 1);
+      const first = history.get("turn-user")![0]!;
+      const bottom = history.get("composer")![0]!.y2;
+      expect(first.y1).toBeLessThanOrEqual(bottom / 5);
     },
   );
 

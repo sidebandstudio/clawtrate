@@ -1016,6 +1016,16 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
     client.stop();
   });
 
+  it("F-646: the main conversation with messages has a compact header that names only the bot", async () => {
+    const { client, task: shown } = await chatOn(SENT);
+    const drawn = await draw(client, { ...shown, title: "Main", isMain: true }, OTTO);
+    const header = one(drawn, "chat-header-compact");
+    expect(all(drawn, "chat-header-overlay")).toHaveLength(0);
+    expect(one(drawn, "title-pill", header).props.accessibilityLabel).toBe("Otto");
+    expect(all(drawn, "task-line")).toHaveLength(0);
+    client.stop();
+  });
+
   it("F-121: opening holds the reader's place: nothing scrolls, and the end isn't followed", async () => {
     const { client, task: shown } = await chatOn(SENT);
     const drawn = await draw(client, shown, OTTO);
