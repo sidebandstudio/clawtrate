@@ -500,11 +500,37 @@ export function Shell({
         onlyBot.isDefault &&
         !onlyBot.ownerless &&
         (state.tasksByBot.main?.length ?? 0) === 0));
+  // A reconnect keeps everything open (setup.md, Failover and failback). From the drop, which takes
+  // `canAdmin` away, until the bots are read again after the hello, on the same target, the first
+  // run reads as it did before the drop: it stays where it was, under a sheet opened from it, and
+  // never opens again on top (#2416).
+  const comingBack =
+    state.connection.status === "reconnecting" ||
+    state.connection.status === "connecting" ||
+    (state.connection.status === "connected" &&
+      (firstGateway === null || state.discovery.status === "loading"));
+  const canAdmin = state.connection.canAdmin;
+  const [lastSettled, setLastSettled] = useState({
+    target: firstTarget,
+    first: firstBotSetup,
+    canAdmin,
+  });
+  const holding = comingBack && lastSettled.target === firstTarget;
+  if (
+    !holding &&
+    (lastSettled.target !== firstTarget ||
+      lastSettled.first !== firstBotSetup ||
+      lastSettled.canAdmin !== canAdmin)
+  )
+    setLastSettled({ target: firstTarget, first: firstBotSetup, canAdmin });
+  const firstRunOn = holding ? lastSettled.first : firstBotSetup;
   // On the engine, the first run of a connection that may set agents up opens on what the bots run
   // on (FirstRun): by itself, and again from the welcome's Get started, Settings or a chat's card
   // (with its agent's row open); Start goes on to New bot. A paired app's sign-ins go by code.
   const engineAgents =
-    state.connection.engine && state.connection.canAdmin ? (state.engineAgents ?? []) : [];
+    state.connection.engine && (holding ? lastSettled.canAdmin : canAdmin)
+      ? (state.engineAgents ?? [])
+      : [];
   // `first`: opened by the welcome's Get started, as the first run; `from`: Providers' Sign in.
   const [agentsPage, setAgentsPage] = useState<AgentsPage | false | null>(null);
   useEffect(() => setAgentsPageHandler((open, from) => setAgentsPage(pageOf(open, from))), []);
@@ -521,7 +547,7 @@ export function Shell({
     setSignedInBacks((count) => count + 1);
   }
   const agentsPageOpen =
-    interactive && engineAgents.length > 0 && (agentsPage === null ? firstBotSetup : !!agentsPage);
+    interactive && engineAgents.length > 0 && (agentsPage === null ? firstRunOn : !!agentsPage);
   // Bring your bots over, opened from the first run or the machine's ready page, at its sources or
   // at a chosen folder's bots.
   const [bringOpen, setBringOpen] = useState<BringView | null>(null);
@@ -531,7 +557,7 @@ export function Shell({
   const onMachine = onSavedMachine(state.connection);
   const [hereChosen, setHereChosen] = useState(false);
   const whereFirst =
-    firstBotSetup &&
+    firstRunOn &&
     (agentsPage === null || (agentsPage !== false && agentsPage.first === true)) &&
     !onMachine &&
     !hereChosen &&
@@ -598,9 +624,9 @@ export function Shell({
     firstPromptedTarget === firstTarget &&
     (state.accounts.creation?.status === "partial" || state.accounts.creation?.uncertain === true);
   const openNewBot = useCallback(() => {
-    if (firstBotSetup) setFirstPromptedTarget(firstTarget);
-    setNewBot(firstBotSetup || finishingFirstBot ? "first" : "regular");
-  }, [firstBotSetup, finishingFirstBot, firstTarget]);
+    if (firstRunOn) setFirstPromptedTarget(firstTarget);
+    setNewBot(firstRunOn || finishingFirstBot ? "first" : "regular");
+  }, [firstRunOn, finishingFirstBot, firstTarget]);
   const mac = isMac();
   useEffect(() => {
     if (inert || shellDialogOpen) return;
@@ -1722,7 +1748,7 @@ export function Shell({
                       {...(state.connection.engine ? {} : { onShowComputer: showComputer })}
                       updatingWords={updating ? updatingStripWords(updating).text : null}
                       onFirstBot={
-                        !firstBotSetup
+                        !firstRunOn
                           ? null
                           : engineAgents.length > 0
                             ? () => setAgentsPage({ open: null, first: true })
@@ -1898,7 +1924,7 @@ export function Shell({
             computer={state.connection.computer ?? "this computer"}
             away={!state.connection.scopes.includes("owner")}
             hello={state.connection.hello}
-            first={firstBotSetup}
+            first={firstRunOn}
             opened={agentsPage ? agentsPage.open : null}
             machine={
               onMachine
@@ -1908,7 +1934,7 @@ export function Shell({
             found={found}
             onBringOver={openBring}
             folderNote={folderNote}
-            gateway={firstBotSetup && info.gatewayBefore !== undefined}
+            gateway={firstRunOn && info.gatewayBefore !== undefined}
             onChooseFolder={
               chooseFolder
                 ? () =>
