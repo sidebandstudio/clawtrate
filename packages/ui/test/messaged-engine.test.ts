@@ -1,7 +1,7 @@
 // The engine's `message_bot` call as its Messaged card, through the engine client's own fold: what the
 // card claims, what its Raw shows, and how its action line names the bot.
 import { callFromStep, lineOf, selectMessageCards, type Step } from "@clawtrate/core";
-import type { StoredEvent, Task } from "@clawtrate/engine/wire";
+import type { StoredEvent, Task } from "../../engine/src/wire/frames.ts";
 import { describe, expect, it } from "vitest";
 import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
