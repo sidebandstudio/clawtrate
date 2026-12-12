@@ -28,7 +28,8 @@ export function createPush({ sender, system }: PushHost, engine: Pick<EngineClie
     });
     if (!response.ok) throw new Error(`The sender answered ${response.status}.`);
     const { address } = (await response.json()) as { address?: unknown };
-    if (typeof address !== "string" || address === "") throw new Error("The sender sent no address.");
+    if (typeof address !== "string" || address === "")
+      throw new Error("The sender sent no address.");
     return address;
   };
   const addressNow = () =>

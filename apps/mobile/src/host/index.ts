@@ -133,8 +133,11 @@ function iosShareSystem(native: NativeShare): ShareSystem {
 const iosPushSystem: PushSystem = {
   permission: async () => (await getPermissionsAsync()).status,
   ask: async () =>
-    (await requestPermissionsAsync({ ios: { allowAlert: true, allowSound: true, allowBadge: true } }))
-      .status,
+    (
+      await requestPermissionsAsync({
+        ios: { allowAlert: true, allowSound: true, allowBadge: true },
+      })
+    ).status,
   registration: async () => {
     const environment = await getIosPushNotificationServiceEnvironmentAsync();
     if (environment === null) return null;
