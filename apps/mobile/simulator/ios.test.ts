@@ -249,7 +249,6 @@ import {
   ENGINE_HAND_OVER,
   engineBotNamed,
   engineBots,
-  engineRemoveBots,
   engineCommand,
   engineFile,
   engineHandedFiles,
