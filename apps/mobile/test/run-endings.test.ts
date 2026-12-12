@@ -1416,7 +1416,8 @@ describe("#55: the failed turn's card, pressed", () => {
   it("F-090: with no model and no effort reported, the opened run line has no record", async () => {
     const { client, id } = await failedOwn();
     try {
-      const drawn = await draw(client, undefined, false, { ...TASK, effort: undefined });
+      const { effort: _effort, ...noEffort } = TASK;
+      const drawn = await draw(client, undefined, false, noEffort);
       await press(one(drawn, "run-line"));
       expect(all(drawn, "run-record")).toHaveLength(0);
       const shown = textOf(drawn.renderer.root);

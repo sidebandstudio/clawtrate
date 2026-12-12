@@ -1679,7 +1679,8 @@ export function Chat({
                     expanded(row.id),
                     row.details.length > 0,
                     !obscured && (row.running ? lineOnScreen : onScreen.has(rowKey(row))),
-                    actions.env?.drawn,
+                    // Only a finished run's line is held, so a running one isn't drawn again for it.
+                    row.finished && actions.env?.drawn,
                   ],
                   () => (
                     <RunActivity
