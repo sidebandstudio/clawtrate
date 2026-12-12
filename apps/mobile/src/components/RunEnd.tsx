@@ -5,9 +5,10 @@
 // its title that opens it again. Try again sends what the desktop's does (`turnErrorOf`): the same
 // message as a new run, on the gateway the chat was opened on, with write held, once per press;
 // a refusal is said under it, scrubbed. Raw is read from core when it opens and shown scrubbed.
-// The run line opens, in place, to the run's record (7.7): the model, the effort the task asks
-// for and the run id with "Copy run id". What it can't do on a phone: it has no hover, so the
-// record is its tooltip only once opened, and it folds in no skill notes, which the phone doesn't
+// The run line opens, in place, to the run's record (7.7): the model and the effort the task asks
+// for, each only when reported. The run id is a level down, in the sheet touch and hold on the
+// line opens with "Copy run id" (RunActivity.tsx). What it can't do on a phone: it has no hover,
+// so the record shows only once opened, and it folds in no skill notes, which the phone doesn't
 // read (F-560). Opening or closing any of them keeps the reader where they are.
 
 import {
@@ -402,27 +403,18 @@ export function TurnError({
   );
 }
 
-/** The gateway's run record, inside the activity disclosure. */
+/** The gateway's run record, inside the activity disclosure: only what the gateway reported. */
 export function RunRecord({ row, effort }: { row: RunLineRow; effort: string | null }) {
-  const R = actionWords.RUN_LINE;
-  const record = `${row.model ?? R.modelNotReported} · ${R.effort(effort)}`;
+  const record = actionWords.RUN_LINE.record(row.model, effort);
+  if (!record) return null;
   return (
-    <View
+    <Txt
       testID="run-record"
-      style={{ paddingHorizontal: 14, gap: S["space-1"], paddingBottom: S["space-2"] }}
+      size={S["text-sm"]}
+      color="text-muted"
+      style={{ paddingHorizontal: 14, paddingBottom: S["space-2"] }}
     >
-      <Txt size={S["text-sm"]} color="text-muted">
-        {record}
-      </Txt>
-      <Txt testID="run-id" size={S["text-sm"]} selectable style={{ fontFamily: FONTS.mono }}>
-        {row.runId}
-      </Txt>
-      <Button
-        testID="copy-run-id"
-        label={W.copyRunId}
-        variant="quiet"
-        onPress={() => void copy(row.runId, W.copiedRunId)}
-      />
-    </View>
+      {record}
+    </Txt>
   );
 }

@@ -618,6 +618,14 @@ const MIGRATIONS: { version: number; sql: string }[] = [
         AND made.message_id = messages.id;
     `,
   },
+  {
+    version: 32,
+    // A work item's call as the agent's program gave it, its secrets hidden, as JSON: JSON null
+    // when it was too long to keep, SQL null when it gave none. Read with `task.item` only.
+    sql: `
+      ALTER TABLE items ADD COLUMN input_json TEXT;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

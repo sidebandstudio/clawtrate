@@ -330,12 +330,13 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   "item.changed"(db, event) {
     const turnId = value(event, "turnId");
     db.prepare(
-      `INSERT INTO items (turn_id, id, task_id, kind, status, title, detail_json, ordinal,
-         started_task_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?,
+      `INSERT INTO items (turn_id, id, task_id, kind, status, title, detail_json, input_json,
+         ordinal, started_task_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?,
          (SELECT COALESCE(MAX(ordinal), 0) + 1 FROM items WHERE turn_id = ?), ?)
        ON CONFLICT (turn_id, id) DO UPDATE SET kind = excluded.kind, status = excluded.status,
          title = excluded.title, detail_json = excluded.detail_json,
+         input_json = COALESCE(excluded.input_json, items.input_json),
          started_task_id = COALESCE(excluded.started_task_id, started_task_id)`,
     ).run(
       turnId,
@@ -345,6 +346,11 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       value(event, "status"),
       value(event, "title"),
       JSON.stringify(event.payload.detail ?? null),
+      event.payload.inputCut === true
+        ? "null"
+        : event.payload.input === undefined
+          ? null
+          : JSON.stringify(event.payload.input),
       turnId,
       typeof event.payload.startedTaskId === "string" ? event.payload.startedTaskId : null,
     );

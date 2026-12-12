@@ -444,25 +444,21 @@ test.describe("action cards", () => {
     await expect(page.getByTestId("run-line").locator(".run-failed")).toHaveText("2 failed");
     await open(page, "actions-thought");
     await expect(page.getByTestId("run-line")).toHaveCount(0);
-    // Opened, the run line is the run's record, with its id to copy.
+    // Opened, the run line is the run's record, only what the gateway reported, with its id to copy.
     await open(page, "actions-short");
     await page.getByTestId("run-line").locator("summary").click();
-    await expect(page.getByTestId("run-line")).toContainText(
-      "scripted/dev-1 · effort not reported",
-    );
+    await expect(page.getByTestId("run-line")).toContainText("scripted/dev-1");
+    await expect(page.getByTestId("run-line")).not.toContainText("not reported");
     await expect(page.getByRole("button", { name: "Copy run id" })).toBeVisible();
     // The task's effort set later doesn't relabel it: a run this app never saw under way has no
-    // recorded effort, and says so (F-044).
+    // recorded effort, and the record leaves it out (F-044).
     await setState(
       page,
       `const tasks = Object.fromEntries(Object.entries(state.tasksByBot).map(([bot, list]) =>
          [bot, list.map((t) => t.key === "agent:otto:disk-space" ? { ...t, effort: "high" } : t)]));
        return { ...state, tasksByBot: tasks };`,
     );
-    await expect(page.getByTestId("run-line")).toContainText(
-      "scripted/dev-1 · effort not reported",
-    );
-    await expect(page.getByTestId("run-line")).not.toContainText("requested effort high");
+    await expect(page.getByTestId("run-line")).not.toContainText("effort");
   });
 
   test("F-090: a stopped run's line reads Stopped after, under the stop note", async ({ page }) => {

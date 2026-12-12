@@ -10,12 +10,19 @@ import type * as TaskMenu from "../../../packages/ui/src/task-menu.ts";
 import { createElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { connected, peer, stamp } from "../../../packages/engine-client/test/engine.ts";
+import { connected, peer, stamp, type Peer } from "../../../packages/engine-client/test/engine.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import { REDACTED } from "../src/host/secrets.ts";
 import type { Runtime } from "../src/runtime.ts";
 import { BotTasks } from "../src/screens/BotTasks.tsx";
-import { drawOver, engineChat, type EngineChat } from "./fixtures/engine-chat.ts";
+import {
+  drawOver,
+  engineChat,
+  paced,
+  PAUSE,
+  type EngineChat,
+  type ScriptStep,
+} from "./fixtures/engine-chat.ts";
 
 type Sheet = {
   options: {
@@ -142,9 +149,22 @@ beforeEach(() => {
   native.reduceMotion = false;
 });
 
-/** Otto's task "Disk space" on an engine, and its list drawn; `send` stands in for the runtime's. */
-async function listed(send?: (chat: EngineChat) => Runtime["send"]) {
-  const chat = await engineChat([]);
+/**
+ * Otto's task "Disk space" on an engine, and its list drawn. `send` stands in for the runtime's;
+ * the agent plays `turns`, paced by `pace` when given (fixtures/engine-chat.ts).
+ */
+async function listed(
+  options: {
+    send?: (chat: EngineChat) => Runtime["send"];
+    turns?: ScriptStep[][];
+    pace?: ReturnType<typeof paced>;
+  } = {},
+) {
+  const { send } = options;
+  const chat = await engineChat(
+    options.turns ?? [],
+    options.pace ? { agent: { clock: options.pace.clock } } : {},
+  );
   const runtime = chat.runtime({
     redact: (text: string) => text.replaceAll(CREDENTIAL, REDACTED),
     ...(send ? { send: send(chat) } : {}),
@@ -262,12 +282,12 @@ describe("Rename on the engine (F-056)", () => {
     expect(notice(renderer)).toBe("Couldn't rename Disk space. That task does not exist.");
 
     // The answer's words carry this device's token: it is not shown.
-    const leaky = await listed(
-      (chat) => (command) =>
+    const leaky = await listed({
+      send: (chat) => (command) =>
         command.type === "renameTask"
           ? Promise.reject(new Error(`rejected for ${CREDENTIAL}`))
           : chat.session.apply(command),
-    );
+    });
     await rename(leaky.renderer, leaky.chat.key, "Disk check");
     await settle(() => all(leaky.renderer, "task-notice-text").length === 1);
     expect(titleOf(leaky.renderer, leaky.chat.key)).toBe("Disk space");
@@ -323,5 +343,145 @@ describe("Rename on the engine (F-056)", () => {
     });
     await settle(() => titleOf(renderer, chat.key) === "Renamed on the desktop");
     expect(chat.sent("task.rename")).toEqual([]);
+  });
+});
+
+/** The agent's turn of a message: it works, holding at its pause, until the test lets it go. */
+const WORKING: ScriptStep[] = [PAUSE];
+/** Answer the last alert with the button of these words. */
+const answer = (words: string) =>
+  act(async () => {
+    const asked = native.alerts.at(-1)!;
+    const button = asked.buttons.find((each) => each.text === words);
+    expect(button, words).toBeDefined();
+    button!.onPress?.();
+  });
+/** Touch and hold a row, and the sheet it opened. */
+async function hold(renderer: ReactTestRenderer, key: string): Promise<Sheet> {
+  const before = native.sheets.length;
+  await act(async () => {
+    const target = one(renderer, `task-${key}`);
+    target.props.onPressIn?.({ nativeEvent: {} });
+    target.props.onLongPress?.({ nativeEvent: {} });
+  });
+  expect(native.sheets.length).toBe(before + 1);
+  return native.sheets.at(-1)!;
+}
+/** Choose a sheet's option by its words. */
+const choose = (sheet: Sheet, words: string) =>
+  act(async () => {
+    const index = sheet.options.options.indexOf(words);
+    expect(index, words).toBeGreaterThanOrEqual(0);
+    sheet.choose(index);
+  });
+/** A message sent to the task: from this phone's session, or another device's, which opens it. */
+async function working(chat: EngineChat, other?: Peer) {
+  const message = {
+    type: "sendMessage" as const,
+    key: chat.key,
+    text: "Check the disk",
+    mode: "auto" as const,
+    attachmentIds: [] as string[],
+  };
+  if (other === undefined) return chat.session.apply(message);
+  await other.apply({ type: "openSession", key: chat.key });
+  return other.apply(message);
+}
+
+describe("Archive and Restore on the engine (F-277)", () => {
+  it("F-277: archives an idle task at once into the bot's Archived group, which opens on the phone, and Restore brings it back", async () => {
+    const { chat, renderer } = await listed();
+    const key = chat.key;
+    await choose(await hold(renderer, key), "Archive");
+    await settle(() => all(renderer, `task-${key}`).length === 0);
+    expect(native.alerts).toEqual([]);
+    expect(chat.sent("task.archive")).toEqual([{ taskId: key, stop: false }]);
+    expect(native.announced).toContain("Archived Disk space.");
+    // The group, folded, then open: the task with its time.
+    const toggle = one(renderer, "archived-toggle");
+    expect(toggle.props).toMatchObject({
+      accessibilityLabel: "Archived",
+      accessibilityState: { expanded: false },
+    });
+    expect(toggle.props.style({ pressed: false }).minHeight).toBe(44);
+    await press(toggle);
+    await settle(() => all(renderer, `archived-task-${key}`).length === 1);
+    const archived = one(renderer, `archived-task-${key}`);
+    expect(archived.props.accessibilityLabel).toBe("Disk space, archived");
+    expect(archived.props.accessibilityActions).toEqual([
+      { name: "restore", label: "Restore" },
+      { name: "delete", label: "Delete…" },
+    ]);
+    // Tapped, its sheet: Restore and Delete.
+    await press(archived);
+    const sheet = native.sheets.at(-1)!;
+    expect(sheet.options.options).toEqual(["Restore", "Delete…", "Cancel"]);
+    await choose(sheet, "Restore");
+    await settle(() => all(renderer, `task-${key}`).length === 1);
+    // Named for the engine the group was read on, as Archive and Delete are.
+    expect(chat.commands.filter((command) => command.type === "restoreTask")).toEqual([
+      { type: "restoreTask", key, stamp: stamp(chat.me.client) },
+    ]);
+    expect(chat.sent("task.restore")).toEqual([{ taskId: key }]);
+    expect(all(renderer, `archived-task-${key}`)).toHaveLength(0);
+    expect(native.announced).toContain("Restored Disk space.");
+  });
+
+  it("F-277: a task with a run going asks Stop and archive or Cancel in the desktop's words; Cancel sends nothing, Stop and archive stops it as it archives", async () => {
+    const pace = paced();
+    const { chat, renderer } = await listed({ turns: [WORKING], pace });
+    await working(chat);
+    await settle(() => chat.task().status === "running");
+    const sheet = await hold(renderer, chat.key);
+    expect(sheet.options.options).toContain("Stop and archive…");
+    expect(sheet.options.message).toBeUndefined();
+    await choose(sheet, "Stop and archive…");
+    // Asked at once, as the desktop asks, before anything is asked of the engine.
+    expect(chat.sent("task.archive")).toEqual([]);
+    expect(native.alerts).toEqual([
+      {
+        title: "Stop and archive “Disk space”?",
+        message: "Otto is still working on this task. Archiving it stops its run first.",
+        buttons: [
+          { text: "Cancel", style: "cancel", onPress: expect.any(Function) },
+          { text: "Stop and archive", style: "default", onPress: expect.any(Function) },
+        ],
+        options: { userInterfaceStyle: "light" },
+      },
+    ]);
+    await answer("Cancel");
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(chat.sent("task.archive")).toEqual([]);
+    expect(chat.sent("turn.stop")).toEqual([]);
+
+    await choose(await hold(renderer, chat.key), "Stop and archive…");
+    await answer("Stop and archive");
+    await settle(() => all(renderer, `task-${chat.key}`).length === 0);
+    expect(chat.sent("task.archive")).toEqual([{ taskId: chat.key, stop: true }]);
+  });
+
+  it("a task that started working since its row was drawn gets the same question, and nothing is archived until it is answered", async () => {
+    const pace = paced();
+    const { chat, renderer } = await listed({ turns: [WORKING], pace });
+    const other = await peer(chat.address);
+    await connected(other.client);
+    // The engine starts a run the list doesn't show yet: what it says waits.
+    chat.held.hold();
+    await working(chat, other);
+    await choose(await hold(renderer, chat.key), "Archive");
+    await settle(() => chat.sent("task.archive").length === 1);
+    expect(chat.task().status).not.toBe("running");
+    // The engine refuses: the task works. The phone asks, as for a run it shows.
+    await act(() => chat.held.releaseUntil(() => native.alerts.length === 1));
+    expect(native.alerts[0]!.title).toBe("Stop and archive “Disk space”?");
+    expect(all(renderer, `task-${chat.key}`)).toHaveLength(1);
+    await act(() => chat.held.release());
+    await settle(() => chat.task().status === "running");
+    await answer("Stop and archive");
+    await settle(() => all(renderer, `task-${chat.key}`).length === 0);
+    expect(chat.sent("task.archive")).toEqual([
+      { taskId: chat.key, stop: false },
+      { taskId: chat.key, stop: true },
+    ]);
   });
 });

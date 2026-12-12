@@ -689,7 +689,7 @@ const RUNNER: Record<string, Decider> = {
   "turn.item"(state, command) {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "running") return NOTHING;
-    const { itemId, kind, status, title, detail, startedTaskId } = command.payload;
+    const { itemId, kind, status, title, detail, input, inputCut, startedTaskId } = command.payload;
     // Only a task this turn's task started is named: the engine's own record says so.
     const started =
       typeof startedTaskId === "string" &&
@@ -712,6 +712,8 @@ const RUNNER: Record<string, Decider> = {
       status,
       title,
       detail: detail ?? null,
+      ...(input === undefined ? {} : { input }),
+      ...(inputCut === true ? { inputCut } : {}),
       ...carried,
       ...started,
     };

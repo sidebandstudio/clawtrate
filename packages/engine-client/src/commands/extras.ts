@@ -1,7 +1,7 @@
 // The engine's turn limit, a bot's label, a reaction, a search of a bot's folder and a step's raw
 // output, answered in the shapes a gateway's answers have. Each write held to a stamp is held to it.
 import { MAX_FILE_HITS, type FileSearch, type StepRead } from "@clawtrate/core";
-import type { WorkItem } from "@clawtrate/engine/wire";
+import { ITEM_INPUT_MAX_BYTES, type WorkItem } from "@clawtrate/engine/wire";
 import { commandArgs } from "../fold/runs.ts";
 import type { Handlers } from "../session.ts";
 import { heldTo } from "./bots.ts";
@@ -45,18 +45,30 @@ export const EXTRA_COMMANDS = {
     const itemId = command.stepId.replace(/^(?:tool|reasoning):/, "");
     const held = client.record(key)?.items.find((item) => item.id === itemId);
     if (held === undefined) return null;
-    const { item } = (await client.read("task.item", {
+    const { item, inputCut } = (await client.read("task.item", {
       taskId: key,
       turnId: held.turnId,
       itemId,
-    })) as { item: WorkItem; cut: boolean };
-    // A command's arguments are its command line, which the engine keeps; no other kind's are kept.
+    })) as { item: WorkItem; cut: boolean; inputCut?: true };
+    // The input the agent's program gave, when the engine kept it; else a command's arguments are
+    // its command line, which the engine keeps, and no other kind's are kept.
     const line = item.kind === "command" ? commandArgs(item) : null;
-    const args = line === null ? {} : { arguments: line };
+    const args =
+      item.input !== undefined ? { input: item.input } : line === null ? {} : { arguments: line };
     const call = { kind: item.kind, title: item.title, ...args };
+    const raw = {
+      source: "history",
+      runId: item.turnId,
+      call,
+      result: item.detail ?? null,
+    } as const;
+    if (inputCut !== true) return { status: "available", raw };
+    const kb = ITEM_INPUT_MAX_BYTES / 1024;
     return {
-      status: "available",
-      raw: { source: "history", runId: item.turnId, call, result: item.detail ?? null },
+      status: "cut-by-gateway",
+      raw,
+      receivedChars: 0,
+      reason: `The engine keeps a call's input up to ${kb} KB. This call's input was longer, so it isn't here.`,
     };
   },
 } satisfies Handlers;

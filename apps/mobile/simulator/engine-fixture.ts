@@ -176,6 +176,8 @@ export const OFFERED: readonly AgentCommand[] = [
   { name: "review", kind: "command", description: "Review the changes" },
 ];
 
+/** The folder the scripted agent says each command ran in. */
+export const ENGINE_FOLDER = "/srv/garden";
 /** A command the bot's agent ran, and what it printed. */
 const ran = (id: string, command: string, output: string): ScriptStep => ({
   type: "work",
@@ -183,6 +185,7 @@ const ran = (id: string, command: string, output: string): ScriptStep => ({
   kind: "command",
   title: command,
   detail: output,
+  input: { command, cwd: ENGINE_FOLDER },
   status: "completed",
 });
 const say = (text: string): ScriptStep => ({ type: "say", pieces: [text] });
@@ -1253,6 +1256,13 @@ export function engineSetPicture(url: string, credential: string, botId: string,
 /** Sets the bot's model to `model`, which the engine takes whether or not its agent lists it. */
 export function engineModel(url: string, credential: string, botId: string, model: string) {
   return asOwner(url, credential, (client) => client.command("bot.update", { botId, model }));
+}
+
+/** Sets the task's own effort, as Task details does. */
+export function engineTaskEffort(url: string, credential: string, key: string, effort: string) {
+  return asOwner(url, credential, (client) =>
+    client.command("task.model.set", { taskId: key, effort }),
+  );
 }
 
 /** The bot's model, effort and fast mode as the engine keeps them, read by its owner's client. */

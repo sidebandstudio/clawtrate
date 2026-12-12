@@ -5,8 +5,8 @@
 // system's sheet and its alert are lists of what was asked of them, and a hold is the press-in
 // and the long press iOS reports for it, and a swipe is what React Native's responder hears.
 // Beside the list, the chat's real read of the open task (`useGatewayRead`), as on iPhone Duo
-// unfolded; or, in its place, the list of every bot the open Duo shows beside a chat. Rename is in
-// engine-held-tasks.test.ts, on the engine.
+// unfolded; or, in its place, the list of every bot the open Duo shows beside a chat. Rename,
+// Archive and Restore are in engine-held-tasks.test.ts, on the engine.
 
 import {
   ACTIVE_RUN_MESSAGE,
@@ -827,114 +827,6 @@ describe("Mark as unread and as read (F-022)", () => {
     await choose(sheet!, "Mark as read");
     await settle(() => client.state.tasksByBot.otto?.[0]?.unread === false);
     expect(gateway.calls("sessions.patch").at(-1)).toEqual({ key: DISK, unread: false });
-    client.stop();
-  });
-});
-
-describe("Archive and Restore (F-277)", () => {
-  it("F-277: archives an idle task at once into the bot's Archived group, which opens on the phone, and Restore brings it back", async () => {
-    const { client, gateway } = await phone();
-    const drawn = await draw(client);
-    await choose((await hold(drawn, DISK))!, "Archive");
-    await settle(() => all(drawn, `task-${DISK}`).length === 0);
-    expect(native.alerts).toEqual([]);
-    expect(gateway.calls("sessions.patch")).toEqual([
-      { key: DISK, archived: true, expectedSessionId: "s-disk" },
-    ]);
-    expect(native.announced).toContain("Archived Disk space.");
-    // The group, folded, then open: the task with its time.
-    const toggle = one(drawn, "archived-toggle");
-    expect(toggle.props).toMatchObject({
-      accessibilityLabel: "Archived",
-      accessibilityState: { expanded: false },
-    });
-    expect(toggle.props.style({ pressed: false }).minHeight).toBe(44);
-    await press(toggle);
-    await settle(() => all(drawn, `archived-task-${DISK}`).length === 1);
-    const archived = one(drawn, `archived-task-${DISK}`);
-    expect(archived.props.accessibilityLabel).toBe("Disk space, archived");
-    expect(archived.props.accessibilityActions).toEqual([
-      { name: "restore", label: "Restore" },
-      { name: "delete", label: "Delete…" },
-    ]);
-    // Tapped, its sheet: Restore and Delete.
-    await press(archived);
-    const sheet = native.sheets.at(-1)!;
-    expect(sheet.options.options).toEqual(["Restore", "Delete…", "Cancel"]);
-    await choose(sheet, "Restore");
-    await settle(() => all(drawn, `task-${DISK}`).length === 1);
-    // Named for the gateway the group was read on, as Archive and Delete are.
-    expect(drawn.commands.filter((command) => command.type === "restoreTask")).toEqual([
-      {
-        type: "restoreTask",
-        key: DISK,
-        stamp: { gatewayId: "gateway-a", target: client.state.connection.target },
-      },
-    ]);
-    expect(all(drawn, `archived-task-${DISK}`)).toHaveLength(0);
-    expect(gateway.calls("sessions.patch").at(-1)).toEqual({
-      key: DISK,
-      archived: false,
-      expectedSessionId: "s-disk",
-    });
-    expect(native.announced).toContain("Restored Disk space.");
-    client.stop();
-  });
-
-  it("F-277: a task with a run going asks Stop and archive or Cancel in the desktop's words; Cancel sends nothing, Stop and archive stops it, then archives", async () => {
-    const { client, gateway } = await phone([{ ...DISK_ROW, hasActiveRun: true }, BACKUPS_ROW]);
-    const drawn = await draw(client);
-    const sheet = (await hold(drawn, DISK))!;
-    expect(sheet.options.options).toContain("Stop and archive…");
-    expect(sheet.options.message).toBeUndefined();
-    const read = gateway.calls("sessions.describe").length;
-    await choose(sheet, "Stop and archive…");
-    // Asked at once, as the desktop asks, before anything is asked of the gateway.
-    expect(gateway.calls("sessions.describe")).toHaveLength(read);
-    expect(native.alerts).toEqual([
-      {
-        title: "Stop and archive “Disk space”?",
-        message: "Otto is still working on this task. Archiving it stops its run first.",
-        buttons: [
-          { text: "Cancel", style: "cancel", onPress: expect.any(Function) },
-          { text: "Stop and archive", style: "default", onPress: expect.any(Function) },
-        ],
-        options: { userInterfaceStyle: "light" },
-      },
-    ]);
-    await answer("Cancel");
-    expect(writes(gateway)).toEqual([]);
-    expect(gateway.calls("chat.abort")).toEqual([]);
-
-    await choose((await hold(drawn, DISK))!, "Stop and archive…");
-    await answer("Stop and archive");
-    await settle(() => all(drawn, `task-${DISK}`).length === 0);
-    expect(gateway.calls("chat.abort")).toEqual([{ sessionKey: DISK }]);
-    expect(writes(gateway)).toEqual([
-      {
-        method: "sessions.patch",
-        params: { key: DISK, archived: true, expectedSessionId: "s-disk" },
-      },
-    ]);
-    client.stop();
-  });
-
-  it("a task that started working since its row was drawn gets the same question, and nothing is archived until it is answered", async () => {
-    const { client, gateway, rows } = await phone();
-    const drawn = await draw(client);
-    // The gateway knows of a run the list doesn't show yet.
-    const working = { ...rows.get(DISK)!, hasActiveRun: true };
-    rows.set(DISK, working);
-    await choose((await hold(drawn, DISK))!, "Archive");
-    await settle(() => native.alerts.length === 1);
-    expect(native.alerts[0]!.title).toBe("Stop and archive “Disk space”?");
-    expect(writes(gateway)).toEqual([]);
-    // The list learns of the run, as the question said: Stop and archive goes.
-    gateway.emit("sessions.changed", { ...working, sessionKey: DISK });
-    await settle(() => client.state.tasksByBot.otto?.[0]?.status === "running");
-    await answer("Stop and archive");
-    await settle(() => gateway.calls("sessions.patch").length === 1);
-    expect(gateway.calls("chat.abort")).toEqual([{ sessionKey: DISK }]);
     client.stop();
   });
 });
