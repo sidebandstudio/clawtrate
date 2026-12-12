@@ -5250,6 +5250,52 @@ describe("the iOS app", () => {
     },
   );
 
+  it(
+    "on the engine: F-017 jobs: on iPhone, a bot's job shows beside its name on Home only when it fits whole, and a row shows its task's reply",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const [otto, pip] = await engineBots(url, credential, ["Otto", "Pip"]);
+      await engineCommand(url, credential, "bot.update", {
+        botId: otto,
+        label: "Tidies the media box and checks backups",
+      });
+      await engineCommand(url, credential, "bot.update", { botId: pip, label: "Trips" });
+      await engineTask(url, credential, otto!, "Water the beds", "Garden");
+      if (await shoot()) {
+        simctlOnce(["ui", env.device, "appearance", "dark"]);
+        onTestFinished(() => {
+          simctlOnce(["ui", env.device, "appearance", "light"]);
+        });
+      }
+      launch({ fresh: true, engine: true });
+      await steps("engine-home-jobs", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-preview-${otto}`, text: lit(ENGINE_REPLY) }, 120_000),
+        see({ id: `bot-name-${otto}`, text: "Otto" }),
+        see({ id: `bot-time-${otto}` }),
+        notSee({ id: `bot-label-${otto}` }),
+        see({ id: `bot-name-${pip}`, text: "Pip" }),
+        see({ id: `bot-label-${pip}`, text: "Trips" }),
+      ]);
+      const form = process.env.CLAWTRATE_IOS_FORM === "duo" ? "duo-folded" : "iphone";
+      await shoot(`engine-home-jobs-${form}`, "dark");
+      // At the largest text size the row stacks, and the job wraps whole under the name.
+      textSize("accessibility-extra-extra-extra-large");
+      try {
+        await steps("engine-home-jobs-largest", [
+          waitFor({ id: `bot-label-${otto}`, text: "Tidies the media box and checks backups" }),
+          see({ id: `bot-preview-${otto}`, text: lit(ENGINE_REPLY) }),
+        ]);
+        await shoot(`engine-home-jobs-largest-${form}`, "dark");
+      } finally {
+        textSize("large");
+      }
+    },
+  );
+
   /** Otto with two tasks and Pip with one, made on the engine, each task answered once. */
   const engineGarden = async () => {
     const engine = env.engine;
