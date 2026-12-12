@@ -209,6 +209,97 @@
   animation: other-in 160ms ease-out;
 }
 
+/* Loading the other machine's bots: three characters over a title and one line, centred. Each
+   character lifts in turn; the words stay still. */
+.loading-bots {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  min-width: 0;
+  max-width: 100%;
+  text-align: center;
+}
+
+.loading-crew {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 2px;
+  height: 76px;
+  margin-bottom: 5px;
+}
+
+.loading-crew > .creature {
+  width: 56px;
+  height: 56px;
+  animation: loading-lift 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+.loading-crew > .creature:nth-child(1) {
+  margin: 0 -5px 12px 0;
+}
+
+.loading-crew > .creature:nth-child(2) {
+  width: 76px;
+  height: 76px;
+  animation-delay: 190ms;
+}
+
+.loading-crew > .creature:nth-child(3) {
+  margin-bottom: 8px;
+  animation-delay: 380ms;
+}
+
+.loading-words {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.loading-words h2 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: var(--weight-strong);
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.loading-words p {
+  margin: 6px 0 0;
+  font-size: var(--text-base);
+  color: var(--text-muted);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+.loading-words .settings-card-dot {
+  display: inline-block;
+  margin-right: 7px;
+  vertical-align: 0.08em;
+}
+
+.loading-bots > .button {
+  margin-top: 18px;
+}
+
+@keyframes loading-lift {
+  0%,
+  36%,
+  100% {
+    transform: translateY(0);
+  }
+  18% {
+    transform: translateY(-5px);
+  }
+}
+
+@container app (max-width: 687px) {
+  .loading-words h2 {
+    font-size: 22px;
+  }
+}
+
 .rail:has(> .rail-cover) > .bot-list {
   flex: 0 0 auto;
 }
