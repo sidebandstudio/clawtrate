@@ -674,7 +674,10 @@ test.describe("Where your bots live: the steps keep the list's place and size, d
         await expect(step.locator(".fr-line")).toHaveCSS("font-size", "14px");
         for (const number of await steps.locator(".fr-num").all())
           expect(
-            await number.evaluate((element) => [element.offsetWidth, element.offsetHeight]),
+            await number.evaluate((element: HTMLElement) => [
+              element.offsetWidth,
+              element.offsetHeight,
+            ]),
           ).toEqual(listed.mark);
         await picture(page, `where-bots-live-scale-step-2-dark-${size.name}.png`);
       });
