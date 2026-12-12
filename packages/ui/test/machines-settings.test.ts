@@ -22,6 +22,7 @@ import {
   MachinePhoneRow,
   machinesOf,
   refusalOf,
+  RemoveSheet,
   type Machine,
   type Refused,
 } from "../src/setup/MachinesSection.tsx";
@@ -275,6 +276,22 @@ describe("an SSH machine's phone", () => {
       ).toBe(button);
     },
   );
+
+  it("shows no Show what runs under the phone, nor on Remove", () => {
+    expect(row(null)).not.toMatch(/show what runs/i);
+    expect(row(refusalOf("no-phone", "homelab"))).not.toMatch(/show what runs/i);
+    const remove = drawn(
+      createElement(RemoveSheet, {
+        machine: { kind: "ssh", name: "homelab", current: true, how: "ssh", state: "connected" },
+        here: "this Mac",
+        removal: null,
+        onRemoved() {},
+        onClose() {},
+      }),
+    );
+    expect(remove).toContain("Remove Clawtrate from homelab?");
+    expect(remove).not.toMatch(/show what runs/i);
+  });
 
   it("opens the shared sheet on the code its engine made, leading to its Tailscale name", () => {
     expect(machineCode(made, "homelab")).toEqual({

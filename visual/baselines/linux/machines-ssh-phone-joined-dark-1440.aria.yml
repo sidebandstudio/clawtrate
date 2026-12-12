@@ -19,7 +19,6 @@
     - heading "Phones and other apps" [level=4]
     - text: Connect a phone Makes a setup code for homelab.
     - button "Make a code"
-    - button "Show what runs"
     - dialog "Connect a phone":
       - heading "Connect a phone" [level=2]
       - button "Close"

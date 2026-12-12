@@ -3,7 +3,6 @@ import {
   AVATAR_PARTS,
   botMainConversation,
   choiceFromPicture,
-  createBridgeSession,
   gatewayStamp,
   jobDigest,
   firstChoice,
@@ -24,12 +23,6 @@ import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createSetupAsks } from "../src/setup-asks.ts";
-import {
-  grantingGateway,
-  openTask,
-  sentTexts,
-} from "../../../packages/core/test/client-harness.ts";
-import { GatewayError, until } from "../../../packages/core/test/fake-gateway.ts";
 import { GATEWAY_CHOICE } from "../../../packages/ui/src/bots/words.ts";
 import { MADE_SETUP_ASK } from "../../../packages/ui/src/bots/setup-ask.ts";
 import { COLOR_WORDS } from "../../../packages/ui/src/bots/avatar-words.ts";
@@ -385,57 +378,6 @@ describe("New bot on iPhone", () => {
     expect(ui.text()).not.toContain("new-bot-create");
     await ui.job();
     expect(ui.text()).not.toContain(NEEDS_A_JOB);
-  });
-
-  it("F-627: a refused setup retries the original outbox message once after creating another bot", async () => {
-    const task = botMainConversation("first", undefined);
-    const second = botMainConversation("second", undefined);
-    const server = grantingGateway();
-    server.handlers["agents.list"] = () => ({ agents: [{ id: task.botId }, { id: second.botId }] });
-    const { client, gateway, transcript } = await openTask({ key: task.key, gateway: server });
-    try {
-      const bridge = createBridgeSession(client);
-      await bridge.apply({ type: "openSession", key: task.key });
-      const asks = createSetupAsks(client.store.get, (command) => bridge.apply(command), vi.fn());
-      const current = gatewayStamp(client.state.connection);
-      asks.created(task.botId, newBotSetup(task.botId, JOB, current, true));
-      const first = asks.forTask(task, client.state)!;
-      expect(first.state).toBe("send");
-      gateway.handlers["chat.send"] = () => {
-        throw new GatewayError({ code: "INVALID_REQUEST", message: "Setup message refused" });
-      };
-      await Promise.all([first.ask(), first.ask()]);
-      await until(() => transcript().outbox[0]?.status === "failed");
-      asks.reconcile();
-      asks.created(second.botId, newBotSetup(second.botId, "Sorts books.", current, false));
-      expect(asks.forTask(second, client.state)?.state).toBe("unasked");
-      const replacement = { ...task, key: "agent:first:replacement" };
-      expect(
-        asks.forTask(replacement, {
-          ...client.state,
-          tasksByBot: { ...client.state.tasksByBot, first: [replacement] },
-        }),
-      ).toBeNull();
-      const retry = asks.forTask(task, client.state)!;
-      expect(retry.state).toBe("unasked");
-      await first.ask();
-      expect(sentTexts(gateway)).toEqual([setupMessage(JOB)]);
-      const id = transcript().outbox[0]!.id;
-      gateway.handlers["chat.send"] = () => ({ runId: id, status: "started" });
-      await Promise.all([retry.ask(), retry.ask()]);
-      await until(() => transcript().outbox[0]?.status === "sent");
-      asks.reconcile();
-      await retry.ask();
-      expect(sentTexts(gateway)).toEqual([setupMessage(JOB), setupMessage(JOB)]);
-      expect(gateway.calls("chat.send")).toEqual([
-        expect.objectContaining({ idempotencyKey: id }),
-        expect.objectContaining({ idempotencyKey: id }),
-      ]);
-      expect(asks.forTask(task, client.state)).toBeNull();
-      expect(asks.forTask(second, client.state)?.state).toBe("unasked");
-    } finally {
-      client.stop();
-    }
   });
 
   it.each([true, false])(

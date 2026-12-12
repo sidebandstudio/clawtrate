@@ -68,12 +68,15 @@ export const refuse = (message: string): never => {
   throw new ToolRefusal(message);
 };
 
+/** What a tool returns: its text, with the task it started when it started one. */
+export type ToolResult = string | { readonly text: string; readonly startedTaskId: string };
+
 export interface Tool<Shape extends z.ZodRawShape = z.ZodRawShape> {
   readonly name: string;
   /** For the agent: plain and exact about what it does and returns. */
   readonly description: string;
   readonly input: Shape;
-  run(input: z.infer<z.ZodObject<Shape>>, context: ToolContext): Promise<string> | string;
+  run(input: z.infer<z.ZodObject<Shape>>, context: ToolContext): Promise<ToolResult> | ToolResult;
 }
 
 /** Keeps the input's type for `run` and erases it for the list. */

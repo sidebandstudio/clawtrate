@@ -41,6 +41,11 @@ test("F-491: the first screen asks where OpenClaw runs, with two answers and Adv
     "Another computerA server or a desktop at home, reached by its address and a token.",
   ]);
   await expect(page.getByRole("button", { name: "Advanced" })).toBeVisible();
+  await expect(
+    page.getByText(
+      "New to OpenClaw? Choose This computer, and Clawtrate says what it finds there.",
+    ),
+  ).toBeVisible();
   await expect(page.getByPlaceholder("Gateway address")).toHaveCount(0);
   await expect(page.getByPlaceholder("Gateway token, for pairing")).toHaveCount(0);
 });

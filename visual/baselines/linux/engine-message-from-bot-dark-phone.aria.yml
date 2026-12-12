@@ -1,0 +1,31 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:21 PM
+    - group: Message from Marlow The nightly backup on the build server failed twice this week. How much room is left on its disks? Completed
+    - paragraph: The build server's data disk has 18 GB left of 300 GB. The backup needs about 25 GB, so it stops partway.
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - paragraph: Clear the old build caches first, then run the backup again.
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - paragraph: Cleared 41 GB of old build caches. The backup ran again and finished.
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status: Otto finished
+- status

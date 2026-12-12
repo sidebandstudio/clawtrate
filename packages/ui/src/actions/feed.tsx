@@ -338,7 +338,7 @@ function itemEntries(
   tally: Tally,
   fromEngine = false,
   record: EngineRecord | null = null,
-  /** The text block that holds the reply the engine still draws (`replyRow`), or -1. */
+  /** The text block that holds the run's reply (`replyRow`), or -1. */
   reply = -1,
 ): FeedEntry<FeedRef>[] {
   const reasoningSteps = run ? run.steps.filter((s) => s.kind === "reasoning") : [];
@@ -354,6 +354,8 @@ function itemEntries(
       // The engine already shows this text for its run, before the call it came with, or as its
       // reply.
       if (fromEngine && run && (i === reply || shownByEngine(run, item.blocks, i))) return;
+      // The calls no row holds come before the reply, where the run made them.
+      if (record && i === reply) record.rest(entries);
       const head = block.text.slice(0, 64);
       const n = (seen.get(head) ?? 0) + 1;
       seen.set(head, n);
@@ -672,6 +674,8 @@ export function ActionScope({
   );
   const scope = useScopeCards();
   const handover = useStepHandover();
+  // On the engine no history row holds a call: where its record places a reply, the calls go first.
+  const onEngine = useEngineMachine() !== undefined;
   const { selected, rawState } = scope.cards;
   const { placement, startedTasks, lateQuestions } = scope;
 
@@ -740,9 +744,11 @@ export function ActionScope({
       engineRuns.flatMap((run) => run.steps.flatMap((s) => (s.toolCallId ? [s.toolCallId] : []))),
     );
     const engineRunIds = new Set(engineRuns.map((run) => run.id));
-    // The block history holds an engine run's reply in, known by where it stands (`replyRow`).
+    // The block history holds a run's reply in, known by where it stands (`replyRow`): a run the
+    // engine draws, and on the engine any run, whose calls are then drawn before it. A gateway's
+    // row that lost its calls doesn't say where they were: they stay after its rows.
     const replies = new Map<string, { run: string; block: number }>();
-    for (const run of engineRuns) {
+    for (const run of onEngine ? transcript.runs : engineRuns) {
       const row = replyRow(run, transcript.items);
       if (row) replies.set(row.itemId, { run: run.id, block: row.block });
     }
@@ -883,6 +889,7 @@ export function ActionScope({
     ctx,
     quiet,
     thinkingShown,
+    onEngine,
   ]);
 
   const placed = useMemo(() => {
@@ -910,7 +917,9 @@ export function ActionScope({
       readOnly,
       effort,
       ...(runEfforts ? { runEfforts } : {}),
-      arriving: () => drawn.current,
+      arriving: (callId: string) =>
+        arrived.current.has(callId) ? "again" : drawn.current ? "new" : "first",
+      drew: (callId: string) => void arrived.current.add(callId),
       on,
     };
   }, [
@@ -927,8 +936,9 @@ export function ActionScope({
   ]);
 
   useKeepFocus(env.stepOf);
-  // Cards drawn with the feed's first drawing are not arrivals; later ones are.
+  // Cards drawn with the feed's first drawing are not arrivals; later ones are, once.
   const drawn = useRef(false);
+  const arrived = useRef(new Set<string>());
   useEffect(() => {
     drawn.current = true;
   }, []);
