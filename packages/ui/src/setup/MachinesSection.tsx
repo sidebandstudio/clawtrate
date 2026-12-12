@@ -36,7 +36,7 @@ import { Code } from "./FirstRun.tsx";
 import { FIRST_RUN_WORDS } from "./first-run-words.ts";
 import { AddIcon, LaptopIcon, ServerIcon } from "./machine-icons.tsx";
 import { MACHINE_WORDS, MACHINES_WORDS as W, removeFailed } from "./machine-words.ts";
-import { ShowRuns, tailscaleName, WhereBotsLive } from "./WhereBotsLive.tsx";
+import { tailscaleName, WhereBotsLive } from "./WhereBotsLive.tsx";
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -312,7 +312,7 @@ export const machineCode = (code: MadeCode, name: string): ShownPhoneCode => ({
 
 /**
  * The machine's Connect a phone row: Make a code ("Making a code…" while one is made), or what
- * stopped it in the row's grey line with its one button; then Show what runs, and the sheet.
+ * stopped it in the row's grey line with its one button; then the sheet.
  */
 export function MachinePhoneRow({
   name,
@@ -358,9 +358,6 @@ export function MachinePhoneRow({
                 : MACHINE_WORDS.tryAgain}
         </button>
       </div>
-      <div className="mh-phone-runs">
-        <ShowRuns step="phone" />
-      </div>
       {children}
     </div>
   );
@@ -369,7 +366,7 @@ export function MachinePhoneRow({
 /**
  * A phone's code for a machine added over SSH, made by its engine there and shown in the shared
  * code sheet, with the phone that joined with it as that engine says it; what stopped it in the
- * row's grey line with its one button; and Show what runs. The code is kept only in the sheet.
+ * row's grey line with its one button. The code is kept only in the sheet.
  */
 function MachinePhone({ name }: { name: string }) {
   const bridge = useBridge();
@@ -594,7 +591,7 @@ const lingerOf = (result: MachineResult) => {
 };
 
 /**
- * Remove, for a machine added over SSH: what it does, Show what runs, then Remove. A failure keeps
+ * Remove, for a machine added over SSH: what it does, then Remove. A failure keeps
  * the sheet, with Try again and Only remove it from this computer. `removal`: the host's last.
  */
 export function RemoveSheet({
@@ -675,11 +672,6 @@ export function RemoveSheet({
           <p id="machine-remove-line">
             {ssh ? W.removeSshLine(name, here) : W.removeCodeLine(name)}
           </p>
-        )}
-        {ssh && (
-          <div className="mh-runs">
-            <ShowRuns step="remove" />
-          </div>
         )}
         {failed ? (
           // Failed: Try again first, then only here, one under the other; the ✕ closes it.
