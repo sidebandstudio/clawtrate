@@ -4272,7 +4272,19 @@ describe("the iOS app", () => {
         waitFor({ id: "transcript" }, 60_000),
         ...scrollToChat({ id: "run-line", text: ".*actions?.*" }, "DOWN", TRANSCRIPT_SCROLL_MS),
         tap({ id: "run-line", text: ".*actions?.*" }),
-        ...scrollToChat(card, "DOWN", TRANSCRIPT_SCROLL_MS),
+        // Maestro counts a row behind the composer in view, and at the largest size the card can
+        // stop there: from the chat's end it comes in from above, to the middle.
+        { tapOn: { id: "jump-to-latest", optional: true } },
+        waitGone({ id: "jump-to-latest" }, 20_000),
+        {
+          scrollUntilVisible: {
+            element: card,
+            direction: "UP",
+            timeout: TRANSCRIPT_SCROLL_MS,
+            centerElement: true,
+          },
+        },
+        still,
       ];
       const box = (shown: Awaited<ReturnType<typeof layout>>, id: string) => {
         const found = shown.get(id)?.[0];
@@ -4395,14 +4407,12 @@ describe("the iOS app", () => {
           notSee({ id: "messaged-open" }),
         ]);
         await shoot("engine-messaged-gone", "dark");
-        // The same at the largest text size: the card's line that the task isn't listed, with Raw.
+        // The same at the largest text size, in place: a relaunch folds the task again, and the
+        // fold draws no Messaged card for a task no longer listed (#2473).
         const notListed = { id: "messaged-not-listed" };
         textSize("accessibility-extra-extra-extra-large");
-        launch({ engine: true });
         await steps("engine-messaged-gone-ax5", [
-          ...toCard,
-          tap(card),
-          waitFor(notListed, 10_000),
+          still,
           { tapOn: { id: "jump-to-latest", optional: true } },
           waitGone({ id: "jump-to-latest" }, 20_000),
           {
