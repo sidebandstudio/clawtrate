@@ -294,32 +294,35 @@ function ListingControls({
   }, []);
   return (
     <>
-      <View style={styles.controls}>
-        {!empty && (
-          <Button
-            label={`Sort: ${sort === "name" ? "Name" : "Modified"}`}
-            spoken={`Sort: ${sort === "name" ? "Name" : "Modified, newest first"}`}
-            onPress={() =>
-              showSheet(
-                sheet.current,
-                {
-                  title: "Sort",
-                  options: ["Name", "Modified, newest first", "Cancel"],
-                  cancelButtonIndex: 2,
-                  userInterfaceStyle: scheme,
-                },
-                (index) => {
-                  if (index < 2) setSort(index === 0 ? "name" : "modified");
-                },
-              )
-            }
-            style={target}
-          />
-        )}
-        {online && (
-          <Button label="Refresh" busy={busy} disabled={busy} onPress={refresh} style={target} />
-        )}
-      </View>
+      {/* Empty and offline there is no button: no row, so no gap above the status line. */}
+      {(!empty || online) && (
+        <View testID="task-files-controls" style={styles.controls}>
+          {!empty && (
+            <Button
+              label={`Sort: ${sort === "name" ? "Name" : "Modified"}`}
+              spoken={`Sort: ${sort === "name" ? "Name" : "Modified, newest first"}`}
+              onPress={() =>
+                showSheet(
+                  sheet.current,
+                  {
+                    title: "Sort",
+                    options: ["Name", "Modified, newest first", "Cancel"],
+                    cancelButtonIndex: 2,
+                    userInterfaceStyle: scheme,
+                  },
+                  (index) => {
+                    if (index < 2) setSort(index === 0 ? "name" : "modified");
+                  },
+                )
+              }
+              style={target}
+            />
+          )}
+          {online && (
+            <Button label="Refresh" busy={busy} disabled={busy} onPress={refresh} style={target} />
+          )}
+        </View>
+      )}
       <Txt color="text-muted">
         {busy
           ? "Checking…"

@@ -227,6 +227,8 @@ describe("Task details", () => {
     expect(texts(renderer).some((text) => text.startsWith("Last checked "))).toBe(true);
     expect(buttons(renderer).some((label) => label?.startsWith("Sort"))).toBe(false);
     expect(buttons(renderer)).not.toContain("Refresh");
+    // No empty row of controls leaves a gap above the line.
+    expect(byId(renderer, "task-files-controls")).toEqual([]);
   });
 
   it("F-448: with no files, still offers Refresh once commands ran since the check (#2432)", async () => {
