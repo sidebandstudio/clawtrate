@@ -8546,7 +8546,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-016 F-027 F-266 F-417 F-624: on iPhone, Home offers no way to arrange the bots: no Sort or Edit order, no Hidden bots, a swiped row opens nothing, and a held bot's sheet has no Hide, Move to… or Move up and down",
+    "on the engine: F-016 F-027 F-266 F-417 F-624: on iPhone, Home offers no way to arrange the bots: no Sort or Edit order, no Hidden bots, a swiped row shows no Pin or Hide, and a held bot's sheet has no Hide, Move to… or Move up and down",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -8573,10 +8573,21 @@ describe("the iOS app", () => {
         await steps("engine-arrange-swipe", [
           { swipe: { from: row!, direction: "LEFT" } },
           still,
-          see(row!),
+        ]);
+        await shoot("engine-arrange-swiped", "dark");
+        // The row has no actions to swipe open: the drag ends on it as a tap does, so its
+        // conversation can open; back to Home then.
+        await steps("engine-arrange-swipe-nothing", [
           notSee({ id: `swipe-pin-${id}` }),
           notSee({ id: `swipe-hide-${id}` }),
           notSee({ id: `swipe-unpin-${id}` }),
+          {
+            runFlow: {
+              when: { visible: { id: "back", text: "Back to bots" } },
+              commands: [tap({ id: "back", text: "Back to bots" })],
+            },
+          },
+          waitFor(row!, 20_000),
         ]);
         await steps("engine-arrange-sheet", [
           ...holdUntilShown(row!, "Profile", `Hold ${names[0]}`),
