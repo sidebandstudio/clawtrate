@@ -23,6 +23,16 @@ export type StarterBot = {
   picture: AvatarChoice;
 };
 
+/**
+ * What a bot's empty main conversation says when its job is still a starter's own: that starter's
+ * line, with the bot's name for "it". A job that isn't a starter's gives null, whatever the name.
+ */
+export function starterAsk(job: string, name: string): string | null {
+  const starter = STARTER_BOTS.find((each) => each.job === job);
+  // A function, so a `$` in the name is never read as a replacement pattern.
+  return starter ? `${starter.line.replace(/^Ask it\b/, () => `Ask ${name}`)}.` : null;
+}
+
 export const STARTER_BOTS: readonly StarterBot[] = [
   {
     id: "scout",

@@ -1,7 +1,7 @@
 // Keep running: the engine as the person's own service on the box, started through their login
 // shell, then its own entry on Tailscale for the phone.
 import { boxNamed, type Box } from "./box.ts";
-import { callOptions, isWhole, noProgram } from "./checks.ts";
+import { callOptions, isWhole, noProgram, portOf } from "./checks.ts";
 import { lookUsable } from "./install.ts";
 import {
   lastJsonObject,
@@ -57,6 +57,8 @@ export async function serviceInstall(
   const said = lastJsonObject(answer.stdout);
   if (said === null) return { state: "keep-running-failed", at: "no-answer" };
   if (said.refused === "no-session" || said.refused === "root") return { state: said.refused };
+  const port = typeof said.port === "number" ? portOf(String(said.port)) : null;
+  if (said.refused === "port-in-use" && port !== null) return { state: "port-in-use", port };
   if (said.refused !== undefined || said.installed !== true) {
     return { state: "keep-running-failed", at: "service" };
   }

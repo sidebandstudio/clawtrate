@@ -270,7 +270,6 @@ describe("the keyboard and the app's appearance", () => {
       createElement(SetupCodeEntry, {
         source: "paste",
         onBack: () => {},
-        onAdvanced: () => {},
         onConnect: () => {},
         onFailure: () => {},
       }),
@@ -339,7 +338,6 @@ describe("the keyboard and the app's appearance", () => {
       "scan-setup-code",
       "paste-setup-code",
       "try-sample-bots",
-      "connect-a-gateway",
     ]);
     expect(welcomeButtons[2]?.props.style({ pressed: false })[0]).toMatchObject({
       alignSelf: "stretch",
@@ -360,7 +358,6 @@ describe("the keyboard and the app's appearance", () => {
         createElement(SetupCodeEntry, {
           source: "paste",
           onBack,
-          onAdvanced: () => {},
           onConnect: () => {},
           onFailure: () => {},
         }),
@@ -402,7 +399,6 @@ describe("the keyboard and the app's appearance", () => {
         createElement(SetupCodeEntry, {
           source: "scan",
           onBack: vi.fn(),
-          onAdvanced: vi.fn(),
           onConnect: vi.fn(),
           onFailure: vi.fn(),
         }),
@@ -444,7 +440,6 @@ describe("the keyboard and the app's appearance", () => {
         createElement(SetupCodeEntry, {
           source: "scan",
           onBack: vi.fn(),
-          onAdvanced: vi.fn(),
           onConnect: vi.fn(),
           onFailure: vi.fn(),
         }),
@@ -477,7 +472,6 @@ describe("the keyboard and the app's appearance", () => {
         createElement(SetupCodeEntry, {
           source: "paste",
           onBack,
-          onAdvanced: vi.fn(),
           onConnect: vi.fn(),
           onFailure: vi.fn(),
         }),
@@ -565,7 +559,6 @@ describe("the keyboard and the app's appearance", () => {
         createElement(SetupCodeEntry, {
           source: "paste",
           onBack: vi.fn(),
-          onAdvanced: vi.fn(),
           onConnect: vi.fn(),
           onFailure,
         }),
@@ -625,7 +618,6 @@ describe("the keyboard and the app's appearance", () => {
         createElement(SetupCodeEntry, {
           source: "paste",
           onBack: () => {},
-          onAdvanced: () => {},
           onConnect,
           onFailure: () => {},
         }),

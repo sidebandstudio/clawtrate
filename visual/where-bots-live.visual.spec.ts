@@ -3,22 +3,67 @@
 // machine whose bots would stop at sign-out). The host is the desktop app on this Mac's engine; the
 // machines and each step's result are the test's, as the host would put them on the connection.
 // Every name and command is made up.
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import type {
   ClawtrateState,
   EngineAgent,
   GatewayBefore,
   MachineRun,
 } from "../packages/core/src/index.ts";
+import { foundMachines } from "../packages/machines/src/found.ts";
+import type { Transport } from "../packages/machines/src/transport.ts";
 import { contextFor, expect, openFixture, picture, SIZES, type Theme } from "./fixture.ts";
 
 const FIRST = "scene=first-bot&access=admin&accounts=none&other=connected";
 
 const FOUND = [
-  { name: "studio", from: ["ssh", "tailscale"], windows: false, online: null },
-  { name: "mac-mini", from: ["ssh"], windows: false, online: null },
-  { name: "gamebox", from: ["tailscale"], windows: true, online: true },
+  { name: "studio", names: ["studio"], from: ["ssh", "tailscale"], windows: false, online: null },
+  { name: "mac-mini", names: ["mac-mini"], from: ["ssh"], windows: false, online: null },
+  { name: "gamebox", names: ["gamebox"], from: ["tailscale"], windows: true, online: true },
 ];
+
+/**
+ * Made-up SSH settings and `tailscale status --json`, grouped by the machines package itself:
+ * one machine under three names, a code host, one no longer online, a Windows PC under its name
+ * and its address, the gateway's machine under two names, and a phone.
+ */
+const SETTINGS = `Host studio
+Host work studio.tailnet-example.ts.net
+  HostName studio.tailnet-example.ts.net
+Host github.com
+  User git
+Host old-mini old-mini.tailnet-example.ts.net
+Host garden-pc
+Host pc
+  HostName 198.51.100.9
+Host attic
+Host loft
+  HostName attic.tailnet-example.ts.net
+Host *
+  ServerAliveInterval 30
+`;
+const device = (short: string, address: string, OS: string, Online: boolean) => ({
+  DNSName: `${short}.tailnet-example.ts.net.`,
+  TailscaleIPs: [address],
+  OS,
+  Online,
+});
+const STATUS = JSON.stringify({
+  MagicDNSSuffix: "tailnet-example.ts.net",
+  Self: device("this-mac", "198.51.100.1", "macOS", true),
+  Peer: {
+    "nodekey:1": device("studio", "198.51.100.2", "macOS", true),
+    "nodekey:2": device("old-mini", "198.51.100.3", "macOS", false),
+    "nodekey:3": device("garden-pc", "198.51.100.9", "windows", true),
+    "nodekey:4": device("attic", "198.51.100.4", "linux", true),
+    "nodekey:5": device("pocket", "198.51.100.5", "iOS", true),
+  },
+});
+const grouped = () =>
+  foundMachines({
+    settingsText: async () => [{ path: "/made-up/ssh/config", text: SETTINGS }],
+    peersText: async () => STATUS,
+  } as unknown as Transport);
 
 /** What "Show what runs" lists for the install step, for the machine named in place of NAME. */
 const SHOWN = [
@@ -259,6 +304,16 @@ const STOPS: [string, Record<string, unknown>, string][] = [
     "Check that homelab has finished starting up, then press Try again.",
   ],
   [
+    "keep-running-port-in-use",
+    {
+      reach: REACHED,
+      look: LOOKED,
+      install: INSTALLED,
+      keepRunning: { state: "port-in-use", port: 4790 },
+    },
+    "Something else on homelab is using port 4790.",
+  ],
+  [
     "not-installed",
     { reach: REACHED, look: LOOKED, install: INSTALLED, keepRunning: { state: "not-installed" } },
     "Clawtrate isn't installed on homelab any more.",
@@ -345,7 +400,15 @@ for (const theme of ["dark", "light"] as const) {
         await expect(shown.getByRole("button", { name: "Use this Mac" })).toBeVisible();
         await expect(shown.getByText("Clawtrate can't run bots on Windows yet.")).toBeVisible();
         await expect(shown.getByRole("button", { name: "Use gamebox" })).toHaveCount(0);
-        await expect(shown.getByRole("button", { name: "Start" })).toBeDisabled();
+        // Each machine's own button goes on, so the page has no Start that could never turn on.
+        await expect(shown.getByRole("button", { name: "Start", exact: true })).toHaveCount(0);
+        // Rule 8: Skip for now, alone, is the page's lesser choice, centred under the card.
+        const middle = async (box: Locator) => {
+          const { x, width } = (await box.boundingBox())!;
+          return x + width / 2;
+        };
+        const skip = await middle(shown.getByRole("button", { name: "Skip for now" }));
+        expect(Math.abs(skip - (await middle(shown.locator(".fr-card"))))).toBeLessThan(1);
         // Listed only: nothing was dialled.
         expect(await calls(page)).toEqual([{ type: "machinesFound" }]);
         await picture(page, name("found"));
@@ -528,6 +591,50 @@ test.describe("Where your bots live: each other stopped state, dark, at 1440", (
     await expect(said.getByRole("button", { name: "Add" })).not.toHaveAttribute("aria-disabled");
   });
 
+  test("2: Back goes to the machines and setup carries on; Use on another shows the one running", async ({
+    page,
+  }) => {
+    await open(page);
+    await page.getByRole("button", { name: "Use studio" }).click();
+    await machineRun(page, run("studio", "installing", "running", STEPS[1]![2]));
+    await page.getByTestId("machine-run").getByRole("button", { name: "Back" }).click();
+    await expect(page.getByTestId("machine-run")).toHaveCount(0);
+    // Still in the first run, which goes on to studio once it's set up.
+    await page.getByTestId("where-bots-live").getByRole("button", { name: "Use mac-mini" }).click();
+    await expect(
+      page.getByTestId("machine-run").getByText("Installing Clawtrate on studio…"),
+    ).toBeVisible();
+    // Nothing is sent to stop studio, and nothing for mac-mini the host wouldn't start.
+    expect(await calls(page)).toEqual([
+      { type: "machinesFound" },
+      { type: "machineAdd", name: "studio" },
+    ]);
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("where-bots-live")).toBeVisible();
+  });
+
+  test("5: Back or Escape goes back to the machines, where another is used", async ({ page }) => {
+    await open(page);
+    await page.getByRole("button", { name: "Use studio" }).click();
+    await machineRun(
+      page,
+      run("studio", "connected", "stopped", { reach: { state: "unreachable" } }),
+    );
+    await page.getByTestId("machine-run").getByRole("button", { name: "Back" }).click();
+    await page.getByTestId("where-bots-live").getByRole("button", { name: "Use studio" }).click();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("machine-run")).toHaveCount(0);
+    await page.getByTestId("where-bots-live").getByRole("button", { name: "Use mac-mini" }).click();
+    await expect(page.getByTestId("machine-run")).toBeVisible();
+    expect(
+      (await calls(page)).filter((call) => (call as { type: string }).type === "machineAdd"),
+    ).toEqual([
+      { type: "machineAdd", name: "studio" },
+      { type: "machineAdd", name: "studio" },
+      { type: "machineAdd", name: "mac-mini" },
+    ]);
+  });
+
   test("Use this Mac goes on to the first run here", async ({ page }) => {
     await open(page);
     await page.getByRole("button", { name: "Use this Mac" }).click();
@@ -572,6 +679,26 @@ test.describe("Where your bots live, after an OpenClaw gateway", () => {
       await expect(firstRow(page)).toContainText("Your OpenClaw gateway is here.");
       await expect(mainButtons(page)).toHaveText(["Use studio"]);
       await picture(page, "where-bots-live-gateway-there-dark-1440.png");
+    });
+
+    test("each machine once: its names in one row, the gateway's under either, no code host", async ({
+      page,
+    }) => {
+      const shown = await open(page, await grouped(), "dark", { at: "host", host: "loft" });
+      await expect(shown.locator("li[data-machine]")).toHaveCount(5);
+      const rows = await shown
+        .locator("li[data-machine]")
+        .evaluateAll((items) => items.map((item) => item.getAttribute("data-machine")));
+      expect(rows).toEqual(["attic", "studio", "old-mini", "here", "garden-pc"]);
+      await expect(firstRow(page)).toContainText("Your OpenClaw gateway is here.");
+      await expect(mainButtons(page)).toHaveText(["Use attic"]);
+      const offline = shown.locator('[data-machine="old-mini"]');
+      await expect(offline).toContainText("Not online right now.");
+      await expect(offline.getByRole("button", { name: "Use old-mini" })).toBeVisible();
+      await expect(shown.locator('[data-machine="garden-pc"]')).toContainText(
+        "Clawtrate can't run bots on Windows yet.",
+      );
+      await picture(page, "where-bots-live-gateway-grouped-dark-1440.png");
     });
 
     test("on a host not found: named by it, and Use goes to Add a machine with it", async ({

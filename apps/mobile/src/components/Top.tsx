@@ -3,6 +3,8 @@
 // and name between them; then the status strip.
 
 import type { Bot, ClawtrateState } from "@clawtrate/core";
+import { engineMachine } from "../../../../packages/ui/src/format.ts";
+import { ENGINE_CONNECT_WORDS } from "../presentation/connect-words.ts";
 import { GATEWAY_APPEARANCE, gatewayState } from "../presentation/gateway-state.ts";
 import { useEffect, useRef, type ComponentRef, type ReactNode } from "react";
 import { AccessibilityInfo, Pressable, View, type ViewStyle } from "react-native";
@@ -64,8 +66,28 @@ export function Top({
 }
 
 export function settingsButtonLabel(state: ClawtrateState): string {
+  // On the engine the button is only "Settings"; its value says how the machine is.
+  if (engineMachine(state.connection) !== undefined) return "Settings";
   const { label } = GATEWAY_APPEARANCE[gatewayState(state.connection)];
   return `Settings. Gateway ${label.toLowerCase()}.`;
+}
+
+/**
+ * On the engine, what VoiceOver reads after "Settings": the connection to the machine, in the
+ * connection screens' words (no ellipsis in speech). Undefined on a gateway, whose label says it.
+ */
+export function settingsButtonValue(state: ClawtrateState): string | undefined {
+  const machine = engineMachine(state.connection);
+  if (machine === undefined) return undefined;
+  switch (gatewayState(state.connection)) {
+    case "connected":
+      return `Connected to ${machine}`;
+    case "connecting":
+    case "pairing":
+      return `Connecting to ${machine}`;
+    default:
+      return ENGINE_CONNECT_WORDS.cantReach(machine);
+  }
 }
 
 /** Home's round Settings button, with the gateway's presence on it as the dot. */
@@ -84,6 +106,7 @@ export function SettingsButton({
     <View>
       <RoundButton
         label={showConnection ? settingsButtonLabel(state) : "Settings"}
+        value={showConnection ? settingsButtonValue(state) : undefined}
         onPress={onPress}
         testID="settings-button"
         fill={scheme === "light" ? "button-fill" : "bg-raised"}
