@@ -848,6 +848,41 @@ describe("#652: on iPhone, only the connection says offline", () => {
     expect(checked).toBe(32);
   });
 
+  it("on the engine, the Settings button is Settings, and VoiceOver hears the machine's connection as its value", () => {
+    const [, load] = loads[0]!;
+    const on = (connection: Partial<typeof load.connection>) => ({
+      ...load,
+      connection: { ...load.connection, engine: true as const, ...connection },
+    });
+    const heard = (state: typeof load) => {
+      const button = byId(
+        draw(() => SettingsButton({ state, onPress: () => {} })),
+        "settings-button",
+      );
+      return [
+        button?.props.accessibilityLabel,
+        (button?.props.accessibilityValue as { text?: string } | undefined)?.text,
+      ];
+    };
+    expect(heard(on({ computer: "Garden Mac" }))).toEqual(["Settings", "Connected to Garden Mac"]);
+    expect(heard(on({ computer: "Garden Mac", status: "connecting", retryAt: null }))).toEqual([
+      "Settings",
+      "Connecting to Garden Mac",
+    ]);
+    // Waiting for the next try is out of reach, as the connection screen says it.
+    expect(heard(on({ computer: "Garden Mac", status: "reconnecting", retryAt: 1 }))).toEqual([
+      "Settings",
+      "Can't reach Garden Mac",
+    ]);
+    // With no name from the machine yet, the phone's own word for it.
+    expect(heard(on({}))).toEqual(["Settings", "Connected to your machine"]);
+    // A gateway keeps its words in the label, with no value.
+    expect(heard(load)).toEqual([
+      `Settings. Gateway ${GATEWAY_APPEARANCE.connected.label.toLowerCase()}.`,
+      undefined,
+    ]);
+  });
+
   it("on the Settings button, on Home's rows and in a running task's line", () => {
     for (const [name, load] of loads) {
       expect(gatewayState(load.connection), name).toBe("connected");

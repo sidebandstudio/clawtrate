@@ -11,6 +11,7 @@ import type {
   ImportBotPreview,
   ImportResult,
 } from "../packages/core/src/index.ts";
+import { ENGINE_CHOSEN_REFUSED } from "../packages/ui/src/import/run.ts";
 import { contextFor, expect, openFixture, picture, SIZES, type Theme } from "./fixture.ts";
 import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
 
@@ -96,35 +97,65 @@ const DONE: ImportResult = {
   ],
 };
 
-/** The engine's answers to the screens' import calls, by type; changed again as the test goes. */
+/**
+ * The engine's answers to the screens' import calls, by type; changed again as the test goes.
+ * "refused" rejects as the desktop's IPC delivers the engine's refusal, "failed" as a dropped link
+ * does, "hold" never answers, and "later" answers when `answerLater` is called.
+ */
 async function answers(page: Page, given: Record<string, unknown>) {
-  await page.evaluate((given) => {
-    const host = window as unknown as {
-      clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
-      importAnswers?: Record<string, unknown>;
-    };
-    if (host.importAnswers === undefined) {
-      const invoke = host.clawtrateFixture.invoke.bind(host.clawtrateFixture);
-      host.importAnswers = {};
-      host.clawtrateFixture.invoke = (command) => {
-        const table = host.importAnswers!;
-        // A chosen folder's own answer: "refused" as the engine refuses it.
-        const chosen = (command as { path?: string }).path !== undefined;
-        const type = chosen ? `${command.type}:chosen` : command.type;
-        if (!(type in table)) return invoke(command);
-        const answer = table[type];
-        if (answer === "refused") return Promise.reject(new Error("refused"));
-        if (answer === "hold") return new Promise(() => {});
-        if (type === "importPreview") {
-          const by = answer as Record<string, unknown>;
-          return Promise.resolve(by[(command as unknown as { home: string }).home]);
-        }
-        return Promise.resolve(answer);
+  await page.evaluate(
+    ({ given, refusal }) => {
+      const host = window as unknown as {
+        clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+        importAnswers?: Record<string, unknown>;
+        later?: (answer: unknown) => void;
+        chosenPaths?: string[];
       };
-    }
-    Object.assign(host.importAnswers, given);
-  }, given);
+      if (host.importAnswers === undefined) {
+        const invoke = host.clawtrateFixture.invoke.bind(host.clawtrateFixture);
+        host.importAnswers = {};
+        host.clawtrateFixture.invoke = (command) => {
+          const table = host.importAnswers!;
+          // A chosen folder's own answer: "refused" as the engine refuses it.
+          const path = (command as { path?: string }).path;
+          const chosen = path !== undefined;
+          if (chosen && command.type === "importHomes") (host.chosenPaths ??= []).push(path);
+          const type = chosen ? `${command.type}:chosen` : command.type;
+          if (!(type in table)) return invoke(command);
+          const answer = table[type];
+          const rejected = (answer: unknown) =>
+            answer === "refused"
+              ? new Error(`Error invoking remote method 'clawtrate:command': Error: ${refusal}`)
+              : answer === "failed"
+                ? new Error(
+                    "Error invoking remote method 'clawtrate:command': Error: socket hang up",
+                  )
+                : null;
+          if (rejected(answer)) return Promise.reject(rejected(answer)!);
+          if (answer === "hold") return new Promise(() => {});
+          if (answer === "later")
+            return new Promise((resolve, reject) => {
+              host.later = (given) => (rejected(given) ? reject(rejected(given)!) : resolve(given));
+            });
+          if (type === "importPreview") {
+            const by = answer as Record<string, unknown>;
+            return Promise.resolve(by[(command as unknown as { home: string }).home]);
+          }
+          return Promise.resolve(answer);
+        };
+      }
+      Object.assign(host.importAnswers, given);
+    },
+    { given, refusal: ENGINE_CHOSEN_REFUSED },
+  );
 }
+
+/** Answers the import call held by "later". */
+const answerLater = (page: Page, answer: unknown) =>
+  page.evaluate(
+    (answer) => (window as unknown as { later: (answer: unknown) => void }).later(answer),
+    answer,
+  );
 
 /** The engine's running import as its shell carries it; null once it has ended. */
 async function running(page: Page, value: EngineImport | null) {
@@ -163,18 +194,17 @@ async function firstRun(
     folder?: boolean;
     /** The install connected to an OpenClaw gateway on this Mac. */
     gateway?: boolean;
+    /** The engine's answer to the homes' read, in place of the homes above. */
+    homes?: unknown;
   } = {},
 ) {
   await openFixture(page, FIRST, theme);
   await page.getByTestId("new-bot").waitFor();
   await page.keyboard.press("Escape");
   await answers(page, {
-    importHomes: homes(
-      options.hermes ?? true,
-      options.readable ?? true,
-      options.two ?? false,
-      options.why,
-    ),
+    importHomes:
+      options.homes ??
+      homes(options.hermes ?? true, options.readable ?? true, options.two ?? false, options.why),
     importPreview: {
       [OC]: { product: "openclaw", bots: options.bots ?? FOUR },
       [OC_CLAWTRATE]: { product: "openclaw", bots: HERMES_BOTS },
@@ -306,13 +336,30 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("ready-page"));
       });
 
-      test("the machine's ready page with no bots in its OpenClaw", async ({ page }) => {
+      test("the machine's ready page with no bots in its OpenClaw: Type a folder path", async ({
+        page,
+      }) => {
         const shown = await readyPage(page, theme, []);
-        await expect(shown.getByTestId("bring-found")).toContainText(
-          "No bots found in OpenClaw on homelab.",
-        );
+        const found = shown.getByTestId("bring-found");
+        await expect(found).toContainText("No bots found in OpenClaw on homelab.");
+        await expect(found.getByRole("button")).toHaveText("Type a folder path");
         await expect(shown.locator('[data-variant="primary"]')).toHaveText("Start");
         await picture(page, name("ready-page-none"));
+      });
+
+      test("the machine's sheet: a folder's path typed, where this Mac's picker can't reach", async ({
+        page,
+      }) => {
+        const shown = await readyPage(page, theme, FOUR);
+        await shown.getByRole("button", { name: "Bring them over" }).click();
+        const folder = page.getByTestId("bring-bots-over").getByTestId("bring-folder");
+        await expect(folder).toContainText(
+          "Type the full path of an OpenClaw or Hermes folder kept somewhere unusual on homelab.",
+        );
+        await expect(folder.getByRole("textbox", { name: "Folder path on homelab" })).toBeVisible();
+        await expect(folder.getByRole("button")).toHaveText(["Look in folder"]);
+        await expect(folder.getByRole("button")).toBeDisabled();
+        await picture(page, name("machine-folder"));
       });
 
       test("2: each source found, Bring over on each", async ({ page }) => {
@@ -459,6 +506,75 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("ready-page-folder"));
       });
 
+      if (theme === "dark") {
+        const typedSheet = async (page: Page, answer: Record<string, unknown>) => {
+          const shown = await readyPage(page, theme, FOUR);
+          await shown.getByRole("button", { name: "Bring them over" }).click();
+          const opened = page.getByTestId("bring-bots-over");
+          await answers(page, answer);
+          return opened;
+        };
+
+        test("a typed folder the machine refuses says so under the path, in one sentence", async ({
+          page,
+        }) => {
+          const opened = await typedSheet(page, { "importHomes:chosen": "refused" });
+          await opened.getByRole("textbox", { name: "Folder path on homelab" }).fill("openclaw");
+          await opened.getByRole("button", { name: "Look in folder" }).click();
+          await expect(opened.getByTestId("bring-folder-note")).toHaveText(
+            "That folder isn't an OpenClaw or Hermes folder your user owns.",
+          );
+          await picture(page, name("machine-folder-refused"));
+        });
+
+        test("the machine's ready page keeps a typed folder's refusal in the typed words", async ({
+          page,
+        }) => {
+          const shown = await readyPage(page, theme, []);
+          await answers(page, { "importHomes:chosen": "refused" });
+          await shown.getByRole("button", { name: "Type a folder path" }).click();
+          const opened = page.getByTestId("bring-bots-over");
+          await opened.getByRole("textbox", { name: "Folder path on homelab" }).fill("openclaw");
+          await opened.getByRole("button", { name: "Look in folder" }).click();
+          await expect(opened.getByTestId("bring-folder-note")).toBeVisible();
+          await page.keyboard.press("Escape");
+          await expect(opened).toHaveCount(0);
+          await expect(shown.getByTestId("bring-folder-note")).toHaveText(
+            "That folder isn't an OpenClaw or Hermes folder your user owns.",
+          );
+        });
+
+        test("a typed folder that couldn't be checked says so, not that it can't be used", async ({
+          page,
+        }) => {
+          const opened = await typedSheet(page, { "importHomes:chosen": "failed" });
+          await opened
+            .getByRole("textbox", { name: "Folder path on homelab" })
+            .fill("/srv/openclaw");
+          await opened.getByRole("button", { name: "Look in folder" }).click();
+          await expect(opened.getByTestId("bring-folder-note")).toHaveText(
+            "That folder couldn't be checked. Try again.",
+          );
+        });
+
+        test("a typed folder says it's checking, and an answer for a path no longer typed is dropped", async ({
+          page,
+        }) => {
+          const opened = await typedSheet(page, { "importHomes:chosen": "later" });
+          const field = opened.getByRole("textbox", { name: "Folder path on homelab" });
+          await field.fill("openclaw");
+          await opened.getByRole("button", { name: "Look in folder" }).click();
+          const button = opened.getByTestId("bring-folder").getByRole("button");
+          await expect(button).toHaveText("Checking…");
+          await expect(button).toBeDisabled();
+          await field.fill("/srv/openclaw");
+          await answerLater(page, "refused");
+          await expect(button).toHaveText("Look in folder");
+          await expect(button).toBeEnabled();
+          await expect(opened.getByTestId("bring-folder-note")).toHaveCount(0);
+        });
+      }
+
       // The desk's two folder lines, each pictured dark at 1440 only.
       if (theme === "dark" && size.name === "1440") {
         const chooseFolder = async (page: Page, answer: Record<string, unknown>) => {
@@ -467,6 +583,34 @@ for (const theme of ["dark", "light"] as const) {
           await opened.getByTestId("bring-folder").getByRole("button").click();
           return opened;
         };
+
+        test("a typed folder on a machine opens its bots, its path sent without the slash after it", async ({
+          page,
+        }) => {
+          const shown = await readyPage(page, theme, FOUR);
+          await shown.getByRole("button", { name: "Bring them over" }).click();
+          const opened = page.getByTestId("bring-bots-over");
+          await answers(page, {
+            "importHomes:chosen": [
+              {
+                id: "openclaw-2123456789abcdef",
+                product: "openclaw",
+                name: "openclaw",
+                readable: true,
+              },
+            ],
+            "importPreview:chosen": { product: "openclaw", bots: HERMES_BOTS },
+          });
+          await opened
+            .getByRole("textbox", { name: "Folder path on homelab" })
+            .fill(" /srv/openclaw/ ");
+          await opened.getByRole("button", { name: "Look in folder" }).click();
+          await expect(opened.getByRole("heading", { name: "From OpenClaw" })).toBeVisible();
+          const sent = await page.evaluate(
+            () => (window as unknown as { chosenPaths: string[] }).chosenPaths,
+          );
+          expect([...new Set(sent)]).toEqual(["/srv/openclaw"]);
+        });
 
         test("a chosen folder that can't be used", async ({ page }) => {
           const opened = await chooseFolder(page, { "importHomes:chosen": "refused" });
@@ -599,5 +743,88 @@ test.describe("Bring your bots over, after an OpenClaw gateway on this Mac", () 
     await expect(shown.locator('[data-variant="primary"]')).toHaveText("Bring them over");
     await expect(shown.getByRole("button", { name: "Make a new bot" })).toBeVisible();
     await picture(page, "bring-bots-over-gateway-ready-dark-1440.png");
+  });
+});
+
+/**
+ * The app moved to a machine set up from the first run: the engine it is connected to now is the
+ * machine's, with that machine's own id, as the client folds the machine engine's welcome.
+ */
+async function onTheMachine(page: Page) {
+  await page.evaluate((agents) => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: {
+        ...state.connection,
+        engine: true,
+        gatewayId: "engine-homelab-0123456789abcdef",
+        computer: "homelab",
+        scopes: ["read", "operate", "manage"],
+        machine: {
+          kept: { name: "homelab", current: true, revoked: false, removal: null },
+          run: null,
+        },
+      },
+      engineAgents: agents,
+    }));
+  }, AGENTS);
+}
+
+/** The connection to the same engine, dropped or back. */
+async function connection(page: Page, status: "connected" | "reconnecting") {
+  await page.evaluate((status) => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: { ...state.connection, status },
+    }));
+  }, status);
+}
+
+test.describe("Bring your bots over, on a machine set up from the first run", () => {
+  test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
+
+  test("nothing on this Mac; once the machine is connected, what is found there", async ({
+    page,
+  }) => {
+    const shown = await firstRun(page, "dark", { homes: [] });
+    await expect(shown.getByTestId("bring-found")).toHaveCount(0);
+    await answers(page, {
+      importHomes: homes(false),
+      importPreview: { [OC]: { product: "openclaw", bots: FOUR } },
+    });
+    await onTheMachine(page);
+    await expect(shown.getByTestId("bring-found")).toContainText("Found 4 in OpenClaw on homelab");
+    await expect(shown.locator('[data-variant="primary"]')).toHaveText("Bring them over");
+    await picture(page, "bring-bots-over-machine-connected-dark-1440.png");
+  });
+
+  test("this Mac's bots never show as the machine's while the machine is read", async ({
+    page,
+  }) => {
+    const shown = await firstRun(page, "dark", { hermes: false });
+    await expect(shown.getByTestId("bring-found")).toContainText("Found 4 in OpenClaw");
+    // The machine's engine is slow to answer.
+    await answers(page, { importHomes: "hold" });
+    await onTheMachine(page);
+    await expect(shown.getByText("On homelab", { exact: true })).toBeVisible();
+    await expect(shown.getByTestId("bring-found")).toHaveCount(0);
+  });
+
+  test("a look that got no answer isn't nothing found: it looks again once connected", async ({
+    page,
+  }) => {
+    const shown = await firstRun(page, "dark", { homes: "refused", hermes: false });
+    await expect(shown.getByTestId("bring-found")).toHaveCount(0);
+    // The same engine, back after a drop, answers this time.
+    await connection(page, "reconnecting");
+    await answers(page, {
+      importHomes: homes(false),
+      importPreview: { [OC]: { product: "openclaw", bots: FOUR } },
+    });
+    await expect(shown.getByTestId("bring-found")).toHaveCount(0);
+    await connection(page, "connected");
+    await expect(shown.getByTestId("bring-found")).toContainText("Found 4 in OpenClaw");
   });
 });
