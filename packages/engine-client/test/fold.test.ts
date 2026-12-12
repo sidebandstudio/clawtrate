@@ -1,5 +1,12 @@
 // Each fold alone: the engine's frames in, the state's part out.
-import { callFromStep, cutRow, initialState, lineOf, recentActions } from "@clawtrate/core";
+import {
+  callFromStep,
+  cutRow,
+  initialState,
+  lineOf,
+  recentActions,
+  selectMessageCards,
+} from "@clawtrate/core";
 import {
   MAX_STARTED_TASK_ID_CHARS,
   type AgentRequest,
@@ -747,5 +754,159 @@ describe("who wrote a message", () => {
       sent("m2", "u2", 2),
     ]);
     expect(fromPip(record)).toEqual([]);
+  });
+});
+
+describe("a message to another bot", () => {
+  // Ada's task t1. Pip's task p2 and Quill's q3 were started by Ada's calls; a1 is Ada's own.
+  const bots = [
+    { id: "ada", name: "Ada" },
+    { id: "pip", name: "Pip" },
+    { id: "quill", name: "Quill" },
+  ];
+  const tasks = {
+    ada: [{ key: "t1" }, { key: "a1" }],
+    pip: [{ key: "p2" }],
+    quill: [{ key: "q3" }],
+    // A bot the state does not list.
+    gone: [{ key: "g4" }],
+  };
+  const began = [
+    event("message.sent", {
+      messageId: "m1",
+      role: "person",
+      text: "Ask the others",
+      ordinal: 1,
+      startsTurn: "u1",
+    }),
+    event("turn.began", { turnId: "u1", canSteer: false }),
+  ];
+  const call = (
+    itemId: string,
+    title: string,
+    status: string,
+    startedTaskId?: string,
+    detail?: string,
+  ) =>
+    event("item.changed", {
+      turnId: "u1",
+      itemId,
+      kind: "tool_call",
+      status,
+      title,
+      ...(detail === undefined ? {} : { detail }),
+      ...(startedTaskId === undefined ? {} : { startedTaskId }),
+    });
+  const cards = (record: TaskRecord) =>
+    selectMessageCards(transcriptOf("t1", record, 5, undefined, bots, tasks), {}).botMessages.map(
+      (card) => [card.toolCallId, card.recipient, card.state],
+    );
+  const to = (botId: string, sessionKey: string) => ({
+    agentId: botId,
+    sessionKey,
+    label: null,
+    source: "result",
+  });
+
+  it("F-119, F-124: names the bot and links the task the call started, live", () => {
+    const record = applyEvents(empty, [
+      ...began,
+      call("i1", "clawtrate: message_bot", "running"),
+      call("i1", "clawtrate: message_bot", "completed", "p2"),
+    ]);
+    expect(cards(record)).toEqual([["i1", to("pip", "p2"), "sent"]]);
+  });
+
+  it("F-119, F-124: the same, read back from the record after a restart", () => {
+    const item: WorkItem = {
+      id: "i1",
+      turnId: "u1",
+      taskId: "t1",
+      kind: "tool_call",
+      status: "completed",
+      title: "mcp__clawtrate__message_bot",
+      detail: null,
+      ordinal: 1,
+      startedTaskId: "p2",
+    };
+    const record = fromSnapshot({
+      t: "task.snapshot",
+      taskId: "t1",
+      sequence: 4,
+      task,
+      messages: [],
+      turns: [
+        {
+          id: "u1",
+          taskId: "t1",
+          messageId: "m1",
+          status: "finished",
+          canSteer: false,
+          stopRequested: false,
+          stopReason: null,
+          handed: true,
+          failureKind: null,
+          failureMessage: null,
+          resetsAt: null,
+          createdAt: 1,
+          startedAt: 1,
+          endedAt: 2,
+        },
+      ],
+      items: [item],
+      requests: [],
+      earlier: false,
+    });
+    expect(cards(record)).toEqual([["i1", to("pip", "p2"), "sent"]]);
+  });
+
+  it("F-119, F-124: a wait whose recipient ended without a reply still shows, linked", () => {
+    const ended = "Pip's turn ended without a reply.";
+    const record = applyEvents(empty, [
+      ...began,
+      call("i1", "clawtrate: message_bot", "completed", "p2", ended),
+    ]);
+    expect(cards(record)).toEqual([["i1", to("pip", "p2"), "sent"]]);
+  });
+
+  it("F-119: two calls in one turn each link their own task", () => {
+    const record = applyEvents(empty, [
+      ...began,
+      call("i1", "clawtrate: message_bot", "completed", "p2"),
+      call("i2", "clawtrate: message_bot", "completed", "q3"),
+    ]);
+    expect(cards(record)).toEqual([
+      ["i1", to("pip", "p2"), "sent"],
+      ["i2", to("quill", "q3"), "sent"],
+    ]);
+  });
+
+  it("F-119: no card for a refusal, a start_task, or a task or bot the state does not list", () => {
+    const record = applyEvents(empty, [
+      ...began,
+      // A refusal ends failed and names no task; one that somehow named it is still no send.
+      call("i1", "clawtrate: message_bot", "failed"),
+      call("i2", "clawtrate: message_bot", "failed", "p2"),
+      // A task of the bot's own, which `start_task` starts, whatever the call is titled.
+      call("i3", "clawtrate: start_task", "completed", "a1"),
+      call("i4", "clawtrate: message_bot", "completed", "a1"),
+      // Not in the list, and listed under a bot the state does not have.
+      call("i5", "clawtrate: message_bot", "completed", "zz9"),
+      call("i6", "clawtrate: message_bot", "completed", "g4"),
+      call("i7", "clawtrate: message_bot", "running"),
+    ]);
+    expect(cards(record)).toEqual([]);
+    const steps = transcriptOf("t1", record, 5, undefined, bots, tasks).runs[0]!.steps;
+    expect(steps.map((step) => [step.toolName, step.raw])).toEqual(
+      [
+        "message_bot",
+        "message_bot",
+        "start_task",
+        "message_bot",
+        "message_bot",
+        "message_bot",
+        "message_bot",
+      ].map((tool) => [`clawtrate: ${tool}`, null]),
+    );
   });
 });

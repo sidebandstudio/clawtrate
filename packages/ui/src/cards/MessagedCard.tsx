@@ -82,6 +82,7 @@ function SentItem({
   text: string | null;
   chips?: ReactNode;
 }) {
+  const engine = useCardEnv().connection.engine === true;
   return (
     <li className="exchange-item">
       <Avatar bot={sender} />
@@ -94,7 +95,11 @@ function SentItem({
         {text !== null ? (
           <div className="exchange-text">{text}</div>
         ) : (
-          <p className="exchange-note">The gateway's record of this call has no message text.</p>
+          <p className="exchange-note">
+            {engine
+              ? "This call's record has no message text."
+              : "The gateway's record of this call has no message text."}
+          </p>
         )}
         {chips}
       </div>

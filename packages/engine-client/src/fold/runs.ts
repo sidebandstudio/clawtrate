@@ -1,11 +1,12 @@
 // A task's turns as the runs its conversation draws, and each turn's work items as its steps.
-import type {
-  CardCloseReason,
-  ClosedCard,
-  PendingCard,
-  Run,
-  RunState,
-  Step,
+import {
+  BOT_MESSAGE_TOOL,
+  type CardCloseReason,
+  type ClosedCard,
+  type PendingCard,
+  type Run,
+  type RunState,
+  type Step,
 } from "@clawtrate/core";
 import type { AgentRequest, Turn, WorkItem } from "@clawtrate/engine/wire";
 import { cardId, drawnAs } from "./cards.ts";
@@ -52,12 +53,23 @@ function callOf(item: WorkItem): { toolName: string | null; args: Record<string,
 
 const text = (value: string) => ({ text: value, totalChars: value.length });
 
-export function stepOf(item: WorkItem): Step {
+/** The bot a call messaged and the task the call started it in (`messagedOf`). */
+export type Messaged = { botId: string; taskId: string };
+
+/**
+ * `messaged`: the bot and task a `message_bot` call reached, which draws the call as the Messaged
+ * card: the card reads the bot from the call's arguments and the task from its result, as it reads
+ * a gateway's send.
+ */
+export function stepOf(item: WorkItem, messaged: Messaged | null = null): Step {
   const reasoning = item.kind === "thinking";
   const detail = typeof item.detail === "string" && item.detail !== "" ? item.detail : null;
   const status = STEP_STATUS[item.status] ?? "unknown";
   const open = status === "running";
-  const { toolName, args } = callOf(item);
+  const { toolName, args } =
+    messaged === null
+      ? callOf(item)
+      : { toolName: BOT_MESSAGE_TOOL, args: { agentId: messaged.botId } };
   return {
     id: `${reasoning ? "reasoning" : "tool"}:${item.id}`,
     kind: reasoning ? "reasoning" : "tool",
@@ -79,7 +91,10 @@ export function stepOf(item: WorkItem): Step {
     replaceable: false,
     correction: 0,
     continuation: null,
-    raw: null,
+    raw:
+      messaged === null
+        ? null
+        : { call: { args }, result: { details: { status: "ok", sessionKey: messaged.taskId } } },
     rawSize: null,
     ...(reasoning ? {} : { args }),
     ...(item.kind === "command" ? { commandBearing: true } : {}),
@@ -103,6 +118,7 @@ export function runOf(
   items: readonly WorkItem[],
   requests: readonly AgentRequest[],
   text: { messageId: string; text: string } | null,
+  messaged: (item: WorkItem) => Messaged | null = () => null,
 ): Run {
   const open = requests.filter((request) => request.status === "open");
   return {
@@ -120,7 +136,7 @@ export function runOf(
     textItemId: text?.messageId ?? null,
     // Only a turn that finished wrote its whole reply; one stopped or failed was cut short.
     textComplete: turn.status === "finished",
-    steps: items.map(stepOf),
+    steps: items.map((item) => stepOf(item, messaged(item))),
     pendingCards: open.map(card),
     suspendedCards: [],
     closedCards: requests
