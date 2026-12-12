@@ -1054,8 +1054,8 @@ describe("Archive and Restore (F-277)", () => {
   });
 });
 
-describe("swiping a task, and holding one beside a chat (F-695)", () => {
-  it("F-695: a swipe left on a task in its bot's list shows Archive; it archives, and the line after offers Restore, which brings it back", async () => {
+describe("swiping a task, and holding one beside a chat (F-696)", () => {
+  it("F-696: a swipe left on a task in its bot's list shows Archive; it archives, and the line after offers Restore, which brings it back", async () => {
     const { client, gateway } = await phone();
     const drawn = await draw(client);
     expect(all(drawn, `swipe-archive-${DISK}`)).toHaveLength(0);
@@ -1078,7 +1078,7 @@ describe("swiping a task, and holding one beside a chat (F-695)", () => {
     });
   });
 
-  it("F-695: a swipe's Archive on a task with a run going asks Stop and archive first, and Cancel sends nothing", async () => {
+  it("F-696: a swipe's Archive on a task with a run going asks Stop and archive first, and Cancel sends nothing", async () => {
     const { client, gateway } = await phone([{ ...DISK_ROW, hasActiveRun: true }, BACKUPS_ROW]);
     const drawn = await draw(client);
     await swipeLeft(drawn, DISK);
@@ -1090,7 +1090,7 @@ describe("swiping a task, and holding one beside a chat (F-695)", () => {
     expect(all(drawn, `task-${DISK}`)).toHaveLength(1);
   });
 
-  it("F-695: beside a chat, holding a task opens the sheet its bot's list has, and a swipe archives the open one and closes its chat", async () => {
+  it("F-696: beside a chat, holding a task opens the sheet its bot's list has, and a swipe archives the open one and closes its chat", async () => {
     const { client, gateway } = await phone();
     const own = (await hold(await draw(client), BACKUPS))!;
     const drawn = await draw(client, { list: true, openKey: DISK });

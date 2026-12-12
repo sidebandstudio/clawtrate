@@ -812,8 +812,8 @@ describe("a bot's tasks in the list beside a chat", () => {
   });
 });
 
-describe("folding a bot's tasks in the list beside a chat (F-694)", () => {
-  it("F-694: a bot's chevron folds and unfolds its tasks, turns, says whether they show, and this phone keeps it for the gateway", async () => {
+describe("folding a bot's tasks in the list beside a chat (F-695)", () => {
+  it("F-695: a bot's chevron folds and unfolds its tasks, turns, says whether they show, and this phone keeps it for the gateway", async () => {
     const { client } = await phone({ ottoTasks: 4 });
     const drawn = await draw(client, undefined, null, false, true);
     const fold = (on = drawn) => one(on, "pane-fold-otto");
@@ -846,7 +846,7 @@ describe("folding a bot's tasks in the list beside a chat (F-694)", () => {
     expect(JSON.parse(native.settings.get(FOLDED_KEY) as string)).toEqual({});
   });
 
-  it("F-694: the open task stays in view while its bot is folded", async () => {
+  it("F-695: the open task stays in view while its bot is folded", async () => {
     const { client } = await phone({ ottoTasks: 4 });
     const drawn = await draw(client, undefined, null, false, true, "agent:otto:more-3");
     await press(one(drawn, "pane-fold-otto"));

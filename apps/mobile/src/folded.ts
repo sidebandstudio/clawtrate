@@ -1,4 +1,4 @@
-// The bots whose tasks the list beside a chat keeps folded (F-694), kept in the phone's settings
+// The bots whose tasks the list beside a chat keeps folded (F-695), kept in the phone's settings
 // under the gateway's identity, as Home's own arrangement is (`arrangements.ts`): a bot's id names
 // another bot on another gateway. It is no credential.
 

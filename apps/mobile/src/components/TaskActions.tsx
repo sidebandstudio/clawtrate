@@ -1,7 +1,7 @@
 // Touching and holding a task in a bot's task list, or in the list beside a chat (F-022, F-056,
 // F-277, F-278, F-424): the system's own sheet, headed by the task's whole title, with Rename,
 // Regenerate name, Mark as unread or read, Archive and Delete (packages/ui/src/task-menu.ts), and
-// VoiceOver's custom actions for the same. A swipe left on a row offers Archive alone (F-695).
+// VoiceOver's custom actions for the same. A swipe left on a row offers Archive alone (F-696).
 // Rename opens a sheet with the title in a field; the new name shows at once, and goes back with
 // the gateway's words if it is refused. Archiving a task whose run is going asks first, as Delete
 // always does, in the desktop's words; the bot's "Archived" group opens under its tasks, and
