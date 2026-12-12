@@ -7307,8 +7307,9 @@ describe("the iOS app", () => {
       ]);
       await shoot("engine-task-swiped");
       // The line goes after the desktop's eight seconds, sooner than a picture in each appearance
-      // takes: it is drawn in dark at once, and the task comes back from the Archived group.
-      const shots = await shoot();
+      // or the end of a flow takes: it is drawn in dark from within the flow, and the task comes
+      // back from the Archived group.
+      const shots = process.env.CLAWTRATE_IOS_SHOTS;
       if (shots) simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
         await steps("engine-task-archived", [
@@ -7316,8 +7317,8 @@ describe("the iOS app", () => {
           waitGone(row, 20_000),
           waitFor({ id: "task-notice-restore" }, 20_000),
           see({ id: "task-notice-text", text: "Archived Backup check." }),
+          ...(shots ? [{ takeScreenshot: join(shots, "engine-task-archived-dark") }] : []),
         ]);
-        if (shots) await shoot("engine-task-archived", "dark");
       } finally {
         if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
       }
