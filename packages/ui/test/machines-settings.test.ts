@@ -109,7 +109,7 @@ describe("a machine's state row", () => {
     expect(html).not.toContain("Remove");
   });
 
-  it("over SSH: connected over SSH or Tailscale, can't reach it with Try now, not connected with Connect again", () => {
+  it("over SSH: connected over SSH or Tailscale, still connecting with Try now, not connected with Connect again", () => {
     expect(page(onBox())).toContain("Connected · over SSH");
     const tailnet: FoundMachine = {
       name: "homelab",
@@ -120,9 +120,9 @@ describe("a machine's state row", () => {
     };
     expect(page(onBox(), machine(onBox(), [tailnet]))).toContain("Connected · over Tailscale");
 
-    const trying = page(onBox({ status: "reconnecting" }));
-    expect(trying).toContain("Can't reach homelab<");
-    expect(trying).toContain("Clawtrate keeps trying. Your bots keep running there.");
+    const trying = page(onBox({ status: "reconnecting", wait: { since: Date.now(), failed: 0 } }));
+    expect(trying).toContain(">Connecting to homelab…<");
+    expect(trying).not.toContain("Can't reach");
     expect(trying).toContain(">Try now<");
     expect(trying).not.toContain("Connected ·");
 
