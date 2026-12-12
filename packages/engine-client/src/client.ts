@@ -117,6 +117,17 @@ export interface EngineClient extends HostClient {
    */
   handlingEvent(): boolean;
   suspend(): void;
+  /**
+   * Lets go of the socket as a drop does, but dials nothing until `retry`: a command that went
+   * once is sent again once on the next welcome, under its own id, and one that never went goes
+   * then.
+   */
+  pause(): void;
+  /**
+   * Resolves once no command, read or call waits for its answer, nor a command for the shell to
+   * reach it, and none started after the last one ended.
+   */
+  idle(): Promise<void>;
   retry(): void;
   disconnect(): void;
   /** `outgoing`, for a `message.send`: the row it sends, which the engine's message replaces. */
@@ -229,6 +240,24 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     sendingsNew.clear();
   };
   let sent = 0;
+
+  /** Requests still waiting for their answer, and what waits for none of them (`idle`). */
+  let waiting = 0;
+  const idleWaiters = new Set<() => void>();
+  // A step that follows an answer starts its next request in that answer's continuation: the
+  // client is idle only once a turn of the event loop has passed with none started.
+  const wake = () => {
+    if (waiting > 0) return;
+    for (const resolve of idleWaiters) resolve();
+    idleWaiters.clear();
+  };
+  const tracked = <T>(work: Promise<T>): Promise<T> => {
+    waiting += 1;
+    return work.finally(() => {
+      waiting -= 1;
+      if (waiting === 0) clock.after(0, wake);
+    });
+  };
 
   const update = (change: (state: ClawtrateState) => ClawtrateState) => store.update(change);
   const connection = (change: Partial<ClawtrateState["connection"]>) =>
@@ -577,6 +606,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       close();
       connection({ status: "disconnected", retryAt: null });
     },
+    pause() {
+      drop();
+      connection({ status: "disconnected", retryAt: null });
+    },
+    idle: () =>
+      waiting === 0 ? Promise.resolve() : new Promise((resolve) => idleWaiters.add(resolve)),
     retry() {
       if (address === null || socket !== null) return;
       cancelRetry?.();
@@ -622,7 +657,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           () => {},
         );
       }
-      return asked.then(reached);
+      return tracked(asked.then(reached));
     },
     sending(taskId, shown, send) {
       const id = `sending:${++sent}`;
@@ -674,27 +709,29 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       const went: Went = { id: null, sends: 0 };
       sendingsNew.add(went);
       const asked = requests.add("command", kind, payload, sender(), went) as Promise<Committed>;
-      return asked.then(reached).then(
-        (committed) => {
-          sendingsNew.delete(went);
-          return committed;
-        },
-        (error: unknown) => {
-          // As `sending`: it went, and its answer was lost; or it never went, or its engine went.
-          const kept = sendingsNew.delete(went);
-          if (kept && went.sends > 0 && error instanceof OutcomeUnknownError) {
-            throw markUnanswered(error);
-          }
-          throw error instanceof OutcomeUnknownError ? new Error(NOT_CONNECTED) : error;
-        },
+      return tracked(
+        asked.then(reached).then(
+          (committed) => {
+            sendingsNew.delete(went);
+            return committed;
+          },
+          (error: unknown) => {
+            // As `sending`: it went, and its answer was lost; or it never went, or its engine went.
+            const kept = sendingsNew.delete(went);
+            if (kept && went.sends > 0 && error instanceof OutcomeUnknownError) {
+              throw markUnanswered(error);
+            }
+            throw error instanceof OutcomeUnknownError ? new Error(NOT_CONNECTED) : error;
+          },
+        ),
       );
     },
     going(taskId, rowId) {
       const going = sendings.get(rowId);
       return going?.taskId === taskId ? going.shown : undefined;
     },
-    read: (kind, payload) => requests.add("read", kind, payload, sender()),
-    call: (kind, payload) => requests.add("call", kind, payload, sender()),
+    read: (kind, payload) => tracked(requests.add("read", kind, payload, sender())),
+    call: (kind, payload) => tracked(requests.add("call", kind, payload, sender())),
     follow(taskId) {
       const openers = follows.get(taskId) ?? 0;
       follows.set(taskId, openers + 1);

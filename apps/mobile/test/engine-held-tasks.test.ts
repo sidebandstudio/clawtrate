@@ -71,6 +71,7 @@ vi.mock("react-native", async () => {
         setValue() {}
       },
       timing: () => ({}),
+      spring: () => ({ start: () => {} }),
       sequence: () => ({}),
       loop: () => ({
         start: () => void (native.animationStarts += 1),
@@ -457,6 +458,8 @@ describe("Archive and Restore on the engine (F-277)", () => {
     await answer("Stop and archive");
     await settle(() => all(renderer, `task-${chat.key}`).length === 0);
     expect(chat.sent("task.archive")).toEqual([{ taskId: chat.key, stop: true }]);
+    // The archive stops the run itself: no stop of its own goes first.
+    expect(chat.sent("turn.stop")).toEqual([]);
   });
 
   it("a task that started working since its row was drawn gets the same question, and nothing is archived until it is answered", async () => {
@@ -482,5 +485,6 @@ describe("Archive and Restore on the engine (F-277)", () => {
       { taskId: chat.key, stop: false },
       { taskId: chat.key, stop: true },
     ]);
+    expect(chat.sent("turn.stop")).toEqual([]);
   });
 });

@@ -29,6 +29,7 @@ import {
   manualClock,
   SECRET,
   until as reached,
+  type Hold,
   type Peer,
 } from "../../../../packages/engine-client/test/engine.ts";
 import { createAttached } from "../../src/attached.ts";
@@ -117,6 +118,8 @@ export interface EngineChat {
 async function heldPeer(address: string): Promise<{ me: Peer; held: Held }> {
   const sockets: Peer["sockets"] = [];
   const cut: Peer["cut"] = { after: null };
+  // The harness's own hold, as `peer` keeps it: a frame `when` takes waits in `frames`.
+  const hold: Hold = { when: null, frames: [] };
   const waiting: Array<() => void> = [];
   let holding = false;
   const turn = () => new Promise((resolve) => setImmediate(resolve));
@@ -163,7 +166,14 @@ async function heldPeer(address: string): Promise<{ me: Peer; held: Held }> {
         }
       }) as typeof socket.send;
       // While held, a close waits behind the messages before it, as they came.
-      return handedOver(socket, (deliver, event) => {
+      return handedOver(socket, (deliver, event, raw) => {
+        if (event === "onmessage" && hold.when) {
+          const frame = JSON.parse(String((raw as { data: unknown }).data)) as Record<
+            string,
+            unknown
+          >;
+          if (hold.when(frame)) return void hold.frames.push({ frame, deliver });
+        }
         if (holding && (event === "onmessage" || event === "onclose")) waiting.push(deliver);
         else setImmediate(deliver);
       });
@@ -178,6 +188,7 @@ async function heldPeer(address: string): Promise<{ me: Peer; held: Held }> {
     clock,
     sockets,
     cut,
+    hold,
     apply: (command) => session.apply(command),
   };
   return { me, held };
@@ -189,7 +200,7 @@ const EVENTS = ["onopen", "onmessage", "onclose", "onerror"] as const;
 /** The socket as the client sees it, each event handed over when `schedule` says. */
 function handedOver(
   socket: WebSocket,
-  schedule: (deliver: () => void, event: (typeof EVENTS)[number]) => void,
+  schedule: (deliver: () => void, event: (typeof EVENTS)[number], raw: unknown) => void,
 ): EngineSocket {
   const handlers: Record<(typeof EVENTS)[number], Handler> = {
     onopen: null,
@@ -198,7 +209,8 @@ function handedOver(
     onerror: null,
   };
   for (const name of EVENTS) {
-    socket[name] = ((event: unknown) => schedule(() => handlers[name]?.(event), name)) as never;
+    socket[name] = ((event: unknown) =>
+      schedule(() => handlers[name]?.(event), name, event)) as never;
   }
   const shown = {
     get readyState() {

@@ -130,7 +130,13 @@ export const DESKTOP_FONT_PACKAGES = [
  * (Metro, Babel, Gradle, debugger UI) that do not ship inside the compiled iOS binary.
  * The packages themselves are still included in the iOS notices.
  */
-const MOBILE_STOP_WALK = new Set(["expo", "react-native"]);
+const MOBILE_STOP_WALK = new Set(["expo", "react-native", "expo-constants"]);
+
+/**
+ * Dependencies of expo-notifications that never reach the iOS binary: its config plugin's image
+ * tool, and a badge library only its web build imports (`BadgeModule.web.js`).
+ */
+const MOBILE_NOT_SHIPPED = new Set(["@expo/image-utils", "badgin"]);
 
 /** Matches contact email addresses while leaving npm scopes (`@scope/pkg`) and handles untouched. */
 const EMAIL_PATTERN =
@@ -300,9 +306,14 @@ function readPackageNotice(pkgDir: string, pkg: PackageJson): string {
 function walkRuntimePackages(
   rootDirs: string[],
   root: string,
-  options?: { stopWalk?: ReadonlySet<string>; skipRootWorkspaces?: ReadonlySet<string> },
+  options?: {
+    stopWalk?: ReadonlySet<string>;
+    skipRootWorkspaces?: ReadonlySet<string>;
+    notShipped?: ReadonlySet<string>;
+  },
 ): ResolvedPackage[] {
   const stopWalk = options?.stopWalk ?? new Set<string>();
+  const notShipped = options?.notShipped ?? new Set<string>();
   const skipRootWorkspaces = options?.skipRootWorkspaces ?? new Set<string>();
   const visitedDirs = new Set<string>();
   const resolved = new Map<string, ResolvedPackage>();
@@ -314,6 +325,7 @@ function walkRuntimePackages(
 
     const pkg = JSON.parse(readFileSync(join(real, "package.json"), "utf8")) as PackageJson;
     const name = pkg.name ?? real;
+    if (notShipped.has(name)) return;
 
     if (!isWorkspaceRoot) {
       const version = pkg.version ?? "0.0.0";
@@ -622,6 +634,7 @@ export function buildMobileLicenses(root = REPO_ROOT): {
     root,
     {
       stopWalk: MOBILE_STOP_WALK,
+      notShipped: MOBILE_NOT_SHIPPED,
       // apps/mobile imports only pure helper modules from packages/ui, not its web dependencies.
       skipRootWorkspaces: new Set(["@clawtrate/ui"]),
     },

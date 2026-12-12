@@ -44,6 +44,7 @@ import { REDACTED } from "../src/host/secrets.ts";
 import { ATTACH_WORDS, attachedView } from "../src/presentation/attachments.ts";
 import { COMPOSER_WORDS } from "../src/presentation/composer.ts";
 import { createReadsForget, READS_KEY } from "../src/reads.ts";
+import { FOLDED_KEY } from "../src/folded.ts";
 import { eraseLocalGateway, RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
 import { UseAnotherGateway } from "../src/screens/Connect.tsx";
@@ -1271,7 +1272,7 @@ describe("files follow their draft", () => {
     client.stop();
   });
 
-  it("F-014 F-027: Use another gateway forgets the words and the files written for it, how this phone arranged its bots, and what it read there (#1200)", async () => {
+  it("F-014 F-027: Use another gateway forgets the words and the files written for it, how this phone arranged and folded its bots, and what it read there (#1200)", async () => {
     const pickers = fakePickers();
     const attached = createAttached(new AttachmentStore({ newId: () => "x" }), pickers);
     attached.add("gw|a", [chosen(pickers, "a.txt", "text/plain", 1)]);
@@ -1284,6 +1285,7 @@ describe("files follow their draft", () => {
     arrangements.change("gw", { op: "pin", botId: "otto", pinned: true });
     const read = { usedAt: 1, seen: { "agent:otto:main": 1 } };
     kept.set(READS_KEY, JSON.stringify({ gw: read, "gw-other": read }));
+    kept.set(FOLDED_KEY, JSON.stringify({ gw: ["otto"], "gw-other": ["pip"] }));
     const reads = createReadsForget({
       get: (key) => kept.get(key) ?? null,
       set: (key, value) => void kept.set(key, value),
@@ -1339,8 +1341,9 @@ describe("files follow their draft", () => {
     expect(
       createArrangements({ get: (key) => kept.get(key) ?? null, set: () => {} }).get("gw"),
     ).toBeNull();
-    // Another gateway's reads stay.
+    // Another gateway's reads and folds stay.
     expect(JSON.parse(kept.get(READS_KEY)!)).toEqual({ "gw-other": read });
+    expect(JSON.parse(kept.get(FOLDED_KEY)!)).toEqual({ "gw-other": ["pip"] });
   });
 
   it("files of refused sends come back in the order chosen, also when two sends overlap", async () => {
