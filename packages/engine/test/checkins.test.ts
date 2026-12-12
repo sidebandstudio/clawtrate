@@ -144,6 +144,12 @@ describe("check-ins", () => {
     // The turn it queued ran like a person's would.
     const [task] = e.record.shell().tasks;
     expect(task).toMatchObject({ botId: "bot-1", title: "Morning", status: "done" });
+    // Neither the check-in's message nor the bot's reply was sent by a client: neither has a command.
+    const messages = e.record.snapshot(task!.id).messages;
+    expect(messages.map((message) => [message.role, message.commandId])).toEqual([
+      ["person", null],
+      ["bot", null],
+    ]);
   });
 
   it("a cron in a time zone keeps its wall time across a daylight-saving change", () => {

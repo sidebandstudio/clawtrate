@@ -597,6 +597,27 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE items ADD COLUMN started_task_id TEXT;
     `,
   },
+  {
+    version: 31,
+    // The command whose `message.sent` event wrote a message a client sent; null for every other
+    // message. One from before takes it from its event; when that event was pruned, from the
+    // receipt whose made ids hold the message's id (receipts are never pruned). It stays null when
+    // neither names it.
+    sql: `
+      ALTER TABLE messages ADD COLUMN command_id TEXT;
+      UPDATE messages SET command_id = (
+        SELECT events.command_id FROM events
+        WHERE events.kind = 'message.sent' AND events.task_id = messages.task_id
+          AND json_extract(events.payload_json, '$.messageId') = messages.id
+        ORDER BY events.sequence LIMIT 1)
+      WHERE by_client = 1;
+      UPDATE messages SET command_id = made.command_id
+      FROM (SELECT receipts.command_id, each.value AS message_id
+            FROM receipts, json_each(receipts.made_json) AS each) AS made
+      WHERE messages.by_client = 1 AND messages.command_id IS NULL
+        AND made.message_id = messages.id;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
