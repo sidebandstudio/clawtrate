@@ -519,8 +519,13 @@ export function Shell({
     setAgentsPage(false);
     setSignedInBacks((count) => count + 1);
   }
+  // A reconnect keeps everything open (setup.md, Failover and failback): a first run that opened by
+  // itself stays through one, so it never opens again over the sheet opened from it (#2416).
+  const [firstHeld, setFirstHeld] = useState(false);
+  const firstRunOn = firstBotSetup || (firstHeld && state.connection.status === "reconnecting");
+  if (firstHeld !== firstRunOn) setFirstHeld(firstRunOn);
   const agentsPageOpen =
-    interactive && engineAgents.length > 0 && (agentsPage === null ? firstBotSetup : !!agentsPage);
+    interactive && engineAgents.length > 0 && (agentsPage === null ? firstRunOn : !!agentsPage);
   // Bring your bots over, opened from the first run or the machine's ready page, at its sources or
   // at a chosen folder's bots.
   const [bringOpen, setBringOpen] = useState<BringView | null>(null);
@@ -530,7 +535,7 @@ export function Shell({
   const onMachine = onSavedMachine(state.connection);
   const [hereChosen, setHereChosen] = useState(false);
   const whereFirst =
-    firstBotSetup &&
+    firstRunOn &&
     (agentsPage === null || (agentsPage !== false && agentsPage.first === true)) &&
     !onMachine &&
     !hereChosen &&
@@ -1881,7 +1886,7 @@ export function Shell({
             computer={state.connection.computer ?? "this computer"}
             away={!state.connection.scopes.includes("owner")}
             hello={state.connection.hello}
-            first={firstBotSetup}
+            first={firstRunOn}
             opened={agentsPage ? agentsPage.open : null}
             machine={
               onMachine
@@ -1891,7 +1896,7 @@ export function Shell({
             found={found}
             onBringOver={openBring}
             folderNote={folderNote}
-            gateway={firstBotSetup && info.gatewayBefore !== undefined}
+            gateway={firstRunOn && info.gatewayBefore !== undefined}
             onChooseFolder={
               chooseFolder
                 ? () =>

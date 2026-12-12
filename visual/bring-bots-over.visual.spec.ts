@@ -12,7 +12,7 @@ import type {
   ImportResult,
 } from "../packages/core/src/index.ts";
 import { ENGINE_CHOSEN_REFUSED } from "../packages/ui/src/import/run.ts";
-import { contextFor, expect, openFixture, picture, SIZES, type Theme } from "./fixture.ts";
+import { contextFor, expect, openFixture, picture, settle, SIZES, type Theme } from "./fixture.ts";
 import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
 
 const FIRST = "scene=first-bot&access=admin&accounts=none";
@@ -572,6 +572,15 @@ for (const theme of ["dark", "light"] as const) {
             "That folder wasn't checked because the connection changed. Choose it again.",
           );
           expect(await chosenPaths(page)).toEqual([]);
+          // The sheet stays above the first run it was opened from, through the reconnect (#2416).
+          await settle(page);
+          const onTop = await opened.evaluate((sheet) => {
+            const box = sheet.getBoundingClientRect();
+            const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+            return sheet.contains(hit);
+          });
+          expect(onTop).toBe(true);
+          await picture(page, name("folder-interrupted"));
         });
 
         const typedSheet = async (page: Page, answer: Record<string, unknown>) => {
