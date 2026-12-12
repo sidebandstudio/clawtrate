@@ -292,7 +292,7 @@ describe("Home's arrangement on the engine, kept on this iPhone", () => {
     askedNothing(drawn);
   });
 
-  it("a Pin VoiceOver is not offered is refused when it is made, and nothing is kept", async () => {
+  it("a Pin action VoiceOver is not offered does nothing, and nothing is kept", async () => {
     const drawn = await home(await engineWithBots());
     const row = one(drawn, "bot-otto");
     await act(async () => row.props.onAccessibilityAction({ nativeEvent: { actionName: "pin" } }));

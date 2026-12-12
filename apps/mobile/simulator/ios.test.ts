@@ -6271,62 +6271,77 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-016 F-027 F-266 F-417 F-624: on iPhone, Home offers no way to arrange the bots: no Sort or Edit order, no Hidden bots, a swiped row shows no Pin or Hide, and a held bot's sheet has no Hide, Move to… or Move up and down",
+    "on the engine: F-016 F-027 F-266 F-417 F-624: on iPhone, Home keeps Hide, Move and Edit order on this device for the engine, never Pin: a held bot's sheet says This device only, a swiped row shows Hide alone, and Hide moves the bot into Hidden bots, which Unhide brings back",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
       const { url, credential } = engine;
-      // The engine keeps no arrangement of the bots, so the phone never learns where one would
-      // live and offers none of it (`arrangementPlace` in src/presentation/bot-actions.ts).
+      // The engine keeps no arrangement of the bots: this iPhone keeps its own, per engine, and
+      // pins no bot there (#2379 item 58; `arrangementPlace` in src/presentation/bot-actions.ts).
       const names = ["Burdock", "Lovage"];
       onTestFinished(() => engineRemoveBots(url, credential, names));
       const ids = await engineBots(url, credential, names);
-      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      const rows = ids.map((id) => ({ id: `bot-${id}` }));
+      const [row] = rows;
+      const id = ids[0]!;
+      const sheet = () => [
+        ...holdUntilShown(row!, "Profile", `Hold ${names[0]}`),
+        see("This device only"),
+        see("Hide from sidebar"),
+        see("Move to…"),
+        notSee("Pin"),
+        notSee("Unpin"),
+      ];
       try {
         launch({ fresh: true, engine: true });
-        const rows = ids.map((id) => ({ id: `bot-${id}` }));
         await steps("engine-arrange-home", [
           waitFor({ id: "home" }, 120_000),
-          ...rows.map((row) => waitFor(row, 60_000)),
-          notSee({ id: "home-sort" }),
+          ...rows.map((each) => waitFor(each, 60_000)),
+          see({ id: "home-sort" }),
           notSee({ id: "hidden-toggle" }),
         ]);
-        await shoot("engine-arrange-home", "dark");
-        const [row] = rows;
-        const id = ids[0]!;
-        await steps("engine-arrange-swipe", [{ swipe: { from: row!, direction: "LEFT" } }, still]);
-        await shoot("engine-arrange-swiped", "dark");
-        // The row has no actions to swipe open: the drag ends on it as a tap does, so its
-        // conversation can open; back to Home then.
-        await steps("engine-arrange-swipe-nothing", [
+        await steps("engine-arrange-swipe", [
+          { swipe: { from: row!, direction: "LEFT" } },
+          waitFor({ id: `swipe-hide-${id}`, text: "Hide" }, 10_000),
           notSee({ id: `swipe-pin-${id}` }),
-          notSee({ id: `swipe-hide-${id}` }),
           notSee({ id: `swipe-unpin-${id}` }),
-          {
-            runFlow: {
-              when: { visible: { id: "back", text: "Back to bots" } },
-              commands: [tap({ id: "back", text: "Back to bots" })],
-            },
-          },
-          waitFor(row!, 20_000),
         ]);
-        await steps("engine-arrange-sheet", [
+        await shoot("engine-arrange-swiped");
+        // A tap on the row closes it and opens nothing.
+        await steps("engine-arrange-swipe-closed", [
+          tap(row!),
+          waitGone({ id: `swipe-hide-${id}` }, 10_000),
+        ]);
+        await steps("engine-arrange-sheet", sheet());
+        await shoot("engine-arrange-sheet");
+        await steps("engine-arrange-hidden", [
+          tap("Hide from sidebar"),
+          waitGone(row!, 10_000),
+          scrollTo({ id: "hidden-toggle" }, "DOWN"),
+          tap({ id: "hidden-toggle" }),
+          waitFor({ id: `unhide-${id}` }, 10_000),
+          see(row!),
+        ]);
+        await shoot("engine-arrange-hidden");
+        // At the largest text size: the sheet of the hidden bot, and Hidden bots open.
+        textSize("accessibility-extra-extra-extra-large");
+        await steps("engine-arrange-hidden-ax5", [still, waitFor({ id: `unhide-${id}` }, 20_000)]);
+        await shoot("engine-arrange-hidden-ax5");
+        await steps("engine-arrange-sheet-ax5", [
           ...holdUntilShown(row!, "Profile", `Hold ${names[0]}`),
-          see("New task"),
-          ...["Pin", "Hide from sidebar", "Move to…", "Move up", "Move down"].map((word) =>
-            notSee(word),
-          ),
-          notSee("This device only"),
+          see("This device only"),
+          see("Unhide"),
+          notSee("Pin"),
         ]);
-        await shoot("engine-arrange-sheet", "dark");
-        await steps("engine-arrange-sheet-closed", [
-          tap("Cancel"),
-          waitGone("Profile"),
-          waitFor(row!),
+        await shoot("engine-arrange-sheet-ax5");
+        await steps("engine-arrange-unhidden", [
+          tap("Unhide"),
+          waitGone({ id: "hidden-toggle" }, 10_000),
+          waitFor(row!, 10_000),
         ]);
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        textSize("large");
       }
     },
   );
