@@ -11,6 +11,7 @@ import {
   type BridgeResultFor,
   type BridgeSession,
   type GatewayStamp,
+  type OutgoingAttachmentInfo,
 } from "@clawtrate/core";
 import type { EngineClient } from "./client.ts";
 import { ACCOUNT_COMMANDS } from "./commands/accounts.ts";
@@ -56,7 +57,7 @@ export interface Viewer {
    * The files a take-back gave back to the composer: put and not sent again on the engine, and
    * named by their engine ids, so a message sends them without putting them again.
    */
-  taken: Set<string>;
+  taken: Map<string, OutgoingAttachmentInfo>;
   /** Pictures on their way to this viewer, a chunk at a time. */
   transfers: FileTransfers;
   /** The engine's mark for each folder page this viewer may ask for next, on one connection. */
@@ -141,7 +142,7 @@ export function createEngineSession(
       return { key };
     },
     put: new Map(),
-    taken: new Set(),
+    taken: new Map(),
     transfers: new FileTransfers(() => Date.now()),
     pages: { stamp: null, marks: new Map() },
     signal: gone.signal,

@@ -117,6 +117,8 @@ export function BotJob({
       setBusy(false);
     }
   };
+  // With no read to show, the heading would sit alone over whatever comes next.
+  if (scope === null) return null;
   return (
     <View style={{ gap: S["space-2"] }} testID="bot-job">
       <Txt accessibilityRole="header" size={S["text-lg"]} weight="strong">
@@ -166,7 +168,9 @@ export function BotJob({
         </>
       ) : loaded ? (
         <>
-          <Txt testID="bot-job-value">{job === null ? NOT_SET_YET : redact(job)}</Txt>
+          <Txt testID="bot-job-value" color={job?.trim() ? "text" : "text-muted"}>
+            {job?.trim() ? redact(job) : NOT_SET_YET}
+          </Txt>
           {problem === JOB_CHANGED && <Txt accessibilityRole="alert">{problem}</Txt>}
           {canEdit && (
             <Button
@@ -182,7 +186,7 @@ export function BotJob({
             />
           )}
         </>
-      ) : scope === null ? null : read.status === "error" ? (
+      ) : read.status === "error" ? (
         <>
           <Txt color="text-muted">Couldn't load what it's for.</Txt>
           <Button label="Try again" onPress={retry} />
@@ -190,7 +194,7 @@ export function BotJob({
       ) : (
         <Txt color="text-muted">Loading…</Txt>
       )}
-      {scope !== null && !connection.canAdmin && (
+      {!connection.canAdmin && (
         <Access
           connection={connection}
           testID="bot-job-access"

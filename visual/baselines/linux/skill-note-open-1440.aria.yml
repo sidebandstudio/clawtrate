@@ -63,7 +63,7 @@
       - 'button "Undo: Saved a skill: disk-check"': Undo
       - status
       - paragraph:
-        - text: model not reported · effort not reported run-1
+        - text: run-1
         - button "Copy run id"
     - status
   - button "Attach files"

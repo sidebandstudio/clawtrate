@@ -384,6 +384,10 @@ describe("the Codex adapter", () => {
     expect(play.events.of("work_item").at(-1)).toMatchObject({ status: "interrupted" });
     expect(play.events.of("request").at(-1)).toMatchObject({ status: "dismissed" });
     expect(play.events.of("work_item")[0]!.title).toContain("Bearer [hidden]");
+    expect(play.events.of("work_item")[0]!.input).toMatchObject({
+      command: expect.stringContaining("Bearer [hidden]"),
+      cwd: expect.any(String),
+    });
     expect(JSON.stringify(play.events.list)).not.toContain(token);
 
     const [launch] = play.launches;

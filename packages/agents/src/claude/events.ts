@@ -92,6 +92,7 @@ export class Translator {
             id: block.id,
             status: "running",
             ...describeTool(block.name, block.input),
+            input: block.input,
           };
           this.#tools.set(block.id, item);
           // The engine's own server only: a tool name holds no `__` after its server's prefix, so
