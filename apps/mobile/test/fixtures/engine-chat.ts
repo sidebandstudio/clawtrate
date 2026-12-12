@@ -1,0 +1,196 @@
+// A screen drawn over a real engine in this process, for the phone's tests that render the app: a
+// bot and a task on an engine whose agent plays the test's script (packages/engine-client's test
+// engine, as engine-not-run.test.ts starts it), the engine's own client and session, and the
+// runtime the screens read, where these tests once had a gateway's client. The engine and the
+// client stop when the test ends, passed or failed. React Native's modules are the test file's to
+// stand in for: `vi.mock` holds only in the file that calls it.
+
+import { randomUUID } from "node:crypto";
+import {
+  AttachmentStore,
+  validateAttachmentMeta,
+  type Bot,
+  type BridgeCommand,
+  type ClawtrateState,
+  type Task,
+} from "@clawtrate/core";
+import { createEngineSession } from "@clawtrate/engine-client";
+import { createElement, useSyncExternalStore, type ReactElement } from "react";
+import { act, create, type ReactTestRenderer, type TestRendererOptions } from "react-test-renderer";
+import { onTestFinished } from "vitest";
+import {
+  bot as makeBot,
+  engine,
+  peer,
+  until as reached,
+  type Peer,
+} from "../../../../packages/engine-client/test/engine.ts";
+import { createAttached } from "../../src/attached.ts";
+import { historyStamps } from "../../src/bot-files.ts";
+import { createDrafts } from "../../src/drafts.ts";
+import { createQuestionDrafts } from "../../src/question-drafts.ts";
+import { RuntimeContext, type Runtime } from "../../src/runtime.ts";
+import { Chat } from "../../src/screens/Chat.tsx";
+import { ThemeContext, themeFor } from "../../src/theme/index.ts";
+import { memoryStorage, until } from "./waits.ts";
+
+export type ScriptStep = Parameters<typeof engine>[0][number][number];
+type AgentOptions = NonNullable<NonNullable<Parameters<typeof engine>[1]>["agent"]>;
+
+/**
+ * A clock for the scripted agent whose every pause waits until the test lets it go, so a test
+ * sees the turn between its steps: `{ type: "pause", ms: 1 }` in the script is where it stops.
+ */
+export function paced() {
+  const waiting: Array<() => void> = [];
+  return {
+    clock: { sleep: () => new Promise<void>((go) => waiting.push(go)) },
+    /** Let the turn go on from the pause it waits at, once it has reached one. */
+    async next() {
+      await until(() => waiting.length > 0);
+      waiting.shift()!();
+    },
+  };
+}
+/** Where a paced turn stops until the test calls `next`. */
+export const PAUSE: ScriptStep = { type: "pause", ms: 1 };
+
+/** The phone's store of a person's files, as its attach button keeps them. */
+class PhoneFiles extends AttachmentStore {
+  constructor() {
+    super({ newId: randomUUID, maxTotalBytes: 16 * 1024 * 1024 });
+  }
+  override check(meta: { fileName: unknown; mimeType: unknown }) {
+    return validateAttachmentMeta(meta.fileName, meta.mimeType);
+  }
+}
+
+export interface EngineChat {
+  me: Peer;
+  /** The engine's address, for another device on it. */
+  address: string;
+  session: ReturnType<typeof createEngineSession>;
+  files: AttachmentStore;
+  botId: string;
+  key: string;
+  /** The task and its bot as the engine lists them now. */
+  task(): Task;
+  bot(): Bot;
+  /** Every command the screens sent, in order. */
+  commands: BridgeCommand[];
+  /** The runtime the screens read, with `extra` in it. */
+  runtime(extra?: Partial<Runtime>): Runtime;
+  /** The frames of `kind` this client sent the engine. */
+  sent(kind: string): unknown[];
+}
+
+/**
+ * A task, made empty, of a bot named `name` on an engine whose agent plays one script of `turns`
+ * for each message, its chat open. `agent` gives the scripted agent more of its options; a
+ * `paced()` clock goes in as `agent.clock`.
+ */
+export async function engineChat(
+  turns: (readonly ScriptStep[])[],
+  options: { name?: string; agent?: AgentOptions; label?: string } = {},
+): Promise<EngineChat> {
+  const { address } = await engine(turns, options.agent ? { agent: options.agent } : {});
+  const me = await peer(address);
+  const botId = await makeBot(me, options.name ?? "Otto");
+  const files = new PhoneFiles();
+  const session = createEngineSession(me.client, { attachments: files });
+  const { key } = await session.apply({
+    type: "newTask",
+    botId,
+    label: options.label ?? "Disk space",
+  });
+  await session.apply({ type: "openSession", key });
+  await reached(me.client, (state) => state.transcripts[key]?.status === "ready");
+  const commands: BridgeCommand[] = [];
+  const readOn = historyStamps({
+    getState: me.client.store.get,
+    subscribe: me.client.store.subscribe,
+  });
+  onTestFinished(() => readOn.stop());
+  return {
+    me,
+    address,
+    session,
+    files,
+    botId,
+    key,
+    task: () => me.client.state.tasksByBot[botId]!.find((each) => each.key === key)!,
+    bot: () => me.client.state.bots.find((each) => each.id === botId)!,
+    commands,
+    runtime: (extra = {}) =>
+      ({
+        client: me.client,
+        engine: true,
+        send: (command: BridgeCommand) => {
+          commands.push(command);
+          return session.apply(command);
+        },
+        redact: (text: string) => text,
+        readOn: readOn.of,
+        drafts: createDrafts(memoryStorage(), me.client.store),
+        questions: createQuestionDrafts(me.client.store),
+        attached: createAttached(files, { read: async () => "", remove: () => {} }),
+        ...extra,
+      }) as unknown as Runtime,
+    sent: (kind) =>
+      me.sockets
+        .flatMap((socket) => socket.sent)
+        .filter((frame) => frame.kind === kind)
+        .map((frame) => frame.payload),
+  };
+}
+
+/**
+ * `screen` drawn with the engine's state as it is at each update, in `runtime` and the light
+ * theme, or the dark one. The drawing is unmounted when the test ends.
+ */
+export async function drawOver(
+  chat: EngineChat,
+  screen: (state: ClawtrateState) => ReactElement,
+  options: {
+    runtime?: Runtime;
+    dark?: boolean;
+    createNodeMock?: TestRendererOptions["createNodeMock"];
+  } = {},
+): Promise<ReactTestRenderer> {
+  const runtime = options.runtime ?? chat.runtime();
+  function Live() {
+    return screen(useSyncExternalStore(chat.me.client.store.subscribe, chat.me.client.store.get));
+  }
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(
+      createElement(
+        RuntimeContext.Provider,
+        { value: runtime },
+        createElement(
+          ThemeContext.Provider,
+          { value: themeFor(options.dark ? "dark" : "light") },
+          createElement(Live),
+        ),
+      ),
+      options.createNodeMock ? { createNodeMock: options.createNodeMock } : undefined,
+    );
+  });
+  onTestFinished(async () => {
+    await act(async () => renderer.unmount());
+  });
+  return renderer;
+}
+
+/** The task's chat, as the app opens it, with the bot and task as the engine lists them. */
+export const chatScreen =
+  (chat: EngineChat, props: { now?: number; bot?: Bot } = {}) =>
+  (state: ClawtrateState) =>
+    createElement(Chat, {
+      state,
+      bot: props.bot ?? chat.bot(),
+      task: state.tasksByBot[chat.botId]!.find((each) => each.key === chat.key)!,
+      now: props.now ?? 0,
+      onBack: () => {},
+      onRead: () => {},
+    });

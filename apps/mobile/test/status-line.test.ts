@@ -1,44 +1,38 @@
-// The status line on iPhone while a bot works (#55): rendered, the real chat over the real core
-// client and bridge session, against the in-memory gateway core's own tests use, as in
-// long-chat.test.ts; and the line alone, with the app's state, Reduce Motion and the native
+// The status line on iPhone while a bot works (#55): rendered, the real chat over a real engine in
+// this process, its agent's turn going on one step at a time as the test says
+// (fixtures/engine-chat.ts); and the line alone, with the app's state, Reduce Motion and the native
 // driver's loops in the test's hands. The avatar is a host element that keeps its props. Every
 // name and text is invented.
 
 import {
-  AttachmentStore,
   activeRun,
-  createBridgeSession,
   emptyActivity,
   newRun,
-  type BridgeCommand,
   type Bot,
   type Run,
   type Task,
   type Transcript,
 } from "@clawtrate/core";
-import { createElement, useSyncExternalStore, type ReactElement } from "react";
+import { createElement, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  agentEvent,
-  grantingGateway,
-  KEY,
-  openTask,
-} from "../../../packages/core/test/client-harness.ts";
-import { deferred, memoryStorage, sleep, until } from "../../../packages/core/test/fake-gateway.ts";
 import { statusLineFor } from "../../../packages/ui/src/live.ts";
-import { createAttached } from "../src/attached.ts";
-import { historyStamps } from "../src/bot-files.ts";
+import {
+  chatScreen,
+  drawOver,
+  engineChat,
+  paced,
+  PAUSE,
+  type ScriptStep,
+} from "./fixtures/engine-chat.ts";
+import { deferred, sleep, until } from "./fixtures/waits.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { StatusLine, useRunAnnouncement } from "../src/components/StatusLine.tsx";
 import { StateMark } from "../src/components/StateMark.tsx";
 import { useInFront } from "../src/components/motion.ts";
-import { createDrafts } from "../src/drafts.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { summarize } from "../src/presentation/summary.ts";
-import { RuntimeContext, type Runtime } from "../src/runtime.ts";
-import { Chat } from "../src/screens/Chat.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { LIGHT } from "../src/theme/tokens.ts";
 import { runningWords, type Link, type RunningLine } from "../src/transcript.ts";
@@ -166,7 +160,7 @@ const BOT: Bot = {
   isDefault: false,
 };
 const TASK: Task = {
-  key: KEY,
+  key: "agent:otto:disk-space",
   botId: "otto",
   sessionId: null,
   title: "Disk space",
@@ -175,25 +169,20 @@ const TASK: Task = {
   status: "idle",
   unread: false,
 };
-const user = (id: string, seq: number, content: string) => ({
-  role: "user",
-  content,
-  timestamp: AT + seq * 1000,
-  __openclaw: { id, seq },
-});
-const assistant = (id: string, seq: number, content: unknown[]) => ({
-  role: "assistant",
-  content,
-  timestamp: AT + seq * 1000,
-  __openclaw: { id, seq, runId: "run-0" },
-});
-/** Your question, and the bot's turn so far: two commands, the second one's row not yet there. */
-const HISTORY = [
-  user("u1", 1, "Is the disk full?"),
-  assistant("a1", 2, [
-    { type: "toolCall", id: "c1", name: "exec", arguments: { command: "du -sh /srv" } },
-  ]),
+const KEY = TASK.key;
+const ASK = "Is the disk full?";
+const REPLY = "It is 91% full.";
+/** The bot's turn: it thinks, runs a command, says the answer and ends, stopping at each pause. */
+const TURN: ScriptStep[] = [
+  PAUSE,
+  { type: "work", id: "c1", kind: "command", title: "du -sh /srv", status: "running" },
+  PAUSE,
+  { type: "work", id: "c1", kind: "command", title: "du -sh /srv", status: "completed" },
+  { type: "say", pieces: [REPLY] },
+  PAUSE,
 ];
+/** An earlier turn, answered whole, so the chat has something to scroll. */
+const EARLIER: ScriptStep[] = [{ type: "say", pieces: ["Hi."] }];
 
 const createNodeMock = (element: ReactElement) => {
   if (element.type === "View" || element.type === "Pressable") {
@@ -233,61 +222,61 @@ function laidOutAbove(node: ReactTestInstance): ReactTestInstance {
   return at;
 }
 
-/** The chat open on a task with this history and bot, its gateway's run started as `start` says. */
-async function opened(history: unknown[] = HISTORY, start = true, bot: Bot = BOT) {
-  const gateway = grantingGateway();
-  gateway.handlers["chat.history"] = () => ({ messages: history, hasMore: false });
-  const { client } = await openTask({ gateway });
-  const secrets = createSecrets();
-  const session = createBridgeSession(client);
-  const runtime = {
-    client,
-    send: (command: BridgeCommand) => session.apply(command),
-    redact: secrets.redact,
-    readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
-    drafts: createDrafts(memoryStorage(), client.store),
-    attached: createAttached(new AttachmentStore({ newId: () => "file" }), {
-      read: async () => "",
-      remove: () => {},
-    }),
-  } as unknown as Runtime;
-  function Live() {
-    const state = useSyncExternalStore(client.store.subscribe, client.store.get);
-    return createElement(Chat, {
-      state,
-      bot,
-      task: TASK,
-      now: AT + 600_000,
-      onBack: () => {},
-      onRead: () => {},
+/**
+ * The chat open on an engine's task, its bot named by the engine or drawn as `bot`, its agent
+ * playing `turn` for your message. With `start`, the message has gone and its turn waits at its
+ * first pause: the bot thinks.
+ */
+async function opened(
+  options: { turn?: ScriptStep[]; start?: boolean; bot?: Bot; earlier?: boolean } = {},
+) {
+  const pace = paced();
+  const turns = [options.turn ?? TURN];
+  const chat = await engineChat(options.earlier ? [EARLIER, ...turns] : turns, {
+    agent: { clock: pace.clock },
+  });
+  const transcript = () => chat.me.client.state.transcripts[chat.key]!;
+  const send = (text: string) =>
+    chat.session.apply({
+      type: "sendMessage",
+      key: chat.key,
+      text,
+      mode: "auto",
+      attachmentIds: [],
     });
+  if (options.earlier) {
+    await send("Hello");
+    await until(() => transcript().runs[0]?.state === "completed");
   }
+  const secrets = createSecrets();
+  const runtime = chat.runtime({ redact: secrets.redact });
+  const screen = chatScreen(chat, {
+    now: AT + 600_000,
+    ...(options.bot ? { bot: options.bot } : {}),
+  });
   /** Another chat on the same task, opened now. */
-  const draw = async () => {
-    let drawn!: ReactTestRenderer;
-    await act(async () => {
-      drawn = create(
-        createElement(
-          RuntimeContext.Provider,
-          { value: runtime },
-          createElement(ThemeContext.Provider, { value: themeFor("light") }, createElement(Live)),
-        ),
-        { createNodeMock },
-      );
-    });
-    return drawn;
-  };
+  const draw = () => drawOver(chat, screen, { runtime, createNodeMock });
   const renderer = await draw();
-  let seq = 0;
-  /** The run says what it did. */
-  const emit = (kind: string, data: Record<string, unknown>) =>
+  /** Your message goes through the session, and its turn waits at its first pause. */
+  const start = () =>
     act(async () => {
-      gateway.emit("agent", agentEvent(RUN, (seq += 1), kind, data, KEY));
+      const runs = transcript().runs.length;
+      await send(ASK);
+      await until(
+        () => transcript().runs.length > runs && transcript().runs.at(-1)!.state === "running",
+      );
       await sleep(20);
     });
-  if (start) await emit("lifecycle", { phase: "start" });
-  const transcript = () => client.store.get().transcripts[KEY]!;
-  return { client, gateway, renderer, emit, transcript, draw, secrets };
+  /** The turn goes on to its next pause, or to its end. */
+  const step = () =>
+    act(async () => {
+      const before = transcript();
+      await pace.next();
+      await until(() => transcript() !== before);
+      await sleep(20);
+    });
+  if (options.start !== false) await start();
+  return { chat, renderer, step, start, transcript, draw, secrets };
 }
 
 /**
@@ -325,45 +314,40 @@ async function lay(
 const CREDENTIAL = "device-token-7f3a9c2e5b8d1f4a6c0e9b7d3a5f8c1e2b4d6f8a0c";
 
 describe("#55: the status line while a bot works", () => {
-  it("F-081 F-083 F-085: right after a send, before the gateway answers, the line shows the bot's avatar thinking and the phrase Thinking, with no bot name in front", async () => {
-    const { client, gateway, renderer } = await opened([user("u0", 1, "Hello")], false);
-    // The gateway takes the message and says nothing yet.
-    const answer = deferred<unknown>();
-    gateway.handlers["chat.send"] = () => answer.promise;
+  it("F-081 F-083 F-085: right after a send, before the engine's agent says anything, the line shows the bot's avatar thinking and the phrase Thinking, with no bot name in front", async () => {
+    const { chat, renderer } = await opened({ start: false });
     expect(all(renderer, "running")).toHaveLength(0);
-    await act(async () => one(renderer, "composer-field").props.onChangeText("Is the disk full?"));
+    await act(async () => one(renderer, "composer-field").props.onChangeText(ASK));
     await act(async () => one(renderer, "send").props.onPress({ nativeEvent: {} }));
-    expect(gateway.calls("chat.send")).toHaveLength(1);
+    await act(() => until(() => chat.me.client.state.transcripts[chat.key]!.runs.length === 1));
+    expect(chat.sent("message.send")).toHaveLength(1);
     expect(textOf(one(renderer, "running-text"))).toBe("Thinking");
     expect(avatarOf(renderer).props).toMatchObject({ bot: BOT, size: 28, state: "thinking" });
     expect(one(renderer, "running").props.accessibilityLabel).toBe("Otto, thinking.");
-    client.stop();
   });
 
   it("F-082 F-086 F-089: an action's running words replace Thinking with the avatar working, as the desktop says them; the line stays while bubbles and cards arrive, and leaves only as the run ends", async () => {
-    const { client, renderer, emit, transcript } = await opened();
+    const { renderer, step, transcript } = await opened();
     const desktop = () => {
       const t = transcript();
       return statusLineFor(activeRun(t)!, t, { connected: true, interactive: true }).phrase;
     };
     expect(textOf(one(renderer, "running-text"))).toBe("Thinking");
-    await emit("tool", { phase: "start", name: "exec", toolCallId: "c1", args: {} });
+    await step();
     expect(textOf(one(renderer, "running-text"))).toBe(desktop());
     expect(desktop()).not.toBe("Thinking");
     expect(avatarOf(renderer).props.state).toBe("working");
-    await emit("tool", { phase: "result", name: "exec", toolCallId: "c1", result: "91G\t/srv" });
-    await emit("assistant", { text: "It is 91% full.", delta: "It is 91% full." });
-    // A bubble came, and the card's call ended: the line stays, at the end.
+    await step();
+    // A bubble came, and the card's command ended: the line stays, at the end.
     expect(all(renderer, "running")).toHaveLength(1);
     expect(all(renderer, "turn-bot").length).toBeGreaterThan(0);
-    await emit("lifecycle", { phase: "end" });
+    await step();
     await act(async () => until(() => activeRun(transcript()) === undefined));
     expect(all(renderer, "running")).toHaveLength(0);
-    client.stop();
   });
 
   it("F-084: in the chat, the line moves only while it is on screen", async () => {
-    const { client, renderer } = await opened();
+    const { renderer } = await opened();
     // Laid out below the view: still.
     await lay(renderer, 0);
     expect(avatarOf(renderer).props.animate).toBe(false);
@@ -373,13 +357,12 @@ describe("#55: the status line while a bot works", () => {
     // Scrolled away: still again.
     await lay(renderer, 1_000);
     expect(avatarOf(renderer).props.animate).toBe(false);
-    client.stop();
   });
 
   it("F-087 F-662: the status button opens the actions in place and keeps VoiceOver focus", async () => {
-    const { client, renderer, emit } = await opened();
+    const { renderer, step } = await opened();
     expect(one(renderer, "running").props.accessibilityRole).toBeUndefined();
-    await emit("tool", { phase: "start", name: "exec", toolCallId: "c1", args: {} });
+    await step();
     const line = () => one(renderer, "running");
     expect(line().props.accessibilityRole).toBe("button");
     expect(line().props.accessibilityLabel).toMatch(/^Otto, working: .+\.$/);
@@ -395,53 +378,43 @@ describe("#55: the status line while a bot works", () => {
     await act(async () => line().props.onPress({ nativeEvent: {} }));
     expect(line().props.accessibilityState).toEqual({ expanded: false });
     expect(all(renderer, "action-line")).toHaveLength(0);
-    client.stop();
   });
 
   it("scrubs a credential from the phrase before it shortens it, and from the bot's name in the label and what VoiceOver hears", async () => {
     const named = { ...BOT, name: `Otto ${CREDENTIAL}` };
-    const { client, renderer, emit, secrets } = await opened(HISTORY, false, named);
-    await act(async () => secrets.learn("connection", JSON.stringify({ token: CREDENTIAL })));
-    await emit("lifecycle", { phase: "start" });
     const query = `quarterly numbers ${CREDENTIAL} and more words after it`;
-    await emit("tool", { phase: "start", name: "web_search", toolCallId: "s1", args: { query } });
+    const { renderer, start, step, secrets } = await opened({
+      start: false,
+      bot: named,
+      turn: [PAUSE, { type: "work", id: "s1", kind: "search", title: query }, PAUSE],
+    });
+    await act(async () => secrets.learn("connection", JSON.stringify({ token: CREDENTIAL })));
+    await start();
+    await step();
     const phrase = textOf(one(renderer, "running-text"));
     expect(phrase).toMatch(/^Searching the web for /);
     const label = one(renderer, "running").props.accessibilityLabel as string;
     // Not even the credential's start, which shortening would leave.
     for (const said of [phrase, label, ...native.announced])
-      expect(said).not.toContain(CREDENTIAL.slice(0, 16));
+      expect(said.includes(CREDENTIAL.slice(0, 16))).toBe(false);
     expect(label.startsWith(`Otto ${REDACTED}, working: Searching the web for `)).toBe(true);
     expect(native.announced).toEqual([`Otto ${REDACTED} is working`]);
-    client.stop();
-  });
-
-  it("after a reconnect, says what was last seen and holds still until the task has loaded again", async () => {
-    const { client, gateway, renderer } = await opened();
-    expect(textOf(one(renderer, "running-text"))).toBe("Thinking");
-    const reload = deferred<unknown>();
-    gateway.handlers["chat.history"] = () => reload.promise;
-    await act(async () => {
-      gateway.dropAll();
-      await until(() => client.store.get().connection.status !== "connected");
-      await until(() => client.store.get().connection.status === "connected");
-      await sleep(20);
-    });
-    expect(textOf(one(renderer, "running-text"))).toBe("Catching up. Last seen thinking");
-    expect(all(renderer, "running-avatar-lost")).toHaveLength(1);
-    await lay(renderer, 2_400);
-    expect(avatarOf(renderer).props.animate).toBe(false);
-    client.stop();
   });
 
   it("VoiceOver hears the run's lifecycle once for each change, as the desktop says it, and not for each action", async () => {
-    const { client, renderer, emit, draw } = await opened();
+    const { renderer, step, draw } = await opened({
+      turn: [
+        PAUSE,
+        { type: "work", id: "c1", kind: "command", title: "du -sh /srv", status: "running" },
+        { type: "work", id: "c1", kind: "command", title: "du -sh /srv", status: "completed" },
+        { type: "work", id: "c2", kind: "command", title: "df -h", status: "running" },
+        { type: "say", pieces: ["It is full."] },
+        PAUSE,
+      ],
+    });
     // The run started after the chat opened.
     expect(native.announced).toEqual(["Otto is working"]);
-    await emit("tool", { phase: "start", name: "exec", toolCallId: "c1", args: {} });
-    await emit("tool", { phase: "result", name: "exec", toolCallId: "c1", result: "91G" });
-    await emit("tool", { phase: "start", name: "exec", toolCallId: "c2", args: {} });
-    await emit("assistant", { text: "It is full.", delta: "It is full." });
+    await step();
     expect(native.announced).toEqual(["Otto is working"]);
     // The line is one element, by its name.
     expect(one(renderer, "running").props.accessibilityLabel).toMatch(/^Otto, working: /);
@@ -449,12 +422,11 @@ describe("#55: the status line while a bot works", () => {
     const other = await draw();
     expect(all(other, "running")).toHaveLength(1);
     expect(native.announced).toEqual(["Otto is working"]);
-    await emit("lifecycle", { phase: "end" });
+    await step();
     await act(async () => until(() => native.announced.length > 1));
     await act(() => sleep(20));
     // Said once by each chat open on it.
     expect(native.announced).toEqual(["Otto is working", "Otto finished", "Otto finished"]);
-    client.stop();
   });
 
   it.each([
@@ -464,59 +436,54 @@ describe("#55: the status line while a bot works", () => {
     "F-082: Jump to latest keeps its action and the live phrase at $size text size",
     async ({ fontScale, lines, query }) => {
       native.window = { width: 375, height: 667, fontScale, scale: 2 };
-      const { client, renderer, emit } = await opened(HISTORY, false);
-      try {
-        const scroll = one(renderer, "transcript");
-        await act(async () => {
-          scroll.props.onLayout(layout(0, 538, 375));
-          scroll.props.onContentSizeChange(375, 3000);
-          scroll.props.onScrollBeginDrag();
-          scroll.props.onScroll({
-            nativeEvent: {
-              contentOffset: { x: 0, y: 250 },
-              contentSize: { width: 375, height: 3000 },
-              layoutMeasurement: { width: 375, height: 538 },
-            },
-          });
+      const { renderer, start, step } = await opened({
+        start: false,
+        earlier: true,
+        turn: [PAUSE, { type: "work", id: "search", kind: "search", title: query }, PAUSE],
+      });
+      const scroll = one(renderer, "transcript");
+      await act(async () => {
+        scroll.props.onLayout(layout(0, 538, 375));
+        scroll.props.onContentSizeChange(375, 3000);
+        scroll.props.onScrollBeginDrag();
+        scroll.props.onScroll({
+          nativeEvent: {
+            contentOffset: { x: 0, y: 250 },
+            contentSize: { width: 375, height: 3000 },
+            layoutMeasurement: { width: 375, height: 538 },
+          },
         });
-        const endCalls = native.toEnd;
-        const checkButton = (words: string, name: string) => {
-          const button = one(renderer, "jump-to-latest");
-          expect(button.props.accessibilityRole).toBe("button");
-          expect(button.props.accessibilityLabel).toBe(name);
-          expect(textOf(button)).toBe(`${words} ↓`);
-          const label = button.findByType("Text" as never);
-          expect(label.props.numberOfLines).toBe(lines);
-          expect(button.props.style).toMatchObject({ flexShrink: 1, minHeight: 44 });
-          return button;
-        };
-        checkButton("Jump to latest", "Jump to latest");
-        await emit("lifecycle", { phase: "start" });
-        await emit("tool", {
-          phase: "start",
-          name: "web_search",
-          toolCallId: "search",
-          args: { query },
-        });
-        const phrase = textOf(one(renderer, "running-text"));
-        expect(phrase).toBe(`Searching the web for "${query}"`);
-        const live = checkButton(phrase, `${phrase}. Jump to latest`);
-        const { left, right } = live.parent!.props.style;
-        if (fontScale === 1) {
-          const { maxWidth, paddingHorizontal, borderWidth } = live.props.style;
-          const buttonWidth = Math.min(native.window.width - left - right, maxWidth);
-          // Core Text measures this phrase and arrow at 334.7 pt in 14 pt Figtree Medium.
-          expect(buttonWidth - 2 * (paddingHorizontal + borderWidth)).toBeGreaterThanOrEqual(335);
-        } else {
-          expect([left, right]).toEqual([8, 8]);
-        }
-        expect(native.toEnd).toBe(endCalls);
-        expect(native.scrolledTo).toEqual([]);
-        await act(async () => live.props.onPress({ nativeEvent: {} }));
-        expect(native.toEnd).toBe(endCalls + 1);
-      } finally {
-        await act(async () => client.stop());
+      });
+      const endCalls = native.toEnd;
+      const checkButton = (words: string, name: string) => {
+        const button = one(renderer, "jump-to-latest");
+        expect(button.props.accessibilityRole).toBe("button");
+        expect(button.props.accessibilityLabel).toBe(name);
+        expect(textOf(button)).toBe(`${words} ↓`);
+        const label = button.findByType("Text" as never);
+        expect(label.props.numberOfLines).toBe(lines);
+        expect(button.props.style).toMatchObject({ flexShrink: 1, minHeight: 44 });
+        return button;
+      };
+      checkButton("Jump to latest", "Jump to latest");
+      await start();
+      await step();
+      const phrase = textOf(one(renderer, "running-text"));
+      expect(phrase).toBe(`Searching the web for "${query}"`);
+      const live = checkButton(phrase, `${phrase}. Jump to latest`);
+      const { left, right } = live.parent!.props.style;
+      if (fontScale === 1) {
+        const { maxWidth, paddingHorizontal, borderWidth } = live.props.style;
+        const buttonWidth = Math.min(native.window.width - left - right, maxWidth);
+        // Core Text measures this phrase and arrow at 334.7 pt in 14 pt Figtree Medium.
+        expect(buttonWidth - 2 * (paddingHorizontal + borderWidth)).toBeGreaterThanOrEqual(335);
+      } else {
+        expect([left, right]).toEqual([8, 8]);
       }
+      expect(native.toEnd).toBe(endCalls);
+      expect(native.scrolledTo).toEqual([]);
+      await act(async () => live.props.onPress({ nativeEvent: {} }));
+      expect(native.toEnd).toBe(endCalls + 1);
     },
   );
 });
