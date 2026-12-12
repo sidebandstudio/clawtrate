@@ -41,7 +41,7 @@ export interface HandlerOptions {
 export type Handler = (request: Request, client: string) => Promise<Response>;
 
 /** At most `max` takes per key in each fixed window. Keys are forgotten when the window ends. */
-function windowLimit(max: number, windowMs: number, now: () => number) {
+function windowLimit(max: number, windowMs: number, now: () => number, maxKeys = Infinity) {
   let start = now();
   const counts = new Map<string, number>();
   return (key: string): boolean => {
@@ -50,7 +50,7 @@ function windowLimit(max: number, windowMs: number, now: () => number) {
       counts.clear();
     }
     const count = counts.get(key) ?? 0;
-    if (count >= max) return false;
+    if (count >= max || (count === 0 && counts.size >= maxKeys)) return false;
     counts.set(key, count + 1);
     return true;
   };
@@ -115,12 +115,19 @@ export function apnsPayload(moment: {
 export function createHandler(options: HandlerOptions): Handler {
   const { store, apns, now = Date.now, log = () => {} } = options;
   const pushLimit = windowLimit(PUSHES_PER_ADDRESS, PUSH_WINDOW_MS, now);
-  const clientLimit = windowLimit(REGISTERS_PER_CLIENT, REGISTER_WINDOW_MS, now);
+  // No more clients in a window than registrations all of them may make, so a flood from many
+  // clients can't grow the per-client count without end.
+  const clientLimit = windowLimit(
+    REGISTERS_PER_CLIENT,
+    REGISTER_WINDOW_MS,
+    now,
+    REGISTERS_PER_WINDOW,
+  );
   const allLimit = windowLimit(REGISTERS_PER_WINDOW, REGISTER_WINDOW_MS, now);
 
   const register = async (request: Request, client: string): Promise<Response> => {
-    // The shared count first, so a flood from many clients can't grow the per-client one.
-    if (!allLimit("") || !clientLimit(client)) return answer(429);
+    // The client's own count first: what it refuses spends nothing of every phone's shared count.
+    if (!clientLimit(client) || !allLimit("")) return answer(429);
     const body = await readJson(request);
     const { apnsToken, environment, address } = body ?? {};
     if (

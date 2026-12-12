@@ -47,15 +47,13 @@ function standInOrigin(value: string): string {
 }
 
 function toRequest(request: IncomingMessage): Request {
-  const method = request.method ?? "GET";
   return new Request(new URL(request.url ?? "/", "http://sender.invalid"), {
-    method,
+    method: "POST",
     headers: Object.entries(request.headers).flatMap(([name, value]) =>
       typeof value === "string" ? [[name, value] as [string, string]] : [],
     ),
-    ...(method === "GET" || method === "HEAD"
-      ? {}
-      : { body: Readable.toWeb(request) as ReadableStream, duplex: "half" }),
+    body: Readable.toWeb(request) as ReadableStream,
+    duplex: "half",
   });
 }
 
@@ -65,7 +63,14 @@ export function serve(handler: Handler, port: number): Promise<RunningSender> {
     // shortcut: the peer's address is the client; behind a proxy every phone shares one. Read the
     // proxy's header once hosting is decided.
     const client = request.socket.remoteAddress ?? "";
-    handler(toRequest(request), client)
+    // Both routes take only POST. Answered here, before a `Request` is built: it throws on methods
+    // `node:http` still passes on, such as TRACE, and a throw here would stop the process.
+    if (request.method !== "POST") {
+      response.writeHead(405).end();
+      return;
+    }
+    Promise.resolve()
+      .then(() => handler(toRequest(request), client))
       .then(async (answer) => {
         response.writeHead(answer.status, Object.fromEntries(answer.headers));
         response.end(Buffer.from(await answer.arrayBuffer()));

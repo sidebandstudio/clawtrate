@@ -1,6 +1,7 @@
 // The push sender against a stand-in APNs: registering, each kind's alert, a gone address, the
 // limits, the Node entry's settings, and what it logs.
 import { writeFileSync } from "node:fs";
+import { request } from "node:http";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -253,6 +254,14 @@ describe("the push sender", () => {
     expect((await post("/register", body, "203.0.113.10")).status).toBe(429);
   });
 
+  it("spends none of the shared registrations on what one client's own limit refuses", async () => {
+    const { post } = await setUp();
+    for (let made = 0; made < REGISTERS_PER_WINDOW; made += 1) await post("/register", "");
+    expect((await post("/register", "")).status).toBe(429);
+    const body = { apnsToken: TOKEN, environment: "production" };
+    expect((await post("/register", body, "203.0.113.9")).status).toBe(200);
+  });
+
   it("makes the APNs token again only once it is old", async () => {
     const { apnsStandIn, register, push, pass } = await setUp();
     const address = await register({ apnsToken: TOKEN, environment: "production" });
@@ -359,6 +368,17 @@ describe("the push sender on Node", () => {
     expect(
       (await fetch(base, { method: "POST", body: "x".repeat(MAX_BODY_BYTES + 1) })).status,
     ).toBe(400);
+    // `Request` can't hold a TRACE; it's refused, and the sender goes on answering.
+    const traced = await new Promise<number | undefined>((done, fail) => {
+      request(base, { method: "TRACE" }, (answer) => {
+        answer.resume();
+        done(answer.statusCode);
+      })
+        .on("error", fail)
+        .end();
+    });
+    expect(traced).toBe(405);
+    expect((await fetch(`${base}/register`, { method: "POST", body: "{}" })).status).toBe(400);
     expect(lines).toEqual([`The push sender listens on port ${sender.port}.`]);
   });
 });
