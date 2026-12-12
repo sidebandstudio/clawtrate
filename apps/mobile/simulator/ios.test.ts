@@ -73,7 +73,7 @@ import {
   ATTACH_TEXT_PATH,
   reviewsDraftPdf,
 } from "../../../tools/dev-gateway/src/scripted-files.ts";
-import { JOB_ROW, MADE_SETUP_ASK } from "../../../packages/ui/src/bots/setup-ask.ts";
+import { JOB_ROW, MADE_SETUP_ASK, NOT_SET_YET } from "../../../packages/ui/src/bots/setup-ask.ts";
 import { rowTime } from "../../../packages/ui/src/format.ts";
 import { reactionName } from "../../../packages/ui/src/message-words.ts";
 import { DETAIL_SHOWN_CHARS, detailText } from "../../../packages/ui/src/strip-detail.ts";
@@ -252,6 +252,7 @@ import {
   ENGINE_BRIEF,
   engineNewTask,
   engineTask,
+  engineTaskEffort,
   engineTasks,
   ENGINE_HOLDER,
   HELD_FIRST,
@@ -272,6 +273,7 @@ import {
   revokeDevices,
   ENGINE_APPROVER,
   ENGINE_BED,
+  ENGINE_FOLDER,
   ENGINE_INSTRUCTIONS,
   ENGINE_LOOKED,
   ENGINE_LOOKER,
@@ -1361,10 +1363,8 @@ describe("the iOS app", () => {
         waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),
         waitFor({ id: `task-${lit(long.key)}` }, 60_000),
         tap({ id: `task-${lit(long.key)}` }),
-        // A bubble this tall is mostly off screen. Jump to the last visible lines.
-        waitFor({ id: "jump-to-latest" }, 60_000),
-        tap({ id: "jump-to-latest" }),
-        waitFor({ id: "reply-ellipsis" }, 20_000),
+        // A bubble this tall is mostly off screen; the task opens at its last visible lines.
+        waitFor({ id: "reply-ellipsis" }, 60_000),
         see({ id: "reply-show-all", text: "Show all" }),
         notSee({ id: "shortened-note" }),
         ...openMenu,
@@ -5250,6 +5250,52 @@ describe("the iOS app", () => {
     },
   );
 
+  it(
+    "on the engine: F-017 jobs: on iPhone, a bot's job shows beside its name on Home only when it fits whole, and a row shows its task's reply",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const [otto, pip] = await engineBots(url, credential, ["Otto", "Pip"]);
+      await engineCommand(url, credential, "bot.update", {
+        botId: otto,
+        label: "Tidies the media box and checks backups",
+      });
+      await engineCommand(url, credential, "bot.update", { botId: pip, label: "Trips" });
+      await engineTask(url, credential, otto!, "Water the beds", "Garden");
+      if (await shoot()) {
+        simctlOnce(["ui", env.device, "appearance", "dark"]);
+        onTestFinished(() => {
+          simctlOnce(["ui", env.device, "appearance", "light"]);
+        });
+      }
+      launch({ fresh: true, engine: true });
+      await steps("engine-home-jobs", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-preview-${otto}`, text: lit(ENGINE_REPLY) }, 120_000),
+        see({ id: `bot-name-${otto}`, text: "Otto" }),
+        see({ id: `bot-time-${otto}` }),
+        notSee({ id: `bot-label-${otto}` }),
+        see({ id: `bot-name-${pip}`, text: "Pip" }),
+        see({ id: `bot-label-${pip}`, text: "Trips" }),
+      ]);
+      const form = process.env.CLAWTRATE_IOS_FORM === "duo" ? "duo-folded" : "iphone";
+      await shoot(`engine-home-jobs-${form}`, "dark");
+      // At the largest text size the row stacks, and the job wraps whole under the name.
+      textSize("accessibility-extra-extra-extra-large");
+      try {
+        await steps("engine-home-jobs-largest", [
+          waitFor({ id: `bot-label-${otto}`, text: "Tidies the media box and checks backups" }),
+          see({ id: `bot-preview-${otto}`, text: lit(ENGINE_REPLY) }),
+        ]);
+        await shoot(`engine-home-jobs-largest-${form}`, "dark");
+      } finally {
+        textSize("large");
+      }
+    },
+  );
+
   /** Otto with two tasks and Pip with one, made on the engine, each task answered once. */
   const engineGarden = async () => {
     const engine = env.engine;
@@ -8191,7 +8237,7 @@ describe("the iOS app", () => {
       const fast = { id: "bot-fast-mode" };
       const cost = { id: "bot-fast-mode-line", text: lit(FAST_MODE_COST) };
       const value = (text: string) => ({ id: "profile-effort-value", text });
-      const change = { id: "profile-change-effort" };
+      const change = { id: "profile-effort" };
       const high = { id: "profile-effort-choice", text: "High" };
       const openProfile: Step[] = [
         waitFor({ id: "home" }, 120_000),
@@ -8773,6 +8819,107 @@ describe("the iOS app", () => {
         );
         await steps("engine-link-current-title", [notSee({ text: ".*Backups.*" })]);
         await shoot("engine-link-others", "dark");
+      } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
+    "on the engine: F-040 F-043 #2433: a bot's profile says an unset job in one grey line, its Effort row opens the choices, and its instructions and memory go by plain names",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Otto", "Pip"]));
+      const [otto, pip] = await engineBots(url, credential, ["Otto", "Pip"]);
+      // On the engine a bot's job is its SOUL.md: an empty one is a job not set.
+      await engineInstruction(url, credential, otto!, "SOUL.md", "");
+      await engineInstruction(url, credential, pip!, "AGENTS.md", "Water the beds at dawn.");
+      // The agent's model that lists efforts.
+      await engineModel(url, credential, pip!, "garden-large");
+      const openProfile = (id: string, name: string): Step[] => [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${id}` }, 60_000),
+        ...openBotTasks(id),
+        waitFor({ id: `bot-tasks-${id}` }, 20_000),
+        tap({ id: "bot-name", text: name }),
+        waitFor({ id: "bot-profile" }, 20_000),
+      ];
+      const effort = { id: "profile-effort" };
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("profile-tidy-no-job", [
+          ...openProfile(otto!, "Otto"),
+          waitFor({ id: "bot-job-value", text: lit(NOT_SET_YET) }, 30_000),
+          see(JOB_ROW),
+          see({ id: "profile-routines" }),
+          still,
+        ]);
+        await shoot("profile-tidy-no-job", "dark");
+        await steps("profile-tidy-no-job-lower", [
+          scrollTo({ id: "profile-SOUL.md" }, "DOWN", SETTINGS_SCROLL_MS),
+          see({ id: "profile-AGENTS.md", text: "How it works" }),
+          see({ id: "profile-SOUL.md", text: "Personality" }),
+          notSee({ text: ".*(AGENTS|SOUL|MEMORY|USER)\\.md.*" }),
+          still,
+        ]);
+        await shoot("profile-tidy-no-job-lower", "dark");
+        launch({ engine: true });
+        await steps("profile-tidy-job", [
+          ...openProfile(pip!, "Pip"),
+          waitFor({ id: "bot-job-value", text: lit("Pip looks after the garden.") }, 30_000),
+          waitFor({ id: "profile-model-value", text: "Garden Large" }, 30_000),
+          still,
+        ]);
+        await shoot("profile-tidy-job", "dark");
+        await steps("profile-tidy-effort", [
+          scrollTo(effort, "DOWN", SETTINGS_SCROLL_MS),
+          notSee({ text: "Change effort" }),
+          tap(effort),
+          waitFor({ id: "profile-effort-choice", text: "High" }, 30_000),
+          still,
+        ]);
+        await shoot("profile-tidy-effort", "dark");
+        await steps("profile-tidy-instruction", [
+          tap(effort),
+          notSee({ id: "profile-effort-choice" }),
+          scrollTo({ id: "profile-AGENTS.md" }, "DOWN", SETTINGS_SCROLL_MS),
+          still,
+          ...tapUntilShown(
+            { id: "profile-AGENTS.md" },
+            { id: "profile-document" },
+            "Open How it works",
+          ),
+          waitFor({
+            id: "profile-file-name",
+            text: lit("Kept in the bot's workspace as AGENTS.md."),
+          }),
+          see({ id: "profile-document", text: lit("Water the beds at dawn.") }),
+        ]);
+        await shoot("profile-tidy-instruction", "dark");
+        // A memory file goes by what it holds; its page names the file one level down.
+        await steps("profile-tidy-memory", [
+          tap({ id: "back", text: "Back to profile" }),
+          waitFor({ id: "bot-profile" }, 20_000),
+          scrollTo({ id: "profile-MEMORY.md" }, "DOWN", SETTINGS_SCROLL_MS),
+          see({ id: "profile-MEMORY.md", text: "What Pip remembers.*" }),
+          notSee("No notes yet"),
+          still,
+        ]);
+        await shoot("profile-tidy-memory", "dark");
+        await steps("profile-tidy-memory-page", [
+          ...tapUntilShown(
+            { id: "profile-MEMORY.md" },
+            { id: "profile-file-name" },
+            "Open What Pip remembers",
+          ),
+          see({ id: "profile-file-name", text: lit("Kept in the bot's workspace as MEMORY.md.") }),
+          see("What Pip remembers"),
+        ]);
+        await shoot("profile-tidy-memory-page", "dark");
       } finally {
         simctlOnce(["ui", env.device, "appearance", "light"]);
       }
@@ -9610,6 +9757,8 @@ describe("the iOS app", () => {
         "Read your instructions",
         "Instructions",
       );
+      // F-090: the engine reports no model, so the task's effort is what the run's record names.
+      await engineTaskEffort(url, credential, key, "high");
       // The agent's read of the bot's instructions, as a command, as the card's line starts.
       const read = ".*cat AGENTS\\.md.*";
       const readLine = async () =>
@@ -9632,6 +9781,7 @@ describe("the iOS app", () => {
         scrollTo({ id: "action-line", text: read }, "DOWN", TRANSCRIPT_SCROLL_MS),
         still,
         notSee({ id: "action-readable" }),
+        see({ id: "run-record", text: "requested effort high" }),
       ]);
       await shoot("engine-action-closed");
       const view = (await layout()).get("transcript")![0]!;
@@ -9680,6 +9830,8 @@ describe("the iOS app", () => {
         waitFor({ id: "action-raw-block-text" }, 30_000),
       ]);
       expect(await rawResult()).toContain(ENGINE_INSTRUCTIONS);
+      // #2420: the call as the agent gave it, with the folder it ran in.
+      expect(await rawResult()).toContain(`"cwd": "${ENGINE_FOLDER}"`);
       await shoot("engine-action-raw");
 
       // F-429: leaving the task and coming back, it is still open, on Raw.
@@ -9692,6 +9844,21 @@ describe("the iOS app", () => {
         see({ id: "action-tab-raw", selected: true }),
       ]);
       expect(await rawResult()).toContain(ENGINE_INSTRUCTIONS);
+
+      // F-090: the run's id is off its record; touch and hold on the run line copies it.
+      setPasteboard("engine-run-copied", "Clawtrate action check: before Copy run id");
+      await steps("engine-run-hold", [
+        scrollTo({ id: "run-line", text: ".*actions?.*" }, "UP", TRANSCRIPT_SCROLL_MS),
+        { longPressOn: { id: "run-line", text: ".*actions?.*" } },
+        waitFor("Copy run id", 10_000),
+      ]);
+      await shoot("engine-run-hold");
+      await steps("engine-run-copied", [
+        tap("Copy run id"),
+        waitGone("Copy run id", 10_000),
+        see({ id: "transcript" }),
+      ]);
+      expect(pasteboard()).not.toBe("Clawtrate action check: before Copy run id");
     },
   );
 
@@ -9712,7 +9879,6 @@ describe("the iOS app", () => {
       );
       const other = await engineTask(url, credential, fennel!, "Is the shed locked?", "Shed check");
       const line = { id: "thought-line", text: "Thought.*" };
-      const activity = { id: "run-line", text: line.text };
       const body = { id: "thought-text", text: lit(ENGINE_THOUGHT) };
       const task = { id: `task-${key}` };
       launch({ fresh: true, engine: true });
@@ -9723,23 +9889,21 @@ describe("the iOS app", () => {
         waitFor(task, 60_000),
         tap(task),
         waitFor({ text: lit(ENGINE_THOUGHT_REPLY) }, 120_000),
-        scrollTo(activity, "UP"),
-        notSee(line),
+        scrollTo(line, "UP"),
         still,
         notSee({ id: "thought-text" }),
         notSee({ id: "thought-raw-toggle" }),
       ]);
+      // A run that only thought has one line: its thought's own.
       const closed = await layout();
-      expect(closed.get("run-line")).toHaveLength(1);
+      expect(closed.get("thought-line")).toHaveLength(1);
       expect(closed.get("turn-bot")).toHaveLength(1);
-      expect(closed.get("run-line")![0]!.y2).toBeLessThanOrEqual(
+      expect(closed.get("thought-line")![0]!.y2).toBeLessThanOrEqual(
         closed.get("turn-bot")![0]!.y1 + 1,
       );
-      for (const id of ["action-line", "thought-line"]) expect(closed.has(id), id).toBe(false);
+      for (const id of ["action-line", "run-line"]) expect(closed.has(id), id).toBe(false);
       await shoot("engine-thought-closed");
       await steps("engine-thought-open", [
-        tap(activity),
-        waitFor(line),
         tap(line),
         waitFor(body),
         see({ id: "thought-raw-toggle" }),
@@ -9755,6 +9919,7 @@ describe("the iOS app", () => {
         tap({ id: "thought-raw-toggle" }),
         ...scrollToChat({ id: "action-raw" }, "DOWN"),
       ]);
+      await shoot("engine-thought-raw");
       // Another task, then this one again: the thought is still open.
       await steps("engine-thought-return", [
         tap({ id: "back" }),
@@ -9839,10 +10004,9 @@ describe("the iOS app", () => {
         see({ id: "state-working", childOf: { id: taskRow } }),
         tap({ id: taskRow }),
         ...loadOrTryAgain(`${lit(HELD_FIRST)}.*`),
-        // Text streams with no tool call: the bot is writing, not thinking.
-        waitFor({ id: "jump-to-latest", text: "Writing\\. Jump to latest" }, 60_000),
-        tap({ id: "jump-to-latest" }),
-        waitFor({ id: "running-text", text: "Writing" }, 30_000),
+        // Text streams with no tool call: the bot is writing, not thinking. The task opens at its
+        // end and follows it.
+        waitFor({ id: "running-text", text: "Writing" }, 60_000),
         see({ id: "running-avatar-live" }),
       ]);
       const retried = triedAgain(opened);

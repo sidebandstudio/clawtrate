@@ -102,6 +102,9 @@ export interface Message {
 export const MAX_MESSAGE_COMMAND_ID_CHARS = 256;
 
 /** A reaction is at most this many bytes in UTF-8. */
+/** The most of a call's input, as JSON, a work item keeps (`WorkItem.input`). */
+export const ITEM_INPUT_MAX_BYTES = 64 * 1024;
+
 export const MAX_REACTION_BYTES = 64;
 /** A message has at most this many different reactions. */
 export const MAX_MESSAGE_REACTIONS = 8;
@@ -435,6 +438,11 @@ export interface WorkItem {
   status: string;
   title: string;
   detail: unknown;
+  /**
+   * The call as the agent's program gave it, its secrets hidden: only in `task.item`'s answer,
+   * and only when the program gave one that fits in `ITEM_INPUT_MAX_BYTES`. A file change has none.
+   */
+  input?: unknown;
   ordinal: number;
   /** On a call of `message_bot` or `start_task` that started a task: that task's id. */
   startedTaskId?: string;
