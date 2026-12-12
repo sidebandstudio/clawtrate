@@ -1220,9 +1220,9 @@ export function SetupFlow({
     if (view === "here") void send({ type: "setupReset" });
   };
   // Until reaching a computer over SSH is built (#9), another computer is reached by its
-  // address and token: the form, empty, with no screen before it that leads nowhere (#1881).
+  // address and token (#1881).
   const another = () => {
-    onView("advanced", "");
+    onView("advanced", connection.gatewayUrl === null ? "" : undefined);
     if (view === "here") void send({ type: "setupReset" });
   };
   // A pasted setup code (§13): the field, and back to it after a connect that ended.
