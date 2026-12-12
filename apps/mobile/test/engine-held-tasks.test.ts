@@ -71,6 +71,7 @@ vi.mock("react-native", async () => {
         setValue() {}
       },
       timing: () => ({}),
+      spring: () => ({ start: () => {} }),
       sequence: () => ({}),
       loop: () => ({
         start: () => void (native.animationStarts += 1),

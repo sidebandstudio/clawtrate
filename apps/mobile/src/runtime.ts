@@ -112,7 +112,7 @@ export type Runtime = {
   questions: QuestionDrafts;
   /** This phone's own arrangement of Home, per gateway, where the gateway keeps none (`arrangements.ts`). */
   arrangements: Arrangements;
-  /** Forgetting a gateway lets go of what this phone read on it (`reads.ts`). */
+  /** Forgetting a gateway lets go of what this phone read on it, and its folded bots (`reads.ts`). */
   reads: ReadsForget;
   /**
    * The app went to the background, or came back. On an engine its socket closes meanwhile, or the
