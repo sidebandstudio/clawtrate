@@ -57,7 +57,7 @@ export const JOBS: readonly (readonly string[])[] = [
   ],
   [
     "F-648:",
-    "F-119 F-121 F-122 F-123 F-124 F-125 F-440:", // new, not timed yet, pairs read-only first, after Pip's and Marlow's first runs
+    "F-119 F-121 F-122 F-123 F-124 F-440:", // new, not timed yet, pairs read-only first, after Pip's and Marlow's first runs
   ],
   ["F-071:"],
 ];
@@ -198,6 +198,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-235:", // runs on an engine, with no gateway
   "on the engine: on iPhone, Search opens", // runs on an engine, with no gateway
   "on the engine: F-351:", // runs on an engine, with no gateway
+  "on the engine: F-125 F-440:", // runs on an engine, with no gateway
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */

@@ -247,6 +247,8 @@ import {
   engineLateReply,
   engineLink,
   engineMadeLines,
+  engineMessagedBot,
+  ENGINE_PASSED,
   ENGINE_MADE,
   ENGINE_RENAMED,
   enginePicture,
@@ -4662,7 +4664,7 @@ describe("the iOS app", () => {
     },
   );
 
-  it("F-119 F-121 F-122 F-123 F-124 F-125 F-440: on iPhone, a Messaged card opens to the exchange and collapses in place; touch and hold copies the message, and after reopening, Back from the recipient's task or its deletion returns to the open card", async ({
+  it("F-119 F-121 F-122 F-123 F-124 F-440: on iPhone, a Messaged card opens to the exchange and collapses in place; touch and hold copies the message, and after reopening, Back from the recipient's task or its deletion returns to the open card", async ({
     annotate,
   }) => {
     await firstRun("pip", annotate);
@@ -4804,6 +4806,114 @@ describe("the iOS app", () => {
         await gatewayCall("sessions.delete", { key: each, deleteTranscript: true }).catch(() => {});
     }
   });
+
+  it(
+    "on the engine: F-125 F-440: on iPhone, another bot's message shows in the task it started as Message from that bot, never as yours, opens to the message and collapses in place, and touch and hold copies it",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const names = ["Dunnock", "Plover"];
+      onTestFinished(() => engineRemoveBots(url, credential, names));
+      const [dunnock, plover] = await engineBots(url, credential, names);
+      // Dunnock's agent messages Plover with the engine's `message_bot`, which starts Plover's task.
+      const sent = await engineMessagedBot(url, credential, dunnock!, "Plover");
+      // The engine's record: the message is Dunnock's, from the task whose turn sent it, and not
+      // the person's.
+      expect(sent.received).toEqual([
+        { text: ENGINE_PASSED, senderId: dunnock, fromTask: sent.key, sender: "bot" },
+      ]);
+      const [first, second] = ENGINE_PASSED.split("\n") as [string, string];
+      const task = { id: `task-${lit(sent.there)}` };
+      // Its run here has ended: the state the row says after the first line.
+      const card = {
+        id: "messaged-toggle",
+        text: lit(`Message from Dunnock: ${first} Completed.`),
+      };
+      const body = { id: "messaged-body" };
+      const sentText = { id: "messaged-sent", text: `(?s)${lit(first)}.*${lit(second)}` };
+      const who = { id: "messaged-who", text: "Message from.*Dunnock" };
+      const open = (largest = false): Step[] => [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${plover}` }, 60_000),
+        ...openBotTasks(plover!),
+        waitFor(task, 60_000),
+        tap(task),
+        waitFor({ id: "transcript" }, 60_000),
+        // At the largest size the chat opens on its first lines, with the row below them, and the
+        // whole row is taller than the room under the header: from the chat's end, its sender's
+        // line is scrolled to.
+        ...(largest
+          ? [
+              { tapOn: { id: "jump-to-latest", optional: true } },
+              waitGone({ id: "jump-to-latest" }, 20_000),
+              scrollTo(who, "UP", TRANSCRIPT_SCROLL_MS),
+              // A slow, short drag up, so "Jump to latest" doesn't cover the sender's name.
+              { swipe: { start: "50%,60%", end: "50%,40%", duration: 1_000 } },
+              still,
+              see(who),
+            ]
+          : [waitFor(card, 60_000)]),
+        still,
+      ];
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-message-from", [
+          ...open(),
+          see(who),
+          see({ id: "messaged-first", text: lit(first) }),
+          notSee(body),
+          // The chat is showing: the bot's reply to the message is there, and the message is no
+          // bubble of the person's.
+          see(lit(ENGINE_REPLY)),
+          notSee({ id: "turn-user" }),
+          notSee({ text: `(?s).*${lit(second)}.*` }),
+        ]);
+        const closed = await layout();
+        const box = (shown: Awaited<ReturnType<typeof layout>>) => {
+          const found = shown.get(card.id)?.[0];
+          expect(found, card.id).toBeDefined();
+          return found!;
+        };
+        await shoot("engine-message-from", "dark");
+        // F-440: a placeholder, read back first, makes a Copy that did nothing fail the check.
+        setPasteboard("engine-message-from-hold", "Clawtrate engine check: before Copy message");
+        await steps("engine-message-from-hold", [
+          { longPressOn: card },
+          waitFor("Copy message", 10_000),
+          see("Copy raw"),
+          tap("Copy message"),
+          waitGone("Copy message", 10_000),
+        ]);
+        expect(pasteboard()).toBe(ENGINE_PASSED);
+        await steps("engine-message-from-open", [
+          tap(card),
+          waitFor(body, 10_000),
+          see(sentText),
+          see({ id: "messaged-note", text: lit("This run has finished.") }),
+          still,
+        ]);
+        await shoot("engine-message-from-open", "dark");
+        await steps("engine-message-from-reclose", [
+          tap(card),
+          waitGone(body, 10_000),
+          notSee(sentText),
+          see(card),
+          still,
+        ]);
+        expect(box(await layout())).toEqual(box(closed));
+        textSize("accessibility-extra-extra-extra-large");
+        launch({ engine: true });
+        await steps("engine-message-from-ax5", [...open(true), notSee({ id: "turn-user" })]);
+        await shoot("engine-message-from-ax5", "dark");
+      } finally {
+        textSize("large");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
 
   const dismissKeyboard = {
     swipe: { from: { id: "transcript" }, direction: "UP", duration: 400 },
