@@ -120,8 +120,8 @@ describe("Try again on a turn that failed, on the engine", () => {
     const command = me.client.command.bind(me.client);
     let cut = true;
     // The copy reaches the engine; its answer is lost.
-    me.client.command = (kind, payload) => {
-      const going = command(kind, payload);
+    me.client.command = (kind, payload, outgoing) => {
+      const going = command(kind, payload, outgoing);
       if (kind !== "message.send" || !cut) return going;
       cut = false;
       return going.then(() => Promise.reject(new OutcomeUnknownError()));
