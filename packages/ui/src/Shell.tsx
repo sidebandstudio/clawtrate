@@ -89,7 +89,7 @@ import { BotComputer } from "./setup/BotComputer.tsx";
 import { FirstRun } from "./setup/FirstRun.tsx";
 import { BringBotsOver, BringNotice, type View as BringView } from "./import/BringBotsOver.tsx";
 import { setBringOverHandler } from "./import/door.ts";
-import { useBringOver, useFound, type ChosenNote } from "./import/run.ts";
+import { connectedEngine, useBringOver, useFound, type ChosenNote } from "./import/run.ts";
 import { WhereBotsLive } from "./setup/WhereBotsLive.tsx";
 import {
   backToProviders,
@@ -159,6 +159,10 @@ function canFocus(element: HTMLElement | null): element is HTMLElement {
 
 /** How long "Access granted" stays on the strip. */
 export const GRANTED_FOR_MS = 4000;
+
+function onSavedMachine({ machine, computer }: ClawtrateState["connection"]): boolean {
+  return machine?.kept?.current === true && machine.kept.name === computer;
+}
 
 export function Shell({
   state,
@@ -523,8 +527,7 @@ export function Shell({
   // In the desktop app on this computer's own engine, the first run asks first where the bots
   // live (WhereBotsLive); on a machine set up over SSH it goes on there, by its name.
   const machine = state.connection.machine;
-  const onMachine =
-    machine?.kept?.current === true && machine.kept.name === state.connection.computer;
+  const onMachine = onSavedMachine(state.connection);
   const [hereChosen, setHereChosen] = useState(false);
   const whereFirst =
     firstBotSetup &&
@@ -768,11 +771,7 @@ export function Shell({
     found,
     again: lookAgain,
     choose: chooseHome,
-  } = useFound(
-    bridge,
-    agentsPageOpen || bringOpen !== null,
-    state.connection.status === "connected" ? engineOn : null,
-  );
+  } = useFound(bridge, agentsPageOpen || bringOpen !== null, connectedEngine(state.connection));
   // Each opening reads what is there again: a bot brought over since is no longer new.
   const openBring = useCallback(() => {
     lookAgain();
@@ -782,8 +781,14 @@ export function Shell({
   // a machine set up over SSH its path is typed instead. A folder refused or without bots says so
   // under Choose folder until another one is chosen.
   const [folderNote, setFolderNote] = useState<ChosenNote | null>(null);
-  const lookIn = async (path: string) => {
+  const lookIn = async (path: string, picked = false) => {
     const chosen = await chooseHome(path);
+    if (chosen === null) {
+      const live = bridge.getState().connection;
+      if (picked && !onSavedMachine(live) && live.scopes.includes("owner"))
+        setFolderNote("interrupted");
+      return null;
+    }
     setFolderNote(typeof chosen === "string" ? chosen : null);
     return typeof chosen === "string" ? null : chosen.home;
   };
@@ -792,7 +797,7 @@ export function Shell({
     pickFolder && !onMachine && state.connection.scopes.includes("owner")
       ? async () => {
           const path = await pickFolder().catch(() => null);
-          return path === null ? null : lookIn(path);
+          return path === null ? null : lookIn(path, true);
         }
       : undefined;
   const typeFolder = onMachine && state.connection.scopes.includes("manage") ? lookIn : undefined;

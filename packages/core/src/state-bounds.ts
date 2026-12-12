@@ -1704,6 +1704,7 @@ const signIn = object<SignInState>()({
 });
 const botCreation = object<BotCreationState>()({
   name: NAME,
+  job: text(MAX_NEW_BOT_JOB_CHARS),
   status: ENUM,
   slow: FLAG,
   botId: ID,
