@@ -1817,28 +1817,27 @@ export function defaultApprovalInstructions(url: string, requestId: string): App
   // to approve the browser. So the command stays, for where the page can't be used. Without a
   // request id (a setup connection keeps none), the gateway's pending-devices list.
   const where = `On the computer running OpenClaw, open ${pageAddress(url)}, go to Settings › Devices and approve this device. If that page asks to approve the browser first, or that computer has no browser,`;
-  // The same line Connect a phone gives (`tailscale.ts`): a command reaches the default profile.
-  const profile =
-    "Add --profile <name> after openclaw if the gateway doesn't use the default profile.";
   if (requestId === "")
     return {
       command: "openclaw devices list",
-      note: `${where} find it with this there instead. ${profile}`,
+      note: `${where} find it with this there instead.`,
     };
   return {
     command: `openclaw devices approve ${requestId}`,
-    note: `${where} run this there instead. ${profile}`,
+    note: `${where} run this there instead.`,
   };
 }
 
 /**
- * OpenClaw's page on the gateway's own computer. A `ws://` address with a port names it; any other
- * (a `wss://` one goes through a proxy) gives OpenClaw's default port, 18789 (`docs/gateway/index.md`).
+ * OpenClaw's page on the gateway's own computer. A secure address may name a
+ * proxy's port, so the note leaves room for a different port on that computer.
  */
 function pageAddress(url: string): string {
   try {
     const parsed = new URL(url);
-    if (parsed.protocol === "ws:" && parsed.port) return `http://127.0.0.1:${parsed.port}`;
+    if (parsed.protocol === "ws:") return `http://127.0.0.1:${parsed.port || "80"}`;
+    if (parsed.protocol === "wss:")
+      return `http://127.0.0.1:${parsed.port || "443"} (or the gateway's own port, if it was set to another)`;
   } catch {
     // An address that doesn't parse names no port.
   }

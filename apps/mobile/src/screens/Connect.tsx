@@ -44,6 +44,7 @@ import * as Clipboard from "expo-clipboard";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AppState, Image, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
 
+import { ApprovalNote } from "../components/ApprovalNote.tsx";
 import MARK from "../../assets/logo-mark.png";
 import { addressAttemptInProgress, addressSubmission } from "../address.ts";
 import { Creature } from "../components/Creature.tsx";
@@ -1376,9 +1377,9 @@ export function Pairing({
         </>
       )}
       {pairing.approveNote && (
-        <Txt size={S["text-sm"]} color="text-muted" testID="approve-note">
+        <ApprovalNote command={command} testID="approve-note">
           {redact(pairing.approveNote)}
-        </Txt>
+        </ApprovalNote>
       )}
       {command && (
         <View style={{ gap: S["space-2"] }}>

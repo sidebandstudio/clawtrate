@@ -5105,6 +5105,11 @@ describe("the iOS app", () => {
       );
       // One request: the interactive tier, in its order, and neither admin nor device access.
       expect(request.scopes).toEqual(INTERACTIVE);
+      const profiles = lit("About OpenClaw profiles");
+      await steps("write-approval-note", [waitFor({ id: "approve-note" }), see(profiles)]);
+      await shootPostures("pairing-approval-note");
+      await steps("write-profile-help", [tap(profiles), see("Add .*profile.* after openclaw.*")]);
+      await shootPostures("pairing-profile-help");
       await steps("write-pairing", [
         ...INTERACTIVE.map((scope) =>
           scrollTo({ id: `scope-${lit(scope)}`, text: lit(scopeWords(scope)) }, "DOWN"),
@@ -6856,6 +6861,17 @@ describe("the iOS app", () => {
           )?.requestId;
         },
       );
+      const profiles = lit("About OpenClaw profiles");
+      await steps("computer-approval-note", [
+        scrollTo({ id: "phone-computer-access-wait" }, "DOWN"),
+        see(profiles),
+      ]);
+      await shootPostures("step-up-approval-note");
+      await steps("computer-profile-help", [
+        tap(profiles),
+        see("Add .*profile.* after openclaw.*"),
+      ]);
+      await shootPostures("step-up-profile-help");
       await admin.request("device.pair.approve", { requestId });
       const setup = row(`${DESKTOP_WORDS.off}, Press to show this computer's screen here.`);
       await steps("computer-before-setup", [waitFor(setup, 120_000)]);

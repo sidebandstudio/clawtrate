@@ -170,25 +170,31 @@ describe("pairing instructions (A3)", () => {
       "openclaw devices approve req-123",
     );
     expect(client.state.connection.pairing?.approveNote).toBe(
-      "On the computer running OpenClaw, open http://127.0.0.1:18789 (or the gateway's own port, if it was set to another), go to Settings › Devices and approve this device. If that page asks to approve the browser first, or that computer has no browser, run this there instead. Add --profile <name> after openclaw if the gateway doesn't use the default profile.",
+      "On the computer running OpenClaw, open http://127.0.0.1:443 (or the gateway's own port, if it was set to another), go to Settings › Devices and approve this device. If that page asks to approve the browser first, or that computer has no browser, run this there instead.",
     );
     client.stop();
   });
 
-  it("names the page's address from a ws:// address's port, else OpenClaw's default, and the profile a command needs", () => {
-    expect(defaultApprovalInstructions("ws://openclaw-box.lan:18789", "req-1")).toEqual({
+  it("names the gateway port, including the default for each WebSocket scheme", () => {
+    expect(defaultApprovalInstructions("ws://192.0.2.10:18789", "req-1")).toEqual({
       command: "openclaw devices approve req-1",
-      note: "On the computer running OpenClaw, open http://127.0.0.1:18789, go to Settings › Devices and approve this device. If that page asks to approve the browser first, or that computer has no browser, run this there instead. Add --profile <name> after openclaw if the gateway doesn't use the default profile.",
+      note: "On the computer running OpenClaw, open http://127.0.0.1:18789, go to Settings › Devices and approve this device. If that page asks to approve the browser first, or that computer has no browser, run this there instead.",
     });
     // A setup connection keeps no request id: the pending list, with the same limits.
     expect(defaultApprovalInstructions("ws://127.0.0.1:19001", "")).toEqual({
       command: "openclaw devices list",
-      note: "On the computer running OpenClaw, open http://127.0.0.1:19001, go to Settings › Devices and approve this device. If that page asks to approve the browser first, or that computer has no browser, find it with this there instead. Add --profile <name> after openclaw if the gateway doesn't use the default profile.",
+      note: "On the computer running OpenClaw, open http://127.0.0.1:19001, go to Settings › Devices and approve this device. If that page asks to approve the browser first, or that computer has no browser, find it with this there instead.",
     });
-    // No port written, or no ws:// address: OpenClaw's default port, and the way it can differ.
-    for (const url of ["wss://gateway.example.com", "ws://openclaw-box.lan", "not an address"])
-      expect(defaultApprovalInstructions(url, "req-1").note, url).toContain(
-        "open http://127.0.0.1:18789 (or the gateway's own port, if it was set to another),",
+    for (const [url, port] of [
+      ["ws://192.0.2.10", "80"],
+      ["ws://192.0.2.10:80", "80"],
+      ["wss://gateway.example.invalid", "443"],
+      ["wss://gateway.example.invalid:443", "443"],
+      ["wss://gateway.example.invalid:8443", "8443"],
+      ["not an address", "18789"],
+    ] as const)
+      expect(defaultApprovalInstructions(url, "req-1").note, url).toMatch(
+        new RegExp(`open http://127\\.0\\.0\\.1:${port}(?:,| \\()`),
       );
   });
 });
