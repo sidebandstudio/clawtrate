@@ -402,27 +402,18 @@ export function TurnError({
   );
 }
 
-/** The gateway's run record, inside the activity disclosure. */
+/** The gateway's run record, inside the activity disclosure: only what the gateway reported. */
 export function RunRecord({ row, effort }: { row: RunLineRow; effort: string | null }) {
-  const R = actionWords.RUN_LINE;
-  const record = `${row.model ?? R.modelNotReported} · ${R.effort(effort)}`;
+  const record = actionWords.RUN_LINE.record(row.model, effort);
+  if (!record) return null;
   return (
-    <View
+    <Txt
       testID="run-record"
-      style={{ paddingHorizontal: 14, gap: S["space-1"], paddingBottom: S["space-2"] }}
+      size={S["text-sm"]}
+      color="text-muted"
+      style={{ paddingHorizontal: 14, paddingBottom: S["space-2"] }}
     >
-      <Txt size={S["text-sm"]} color="text-muted">
-        {record}
-      </Txt>
-      <Txt testID="run-id" size={S["text-sm"]} selectable style={{ fontFamily: FONTS.mono }}>
-        {row.runId}
-      </Txt>
-      <Button
-        testID="copy-run-id"
-        label={W.copyRunId}
-        variant="quiet"
-        onPress={() => void copy(row.runId, W.copiedRunId)}
-      />
-    </View>
+      {record}
+    </Txt>
   );
 }

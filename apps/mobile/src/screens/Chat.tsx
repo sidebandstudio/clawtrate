@@ -1679,6 +1679,7 @@ export function Chat({
                     expanded(row.id),
                     row.details.length > 0,
                     !obscured && (row.running ? lineOnScreen : onScreen.has(rowKey(row))),
+                    actions.env?.drawn,
                   ],
                   () => (
                     <RunActivity
@@ -1694,6 +1695,7 @@ export function Chat({
                         !obscured && (row.running ? lineOnScreen : onScreen.has(rowKey(row)))
                       }
                       onToggle={toggleActivity}
+                      held={actions.env}
                     />
                   ),
                 )

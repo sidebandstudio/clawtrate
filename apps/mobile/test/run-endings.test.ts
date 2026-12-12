@@ -19,6 +19,7 @@ import {
   type ClawtrateState,
   type Run,
   type OutgoingMessage,
+  type Task,
   type Transcript,
 } from "@clawtrate/core";
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
@@ -54,7 +55,12 @@ import { Chat } from "../src/screens/Chat.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { chatRows } from "../src/transcript.ts";
 
+type Sheet = {
+  options: { title?: string; options: string[]; cancelButtonIndex?: number };
+  choose: (index: number) => void;
+};
 const native = vi.hoisted(() => ({
+  sheets: [] as Sheet[],
   announced: [] as string[],
   copied: [] as string[],
   focused: [] as number[],
@@ -85,7 +91,11 @@ vi.mock("react-native", async () => {
     ),
     Linking: { openURL: async () => {} },
     useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
-    ActionSheetIOS: { showActionSheetWithOptions: () => {}, dismissActionSheet: () => {} },
+    ActionSheetIOS: {
+      showActionSheetWithOptions: (options: Sheet["options"], choose: Sheet["choose"]) =>
+        native.sheets.push({ options, choose }),
+      dismissActionSheet: () => {},
+    },
     AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
     findNodeHandle: (node: { focusId?: number } | null) => node?.focusId ?? null,
     AccessibilityInfo: {
@@ -155,6 +165,7 @@ const TASK = {
 const LINK = { connected: true, closed: false };
 
 beforeEach(() => {
+  native.sheets = [];
   native.announced = [];
   native.copied = [];
   native.focused = [];
@@ -805,6 +816,7 @@ async function draw(
   client: ClawtrateClient,
   shape: (state: ClawtrateState) => ClawtrateState = (state) => state,
   liveTask = false,
+  task: Task = TASK,
 ): Promise<Drawn> {
   const store = new AttachmentStore({ newId: () => "held-file" });
   const session = createBridgeSession(client, { attachments: store });
@@ -829,7 +841,7 @@ async function draw(
     return createElement(Chat, {
       state: shape(live),
       bot: BOT,
-      task: (liveTask && live.tasksByBot.otto?.find((row) => row.key === TASK.key)) || TASK,
+      task: (liveTask && live.tasksByBot.otto?.find((row) => row.key === TASK.key)) || task,
       now: 0,
       onBack: () => {},
       onRead: () => {},
@@ -1385,20 +1397,56 @@ describe("#55: the failed turn's card, pressed", () => {
     }
   });
 
-  it("F-090: a tap on the run line opens the run's record, the model, the effort the task asks for and the run id, with Copy run id", async () => {
-    const { client, id } = await failedOwn();
+  it("F-090: a tap on the run line opens the run's record, only what the gateway reported and no run id", async () => {
+    const { client } = await failedOwn();
     try {
       const drawn = await draw(client);
       expect(all(drawn, "run-record")).toHaveLength(0);
       await press(one(drawn, "run-line"));
-      expect(textOf(one(drawn, "run-record"))).toContain(
-        "model not reported · requested effort high",
-      );
-      expect(textOf(one(drawn, "run-id"))).toBe(id);
-      await press(one(drawn, "copy-run-id"));
-      expect(native.copied).toEqual([id]);
+      expect(textOf(one(drawn, "run-record"))).toBe("requested effort high");
+      expect(all(drawn, "run-id")).toHaveLength(0);
+      expect(all(drawn, "copy-run-id")).toHaveLength(0);
       await press(one(drawn, "run-line"));
       expect(all(drawn, "run-record")).toHaveLength(0);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("F-090: with no model and no effort reported, the opened run line has no record", async () => {
+    const { client, id } = await failedOwn();
+    try {
+      const drawn = await draw(client, undefined, false, { ...TASK, effort: undefined });
+      await press(one(drawn, "run-line"));
+      expect(all(drawn, "run-record")).toHaveLength(0);
+      const shown = textOf(drawn.renderer.root);
+      expect(shown).not.toContain("not reported");
+      expect(shown).not.toContain(id);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("F-090: touch and hold on the run line offers Copy run id, under the run's id", async () => {
+    const { client, id } = await failedOwn();
+    try {
+      const drawn = await draw(client);
+      const line = one(drawn, "run-line");
+      await act(async () => {
+        line.props.onPressIn({ nativeEvent: {} });
+        line.props.onLongPress({ nativeEvent: {} });
+      });
+      const sheet = native.sheets.at(-1)!;
+      expect(sheet.options.title).toBe(id);
+      const choices = sheet.options.options.filter((_, i) => i !== sheet.options.cancelButtonIndex);
+      expect(choices).toEqual(["Copy run id"]);
+      await act(async () => sheet.choose(sheet.options.options.indexOf("Copy run id")));
+      expect(native.copied).toEqual([id]);
+      // VoiceOver reaches the same copy as an action on the line.
+      await act(async () =>
+        line.props.onAccessibilityAction({ nativeEvent: { actionName: "copy" } }),
+      );
+      expect(native.copied).toEqual([id, id]);
     } finally {
       client.stop();
     }

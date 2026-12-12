@@ -1,10 +1,13 @@
 import type { Bot } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
-import { Animated, Easing, Pressable, View } from "react-native";
+import { Animated, Easing, Pressable, View, type AccessibilityActionEvent } from "react-native";
 import { statusLineName } from "../../../../packages/ui/src/live.ts";
+import { ENDING_WORDS } from "../presentation/endings.ts";
 import type { ActivityRow } from "../presentation/run-activity.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
+import { copy } from "./ActionCard.tsx";
 import { ChevronIcon } from "./icons.tsx";
+import { HOLD_MS, type MessageEnv } from "./MessageActions.tsx";
 import { useInFront, useReduceMotion } from "./motion.ts";
 import { StatusLine } from "./StatusLine.tsx";
 import { Txt } from "./ui.tsx";
@@ -31,6 +34,7 @@ export function RunActivity({
   open,
   onScreen,
   onToggle,
+  held,
 }: {
   id: string;
   taskKey: string;
@@ -42,6 +46,8 @@ export function RunActivity({
   open: boolean;
   onScreen: boolean;
   onToggle: (taskKey: string, id: string, open: boolean) => void;
+  /** The chat's sheet, where touch and hold on a finished run offers Copy run id. */
+  held: MessageEnv | null | undefined;
 }) {
   const { c } = useTheme();
   const front = useInFront(onScreen);
@@ -50,6 +56,8 @@ export function RunActivity({
   const [turn, setTurn] = useState<Animated.Value | null>(null);
   const [fade, setFade] = useState<Animated.Value | null>(null);
   const disclosure = useRef<Animated.CompositeAnimation | null>(null);
+  // How many times the conversation had scrolled when the finger went down.
+  const heldAt = useRef<number | null>(null);
   const running = line !== null;
   const wasRunning = useRef(running);
   useEffect(() => {
@@ -98,6 +106,12 @@ export function RunActivity({
     </Txt>
   );
   const chevron = <ChevronIcon color={c["text-faint"]} size={12} />;
+  const copyRunId = finished ? () => void copy(finished.runId, ENDING_WORDS.copiedRunId) : null;
+  const hold = () => {
+    // The conversation moved under the finger: no sheet, as on an action card.
+    if (!finished || !copyRunId || !held || heldAt.current !== held.scrolls()) return;
+    held.sheet(finished.runId, [{ label: ENDING_WORDS.copyRunId, writes: false, act: copyRunId }]);
+  };
   return (
     <Pressable
       testID={running ? "running" : "run-line"}
@@ -105,6 +119,15 @@ export function RunActivity({
       accessibilityLabel={label}
       accessibilityState={{ expanded: open }}
       accessibilityValue={open ? undefined : { text: "collapsed" }}
+      accessibilityActions={copyRunId ? [{ name: "copy", label: ENDING_WORDS.copyRunId }] : []}
+      onAccessibilityAction={({ nativeEvent }: AccessibilityActionEvent) => {
+        if (nativeEvent.actionName === "copy") copyRunId?.();
+      }}
+      delayLongPress={HOLD_MS}
+      onPressIn={() => {
+        heldAt.current = held?.scrolls() ?? null;
+      }}
+      onLongPress={() => hold()}
       onPress={() => toggle()}
       style={({ pressed }) => ({
         minHeight: TOUCH.taskRow,
