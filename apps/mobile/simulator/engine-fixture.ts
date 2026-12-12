@@ -1229,6 +1229,13 @@ export function engineModel(url: string, credential: string, botId: string, mode
   return asOwner(url, credential, (client) => client.command("bot.update", { botId, model }));
 }
 
+/** Sets the task's own effort, as Task details does. */
+export function engineTaskEffort(url: string, credential: string, key: string, effort: string) {
+  return asOwner(url, credential, (client) =>
+    client.command("task.model.set", { taskId: key, effort }),
+  );
+}
+
 /** The bot's model, effort and fast mode as the engine keeps them, read by its owner's client. */
 export function engineBotSettings(url: string, credential: string, botId: string) {
   return asOwner(url, credential, async (client) => {

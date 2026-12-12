@@ -253,6 +253,7 @@ import {
   ENGINE_BRIEF,
   engineNewTask,
   engineTask,
+  engineTaskEffort,
   engineTasks,
   ENGINE_HOLDER,
   HELD_FIRST,
@@ -9442,6 +9443,8 @@ describe("the iOS app", () => {
         "Read your instructions",
         "Instructions",
       );
+      // F-090: the engine reports no model, so the task's effort is what the run's record names.
+      await engineTaskEffort(url, credential, key, "high");
       // The agent's read of the bot's instructions, as a command, as the card's line starts.
       const read = ".*cat AGENTS\\.md.*";
       const readLine = async () =>
@@ -9464,6 +9467,7 @@ describe("the iOS app", () => {
         scrollTo({ id: "action-line", text: read }, "DOWN", TRANSCRIPT_SCROLL_MS),
         still,
         notSee({ id: "action-readable" }),
+        see({ id: "run-record", text: "requested effort high" }),
       ]);
       await shoot("engine-action-closed");
       const view = (await layout()).get("transcript")![0]!;
