@@ -14,9 +14,8 @@ import config from "../electron.vite.config.ts";
 const DESKTOP = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** Every package a module and its relative imports bring in, type-only imports aside. */
-function packagesOf(entry: string): Map<string, string> {
+function packagesOf(entry: string, seen = new Set<string>()): Map<string, string> {
   const found = new Map<string, string>();
-  const seen = new Set<string>();
   const visit = (file: string) => {
     if (seen.has(file)) return;
     seen.add(file);
@@ -76,6 +75,22 @@ describe("the desktop main bundle", () => {
     expect(required(packages)).toEqual([]);
     expect(packages.get("json5")).toMatch(/settings-extract\.ts$/);
     expect(bundled.has("json5")).toBe(true);
+  });
+
+  // electron-vite's shim puts `const require`, `__filename` and `__dirname` at the top of a
+  // built chunk that uses them, after the bundler has named its bindings: a module that declares
+  // one of them at its own top makes the chunk fail to load, and the app opens no window.
+  it("declares none of the names the module shim adds at the top of a chunk", () => {
+    const modules = new Set<string>();
+    for (const entry of Object.values(build?.rolldownOptions?.input ?? {}))
+      packagesOf(resolve(DESKTOP, entry), modules);
+    expect(modules.size).toBeGreaterThan(50);
+    const declaring = [...modules].filter((file) =>
+      /^(?:export\s+)?(?:const|let|var|function|class)\s+(?:require|__filename|__dirname)\b/m.test(
+        readFileSync(file, "utf8"),
+      ),
+    );
+    expect(declaring).toEqual([]);
   });
 
   it("builds the engine's process as an entry of its own, needing no package at run time", () => {
