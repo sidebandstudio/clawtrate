@@ -19,6 +19,7 @@ import {
   connectProblem,
   ConnectOtherBody,
   isTailscaleHost,
+  loadingWord,
   machineView,
   OTHER_WORDS,
   OtherComputerCover,
@@ -318,6 +319,16 @@ describe("Settings › Machines", () => {
     it("keeps an open list and chat through a later drop on the same machine", () => {
       expect(view({ status: "reconnecting" }, 10 * 60_000, 4, read())).toBe("bots");
       expect(view({ status: "connecting", connectedAt: 12 }, 0, 0, read())).toBe("bots");
+    });
+
+    it("gives the rail's foot the wait's word: connecting, then reconnecting, then connected", () => {
+      expect(loadingWord("opening")).toBe("Connecting…");
+      expect(loadingWord("slow")).toBe("Connecting…");
+      expect(loadingWord("waiting")).toBe("Reconnecting…");
+      expect(loadingWord("trying")).toBe("Reconnecting…");
+      expect(loadingWord("connected")).toBe("Connected");
+      for (const view of ["bots", "ended", "mismatch"] as const)
+        expect(loadingWord(view)).toBeNull();
     });
 
     it("says to check Tailscale for a Tailscale address, and that the machine is online otherwise", () => {

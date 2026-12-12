@@ -7,7 +7,7 @@
   - button "New"
   - list
   - status
-  - button "studio, running."
+  - button "studio, connected."
   - button "Settings"
 - separator "Sidebar width"
 - status:

@@ -69,8 +69,9 @@ export const OTHER_WORDS = {
       ? `Check that ${name} is connected to Tailscale.`
       : "Check that the machine is online.",
   tryNow: "Try now",
-  /** The rail's own word for this state. */
+  /** The rail's own word for this state; and for a wait before its long stage. */
   trying: "Reconnecting…",
+  connectingWord: "Connecting…",
   ended: (here: string, name: string) => `${sentence(here)} is no longer connected to ${name}`,
   endedLine:
     "It was removed there, or went unused for 30 days. To use it again, paste a new setup code.",
@@ -164,16 +165,24 @@ export function machineView(
   return waitStage(connection, now, trying);
 }
 
+/** The wait Try now was pressed in, shared by the cover, Settings and the rail's foot. */
+const Pressed = createContext<[MachineWait | null, (wait: MachineWait) => void]>([null, () => {}]);
+
+export function WaitPressProvider({ children }: { children: ReactNode }) {
+  const pressed = useState<MachineWait | null>(null);
+  return <Pressed.Provider value={pressed}>{children}</Pressed.Provider>;
+}
+
 /**
  * The clock a wait's stage is read at, moved on only when it passes `SLOW_MS` and `WAITING_MS`;
  * and Try now, which shows trying until that try ends (one more failed, or another wait), and
  * starts nothing while it is under way.
  */
-function useWait(connection: ConnectionState) {
+export function useWait(connection: ConnectionState) {
   const bridge = useBridge();
   const { wait } = connection;
   const [now, setNow] = useState(Date.now);
-  const [pressed, setPressed] = useState<MachineWait | null>(null);
+  const [pressed, setPressed] = useContext(Pressed);
   const trying =
     pressed !== null &&
     wait !== undefined &&
@@ -511,6 +520,16 @@ export function isTailscaleHost(host: string): boolean {
   if (v4) return v4[1] === "100" && Number(v4[2]) >= 64 && Number(v4[2]) <= 127;
   const [first, second, third] = bare.split(":");
   return first === "fd7a" && second === "115c" && third === "a1e0";
+}
+
+/**
+ * The rail foot's word for the other machine while its bots load: connecting, then reconnecting
+ * once the wait is long or Try now was pressed, then connected; null once they are there.
+ */
+export function loadingWord(view: MachineView): string | null {
+  if (view === "opening" || view === "slow") return OTHER_WORDS.connectingWord;
+  if (view === "waiting" || view === "trying") return OTHER_WORDS.trying;
+  return view === "connected" ? MACHINES_WORDS.connectedWord : null;
 }
 
 /** A wait's line: connecting, still connecting, or trying again. */

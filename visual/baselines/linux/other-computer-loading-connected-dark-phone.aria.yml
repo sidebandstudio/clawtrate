@@ -10,6 +10,6 @@
   - status:
     - heading "Loading your bots" [level=2]
     - paragraph: Connected to studio
-  - button "studio, running."
+  - button "studio, connected."
   - button "Settings"
 - status

@@ -47,9 +47,10 @@ async function open(page: Page, other?: Partial<ClawtrateState["connection"]>, b
 /** A wait for studio that began `waited` ms before the fixture's time, with `failed` tries failed. */
 const wait = (waited: number, failed: number) => ({ since: NOW.getTime() - waited, failed });
 
-/** The loader where a chat would be: its title and line, and no warning. */
-async function loading(page: Page, title: string, line: string) {
+/** The loader where a chat would be: its title and line, the rail foot's word, and no warning. */
+async function loading(page: Page, title: string, line: string, foot: string) {
   const screen = page.getByTestId("other-screen");
+  await expect(page.getByRole("button", { name: "studio" })).toContainText(foot);
   await expect(screen.getByRole("status")).toHaveText(title + line);
   await expect(screen.getByRole("heading")).toHaveText(title);
   await expect(page.getByText(/Can't reach|No bots/).filter({ visible: true })).toHaveCount(0);
@@ -135,21 +136,31 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
     test("5: opening it: its bots loading, with no warning and no button", async ({ page }) => {
       await open(page, { status: "connecting", wait: wait(0, 0) }, false);
-      const screen = await loading(page, "Loading your bots", "Connecting to studio…");
+      const screen = await loading(
+        page,
+        "Loading your bots",
+        "Connecting to studio…",
+        "Connecting…",
+      );
       await expect(screen.getByRole("button")).toHaveCount(0);
       await picture(page, `other-computer-loading-opening-dark-${size.name}.png`);
     });
 
     test("slow: after 15 seconds only the line changes", async ({ page }) => {
       await open(page, { status: "reconnecting", wait: wait(20_000, 1) }, false);
-      const screen = await loading(page, "Loading your bots", "Still connecting to studio…");
+      const screen = await loading(
+        page,
+        "Loading your bots",
+        "Still connecting to studio…",
+        "Connecting…",
+      );
       await expect(screen.getByRole("button")).toHaveCount(0);
       await picture(page, `other-computer-loading-slow-dark-${size.name}.png`);
     });
 
     test("connected: the dot turns mint until the first list comes", async ({ page }) => {
       await open(page, { status: "connected" }, false);
-      const screen = await loading(page, "Loading your bots", "Connected to studio");
+      const screen = await loading(page, "Loading your bots", "Connected to studio", "Connected");
       await expect(screen.locator('.settings-card-dot[data-tone="ok"]')).toBeVisible();
       await picture(page, `other-computer-loading-connected-dark-${size.name}.png`);
     });
@@ -162,6 +173,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         page,
         "Still connecting to studio…",
         "Check that the machine is online.",
+        "Reconnecting…",
       );
       // One thing to do, which takes no focus; no way back to an empty Mac here.
       await expect(screen.getByRole("button")).toHaveText(["Try now"]);
@@ -177,8 +189,16 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       await screen.getByRole("button", { name: "Try now" }).click();
       await expect(screen.getByRole("status")).toHaveText("Loading your botsTrying studio again…");
+      await expect(screen.getByRole("heading")).toHaveText("Loading your bots");
       await expect(screen.getByRole("button")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "studio" })).toContainText("Reconnecting…");
       await picture(page, `other-computer-loading-trying-dark-${size.name}.png`);
+    });
+
+    test("an open chat stays through a later reconnect: no cover over it", async ({ page }) => {
+      await open(page, { status: "reconnecting", wait: wait(3 * 60_000, 2) });
+      await expect(page.getByTestId("other-screen")).toHaveCount(0);
+      await expect(page.getByRole("region", { name: "Transcript" })).toBeVisible();
     });
 
     test("none read there: the first run's view, with no setup steps", async ({ page }) => {
