@@ -1484,10 +1484,10 @@ test("F-323: a client quit while a run is in progress, and opened again, shows t
     await expect(page.getByTestId("bot")).toHaveCount(4, { timeout: 20_000 });
     await expect(botRow(page, "Pip")).toHaveAccessibleName(/^Pip, working/);
     await openTask(page, "Pip", title);
-    // The reply so far, still being written.
+    // The reply, still being written: three dots in its place, none of its words yet.
     const live = page.getByTestId("live-turn");
-    await expect(live).toContainText("Here is a long answer, streamed slowly.");
-    await expect(live).not.toContainText("part 32 of 32.");
+    await expect(live).toHaveAttribute("data-writing", "");
+    await expect(live).not.toContainText("Here is a long answer");
     await run;
     // Then the finished reply, and the bot is no longer working.
     await expect(page.getByTestId("transcript-turn").last()).toContainText("part 32 of 32.", {
@@ -1563,8 +1563,7 @@ async function watchRun(page: Page) {
       seen.push({
         at: performance.now(),
         live: live?.textContent ?? null,
-        caret: !!live?.querySelector(".stream-caret"),
-        busy: live?.getAttribute("aria-busy") ?? null,
+        writing: !!document.querySelector("[data-testid=live-turn][data-writing]"),
         status: !!document.querySelector("[data-testid=status-line]"),
         phrase: document.querySelector("[data-testid=status-phrase]")?.textContent ?? null,
         steer: [...document.querySelectorAll("[data-testid=outgoing] .msg-caption")].some(
@@ -1585,8 +1584,7 @@ async function watchRun(page: Page) {
         (window as unknown as { __seen: Array<Record<string, unknown>> }).__seen as Array<{
           at: number;
           live: string | null;
-          caret: boolean;
-          busy: string | null;
+          writing: boolean;
           status: boolean;
           phrase: string | null;
           steer: boolean;
@@ -1635,7 +1633,7 @@ test("F-456: a refused request leaves the read tier as it was; an approved one g
   await expect(gateway).toBeVisible();
 });
 
-test("F-081 F-082 F-083 F-085 F-089 F-095 F-433: a sent message shows the status line within a second, its reply streams in, and the line leaves when the run completes", async ({
+test("F-081 F-082 F-083 F-085 F-089 F-095 F-433: a sent message shows the status line within a second, its reply waits behind three dots, and the line leaves when the run completes", async ({
   page,
 }) => {
   await openShell(page);
@@ -1654,12 +1652,10 @@ test("F-081 F-082 F-083 F-085 F-089 F-095 F-433: a sent message shows the status
   const phrases = samples.flatMap((sample) => (sample.phrase === null ? [] : [sample.phrase]));
   expect(phrases[0]).toBe("Thinking");
   expect(phrases.every((phrase) => phrase.trim().length > 0 && !/Otto/.test(phrase))).toBe(true);
-  // The reply was on screen, streaming with its caret, while the run was still going.
-  expect(
-    samples.some(
-      (sample) => sample.live && sample.caret && sample.busy === "true" && sample.status,
-    ),
-  ).toBe(true);
+  // While the run was still going, the reply waited behind three dots, none of its words shown.
+  expect(samples.some((sample) => sample.writing && sample.live === "" && sample.status)).toBe(
+    true,
+  );
   // Once complete, history holds the message and its reply once each.
   await expect(
     page.getByText("How full is the backup disk this week? #stream 3", { exact: true }),

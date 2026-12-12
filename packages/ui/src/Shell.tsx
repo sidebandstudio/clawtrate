@@ -761,32 +761,41 @@ export function Shell({
   // refuses then is no longer held here, and the task shown says why, as for a refused open,
   // unless an open of it the Shell asked for since is still to answer.
   const bridge = useBridge();
-  // What the engine found to bring over, read when the first run opens; the run itself is held
-  // here, so it carries on after its sheet is closed.
+  // What the engine found to bring over, read when the first run opens, and again on each engine
+  // the app connects to (a machine set up from here is another); the run itself is held here, so it
+  // carries on after its sheet is closed.
   const {
     found,
     again: lookAgain,
     choose: chooseHome,
-  } = useFound(bridge, agentsPageOpen || bringOpen !== null);
+  } = useFound(
+    bridge,
+    agentsPageOpen || bringOpen !== null,
+    state.connection.status === "connected" ? engineOn : null,
+  );
   // Each opening reads what is there again: a bot brought over since is no longer new.
   const openBring = useCallback(() => {
     lookAgain();
     setBringOpen({ at: "sources" });
   }, [lookAgain]);
-  // Choose folder, only on this Mac's own engine: a folder picked here is a folder on this Mac.
-  // A folder refused or without bots says so under Choose folder until another one is chosen.
+  // Choose folder, only on this Mac's own engine: a folder picked here is a folder on this Mac. On
+  // a machine set up over SSH its path is typed instead. A folder refused or without bots says so
+  // under Choose folder until another one is chosen.
   const [folderNote, setFolderNote] = useState<ChosenNote | null>(null);
+  const lookIn = async (path: string) => {
+    const chosen = await chooseHome(path);
+    setFolderNote(typeof chosen === "string" ? chosen : null);
+    return typeof chosen === "string" ? null : chosen.home;
+  };
   const pickFolder = bridge.chooseFolder?.bind(bridge);
   const chooseFolder =
     pickFolder && !onMachine && state.connection.scopes.includes("owner")
       ? async () => {
           const path = await pickFolder().catch(() => null);
-          if (path === null) return null;
-          const chosen = await chooseHome(path);
-          setFolderNote(typeof chosen === "string" ? chosen : null);
-          return typeof chosen === "string" ? null : chosen.home;
+          return path === null ? null : lookIn(path);
         }
       : undefined;
+  const typeFolder = onMachine && state.connection.scopes.includes("manage") ? lookIn : undefined;
   useEffect(() => setBringOverHandler(openBring), [openBring]);
   const bringOver = useBringOver(bridge, state.engineImport);
   // The first launch after the move from an OpenClaw gateway is past once the first run is skipped
@@ -1879,11 +1888,12 @@ export function Shell({
             folderNote={folderNote}
             gateway={firstBotSetup && info.gatewayBefore !== undefined}
             onChooseFolder={
-              chooseFolder &&
-              (() =>
-                void chooseFolder().then((home) => {
-                  if (home !== null) setBringOpen({ at: "choose", home });
-                }))
+              chooseFolder
+                ? () =>
+                    void chooseFolder().then((home) => {
+                      if (home !== null) setBringOpen({ at: "choose", home });
+                    })
+                : typeFolder && openBring
             }
             onStart={() => {
               setAgentsPage(false);
@@ -1903,6 +1913,7 @@ export function Shell({
             initial={bringOpen}
             onAgain={lookAgain}
             onChooseFolder={chooseFolder}
+            onTypeFolder={typeFolder}
             folderNote={folderNote}
             onUpdates={() => {
               setBringOpen(null);

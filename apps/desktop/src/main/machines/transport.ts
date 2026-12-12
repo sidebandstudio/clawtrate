@@ -31,7 +31,7 @@ export interface MachineTransportOptions {
   readonly env: NodeJS.ProcessEnv;
   /** Where `ssh` reads `~`: the account's home as the system has it (`os.userInfo().homedir`). */
   readonly home: string;
-  /** Tailscale's own command-line program, tried when `tailscale` is not on the `PATH`. */
+  /** Tailscale's own command-line program, tried when `tailscale` is not on the `PATH` or fails. */
   readonly tailscaleApp?: string | null;
 }
 
@@ -129,7 +129,10 @@ export function machineTransport(options: MachineTransportOptions): Transport {
     async peersText(call) {
       const args = ["status", "--json"];
       let ran = await callProgram("tailscale", args, env, call, undefined, PEERS_LIMIT_BYTES);
-      if (ran.missing && tailscaleApp !== null) {
+      // Missing, or there but failing (a CLI without its own daemon, beside the app): the app's own
+      // program is asked. One that answered too much or too late is not asked again.
+      const failed = ran.code !== 0 && !ran.cut && !ran.timedOut;
+      if (tailscaleApp !== null && (ran.missing || failed)) {
         ran = await callProgram(tailscaleApp, args, env, call, undefined, PEERS_LIMIT_BYTES);
       }
       return ran.code === 0 && !ran.cut && !ran.timedOut ? ran.stdout : null;

@@ -32,7 +32,6 @@
     - listitem:
       - button "Another machine A server or another computer, over SSH or with a setup code"
   - button "Skip for now"
-  - button "Start" [disabled]
 - dialog "Add a machine":
   - heading "Add a machine" [level=2]
   - button "Close"

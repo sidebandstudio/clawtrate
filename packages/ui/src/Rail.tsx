@@ -19,6 +19,7 @@ import {
   threadLinkMarkdown,
   THREAD_DRAG_TYPE,
   tasksUnderBot,
+  visibleTasks,
 } from "@clawtrate/core";
 import {
   createContext,
@@ -83,7 +84,6 @@ import {
   taskState,
   TASK_CAP,
   TASK_CAP_ONE_PANE,
-  visibleTasks,
   type BotSummary,
   type RunState,
   type SelectionModel,

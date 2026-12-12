@@ -21,6 +21,7 @@
   - button "Connect"
   - status
 - dialog "Couldn't set up homelab.":
+  - button "Back"
   - list:
     - listitem:
       - heading "Couldn't set up homelab." [level=2]

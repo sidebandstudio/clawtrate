@@ -113,6 +113,7 @@ describe("a machine's state row", () => {
     expect(page(onBox())).toContain("Connected · over SSH");
     const tailnet: FoundMachine = {
       name: "homelab",
+      names: ["homelab"],
       from: ["ssh", "tailscale"],
       windows: false,
       online: null,
