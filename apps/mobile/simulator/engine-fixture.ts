@@ -1227,6 +1227,14 @@ export function engineBotSettings(url: string, credential: string, botId: string
   });
 }
 
+/** The bot's name as the engine keeps it, or null once the bot is removed. */
+export function engineBotName(url: string, credential: string, botId: string) {
+  return asOwner(url, credential, async (client) => {
+    await settled(client, "the engine's bots", (state) => state.discovery.status === "ready");
+    return client.state.bots.find((bot) => bot.id === botId)?.name ?? null;
+  });
+}
+
 /** The task's own model, effort and fast mode as the engine keeps them, each null for its bot's. */
 export function engineTaskSettings(url: string, credential: string, botId: string, key: string) {
   return asOwner(url, credential, (client) =>
