@@ -153,7 +153,7 @@ export function selectLateQuestions(input: {
   sessionKey: string;
   runs: Run[];
   items: TranscriptItem[];
-  /** Another bot's messages: never the person's last message. */
+  /** Messages from another session: never the person's last message. */
   interSession: Transcript["interSession"];
   outbox: OutgoingMessage[];
   questions: QuestionCard[];
