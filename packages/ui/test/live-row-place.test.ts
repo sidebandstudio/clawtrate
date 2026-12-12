@@ -66,10 +66,10 @@ const snapshot = (record: Pick<TaskRecord, "messages" | "turns" | "items" | "req
     taskId: TASK,
     sequence: 0,
     task: engineTask,
-    messages: record.messages,
-    turns: record.turns,
-    items: record.items,
-    requests: record.requests,
+    messages: [...record.messages],
+    turns: [...record.turns],
+    items: [...record.items],
+    requests: [...record.requests],
     earlier: false,
   });
 
