@@ -145,7 +145,6 @@ import {
   backInFront,
   backWhereItWas,
   closeWithin,
-  connectionLines,
   containerHits,
   countAttempts,
   devGateway,
@@ -411,39 +410,6 @@ async function answered(name: string, key: string, commands: Step[]): Promise<vo
   } catch (error) {
     throw new Error(
       `${error instanceof Error ? error.message : String(error)}\n${await runFacts(key, since)}`,
-      { cause: error },
-    );
-  }
-}
-
-/** Show which replies and ticks crossed the relay when the phone didn't show the result. */
-async function readSteps(
-  name: string,
-  commands: Step[],
-  rpcReport = (from: number) => proxy.rpcReport(from),
-): Promise<void> {
-  const since = Date.now();
-  try {
-    await steps(name, commands);
-  } catch (error) {
-    const now = Date.now();
-    const wire = rpcReport(since);
-    // A log that couldn't be read is said so, not shown as one with no lines.
-    const log = gatewayLog();
-    const gateway =
-      log === null ? ["The gateway's log was unavailable."] : gatewayLines(log, since, now, since);
-    const app = await Promise.resolve()
-      .then(() => appLogRecords(Math.ceil((now - since) / 1_000), 15_000))
-      .then((log) => connectionLines(log, since).slice(-20))
-      .catch(() => ["The app log was unavailable."]);
-    throw new Error(
-      [
-        error instanceof Error ? error.message : String(error),
-        wire,
-        ...gateway,
-        "App connection log",
-        ...(app.length ? app : ["No matching entries."]),
-      ].join("\n"),
       { cause: error },
     );
   }
