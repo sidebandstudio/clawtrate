@@ -6,7 +6,7 @@
   - region "Transcript":
     - heading "Disk almost full on the media box" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
-    - text: Today 5:29 PM
+    - text: Today 5:21 PM
     - group: Message from Marlow The nightly backup on the build server failed twice this week. How much room is left on its disks? Completed
     - paragraph: The build server's data disk has 18 GB left of 300 GB. The backup needs about 25 GB, so it stops partway.
     - toolbar "Message actions":

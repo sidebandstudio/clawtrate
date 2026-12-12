@@ -69,6 +69,8 @@ const turn = (n: number, text: string, reply: string, from: Record<string, unkno
 
 /** Otto's task as the engine client folds it: Marlow's message, Otto's reply, then the person's. */
 function folded(): Transcript {
+  // The same times in every scene, whichever ran before it in this worker.
+  sequence = 0;
   const empty = fromSnapshot({
     t: "task.snapshot",
     taskId: TASK,
