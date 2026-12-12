@@ -437,6 +437,12 @@ describe("a message between bots, as its card says it on iPhone (#58)", () => {
       open: { label: "Open in Otto", botId: "otto", key: "agent:otto:plans", runId: null },
     });
     expect(JSON.stringify(working)).not.toContain(SECRET);
+    // Queued behind a turn still running: it hasn't started, so no note says how it ended.
+    expect(receivedView(message, run("queued"), env)).toMatchObject({
+      state: { word: "Queued" },
+      spoken: "Message from Otto: Please check the route Queued.",
+      back: null,
+    });
     expect(receivedView(message, run("completed"), env).back).toMatchObject({
       name: "Marlow",
       text: "This run has finished.",

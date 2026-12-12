@@ -598,7 +598,7 @@ export function ReceivedCardView({
           ) : (
             <SentItem sender={sender} verb="sent" at={message.timestamp} text={message.text} />
           )}
-          {state !== "working" && (
+          {state !== "queued" && state !== "working" && (
             <NoteItem lead={env.bot ? <Avatar bot={env.bot} /> : <span />} who={me}>
               <p className="exchange-note">{receivedNote(state, me, pending?.kind ?? null, run)}</p>
             </NoteItem>
