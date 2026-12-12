@@ -67,6 +67,8 @@ export type Runtime = {
   gateways: Gateways;
   session: BridgeSession;
   devGateway: DevGatewayHint | null;
+  /** The app was launched with a development gateway's address (`IosHost`). */
+  devGatewayLaunch?: true;
   /** Which runtime this is since the app started: the screens start over on another. */
   generation: number;
   /** The app runs on an engine (`engine.ts`): what only a gateway answers isn't shown. */
@@ -182,6 +184,7 @@ function createRuntime(
     createSetupSocket,
     gateways: gatewayStore,
     devGateway,
+    devGatewayLaunch,
     secrets,
     installedBefore,
     markInstalled,
@@ -352,6 +355,7 @@ function createRuntime(
     gateways,
     session,
     devGateway,
+    ...(devGatewayLaunch && { devGatewayLaunch }),
     ...(engine && { engine: true as const }),
     ...(engine &&
       joined && {
