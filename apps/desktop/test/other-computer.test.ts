@@ -273,26 +273,37 @@ describe("bots on another computer", () => {
     expect(await other.devices()).toHaveLength(1);
   });
 
-  it("says it can't reach the other engine while it is down, and reconnects by itself once it is back", async () => {
+  it("waits for the other engine while it is down, counting failed tries, and reconnects by itself once it is back", async () => {
     const local = await thisMac();
     const other = await otherComputer();
+    let clock = 1_000_000;
     const { runtime } = await app(
       local,
       sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox()),
+      () => clock,
     );
     expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
     await connectedTo(runtime, "studio");
+    expect(runtime.client.state.connection.wait).toBeUndefined();
+    clock += 60_000;
     await other.owner.stop();
     await other.engine.close();
-    await until(
+    // The drop starts a wait of its own; each try by itself that fails is counted in it.
+    const dropped = await until(
       runtime.client.store,
       (state) =>
-        state.connection.status === "reconnecting" && state.connection.otherComputer?.current,
+        state.connection.status === "reconnecting" &&
+        state.connection.otherComputer?.current &&
+        state.connection,
     );
-    expect(runtime.client.state.connection.computer).toBe("studio");
+    expect(dropped.computer).toBe("studio");
+    expect(dropped.wait).toEqual({ since: clock, failed: 0 });
+    await until(runtime.client.store, (state) => state.connection.wait?.failed === 2);
+    expect(runtime.client.state.connection.wait?.since).toBe(clock);
     const back = await otherComputer(other.home, other.engine.port);
     expect(back.host).toBe(other.host);
     await connectedTo(runtime, "studio");
+    expect(runtime.client.state.connection.wait).toBeUndefined();
   });
 
   it("says this Mac is no longer let in when the other engine revokes it, and the way back drops it", async () => {

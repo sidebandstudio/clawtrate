@@ -8,6 +8,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import type { EngineSocket } from "@clawtrate/engine-client";
 import { tempDir } from "../../../../test/temp-dir.ts";
+import { throughSocket } from "../../src/host/machine-socket.ts";
 import { sealedMachineStore, withMachines, type MachineStore } from "../../src/host/machines.ts";
 import { withOtherComputer, sealedComputerStore } from "../../src/host/other-computer.ts";
 import { startHostRuntime } from "../../src/host/runtime.ts";
@@ -74,6 +75,7 @@ async function app(
   transport: ReturnType<typeof boxTransport>["transport"],
   store: MachineStore,
   retryFirstMs = 60_000,
+  open?: (socketPath: string, url: string) => EngineSocket,
 ) {
   const computers = await withOtherComputer({
     local,
@@ -89,10 +91,39 @@ async function app(
     deviceName: "Studio Mac",
     revokeWaitMs: 2_000,
     retryFirstMs,
+    ...(open ? { open } : {}),
   });
   onTestFinished(() => runtime.close());
   return runtime;
 }
+
+/** The machine's sockets, each frame after the welcome held until `list` settles: a late bot list. */
+const lateList =
+  (list: Promise<void>) =>
+  (socketPath: string, url: string): EngineSocket => {
+    const inner = throughSocket(socketPath, url);
+    let later = Promise.resolve();
+    const outer: EngineSocket = {
+      get readyState() {
+        return inner.readyState;
+      },
+      send: (data) => inner.send(data),
+      close: (code) => inner.close(code),
+      onopen: null,
+      onmessage: null,
+      onclose: null,
+      onerror: null,
+    };
+    inner.onopen = ((event: never) => outer.onopen?.(event)) as never;
+    inner.onclose = ((event: never) => outer.onclose?.(event)) as never;
+    inner.onerror = ((event: never) => outer.onerror?.(event)) as never;
+    inner.onmessage = ((event: { data: unknown }) => {
+      const welcome = (JSON.parse(String(event.data)) as { t?: string }).t === "welcome";
+      if (welcome) return outer.onmessage?.(event as never);
+      later = later.then(() => list).then(() => outer.onmessage?.(event as never));
+    }) as never;
+    return outer;
+  };
 
 const runOf = (state: ClawtrateState) => state.connection.machine?.run ?? null;
 const ended = (runtime: Awaited<ReturnType<typeof app>>) =>
@@ -321,6 +352,124 @@ describe("a machine reached over SSH", () => {
     await session.apply({ type: "retry" });
     await onMachine(runtime);
     expect(forwardsOf(fake)).toBe(2);
+  });
+
+  it("waits for a kept machine held at its start, never failing, until its bot list comes", async () => {
+    const { local, fake, path, runtime } = await inUse();
+    await runtime.close();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const since = Date.now();
+    const forward = Promise.withResolvers<void>();
+    const list = Promise.withResolvers<void>();
+    fake.say.hold = forward.promise;
+    const again = await app(
+      local,
+      fake.transport,
+      sealedMachineStore(path, fakeBox()),
+      60_000,
+      lateList(list.promise),
+    );
+    const seen = [again.client.state.connection];
+    again.client.store.subscribe(() => seen.push(again.client.state.connection));
+    expect(again.client.state.connection).toMatchObject({
+      status: "connecting",
+      wait: { since, failed: 0 },
+    });
+    // The first connection sits idle for 110 seconds, then the welcome, then the bot list.
+    vi.setSystemTime(since + 110_000);
+    await pause(50);
+    forward.resolve();
+    const { connection, discovery } = await onMachine(again);
+    expect(connection.wait).toBeUndefined();
+    expect(discovery.botsRead ?? null).toBeNull();
+    list.resolve();
+    await until(again.client.store, (state) => botNames(state).join() === "Ada");
+    for (const shown of seen) {
+      expect(shown.error).toBeNull();
+      expect(["connecting", "connected"]).toContain(shown.status);
+      if (shown.status !== "connected") expect(shown.wait).toEqual({ since, failed: 0 });
+    }
+  });
+
+  it("counts failed tries and says when the next is due; Try now runs one, and no second meanwhile", async () => {
+    const { fake, runtime } = await inUse({}, 10_000);
+    const session = runtime.session({});
+    onTestFinished(() => session.dispose());
+    fake.say.down = true;
+    await fake.drop();
+    const dropped = await until(
+      runtime.client.store,
+      (state) => state.connection.retryAt !== null && state.connection,
+    );
+    expect(dropped.wait?.failed).toBe(0);
+    expect(dropped.retryAt! - Date.now()).toBeGreaterThan(5_000);
+    await session.apply({ type: "retry" });
+    const failed = await until(
+      runtime.client.store,
+      (state) =>
+        state.connection.wait?.failed === 1 && state.connection.retryAt && state.connection,
+    );
+    // The next try by itself waits twice as long, in the same wait.
+    expect(failed.retryAt! - Date.now()).toBeGreaterThan(15_000);
+    expect(failed.wait?.since).toBe(dropped.wait?.since);
+    await session.apply({ type: "retry" });
+    await until(runtime.client.store, (state) => state.connection.wait?.failed === 2);
+    // A try under way: a second press starts nothing.
+    fake.say.down = false;
+    const held = Promise.withResolvers<void>();
+    fake.say.hold = held.promise;
+    const forwards = forwardsOf(fake);
+    await session.apply({ type: "retry" });
+    while (forwardsOf(fake) === forwards) await pause(10);
+    await session.apply({ type: "retry" });
+    await pause(100);
+    expect(forwardsOf(fake)).toBe(forwards + 1);
+    held.resolve();
+    const { connection } = await onMachine(runtime);
+    expect(connection.wait).toBeUndefined();
+    expect(forwardsOf(fake)).toBe(forwards + 1);
+  });
+
+  it("starts a new wait on each switch to the machine, and a late answer for the last changes nothing", async () => {
+    const { fake, runtime } = await inUse({}, 60_000);
+    const session = runtime.session({});
+    onTestFinished(() => session.dispose());
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => void vi.useRealTimers());
+    fake.say.down = true;
+    await fake.drop();
+    await session.apply({ type: "retry" });
+    const first = await until(
+      runtime.client.store,
+      (state) => state.connection.wait?.failed === 1 && state.connection.wait,
+    );
+    // A try under way when the app switches to this Mac: its answer comes after.
+    fake.say.down = false;
+    const late = Promise.withResolvers<void>();
+    fake.say.hold = late.promise;
+    const forwards = forwardsOf(fake);
+    await session.apply({ type: "retry" });
+    while (forwardsOf(fake) === forwards) await pause(10);
+    const switching = runtime.useMachine("this");
+    late.resolve();
+    await switching;
+    await pause(100);
+    const here = runtime.client.state.connection;
+    expect(here.otherComputer?.current ?? false).toBe(false);
+    expect(here.wait).toBeUndefined();
+    expect(keptOf(runtime)?.current).toBe(false);
+    // Back on the machine later: a wait of its own, from then, with no failed try.
+    vi.setSystemTime(first.since + 300_000);
+    const next = Promise.withResolvers<void>();
+    fake.say.hold = next.promise;
+    await runtime.useMachine("machine");
+    expect(runtime.client.state.connection).toMatchObject({
+      status: "connecting",
+      wait: { since: first.since + 300_000, failed: 0 },
+    });
+    next.resolve();
+    await onMachine(runtime);
   });
 
   it("stops reconnecting once that engine ended this device's session, and says it isn't connected", async () => {
