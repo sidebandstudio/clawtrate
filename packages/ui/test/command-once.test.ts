@@ -44,6 +44,17 @@ describe("a command's line names its program once", () => {
     expect(spoken(ran("echo echo"))).toBe("Ran echo echo, 0.6 seconds");
   });
 
+  it("leaves a refusal's reason whole, even when it starts with the program", () => {
+    const refused: ActionCall = {
+      ...ran("curl x"),
+      text: "",
+      details: { status: "forbidden", error: "curl is not on the allowlist" },
+    };
+    expect(lineOf(refused).outcome).toBe("refused");
+    expect(lineOf(refused).detail).toBe("curl is not on the allowlist");
+    expect(spoken(refused)).toContain("curl is not on the allowlist");
+  });
+
   it("with commands hidden, shows no command text, as before", () => {
     const c = ran("cat AGENTS.md");
     expect(shown(c, true)).toBe("Ran a command");

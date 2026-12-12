@@ -2190,7 +2190,9 @@ export function lineOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): Acti
   }
   // A command line that starts with its program names it once: "Ran cat AGENTS.md", not
   // "Ran cat cat AGENTS.md". A path, a wrapper or anything else before it keeps the whole line.
-  const head = mono && info.kind === "command" ? /^\s*(\S+)\s*([\s\S]*)$/.exec(detail) : null;
+  // Only the command line itself: a refusal's reason or a warning in its place is left whole.
+  const line = mono && info.kind === "command" && detail === str(call.args.command);
+  const head = line ? /^\s*(\S+)\s*([\s\S]*)$/.exec(detail) : null;
   const once = head !== null && object !== "" && head[1] === object;
   if (once) detail = head[2]!;
   const mark = stateMark(call, info, o);
