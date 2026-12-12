@@ -3427,16 +3427,17 @@ describe("the iOS app", () => {
           waitFor(task, 60_000),
           tap(task),
           waitFor({ id: "transcript" }, 60_000),
-          // At the largest size the row is taller than the room under the header: from the chat's
-          // end, its label is scrolled to, then drawn clear of "Jump to latest".
+          // At the largest size the chat opens on its first lines, and from its end the row is
+          // under the floating header, where Maestro still counts it in view: a slow, short drag
+          // down brings it clear.
           ...(largest
             ? [
                 { tapOn: { id: "jump-to-latest", optional: true } },
                 waitGone({ id: "jump-to-latest" }, 20_000),
-                scrollTo(label, "UP", TRANSCRIPT_SCROLL_MS),
-                { swipe: { start: "50%,60%", end: "50%,40%", duration: 1_000 } },
+                { swipe: { start: "50%,35%", end: "50%,60%", duration: 1_000 } },
                 still,
                 see(label),
+                see({ id: "messaged-first", text: lit(instruction) }),
               ]
             : [waitFor(card, 60_000), still]),
           // The chat is showing: the bot's reply is there, and no bubble of the person's.
