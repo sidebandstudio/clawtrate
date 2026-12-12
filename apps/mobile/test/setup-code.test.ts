@@ -120,10 +120,10 @@ describe("F-507 setup code entry", () => {
     // Reached, and closed before it answered: not a network to check (#2027).
     expect(setupCodeConnectionProblem("UNFINISHED")).toBe("unfinished");
     expect(codeProblemWords("unfinished")).toBe(
-      "This gateway was reached but didn't finish checking the code.",
+      "This gateway was reached but didn't finish checking the code. Make a new one on the gateway's computer.",
     );
     expect(codeProblemWords("unfinished", "studio.example")).toBe(
-      "studio.example was reached but didn't finish checking the code.",
+      "studio.example was reached but didn't finish checking the code. Make a new one on the gateway's computer.",
     );
     expect(setupCodeConnectionProblem("unexpected gateway reply")).toBe("failed");
   });

@@ -11,6 +11,8 @@ import {
 import type { EngineLink } from "./engine-link.ts";
 import { uprightFold, type WindowShape } from "./presentation/panes.ts";
 
+export const SETUP_CODE_PROOF_ARG = "ClawtrateSetupCodeProof";
+
 // The phone's UI contract for shared setup-code validation and redemption.
 export type SetupCodeSource = "scan" | "paste";
 

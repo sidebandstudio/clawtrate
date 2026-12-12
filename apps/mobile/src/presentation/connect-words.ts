@@ -86,7 +86,8 @@ export const SETUP_CODE_WORDS = {
     "pairing-appeared": "This iPhone already has a pairing for this gateway. The pairing was kept.",
     "pairing-ended": "The pairing request is no longer pending.",
     unreachable: "Could not reach this gateway from your iPhone.",
-    unfinished: "This gateway was reached but didn't finish checking the code.",
+    unfinished:
+      "This gateway was reached but didn't finish checking the code. Make a new one on the gateway's computer.",
     "too-old": "Update the gateway to use a setup code.",
     "join-dropped":
       "The connection dropped while joining, and a code works only once. Make a new one in Clawtrate on your computer.",
@@ -112,7 +113,8 @@ export const ENGINE_CODE_WORDS = {
   "code-refused":
     "This code couldn't be used. It may have been used already. Make a new one in Clawtrate on your computer.",
   unreachable: (host: string) => `Could not reach ${host} from your iPhone.`,
-  unfinished: (host: string) => `${host} was reached but didn't finish checking the code.`,
+  unfinished: (host: string) =>
+    `${host} was reached but didn't finish checking the code. Make a new one on the gateway's computer.`,
   /** The session the engine ended, where the connection's state shows. */
   ended: (computer: string) => `This iPhone is no longer connected to ${computer}.`,
   endedWhy:

@@ -142,6 +142,7 @@ import { REDACTED } from "../src/host/secrets.ts";
 import { TASKS_FAILED } from "../src/lists.ts";
 import { SAMPLE_REPLY } from "../src/sample-bots.ts";
 import { SAMPLE_ROW_PROOF_ARG } from "../src/sample-bot-data.ts";
+import { SETUP_CODE_PROOF_ARG } from "../src/setup-code.ts";
 import { CHAT_HEADER_FADE } from "../src/presentation/chat-header-layout.ts";
 import { LINK_WORDS } from "../src/markdown.ts";
 import { DARK, LIGHT, SIZE_TOKENS, TOUCH } from "../src/theme/tokens.ts";
@@ -1634,6 +1635,36 @@ describe("the iOS app", () => {
         firstCloser: null,
       });
       expect(target.requests).toHaveLength(0);
+    }
+  });
+
+  it("F-507: the unfinished setup screen asks for a new code", async () => {
+    const pictures = await shoot();
+    if (pictures) {
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      onTestFinished(() => {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      });
+    }
+    launch({ fresh: true, devGateway: gateway, args: [`-${SETUP_CODE_PROOF_ARG}`, "unfinished"] });
+    await steps("unfinished-code", [
+      waitFor({ id: "connect-error-message", text: lit(SETUP_CODE_WORDS.problems.unfinished) }),
+      see({ id: "try-again" }),
+      still,
+    ]);
+    if (pictures) {
+      await shoot(`setup-code-unfinished-${phonePosture}`, "dark");
+      if (canUnfold) {
+        try {
+          for (const posture of ["upright", "wide"] as const) {
+            await duoPosture(posture);
+            await pause(900);
+            await shoot(`setup-code-unfinished-${posture}`, "dark");
+          }
+        } finally {
+          await duoPosture("folded");
+        }
+      }
     }
   });
 

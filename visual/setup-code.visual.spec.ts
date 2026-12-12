@@ -1,7 +1,7 @@
 // F-508: a pasted setup code on the desktop (docs/design/setup.md §13), on the fixture with a
 // plainly made-up code. In dark, at 1440 px and the phone: the field with each line the host can
 // give, a code marked for full access and one whose address has
-// a port included, the connect under way, and a code the gateway refused. Then what a person meets: Connect waits for a code the host can use, Back and Escape
+// a port included, the connect under way, and a refused or unfinished check. Then what a person meets: Connect waits for a code the host can use, Back and Escape
 // return to the question, a refusal offers another code, Another computer offers no code, and what
 // was pasted is kept in no page storage. The pairing that waits for approval is the pairing
 // screen's own picture; the first screen with its link is `setup.visual.spec.ts`'s.
@@ -70,6 +70,16 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       );
       await settle(page);
       await expect(page).toHaveScreenshot(`setup-code-refused-dark-${size.name}.png`);
+    });
+
+    test("F-508: the gateway closes before it finishes checking the code", async ({ page }) => {
+      await pasteScreen(page, "unfinished");
+      await page.getByRole("button", { name: "Connect" }).click();
+      await expect(page.getByTestId("setup-code-failure")).toHaveText(
+        "gateway.example was reached but didn't finish checking the code. Make a new one on the gateway's computer.",
+      );
+      await settle(page);
+      await expect(page).toHaveScreenshot(`setup-code-unfinished-dark-${size.name}.png`);
     });
   });
 }

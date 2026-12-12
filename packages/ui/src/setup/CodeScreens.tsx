@@ -80,7 +80,7 @@ export function readLine(read: SetupCodeRead): string {
   }
 }
 
-/** Why a connect with the code ended, in one sentence. */
+/** Why a connect with the code ended, and what to do next. */
 export function failureLine(failure: SetupCodeFailure, host: string): string {
   switch (failure) {
     case "code-refused":
@@ -92,7 +92,7 @@ export function failureLine(failure: SetupCodeFailure, host: string): string {
     case "unreachable":
       return `Nothing answered at ${host}.`;
     case "unfinished":
-      return `${host} was reached but didn't finish checking the code.`;
+      return `${host} was reached but didn't finish checking the code. Make a new one on the gateway's computer.`;
     case "pairing-ended":
       return "This request is no longer pending.";
     case "too-old":
