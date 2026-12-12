@@ -9595,7 +9595,11 @@ describe("the iOS app", () => {
       await link.cut();
       await pause(3_000);
       await link.restore();
-      await until("the phone's new connection", async () => link.heads.length > connections, 120_000);
+      await until(
+        "the phone's new connection",
+        async () => link.heads.length > connections,
+        120_000,
+      );
       await steps("engine-new-bot-job-restored", [
         waitFor({ id: "bot-job-field", text: lit(draft) }, 120_000),
       ]);
