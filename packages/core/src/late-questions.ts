@@ -20,7 +20,7 @@
 // one call.
 
 import { sha256Hex, utf8Bytes } from "./bytes.ts";
-import { asRecord, type RawRecord } from "./mapping.ts";
+import { asRecord, isPersonsOwn, type RawRecord } from "./mapping.ts";
 import {
   isTerminal,
   type OutgoingMessage,
@@ -29,7 +29,7 @@ import {
   type Run,
   type Step,
 } from "./runs.ts";
-import type { TranscriptItem } from "./types.ts";
+import type { Transcript, TranscriptItem } from "./types.ts";
 
 /**
  * The id the gateway gives the question an `ask_user` call asks: `ask_` and
@@ -153,6 +153,8 @@ export function selectLateQuestions(input: {
   sessionKey: string;
   runs: Run[];
   items: TranscriptItem[];
+  /** Another bot's messages: never the person's last message. */
+  interSession: Transcript["interSession"];
   outbox: OutgoingMessage[];
   questions: QuestionCard[];
 }): LateQuestion[] {
@@ -163,7 +165,7 @@ export function selectLateQuestions(input: {
   let lastPerson = -1;
   input.items.forEach((item, index) => {
     itemAt.set(item.id, index);
-    if (item.role === "user") lastPerson = index;
+    if (isPersonsOwn(item, input.interSession)) lastPerson = index;
     if (item.role !== "assistant") return;
     for (const block of item.blocks) {
       if (block.kind !== "tool-call") continue;

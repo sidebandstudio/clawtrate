@@ -1,4 +1,5 @@
 import {
+  isPersonsOwn,
   isStopNow,
   jsonTextLength,
   MAX_MENU_QUERY_CHARS,
@@ -1193,7 +1194,7 @@ export function Composer({
       const last = (
         transcript?.outbox.filter((message) => !shelf.includes(message)).at(-1)?.text ??
         transcript?.items
-          .findLast((item) => item.role === "user")
+          .findLast((item) => isPersonsOwn(item, transcript.interSession))
           ?.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : []))
           .join("\n")
       )?.trim();
