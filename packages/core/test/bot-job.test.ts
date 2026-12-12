@@ -117,6 +117,42 @@ describe("F-627: a bot made with a job", () => {
     client.stop();
   });
 
+  it("F-676: a creation keeps the job its create sent, from Create through Finish (#2385)", async () => {
+    const { client, fake, accounts } = await accountsClient();
+    fake.failFileSet = null;
+    const set = fake.gateway.handlers["agents.files.set"]!;
+    fake.gateway.handlers["agents.files.set"] = (params) => {
+      if ((params as { name: string }).name === "AGENTS.md")
+        throw new GatewayError({ code: "UNAVAILABLE", message: "files unavailable" });
+      return set(params);
+    };
+    const made = client.createBot({ ...input, job: `  ${JOB}\n` });
+    await until(() => accounts().creation !== null);
+    expect(accounts().creation).toMatchObject({ job: JOB });
+    await made;
+    expect(accounts().creation).toMatchObject({ status: "partial", job: JOB });
+    fake.gateway.handlers["agents.files.set"] = set;
+    await client.finishBot("viral");
+    expect(accounts().creation).toMatchObject({ status: "created", job: JOB });
+    client.stop();
+  });
+
+  it("F-676: a retry after an answer in doubt keeps the job its first attempt sent (#2385)", async () => {
+    const { client, fake, accounts } = await accountsClient();
+    const create = fake.gateway.handlers["agents.create"]!;
+    fake.gateway.handlers["agents.create"] = () => {
+      throw new GatewayError({ code: "UNAVAILABLE", message: "gateway restarting" });
+    };
+    await expect(client.createBot({ ...input, job: JOB })).rejects.toThrow();
+    expect(accounts().creation).toMatchObject({ status: "failed", uncertain: true, job: JOB });
+    fake.gateway.handlers["agents.create"] = create;
+    // The retry sends the first attempt's plan, so the record names that job, not the one typed now.
+    await client.createBot({ ...input, job: "Sorts my photos by the day they were taken." });
+    expect(jobOf(fake.files.get("viral")!.get("AGENTS.md")!)).toBe(JOB);
+    expect(accounts().creation).toMatchObject({ status: "created", job: JOB });
+    client.stop();
+  });
+
   it("F-627: a read-back that differs is a refusal in plain words, never saved", async () => {
     const files = new Map([["AGENTS.md", TEMPLATE]]);
     let hash = 0;

@@ -171,6 +171,8 @@ export type Say = {
    * promise holds the default code until it settles.
    */
   phone?: Partial<Answer> | "wait" | "real" | Promise<void>;
+  /** Holds each forward until it settles, as a machine still starting holds the first connection. */
+  hold?: Promise<void>;
 };
 
 /** The box's Tailscale address for a phone, and the code its engine makes for one. */
@@ -315,6 +317,7 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
     },
     async forward() {
       calls.push("forward");
+      if (say.hold) await say.hold;
       if (say.down) return { state: "forward-failed", answer: answer({ code: 255 }) };
       const front = await socketInFront(box.engine.port);
       let end: (answer: Answer) => void = () => {};

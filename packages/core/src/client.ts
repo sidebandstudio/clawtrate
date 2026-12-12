@@ -1818,22 +1818,30 @@ export function defaultApprovalInstructions(url: string, requestId: string): App
   // request id (a setup connection keeps none), the gateway's pending-devices list.
   const where = `On the computer running OpenClaw, open ${pageAddress(url)}, go to Settings › Devices and approve this device. If that page asks to approve the browser first, or that computer has no browser,`;
   if (requestId === "")
-    return { command: "openclaw devices list", note: `${where} find it with this there instead.` };
+    return {
+      command: "openclaw devices list",
+      note: `${where} find it with this there instead.`,
+    };
   return {
     command: `openclaw devices approve ${requestId}`,
     note: `${where} run this there instead.`,
   };
 }
 
-/** OpenClaw's page on the gateway's own computer: the port is known only from a `ws://` address. */
+/**
+ * OpenClaw's page on the gateway's own computer. A secure address may name a
+ * proxy's port, so the note leaves room for a different port on that computer.
+ */
 function pageAddress(url: string): string {
   try {
     const parsed = new URL(url);
-    if (parsed.protocol === "ws:" && parsed.port) return `http://127.0.0.1:${parsed.port}`;
+    if (parsed.protocol === "ws:") return `http://127.0.0.1:${parsed.port || "80"}`;
+    if (parsed.protocol === "wss:")
+      return `http://127.0.0.1:${parsed.port || "443"} (or the gateway's own port, if it was set to another)`;
   } catch {
     // An address that doesn't parse names no port.
   }
-  return "OpenClaw's page (http://127.0.0.1 and the gateway's port)";
+  return "http://127.0.0.1:18789 (or the gateway's own port, if it was set to another)";
 }
 
 export class GatewayNotAllowedError extends Error {
@@ -14656,7 +14664,8 @@ export class ClawtrateClient {
           return;
         }
         if (status !== "pairing" && this.tokenGate?.generation === generation) {
-          // The setup connection ended before its hello: its code is forgotten and it stops.
+          // A socket can open before the code goes out. In that case, another address can
+          // still be tried safely. A gateway that received the code can close on its own limit (#2027).
           this.setupCode = null;
           this.setConnection({
             status: "error",
@@ -14664,11 +14673,18 @@ export class ClawtrateClient {
             ...(this.state.connection.error || this.attemptGreeted
               ? {}
               : {
-                  error: {
-                    code: "UNREACHABLE",
-                    message: `Nothing answered at ${hostOf(settings.url)}.`,
-                    hint: "Check that the gateway is running and that the address is right.",
-                  },
+                  error:
+                    context.socketOpened && context.connectRequestSent
+                      ? {
+                          code: "UNFINISHED",
+                          message: `${hostOf(settings.url)} was reached but didn't finish connecting.`,
+                          hint: "Try again. A busy gateway can take a while to answer.",
+                        }
+                      : {
+                          code: "UNREACHABLE",
+                          message: `Nothing answered at ${hostOf(settings.url)}.`,
+                          hint: "Check that the gateway is running and that the address is right.",
+                        },
                 }),
           });
           return;

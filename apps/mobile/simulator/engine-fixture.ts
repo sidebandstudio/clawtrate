@@ -901,10 +901,44 @@ export function engineBots(
   });
 }
 
+/** Removes the bots of these names, as `engineBots` frees a name: a check leaves none it made. */
+export function engineRemoveBots(url: string, credential: string, names: readonly string[]) {
+  return asOwner(url, credential, async (client, session) => {
+    await settled(client, "the engine's bots", (state) => state.discovery.status === "ready");
+    for (const name of names) await freeName(client, session, name);
+  });
+}
+
+/** The bot of this name as the engine keeps it, with its job: its `SOUL.md`, as the phone reads it. */
+export function engineBotNamed(url: string, credential: string, name: string) {
+  return asOwner(url, credential, async (client) => {
+    const { id } = await settled(client, `the bot named ${name}`, (state) =>
+      state.bots.find((bot) => bot.name === name),
+    );
+    const bot = client.bot(id)!;
+    const soul = (await client.read("bot.file", { botId: id, name: "SOUL.md" })) as {
+      text: string;
+    };
+    return {
+      id,
+      name: bot.name,
+      subscription: bot.subscription,
+      job: soul.text.replace(/\n$/, ""),
+    };
+  });
+}
+
 /** Adds a subscription of the bots' agent, at `home`, as the owner does on the computer. */
 export function engineSubscription(url: string, credential: string, name: string, home: string) {
   return asOwner(url, credential, (client) =>
     client.command("subscription.add", { agent: "codex", name, home }),
+  );
+}
+
+/** Removes a subscription a check added, moving any bot on it to its agent's default first. */
+export function engineRemoveSubscription(url: string, credential: string, subscriptionId: string) {
+  return asOwner(url, credential, (client) =>
+    client.command("subscription.remove", { subscriptionId, moveBotsTo: "codex" }),
   );
 }
 
@@ -946,6 +980,23 @@ export function engineCommand(
   payload: Record<string, unknown>,
 ) {
   return asOwner(url, credential, (client) => client.command(name, payload));
+}
+
+/** A run of a routine as the engine records it, with the turn it started while that is kept. */
+export interface EngineRoutineRun {
+  status: string;
+  reason: string | null;
+  taskId: string | null;
+  turn: { state: "running" | "done" | "failed" | "stopped" } | null;
+}
+
+/** A routine as the engine keeps it, and its runs, newest first, as its owner reads them. */
+export function engineRoutine(url: string, credential: string, checkInId: string) {
+  return asOwner(url, credential, async (client) => {
+    const routine = (await client.read("checkin.get", { checkInId })) as { enabled: boolean };
+    const page = await client.read("checkin.runs", { checkInId, limit: 20 });
+    return { routine, runs: (page as { runs: EngineRoutineRun[] }).runs };
+  });
 }
 
 /** Writes a new file in the bot's own folder, as the owner does on the computer. */

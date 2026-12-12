@@ -8,7 +8,7 @@ import { stopChild } from "../e2e/global-setup.ts";
 import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
 import { seedBot } from "./seed.ts";
 
-const CODEX = "Your ChatGPT plan, Through Codex on this computer.";
+const CODEX = "Your ChatGPT plan, Through Codex on this computer";
 const JOB = "Keeps my reading list.";
 
 test("Create and set up asks the new bot, in its main conversation, and the bot answers", async ({

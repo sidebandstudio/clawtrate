@@ -19,6 +19,12 @@ import { ChevronIcon, WarnIcon } from "./icons.tsx";
 import { versionLabel } from "./version-label.ts";
 import "./styles/updates.css";
 
+// In the composer's units (`file-limits.ts`), but nothing arrived reads 0.0 MB, never 1 KB. What
+// arrived rounds down and the size up, so a download short of its last bytes never reads as whole.
+// Tenths of a MB: a division by a power of two, so it is exact.
+const megabytes = (bytes: number, round: (tenths: number) => number) =>
+  `${(round((bytes * 10) / 1_048_576) / 10).toFixed(1)} MB`;
+
 const names = { stable: "Stable", nightly: "Beta" };
 const capabilities = {
   "development-build": "A development build. It doesn't update itself.",
@@ -131,7 +137,7 @@ function updateRow(
       if (state.received >= state.expected)
         return { line: `Checking the downloaded update for Clawtrate ${offered(state.version)}…` };
       return {
-        line: `Downloading Clawtrate ${offered(state.version)}… ${state.received.toLocaleString()} of ${state.expected.toLocaleString()} bytes`,
+        line: `Downloading Clawtrate ${offered(state.version)}… ${megabytes(state.received, Math.floor)} of ${megabytes(state.expected, Math.ceil)}`,
       };
     case "preparing":
       return { line: `Preparing Clawtrate ${offered(state.version)} for restart…` };

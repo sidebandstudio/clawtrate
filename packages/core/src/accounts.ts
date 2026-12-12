@@ -653,6 +653,8 @@ export type MissingStep =
 
 export type BotCreationState = {
   name: string;
+  /** The job its create sent, cleaned: what tells a starter's creation from another of its name. */
+  job?: string;
   /**
    * `partial`: the bot exists, and a later step did not land (`missing`); it is
    * finished by its id (`finishBot`), never by creating again.

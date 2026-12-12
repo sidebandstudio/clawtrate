@@ -23,6 +23,7 @@ import {
   EyeIcon,
   WarnIcon,
 } from "../icons.tsx";
+import { ApprovalNote } from "../ConnectScreen.tsx";
 import { CopyValue } from "../AccessBar.tsx";
 import { CommandText } from "../CommandText.tsx";
 
@@ -558,11 +559,13 @@ export function AdminBar({
         </p>
       )}
       {pending && upgrade.requestId && (
-        <div className="access-id">
-          <span className="mono">Request {upgrade.requestId.slice(0, 8)}</span>
-          <CopyValue value={upgrade.requestId} label="Copy request id" />
-          {upgrade.approveNote && <span>{upgrade.approveNote}</span>}
-        </div>
+        <>
+          <div className="access-id">
+            <span className="mono">Request {upgrade.requestId.slice(0, 8)}</span>
+            <CopyValue value={upgrade.requestId} label="Copy request id" />
+          </div>
+          <ApprovalNote note={upgrade.approveNote} command={upgrade.approveCommand} />
+        </>
       )}
     </section>
   );
