@@ -331,6 +331,22 @@ importers:
         specifier: 26.6.11
         version: 26.6.11
 
+  packages/push-sender:
+    dependencies:
+      '@clawtrate/core':
+        specifier: workspace:*
+        version: link:../core
+    devDependencies:
+      '@clawtrate/agents':
+        specifier: workspace:*
+        version: link:../agents
+      '@clawtrate/engine':
+        specifier: workspace:*
+        version: link:../engine
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
+
   packages/relay-protocol:
     dependencies:
       '@noble/ciphers':
