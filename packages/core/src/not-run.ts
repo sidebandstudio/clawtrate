@@ -7,7 +7,7 @@
 
 import { sha256Hex, utf8Bytes } from "./bytes.ts";
 import { cleanLine } from "./gateway-names.ts";
-import { asRecord, isPersonsOwn, rowSaysFailed, settingUpRun, stillSettingUp } from "./mapping.ts";
+import { asRecord, rowSaysFailed, settingUpRun, stillSettingUp } from "./mapping.ts";
 import type { OutgoingAttachment } from "./client.ts";
 import type { OutgoingMessage, Run } from "./runs.ts";
 import { attachmentsCut, MAX_ID_CHARS, wordsCut } from "./state-bounds.ts";
@@ -330,9 +330,7 @@ export function repeatedNotRun(
  */
 function keyedAnchor(run: Run, transcript: Transcript) {
   return run.anchorKeyed
-    ? transcript.items.find(
-        (item) => item.id === run.anchorItemId && isPersonsOwn(item, transcript.interSession),
-      )
+    ? transcript.items.find((item) => item.id === run.anchorItemId && item.role === "user")
     : undefined;
 }
 
