@@ -4395,6 +4395,29 @@ describe("the iOS app", () => {
           notSee({ id: "messaged-open" }),
         ]);
         await shoot("engine-messaged-gone", "dark");
+        // The same at the largest text size: the card's line that the task isn't listed, with Raw.
+        const notListed = { id: "messaged-not-listed" };
+        textSize("accessibility-extra-extra-extra-large");
+        launch({ engine: true });
+        await steps("engine-messaged-gone-ax5", [
+          ...toCard,
+          tap(card),
+          waitFor(notListed, 10_000),
+          { tapOn: { id: "jump-to-latest", optional: true } },
+          waitGone({ id: "jump-to-latest" }, 20_000),
+          {
+            scrollUntilVisible: {
+              element: notListed,
+              direction: "UP",
+              timeout: TRANSCRIPT_SCROLL_MS,
+              centerElement: true,
+            },
+          },
+          still,
+          notSee(line),
+          notSee({ id: "messaged-open" }),
+        ]);
+        await shoot("engine-messaged-gone-ax5", "dark");
       } finally {
         textSize("large");
         simctlOnce(["ui", env.device, "appearance", "light"]);
