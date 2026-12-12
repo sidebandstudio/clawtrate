@@ -6930,6 +6930,56 @@ describe("the iOS app", () => {
     },
   );
 
+  it(
+    "on the engine: F-011: on iPhone, the system asks for notifications at the first message sent, not at launch, and a second message asks nothing",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const [juniper] = await engineBots(engine.url, engine.credential, ["Juniper"]);
+      // The sender, standing in: whatever the Simulator registers is answered an address.
+      const sender = createServer((request, response) => {
+        request.resume();
+        request.on("end", () =>
+          response
+            .writeHead(200, { "content-type": "application/json" })
+            .end(JSON.stringify({ address: "address-1" })),
+        );
+      });
+      await new Promise<void>((resolve) => sender.listen(0, "127.0.0.1", resolve));
+      onTestFinished(() => new Promise<void>((resolve) => sender.close(() => resolve())));
+      const { port } = sender.address() as { port: number };
+      const asking = { text: ".*Would Like to Send You Notifications.*" };
+      // iOS keeps the answer until the app is deleted.
+      reinstall();
+      launch({ fresh: true, engine: true, push: `http://127.0.0.1:${port}` });
+      await steps("notifications-launch", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${juniper}` }, 60_000),
+        tap({ id: `bot-${juniper}` }),
+        waitFor({ id: "composer-field" }, 60_000),
+        notSee(asking),
+      ]);
+      await steps("notifications-first-send", [
+        typeInto("composer-field", "Water the beds"),
+        waitFor({ id: "send" }),
+        tap({ id: "send" }),
+        waitFor(asking, 30_000),
+      ]);
+      await shoot("notifications-ask");
+      await steps("notifications-allowed", [
+        tap({ text: "Allow" }),
+        waitGone(asking, 10_000),
+        waitFor(lit(ENGINE_REPLY), 120_000),
+        waitGone({ id: "stop" }, 60_000),
+        typeInto("composer-field", "And the roses?"),
+        tap({ id: "send" }),
+        waitFor({ text: ".*And the roses\\?.*" }, 30_000),
+        notSee(asking),
+      ]);
+    },
+  );
+
   /** Otto with two tasks and Pip with one, made on the engine, each task answered once. */
   const engineGarden = async () => {
     const engine = env.engine;
