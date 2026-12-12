@@ -239,7 +239,7 @@ export function transcriptOf(
     // The person's own queued message waits in the outbox, also while nothing runs in its task
     // (the engine's lanes are all busy), so Send now and Cancel stay within reach. A check-in's
     // waits there only while a turn runs. Another bot's never does: it is that bot's, in place.
-    const own = message.role === "person" && message.checkInId === null && message.fromBot === null;
+    const own = message.role === "person" && message.checkInId === null;
     if (from !== null) incoming.push(from);
     if (turn !== undefined && from === null && (running || own))
       outbox.push(outgoing(message, turn));
