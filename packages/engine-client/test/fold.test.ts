@@ -11,8 +11,10 @@ import {
   selectMessageCards,
 } from "@clawtrate/core";
 import {
+  MAX_MESSAGE_COMMAND_ID_CHARS,
   MAX_STARTED_TASK_ID_CHARS,
   type AgentRequest,
+  type Message,
   type ServerFrame,
   type StoredEvent,
   type WorkItem,
@@ -139,6 +141,79 @@ describe("the task record", () => {
       ["i3", undefined],
       ["i4", undefined],
     ]);
+  });
+
+  it("keeps the command a client's message was sent by, the same live as in a snapshot", () => {
+    const sent = (messageId: string, ordinal: number, more: Record<string, unknown> = {}) =>
+      event("message.sent", { messageId, role: "person", text: "Hi", ordinal, ...more });
+    const mine = sent("m1", 1, { byClient: true });
+    // Not a client's: a check-in's message keeps no command, though its event has one.
+    const routine = sent("m2", 2, { checkInId: "k1" });
+    const live = applyEvents(empty, [mine, routine]);
+    expect(live.messages.map((message) => [message.id, message.commandId])).toEqual([
+      ["m1", mine.commandId],
+      ["m2", null],
+    ]);
+    const snapshot = (messages: readonly unknown[]) =>
+      fromSnapshot({
+        t: "task.snapshot",
+        taskId: "t1",
+        sequence: routine.sequence,
+        task,
+        messages: messages as Message[],
+        turns: [],
+        items: [],
+        requests: [],
+        earlier: false,
+      });
+    expect(snapshot(live.messages).messages).toEqual(live.messages);
+  });
+
+  it("drops a message's command that is not one: too long, not text, or not sent", () => {
+    const atBound = "c".repeat(MAX_MESSAGE_COMMAND_ID_CHARS);
+    const tooLong = `${atBound}c`;
+    const sent = (messageId: string, commandId: string) => ({
+      ...event("message.sent", {
+        messageId,
+        role: "person",
+        text: "Hi",
+        ordinal: 1,
+        byClient: true,
+      }),
+      commandId,
+    });
+    expect(applyEvents(empty, [sent("m1", atBound)]).messages[0]?.commandId).toBe(atBound);
+    expect(applyEvents(empty, [sent("m1", tooLong)]).messages[0]?.commandId).toBeNull();
+
+    const row = applyEvents(empty, [sent("m1", "c1")]).messages[0]!;
+    const { commandId: _, ...older } = row;
+    const record = fromSnapshot({
+      t: "task.snapshot",
+      taskId: "t1",
+      sequence: 9,
+      task,
+      messages: [
+        row,
+        { ...row, id: "m2", ordinal: 2, commandId: atBound },
+        { ...row, id: "m3", ordinal: 3, commandId: tooLong },
+        { ...row, id: "m4", ordinal: 4, commandId: 7 as unknown as string },
+        // From an engine that sends none.
+        { ...older, id: "m5", ordinal: 5 } as Message,
+      ],
+      turns: [],
+      items: [],
+      requests: [],
+      earlier: false,
+    });
+    expect(record.messages.map((message) => message.commandId)).toEqual([
+      "c1",
+      atBound,
+      null,
+      null,
+      null,
+    ]);
+    // A row already right is the same row.
+    expect(record.messages[0]).toBe(row);
   });
 
   it("folds a queued message sent now: steered into the running turn, or its turn first", () => {
@@ -805,6 +880,7 @@ describe("who wrote a message", () => {
       checkInId: null,
       line: null,
       reactions: [],
+      commandId: null,
       createdAt: 1,
       ordinal: id === "m1" ? 1 : 2,
     });

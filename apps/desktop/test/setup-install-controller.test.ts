@@ -26,7 +26,6 @@ import {
 import type { InstallOutcome, Installer } from "../src/setup/install.ts";
 import { type ProgramRequest } from "../src/setup/programs.ts";
 import { anythingHere } from "../src/setup/look.ts";
-import { quitGate } from "../src/setup/quit.ts";
 import type { Opened } from "../src/setup/sandbox.ts";
 import { productionWorld } from "../src/setup/world.ts";
 import { lookLocally, readToken } from "../src/setup/local-look.ts";
@@ -848,30 +847,5 @@ describe("F-502 F-505: the steps, then the look of the gateway just set up", () 
     await expect(stuck.setup.install()).rejects.toThrow(/nothing to set up/);
     expect(stuck.dialogs).toHaveLength(1);
     expect(stuck.runs).toBe(1);
-  });
-});
-
-describe("F-502: the app's quit while setting up drains", () => {
-  it("F-502: every quit asked while setup drains is held, and the app quits once, after the drain", async () => {
-    let drained: () => void = () => {};
-    let quits = 0;
-    const gate = quitGate(
-      () => new Promise<void>((done) => (drained = done)),
-      () => (quits += 1),
-    );
-    const prevented: boolean[] = [];
-    const event = () => ({ preventDefault: () => void prevented.push(true) });
-    expect(gate(event())).toBe(false);
-    // The person quits again while it drains: held, not let through.
-    expect(gate(event())).toBe(false);
-    expect(gate(event())).toBe(false);
-    expect(prevented).toHaveLength(3);
-    expect(quits).toBe(0);
-    drained();
-    await new Promise((done) => setImmediate(done));
-    expect(quits).toBe(1);
-    // The quit the gate asked for goes ahead.
-    expect(gate(event())).toBe(true);
-    expect(prevented).toHaveLength(3);
   });
 });

@@ -14,14 +14,20 @@ import {
   type ClawtrateState,
   type Task,
 } from "@clawtrate/core";
-import { createEngineSession } from "@clawtrate/engine-client";
+import {
+  createEngineClient,
+  createEngineSession,
+  type EngineSocket,
+} from "@clawtrate/engine-client";
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
 import { act, create, type ReactTestRenderer, type TestRendererOptions } from "react-test-renderer";
 import { onTestFinished } from "vitest";
+import { WebSocket } from "ws";
 import {
   bot as makeBot,
   engine,
-  peer,
+  manualClock,
+  SECRET,
   until as reached,
   type Peer,
 } from "../../../../packages/engine-client/test/engine.ts";
@@ -67,8 +73,22 @@ class PhoneFiles extends AttachmentStore {
   }
 }
 
+/**
+ * What reaches the client from the engine, in the test's hands: while held, every frame waits, in
+ * order, until it is let go. `rewrite` changes what the client sends before it goes.
+ */
+export interface Held {
+  hold(): void;
+  /** Lets every waiting frame go, in order, and stops holding. */
+  release(): Promise<void>;
+  /** Lets waiting frames go one at a time, until `check` passes; the rest wait. */
+  releaseUntil(check: () => boolean): Promise<void>;
+  rewrite: ((frame: Record<string, unknown>) => void) | null;
+}
+
 export interface EngineChat {
   me: Peer;
+  held: Held;
   /** The engine's address, for another device on it. */
   address: string;
   session: ReturnType<typeof createEngineSession>;
@@ -87,6 +107,101 @@ export interface EngineChat {
 }
 
 /**
+ * A client of the engine at `address`, connected as its owner, as the engine harness's `peer` makes
+ * one, whose frames from the engine can be held (`Held`). Each frame is handed over on a turn of
+ * the event loop of its own, as `peer` hands them.
+ */
+async function heldPeer(address: string): Promise<{ me: Peer; held: Held }> {
+  const sockets: Peer["sockets"] = [];
+  const waiting: Array<() => void> = [];
+  let holding = false;
+  const held: Held = {
+    hold: () => void (holding = true),
+    async release() {
+      holding = false;
+      for (const go of waiting.splice(0)) go();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    },
+    async releaseUntil(check) {
+      while (!check()) {
+        const go = waiting.shift();
+        if (go === undefined) throw new Error("no frame was held to let go");
+        go();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    },
+    rewrite: null,
+  };
+  const clock = manualClock();
+  const client = createEngineClient({
+    credential: SECRET,
+    clock,
+    open(url) {
+      const socket = new WebSocket(url);
+      const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+      const opened = { socket, sent: [] as Record<string, unknown>[], closed };
+      sockets.push(opened);
+      const send = socket.send.bind(socket);
+      socket.send = ((data: string) => {
+        const frame = JSON.parse(data) as Record<string, unknown>;
+        held.rewrite?.(frame);
+        opened.sent.push(frame);
+        send(JSON.stringify(frame));
+      }) as typeof socket.send;
+      return handedOver(socket, (deliver, event) => {
+        if (holding && event === "onmessage") waiting.push(deliver);
+        else setImmediate(deliver);
+      });
+    },
+  });
+  onTestFinished(() => client.stop());
+  const session = createEngineSession(client);
+  await client.connect({ url: address });
+  const me: Peer = {
+    client,
+    session,
+    clock,
+    sockets,
+    cut: { after: null },
+    apply: (command) => session.apply(command),
+  };
+  return { me, held };
+}
+
+type Handler = ((event: unknown) => void) | null;
+const EVENTS = ["onopen", "onmessage", "onclose", "onerror"] as const;
+
+/** The socket as the client sees it, each event handed over when `schedule` says. */
+function handedOver(
+  socket: WebSocket,
+  schedule: (deliver: () => void, event: (typeof EVENTS)[number]) => void,
+): EngineSocket {
+  const handlers: Record<(typeof EVENTS)[number], Handler> = {
+    onopen: null,
+    onmessage: null,
+    onclose: null,
+    onerror: null,
+  };
+  for (const name of EVENTS) {
+    socket[name] = ((event: unknown) => schedule(() => handlers[name]?.(event), name)) as never;
+  }
+  const shown = {
+    get readyState() {
+      return socket.readyState;
+    },
+    send: (data: string) => socket.send(data),
+    close: (code?: number) => socket.close(code),
+  };
+  for (const name of EVENTS) {
+    Object.defineProperty(shown, name, {
+      get: () => handlers[name],
+      set: (handler: Handler) => (handlers[name] = handler),
+    });
+  }
+  return shown as unknown as EngineSocket;
+}
+
+/**
  * A task, made empty, of a bot named `name` on an engine whose agent plays one script of `turns`
  * for each message, its chat open. `agent` gives the scripted agent more of its options; a
  * `paced()` clock goes in as `agent.clock`.
@@ -96,7 +211,7 @@ export async function engineChat(
   options: { name?: string; agent?: AgentOptions; label?: string } = {},
 ): Promise<EngineChat> {
   const { address } = await engine(turns, options.agent ? { agent: options.agent } : {});
-  const me = await peer(address);
+  const { me, held } = await heldPeer(address);
   const botId = await makeBot(me, options.name ?? "Otto");
   const files = new PhoneFiles();
   const session = createEngineSession(me.client, { attachments: files });
@@ -115,6 +230,7 @@ export async function engineChat(
   onTestFinished(() => readOn.stop());
   return {
     me,
+    held,
     address,
     session,
     files,
