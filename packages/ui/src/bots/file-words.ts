@@ -87,8 +87,11 @@ export const INSTRUCTION_NAMES = {
   "SOUL.md": "Personality",
 } as const satisfies Record<InstructionName, string>;
 export type InstructionName = "AGENTS.md" | "SOUL.md";
-/** Behind the "i": the file that holds it, by its name, on purpose. */
-export const instructionFileLine = (name: InstructionName) =>
+/** What a person calls each of a bot's two memory files, as its Memory page does. */
+export const knowsHeading = (name: string) => `What ${name} knows about you`;
+export const remembersHeading = (name: string) => `What ${name} remembers`;
+/** Behind the "i", or one level down: the file that holds it, by its name, on purpose. */
+export const instructionFileLine = (name: string) =>
   `Kept in the bot's workspace as ${name}.`;
 export const SHOW = "Show";
 export const HIDE = "Hide";

@@ -16,6 +16,12 @@ import {
 import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { AccessibilityInfo, Pressable, RefreshControl, ScrollView, View } from "react-native";
 import { ClockRow, ScreenFrame, ScreenScrollHeader } from "../components/ScreenFrame.tsx";
+import {
+  INSTRUCTION_NAMES,
+  instructionFileLine,
+  knowsHeading,
+  remembersHeading,
+} from "../../../../packages/ui/src/bots/file-words.ts";
 import { levelWord } from "../../../../packages/ui/src/bots/words.ts";
 import { fullDate } from "../../../../packages/ui/src/format.ts";
 import { useKeyedRead, type Read } from "../../../../packages/ui/src/routines/read.ts";
@@ -439,14 +445,20 @@ export function BotProfile({
   const retryInstruction = (file: InstructionFile) =>
     file === "AGENTS.md" ? retryAgents : retrySoul;
   const close = () => (detail ? setDetail(null) : onBack());
+  const rootName = (path: string) =>
+    path === "USER.md" ? knowsHeading(name) : remembersHeading(name);
   const detailTitle =
     detail?.kind === "skill"
       ? skill
         ? cleanValue(skill.name)
         : "Skill"
       : detail?.kind === "memory"
-        ? clean(detail.path)
-        : detail?.name;
+        ? isRoot
+          ? rootName(detail.path)
+          : clean(detail.path)
+        : detail && INSTRUCTION_NAMES[detail.name];
+  const rootShown =
+    roots.status !== "ready" || roots.value.some(({ file, error }) => error || file?.hash);
   const content = { padding: S["space-4"], paddingBottom: S["space-8"], gap: S["space-4"] };
   const backTo = backLabel ?? `Back to ${name}'s tasks`;
   return (
@@ -549,46 +561,43 @@ export function BotProfile({
                         retry={retrySettings}
                         retryId="profile-effort-retry"
                       >
-                        {(value) => (
-                          <>
+                        {(value) => {
+                          const level = value.effort.text
+                            ? levelWord(cleanValue(value.effort))
+                            : "Not reported";
+                          return identityStamp && effortModel ? (
+                            <ProfileEffort
+                              key={JSON.stringify([settingsKey, effortModel])}
+                              bot={bot}
+                              shown={identityStamp}
+                              model={effortModel}
+                              effort={value.effort.cut ? null : value.effort.text}
+                              value={level}
+                              levels={
+                                details.status === "ready"
+                                  ? {
+                                      status: "ready",
+                                      value: [...new Set(details.value?.levels)],
+                                    }
+                                  : details
+                              }
+                              retry={retryDetails}
+                              save={effortSave.model === bot.model ? effortSave.save : IDLE_EFFORT}
+                              setSave={(save) => setEffortSave({ model: bot.model, save })}
+                              reread={() => {
+                                setEffortSaves((n) => n + 1);
+                                retrySettings();
+                              }}
+                            />
+                          ) : (
                             <NameValueRow
                               label="Effort"
                               labelProps={{ weight: "medium", accessibilityRole: "header" }}
-                              value={
-                                value.effort.text
-                                  ? levelWord(cleanValue(value.effort))
-                                  : "Not reported"
-                              }
+                              value={level}
                               valueProps={{ testID: "profile-effort-value" }}
                             />
-                            {identityStamp && effortModel && (
-                              <ProfileEffort
-                                key={JSON.stringify([settingsKey, effortModel])}
-                                bot={bot}
-                                shown={identityStamp}
-                                model={effortModel}
-                                effort={value.effort.cut ? null : value.effort.text}
-                                levels={
-                                  details.status === "ready"
-                                    ? {
-                                        status: "ready",
-                                        value: [...new Set(details.value?.levels)],
-                                      }
-                                    : details
-                                }
-                                retry={retryDetails}
-                                save={
-                                  effortSave.model === bot.model ? effortSave.save : IDLE_EFFORT
-                                }
-                                setSave={(save) => setEffortSave({ model: bot.model, save })}
-                                reread={() => {
-                                  setEffortSaves((n) => n + 1);
-                                  retrySettings();
-                                }}
-                              />
-                            )}
-                          </>
-                        )}
+                          );
+                        }}
                       </Result>
                     )}
                   </View>
@@ -630,16 +639,16 @@ export function BotProfile({
                       <Result
                         key={file}
                         result={instruction(file)}
-                        subject={file}
+                        subject={INSTRUCTION_NAMES[file].toLowerCase()}
                         retry={retryInstruction(file)}
                       >
                         {(value) =>
                           value === null ? (
-                            <Txt color="text-muted">No {file} file.</Txt>
+                            <Txt color="text-muted">{INSTRUCTION_NAMES[file]} isn't written.</Txt>
                           ) : (
                             <Row
                               id={`profile-${file}`}
-                              name={file}
+                              name={INSTRUCTION_NAMES[file]}
                               onPress={() => setDetail({ kind: "instruction", name: file })}
                             />
                           )
@@ -654,14 +663,15 @@ export function BotProfile({
                           error ? (
                             <Problem
                               key={path}
-                              text={`Couldn't load ${path}.`}
+                              text={`Couldn't load ${rootName(path).toLowerCase()}.`}
                               retry={retryRoots}
                             />
                           ) : (
                             file?.hash && (
                               <Row
                                 key={path}
-                                name={path}
+                                id={`profile-${path}`}
+                                name={rootName(path)}
                                 detail={fullDate(file.modifiedAt)}
                                 onPress={() => setDetail({ kind: "memory", path })}
                               />
@@ -679,7 +689,8 @@ export function BotProfile({
                               retry={retryMemory}
                             />
                           )}
-                          {!list.notesError && list.files.length === 0 && (
+                          {/* A memory file's row already says what it holds: one line, not two. */}
+                          {!list.notesError && list.files.length === 0 && !rootShown && (
                             <Txt color="text-muted">No notes yet</Txt>
                           )}
                           {list.files.map(({ path, modifiedAt }) => (
@@ -769,6 +780,13 @@ export function BotProfile({
                     <Txt color="text-muted">{notConnected(machine)}</Txt>
                   ) : (
                     <>
+                      {(detail.kind === "instruction" || isRoot) && (
+                        <Txt color="text-muted" testID="profile-file-name">
+                          {instructionFileLine(
+                            detail.kind === "instruction" ? detail.name : memoryPath!,
+                          )}
+                        </Txt>
+                      )}
                       {detail.kind === "instruction" && (
                         <Result
                           result={instruction(detail.name)}

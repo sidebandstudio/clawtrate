@@ -17,10 +17,9 @@ import {
   MemoryView,
   editDraft,
   NOTHING_SAVED,
-  knowsHeading,
   memoryInfo,
-  remembersHeading,
 } from "../src/memory/BotMemory.tsx";
+import { knowsHeading, remembersHeading } from "../src/bots/file-words.ts";
 import { USER_TEMPLATES } from "../../core/src/memory-items.ts";
 
 const NAME = "Otto";
