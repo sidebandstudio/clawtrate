@@ -7895,12 +7895,10 @@ describe("the iOS app", () => {
             waitFor({ id: `bot-tasks-${ada}` }, 20_000),
             tap({ id: "bot-name", text: "Ada" }),
             waitFor({ id: "bot-profile" }, 20_000),
-            // Below "What it's for" at the largest text size, so it is scrolled to.
-            scrollTo(
-              { id: "profile-model-value", text: lit("Codex's default") },
-              "DOWN",
-              SETTINGS_SCROLL_MS,
-            ),
+            // Below "What it's for" at the largest text size, so the row is scrolled to first; its
+            // value reads "Not reported" until the bot's settings arrive, so it is waited for there.
+            scrollTo({ id: "profile-model-value" }, "DOWN", SETTINGS_SCROLL_MS),
+            waitFor({ id: "profile-model-value", text: lit("Codex's default") }, 30_000),
             scrollTo(fast, "DOWN", SETTINGS_SCROLL_MS),
             still,
             waitFor({ ...fast, enabled: true }, 30_000),
