@@ -1023,6 +1023,11 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
     expect(all(drawn, "chat-header-overlay")).toHaveLength(0);
     expect(one(drawn, "title-pill", header).props.accessibilityLabel).toBe("Otto");
     expect(all(drawn, "task-line")).toHaveLength(0);
+    // The first message's stamp starts the transcript: no margin parts it from a message above.
+    const [first, ...later] = all(drawn, "stamp");
+    expect(first!.props.style).toContainEqual(expect.objectContaining({ marginTop: 0 }));
+    for (const stamp of later)
+      expect(stamp.props.style).toContainEqual(expect.objectContaining({ marginTop: 22 }));
     client.stop();
   });
 

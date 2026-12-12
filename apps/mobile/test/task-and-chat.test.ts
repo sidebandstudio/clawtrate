@@ -561,6 +561,8 @@ it.each([true, false])(
       const face = one(drawn, "chat-face").find((node) => String(node.type) === "Avatar");
       expect(face.props.size).toBe(empty ? 76 : 20);
       expect(one(drawn, "task-line").props.numberOfLines).toBe(empty ? 2 : 1);
+      // The compact header's own padding parts it from the transcript.
+      expect(one(drawn, "transcript").props.contentContainerStyle.paddingTop).toBe(empty ? 8 : 0);
     } finally {
       client.stop();
     }

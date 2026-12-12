@@ -127,6 +127,7 @@ import {
   displays,
   env,
   expectNoLogTokens,
+  frame,
   gatewayCall,
   holdUntilShown,
   infoPlist,
@@ -5544,9 +5545,11 @@ describe("the iOS app", () => {
       const small = history.get("title-pill")![0]!;
       expect(small.y2 - small.y1).toBeLessThan(TOUCH.avatarRow);
       expect(header.y2).toBeLessThanOrEqual(history.get("transcript")![0]!.y1 + 1);
-      const first = history.get("turn-user")![0]!;
-      const bottom = history.get("composer")![0]!.y2;
-      expect(first.y1).toBeLessThanOrEqual(bottom / 5);
+      // The first message sits in the top fifth of the whole screen, read from a screenshot.
+      const shot = frame();
+      const scale = shot.width / (shot.pointsWide ?? header.x2);
+      const tall = shot.data.length / 4 / shot.width / scale;
+      expect(history.get("turn-user")![0]!.y1).toBeLessThanOrEqual(tall / 5);
     },
   );
 
