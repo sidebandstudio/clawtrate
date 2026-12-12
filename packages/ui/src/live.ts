@@ -4,6 +4,7 @@
 // (docs/design/conversation.md, sections 4, 5, 15, 16 and 17).
 
 import {
+  newTaskMade,
   neverRan,
   neverStarted,
   notRunCause,
@@ -270,6 +271,25 @@ export function statusLineFor(
   const minutes = options.nothingNewFor ?? null;
   if (minutes !== null && canGoQuiet(run, transcript)) view.nothingNew = nothingNewWords(minutes);
   return view;
+}
+
+/**
+ * What a Start as new task whose answer never came says, once, in the conversation it was sent
+ * from, with no Try again: the message may be in a task already. Whether its task was made comes
+ * from the error's own field (`newTaskMade`), never from its words.
+ */
+export function unconfirmedNewTask(
+  error: unknown,
+  bot: string,
+): { title: string; reason: string; wrap: true } {
+  // Where to check is the point of it: it is said in full, never cut.
+  return {
+    title: "Couldn't confirm your message was sent.",
+    reason: newTaskMade(error)
+      ? "Check the new task before sending again."
+      : `Check ${bot}'s tasks before sending again.`,
+    wrap: true,
+  };
 }
 
 /**

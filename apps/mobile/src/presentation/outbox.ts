@@ -170,6 +170,8 @@ function drawnRow(
         : row;
     case "awaiting-access":
     case "sending":
+      // Only one that waits for the connection: one the engine never answered is not sent again.
+      if (message.unanswered) return row;
       return { ...row, caption: connected ? W.sending : W.reconnect };
     case "checking":
       return { ...row, caption: W.checking };
@@ -378,7 +380,9 @@ export function withOutgoing(
       ]);
       continue;
     }
-    if (message.mode === "steer" && (owner === active?.id || live.has(owner))) {
+    // One on its way to wait behind the run: after it, beside its line, as the desktop's foot.
+    if (message.mode === "queue" && message.status === "sending" && active) last.push(row(message));
+    else if (message.mode === "steer" && (owner === active?.id || live.has(owner))) {
       const at = owner === active?.id ? undefined : live.get(owner);
       if (at === undefined || at >= end) last.push(row(message));
       else put(after, at, message);

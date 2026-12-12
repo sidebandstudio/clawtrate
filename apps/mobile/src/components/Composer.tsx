@@ -42,6 +42,7 @@ import {
   sameStamp,
   threadMentionRows,
   THREAD_LINK_WORDS,
+  unansweredSend,
   withThreadLinks,
   type Bot,
   type ConnectionState,
@@ -71,7 +72,7 @@ import {
   type AccessibilityActionInfo,
 } from "react-native";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
-import { currentRun, sendName } from "../../../../packages/ui/src/live.ts";
+import { currentRun, sendName, unconfirmedNewTask } from "../../../../packages/ui/src/live.ts";
 import {
   chosenText,
   leadingCommand,
@@ -187,6 +188,9 @@ export const TASK_LINKS_OFFLINE = "Tasks go with a message once you reconnect.";
 /** The chips' tasks a send links, only when there are any: a send without chips is unchanged. */
 const linksOf = (linkKeys: string[]) => (linkKeys.length > 0 ? { linkKeys } : {});
 
+/** What the composer says above its field of a send or a Stop that didn't go as asked. */
+export type ComposerNotice = { title: string; reason: string };
+
 export function Composer({
   bot,
   taskKey,
@@ -204,6 +208,7 @@ export function Composer({
   outside,
   replyPreview,
   fieldLines,
+  notice: keptNotice,
   onSent,
   onCreated,
   onStarted,
@@ -245,6 +250,11 @@ export function Composer({
   replyPreview?: ReactNode;
   /** How many draft lines can fit before the field itself should scroll. */
   fieldLines?: number | undefined;
+  /**
+   * The notice, held by the screen: it outlives the composer while the connection is down, when a
+   * lost answer ends.
+   */
+  notice?: [ComposerNotice | null, (notice: ComposerNotice | null) => void];
 }) {
   const { client, send, redact, readOn, drafts, attached, sample } = useRuntime();
   const links = useContext(ThreadLinksContext);
@@ -266,7 +276,8 @@ export function Composer({
   const chipShown = visibleChip && scrubbedRow(visibleChip, redact);
   const setText = (next: string) => drafts.set(draftKey, next);
   const [focused, setFocused] = useState(false);
-  const [notice, setNotice] = useState<{ title: string; reason: string } | null>(null);
+  const ownNotice = useState<ComposerNotice | null>(null);
+  const [notice, setNotice] = keptNotice ?? ownNotice;
   // One send at a time: while one is handed over, another press does nothing.
   const sending = useRef(false);
   // A Send pressed while it waits (`wait`): where, and the words and files it was pressed for.
@@ -671,9 +682,12 @@ export function Composer({
         onCreated?.(key);
       }
     } catch (error) {
+      // Sent, and no answer came: it stays in the chat, on its way, and isn't given back to be
+      // sent twice.
+      if (unansweredSend(error)) held.release();
       // A creation core keeps says itself what became of it, with its ways on (`NewTask`); one
       // that Use another gateway overtook brings nothing back.
-      if (!held.tracked() && !(error instanceof Forgotten)) {
+      else if (!held.tracked() && !(error instanceof Forgotten)) {
         // The words come back first in the field, with their chip, in the same store change.
         held.back();
         setNotice({
@@ -768,8 +782,13 @@ export function Composer({
             each.label === null,
         );
       if (refused) void send({ type: "dismissCreation", creationId: refused.id }).catch(() => {});
+      // Sent, and no answer came: the new task may hold it, so it isn't given back to go twice.
+      if (unansweredSend(error)) {
+        held.release();
+        setNotice(unconfirmedNewTask(error, bot.name));
+      }
       // Not asked of the gateway: back first in the field. Refused, they already are.
-      if (!held.tracked()) {
+      else if (!held.tracked()) {
         held.back();
         setNotice({ title: M.notStarted, reason: refusalWords(error, redact) });
       } else {
@@ -818,7 +837,7 @@ export function Composer({
     };
     settle();
     return client.store.subscribe(settle);
-  }, [checking, client, send, redact, onStarted]);
+  }, [checking, client, send, redact, onStarted, setNotice]);
 
   // The send menu (conversation.md, section 15): a task's alone, since a new task's first message
   // is what makes it. Its sheet is this composer's own, and goes with it.

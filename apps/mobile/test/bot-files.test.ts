@@ -313,6 +313,7 @@ describe("F-115: a bot's file among the iPhone chat's rows", () => {
         status: "ready",
         items,
         runs: [],
+        outbox: [],
         interSession: [],
         hasMore: false,
       }) as unknown as Parameters<typeof chatRows>[1];

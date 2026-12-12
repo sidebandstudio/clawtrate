@@ -73,17 +73,26 @@ class PhoneFiles extends AttachmentStore {
   }
 }
 
+type Frame = Record<string, unknown>;
+
 /**
- * What reaches the client from the engine, in the test's hands: while held, every frame waits, in
- * order, until it is let go. `rewrite` changes what the client sends before it goes.
+ * What reaches the client from the engine, in the test's hands: while held, every frame waits, or
+ * each `which` picks, in order, until it is let go. `rewrite` changes what the client sends before
+ * it goes.
  */
 export interface Held {
-  hold(): void;
+  hold(which?: (frame: Frame) => boolean): void;
   /** Lets every waiting frame go, in order, and stops holding. */
   release(): Promise<void>;
   /** Lets waiting frames go one at a time, until `check` passes; the rest wait. */
   releaseUntil(check: () => boolean): Promise<void>;
-  rewrite: ((frame: Record<string, unknown>) => void) | null;
+  /** Lets go the waiting frames `which` picks, in order; the rest wait. */
+  let(which: (frame: Frame) => boolean): Promise<void>;
+  /** The frames waiting now. */
+  waiting(): Frame[];
+  /** Throws every waiting frame away, as a dropped connection loses them. */
+  drop(): void;
+  rewrite: ((frame: Frame) => void) | null;
 }
 
 export interface EngineChat {
@@ -113,23 +122,32 @@ export interface EngineChat {
  */
 async function heldPeer(address: string): Promise<{ me: Peer; held: Held }> {
   const sockets: Peer["sockets"] = [];
-  const waiting: Array<() => void> = [];
-  let holding = false;
+  let waiting: Array<{ frame: Frame; go: () => void }> = [];
+  let holding: ((frame: Frame) => boolean) | null = null;
+  const turn = () => new Promise((resolve) => setTimeout(resolve, 20));
   const held: Held = {
-    hold: () => void (holding = true),
+    hold: (which = () => true) => void (holding = which),
     async release() {
-      holding = false;
-      for (const go of waiting.splice(0)) go();
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      holding = null;
+      for (const { go } of waiting.splice(0)) go();
+      await turn();
     },
     async releaseUntil(check) {
       while (!check()) {
-        const go = waiting.shift();
-        if (go === undefined) throw new Error("no frame was held to let go");
-        go();
-        await new Promise((resolve) => setTimeout(resolve, 20));
+        const next = waiting.shift();
+        if (next === undefined) throw new Error("no frame was held to let go");
+        next.go();
+        await turn();
       }
     },
+    async let(which) {
+      const these = waiting.filter(({ frame }) => which(frame));
+      waiting = waiting.filter((each) => !these.includes(each));
+      for (const { go } of these) go();
+      await turn();
+    },
+    waiting: () => waiting.map(({ frame }) => frame),
+    drop: () => void (waiting = []),
     rewrite: null,
   };
   const clock = manualClock();
@@ -143,13 +161,17 @@ async function heldPeer(address: string): Promise<{ me: Peer; held: Held }> {
       sockets.push(opened);
       const send = socket.send.bind(socket);
       socket.send = ((data: string) => {
-        const frame = JSON.parse(data) as Record<string, unknown>;
+        const frame = JSON.parse(data) as Frame;
         held.rewrite?.(frame);
         opened.sent.push(frame);
         send(JSON.stringify(frame));
       }) as typeof socket.send;
-      return handedOver(socket, (deliver, event) => {
-        if (holding && event === "onmessage") waiting.push(deliver);
+      return handedOver(socket, (deliver, event, raw) => {
+        const frame =
+          event === "onmessage"
+            ? (JSON.parse(String((raw as { data: unknown }).data)) as Frame)
+            : null;
+        if (frame && holding?.(frame)) waiting.push({ frame, go: deliver });
         else setImmediate(deliver);
       });
     },
@@ -163,6 +185,8 @@ async function heldPeer(address: string): Promise<{ me: Peer; held: Held }> {
     clock,
     sockets,
     cut: { after: null },
+    // This client's frames are held by `held`, not by the harness's own hold.
+    hold: { when: null, frames: [] },
     apply: (command) => session.apply(command),
   };
   return { me, held };
@@ -174,7 +198,7 @@ const EVENTS = ["onopen", "onmessage", "onclose", "onerror"] as const;
 /** The socket as the client sees it, each event handed over when `schedule` says. */
 function handedOver(
   socket: WebSocket,
-  schedule: (deliver: () => void, event: (typeof EVENTS)[number]) => void,
+  schedule: (deliver: () => void, event: (typeof EVENTS)[number], raw: unknown) => void,
 ): EngineSocket {
   const handlers: Record<(typeof EVENTS)[number], Handler> = {
     onopen: null,
@@ -183,7 +207,8 @@ function handedOver(
     onerror: null,
   };
   for (const name of EVENTS) {
-    socket[name] = ((event: unknown) => schedule(() => handlers[name]?.(event), name)) as never;
+    socket[name] = ((event: unknown) =>
+      schedule(() => handlers[name]?.(event), name, event)) as never;
   }
   const shown = {
     get readyState() {
