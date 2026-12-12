@@ -83,6 +83,7 @@ import {
   heldByEngine,
   earlierPlace,
   historyEnding,
+  queuedRowAfter,
   lifecycleWords,
   outgoingBubbles,
   resentCopies,
@@ -1232,6 +1233,12 @@ export function buildLive(
     );
   }
 
+  // The live run's block and its status line end its own turn, above the rows queued behind it
+  // (#2485): not in the foot, under them.
+  const liveRun = active ?? options.leaving?.run;
+  const queuedAt = liveRun ? queuedRowAfter(liveRun, transcript) : null;
+  const liveBlock: ReactNode[] = [];
+
   const engineRuns: Run[] = [];
   for (const run of footRuns) {
     // Where the run's block is drawn, whole, when it is not the foot's (`earlierPlace`, #1373).
@@ -1291,16 +1298,18 @@ export function buildLive(
       // under its own rows, in one piece.
       endingsBefore.set(to, [...(endingsBefore.get(to) ?? []), ...foot.splice(start)]);
     }
+    if (run === active && queuedAt !== null) liveBlock.push(...foot.splice(start));
   }
   for (const message of outgoingBubbles(transcript)) bubble(message.id);
 
+  const statusRows = queuedAt === null ? foot : liveBlock;
   let status: StatusLineView | null = null;
   if (active) {
     status = statusLineFor(active, transcript, options);
     const running = status.callId;
     // The gateway reports a wait this tier is not sent: say so, and how to see it.
     if (active.state === "waiting" && !options.interactive) {
-      foot.push(
+      statusRows.push(
         <div className="turn-note" data-testid="read-only-wait" key={`wait-${active.id}`}>
           <span className="glyph" data-state="blocked" aria-hidden="true" />
           <p>
@@ -1311,7 +1320,7 @@ export function buildLive(
       );
     }
     signature.push(status.phrase, status.thought ?? "");
-    foot.push(
+    statusRows.push(
       <StatusLine
         key={`status-${active.id}`}
         bot={bot}
@@ -1321,7 +1330,7 @@ export function buildLive(
       />,
     );
   } else if (options.leaving) {
-    foot.push(
+    statusRows.push(
       <LeavingStatusLine
         key={options.leaving.key}
         bot={bot}
@@ -1330,6 +1339,9 @@ export function buildLive(
       />,
     );
   }
+
+  if (queuedAt !== null)
+    endingsBefore.set(queuedAt, [...(endingsBefore.get(queuedAt) ?? []), ...liveBlock]);
 
   const needsYou = oldestPending(transcript, options.may) !== null;
   return {
