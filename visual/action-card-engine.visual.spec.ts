@@ -25,6 +25,7 @@ const message = (fields: Partial<Message> & Pick<Message, "id" | "role" | "text"
   status: "whole",
   turnId: null,
   fromBot: null,
+  commandId: null,
   file: null,
   files: [],
   links: [],

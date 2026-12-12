@@ -138,9 +138,9 @@ describe("one copy of a turn's reply at every update on the engine, from its fir
     const stopped = ended(updates, "stopped");
     expect(stopped.length).toBeGreaterThanOrEqual(1);
     for (const update of stopped) {
-      expect(kinds(update)).toEqual(["stamp", "user", "question", "bot", "note", "ending"]);
-      expect(update.rows[4]).toMatchObject({ text: "Incomplete" });
-      expect(update.rows[5]).toMatchObject({ text: expect.stringMatching(/^Stopped after /) });
+      // Its stop's note alone says the reply was cut off (#2430).
+      expect(kinds(update)).toEqual(["stamp", "user", "question", "bot", "ending"]);
+      expect(update.rows[4]).toMatchObject({ text: expect.stringMatching(/^Stopped after /) });
     }
   });
 

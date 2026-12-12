@@ -149,7 +149,7 @@ export function OutgoingBubble({
 /**
  * A run's reply while the engine holds it: while it is written, three dots in its place, its words
  * kept until the gateway reports it complete; then the whole reply takes the dots' place. A reply
- * cut off by a stop or a failure keeps its text and is captioned "Incomplete".
+ * cut off keeps its text. A failure's is captioned "Incomplete"; a stop's note says it for a stop.
  */
 export function RunReply({ run }: { run: Run }) {
   if (!run.text || echoesRunError(run.text, run)) return null;
