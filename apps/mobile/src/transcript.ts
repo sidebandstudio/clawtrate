@@ -16,8 +16,8 @@
 // A message the engine cut or the gateway truncated, and
 // earlier messages not loaded, are said. How a run ended goes under its last steer, before the next
 // turn, once history holds the run and its steers (presentation/endings.ts). A failed run's row
-// that only repeats its error is left to its card. A reply a stop or a failure cut off says
-// "Incomplete". Each
+// that only repeats its error is left to its card. A reply a failure cut off says "Incomplete"; one
+// a stop cut off is left to the stop's note. Each
 // item's rows are kept while it and what they're read from stay the same (`itemRows`), so a draw
 // while a reply streams reads only what changed. Pure, so the unit tests cover it.
 
@@ -745,7 +745,7 @@ export function chatRows(
       ...(streaming ? { streaming: true as const } : {}),
       ...(run.cut?.includes("text") ? { cut: "local" as const } : {}),
     });
-    // A reply a stop or a failure cut off keeps its text, and says so (F-433).
+    // A reply a stop or a failure cut off keeps its text, and says so once (F-433).
     if (replyCutOff(run))
       rows.push({ kind: "note", id: `incomplete:live:${run.id}`, text: ENDING_WORDS.incomplete });
   }

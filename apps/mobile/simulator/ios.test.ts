@@ -11245,7 +11245,7 @@ describe("the iOS app", () => {
     },
   );
   it(
-    "on the engine: F-095 F-433: on iPhone, the reply grows in its marked bubble, clears the marker when complete, and keeps interrupted text as Incomplete",
+    "on the engine: F-095 F-433: on iPhone, the reply grows in its marked bubble, clears the marker when complete, and keeps stopped text under its stop's note alone",
     { tags: ["engine"] },
     async () => {
       const { engine, bot, task, goOn } = await holdingBot("Hyssop", ENGINE_BRIEF);
@@ -11291,13 +11291,15 @@ describe("the iOS app", () => {
         notSee({ id: "incomplete" }),
         waitGone({ id: "running" }),
       ]);
-      // Stopped while it writes, the reply keeps what it wrote, marked Incomplete.
+      // Stopped while it writes, the reply keeps what it wrote, and the stop's note alone says it
+      // was cut off (#2430).
       await engineSend(engine.url, engine.credential, key, "Write the rest down");
       await steps("stream-before-stop", [waitFor({ ...marker, text: lit(HELD_FIRST) }, 90_000)]);
       await steps("stream-interrupted", [
         tap({ id: "stop" }),
-        waitFor({ id: "incomplete", text: "Incomplete" }, 60_000),
+        waitFor({ id: "stop-note" }, 60_000),
         see({ text: lit(HELD_FIRST) }),
+        notSee({ id: "incomplete" }),
         notSee(marker),
       ]);
     },

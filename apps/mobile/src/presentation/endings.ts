@@ -2,7 +2,7 @@
 // F-092 F-102 F-299 F-301 F-419 F-433), by the desktop's rules and in its words
 // (packages/ui/src/live.ts, LiveTurn.tsx): the stop's note, with what the gateway reported stopped
 // with the run; a finish that beat Stop; the failed turn's card, with what its Try again sends;
-// "Incomplete" under a reply a stop or a failure cut off; and the run line after everything the
+// "Incomplete" under a reply a failure cut off; and the run line after everything the
 // run put in the transcript. An end core reads as a quiet answer (`quietEnd`, #680) is a
 // completed run, so it has no failure card. A run's ending follows its last steer. While the engine
 // still holds the run or a joined steer, or no message anchors it, the ending is at the foot.

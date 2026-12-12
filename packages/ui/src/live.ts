@@ -31,6 +31,7 @@ import {
   canGoQuiet,
   cutRow,
   endingPlace,
+  stopNoteSaysCut,
   isActive,
   nothingNewWords,
   runningRunId,
@@ -768,9 +769,18 @@ export function heldByEngine(run: Run, transcript: Transcript): boolean {
   );
 }
 
-/** A reply the engine holds was cut off: not complete when its run stopped or failed. */
-export function replyCutOff(run: Pick<Run, "state" | "textComplete">): boolean {
-  return !run.textComplete && (run.state === "stopped" || run.state === "failed");
+/**
+ * A reply the engine holds was cut off, and no stop note says so: not complete when its run
+ * stopped or failed.
+ */
+export function replyCutOff(
+  run: Pick<Run, "state" | "textComplete" | "outcomeKnown" | "turnLimit">,
+): boolean {
+  return (
+    !run.textComplete &&
+    (run.state === "stopped" || run.state === "failed") &&
+    !stopNoteSaysCut(run)
+  );
 }
 
 /**

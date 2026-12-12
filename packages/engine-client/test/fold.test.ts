@@ -516,7 +516,7 @@ describe("a turn's reply", () => {
     expect(ended("failed").runs[0]?.textComplete).toBe(false);
   });
 
-  it("is drawn whole once its turn ends, marked Incomplete when it was cut short", () => {
+  it("is drawn whole once its turn ends, marked Incomplete when a failure cut it short; a stop's note says it for a stop (#2430)", () => {
     for (const status of ["finished", "stopped", "failed"] as const) {
       const transcript = ended(status);
       const run = transcript.runs[0]!;
@@ -524,7 +524,7 @@ describe("a turn's reply", () => {
       expect(transcript.live).toBeNull();
       expect(transcript.items.map((item) => item.id)).toEqual(["m1", "b1"]);
       expect(cutRow(run, transcript.items, null)).toEqual(
-        status === "finished" ? null : { kind: "incomplete", itemId: "b1" },
+        status === "failed" ? { kind: "incomplete", itemId: "b1" } : null,
       );
     }
   });
