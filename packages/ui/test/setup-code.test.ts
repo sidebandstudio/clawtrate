@@ -75,14 +75,14 @@ describe("F-508: where a setup code is offered", () => {
     ).not.toContain("Have a setup code?");
   });
 
-  it("the link is the first screen's only change, and Another computer doesn't change at all", () => {
+  it("the link is the first screen's only change, and the form Another computer opens doesn't change at all", () => {
     const without = { ...info, setup: { ...info.setup!, code: false } };
     const link = /<button[^>]*>Have a setup code\?<\/button>/;
     const first = flow("first");
     expect(link.test(first)).toBe(true);
     expect(first.replace(link, "")).toBe(flow("first", initialSetupState, without));
-    expect(flow("another")).toBe(flow("another", initialSetupState, without));
-    expect(flow("another")).not.toContain("setup code");
+    expect(flow("advanced")).toBe(flow("advanced", initialSetupState, without));
+    expect(flow("advanced")).not.toContain("setup code");
   });
 });
 

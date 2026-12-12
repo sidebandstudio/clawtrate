@@ -105,6 +105,8 @@ export * from "./setup.ts";
 export * from "./setup-code.ts";
 export * from "./bridge.ts";
 export * from "./connect-errors.ts";
+export const OPENCLAW_PROFILE_LINE =
+  "Add --profile <name> after openclaw if the gateway doesn't use the default profile.";
 export {
   AccessRequestError,
   ClawtrateClient,

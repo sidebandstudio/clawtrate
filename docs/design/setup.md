@@ -157,7 +157,7 @@ No new tokens.
 - "Where does OpenClaw run?" (17/500), the screen's heading.
 - One choice list with two rows, each opening the next screen (a chevron at its end):
   - "This computer", with "Clawtrate looks for OpenClaw here." under it.
-  - "Another computer", with "A computer you reach with SSH, such as a server or a desktop at home." under it.
+  - "Another computer", with "A server or a desktop at home, reached by its address and a token." under it. Until reaching it over SSH is built (section 5, #9), it opens the address-and-token form with the address empty, and no screen comes between. Once SSH is built, the line names SSH again.
 - Under the list, two quiet links on one line: "Have a setup code?" and "Advanced". "Advanced" opens the address-and-token form exactly as it was built (`connect.html`, F-493). In the packaged Mac app the form also shows `setup-effortless.md` §2's consent line above Connect for a `wss://` address that isn't loopback, where the first pairing asks for full control (F-522).
 - One hint (13, faint): "New to OpenClaw? Choose where it should run, and Clawtrate offers to set it up there." On Windows the hint is "New to OpenClaw? Choose Another computer to use or set up OpenClaw on a Mac or a Linux computer." (section 10).
 
