@@ -349,6 +349,8 @@ function inChat(raw: unknown, at: { height: number; offset: number }) {
   body.onLayout!(layout(100, at.height - 100));
   row.onLayout!(layout(1_270, 74));
   sendScroll(at.offset, at.height);
+  // The chat opened at its end, where each case puts the reader.
+  scrollToEnd.mockClear();
   return { scroll, row, event, sendScroll, resize, scrollTo, scrollToEnd, jumpShown };
 }
 

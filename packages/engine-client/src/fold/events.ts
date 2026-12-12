@@ -1,6 +1,7 @@
 // Each event the engine stores for a task, folded into the client's record of it as the engine's
 // own projector writes its rows.
 import {
+  MAX_MESSAGE_COMMAND_ID_CHARS,
   MAX_STARTED_TASK_ID_CHARS,
   type AgentRequest,
   type Message,
@@ -42,6 +43,12 @@ const startedTask = (value: unknown): Pick<WorkItem, "startedTaskId"> =>
   typeof value === "string" && value !== "" && value.length <= MAX_STARTED_TASK_ID_CHARS
     ? { startedTaskId: value }
     : {};
+
+/** A message's command id as the engine gave it; null for a value that is not one. */
+export const commandIdOf = (value: unknown): string | null =>
+  typeof value === "string" && value !== "" && value.length <= MAX_MESSAGE_COMMAND_ID_CHARS
+    ? value
+    : null;
 
 function queuedTurn(event: StoredEvent, id: string, messageId: string): Turn {
   // A steered message queued again may already have been given to the program.
@@ -140,6 +147,8 @@ export const PROJECT: Record<string, Projector> = {
           ? (payload.line as Message["line"])
           : null,
       reactions: [],
+      // As the engine keeps it: only a message a client sent has the command that sent it.
+      commandId: payload.byClient === true ? commandIdOf(event.commandId) : null,
       createdAt: event.occurredAt,
       ordinal: Number(payload.ordinal),
     };
@@ -177,6 +186,7 @@ export const PROJECT: Record<string, Projector> = {
       checkInId: null,
       line: null,
       reactions: [],
+      commandId: null,
       createdAt: event.occurredAt,
       ordinal: Number(payload.ordinal),
     };
@@ -219,6 +229,7 @@ export const PROJECT: Record<string, Projector> = {
         checkInId: null,
         line: null,
         reactions: [],
+        commandId: null,
         createdAt: Number(each.at),
         ordinal: Number(each.ordinal),
       };
@@ -391,6 +402,7 @@ export const PROJECT: Record<string, Projector> = {
       checkInId: known?.checkInId ?? null,
       line: known?.line ?? null,
       reactions: known?.reactions ?? [],
+      commandId: null,
       createdAt: known?.createdAt ?? event.occurredAt,
       ordinal: known?.ordinal ?? Number(payload.ordinal),
     };

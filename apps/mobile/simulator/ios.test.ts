@@ -13,14 +13,12 @@ import { join } from "node:path";
 import {
   AVATAR_BALL,
   AVATAR_COLORS,
-  contentText,
   choiceFromPicture,
   FAST_MODE_COST,
   noFastModeWords,
   SHELLFOLK_CREAM,
   avatarScene,
   avatarVariation,
-  botMainConversationKey,
   defaultAvatar,
   firstChoice,
   INTERACTIVE_SCOPES,
@@ -36,9 +34,8 @@ import {
   MAX_TEXT_BLOCK_CHARS,
   splitDrafts,
   parseSidebar,
+  parseThreadLinkMarkdown,
   SIDEBAR_PREF_KEY,
-  taskLinkMarkdown,
-  threadLinkHref,
   threadLinkMarkdown,
   THREAD_LINK_PREFIX,
   THREAD_LINK_WORDS,
@@ -230,12 +227,14 @@ import {
   engineLateReply,
   engineLink,
   engineMadeLines,
+  engineMessages,
   engineMessagedBot,
   ENGINE_PASSED,
   ENGINE_MADE,
   ENGINE_RENAMED,
   enginePicture,
   engineReactions,
+  engineIdOf,
   engineRemoveBots,
   engineRemoveSubscription,
   engineRequests,
@@ -3290,6 +3289,125 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: a routine's message: on iPhone, a routine's Run now shows its instruction in the task it started as the Routine row, with no avatar and no bubble of yours, at both text sizes",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Samphire"]));
+      const [samphire] = await engineBots(url, credential, ["Samphire"]);
+      const name = "Rain gauge routine";
+      const instruction = "Read the rain gauge and note the level.";
+      // Every hour from now: its first run is an hour away, long after the check has ended.
+      const { made } = await engineCommand(url, credential, "checkin.create", {
+        botId: samphire,
+        name,
+        text: instruction,
+        schedule: { kind: "every", ms: 3_600_000, anchor: Date.now() },
+        target: "new-task",
+      });
+      const id = made[0]!;
+      onTestFinished(async () => {
+        await engineCommand(url, credential, "checkin.remove", { checkInId: id });
+      });
+      const routineRow = {
+        id: `routine-${lit(id)}`,
+        text: `${lit(name)}, Every hour, Next run, .+`,
+      };
+      // The task's run has ended: the state the row says after the instruction.
+      const card = { id: "messaged-toggle", text: lit(`Routine: ${instruction} Completed.`) };
+      const label = { id: "messaged-who", text: "Routine" };
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-routine-row-run", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `bot-${samphire}` }, 60_000),
+          ...openBotTasks(samphire!),
+          scrollTo({ id: "bot-routines" }, "DOWN"),
+          tap({ id: "bot-routines" }),
+          waitFor(routineRow, 60_000),
+          tap(routineRow),
+          waitFor({ id: "routine-run-now", text: "Run now" }, 60_000),
+          tap({ id: "routine-run-now", text: "Run now" }),
+        ]);
+        const done = await until(
+          "the engine's record of the routine's run",
+          async () => {
+            const { runs } = await engineRoutine(url, credential, id);
+            return runs.length === 1 && runs[0]!.turn?.state === "done" ? runs[0] : null;
+          },
+          120_000,
+        );
+        const key = done.taskId!;
+        // The engine's record: the task's one message of the person's role is the routine's, with
+        // its instruction, and no bot's.
+        const messages = await engineMessages(url, credential, key);
+        expect(messages.filter((each) => each.role === "person")).toEqual([
+          { role: "person", checkInId: id, fromBot: null, text: instruction },
+        ]);
+        const task = { id: `task-${lit(key)}` };
+        const open = (largest = false): Step[] => [
+          waitFor(task, 60_000),
+          tap(task),
+          waitFor({ id: "transcript" }, 60_000),
+          // At the largest size the chat opens on its first lines, and from its end the row is
+          // under the floating header, where Maestro still counts it in view: a slow, short drag
+          // down brings it clear.
+          ...(largest
+            ? [
+                { tapOn: { id: "jump-to-latest", optional: true } },
+                waitGone({ id: "jump-to-latest" }, 20_000),
+                { swipe: { start: "50%,35%", end: "50%,60%", duration: 1_000 } },
+                still,
+                see(label),
+                see({ id: "messaged-first", text: lit(instruction) }),
+              ]
+            : [waitFor(card, 60_000), still]),
+          // The chat is showing: the bot's reply is there, and no bubble of the person's.
+          notSee({ id: "turn-user" }),
+        ];
+        await steps("engine-routine-row", [
+          tap({ id: "back", text: "Back to routines" }),
+          waitFor(routineRow),
+          tap({ id: "back" }),
+          waitFor({ id: `bot-tasks-${samphire}` }, 20_000),
+          ...open(),
+          see(label),
+          see({ id: "messaged-first", text: lit(instruction) }),
+          see(lit(ENGINE_REPLY)),
+          notSee({ id: "messaged-body" }),
+        ]);
+        await shoot("engine-routine-row", "dark");
+        // Open: the instruction, with no sender above it, and the run's note.
+        await steps("engine-routine-row-open", [
+          tap(card),
+          waitFor({ id: "messaged-body" }, 10_000),
+          see({ id: "messaged-sent", text: lit(instruction) }),
+          see({ id: "messaged-note", text: lit("This run has finished.") }),
+          notSee({ id: "messaged-open" }),
+          still,
+        ]);
+        await shoot("engine-routine-row-open", "dark");
+        await steps("engine-routine-row-closed", [tap(card), waitGone({ id: "messaged-body" })]);
+        textSize("accessibility-extra-extra-extra-large");
+        launch({ engine: true });
+        await steps("engine-routine-row-ax5", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `bot-${samphire}` }, 60_000),
+          ...openBotTasks(samphire!),
+          ...open(true),
+        ]);
+        await shoot("engine-routine-row-ax5", "dark");
+      } finally {
+        textSize("large");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
     "on the engine: F-351: on iPhone, Run once now runs a paused routine once and leaves it paused, and a second while that run goes on is skipped",
     { tags: ["engine"] },
     async ({ annotate }) => {
@@ -3682,132 +3800,6 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-670 F-671: on iPhone, a copied task link appears in chat and opens the task", async () => {
-    const destination = await gatewayTask("marlow", "Backup schedule");
-    const conversation = await gatewayTask("pip", "Links in chat");
-    const removed = await gatewayTask("marlow", "Old router setup");
-    await gatewayCall("sessions.delete", { key: removed.key, deleteTranscript: true });
-    const { deviceId: gatewayId } = await gatewayCall<{ deviceId: string }>(
-      "gateway.identity.get",
-      {},
-    );
-    const expected = taskLinkMarkdown(destination, gatewayId)!;
-    const gone = threadLinkMarkdown({ gateway: gatewayId, key: removed.key }, removed.title)!;
-    const elsewhere = threadLinkMarkdown(
-      { gateway: "f".repeat(64), key: destination.key },
-      "Trip plan",
-    )!;
-    const reply = threadLinkMarkdown({ gateway: gatewayId, key: destination.key }, "Backups")!;
-    const openChip = { id: "thread-link-open", text: lit(destination.title) };
-    const sentChip = { ...openChip, childOf: { id: "turn-user" } };
-    const latest = { id: "jump-to-latest" };
-    const taskRow = { id: `task-${lit(destination.key)}` };
-    const here = { id: "task-line", text: lit(conversation.title) };
-    const goneChip = {
-      id: "thread-link-gone",
-      text: lit(`${removed.title}, ${THREAD_LINK_WORDS.gone}`),
-    };
-    const otherChip = {
-      id: "thread-link-elsewhere",
-      text: lit(`Trip plan, ${THREAD_LINK_WORDS.elsewhere}`),
-    };
-    const front = await protectedFront(Number(new URL(env.gateway).port));
-    try {
-      await pairWritingPhone(front.url);
-      const bot = { id: "bot-marlow" };
-      const mainHref = threadLinkHref({
-        gateway: gatewayId,
-        key: botMainConversationKey("marlow", []),
-      });
-      setPasteboard("before copying the main task link", "Empty clipboard check");
-      await steps("thread-link-main-copy", [
-        waitFor({ id: "home" }, 120_000),
-        waitFor(bot),
-        { longPressOn: bot },
-        waitFor("Copy link", 10_000),
-        tap("Copy link"),
-        waitGone("Copy link", 10_000),
-      ]);
-      await until("the bot's main task link is on the pasteboard", async () =>
-        pasteboard().endsWith(`(${mainHref})`),
-      );
-      await steps("thread-link-copy-menu", [
-        ...openBotTasks("marlow"),
-        waitFor(taskRow),
-        { longPressOn: taskRow },
-        waitFor("Copy link", 10_000),
-      ]);
-      await shoot("thread-link-task-sheet");
-      setPasteboard("before copying the task link", "Empty clipboard check");
-      await steps("thread-link-copy", [tap("Copy link"), waitGone("Copy link", 10_000)]);
-      await until("the task's link is on the pasteboard", async () => pasteboard() === expected);
-      const field = { id: "composer-field" };
-      const recipient = { id: `task-${lit(conversation.key)}` };
-      await steps("thread-link-send", [
-        ...backToBots(),
-        waitFor({ id: "bot-pip" }),
-        ...openBotTasks("pip"),
-        waitFor(recipient),
-        tap(recipient),
-        waitFor(field),
-        tap(field),
-        still,
-        {
-          repeat: {
-            times: 4,
-            while: { notVisible: "Paste" },
-            commands: [{ longPressOn: field }, still],
-          },
-        },
-        waitFor("Paste", 15_000),
-        tap("Paste"),
-        waitFor({ ...field, text: `.*${lit(THREAD_LINK_PREFIX)}.*` }, 15_000),
-        tap({ id: "send" }),
-        waitFor(openChip, 90_000),
-        waitGone({ id: "outgoing" }, 90_000),
-      ]);
-      await until("the copied link was saved as message text", async () => {
-        const history = await gatewayCall<{
-          messages?: Array<{ role?: string; content: unknown }>;
-        }>("chat.history", { sessionKey: conversation.key, limit: 10 });
-        return history.messages?.some(
-          (message) => message.role === "user" && contentText(message.content) === expected,
-        );
-      });
-      // Reopen from the list so the transcript is clear of the keyboard in either phone form.
-      await steps("thread-link-return-to-sent-message", [
-        tap({ id: "back" }),
-        waitFor(recipient),
-        tap(recipient),
-        { runFlow: { when: { notVisible: sentChip }, commands: [scrollTo(sentChip, "UP")] } },
-        waitFor(sentChip),
-      ]);
-      await shoot("thread-link-sent");
-      await inject(conversation.key, `${reply}\n\n${gone}\n\n${elsewhere}`);
-      await steps("thread-link-reply", [
-        { runFlow: { when: { visible: latest }, commands: [tap(latest), waitGone(latest)] } },
-        waitFor(goneChip),
-        see(otherChip),
-        tap(goneChip),
-        tap(otherChip),
-        see(here),
-      ]);
-      await shoot("thread-link-reply");
-      await steps("thread-link-open", [
-        { runFlow: { when: { notVisible: sentChip }, commands: [scrollTo(sentChip, "UP")] } },
-        tap(sentChip),
-        waitFor({ id: "task-line", text: lit(destination.title) }),
-      ]);
-    } finally {
-      await front.close();
-      await Promise.all(
-        [destination, conversation].map(({ key }) =>
-          gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {}),
-        ),
-      );
-    }
-  });
-
   it("F-648: on iPhone, Regenerate name replaces a task's name", async () => {
     const isIPhoneSE = process.env.CLAWTRATE_IOS_DEVICE_TYPE === "iPhone SE (3rd generation)";
     type Provider = { models: Record<string, unknown>[] };
@@ -4036,7 +4028,7 @@ describe("the iOS app", () => {
         // History can arrive after the chat opens. Start the search above the card, even if
         // the phone is already showing the later route note at the bottom.
         waitFor({ id: "turn-bot" }, 60_000),
-        scrollTo({ id: "task-line" }, "UP", TRANSCRIPT_SCROLL_MS),
+        scrollTo({ id: "transcript-start" }, "UP", TRANSCRIPT_SCROLL_MS),
         still,
         ...scrollToChat({ id: "run-line", text: ".*actions?.*" }, "DOWN", TRANSCRIPT_SCROLL_MS),
         tap({ id: "run-line", text: ".*actions?.*" }),
@@ -6432,8 +6424,8 @@ describe("the iOS app", () => {
       // Touch and hold the bot's message: the system's sheet with what applies.
       const holdAnswer = (name: string, choice: string) =>
         steps(name, [
-          // The title above it: the message itself counts as in view under the header's band.
-          scrollTo({ id: "task-line" }, "UP", TRANSCRIPT_SCROLL_MS),
+          // The transcript's start above it: the message itself counts as in view under the header's band.
+          scrollTo({ id: "transcript-start" }, "UP", TRANSCRIPT_SCROLL_MS),
           still,
           { longPressOn: { text: lit(answer) } },
           waitFor("Select Text", 10_000),
@@ -6635,8 +6627,8 @@ describe("the iOS app", () => {
       ];
       await steps("engine-read-disk", [
         ...openTask,
-        // Opened at its start: the title is in view without scrolling.
-        see({ id: "stamp", text: stampOf(askedFrom, askedTo), below: { id: "task-line" } }),
+        // Short enough that, opened at its end, its start is in view too.
+        see({ id: "stamp", text: stampOf(askedFrom, askedTo), below: { id: "transcript-start" } }),
         see(lit(ASK)),
         // The markdown is drawn, not shown as marks.
         notSee(".*\\*\\*.*"),
@@ -6692,8 +6684,10 @@ describe("the iOS app", () => {
       const browserText = `${lit(browserUrl)}${beside("this iPhone")}`;
       await steps("engine-read-own", [
         ...openTask,
-        see({ id: "stamp", text: stampOf(askedFrom, askedTo) }),
-        // Jump to latest goes to the end, and goes.
+        // It opens at its end, the later reply's last link in view.
+        waitFor(browserText, 20_000),
+        scrollTo({ id: "stamp", text: stampOf(askedFrom, askedTo) }, "UP", TRANSCRIPT_SCROLL_MS),
+        // Back up at its start, Jump to latest goes to the end, and goes.
         tap({ id: "jump-to-latest", text: `${lit(CONVERSATION_WORDS.jumpToLatest)}.*` }),
         waitFor(browserText, 20_000),
         waitGone({ id: "jump-to-latest" }, 20_000),
@@ -8650,6 +8644,142 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: F-670 F-671: on iPhone, a copied task link appears in chat and opens the task, and a link to a task that is gone or on another engine says so",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Lungwort", "Borage"]));
+      const [lungwort] = await engineBots(url, credential, ["Lungwort"]);
+      // The chat the link goes to notes each message down and ends its turn: nothing waits.
+      const [borage] = await engineBots(url, credential, ["Borage"], ENGINE_NOTER);
+      const destination = "Backup schedule";
+      const key = await engineTask(url, credential, lungwort!, "Plan the backups", destination);
+      // Sent in Borage's empty main chat, the pasted link is its first message: the one a chip's
+      // `childOf: turn-user` finds, apart from the noter's reply, which says the link back.
+      const borageMain = (await engineTasks(url, credential, borage!)).find((task) => task.isMain)!;
+      const conversation = borageMain.key;
+      const engineId = await engineIdOf(url, credential);
+      const removed = await engineTask(url, credential, lungwort!, "Reset it", "Old router setup");
+      await engineCommand(url, credential, "task.delete", { taskId: removed });
+      const main = (await engineTasks(url, credential, lungwort!)).find((task) => task.isMain)!;
+      const row = { id: `task-${key}` };
+      const field = { id: "composer-field" };
+      const openChip = { id: "thread-link-open", text: lit(destination) };
+      const sentChip = { ...openChip, childOf: { id: "turn-user" } };
+      const goneChip = {
+        id: "thread-link-gone",
+        text: lit(`Old router setup, ${THREAD_LINK_WORDS.gone}`),
+      };
+      // Its words are left out: on the engine the phone still says the gateway's.
+      const otherChip = { id: "thread-link-elsewhere", text: `${lit("Trip plan")}, .*` };
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        // The bot's main chat, from Home.
+        setPasteboard("before copying the main task link", "Empty clipboard check");
+        await steps("engine-link-main-copy", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `bot-${lungwort}` }, 60_000),
+          { longPressOn: { id: `bot-${lungwort}` } },
+          waitFor("Copy link", 10_000),
+          tap("Copy link"),
+          waitGone("Copy link", 10_000),
+        ]);
+        const mainLink = await until("the main task's link on the pasteboard", async () =>
+          parseThreadLinkMarkdown(pasteboard()),
+        );
+        expect(mainLink.link).toEqual({ gateway: engineId, key: main.key });
+        // A task's, from its row.
+        await steps("engine-link-copy-menu", [
+          ...openBotTasks(lungwort!),
+          waitFor(row, 60_000),
+          { longPressOn: row },
+          waitFor("Copy link", 10_000),
+        ]);
+        await shoot("engine-link-task-sheet", "dark");
+        setPasteboard("before copying the task link", "Empty clipboard check");
+        await steps("engine-link-copy", [tap("Copy link"), waitGone("Copy link", 10_000)]);
+        const expected = threadLinkMarkdown({ gateway: engineId, key }, destination)!;
+        await until("the task's link on the pasteboard", async () => pasteboard() === expected);
+        await steps("engine-link-send", [
+          ...backToBots(),
+          waitFor({ id: `bot-${borage}` }, 60_000),
+          tap({ id: `bot-${borage}` }),
+          waitFor(field, 60_000),
+          tap(field),
+          still,
+          {
+            repeat: {
+              times: 4,
+              while: { notVisible: "Paste" },
+              commands: [{ longPressOn: field }, still],
+            },
+          },
+          waitFor("Paste", 15_000),
+          tap("Paste"),
+          waitFor({ ...field, text: `.*${lit(THREAD_LINK_PREFIX)}.*` }, 15_000),
+          tap({ id: "send" }),
+          waitFor(sentChip, 90_000),
+          waitGone({ id: "outgoing" }, 90_000),
+        ]);
+        // The engine keeps the link as the message's words.
+        await until("the copied link saved as the message", async () =>
+          (await engineSent(url, credential, conversation)).some(
+            (message) => message.text === expected,
+          ),
+        );
+        await shoot("engine-link-sent", "dark");
+        // The pasted chip opens the task, while it is the chat's one link a person sent.
+        await steps("engine-link-open", [
+          tap(sentChip),
+          waitFor({ id: "task-line", text: lit(destination) }, 30_000),
+        ]);
+        // Links sent from the owner's other device: one to the task deleted, one on another engine,
+        // and the destination's under an older title, last, so the noter's reply says it back too.
+        const gone = threadLinkMarkdown({ gateway: engineId, key: removed }, "Old router setup")!;
+        const elsewhere = threadLinkMarkdown({ gateway: "f".repeat(64), key }, "Trip plan")!;
+        const older = threadLinkMarkdown({ gateway: engineId, key }, "Backups")!;
+        await engineSend(url, credential, conversation, `${gone}\n\n${elsewhere}\n\n${older}`);
+        launch({ engine: true });
+        await steps("engine-link-others", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `bot-${borage}` }, 60_000),
+          tap({ id: `bot-${borage}` }),
+          waitFor(field, 60_000),
+          {
+            runFlow: {
+              when: { visible: { id: "jump-to-latest" } },
+              commands: [tap({ id: "jump-to-latest" })],
+            },
+          },
+          waitFor(goneChip, 60_000),
+          see(otherChip),
+          tap(goneChip),
+          tap(otherChip),
+          // Neither opens anything: once the screen settles, the chat is still Borage's.
+          still,
+          see(goneChip),
+          notSee({ id: "task-line", text: lit(destination) }),
+        ]);
+        // The link written "Backups" shows the task's current title, in the message and the reply.
+        await until("the older link under the current title, twice", async () =>
+          ((await layout()).get("thread-link-open") ?? []).filter(
+            ({ text }) => text === destination,
+          ).length >= 2
+            ? true
+            : null,
+        );
+        await steps("engine-link-current-title", [notSee({ text: ".*Backups.*" })]);
+        await shoot("engine-link-others", "dark");
+      } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
     "on the engine: a task past its first page reads its earlier messages at the top, with no line saying part of its history is missing (#2284)",
     { tags: ["engine"] },
     async () => {
@@ -8678,6 +8808,44 @@ describe("the iOS app", () => {
         ]);
         await shoot("engine-earlier-top", "dark");
         await steps("engine-earlier-read", [see({ text: "Note 1" }), notSee({ text: missing })]);
+      } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
+    "on the engine: F-694: on iPhone, a task from a bot's Tasks list opens at its latest message, its name in view",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      // A task that isn't the bot's main conversation, whose reply is several screens long, and
+      // whose name takes two lines.
+      const title = "Garden round: water every bed and pull the weeds along its edge";
+      const [quince] = await engineBots(url, credential, ["Quince"], ENGINE_TALKER);
+      const task = await engineTask(url, credential, quince!, "Water every bed", title);
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-task-latest", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `bot-${quince}` }, 60_000),
+          ...openBotTasks(quince!),
+          waitFor({ id: `task-${task}` }, 60_000),
+          tap({ id: `task-${task}` }),
+          // The reply has come in: its last words at the end, or its first at the top.
+          waitFor({ text: `${lit(ENGINE_LONG_END)}|Bed 1: .*` }, 60_000),
+          still,
+        ]);
+        await shoot("engine-task-latest", "dark");
+        await steps("engine-task-latest-end", [
+          see({ text: lit(ENGINE_LONG_END) }),
+          see({ id: "task-line", text: lit(title) }),
+          notSee({ text: lit("Water every bed") }),
+          notSee({ id: "jump-to-latest" }),
+        ]);
       } finally {
         simctlOnce(["ui", env.device, "appearance", "light"]);
       }
@@ -9458,7 +9626,7 @@ describe("the iOS app", () => {
         tap({ id: `task-${key}` }),
         waitFor({ text: lit(ENGINE_LOOKED) }, 120_000),
         // From the top, so that the line comes up from below, clear of the header's band.
-        scrollTo({ id: "task-line" }, "UP", TRANSCRIPT_SCROLL_MS),
+        scrollTo({ id: "transcript-start" }, "UP", TRANSCRIPT_SCROLL_MS),
         ...scrollToChat({ id: "run-line", text: ".*actions?.*" }, "DOWN", TRANSCRIPT_SCROLL_MS),
         tap({ id: "run-line", text: ".*actions?.*" }),
         scrollTo({ id: "action-line", text: read }, "DOWN", TRANSCRIPT_SCROLL_MS),
@@ -9500,10 +9668,10 @@ describe("the iOS app", () => {
 
       // F-093: Raw, the call and its result as the engine keeps them.
       await steps("engine-action-raw", [
-        scrollTo({ id: "task-line" }, "UP"),
+        scrollTo({ id: "transcript-start" }, "UP"),
         still,
         see({ id: "action-tab-readable", selected: true }),
-        tap({ id: "action-tab-raw", below: { id: "task-line" } }),
+        tap({ id: "action-tab-raw", below: { id: "transcript-start" } }),
         see({ id: "action-tab-raw", selected: true }),
         // Only Raw read from the engine's record holds the result; loading, refused and failed
         // Raw have no block.
@@ -10013,7 +10181,7 @@ describe("the iOS app", () => {
 
       const heading = { id: "task-line", text: lit(title) };
       await steps("modes-original-chat", [
-        scrollTo(heading, "UP", TRANSCRIPT_SCROLL_MS),
+        scrollTo({ id: "transcript-start" }, "UP", TRANSCRIPT_SCROLL_MS),
         { swipe: { start: "50%,35%", end: "50%,70%", duration: 450 } },
         still,
         see(heading),
@@ -10200,7 +10368,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-095 F-433: on iPhone, the reply grows in its marked bubble, clears the marker when complete, and keeps interrupted text as Incomplete",
+    "on the engine: F-095 F-433: on iPhone, the reply grows in its marked bubble, clears the marker when complete, and keeps stopped text under its stop's note alone",
     { tags: ["engine"] },
     async () => {
       const { engine, bot, task, goOn } = await holdingBot("Hyssop", ENGINE_BRIEF);
@@ -10246,13 +10414,15 @@ describe("the iOS app", () => {
         notSee({ id: "incomplete" }),
         waitGone({ id: "running" }),
       ]);
-      // Stopped while it writes, the reply keeps what it wrote, marked Incomplete.
+      // Stopped while it writes, the reply keeps what it wrote, and the stop's note alone says it
+      // was cut off (#2430).
       await engineSend(engine.url, engine.credential, key, "Write the rest down");
       await steps("stream-before-stop", [waitFor({ ...marker, text: lit(HELD_FIRST) }, 90_000)]);
       await steps("stream-interrupted", [
         tap({ id: "stop" }),
-        waitFor({ id: "incomplete", text: "Incomplete" }, 60_000),
+        waitFor({ id: "stop-note" }, 60_000),
         see({ text: lit(HELD_FIRST) }),
+        notSee({ id: "incomplete" }),
         notSee(marker),
       ]);
     },
