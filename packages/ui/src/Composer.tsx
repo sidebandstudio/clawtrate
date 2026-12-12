@@ -1,4 +1,5 @@
 import {
+  isPersonsOwn,
   isStopNow,
   jsonTextLength,
   MAX_MENU_QUERY_CHARS,
@@ -12,9 +13,11 @@ import {
   MAX_MESSAGE_CHARS,
   MAX_MESSAGE_JSON_CHARS,
   MAX_QUOTES,
+  newTaskMade,
   quotedMessage,
   refusedLinkState,
   refusedTaskId,
+  unansweredSend,
   type AttachmentInfo,
   type LinkedThread,
   type Bot,
@@ -30,6 +33,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -176,7 +180,30 @@ const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "")
 export const command = (event: { metaKey: boolean; ctrlKey: boolean }) =>
   isMac() ? event.metaKey : event.ctrlKey;
 
-export type Notice = { id: string; title: string; reason: string | null; retry?: () => void };
+export type Notice = {
+  id: string;
+  title: string;
+  reason: string | null;
+  retry?: () => void;
+  /** Said in full, wrapping where it needs to, rather than cut to one line. */
+  wrap?: true;
+};
+
+/**
+ * What a Start as new task whose answer never came says, once, in the conversation it was sent
+ * from, with no Try again: the message may be in a task already. Whether its task was made comes
+ * from the error's own field (`newTaskMade`), never from its words.
+ */
+export function unconfirmedNewTask(error: unknown, bot: string): Omit<Notice, "id"> {
+  // Where to check is the point of it: it is said in full, never cut.
+  return {
+    title: "Couldn't confirm your message was sent.",
+    reason: newTaskMade(error)
+      ? "Check the new task before sending again."
+      : `Check ${bot}'s tasks before sending again.`,
+    wrap: true,
+  };
+}
 
 /**
  * A message's text as it is sent: a skill's or command's chip first, as its own text (the gateway
@@ -285,6 +312,7 @@ export function Composer({
   onAnnounce,
   focusRef,
   limits,
+  holding = null,
 }: {
   bot: Bot;
   /** The gateway's address: drafts are kept per gateway and per task. */
@@ -304,9 +332,15 @@ export function Composer({
   focusRef: React.RefObject<HTMLTextAreaElement | null>;
   /** What the gateway said one message may carry; Clawtrate's own ceilings until it has. */
   limits: SendLimits | null;
+  /**
+   * Why Send waits while the chat shown is the copy kept of it, until this task's own read: said
+   * by Send and the field. Nothing is sent, and the draft stays, until then.
+   */
+  holding?: string | null;
 }) {
   const ceilings = limits ?? DEFAULT_LIMITS;
   const bridge = useBridge();
+  const holdingId = useId();
   // A draft belongs to one task on one gateway.
   const draftKey = `${gateway ?? ""}|${taskKey}`;
   const [text, setTextState] = useState(() => readDraft(draftKey));
@@ -539,14 +573,16 @@ export function Composer({
     tokens.length > 0 ||
     quotes.length > 0 ||
     linked.length > 0;
-  const canSend = hasContent && !refused && !uploading && !attaching;
-  const refusalReason = refused
-    ? (linkRefused ??
-      quotesRefused ??
-      readingRefused ??
-      whole ??
-      "Remove the files that are too large to send.")
-    : null;
+  const canSend = hasContent && !refused && !uploading && !attaching && holding === null;
+  const refusalReason =
+    holding ??
+    (refused
+      ? (linkRefused ??
+        quotesRefused ??
+        readingRefused ??
+        whole ??
+        "Remove the files that are too large to send.")
+      : null);
 
   const stop = useCallback(
     (run: Run) => {
@@ -568,6 +604,8 @@ export function Composer({
   const sendAs = useCallback(
     async (how: SendMode | "new-task") => {
       if (!canSend) {
+        // Waiting for the chat's own read: nothing is sent, and the draft stays as it is.
+        if (holding !== null) return;
         // A refused file already says why beside it; a file on its way says nothing else.
         if (hasContent && uploading && !refused)
           onNotice({
@@ -782,6 +820,12 @@ export function Composer({
         if (view.mode === "hold") onAnnounce("Held until you answer");
         else if (how === "queue" || view.stopping) onAnnounce("Queued");
       } catch (error) {
+        // Sent, and no answer came: it stays in the conversation, on its way, and isn't given back
+        // to be sent twice. A new task's says so here, since nothing of it shows in this one.
+        if (unansweredSend(error)) {
+          if (how === "new-task") onNotice(unconfirmedNewTask(error, bot.name));
+          return;
+        }
         putBack();
         send.settle(false);
         const reason = error instanceof Error ? error.message : String(error);
@@ -803,6 +847,7 @@ export function Composer({
     [
       reading,
       canSend,
+      holding,
       hasContent,
       uploading,
       attaching,
@@ -818,6 +863,7 @@ export function Composer({
       slashRows,
       bridge,
       bot.id,
+      bot.name,
       taskKey,
       draftKey,
       setText,
@@ -1180,7 +1226,7 @@ export function Composer({
       const last = (
         transcript?.outbox.filter((message) => !shelf.includes(message)).at(-1)?.text ??
         transcript?.items
-          .findLast((item) => item.role === "user")
+          .findLast((item) => isPersonsOwn(item, transcript.interSession))
           ?.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : []))
           .join("\n")
       )?.trim();
@@ -1457,7 +1503,13 @@ export function Composer({
   const noticeRows: ReactNode[] = [];
   for (const notice of notices) {
     noticeRows.push(
-      <div className="shelf-row" data-tone="danger" key={notice.id} role="alert">
+      <div
+        className="shelf-row"
+        data-tone="danger"
+        key={notice.id}
+        role="alert"
+        {...(notice.wrap ? { "data-wrap": "" } : {})}
+      >
         <span className="shelf-text">
           <b>{notice.title}</b> {notice.reason && <span>{notice.reason}</span>}
         </span>
@@ -1790,6 +1842,7 @@ export function Composer({
               value={text}
               placeholder={reading ? askAboutFile(bot.name) : view.placeholder}
               aria-label={reading ? askAboutFile(bot.name) : view.placeholder}
+              aria-describedby={holding === null ? undefined : holdingId}
               data-testid="composer-input"
               onChange={(event) => {
                 setText(event.target.value);
@@ -1814,6 +1867,11 @@ export function Composer({
               onKeyDown={onFieldKey}
               onPaste={onPaste}
             />
+            {holding !== null && (
+              <span id={holdingId} hidden>
+                {holding}
+              </span>
+            )}
             {reading?.chip && reading.page !== null && (
               <span className="chip page-chip" data-testid="page-chip">
                 {pageChip(reading.page)}

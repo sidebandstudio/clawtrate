@@ -1,8 +1,9 @@
 // The connection, tasks and chat: each command as the engine's own.
-import type { QuestionAnswer } from "@clawtrate/core";
+import { unansweredSend, type QuestionAnswer } from "@clawtrate/core";
 import type { AgentRequest } from "@clawtrate/engine/wire";
-import type { EngineClient } from "../client.ts";
+import { arrivedSend, type EngineClient } from "../client.ts";
 import { OutcomeUnknownError } from "../errors.ts";
+import { NOT_CONNECTED } from "../requests.ts";
 import { ANSWER, cardId, drawnAs, optionFor } from "../fold/cards.ts";
 import { wordsOf } from "../fold/transcript.ts";
 import type { Handlers } from "../session.ts";
@@ -33,22 +34,33 @@ function answerOf(request: AgentRequest, given: QuestionAnswer | { text: string 
   return { optionId: option.id };
 }
 
-/** The first message of a new task, or of an empty one. */
-async function send(
+/** A message to a task, shown in it at once while it goes. */
+function send(
   client: EngineClient,
   taskId: string,
   text: string,
   linkKeys?: readonly string[],
 ): Promise<string> {
-  const links = await checkedLinks(client, botOf(client, taskId), linkKeys);
-  const { made } = await client.command("message.send", { taskId, text, ...links });
-  return made[0]!;
+  return client.sending(taskId, { text, attachments: [], files: [] }, async (outgoing) => {
+    const links = await checkedLinks(client, botOf(client, taskId), linkKeys);
+    const { made } = await client.command("message.send", { taskId, text, ...links }, outgoing);
+    return made[0]!;
+  });
 }
 
 /** How many set-up asks with an id each client remembers, as a gateway keeps them. */
 const MAX_SETUPS = 32;
 /** A set-up ask by its id, per client: a second press with that id is the first one's message. */
 const setups = new WeakMap<EngineClient, Map<string, Promise<{ messageId: string }>>>();
+
+/**
+ * A new task made with no message in it, whose answer was lost: nothing of the person's was sent,
+ * so the composer gives the message back.
+ */
+const givenBack = <T>(making: Promise<T>) =>
+  making.catch((error: unknown) => {
+    throw error instanceof OutcomeUnknownError ? new Error(NOT_CONNECTED) : error;
+  });
 
 async function newTask(client: EngineClient, botId: string, label: string | null) {
   const { made } = await client.command("task.create", { botId, title: label ?? "" });
@@ -75,6 +87,8 @@ export const TASK_COMMANDS = {
   async closeSession(command, viewer) {
     viewer.close(command.key);
   },
+  // Where a reader is: only the desktop app keeps it, with a machine's kept view.
+  async keepPlace() {},
   async reloadSession(command, { client, mine }) {
     const key = mine(command.key);
     if (command.failed !== undefined && client.state.transcripts[key]?.error !== command.failed) {
@@ -84,18 +98,25 @@ export const TASK_COMMANDS = {
   },
 
   // Followed before its first message, so nothing of the reply is missed. A message that links
-  // threads is made with its task in one write instead, so a link refused makes nothing.
+  // threads is made with its task in one write instead, so a link refused makes nothing; one that
+  // went and whose answer was lost is never given back, as any send's isn't: it may be in its task.
   async createTask(command, { client, created }) {
     const { botId, text, label } = command;
     const links = await checkedLinks(client, botId, command.linkKeys);
     if (text !== "" && links.links !== undefined) {
       return created(async () => {
         const payload = { botId, title: label ?? "", text, ...links };
-        return (await client.command("task.create", payload)).made[0]!;
+        return (await client.sendingNew("task.create", payload)).made[0]!;
       });
     }
-    const task = await created(() => newTask(client, botId, label));
-    if (text !== "") await send(client, task.key, text);
+    const task = await givenBack(created(() => newTask(client, botId, label)));
+    if (text === "") return task;
+    // The task is made, by the engine's answer: only its message's own answer may be lost. One
+    // whose message the task holds, by the command that sent it, started as it should.
+    await send(client, task.key, text).catch((error: unknown) => {
+      if (arrivedSend(error)) return;
+      throw unansweredSend(error) ? Object.assign(error as Error, { taskMade: true }) : error;
+    });
     return task;
   },
   async newTask(command, { client }) {
@@ -155,7 +176,9 @@ export const TASK_COMMANDS = {
     const message = client.record(key)?.messages.find((each) => each.id === command.messageId);
     if (message === undefined) throw new Error(NOT_WAITING);
     await client.command("queued.take-back", { messageId: message.id });
-    for (const file of message.files) taken.add(file.id);
+    for (const file of message.files) {
+      taken.set(file.id, { fileName: file.name, mimeType: file.type, sizeBytes: file.size });
+    }
     return {
       text: wordsOf(message),
       attachments: message.files.map((file) => ({

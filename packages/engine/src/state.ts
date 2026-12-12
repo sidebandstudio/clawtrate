@@ -94,6 +94,7 @@ const toMessage = (row: Row, states: ReadonlyMap<string, LinkState>): Message =>
   checkInId: row.check_in_id == null ? null : String(row.check_in_id),
   line: row.line_json == null ? lineOf(row) : (JSON.parse(String(row.line_json)) as TaskLine),
   reactions: row.reactions_json == null ? [] : (JSON.parse(String(row.reactions_json)) as string[]),
+  commandId: row.command_id == null ? null : String(row.command_id),
   createdAt: Number(row.created_at),
   ordinal: Number(row.ordinal),
 });
@@ -237,8 +238,8 @@ export const PROJECTORS: Record<string, Projector> = {
       : [];
     db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
-         ordinal, check_in_id, source, files_json, links_json, by_client, line_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ordinal, check_in_id, source, files_json, links_json, by_client, line_json, command_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -255,6 +256,8 @@ export const PROJECTORS: Record<string, Projector> = {
       links.length === 0 ? null : JSON.stringify(links),
       event.payload.byClient === true ? 1 : 0,
       event.payload.line == null ? null : JSON.stringify(event.payload.line),
+      // Only a message a client sent keeps the command that sent it.
+      event.payload.byClient === true ? event.commandId : null,
     );
     copyFiles(db, event);
     linkFiles(db, text(event, "messageId"), files);

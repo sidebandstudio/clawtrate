@@ -2,13 +2,18 @@
 // tasks, folds what comes into the state, and after a drop reconnects and follows again from the
 // sequences it holds. Every command carries an id, so one whose answer was lost is sent again once.
 import {
+  activeRun,
   createStore,
   initialState,
   MAX_HISTORY_ITEMS,
+  questionPending,
   randomId,
+  unansweredSend,
   type ClawtrateState,
   type ConnectionSettings,
   type ConnectOptions,
+  type OutgoingAttachmentInfo,
+  type OutgoingMessage,
   type SendLimits,
   type Store,
   type Transcript,
@@ -41,8 +46,35 @@ import type { HostClient } from "./host.ts";
 import { OutcomeUnknownError } from "./errors.ts";
 import { createBotPictures, type PictureRead } from "./pictures.ts";
 import { keepRoutines } from "./commands/routines.ts";
-import { createRequests, type Committed } from "./requests.ts";
+import { createRequests, NOT_CONNECTED, type Committed, type Went } from "./requests.ts";
 import { decodeServerFrame, OPEN, type EngineSocket } from "./socket.ts";
+
+/**
+ * A message on its way, as it shows until the engine's own is in its task: its words, its files,
+ * and where each file's bytes are meanwhile, in the same order: this host's own copy, or the
+ * engine's file a take-back left there.
+ */
+export type Shown = {
+  text: string;
+  attachments: OutgoingAttachmentInfo[];
+  files: readonly ({ content: string } | { fileId: string })[];
+};
+
+/** The row a message on its way shows in, which the command that sends it names (`command`). */
+export type Outgoing = { readonly id: string };
+
+/**
+ * A message on its way, in this client only: its row; its command's id and how many times it went
+ * out; the message its answer made; and whether the record holds that message now.
+ */
+type Going = {
+  taskId: string;
+  shown: Shown;
+  row: OutgoingMessage;
+  went: Went;
+  messageId: string | null;
+  arrived: boolean;
+};
 
 /** A device session's id and the token it says hello with: the app keeps them in its own safe store. */
 export interface PairedDevice {
@@ -98,7 +130,23 @@ export interface EngineClient extends HostClient {
   idle(): Promise<void>;
   retry(): void;
   disconnect(): void;
-  command(kind: string, payload: Payload): Promise<Committed>;
+  /** `outgoing`, for a `message.send`: the row it sends, which the engine's message replaces. */
+  command(kind: string, payload: Payload, outgoing?: Outgoing): Promise<Committed>;
+  /**
+   * Shows a person's message in its task's outbox at once, while `send` sends it with `command`.
+   * The engine's own message replaces it; a send that is refused, or never went, takes it away; one
+   * whose answer never came stays, `unanswered`.
+   */
+  sending<T>(taskId: string, shown: Shown, send: (outgoing: Outgoing) => Promise<T>): Promise<T>;
+  /**
+   * A command that makes a task with a person's first message in it, which no task's outbox can
+   * show on its way. As `sending` ends a send: one that went and whose answer never came throws,
+   * `unanswered`; one that never went, or whose engine was left, changed or forgotten, says it was
+   * not connected, and the composer gives it back.
+   */
+  sendingNew(kind: string, payload: Payload): Promise<Committed>;
+  /** A message of the task still on its way, by its row's id, as it shows. */
+  going(taskId: string, rowId: string): Shown | undefined;
   read(kind: string, payload: Payload): Promise<unknown>;
   call(kind: string, payload: Payload): Promise<unknown>;
   /** Follows a task for one more opener; the first one asks the engine for it. */
@@ -130,6 +178,17 @@ export interface EngineClient extends HostClient {
    */
   onBotPurged(listener: (purged: BotPurged) => void): () => void;
 }
+
+/** Sent, in the chat or still on its way: never given back (`unansweredSend`). */
+const markUnanswered = (error: unknown) => Object.assign(error as Error, { unanswered: true });
+
+/**
+ * A send whose answer never came, though its task's record holds the engine's own message for it,
+ * by the command that sent it or the id its answer made (`sending`): it is confirmed. This
+ * client's own fact; it never crosses a bridge.
+ */
+export const arrivedSend = (error: unknown) =>
+  unansweredSend(error) && (error as { arrived?: unknown }).arrived === true;
 
 export function createEngineClient(options: EngineClientOptions): EngineClient {
   const { open, clock = SYSTEM_CLOCK, reconnect = true, fileLimits = null } = options;
@@ -167,6 +226,20 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let shellRead = false;
   /** Each task's follows still to be answered: an answer holds what was, not news. */
   const unanswered = new Map<string, number>();
+  /**
+   * The messages on their way, by their rows' ids, each until its task's record holds the engine's
+   * own: the one whose `message.sent` names the command that sent it, or the one its answer made.
+   * Never matched by words or time. In memory, and only of the engine this client speaks to.
+   */
+  const sendings = new Map<string, Going>();
+  /** `sendingNew`'s commands while their answers are out, kept as `sendings` are. */
+  const sendingsNew = new Set<Went>();
+  /** Nothing on its way is kept: its engine was left, changed or forgotten. */
+  const forgetSendings = () => {
+    sendings.clear();
+    sendingsNew.clear();
+  };
+  let sent = 0;
 
   /** Requests still waiting for their answer, and what waits for none of them (`idle`). */
   let waiting = 0;
@@ -210,16 +283,53 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       else transcripts[taskId] = transcript;
       return { ...state, transcripts };
     });
+  /**
+   * The task's transcript from its record, with the messages on their way after its outbox; before
+   * its record comes, a followed task's loading one with them.
+   */
+  const show = (taskId: string) => {
+    const record = records.get(taskId);
+    const going = [...sendings.values()].filter((each) => each.taskId === taskId);
+    if (record === undefined) {
+      if (!follows.has(taskId)) return;
+      const outbox = going.map((each) => each.row);
+      return setTranscript(taskId, { ...loadingTranscript(taskId), outbox });
+    }
+    const { turnLimitMinutes: limit, connection, bots, tasksByBot } = store.get();
+    const transcript = transcriptOf(taskId, record, clock.now(), limit, bots, tasksByBot);
+    const outbox = [...transcript.outbox, ...going.map((each) => each.row)];
+    setTranscript(taskId, {
+      ...transcript,
+      ...(going.length > 0 && { outbox }),
+      // A command an agent's program ran names no host: it ran on the engine's computer.
+      ...(connection.computer && { runsOn: connection.computer }),
+    });
+  };
+  /**
+   * Messages on their way that the record now holds, gone; whether there were any. The record's
+   * message is theirs by the command that sent it, however it came (an event, a snapshot, a
+   * page read), or by the id their answer made.
+   */
+  const arrived = (taskId: string, record: TaskRecord) => {
+    let any = false;
+    for (const [id, each] of sendings) {
+      if (each.taskId !== taskId) continue;
+      const { went, messageId } = each;
+      const made = record.messages.some(
+        (message) =>
+          message.id === messageId || (went.id !== null && message.commandId === went.id),
+      );
+      if (!made) continue;
+      sendings.delete(id);
+      each.arrived = true;
+      any = true;
+    }
+    return any;
+  };
   const setRecord = (taskId: string, record: TaskRecord) => {
-    if (records.get(taskId) === record) return;
+    if (!arrived(taskId, record) && records.get(taskId) === record) return;
     records.set(taskId, record);
-    const { turnLimitMinutes: limit, connection } = store.get();
-    const transcript = transcriptOf(taskId, record, clock.now(), limit);
-    // A command an agent's program ran names no host: it ran on the engine's computer.
-    setTranscript(
-      taskId,
-      connection.computer ? { ...transcript, runsOn: connection.computer } : transcript,
-    );
+    show(taskId);
   };
 
   /** A frame's change, folded as news. */
@@ -414,6 +524,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     for (const wait of reaching) wait.fail(new OutcomeUnknownError());
     reaching.clear();
     records.clear();
+    forgetSendings();
     bots = [];
     pictures.forget();
     subscriptions = null;
@@ -462,6 +573,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       const fresh = url !== store.get().connection.gatewayUrl;
       if (fresh) {
         records.clear();
+        // What waits for its answer keeps its row while it may still go to the same engine.
+        if (reconnect) forgetSendings();
         bots = [];
         pictures.forget();
         subscriptions = null;
@@ -512,6 +625,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       close();
       address = null;
       records.clear();
+      forgetSendings();
       bots = [];
       pictures.forget();
       subscriptions = null;
@@ -528,17 +642,102 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       close();
       address = null;
     },
-    command: (kind, payload) =>
-      tracked(
-        (requests.add("command", kind, payload, sender()) as Promise<Committed>).then(reached),
-      ),
+    command(kind, payload, outgoing) {
+      const going = outgoing === undefined ? undefined : sendings.get(outgoing.id);
+      const went = going?.went;
+      const asked = requests.add("command", kind, payload, sender(), went) as Promise<Committed>;
+      // Its answer names the message it made: the row goes once the record holds that one.
+      if (going !== undefined) {
+        asked.then(
+          ({ made }) => {
+            going.messageId = made[0] ?? null;
+            const held = records.get(going.taskId);
+            if (held !== undefined && arrived(going.taskId, held)) show(going.taskId);
+          },
+          () => {},
+        );
+      }
+      return tracked(asked.then(reached));
+    },
+    sending(taskId, shown, send) {
+      const id = `sending:${++sent}`;
+      // Where the engine will put it, by what the record holds now: into the running turn, after
+      // the turns waiting, or a turn of its own.
+      const turns = records.get(taskId)?.turns ?? [];
+      const running = turns.find((turn) => turn.status === "running");
+      const steer = running?.canSteer === true && !running.stopRequested ? running : undefined;
+      const busy = turns.some((turn) => turn.status === "running" || turn.status === "queued");
+      // A question waiting for its answer holds it, in the place held messages wait.
+      const drawn = store.get().transcripts[taskId];
+      const held = drawn !== undefined && questionPending(drawn, activeRun(drawn));
+      const row: OutgoingMessage = {
+        id,
+        text: shown.text,
+        mode: steer ? "steer" : busy ? "queue" : "new",
+        status: held ? "held" : "sending",
+        runId: steer?.id ?? null,
+        messageSeq: null,
+        leftAt: null,
+        createdAt: clock.now(),
+        error: null,
+        attachments: shown.attachments,
+      };
+      const went: Went = { id: null, sends: 0 };
+      const going: Going = { taskId, shown, row, went, messageId: null, arrived: false };
+      sendings.set(id, going);
+      show(taskId);
+      return send({ id }).catch((error: unknown) => {
+        // The engine's own message is in the chat: nothing is given back.
+        if (going.arrived) throw Object.assign(markUnanswered(error), { arrived: true });
+        const kept = sendings.get(id) === going;
+        // It went, and its answer was lost: it stays, and the engine's own message replaces it.
+        if (kept && went.sends > 0 && error instanceof OutcomeUnknownError) {
+          going.row = { ...row, unanswered: true };
+          show(taskId);
+          throw markUnanswered(error);
+        }
+        if (kept) {
+          sendings.delete(id);
+          show(taskId);
+        }
+        // It never went, or its engine was forgotten, left or changed with it: the composer gives
+        // it back, and the person sends it again or not.
+        throw error instanceof OutcomeUnknownError ? new Error(NOT_CONNECTED) : error;
+      });
+    },
+    sendingNew(kind, payload) {
+      const went: Went = { id: null, sends: 0 };
+      sendingsNew.add(went);
+      const asked = requests.add("command", kind, payload, sender(), went) as Promise<Committed>;
+      return tracked(
+        asked.then(reached).then(
+          (committed) => {
+            sendingsNew.delete(went);
+            return committed;
+          },
+          (error: unknown) => {
+            // As `sending`: it went, and its answer was lost; or it never went, or its engine went.
+            const kept = sendingsNew.delete(went);
+            if (kept && went.sends > 0 && error instanceof OutcomeUnknownError) {
+              throw markUnanswered(error);
+            }
+            throw error instanceof OutcomeUnknownError ? new Error(NOT_CONNECTED) : error;
+          },
+        ),
+      );
+    },
+    going(taskId, rowId) {
+      const going = sendings.get(rowId);
+      return going?.taskId === taskId ? going.shown : undefined;
+    },
     read: (kind, payload) => tracked(requests.add("read", kind, payload, sender())),
     call: (kind, payload) => tracked(requests.add("call", kind, payload, sender())),
     follow(taskId) {
       const openers = follows.get(taskId) ?? 0;
       follows.set(taskId, openers + 1);
       if (openers > 0) return;
-      setTranscript(taskId, loadingTranscript(taskId));
+      // Loading, with what is still on its way to it shown.
+      show(taskId);
       if (ready) send(followFrame(taskId));
     },
     unfollow(taskId) {
@@ -547,13 +746,16 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       if (openers === 0) return;
       follows.delete(taskId);
       records.delete(taskId);
+      // What is on its way stays on its way: a send whose answer is lost after its task is closed
+      // is still never given back, or its Try again freed, to be sent twice.
       if (ready) send({ t: "unfollow", stream: "task", taskId });
       setTranscript(taskId, undefined);
     },
     reload(taskId) {
       if (!follows.has(taskId)) return;
       records.delete(taskId);
-      setTranscript(taskId, loadingTranscript(taskId));
+      // Loading again, with what is on its way still shown.
+      show(taskId);
       if (ready) send(followFrame(taskId));
     },
     async loadEarlier(taskId) {

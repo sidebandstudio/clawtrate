@@ -14,9 +14,8 @@ import config from "../electron.vite.config.ts";
 const DESKTOP = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** Every package a module and its relative imports bring in, type-only imports aside. */
-function packagesOf(entry: string): Map<string, string> {
+function packagesOf(entry: string, seen = new Set<string>()): Map<string, string> {
   const found = new Map<string, string>();
-  const seen = new Set<string>();
   const visit = (file: string) => {
     if (seen.has(file)) return;
     seen.add(file);
@@ -61,12 +60,9 @@ describe("the desktop main bundle", () => {
   it("requires no package at run time: each one it imports is bundled, Electron's or Node's", () => {
     const packages = packagesOf(resolve(DESKTOP, "src/main/index.ts"));
     expect(required(packages)).toEqual([]);
-    // The walk reaches the setup's synthetic gateway, the one module that needs `ws`.
-    expect(packages.get("ws")).toMatch(/synthetic-gateway\.ts$/);
+    // The walk reaches the engine's sockets, which need `ws`.
+    expect(packages.get("ws")).toMatch(/(index|engine-runtime|machine-socket)\.ts$/);
     expect(bundled.has("ws")).toBe(true);
-    // And the two that dial through `undici`: local connect's connector and a setup code's socket.
-    expect(packages.get("undici")).toMatch(/(local-connect|code-socket)\.ts$/);
-    expect(bundled.has("undici")).toBe(true);
   });
 
   it("builds the settings reader's parse worker as an entry of its own, with `json5` in it", () => {
@@ -79,6 +75,22 @@ describe("the desktop main bundle", () => {
     expect(required(packages)).toEqual([]);
     expect(packages.get("json5")).toMatch(/settings-extract\.ts$/);
     expect(bundled.has("json5")).toBe(true);
+  });
+
+  // electron-vite's shim puts `const require`, `__filename` and `__dirname` at the top of a
+  // built chunk that uses them, after the bundler has named its bindings: a module that declares
+  // one of them at its own top makes the chunk fail to load, and the app opens no window.
+  it("declares none of the names the module shim adds at the top of a chunk", () => {
+    const modules = new Set<string>();
+    for (const entry of Object.values(build?.rolldownOptions?.input ?? {}))
+      packagesOf(resolve(DESKTOP, entry), modules);
+    expect(modules.size).toBeGreaterThan(50);
+    const declaring = [...modules].filter((file) =>
+      /^(?:export\s+)?(?:const|let|var|function|class)\s+(?:require|__filename|__dirname)\b/m.test(
+        readFileSync(file, "utf8"),
+      ),
+    );
+    expect(declaring).toEqual([]);
   });
 
   it("builds the engine's process as an entry of its own, needing no package at run time", () => {

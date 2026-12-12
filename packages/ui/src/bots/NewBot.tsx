@@ -48,6 +48,7 @@ import {
   removalPendingLine,
 } from "./delete-words.ts";
 import { recall, remember } from "./memory.ts";
+import { requestAgentsPage } from "../setup/agents-page.ts";
 import {
   createFirstAndStarters,
   createLabel,
@@ -163,6 +164,7 @@ export function NewBot({
   onClose,
   onDeleteBot = null,
   onCreated,
+  canSetUp = false,
 }: {
   accounts: AccountsState;
   bots: readonly Bot[];
@@ -174,6 +176,8 @@ export function NewBot({
   onDeleteBot?: ((bot: { id: string; name: string; isDefault: boolean }) => void) | null;
   /** `setup`: the first message for a bot made here, to send in its main conversation, or say isn't sent. */
   onCreated: (botId: string, taskKey?: string, setup?: SetupAsk) => void;
+  /** On the engine, whether this person may set its agents up: Set up where no account is. */
+  canSetUp?: boolean;
 }) {
   const bridge = useBridge();
   const [draft, setDraftState] = useState<Draft>(() =>
@@ -182,11 +186,13 @@ export function NewBot({
       : { ...freshDraft(), ...recall<Kept>(KEPT)?.draft },
   );
   // A kept draft without a job (from an earlier build) starts where the job is asked.
-  const [step, setStepState] = useState<"look" | "account" | "connect">(() =>
+  const [stepState, setStepState] = useState<"look" | "account" | "connect">(() =>
     first || jobGiven(recall<Kept>(KEPT)?.draft.job ?? "")
       ? (recall<Kept>(KEPT)?.step ?? "look")
       : "look",
   );
+  // The engine has no Connect page: a draft kept there is on Account.
+  const step = connection.engine && stepState === "connect" ? "account" : stepState;
   const [jobMissing, setJobMissing] = useState(false);
   // On the engine, its refusal of Create, said under the name until the name is edited.
   const [nameRefused, setNameRefused] = useState<string | null>(null);
@@ -320,25 +326,46 @@ export function NewBot({
       else remember(KEPT, { draft: next, step: recall<Kept>(KEPT)?.step ?? step });
       return next;
     });
+  // The new step's first field or heading takes focus once that step is drawn, in the frame after,
+  // but only if nothing else has taken it since the step changed: a person who tabs or clicks in at
+  // once keeps their place. The button that changed the step going away moves no focus, so it
+  // doesn't count, and neither does a focus that is gone by then or one on a step's heading.
+  const [stepFocus, setStepFocus] = useState<{
+    watch: { taken: boolean };
+    stop: () => void;
+  } | null>(null);
   const focusStep = () => {
-    // The new step's first field or heading takes focus in the next frame, but only if nothing
-    // else has taken it since the step changed: a person who tabs or clicks in at once keeps
-    // their place. The button that changed the step going away moves no focus, so it doesn't count.
-    let taken = false;
+    const watch = { taken: false };
     const onFocus = () => {
-      taken = true;
+      watch.taken = true;
     };
     document.addEventListener("focusin", onFocus);
-    requestAnimationFrame(() => {
-      document.removeEventListener("focusin", onFocus);
-      if (taken) return;
+    setStepFocus({ watch, stop: () => document.removeEventListener("focusin", onFocus) });
+  };
+  useEffect(() => {
+    if (stepFocus === null) return;
+    const frame = requestAnimationFrame(() => {
+      stepFocus.stop();
       const dialog = document.querySelector<HTMLElement>('[data-testid="new-bot"]');
+      const held = document.activeElement;
+      if (
+        stepFocus.watch.taken &&
+        held instanceof HTMLElement &&
+        held !== document.body &&
+        dialog?.contains(held) &&
+        !held.matches("h2[tabindex], h3[tabindex]")
+      )
+        return;
       (
         dialog?.querySelector<HTMLElement>("[data-b-focus]") ??
         dialog?.querySelector<HTMLElement>("h2")
       )?.focus();
     });
-  };
+    return () => {
+      cancelAnimationFrame(frame);
+      stepFocus.stop();
+    };
+  }, [stepFocus]);
   const setStep = (next: "look" | "account" | "connect") => {
     remember(KEPT, { draft, step: next });
     setStepState(next);
@@ -1774,7 +1801,11 @@ export function NewBot({
     // On the engine, why Create is off for want of an account that can answer.
     const chosenAccount = shared.find((each) => each.id === draft.account) ?? null;
     const engineLine =
-      engine && !loading && !failed && (draft.account === null || chosenAccount !== null)
+      engine &&
+      !loading &&
+      !failed &&
+      shared.length > 0 &&
+      (draft.account === null || chosenAccount !== null)
         ? engineCreateLine(
             chosenAccount,
             shared.some((each) => engineState(each, engine.computer) === null),
@@ -1795,8 +1826,28 @@ export function NewBot({
           </span>
         )}
         {!found && <h4>No accounts yet</h4>}
-        {!found && <p>Sign in with a subscription you already have, and {name} runs on it.</p>}
-        {admin && (
+        {!found && (
+          <p>
+            {engine
+              ? `To run ${name}, set up Claude Code or Codex on ${engine.computer}.`
+              : `Sign in with a subscription you already have, and ${name} runs on it.`}
+          </p>
+        )}
+        {engine && canSetUp && (
+          <div style={{ marginTop: 12 }}>
+            <button
+              type="button"
+              className="button"
+              data-variant="primary"
+              onClick={() => {
+                if (requestAgentsPage(null, "new-bot")) onClose();
+              }}
+            >
+              Set up
+            </button>
+          </div>
+        )}
+        {!engine && admin && (
           <div style={found ? undefined : { marginTop: 12 }}>
             <button
               type="button"
@@ -1864,7 +1915,7 @@ export function NewBot({
           !failed &&
           shared.length === 0 &&
           !onPlan &&
-          (partial
+          (partial || engine
             ? noAccounts(false)
             : planOffer({
                 instead: noAccounts(planFound),
@@ -2146,8 +2197,10 @@ export function NewBot({
               </header>
               <div className="b-body">
                 {/* The person's Claude plan: first when found, else Claude's tile among the plans
-                    (#1657); in New bot, not for a bot already half made. */}
-                {view.top && (first || !partial) ? planOffer({ before: view.body }) : view.body}
+                    (#1657); in New bot, not for a bot already half made; not on the engine. */}
+                {!engine && view.top && (first || !partial)
+                  ? planOffer({ before: view.body })
+                  : view.body}
               </div>
               {view.foot && <footer className="b-foot">{view.foot}</footer>}
               {announcer}

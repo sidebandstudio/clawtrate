@@ -1,4 +1,4 @@
-// The runs the Simulator checks hold open on the gateway (`holdStreamCompletion`), and how long
+// The runs the Simulator checks hold open on the gateway, and how long
 // each may last (#1102). A held run goes on while the check's flows look at the app, then ends
 // after the check releases it. Its `openclaw agent --timeout` is both the run's limit on the
 // gateway and, 30 s more, how long the CLI waits for its end, so it is derived here from the

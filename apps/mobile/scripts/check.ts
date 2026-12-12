@@ -472,26 +472,20 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
     const form = choice.type === DUO ? "duo" : "phone";
     const titles = selectedTitles(vitestArgs, { ...env, ...CHECKS_ENV, CLAWTRATE_IOS_FORM: form });
     const onlyLookedAt = titles.length === 1 && titles[0]!.startsWith("F-683:");
-    const onlyFastMode = titles.length > 0 && titles.every((title) => title.startsWith("F-045:"));
-    // The desktop check serves two scripted sign-ins on the instance's reserved desktop port.
     const fixtures = [
       {
         name: "ordinary",
-        filter: "!bot-profile && !bot-pictures && !host-desktop && !engine",
-        // These checks pair their own phone and use no sample chats.
-        flags: onlyFastMode || onlyLookedAt ? ["--no-seed"] : [],
+        filter: "!bot-pictures && !engine",
+        // This check pairs its own phone and uses no sample chats.
+        flags: onlyLookedAt ? ["--no-seed"] : [],
       },
-      { name: "profile", filter: "bot-profile", flags: ["--with-plugin", "clawtrate-bots"] },
       { name: "pictures", filter: "bot-pictures", flags: ["--with-images", "--with-message-tool"] },
-      { name: "desktop", filter: "host-desktop", flags: ["--desktop", "none"] },
       // These run on the engine, started here instead of the development gateway.
       { name: "engine", filter: "engine", flags: [] },
     ];
     const selected = new Set<string>(
       titles.map((title) => {
-        if (title.startsWith("F-037 F-038:")) return "profile";
         if (title.startsWith("F-535:")) return "pictures";
-        if (title.startsWith("F-660 F-661:")) return "desktop";
         if (title.startsWith("on the engine:")) return "engine";
         return "ordinary";
       }),

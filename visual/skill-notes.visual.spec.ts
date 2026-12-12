@@ -4,7 +4,8 @@
 // its undo, the gateway's own on OpenClaw 2026.11.10 (admin) and a message "undo" on 2026.10.6. A
 // note with no run line to fold into is a line of its own. It is not new activity. A row with the note's fields and other words, or naming a run, is a message as
 // any other: a bot can write such a row. After a stopped or failed run, a row with no run is not
-// that run's reply: it takes neither its "Incomplete" nor its error. Every name and text is
+// that run's reply: it takes neither a failed run's "Incomplete" nor its error, and a stopped run's
+// note says its reply was cut off with no "Incomplete" at all (#2430). Every name and text is
 // invented.
 import { test, type Page } from "@playwright/test";
 import {
@@ -170,20 +171,35 @@ test.describe("rows of the gateway's skill-note shape", () => {
     ...(error ? { error: { message: error, kind: "provider" } } : {}),
   });
 
-  test("F-433 F-560: after a stopped run, the cut reply keeps Incomplete and a row with no run after it has none", async ({
+  test("F-433 F-560: after a failed run, the cut reply keeps Incomplete and a row with no run after it has none", async ({
     page,
   }) => {
     await openFixture(page, `scene=run-stopped&${OTTO_DISK}&panel=closed`);
     const cut = said("assistant", "cut", "Two folders were skipped because", 200, "run-x");
     await update(page, {
       items: mapHistory([ASK, cut, note("note-1")]),
-      run: stoppedRun("stopped"),
+      run: stoppedRun("failed", "The provider went away."),
     });
     const turn = (text: string) => page.getByTestId("transcript-turn").filter({ hasText: text });
     await expect(turn(NOTE_TEXT)).toHaveCount(1);
     await expect(page.getByTestId("incomplete")).toHaveCount(1);
     await expect(turn("Two folders were skipped").getByTestId("incomplete")).toHaveCount(1);
     await expect(turn(NOTE_TEXT).getByTestId("incomplete")).toHaveCount(0);
+  });
+
+  test("F-433 F-560: after a stopped run, its note alone says the reply was cut off, and a row with no run after it says nothing", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=run-stopped&${OTTO_DISK}&panel=closed`);
+    const cut = said("assistant", "cut", "Two folders were skipped because", 200, "run-x");
+    await update(page, {
+      items: mapHistory([ASK, cut, note("note-1")]),
+      run: { ...stoppedRun("stopped"), outcomeKnown: true },
+    });
+    const turn = (text: string) => page.getByTestId("transcript-turn").filter({ hasText: text });
+    await expect(turn(NOTE_TEXT)).toHaveCount(1);
+    await expect(page.getByTestId("stop-note")).toHaveCount(1);
+    await expect(page.getByTestId("incomplete")).toHaveCount(0);
   });
 
   test("F-532 F-560: after a failed run, its error shows once though a row with no run follows it", async ({
@@ -206,13 +222,16 @@ test.describe("rows of the gateway's skill-note shape", () => {
     await expect(page.getByTestId("incomplete")).toHaveCount(0);
   });
 
-  test("F-433: a bot's message with the note's fields that names the stopped run is its cut reply, as before", async ({
+  test("F-433: a bot's message with the note's fields that names the failed run is its cut reply, as before", async ({
     page,
   }) => {
     await openFixture(page, `scene=run-stopped&${OTTO_DISK}&panel=closed`);
     // The copy the gateway makes of a message the bot sent in this run: the note's fields and key.
     const copied = { ...note("copy-1"), __openclaw: { id: "copy-1", runId: "run-x" } };
-    await update(page, { items: mapHistory([ASK, copied]), run: stoppedRun("stopped") });
+    await update(page, {
+      items: mapHistory([ASK, copied]),
+      run: stoppedRun("failed", "The provider went away."),
+    });
     const turn = page.getByTestId("transcript-turn").filter({ hasText: NOTE_TEXT });
     await expect(turn.getByTestId("incomplete")).toHaveText("Incomplete");
   });

@@ -13,6 +13,7 @@ import {
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode, type Ref } from "react";
 import { useBridge } from "../bridge.tsx";
 import { Confirm } from "../bots/Dialog.tsx";
+import { knowsHeading, remembersHeading } from "../bots/file-words.ts";
 import type { AdminBar } from "../bots/parts.tsx";
 import { engineMachine, fullDate } from "../format.ts";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
@@ -38,8 +39,6 @@ export function MemoryRow({ onOpen }: { onOpen: () => void }) {
 export const MEMORY_SHOWN = 10;
 export const MEMORY_ITEM_CHARS = 300;
 
-export const knowsHeading = (name: string) => `What ${name} knows about you`;
-export const remembersHeading = (name: string) => `What ${name} remembers`;
 export const memoryInfo = (name: string) =>
   `Changes reach ${name}'s new tasks. A task already open keeps what it had.`;
 export const NOTHING_SAVED = "Nothing saved yet.";

@@ -33,12 +33,17 @@ const host = vi.hoisted(() => ({
   asks: 0,
   /** While set, what the engine sends waits here, in order, until `release`. */
   held: null as (() => void)[] | null,
+  /** The kind of request whose answer alone is held, from when it goes out. */
+  holdFrom: null as string | null,
+  /** The id of that request, once it went. */
+  holdId: null as string | null,
 }));
 
 /** Hands the app what the engine sent while it was held, in order. */
 const release = () => {
   const held = host.held ?? [];
   host.held = null;
+  host.holdId = null;
   for (const deliver of held) deliver();
 };
 
@@ -62,6 +67,12 @@ vi.mock("../src/host/index.ts", () => {
         const send = socket.send.bind(socket);
         socket.send = ((data: string) => {
           host.sent.push(data);
+          const frame = JSON.parse(data) as { kind?: string; id?: string };
+          if (host.holdFrom !== null && frame.kind === host.holdFrom) {
+            host.holdFrom = null;
+            host.holdId = frame.id ?? null;
+            host.held = [];
+          }
           send(data);
         }) as typeof socket.send;
         // The app's handler gets what the engine sends late while `held` is set.
@@ -74,7 +85,10 @@ vi.mock("../src/host/index.ts", () => {
             if (name !== "onmessage" || typeof value !== "function")
               return Reflect.set(target, name, value, target);
             target.onmessage = (event) => {
-              if (host.held) host.held.push(() => value(event));
+              const holds =
+                host.held !== null &&
+                (host.holdId === null || String(event.data).includes(`"${host.holdId}"`));
+              if (holds) host.held!.push(() => value(event));
               else value(event);
             };
             return true;
@@ -274,6 +288,8 @@ afterEach(async () => {
     answer: "granted",
     asks: 0,
     held: null,
+    holdFrom: null,
+    holdId: null,
   });
   sender.registered = [];
   sender.pushed = [];
@@ -505,6 +521,30 @@ describe("a message sent just before the app goes to the background", () => {
     await settle();
     expect(runtime.client.state.connection.status).toBe("connected");
     expect(host.opened).toHaveLength(opened);
+  });
+
+  it("is answered when it starts a task and links another one", async () => {
+    const { runtime, key, phone } = await ready();
+    const botId = Object.entries(runtime.client.state.tasksByBot).find(([, tasks]) =>
+      tasks.some((task) => task.key === key),
+    )![0];
+    // Its link is checked first, and other reads go on: only the creation's own answer is held.
+    host.holdFrom = "task.create";
+    const creating = runtime.send({
+      type: "createTask",
+      botId,
+      text: "Compare it with this",
+      label: null,
+      linkKeys: [key],
+    });
+    await vi.waitFor(() => expect(host.held).not.toBeNull());
+    runtime.away!(true);
+    await settle();
+    expect(runtime.client.state.connection.status).toBe("connected");
+    expect(await connectedOnEngine(phone)).toBe(true);
+    release();
+    await expect(creating).resolves.toEqual(expect.objectContaining({ key: expect.any(String) }));
+    await vi.waitFor(() => expect(runtime.client.state.connection.status).toBe("disconnected"));
   });
 
   it("still unanswered when the app has waited its time is sent once when it comes back", async () => {

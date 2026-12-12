@@ -81,7 +81,7 @@ it.each(updateModules())("%s takes no tree operation from node:fs", (file) => {
 
 it("update-tree-fs.ts takes its functions from Electron's original-fs", () => {
   expect(readFileSync(join(MAIN, "update-tree-fs.ts"), "utf8")).toMatch(
-    /process\.versions\.electron \? require\("original-fs"\)/,
+    /process\.versions\.electron \? load\("original-fs"\)/,
   );
 });
 

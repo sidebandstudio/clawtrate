@@ -88,11 +88,23 @@ export interface Message {
   line: TaskLine | null;
   /** The emoji a person put on it, in the order they were added; empty for none. Never the bot's. */
   reactions: string[];
+  /**
+   * The id of the command whose `message.sent` event wrote it, for a message a client sent; null
+   * for every other message: a bot's, a system line, a check-in's, an imported one, one the engine
+   * wrote by itself and one a bot's agent sent with `message_bot`.
+   */
+  commandId: string | null;
   createdAt: number;
   ordinal: number;
 }
 
+/** A message's `commandId` is at most this long, as a command's id is; a client drops a longer one. */
+export const MAX_MESSAGE_COMMAND_ID_CHARS = 256;
+
 /** A reaction is at most this many bytes in UTF-8. */
+/** The most of a call's input, as JSON, a work item keeps (`WorkItem.input`). */
+export const ITEM_INPUT_MAX_BYTES = 64 * 1024;
+
 export const MAX_REACTION_BYTES = 64;
 /** A message has at most this many different reactions. */
 export const MAX_MESSAGE_REACTIONS = 8;
@@ -414,6 +426,9 @@ export interface Turn {
   handed: boolean;
 }
 
+/** A work item's `startedTaskId` is at most this long; a client drops a longer one. */
+export const MAX_STARTED_TASK_ID_CHARS = 128;
+
 export interface WorkItem {
   id: string;
   turnId: string;
@@ -423,7 +438,14 @@ export interface WorkItem {
   status: string;
   title: string;
   detail: unknown;
+  /**
+   * The call as the agent's program gave it, its secrets hidden: only in `task.item`'s answer,
+   * and only when the program gave one that fits in `ITEM_INPUT_MAX_BYTES`. A file change has none.
+   */
+  input?: unknown;
   ordinal: number;
+  /** On a call of `message_bot` or `start_task` that started a task: that task's id. */
+  startedTaskId?: string;
 }
 
 export interface AgentRequest {

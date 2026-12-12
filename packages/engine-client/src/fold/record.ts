@@ -10,7 +10,7 @@ import type {
   Turn,
   WorkItem,
 } from "@clawtrate/engine/wire";
-import { PROJECT } from "./events.ts";
+import { begin, commandIdOf, PROJECT } from "./events.ts";
 
 export interface TaskRecord {
   /** The last event sequence this record reflects. */
@@ -26,15 +26,35 @@ export interface TaskRecord {
   earlier: boolean;
   /** A reply's text while it streams, by message id, until the stored message is whole. */
   live: Readonly<Record<string, LivePiece>>;
+  /**
+   * For each bot message this client saw begin, in the engine's order of events and stream: the
+   * highest ordinal of its turn's items the record held then (0 for none). A message first known
+   * from a snapshot or an older page is not here: where it began among its turn's items is not
+   * known.
+   */
+  begun?: Readonly<Record<string, number>>;
 }
 
 type Snapshot = Extract<ServerFrame, { t: "task.snapshot" }>;
 
+/**
+ * The messages as the engine read them, each one's command id kept when it is one and null
+ * otherwise (as from an engine that sends none); a row already right is the same row.
+ */
+const withCommandIds = (messages: readonly Message[]): Message[] =>
+  messages.map((message) => {
+    const commandId = commandIdOf(message.commandId);
+    return message.commandId === commandId ? message : { ...message, commandId };
+  });
+
 /** A record from a snapshot; streamed text the snapshot does not hold yet is kept. */
 export function fromSnapshot(frame: Snapshot, held?: TaskRecord): TaskRecord {
-  const { sequence, task, messages, turns, items, requests, earlier } = frame;
+  const { sequence, task, turns, items, requests, earlier } = frame;
+  const messages = withCommandIds(frame.messages);
   const live = held?.live ?? {};
-  return settleLive({ sequence, task, messages, turns, items, requests, earlier, live });
+  // What this client saw begin stays known through a snapshot taken again.
+  const begun = held?.begun === undefined ? {} : { begun: held.begun };
+  return settleLive({ sequence, task, messages, turns, items, requests, earlier, live, ...begun });
 }
 
 /** The page before a record's oldest message, as the engine's `task.history` reads it. */
@@ -53,7 +73,7 @@ const ofTurn = (row: { turnId: string; id: string }) => `${row.turnId}\n${row.id
  */
 export function withEarlier(record: TaskRecord, page: EarlierPage): TaskRecord {
   const messages = [
-    ...missing(record.messages, page.messages, (row) => row.id),
+    ...withCommandIds(missing(record.messages, page.messages, (row) => row.id)),
     ...record.messages,
   ];
   const ordinal = new Map(messages.map((message) => [message.id, message.ordinal]));
@@ -97,7 +117,8 @@ function stale(record: TaskRecord, piece: LivePiece): boolean {
 /** A streaming reply's text so far, while it is ahead of what is stored. */
 export function applyLive(record: TaskRecord, piece: LivePiece): TaskRecord {
   if (stale(record, piece) || record.live[piece.messageId]?.text === piece.text) return record;
-  return { ...record, live: { ...record.live, [piece.messageId]: piece } };
+  const begun = begin(record, piece.messageId, piece.turnId);
+  return { ...begun, live: { ...begun.live, [piece.messageId]: piece } };
 }
 
 function settleLive(record: TaskRecord): TaskRecord {

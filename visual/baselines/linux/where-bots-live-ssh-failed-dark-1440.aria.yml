@@ -22,6 +22,9 @@
   - status
 - dialog "Clawtrate couldn't use your SSH setup.":
   - button "Back"
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Your bots work around the clock on a machine you choose, with the Claude Code or Codex you already have.
+  - heading "Where your bots live" [level=3]
   - list:
     - listitem:
       - heading "Clawtrate couldn't use your SSH setup." [level=2]
