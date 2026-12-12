@@ -684,6 +684,26 @@ test.describe("Where your bots live: the steps keep the list's place and size, d
     });
   }
 
+  test.describe("at phone width", () => {
+    test.use(contextFor(SIZES.find(({ name }) => name === "phone")!));
+
+    test("the list, then step 2 where it was", async ({ page }) => {
+      const where = async (shown: Locator) => {
+        const { welcome, title, label, card } = await measured(shown);
+        return { welcome: welcome.y, title: title.y, label: label.y, card: card.y };
+      };
+      const listed = await where(await open(page));
+      await page.getByRole("button", { name: "Use studio" }).click();
+      await machineRun(page, run("studio", "installing", "running", STEPS[1]![2]));
+      const steps = page.getByTestId("machine-run");
+      await expect(steps.getByText("Step 2 of 4")).toBeVisible();
+      const stepped = await where(steps);
+      // Nothing moved: the page fills the window, with no sheet's margin above it.
+      expect(stepped).toEqual(listed);
+      expect(listed.welcome).toBe(32);
+    });
+  });
+
   test.describe("at 1440", () => {
     test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
 

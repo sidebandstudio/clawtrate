@@ -1,9 +1,11 @@
 /* The engine's first-run page, "What your bots run on": a screen centred as a whole, one column. */
 
+/* It fills the window at every width: no narrow sheet's margin above it. */
 .b-dialog[data-kind="page"] {
   width: 100vw;
   height: 100dvh;
   max-height: none;
+  margin: 0;
   border-radius: 0;
   background: var(--bg);
   box-shadow: none;
