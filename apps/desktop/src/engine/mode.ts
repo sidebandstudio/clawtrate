@@ -3,7 +3,7 @@
 import { join } from "node:path";
 import type { SetupLaunch } from "../setup/sandbox.ts";
 
-/** The app runs on its engine. The gateway's path stays in the code, not taken, until it goes. */
+/** The app runs on its engine. Read by the packaged checks and the end-to-end config. */
 export const ON_ENGINE: boolean = true;
 
 /**

@@ -61,12 +61,9 @@ describe("the desktop main bundle", () => {
   it("requires no package at run time: each one it imports is bundled, Electron's or Node's", () => {
     const packages = packagesOf(resolve(DESKTOP, "src/main/index.ts"));
     expect(required(packages)).toEqual([]);
-    // The walk reaches the setup's synthetic gateway, the one module that needs `ws`.
-    expect(packages.get("ws")).toMatch(/synthetic-gateway\.ts$/);
+    // The walk reaches the engine's sockets, which need `ws`.
+    expect(packages.get("ws")).toMatch(/(index|engine-runtime|machine-socket)\.ts$/);
     expect(bundled.has("ws")).toBe(true);
-    // And the two that dial through `undici`: local connect's connector and a setup code's socket.
-    expect(packages.get("undici")).toMatch(/(local-connect|code-socket)\.ts$/);
-    expect(bundled.has("undici")).toBe(true);
   });
 
   it("builds the settings reader's parse worker as an entry of its own, with `json5` in it", () => {
