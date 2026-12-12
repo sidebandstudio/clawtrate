@@ -43,6 +43,7 @@ export const JOBS: readonly (readonly string[])[] = [
   [
     "F-507: on iPhone, a device without a camera", // no-camera and paste field
     "F-507: setup sends no credential", // exercises the Simulator TLS and redirect policy
+    "F-507: the unfinished setup screen",
     "F-507 F-509:", // pastes a code and waits for approval
     "F-519:", // 13 (8 to 21)
     "F-014 F-027 F-244 F-399:", // new, not timed yet
@@ -140,6 +141,7 @@ export const OWN_START: readonly string[] = [
   "on iPhone, long names:",
   "F-507: on iPhone, a device without a camera", // launches fresh to check camera fallback
   "F-507: setup sends no credential", // launches fresh to check TLS and redirects
+  "F-507: the unfinished setup screen", // launches with the failure fixture
   "F-507 F-509:", // pairs from a code at a protected address
   "F-535:", // pairs at a protected address of its own
   "F-683:", // pairs at a protected address of its own
