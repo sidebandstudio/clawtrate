@@ -15,10 +15,10 @@ import {
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
-import type { Message, Task, TaskFile, Turn } from "@clawtrate/engine/wire";
+import type { Message, Task, TaskFile, Turn, WorkItem } from "@clawtrate/engine/wire";
 import { approvalCard, drawnAs, questionCard } from "./cards.ts";
 import type { TaskRecord } from "./record.ts";
-import { runOf } from "./runs.ts";
+import { type Messaged, runOf } from "./runs.ts";
 
 /** The words a transcript has for a task the engine does not have. */
 export const NO_SUCH_TASK = "This task no longer exists.";
@@ -179,6 +179,29 @@ function incomingOf(
   };
 }
 
+/** The tasks the state lists, by their bot's id, each by its key: its id. */
+type Listed = Readonly<Record<string, readonly { key: string }[]>>;
+
+/**
+ * The bot a call of this task's bot messaged (`message_bot`), and the task the call started: a
+ * call that ended well and names the task it started (`startedTaskId`), when the state lists that
+ * task under another bot it lists. `start_task` starts a task of the bot's own, so its call is
+ * never one; a task or bot the state does not list draws nothing.
+ */
+function messagedOf(
+  item: WorkItem,
+  task: Task | null,
+  bots: readonly Named[],
+  tasks: Listed,
+): Messaged | null {
+  const taskId = item.startedTaskId;
+  if (item.kind !== "tool_call" || item.status !== "completed" || taskId === undefined) return null;
+  const botId = Object.keys(tasks).find((id) => tasks[id]!.some((each) => each.key === taskId));
+  if (botId === undefined || task === null || botId === task.botId) return null;
+  const name = bots.find((bot) => bot.id === botId)?.name;
+  return name === undefined ? null : { botId, name, taskId };
+}
+
 /** A link written as `threadLinkMarkdown` writes it, and a run of them, as `withThreadLinks` does. */
 const LINK = String.raw`\[[^[\]\\\r\n]*\]\([^()\s]+\)`;
 const LINKS_AFTER = new RegExp(String.raw`(?:^|\n\n)(${LINK}(?: ${LINK})*)$`);
@@ -266,17 +289,49 @@ function reactionsOf(record: TaskRecord): Record<string, MessageReaction[]> {
 }
 
 /**
+ * The record with its messages in the order the conversation draws them (#2485): the record's,
+ * except that a turn's own message (its reply, or a steer into it) that the record holds after the
+ * message starting a later turn, such as a routine's queued behind it, moves up to just before that
+ * message, so each turn's rows stay with it, in their order. A message no turn owns, or whose turn's
+ * own message the record doesn't hold, stays where the record puts it.
+ */
+function inTurnOrder(record: TaskRecord): TaskRecord {
+  const ordinal = new Map(record.messages.map((message) => [message.id, message.ordinal]));
+  const startOf = new Map(record.turns.map((turn) => [turn.id, ordinal.get(turn.messageId)]));
+  const starts = new Set(record.turns.map((turn) => turn.messageId));
+  const ordered: Message[] = [];
+  let lastStart = Number.NEGATIVE_INFINITY;
+  let moved = false;
+  for (const message of record.messages) {
+    const start = message.turnId === null ? undefined : startOf.get(message.turnId);
+    const at =
+      start === undefined || start >= lastStart
+        ? -1
+        : ordered.findIndex((each) => starts.has(each.id) && each.ordinal > start);
+    if (at < 0) ordered.push(message);
+    else {
+      ordered.splice(at, 0, message);
+      moved = true;
+    }
+    if (starts.has(message.id)) lastStart = Math.max(lastStart, message.ordinal);
+  }
+  return moved ? { ...record, messages: ordered } : record;
+}
+
+/**
  * `turnLimitMinutes` is the engine's turn limit now: a turn the engine stopped at its limit
  * (`stopReason` `limit`, nothing else) is drawn as one the limit stopped. `bots` name the bots
- * that sent a message here.
+ * that sent a message here; with `tasks`, they name the bot each of this bot's messages went to.
  */
 export function transcriptOf(
   key: string,
-  record: TaskRecord,
+  held: TaskRecord,
   loadedAt: number | null,
   turnLimitMinutes?: number,
   bots: readonly Named[] = [],
+  tasks: Listed = {},
 ): Transcript {
+  const record = inTurnOrder(held);
   const waiting = new Map<string, Turn>();
   for (const turn of record.turns) {
     if (turn.status === "queued") waiting.set(turn.messageId, turn);
@@ -305,6 +360,7 @@ export function transcriptOf(
       record.items.filter((item) => item.turnId === turn.id).sort((a, b) => a.ordinal - b.ordinal),
       record.requests.filter((request) => request.turnId === turn.id),
       replyOf(record, turn, drawn),
+      (item) => messagedOf(item, record.task, bots, tasks),
     );
     return turn.stopReason === "limit" && turnLimitMinutes !== undefined
       ? { ...run, turnLimit: turnLimitMinutes }

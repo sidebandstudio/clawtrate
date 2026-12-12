@@ -184,8 +184,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const setRecord = (taskId: string, record: TaskRecord) => {
     if (records.get(taskId) === record) return;
     records.set(taskId, record);
-    const { turnLimitMinutes: limit, connection, bots } = store.get();
-    const transcript = transcriptOf(taskId, record, clock.now(), limit, bots);
+    const { turnLimitMinutes: limit, connection, bots, tasksByBot } = store.get();
+    const transcript = transcriptOf(taskId, record, clock.now(), limit, bots, tasksByBot);
     // A command an agent's program ran names no host: it ran on the engine's computer.
     setTranscript(
       taskId,
