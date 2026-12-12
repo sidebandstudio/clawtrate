@@ -18,6 +18,7 @@ import type {
   StartedTaskState,
   StepRaw,
   Task,
+  TranscriptItem,
 } from "@clawtrate/core";
 import { cleanLine, MAX_TITLE_CHARS, startedTaskOf } from "@clawtrate/core";
 import type { RawContent } from "./raw.ts";
@@ -950,6 +951,25 @@ export const NOT_LISTED_LINE =
   "This task is not in the task list here, so it can't be opened from this card.";
 
 // "Message from <bot>" ------------------------------------------------------------------
+
+/** What the received row says in the place of "Message from <bot>" for a routine's message. */
+export const ROUTINE = "Routine";
+
+/**
+ * A routine's message on the engine (`sender` `check-in`), as the received row reads a message:
+ * its own words, from no other session or bot.
+ */
+export function routineMessage(item: TranscriptItem): InterSessionMessage {
+  return {
+    itemId: item.id,
+    text: item.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join("\n"),
+    sourceSessionKey: null,
+    sourceTool: null,
+    senderLabel: null,
+    senderAgentId: null,
+    timestamp: item.timestamp,
+  };
+}
 
 /** The receiving card's states: the recipient's own run. */
 export type ReceivedState = "working" | "waiting" | "completed" | "failed" | "stopped" | "unknown";

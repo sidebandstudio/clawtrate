@@ -1,6 +1,6 @@
 import { toBase64, type BridgeCommand, type BridgeResultFor, type FileRead } from "@clawtrate/core";
 import { expect, it } from "vitest";
-import { deferred } from "../../../packages/core/test/fake-gateway.ts";
+import { deferred } from "./fixtures/waits.ts";
 import {
   isHtmlSource,
   previewBody,
