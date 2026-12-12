@@ -502,9 +502,11 @@ function TaskRows({
         <li>
           <button
             type="button"
-            className="task task-more"
+            className="task task-more show-all"
+            aria-expanded={all}
             onClick={() => selection.toggleShowAll(bot.id)}
           >
+            <ChevronIcon />
             <span className="task-title">{all ? "Show fewer" : `Show all ${rows.length}`}</span>
           </button>
         </li>

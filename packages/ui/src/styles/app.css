@@ -3852,15 +3852,17 @@ button.settings-card-open:hover {
   font-size: var(--text-base);
 }
 
-/* The bot's Archived group: a faint row that folds its archived tasks away. */
-.archived-toggle .icon {
+/* The bot's Archived group and its Show all: faint rows that unfold more of its tasks in place. */
+.archived-toggle .icon,
+.show-all .icon {
   flex: none;
   width: 12px;
   height: 12px;
   transition: transform var(--dur-quick) var(--ease-out);
 }
 
-.archived-toggle[aria-expanded="true"] .icon {
+.archived-toggle[aria-expanded="true"] .icon,
+.show-all[aria-expanded="true"] .icon {
   transform: rotate(90deg);
 }
 
