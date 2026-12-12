@@ -50,7 +50,7 @@ export function emptyBody(botName: string, main = false): string {
   return `Messages between you and ${botName} in this task will appear here.`;
 }
 
-/** An explicit search result or card takes precedence over the usual opening position. */
-export function opensAtLatest(main: boolean | undefined, at: unknown, arrive: unknown): boolean {
-  return main === true && !at && !arrive;
+/** A task opens at its latest message, unless a search result or card it was opened from points elsewhere. */
+export function opensAtLatest(at: unknown, arrive: unknown): boolean {
+  return !at && !arrive;
 }

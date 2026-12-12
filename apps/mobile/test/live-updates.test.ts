@@ -1135,6 +1135,7 @@ describe("#652: the reader's place on iPhone when the note comes or goes", () =>
   it("keeps a message in place as the connection strip appears and clears", () => {
     const chatShown = onScreen();
     chatShown.show(loaded);
+    chatShown.drag();
     chatShown.scroll(700);
     chatShown.scrollTo.mockClear();
     chatShown.scrollToEnd.mockClear();
@@ -1151,6 +1152,7 @@ describe("#652: the reader's place on iPhone when the note comes or goes", () =>
     const chatShown = onScreen();
     chatShown.show(failed);
     // Away from the end: the fifth row, 70 points into it, is at the top of the view.
+    chatShown.drag();
     chatShown.scroll(700);
     chatShown.scrollTo.mockClear();
     chatShown.show(loaded);
@@ -1165,6 +1167,7 @@ describe("#652: the reader's place on iPhone when the note comes or goes", () =>
   it("keeps it when the note comes", () => {
     const chatShown = onScreen();
     chatShown.show(loaded);
+    chatShown.drag();
     chatShown.scroll(600);
     chatShown.scrollTo.mockClear();
     chatShown.show(failed);

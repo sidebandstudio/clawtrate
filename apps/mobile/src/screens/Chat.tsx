@@ -928,8 +928,7 @@ export function Chat({
   const hasComposer = writes || runtime.sample !== undefined;
   // A touch on the chat above the composer closes its "/" or "@" menu.
   const outside = useOutside();
-  // A task opens at its start. The main conversation starts by following its latest message.
-  const [startAtEnd] = useState(() => opensAtLatest(task.isMain, at, arrive));
+  const [startAtEnd] = useState(() => opensAtLatest(at, arrive));
   const following = useRef(startAtEnd);
   /** Where the reader was when the following last held at the end, or on its way there. */
   const followedAt = useRef(0);

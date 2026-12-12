@@ -9881,6 +9881,41 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: F-694: on iPhone, a task from a bot's Tasks list opens at its latest message",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      // A task that isn't the bot's main conversation, whose reply is several screens long.
+      const [quince] = await engineBots(url, credential, ["Quince"], ENGINE_TALKER);
+      const task = await engineTask(url, credential, quince!, "Water every bed", "Garden round");
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-task-latest", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `bot-${quince}` }, 60_000),
+          ...openBotTasks(quince!),
+          waitFor({ id: `task-${task}` }, 60_000),
+          tap({ id: `task-${task}` }),
+          // The reply has come in: its last words at the end, or its first at the top.
+          waitFor({ text: `${lit(ENGINE_LONG_END)}|Bed 1: .*` }, 60_000),
+          still,
+        ]);
+        await shoot("engine-task-latest", "dark");
+        await steps("engine-task-latest-end", [
+          see({ text: lit(ENGINE_LONG_END) }),
+          notSee({ text: lit("Water every bed") }),
+          notSee({ id: "jump-to-latest" }),
+        ]);
+      } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
     "on the engine: joins by a setup code: a pasted link joins with no owner secret, stays joined after a relaunch, names its computer in Settings, shows the ended session once removed there and never dials with the old token again, refuses the used code, and Forget this computer leaves it",
     { tags: ["engine"] },
     async () => {

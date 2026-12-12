@@ -550,6 +550,24 @@ it.each([true, false])(
   },
 );
 
+it("F-694: a task that isn't its bot's main conversation opens at its latest message", async () => {
+  const { client } = await phone();
+  try {
+    expect(client.state.tasksByBot.otto!.find((task) => task.key === KEY)!.isMain).not.toBe(true);
+    const drawn = await draw(client);
+    const transcript = () => one(drawn, "transcript");
+    scroll.scrollToEnd.mockClear();
+    await act(async () => {
+      transcript().props.onLayout({ nativeEvent: { layout: { width: 390, height: 280 } } });
+      transcript().props.onContentSizeChange(390, 1540);
+    });
+    expect(scroll.scrollToEnd).toHaveBeenLastCalledWith({ animated: false });
+    expect(all(drawn, "jump-to-latest")).toHaveLength(0);
+  } finally {
+    client.stop();
+  }
+});
+
 describe("#2284: a task with history before its latest page", () => {
   const history = (gateway: ReturnType<typeof grantingGateway>) =>
     (gateway.calls("chat.history") as { cursor?: string }[]).filter((each) => each.cursor);
@@ -567,10 +585,18 @@ describe("#2284: a task with history before its latest page", () => {
       expect(all(drawn, "earlier-note")).toHaveLength(0);
       const transcript = () => one(drawn, "transcript");
       scroll.scrollTo.mockClear();
-      // The task opens at its start, so the top is in view: the page before is read by itself.
+      // The task opens at its end; the reader drags to the top, and the page before is read by itself.
       await act(async () => {
         transcript().props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
         transcript().props.onContentSizeChange(390, 1540);
+        transcript().props.onScrollBeginDrag();
+        transcript().props.onScroll({
+          nativeEvent: {
+            contentOffset: { y: 0 },
+            contentSize: { height: 1540 },
+            layoutMeasurement: { height: 700 },
+          },
+        });
       });
       expect(history(gateway)).toHaveLength(1);
       expect(one(drawn, "earlier-loading").props.children).toBe("Loading earlier messages…");
