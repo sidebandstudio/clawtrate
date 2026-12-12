@@ -4028,7 +4028,7 @@ describe("the iOS app", () => {
         // History can arrive after the chat opens. Start the search above the card, even if
         // the phone is already showing the later route note at the bottom.
         waitFor({ id: "turn-bot" }, 60_000),
-        scrollTo({ id: "task-line" }, "UP", TRANSCRIPT_SCROLL_MS),
+        scrollTo({ id: "transcript-start" }, "UP", TRANSCRIPT_SCROLL_MS),
         still,
         ...scrollToChat({ id: "run-line", text: ".*actions?.*" }, "DOWN", TRANSCRIPT_SCROLL_MS),
         tap({ id: "run-line", text: ".*actions?.*" }),
@@ -6424,8 +6424,8 @@ describe("the iOS app", () => {
       // Touch and hold the bot's message: the system's sheet with what applies.
       const holdAnswer = (name: string, choice: string) =>
         steps(name, [
-          // The title above it: the message itself counts as in view under the header's band.
-          scrollTo({ id: "task-line" }, "UP", TRANSCRIPT_SCROLL_MS),
+          // The transcript's start above it: the message itself counts as in view under the header's band.
+          scrollTo({ id: "transcript-start" }, "UP", TRANSCRIPT_SCROLL_MS),
           still,
           { longPressOn: { text: lit(answer) } },
           waitFor("Select Text", 10_000),
@@ -6627,8 +6627,8 @@ describe("the iOS app", () => {
       ];
       await steps("engine-read-disk", [
         ...openTask,
-        // Opened at its start: the title is in view without scrolling.
-        see({ id: "stamp", text: stampOf(askedFrom, askedTo), below: { id: "task-line" } }),
+        // Short enough that, opened at its end, its start is in view too.
+        see({ id: "stamp", text: stampOf(askedFrom, askedTo), below: { id: "transcript-start" } }),
         see(lit(ASK)),
         // The markdown is drawn, not shown as marks.
         notSee(".*\\*\\*.*"),
@@ -6684,8 +6684,10 @@ describe("the iOS app", () => {
       const browserText = `${lit(browserUrl)}${beside("this iPhone")}`;
       await steps("engine-read-own", [
         ...openTask,
-        see({ id: "stamp", text: stampOf(askedFrom, askedTo) }),
-        // Jump to latest goes to the end, and goes.
+        // It opens at its end, the later reply's last link in view.
+        waitFor(browserText, 20_000),
+        scrollTo({ id: "stamp", text: stampOf(askedFrom, askedTo) }, "UP", TRANSCRIPT_SCROLL_MS),
+        // Back up at its start, Jump to latest goes to the end, and goes.
         tap({ id: "jump-to-latest", text: `${lit(CONVERSATION_WORDS.jumpToLatest)}.*` }),
         waitFor(browserText, 20_000),
         waitGone({ id: "jump-to-latest" }, 20_000),
@@ -8813,6 +8815,44 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: F-694: on iPhone, a task from a bot's Tasks list opens at its latest message, its name in view",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      // A task that isn't the bot's main conversation, whose reply is several screens long, and
+      // whose name takes two lines.
+      const title = "Garden round: water every bed and pull the weeds along its edge";
+      const [quince] = await engineBots(url, credential, ["Quince"], ENGINE_TALKER);
+      const task = await engineTask(url, credential, quince!, "Water every bed", title);
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-task-latest", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `bot-${quince}` }, 60_000),
+          ...openBotTasks(quince!),
+          waitFor({ id: `task-${task}` }, 60_000),
+          tap({ id: `task-${task}` }),
+          // The reply has come in: its last words at the end, or its first at the top.
+          waitFor({ text: `${lit(ENGINE_LONG_END)}|Bed 1: .*` }, 60_000),
+          still,
+        ]);
+        await shoot("engine-task-latest", "dark");
+        await steps("engine-task-latest-end", [
+          see({ text: lit(ENGINE_LONG_END) }),
+          see({ id: "task-line", text: lit(title) }),
+          notSee({ text: lit("Water every bed") }),
+          notSee({ id: "jump-to-latest" }),
+        ]);
+      } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
     "on the engine: joins by a setup code: a pasted link joins with no owner secret, stays joined after a relaunch, names its computer in Settings, shows the ended session once removed there and never dials with the old token again, refuses the used code, and Forget this computer leaves it",
     { tags: ["engine"] },
     async () => {
@@ -9586,7 +9626,7 @@ describe("the iOS app", () => {
         tap({ id: `task-${key}` }),
         waitFor({ text: lit(ENGINE_LOOKED) }, 120_000),
         // From the top, so that the line comes up from below, clear of the header's band.
-        scrollTo({ id: "task-line" }, "UP", TRANSCRIPT_SCROLL_MS),
+        scrollTo({ id: "transcript-start" }, "UP", TRANSCRIPT_SCROLL_MS),
         ...scrollToChat({ id: "run-line", text: ".*actions?.*" }, "DOWN", TRANSCRIPT_SCROLL_MS),
         tap({ id: "run-line", text: ".*actions?.*" }),
         scrollTo({ id: "action-line", text: read }, "DOWN", TRANSCRIPT_SCROLL_MS),
@@ -9628,10 +9668,10 @@ describe("the iOS app", () => {
 
       // F-093: Raw, the call and its result as the engine keeps them.
       await steps("engine-action-raw", [
-        scrollTo({ id: "task-line" }, "UP"),
+        scrollTo({ id: "transcript-start" }, "UP"),
         still,
         see({ id: "action-tab-readable", selected: true }),
-        tap({ id: "action-tab-raw", below: { id: "task-line" } }),
+        tap({ id: "action-tab-raw", below: { id: "transcript-start" } }),
         see({ id: "action-tab-raw", selected: true }),
         // Only Raw read from the engine's record holds the result; loading, refused and failed
         // Raw have no block.
@@ -10143,7 +10183,7 @@ describe("the iOS app", () => {
 
       const heading = { id: "task-line", text: lit(title) };
       await steps("modes-original-chat", [
-        scrollTo(heading, "UP", TRANSCRIPT_SCROLL_MS),
+        scrollTo({ id: "transcript-start" }, "UP", TRANSCRIPT_SCROLL_MS),
         { swipe: { start: "50%,35%", end: "50%,70%", duration: 450 } },
         still,
         see(heading),

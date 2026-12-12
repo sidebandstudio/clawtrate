@@ -436,6 +436,8 @@ describe("the composer at the foot of a task's chat (F-068)", () => {
       view().onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 500 } } }),
     );
     await grow(3_000);
+    // The chat opened at its end; the reader drags back to the top.
+    await act(async () => view().onScrollBeginDrag());
     await at(0, 3_000);
     scroll.scrollToEnd.mockClear();
     // Not at the end: nothing is followed.

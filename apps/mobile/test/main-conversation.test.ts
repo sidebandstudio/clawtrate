@@ -121,9 +121,8 @@ describe("F-427: a bot's main conversation on iPhone", () => {
     expect(emptyBody(bot.name)).toBe(
       "Messages between you and Otto in this task will appear here.",
     );
-    expect(opensAtLatest(true, null, null)).toBe(true);
-    expect(opensAtLatest(false, null, null)).toBe(false);
-    expect(opensAtLatest(true, { messageId: "message" }, null)).toBe(false);
-    expect(opensAtLatest(true, null, { runId: "run" })).toBe(false);
+    expect(opensAtLatest(null, null)).toBe(true);
+    expect(opensAtLatest({ messageId: "message" }, null)).toBe(false);
+    expect(opensAtLatest(null, { runId: "run" })).toBe(false);
   });
 });
