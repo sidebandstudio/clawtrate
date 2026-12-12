@@ -41,12 +41,10 @@ import {
   DRAFT_DISCARD_EMOJI,
   draftLength,
   draftLengthWords,
-  jobOf,
   MAX_TEXT_BLOCK_CHARS,
   splitDrafts,
   parseSidebar,
   SIDEBAR_PREF_KEY,
-  setupMessage,
   taskLinkMarkdown,
   threadLinkHref,
   threadLinkMarkdown,
@@ -95,7 +93,6 @@ import { addressWords, MACHINE_WORDS, SETTINGS_WORDS } from "../src/presentation
 import { WebSocket, WebSocketServer } from "ws";
 import { decodePng, encodePng } from "../../../tools/brand/src/png.ts";
 import { checkPicture, pictureInHistory } from "./bot-pictures.ts";
-import { checkNewBotIdentity } from "./new-bot-identity.ts";
 import { checkCreaturePreview } from "./creature-preview.ts";
 import {
   duoPosture,
@@ -250,6 +247,7 @@ import {
   ENGINE_TRIP_NAME,
   ENGINE_WORKING,
   ENGINE_HAND_OVER,
+  engineBotNamed,
   engineBots,
   engineCommand,
   engineFile,
@@ -264,6 +262,7 @@ import {
   enginePicture,
   engineReactions,
   engineRemoveBots,
+  engineRemoveSubscription,
   engineRequests,
   engineSend,
   engineSendFiles,
@@ -3954,216 +3953,6 @@ describe("the iOS app", () => {
       await shoot("handed-over-files");
     },
   );
-
-  it("F-035: on iPhone, choosing a creature part or colour moves its ring and changes the large New bot picture", async () => {
-    const front = await protectedFront(Number(new URL(env.gateway).port));
-    try {
-      await pairWritingPhone(front.url);
-      await steps("creature-home", [waitFor({ id: "new-bot-open" }, 120_000)]);
-      await checkCreaturePreview();
-    } finally {
-      await front.close();
-    }
-  });
-
-  it("F-520: on iPhone, Finish saves the chosen identity and the first run starts without the bootstrap file", async ({
-    annotate,
-  }) => {
-    await checkNewBotIdentity(pairWritingPhone, annotate);
-  });
-
-  it("F-034 F-035 F-472 F-520 F-627: on iPhone, New bot saves the chosen creature and job and retries its refused first message once", async () => {
-    const name = "Copper Lantern";
-    const id = "copper-lantern";
-    const job = "Keeps my reading list and tells me what to read next.";
-    const key = botMainConversationKey(id, undefined);
-    const attempts: unknown[] = [];
-    let allow = false;
-    let jobReads = 0;
-    let jobWrites = 0;
-    const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
-      fromPhone(frame) {
-        const params = (
-          frame as {
-            params?: {
-              sessionKey?: string;
-              idempotencyKey?: string;
-              agentId?: string;
-              name?: string;
-            };
-          }
-        ).params;
-        if (params?.agentId === id && params.name === "AGENTS.md") {
-          if (frame.method === "agents.files.get") jobReads++;
-          if (frame.method === "agents.files.set") jobWrites++;
-        }
-        if (frame.method !== "chat.send" || params?.sessionKey !== key || !frame.id) return null;
-        attempts.push(params.idempotencyKey);
-        return allow
-          ? null
-          : {
-              type: "res",
-              id: frame.id,
-              ok: false,
-              error: { code: "INVALID_REQUEST", message: "Setup message refused" },
-            };
-      },
-    });
-    try {
-      launch({ fresh: true, devGateway: front.url });
-      await steps("new-bot-pair", [
-        waitFor({ id: "welcome" }),
-        tap({ id: "connect-a-gateway" }),
-        ...typeAddress(front.url, env.token),
-        waitFor({ id: "pairing" }, 90_000),
-      ]);
-      const request = await until("the iPhone's pairing", async () =>
-        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
-      );
-      devGateway("approve");
-      await steps("new-bot-job-required", [
-        waitFor({ id: "new-bot-open" }, 120_000),
-        tap({ id: "new-bot-open" }),
-        still,
-        typeInto("new-bot-name", name),
-        "hideKeyboard",
-        tap({ id: "new-bot-next" }),
-        see({ id: "new-bot-job-error", text: lit(NEEDS_A_JOB) }),
-      ]);
-      await shoot("new-bot-job-required");
-      await steps("new-bot-job-given", [
-        typeInto("new-bot-job", job),
-        { pressKey: "Enter" },
-        notSee({ id: "new-bot-job-error" }),
-      ]);
-      await steps("new-bot-look", [
-        scrollTo({ id: "creature-shellfolk" }, "DOWN"),
-        tap({ id: "creature-shellfolk" }),
-        scrollTo({ id: "creature-black" }, "DOWN"),
-        tap({ id: "creature-black" }),
-        tap({ id: "new-bot-next" }),
-        tap({ id: "new-bot-access-ask" }),
-      ]);
-      const admin = await until("the iPhone's admin request", async () =>
-        (await devices()).pending.find((r) => r.deviceId === request.deviceId),
-      );
-      // The gateway lists a request's scopes in its own order: compare the set asked for.
-      expect([...(admin.scopes ?? [])].sort()).toEqual([...ADMIN_SCOPES].sort());
-      devGateway("approve");
-      await readSteps(
-        "new-bot-account",
-        [
-          waitFor({ id: "new-bot-create" }, 120_000),
-          waitFor({ id: "new-bot-refresh-accounts" }, 30_000),
-        ],
-        front.rpcReport,
-      );
-      await shoot("new-bot-account");
-      await readSteps(
-        "new-bot-create",
-        [
-          scrollTo({ id: "new-bot-gateway-choice" }, "DOWN"),
-          tap({ id: "new-bot-gateway-choice" }),
-          tap({ id: "new-bot-create", text: "Create and set up" }),
-          // Hosted agents.create can take 55s before the config write and first task.
-          waitGone({ id: "new-bot" }, 120_000),
-          waitFor({ id: "transcript" }),
-          see({ id: "title-pill", text: lit(name) }),
-          scrollTo({ id: "ask-to-set-up", text: lit(`Ask ${name} to set up`) }, "DOWN", 90_000),
-        ],
-        front.rpcReport,
-      );
-      expect(attempts).toEqual([expect.any(String)]);
-      await shoot("new-bot-setup-refused");
-      allow = true;
-      await readSteps(
-        "new-bot-retry-setup",
-        [
-          tap({ id: "ask-to-set-up" }),
-          waitGone({ id: "ask-to-set-up" }),
-          waitFor({ text: `(?s).*${lit(`What you're for: ${job}`)}.*` }, 90_000),
-        ],
-        front.rpcReport,
-      );
-      // The hosted gateway took over three minutes to start the model after accepting the retry.
-      await answered("new-bot-setup-reply", key, [
-        waitFor({ text: `${lit(NO_REPLY_WRITTEN)}.*` }, 300_000),
-      ]);
-      await shoot("new-bot-first-message");
-      const history = await until("the setup message stored in the main conversation", async () => {
-        const { messages } = await gatewayCall<{
-          messages?: Array<{ role: string; content: unknown }>;
-        }>("chat.history", { sessionKey: key, limit: 40 });
-        const user = (messages ?? []).filter((message) => message.role === "user");
-        return user.length ? user.map((message) => contentText(message.content)) : undefined;
-      });
-      expect(history).toEqual([setupMessage(job)]);
-      expect(attempts).toEqual([attempts[0], attempts[0]]);
-      await steps("new-bot-home", [
-        tap({ id: "back", text: "Back to bots" }),
-        waitFor({ id: `bot-${id}` }),
-      ]);
-      const { config } = await gatewayCall<{
-        config: { agents: { entries: Record<string, { identity?: { avatar?: string } }> } };
-      }>("config.get", {});
-      const avatar = config.agents.entries[id]?.identity?.avatar ?? "";
-      expect(choiceFromPicture(avatar)).toEqual(firstChoice("shellfolk", "black"));
-      const png = Buffer.from(avatar.split(",")[1] ?? "", "base64");
-      // The phone draws the picture at the screen's scale, so its side is a whole number of
-      // points near 128 pixels (126 on a 3x screen); the desktop's is exactly 128 (#1430).
-      const [width, height] = [png.readUInt32BE(16), png.readUInt32BE(20)];
-      expect(width).toBe(height);
-      expect(Math.abs(width - 128)).toBeLessThanOrEqual(3);
-      const { file } = await gatewayCall<{ file: { content?: string } }>("agents.files.get", {
-        agentId: id,
-        name: "IDENTITY.md",
-      });
-      expect(file.content).toContain(`- **Name:** ${name}`);
-      const instructions = () =>
-        gatewayCall<{ file: { content?: string } }>("agents.files.get", {
-          agentId: id,
-          name: "AGENTS.md",
-        });
-      expect(jobOf((await instructions()).file.content ?? "")).toBe(job);
-      const changed = "Keeps my reading list and notes.";
-      const draft = "Keeps my reading list";
-      await steps("new-bot-job-settings", [
-        ...openBotTasks(id),
-        tap({ id: "bot-name", text: lit(name) }),
-        // The job is below the profile header. Scrolling while it loads can carry it offscreen.
-        waitFor({ id: "bot-job-value", text: lit(job) }, 30_000),
-        tap({ id: "bot-job-change" }),
-        typeInto("bot-job-field", draft),
-      ]);
-      const reads = jobReads;
-      const writes = jobWrites;
-      expect(front.dropPhones()).toBeGreaterThan(0);
-      await until(
-        "the reconnected phone reads this bot's instructions",
-        async () => jobReads > reads,
-        120_000,
-      );
-      await readSteps(
-        "new-bot-job-restored",
-        [waitFor({ id: "bot-job-field", text: lit(draft) }, 120_000)],
-        front.rpcReport,
-      );
-      expect(jobWrites).toBe(writes);
-      expect(jobOf((await instructions()).file.content ?? "")).toBe(job);
-      await shoot("new-bot-job-restored");
-      await steps("new-bot-job-save", [
-        typeInto("bot-job-field", changed),
-        { pressKey: "Enter" },
-        tap({ id: "bot-job-save" }),
-        waitFor({ id: "bot-job-value", text: lit(changed) }),
-      ]);
-      expect(jobOf((await instructions()).file.content ?? "")).toBe(changed);
-      expect(jobWrites).toBe(writes + 1);
-      await shoot("new-bot-job-saved");
-    } finally {
-      await front.close();
-    }
-  });
 
   it("F-002: on iPhone, a first pairing at a protected address asks once for what sending needs and nothing at the admin tier, lists those scopes, and once approved holds them: Settings asks for nothing more, and a task's chat has no read-only line", async () => {
     const own = await gatewayTask("pip", "Write check");
@@ -9129,6 +8918,148 @@ describe("the iOS app", () => {
         textSize("large");
         simctlOnce(["ui", env.device, "appearance", "light"]);
       }
+    },
+  );
+
+  it(
+    "on the engine: F-035: on iPhone, choosing a creature part or colour moves its ring and changes the large New bot picture",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      // One bot already, so New bot is the regular one.
+      onTestFinished(() => engineRemoveBots(url, credential, ["Woad"]));
+      await engineBots(url, credential, ["Woad"]);
+      launch({ fresh: true, engine: true });
+      await steps("engine-creature-home", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: "new-bot-open" }, 60_000),
+      ]);
+      await checkCreaturePreview();
+    },
+  );
+
+  it(
+    "on the engine: F-034 F-035 F-472 F-520 F-627: on iPhone, New bot asks what it is for, makes the bot with the chosen name, creature, job and account, sends its set-up ask once, and the profile changes the job, keeping a draft across a reconnect",
+    { tags: ["engine"] },
+    async () => {
+      const { engine, link, launchThrough } = await cuttableEngine();
+      const { url, credential } = engine;
+      const name = "Comfrey";
+      const job = "Keeps my reading list and tells me what to read next.";
+      onTestFinished(() => engineRemoveBots(url, credential, ["Chicory", name]));
+      // One bot already, so New bot is the regular one, with its job and account; and the new
+      // bot's name is free.
+      await engineBots(url, credential, ["Chicory"]);
+      await engineRemoveBots(url, credential, [name]);
+      // A subscription of this check's own, beside the default and any an earlier check added:
+      // with more than one that can answer, New bot chooses none by itself.
+      const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-hedgerow-"));
+      onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+      const {
+        made: [hedgerow],
+      } = await engineSubscription(url, credential, "Hedgerow", home);
+      onTestFinished(async () => void (await engineRemoveSubscription(url, credential, hedgerow!)));
+      launchThrough();
+      await steps("engine-new-bot-job-required", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: "new-bot-open" }, 60_000),
+        tap({ id: "new-bot-open" }),
+        still,
+        typeInto("new-bot-name", name),
+        "hideKeyboard",
+        tap({ id: "new-bot-next" }),
+        see({ id: "new-bot-job-error", text: lit(NEEDS_A_JOB) }),
+      ]);
+      await shoot("engine-new-bot-job-required");
+      await steps("engine-new-bot-job-given", [
+        typeInto("new-bot-job", job),
+        { pressKey: "Enter" },
+        notSee({ id: "new-bot-job-error" }),
+      ]);
+      // The joined phone has the engine's full access: there is no access to ask for, and no
+      // gateway to choose an account.
+      await steps("engine-new-bot-look", [
+        scrollTo({ id: "creature-shellfolk" }, "DOWN"),
+        tap({ id: "creature-shellfolk" }),
+        scrollTo({ id: "creature-black" }, "DOWN"),
+        tap({ id: "creature-black" }),
+        tap({ id: "new-bot-next" }),
+        waitFor({ id: "new-bot-create", text: "Create and set up" }, 60_000),
+        notSee({ id: "new-bot-access-ask" }),
+        notSee({ id: "new-bot-gateway-choice" }),
+      ]);
+      await shoot("engine-new-bot-account");
+      const account = { id: "new-bot-account", text: ".*Hedgerow.*" };
+      // The engine makes the bot with its name, picture and job in one command, so there is no
+      // Finish; it sends the set-up ask by itself, on the engine the job is the bot's own already.
+      await steps("engine-new-bot-create", [
+        scrollTo(account, "DOWN"),
+        tap(account),
+        tap({ id: "new-bot-create", text: "Create and set up" }),
+        waitGone({ id: "new-bot" }, 120_000),
+        waitFor({ id: "transcript" }, 60_000),
+        see({ id: "title-pill", text: lit(name) }),
+        notSee({ id: "new-bot-finish" }),
+        waitFor({ text: `(?s).*${lit(MADE_SETUP_ASK)}.*` }, 90_000),
+        notSee({ id: "ask-to-set-up" }),
+        waitFor({ id: "turn-bot" }, 120_000),
+      ]);
+      await shoot("engine-new-bot-first-message");
+      const made = await engineBotNamed(url, credential, name);
+      // The bot runs on the subscription tapped, not the agent's default.
+      expect(made.subscription).toBe(hedgerow);
+      expect(made.job).toBe(job);
+      const main = (await engineTasks(url, credential, made.id)).find((task) => task.isMain)!;
+      expect((await engineSent(url, credential, main.key)).map((sent) => sent.text)).toEqual([
+        MADE_SETUP_ASK,
+      ]);
+      const avatar = (await enginePicture(url, credential, made.id)) ?? "";
+      expect(choiceFromPicture(avatar)).toEqual(firstChoice("shellfolk", "black"));
+      const png = Buffer.from(avatar.split(",")[1] ?? "", "base64");
+      // The phone draws the picture at the screen's scale, so its side is a whole number of
+      // points near 128 pixels (126 on a 3x screen); the desktop's is exactly 128 (#1430).
+      const [width, height] = [png.readUInt32BE(16), png.readUInt32BE(20)];
+      expect(width).toBe(height);
+      expect(Math.abs(width - 128)).toBeLessThanOrEqual(3);
+
+      const changed = "Keeps my reading list and notes.";
+      const draft = "Keeps my reading list";
+      await steps("engine-new-bot-job-settings", [
+        tap({ id: "back", text: "Back to bots" }),
+        waitFor({ id: `bot-${made.id}` }),
+        ...openBotTasks(made.id),
+        tap({ id: "bot-name", text: lit(name) }),
+        // The job is below the profile header. Scrolling while it loads can carry it offscreen.
+        waitFor({ id: "bot-job-value", text: lit(job) }, 30_000),
+        tap({ id: "bot-job-change" }),
+        typeInto("bot-job-field", draft),
+      ]);
+      // The connection drops while the draft is open, and the bot gets a label the phone can't
+      // hear of then: once the profile shows it, the phone has read the engine again, and the
+      // draft is still there, unsaved.
+      const label = "Bookshelf";
+      await link.cut();
+      try {
+        await engineCommand(url, credential, "bot.update", { botId: made.id, label });
+      } finally {
+        await link.restore();
+      }
+      await steps("engine-new-bot-job-restored", [
+        waitFor({ text: lit(label) }, 120_000),
+        waitFor({ id: "bot-job-field", text: lit(draft) }, 60_000),
+      ]);
+      expect((await engineBotNamed(url, credential, name)).job).toBe(job);
+      await shoot("engine-new-bot-job-restored");
+      await steps("engine-new-bot-job-save", [
+        typeInto("bot-job-field", changed),
+        { pressKey: "Enter" },
+        tap({ id: "bot-job-save" }),
+        waitFor({ id: "bot-job-value", text: lit(changed) }, 30_000),
+      ]);
+      expect((await engineBotNamed(url, credential, name)).job).toBe(changed);
+      await shoot("engine-new-bot-job-saved");
     },
   );
 
