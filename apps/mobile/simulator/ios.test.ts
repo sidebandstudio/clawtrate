@@ -8209,10 +8209,7 @@ describe("the iOS app", () => {
         await shoot("engine-arrange-home", "dark");
         const [row] = rows;
         const id = ids[0]!;
-        await steps("engine-arrange-swipe", [
-          { swipe: { from: row!, direction: "LEFT" } },
-          still,
-        ]);
+        await steps("engine-arrange-swipe", [{ swipe: { from: row!, direction: "LEFT" } }, still]);
         await shoot("engine-arrange-swiped", "dark");
         // The row has no actions to swipe open: the drag ends on it as a tap does, so its
         // conversation can open; back to Home then.
