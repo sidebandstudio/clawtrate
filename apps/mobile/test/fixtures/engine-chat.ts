@@ -262,6 +262,12 @@ export async function engineChat(
   };
 }
 
+type DrawOptions = {
+  runtime?: Runtime;
+  dark?: boolean;
+  createNodeMock?: TestRendererOptions["createNodeMock"];
+};
+
 /**
  * `screen` drawn with the engine's state as it is at each update, in `runtime` and the light
  * theme, or the dark one. The drawing is unmounted when the test ends.
@@ -269,35 +275,41 @@ export async function engineChat(
 export async function drawOver(
   chat: EngineChat,
   screen: (state: ClawtrateState) => ReactElement,
-  options: {
-    runtime?: Runtime;
-    dark?: boolean;
-    createNodeMock?: TestRendererOptions["createNodeMock"];
-  } = {},
+  options: DrawOptions = {},
 ): Promise<ReactTestRenderer> {
+  return (await drawAppearing(chat, screen, options)).renderer;
+}
+
+/** `screen` as `drawOver` draws it, and the system's appearance changed while it is drawn. */
+export async function drawAppearing(
+  chat: EngineChat,
+  screen: (state: ClawtrateState) => ReactElement,
+  options: DrawOptions = {},
+): Promise<{ renderer: ReactTestRenderer; appearance(scheme: "light" | "dark"): Promise<void> }> {
   const runtime = options.runtime ?? chat.runtime();
   function Live() {
     return screen(useSyncExternalStore(chat.me.client.store.subscribe, chat.me.client.store.get));
   }
+  const tree = (scheme: "light" | "dark") =>
+    createElement(
+      RuntimeContext.Provider,
+      { value: runtime },
+      createElement(ThemeContext.Provider, { value: themeFor(scheme) }, createElement(Live)),
+    );
   let renderer!: ReactTestRenderer;
   await act(async () => {
     renderer = create(
-      createElement(
-        RuntimeContext.Provider,
-        { value: runtime },
-        createElement(
-          ThemeContext.Provider,
-          { value: themeFor(options.dark ? "dark" : "light") },
-          createElement(Live),
-        ),
-      ),
+      tree(options.dark ? "dark" : "light"),
       options.createNodeMock ? { createNodeMock: options.createNodeMock } : undefined,
     );
   });
   onTestFinished(async () => {
     await act(async () => renderer.unmount());
   });
-  return renderer;
+  return {
+    renderer,
+    appearance: (scheme) => act(async () => renderer.update(tree(scheme))),
+  };
 }
 
 /** The task's chat, as the app opens it, with the bot and task as the engine lists them. */
