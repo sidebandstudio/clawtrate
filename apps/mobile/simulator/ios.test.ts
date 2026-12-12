@@ -247,6 +247,7 @@ import {
   engineLateReply,
   engineLink,
   engineMadeLines,
+  engineMessages,
   ENGINE_MADE,
   ENGINE_RENAMED,
   enginePicture,
@@ -3359,6 +3360,124 @@ describe("the iOS app", () => {
         ...backToBots(),
         waitFor({ id: "home" }),
       ]);
+    },
+  );
+
+  it(
+    "on the engine: a routine's message: on iPhone, a routine's Run now shows its instruction in the task it started as the Routine row, with no avatar and no bubble of yours, at both text sizes",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Samphire"]));
+      const [samphire] = await engineBots(url, credential, ["Samphire"]);
+      const name = "Rain gauge routine";
+      const instruction = "Read the rain gauge and note the level.";
+      // Every hour from now: its first run is an hour away, long after the check has ended.
+      const { made } = await engineCommand(url, credential, "checkin.create", {
+        botId: samphire,
+        name,
+        text: instruction,
+        schedule: { kind: "every", ms: 3_600_000, anchor: Date.now() },
+        target: "new-task",
+      });
+      const id = made[0]!;
+      onTestFinished(async () => {
+        await engineCommand(url, credential, "checkin.remove", { checkInId: id });
+      });
+      const routineRow = {
+        id: `routine-${lit(id)}`,
+        text: `${lit(name)}, Every hour, Next run, .+`,
+      };
+      // The task's run has ended: the state the row says after the instruction.
+      const card = { id: "messaged-toggle", text: lit(`Routine: ${instruction} Completed.`) };
+      const label = { id: "messaged-who", text: "Routine" };
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-routine-row-run", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `bot-${samphire}` }, 60_000),
+          ...openBotTasks(samphire!),
+          scrollTo({ id: "bot-routines" }, "DOWN"),
+          tap({ id: "bot-routines" }),
+          waitFor(routineRow, 60_000),
+          tap(routineRow),
+          waitFor({ id: "routine-run-now", text: "Run now" }, 60_000),
+          tap({ id: "routine-run-now", text: "Run now" }),
+        ]);
+        const done = await until(
+          "the engine's record of the routine's run",
+          async () => {
+            const { runs } = await engineRoutine(url, credential, id);
+            return runs.length === 1 && runs[0]!.turn?.state === "done" ? runs[0] : null;
+          },
+          120_000,
+        );
+        const key = done.taskId!;
+        // The engine's record: the task's one message of the person's role is the routine's, with
+        // its instruction, and no bot's.
+        const messages = await engineMessages(url, credential, key);
+        expect(messages.filter((each) => each.role === "person")).toEqual([
+          { role: "person", checkInId: id, fromBot: null, text: instruction },
+        ]);
+        const task = { id: `task-${lit(key)}` };
+        const open = (largest = false): Step[] => [
+          waitFor(task, 60_000),
+          tap(task),
+          waitFor({ id: "transcript" }, 60_000),
+          // At the largest size the row is taller than the room under the header: from the chat's
+          // end, its label is scrolled to, then drawn clear of "Jump to latest".
+          ...(largest
+            ? [
+                { tapOn: { id: "jump-to-latest", optional: true } },
+                waitGone({ id: "jump-to-latest" }, 20_000),
+                scrollTo(label, "UP", TRANSCRIPT_SCROLL_MS),
+                { swipe: { start: "50%,60%", end: "50%,40%", duration: 1_000 } },
+                still,
+                see(label),
+              ]
+            : [waitFor(card, 60_000), still]),
+          // The chat is showing: the bot's reply is there, and no bubble of the person's.
+          notSee({ id: "turn-user" }),
+        ];
+        await steps("engine-routine-row", [
+          tap({ id: "back", text: "Back to routines" }),
+          waitFor(routineRow),
+          tap({ id: "back" }),
+          waitFor({ id: `bot-tasks-${samphire}` }, 20_000),
+          ...open(),
+          see(label),
+          see({ id: "messaged-first", text: lit(instruction) }),
+          see(lit(ENGINE_REPLY)),
+          notSee({ id: "messaged-body" }),
+        ]);
+        await shoot("engine-routine-row", "dark");
+        // Open: the instruction, with no sender above it, and the run's note.
+        await steps("engine-routine-row-open", [
+          tap(card),
+          waitFor({ id: "messaged-body" }, 10_000),
+          see({ id: "messaged-sent", text: lit(instruction) }),
+          see({ id: "messaged-note", text: lit("This run has finished.") }),
+          notSee({ id: "messaged-open" }),
+          still,
+        ]);
+        await shoot("engine-routine-row-open", "dark");
+        await steps("engine-routine-row-closed", [tap(card), waitGone({ id: "messaged-body" })]);
+        textSize("accessibility-extra-extra-extra-large");
+        launch({ engine: true });
+        await steps("engine-routine-row-ax5", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `bot-${samphire}` }, 60_000),
+          ...openBotTasks(samphire!),
+          ...open(true),
+        ]);
+        await shoot("engine-routine-row-ax5", "dark");
+      } finally {
+        textSize("large");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
     },
   );
 

@@ -999,6 +999,27 @@ export function engineRoutine(url: string, credential: string, checkInId: string
   });
 }
 
+/**
+ * The task's messages as the engine records them, once its history is read: whose each is (its
+ * role, the routine that sent it, the bot that sent it) and its words.
+ */
+export function engineMessages(url: string, credential: string, key: string) {
+  return asOwner(url, credential, async (client, session) => {
+    await session.apply({ type: "openSession", key });
+    await settled(
+      client,
+      "the task's history",
+      (state) => state.transcripts[key]?.status === "ready",
+    );
+    return (client.record(key)?.messages ?? []).map((message) => ({
+      role: message.role,
+      checkInId: message.checkInId,
+      fromBot: message.fromBot,
+      text: message.text,
+    }));
+  });
+}
+
 /** Writes a new file in the bot's own folder, as the owner does on the computer. */
 export function engineFile(
   url: string,
