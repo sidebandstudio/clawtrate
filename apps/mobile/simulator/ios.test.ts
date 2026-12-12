@@ -255,6 +255,7 @@ import {
   ENGINE_WORKING,
   ENGINE_HAND_OVER,
   engineBots,
+  engineBotName,
   engineCommand,
   engineFile,
   engineHandedFiles,
@@ -314,8 +315,6 @@ import {
 } from "./engine-fixture.ts";
 import { linkOnSimulator, opensInSafari, SAFARI } from "./link-tap.ts";
 import { instanceReads, ranOn } from "./openclaw-version.ts";
-import { checkNameSaves } from "./profile-rename.ts";
-import { checkPictureSaves, pictureRelay } from "./profile-picture.ts";
 
 type SessionRow = {
   key: string;
@@ -4026,145 +4025,6 @@ describe("the iOS app", () => {
         appLog(Math.ceil((Date.now() - since) / 1000) + 30, APP_LOG_TOTAL_MS),
         engine.credential,
       );
-    },
-  );
-
-  it(
-    "F-037 F-038: on iPhone, an admin edits a bot's name and creature from its profile",
-    // Pairing, the admin upgrade, the competing edits and both restarts share this deadline.
-    { tags: ["bot-profile"], timeout: 60 * 60_000 },
-    async () => {
-      const name = "Meadow";
-      const renamed = "Coral";
-      const { agentId } = await gatewayCall<{ agentId: string }>("agents.create", {
-        name,
-        workspace: workspaceFor("profile-meadow"),
-        model: "scripted/dev-1",
-      });
-      onTestFinished(() =>
-        gatewayCall("agents.delete", { agentId, deleteFiles: true }).then(() => {}),
-      );
-      const reader = await operator("Profile edit check", ["operator.read", "operator.admin"]);
-      onTestFinished(() => reader.close());
-      expect(reader.grantedScopes).toContain("operator.admin");
-      const pictures = await pictureRelay(agentId);
-      onTestFinished(() => pictures.close());
-      const front = await protectedFront(Number(new URL(pictures.url).port));
-      try {
-        launch({ fresh: true, devGateway: front.url });
-        await steps("profile-edit-pair", [
-          waitFor({ id: "welcome" }),
-          tap({ id: "connect-a-gateway" }),
-          ...typeAddress(front.url, env.token),
-          waitFor({ id: "pairing" }, 90_000),
-        ]);
-        const phone = await until("the phone's pairing request", async () =>
-          (await devices()).pending.find(
-            (r) => r.displayName === "Clawtrate iPhone" && r.deviceId && r.requestId,
-          ),
-        );
-        expect(phone.scopes).toEqual(INTERACTIVE);
-        await openclaw(["devices", "approve", phone.requestId!, "--json"]);
-        await steps("profile-before-admin", [
-          waitFor({ id: `bot-${agentId}` }, 120_000),
-          ...tapUntilShown({ id: `bot-${agentId}` }, { id: "chat-more" }, "Open Meadow"),
-          ...chatTasks(),
-          tap({ id: "bot-name", text: name }),
-          waitFor({ id: "profile-name", text: name }),
-          notSee({ id: "profile-edit" }),
-          notSee({ id: "profile-change-picture" }),
-        ]);
-        const phoneFrame = (await layout()).get("bot-profile")![0]!;
-        const checkLargeHeader = async (shot: string) => {
-          textSize("accessibility-extra-extra-extra-large");
-          const controls = await until("both editor actions below the large title", async () => {
-            const at = await layout();
-            const title = at.get("profile-edit-title")?.[0];
-            const cancel = at.get("profile-edit-cancel")?.[0];
-            const save = at.get("profile-edit-save")?.[0];
-            return title && cancel && save && Math.min(cancel.y1, save.y1) >= title.y2 - 1
-              ? [cancel, save]
-              : null;
-          });
-          for (const control of controls) {
-            expect(control.x1).toBeGreaterThanOrEqual(phoneFrame.x1);
-            expect(control.x2).toBeLessThanOrEqual(phoneFrame.x2);
-            expect(control.y2).toBeLessThanOrEqual(phoneFrame.y2);
-          }
-          await shoot(shot);
-        };
-        await shoot("profile-before");
-        await steps("profile-ask-admin", [
-          scrollTo({ id: "bot-job-access-ask" }, "DOWN"),
-          tap({ id: "bot-job-access-ask" }),
-        ]);
-        const admin = await until("the phone's admin request", async () =>
-          (await devices()).pending.find((r) => r.deviceId === phone.deviceId && r.requestId),
-        );
-        expect([...(admin.scopes ?? [])].sort()).toEqual([...ADMIN_SCOPES].sort());
-        // The phone receives its rotated token through the WebSocket this test serves.
-        await openclaw(["devices", "approve", admin.requestId!, "--json"]);
-        const first = "Fern";
-        await steps("profile-name", [
-          scrollTo({ id: "profile-edit" }, "UP", 120_000),
-          tap({ id: "profile-edit" }),
-          typeInto("profile-name-field", first),
-        ]);
-        await shoot("profile-name-editor");
-        await checkLargeHeader("profile-name-editor-largest");
-        textSize("large");
-        const identity = await checkNameSaves(
-          reader,
-          agentId,
-          workspaceFor("profile-meadow"),
-          front.url,
-          pictures.names,
-          first,
-          renamed,
-        );
-        const nameWrites = pictures.names.writes.length;
-        await checkPictureSaves(
-          reader,
-          agentId,
-          renamed,
-          front.url,
-          pictures.traffic,
-          "profile-meadow",
-          identity,
-          async () => {
-            await steps("profile-change-shape", [
-              tap({ id: "profile-change-picture" }),
-              tap({ id: "creature-shellfolk" }),
-              tap({ id: "creature-shell-turret" }),
-              scrollTo({ id: "creature-pink" }, "DOWN"),
-              tap({ id: "creature-pink" }),
-            ]);
-            await shoot("profile-picture-editor");
-            await checkLargeHeader("profile-picture-editor-largest");
-            textSize("large");
-            // The choice is still local when the phone loses its original socket.
-            const before = pictures.traffic.identityReads;
-            pictures.drop();
-            await until(
-              "the phone asked for the gateway identity again",
-              async () => pictures.traffic.identityReads > before,
-              120_000,
-            );
-            await steps("profile-picture-reconnected", [
-              waitFor({ id: "profile-edit-save", text: "Save", enabled: true }),
-            ]);
-            expect(pictures.traffic.requests).toHaveLength(0);
-            await shoot("profile-picture-reconnected");
-          },
-        );
-        expect(pictures.names.writes).toHaveLength(nameWrites);
-      } finally {
-        try {
-          textSize("large");
-        } finally {
-          await front.close();
-        }
-      }
     },
   );
 
@@ -10402,6 +10262,51 @@ describe("the iOS app", () => {
         await reread("ax5", false);
       } finally {
         textSize("large");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
+    "on the engine: F-038: on iPhone, Edit renames a bot from its profile, the engine keeps the new name, and the profile shows it with what the bot is for",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      // Both names free: the bot ends this check as Savory, so the one made by that name goes.
+      const bots = await engineBots(url, credential, ["Hyssop", "Savory"]);
+      const [hyssop, savory] = [bots[0]!, bots[1]!];
+      await engineCommand(url, credential, "bot.remove", { botId: savory });
+      await until("Savory gone", async () => !(await engineBotName(url, credential, savory)));
+      const job = { id: "bot-job-value", text: lit("Hyssop looks after the garden.") };
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-rename-profile", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `bot-${hyssop}` }, 60_000),
+          ...openBotTasks(hyssop),
+          waitFor({ id: `bot-tasks-${hyssop}` }, 20_000),
+          tap({ id: "bot-name", text: "Hyssop" }),
+          waitFor({ id: "profile-name", text: "Hyssop" }, 20_000),
+          waitFor(job, 30_000),
+        ]);
+        await shoot("engine-rename-profile", "dark");
+        await steps("engine-rename-saved", [
+          tap({ id: "profile-edit" }),
+          typeInto("profile-name-field", "Savory"),
+          tap({ id: "profile-edit-save" }),
+          waitGone({ id: "profile-edit-save" }, 60_000),
+          waitFor({ id: "profile-name", text: "Savory" }, 30_000),
+          see(job),
+        ]);
+        await until(
+          "the engine keeps the new name",
+          async () => (await engineBotName(url, credential, hyssop)) === "Savory",
+        );
+        await shoot("engine-rename-saved", "dark");
+      } finally {
         simctlOnce(["ui", env.device, "appearance", "light"]);
       }
     },

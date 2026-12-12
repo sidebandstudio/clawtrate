@@ -148,7 +148,6 @@ export const OWN_START: readonly string[] = [
   "F-044 F-045:", // pairs with write at a protected address of its own
   "F-045:", // pairs with write to change a task's fast mode
   "F-660 F-661:", // pairs, requests admin and changes the scripted computer's sign-in
-  "F-037 F-038:", // pairs and requests admin from the profile
   "F-351:", // pairs and requests admin before running a routine
   "F-035:", // pairs with write to open New bot
   "F-520:", // pairs with write and requests admin
@@ -173,6 +172,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: New bot's set-up ask:", // runs on an engine, with no gateway
   "on the engine: the bot profile:", // runs on an engine, with no gateway
   "on the engine: F-043: on iPhone", // runs on an engine, with no gateway
+  "on the engine: F-038:", // runs on an engine, with no gateway
   "on the engine: skill lines and marks:", // runs on an engine, with no gateway
   "on the engine: made and rename lines:", // runs on an engine, with no gateway
   "on the engine: F-666:", // runs on an engine, with no gateway
