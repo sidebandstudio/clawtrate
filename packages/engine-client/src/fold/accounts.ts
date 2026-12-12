@@ -81,24 +81,29 @@ function accountOf(
       ? own?.plan
       : found?.plan
     : subscription.limits?.plan;
+  const status = statusOf(
+    shell,
+    agent,
+    own,
+    held.accounts.find((each) => each.provider === agent),
+  );
   return {
     id,
     provider: agent,
     label: subscription.name,
     type: null,
-    status: statusOf(
-      shell,
-      agent,
-      own,
-      held.accounts.find((each) => each.provider === agent),
-    ),
+    status,
     expiresAt: null,
     kind: "subscription",
     made: null,
     keptBy: null,
     logoutSupported: false,
     title: subscription.isDefault ? PLAN_TITLES[agent](max) : subscription.name,
-    detail: `Through ${AGENT_NAMES[agent]} on ${computer}.`,
+    // Where the program isn't, the row's state says so: the line doesn't place it there.
+    detail:
+      status === "not-found"
+        ? `Through ${AGENT_NAMES[agent]}.`
+        : `Through ${AGENT_NAMES[agent]} on ${computer}.`,
     ...(plan === undefined ? {} : { plan }),
     ...(subscription.isDefault ? {} : { nameMax: SUBSCRIPTION_NAME_MAX_CHARS }),
     ...(subscription.startsHere ? { startsHere: true as const } : {}),

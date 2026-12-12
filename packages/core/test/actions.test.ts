@@ -2013,3 +2013,15 @@ describe("F-615 an MCP App result's card", () => {
     expect(view.block?.label).toBe("Result");
   });
 });
+
+describe("where a command ran, in its readable view (#2374)", () => {
+  it("names the call's host, else the engine's computer, else the gateway's host", () => {
+    const ran = (args: Record<string, unknown>, runsOn?: string) =>
+      readableOf(call("exec", args), runsOn ? { runsOn } : {}).rows.find(
+        (row) => row.label === "Runs on",
+      )?.value;
+    expect(ran({ command: "ls" })).toBe("the gateway's host");
+    expect(ran({ command: "ls" }, "this Mac")).toBe("this Mac");
+    expect(ran({ command: "ls", host: "node" }, "this Mac")).toBe("node");
+  });
+});

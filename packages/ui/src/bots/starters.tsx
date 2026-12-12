@@ -109,14 +109,15 @@ export async function makeStarter(
 
 /**
  * The rows, with a failed starter the core holds as made but unfinished given its Finish: a
- * create cut off after the bot was made rejects, and its record (`creation`) lands after.
+ * create cut off after the bot was made rejects, and its record (`creation`) lands after. The
+ * record is the starter's by the job its create sent, never by name, which another bot may share.
  */
 export function withHeldPartial(
   rows: Partial<Record<StarterBotId, StarterRow>>,
   creation: BotCreationState | null,
 ): Partial<Record<StarterBotId, StarterRow>> {
   if (creation?.status !== "partial" || !creation.botId) return rows;
-  const starter = STARTER_BOTS.find((each) => each.name === creation.name);
+  const starter = STARTER_BOTS.find((each) => each.job === creation.job);
   if (!starter || rows[starter.id]?.at !== "failed") return rows;
   return { ...rows, [starter.id]: { at: "unfinished", botId: creation.botId } };
 }

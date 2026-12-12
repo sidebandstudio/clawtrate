@@ -163,17 +163,13 @@ describe("foundMachines", () => {
     ]);
   });
 
-  it("gives a short name and its .ts.net name one row, with or without Tailscale's word", async () => {
+  it("gives a short name and its .ts.net name one row only on the tailnet Tailscale names", async () => {
     const settings = `Host attic\nHost attic.${TAILNET}\nHost loft\n  HostName attic.${TAILNET}\n`;
-    const names = ["attic", `attic.${TAILNET}`, "loft"];
-    expect(await found(settings)).toEqual([
-      { name: "attic", names, from: ["ssh"], windows: false, online: null },
-    ]);
     // A machine the tailnet no longer has: one row, its state not known.
     const others = peers({ "nodekey:g": on("garden", "198.51.100.3") }, TAILNET);
     expect((await found(settings, others)).find((each) => each.name === "attic")).toEqual({
       name: "attic",
-      names,
+      names: ["attic", `attic.${TAILNET}`, "loft"],
       from: ["ssh"],
       windows: false,
       online: null,
@@ -182,6 +178,50 @@ describe("foundMachines", () => {
     expect(
       (await found(`Host attic\nHost attic.elsewhere.ts.net\n`, others)).map((each) => each.name),
     ).toEqual(["garden", "attic", "attic.elsewhere.ts.net"]);
+    // With no word from Tailscale, which tailnet is yours isn't known (#2387): full names are
+    // compared, so a LAN name and two tailnets' names of it are three machines.
+    expect((await found(settings)).map(({ name, names }) => ({ name, names }))).toEqual([
+      { name: "attic", names: ["attic"] },
+      { name: `attic.${TAILNET}`, names: [`attic.${TAILNET}`, "loft"] },
+    ]);
+    expect(
+      (
+        await found(
+          `Host attic\nHost a\n  HostName attic.tailnet-a.ts.net\nHost b\n  HostName attic.tailnet-b.ts.net\n`,
+        )
+      ).map((each) => each.name),
+    ).toEqual(["attic", "a", "b"]);
+  });
+
+  it("keeps a device shared in from another tailnet apart from your own of the same short name", async () => {
+    const status = peers(
+      {
+        "nodekey:s": {
+          DNSName: "attic.elsewhere.ts.net.",
+          OS: "linux",
+          Online: true,
+          TailscaleIPs: ["198.51.100.7"],
+        },
+        "nodekey:o": on("attic", "198.51.100.4", "linux", false),
+      },
+      TAILNET,
+    );
+    expect(await found(`Host attic\n`, status)).toEqual([
+      {
+        name: "attic.elsewhere.ts.net",
+        names: ["attic.elsewhere.ts.net", "198.51.100.7"],
+        from: ["tailscale"],
+        windows: false,
+        online: true,
+      },
+      {
+        name: "attic",
+        names: ["attic", `attic.${TAILNET}`, "198.51.100.4"],
+        from: ["ssh", "tailscale"],
+        windows: false,
+        online: false,
+      },
+    ]);
   });
 
   it("folds an alias whose HostName is a device's address into that device, with what Tailscale says", async () => {

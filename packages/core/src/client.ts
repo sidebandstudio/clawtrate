@@ -14656,7 +14656,8 @@ export class ClawtrateClient {
           return;
         }
         if (status !== "pairing" && this.tokenGate?.generation === generation) {
-          // The setup connection ended before its hello: its code is forgotten and it stops.
+          // A socket can open before the code goes out. In that case, another address can
+          // still be tried safely. A gateway that received the code can close on its own limit (#2027).
           this.setupCode = null;
           this.setConnection({
             status: "error",
@@ -14664,11 +14665,18 @@ export class ClawtrateClient {
             ...(this.state.connection.error || this.attemptGreeted
               ? {}
               : {
-                  error: {
-                    code: "UNREACHABLE",
-                    message: `Nothing answered at ${hostOf(settings.url)}.`,
-                    hint: "Check that the gateway is running and that the address is right.",
-                  },
+                  error:
+                    context.socketOpened && context.connectRequestSent
+                      ? {
+                          code: "UNFINISHED",
+                          message: `${hostOf(settings.url)} was reached but didn't finish connecting.`,
+                          hint: "Try again. A busy gateway can take a while to answer.",
+                        }
+                      : {
+                          code: "UNREACHABLE",
+                          message: `Nothing answered at ${hostOf(settings.url)}.`,
+                          hint: "Check that the gateway is running and that the address is right.",
+                        },
                 }),
           });
           return;

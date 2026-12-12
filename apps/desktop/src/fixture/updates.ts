@@ -92,7 +92,12 @@ export function fixtureUpdates(params: URLSearchParams): DesktopUpdates {
     "nothing-newer": { kind: "nothing-newer" },
     offered: { kind: "offered", ...offer },
     inspecting: { kind: "downloading", version, received: 120000, expected: 120000 },
-    downloading: { kind: "downloading", version, received: 41000, expected: 120000 },
+    downloading: {
+      kind: "downloading",
+      version,
+      received: 41 * 1_048_576,
+      expected: 120 * 1_048_576,
+    },
     verified: { kind: "verified", version, size: 120000, offerId: offer.offerId },
     preferences: { kind: "not-checked" },
     pending: { kind: "not-checked" },

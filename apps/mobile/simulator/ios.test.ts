@@ -135,6 +135,7 @@ import { REDACTED } from "../src/host/secrets.ts";
 import { TASKS_FAILED } from "../src/lists.ts";
 import { SAMPLE_REPLY } from "../src/sample-bots.ts";
 import { SAMPLE_ROW_PROOF_ARG } from "../src/sample-bot-data.ts";
+import { SETUP_CODE_PROOF_ARG } from "../src/setup-code.ts";
 import { CHAT_HEADER_FADE } from "../src/presentation/chat-header-layout.ts";
 import { LINK_WORDS } from "../src/markdown.ts";
 import { DARK, LIGHT, SIZE_TOKENS, TOUCH } from "../src/theme/tokens.ts";
@@ -272,6 +273,7 @@ import {
   engineSkipQuestions,
   engineSubscription,
   engineGoOn,
+  engineRoutine,
   engineHeld,
   ENGINE_LATE,
   ENGINE_BRIEF,
@@ -1628,6 +1630,36 @@ describe("the iOS app", () => {
         firstCloser: null,
       });
       expect(target.requests).toHaveLength(0);
+    }
+  });
+
+  it("F-507: the unfinished setup screen asks for a new code", async () => {
+    const pictures = await shoot();
+    if (pictures) {
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      onTestFinished(() => {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      });
+    }
+    launch({ fresh: true, devGateway: gateway, args: [`-${SETUP_CODE_PROOF_ARG}`, "unfinished"] });
+    await steps("unfinished-code", [
+      waitFor({ id: "connect-error-message", text: lit(SETUP_CODE_WORDS.problems.unfinished) }),
+      see({ id: "try-again" }),
+      still,
+    ]);
+    if (pictures) {
+      await shoot(`setup-code-unfinished-${phonePosture}`, "dark");
+      if (canUnfold) {
+        try {
+          for (const posture of ["upright", "wide"] as const) {
+            await duoPosture(posture);
+            await pause(900);
+            await shoot(`setup-code-unfinished-${posture}`, "dark");
+          }
+        } finally {
+          await duoPosture("folded");
+        }
+      }
     }
   });
 
@@ -4079,46 +4111,79 @@ describe("the iOS app", () => {
     ]);
   });
 
-  it("F-252: on iPhone, a bot's routines show the schedule, next run and live run history, with no Active switch on a read connection", async () => {
-    const name = "Phone routine check";
-    const instruction = "Check the morning notes.";
-    const { id } = await gatewayCall<{ id: string }>(
-      "cron.add",
-      scriptedRoutine(name, "pip", instruction),
-    );
-    const row = { id: `routine-${lit(id)}`, text: `${name}, Every hour, Next run, .+` };
-    try {
-      await steps("routine-detail", [
-        ...openBotTasks("pip"),
+  it(
+    "on the engine: F-252: on iPhone, a bot's routines show the schedule, next run and live run history",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      // Thistle reads its instructions and answers: each run's turn ends by itself.
+      const [thistle] = await engineBots(url, credential, ["Thistle"], ENGINE_LOOKER);
+      const name = "Phone routine check";
+      const instruction = "Check the morning notes.";
+      // Every hour from now: its first run is an hour away, long after the check has ended.
+      const { made } = await engineCommand(url, credential, "checkin.create", {
+        botId: thistle,
+        name,
+        text: instruction,
+        schedule: { kind: "every", ms: 3_600_000, anchor: Date.now() },
+        target: "new-task",
+      });
+      const id = made[0]!;
+      onTestFinished(async () => {
+        await engineCommand(url, credential, "checkin.remove", { checkInId: id });
+      });
+      const row = { id: `routine-${lit(id)}`, text: `${lit(name)}, Every hour, Next run, .+` };
+      launch({ fresh: true, engine: true });
+      // The joined phone has the engine's whole access: no connection reads without the switch.
+      await steps("engine-routine-detail", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${thistle}` }, 60_000),
+        ...openBotTasks(thistle!),
         scrollTo({ id: "bot-routines" }, "DOWN"),
         tap({ id: "bot-routines" }),
-        waitFor(row),
+        waitFor(row, 60_000),
         tap(row),
         still,
-        see({ id: "routines-title", text: name }),
+        see({ id: "routines-title", text: lit(name) }),
+        see({ id: "routine-active" }),
+        see({ id: "routine-run-now", text: "Run now" }),
         see("Schedule"),
         see("Every hour"),
         see("Next run"),
-        notSee({ id: "routine-active" }),
-        notSee({ id: "routine-run-now" }),
+        see("Your time"),
         scrollTo({ text: lit(instruction) }, "DOWN"),
         scrollTo({ text: "Run history" }, "DOWN"),
         waitFor(lit("No runs yet.")),
       ]);
-      await gatewayCall("cron.run", { id, mode: "force" });
-      await steps("routine-history", [
-        waitFor({ id: "routine-run-.*", text: ".*Succeeded.*" }, 60_000),
+      await shoot("engine-routine-detail");
+      // A run the owner starts on the computer shows in the open history.
+      await engineCommand(url, credential, "checkin.run", { checkInId: id });
+      const done = await until(
+        "the engine's record of the routine's run",
+        async () => {
+          const { runs } = await engineRoutine(url, credential, id);
+          return runs.length === 1 && runs[0]!.turn?.state === "done" ? runs[0] : null;
+        },
+        120_000,
+      );
+      expect(done).toMatchObject({ status: "sent", reason: null, taskId: expect.any(String) });
+      await steps("engine-routine-history", [
+        scrollTo({ id: "routine-run-.*", text: ".*, Done" }, "DOWN", 60_000),
+        notSee(lit("No runs yet.")),
+      ]);
+      await shoot("engine-routine-history");
+      await steps("engine-routine-back", [
         tap({ id: "back", text: "Back to routines" }),
         waitFor(row),
         tap({ id: "back" }),
-        waitFor({ id: "bot-tasks-pip" }),
+        waitFor({ id: `bot-tasks-${thistle}` }),
         ...backToBots(),
         waitFor({ id: "home" }),
       ]);
-    } finally {
-      await gatewayCall("cron.remove", { id }).catch(() => {});
-    }
-  });
+    },
+  );
 
   it("F-351: on iPhone, Run once now runs a paused routine once and leaves it paused", async ({
     annotate,
@@ -4218,35 +4283,6 @@ describe("the iOS app", () => {
     );
     await gatewayCall("cron.update", { id, patch: { enabled: true } });
     await steps("routine-now-active", [scrollTo({ id: "routine-run-now", text: "Run now" }, "UP")]);
-  });
-
-  it("F-252: on iPhone, Next run names the viewer's time for a cron routine without a zone", async () => {
-    const { id } = await gatewayCall<{ id: string }>("cron.add", {
-      ...scriptedRoutine("Phone schedule zone", "pip"),
-      schedule: { kind: "cron", expr: "0 8 * * 1-5" },
-    });
-    const row = { id: `routine-${lit(id)}` };
-    try {
-      await steps("routine-next-run-zone", [
-        ...openBotTasks("pip"),
-        scrollTo({ id: "bot-routines" }, "DOWN"),
-        tap({ id: "bot-routines" }),
-        waitFor(row),
-        tap(row),
-        still,
-        scrollTo(
-          { text: lit("Your time. The schedule itself runs in the gateway's time zone.") },
-          "DOWN",
-        ),
-        tap({ id: "back", text: "Back to routines" }),
-        tap({ id: "back" }),
-        waitFor({ id: "bot-tasks-pip" }),
-        ...backToBots(),
-        waitFor({ id: "home" }),
-      ]);
-    } finally {
-      await gatewayCall("cron.remove", { id }).catch(() => {});
-    }
   });
 
   it(
