@@ -12,7 +12,8 @@ import type {
 } from "../packages/core/src/index.ts";
 import { foundMachines } from "../packages/machines/src/found.ts";
 import type { Transport } from "../packages/machines/src/transport.ts";
-import { contextFor, expect, openFixture, picture, SIZES, type Theme } from "./fixture.ts";
+import { contextFor, expect, openFixture, picture, settle, SIZES, type Theme } from "./fixture.ts";
+import { reconnect } from "./link-chips-helpers.ts";
 
 const FIRST = "scene=first-bot&access=admin&accounts=none&other=connected";
 
@@ -391,6 +392,18 @@ for (const theme of ["dark", "light"] as const) {
 
     test.describe(`Where your bots live, ${theme}, at ${size.name}`, () => {
       test.use(contextFor(size, theme));
+
+      test("the page stays as it was while the connection comes back", async ({ page }) => {
+        const shown = await open(page, FOUND, theme);
+        // Held from the drop until the bots are read again, never closed and opened anew (#2416).
+        for (const step of ["dropped", "greeted", "read"] as const) {
+          await reconnect(page, step);
+          await settle(page);
+          await expect(shown).toHaveCount(1);
+          await expect(shown.getByRole("button", { name: "Use this Mac" })).toBeVisible();
+          if (step === "dropped") await picture(page, name("reconnecting"));
+        }
+      });
 
       test("1: the machines found, this Mac, Windows listed, and another machine", async ({
         page,

@@ -13,7 +13,7 @@ import type {
 } from "../packages/core/src/index.ts";
 import { ENGINE_CHOSEN_REFUSED } from "../packages/ui/src/import/run.ts";
 import { contextFor, expect, openFixture, picture, settle, SIZES, type Theme } from "./fixture.ts";
-import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
+import { OPEN, TASK, onEngine, reconnect, type Fixture } from "./link-chips-helpers.ts";
 
 const FIRST = "scene=first-bot&access=admin&accounts=none";
 const OC = "openclaw-0123456789abcdef";
@@ -565,14 +565,18 @@ for (const theme of ["dark", "light"] as const) {
           const opened = await sheet(page, theme, { folder: true });
           const finish = await holdFolderPicker(page);
           await opened.getByRole("button", { name: "Choose folder" }).click();
-          await connection(page, "reconnecting");
+          await reconnect(page, "dropped");
           await finish();
-          await connection(page, "connected");
+          // The first run it was opened from stays under it, from the drop until the bots are
+          // read again, rather than opening again on top (#2416).
+          await stays(page);
+          await reconnect(page, "greeted");
+          await stays(page);
+          await reconnect(page, "read");
           await expect(opened.getByTestId("bring-folder-note")).toHaveText(
             "That folder wasn't checked because the connection changed. Choose it again.",
           );
           expect(await chosenPaths(page)).toEqual([]);
-          // The sheet stays above the first run it was opened from, through the reconnect (#2416).
           await settle(page);
           const onTop = await opened.evaluate((sheet) => {
             const box = sheet.getBoundingClientRect();
@@ -581,6 +585,22 @@ for (const theme of ["dark", "light"] as const) {
           });
           expect(onTop).toBe(true);
           await picture(page, name("folder-interrupted"));
+        });
+
+        test("the Welcome stays while the connection comes back, and is still the first run", async ({
+          page,
+        }) => {
+          const shown = await firstRun(page, theme);
+          await reconnect(page, "dropped");
+          await stays(page);
+          await expect(shown.getByRole("heading", { name: "What your bots run on" })).toBeVisible();
+          await picture(page, name("welcome-reconnecting"));
+          await reconnect(page, "greeted");
+          await stays(page);
+          await shown.getByRole("button", { name: "Make a new bot" }).click();
+          await expect(
+            page.getByTestId("new-bot").getByRole("heading", { name: "Make your first bot" }),
+          ).toBeVisible();
         });
 
         const typedSheet = async (page: Page, answer: Record<string, unknown>) => {
@@ -849,14 +869,10 @@ async function onTheMachine(page: Page) {
 }
 
 /** The connection to the same engine, dropped or back. */
-async function connection(page: Page, status: "connected" | "reconnecting") {
-  await page.evaluate((status) => {
-    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
-    clawtrateFixture.setState((state) => ({
-      ...state,
-      connection: { ...state.connection, status },
-    }));
-  }, status);
+/** The first run is still open, drawn after the last change to the connection. */
+async function stays(page: Page) {
+  await settle(page);
+  await expect(page.getByTestId("first-run")).toHaveCount(1);
 }
 
 test.describe("Bring your bots over, on a machine set up from the first run", () => {
@@ -907,13 +923,14 @@ test.describe("Bring your bots over, on a machine set up from the first run", ()
     const shown = await firstRun(page, "dark", { homes: "refused", hermes: false });
     await expect(shown.getByTestId("bring-found")).toHaveCount(0);
     // The same engine, back after a drop, answers this time.
-    await connection(page, "reconnecting");
+    await reconnect(page, "dropped");
     await answers(page, {
       importHomes: homes(false),
       importPreview: { [OC]: { product: "openclaw", bots: FOUR } },
     });
     await expect(shown.getByTestId("bring-found")).toHaveCount(0);
-    await connection(page, "connected");
+    await reconnect(page, "greeted");
+    await reconnect(page, "read");
     await expect(shown.getByTestId("bring-found")).toContainText("Found 4 in OpenClaw");
   });
 });
