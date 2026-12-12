@@ -30,8 +30,15 @@ const STEP_STATUS: Record<string, Step["status"]> = {
   interrupted: "unknown",
 };
 
-/** A command's arguments as the engine recorded them: its command line, the item's title. */
-export const commandArgs = (item: WorkItem) => ({ command: item.title });
+/** The title an agent gives a command whose call named no command line: its tool's name. */
+const COMMAND_TOOL = "Bash";
+
+/**
+ * A command's arguments as the engine recorded them: its command line, the item's title. Null when
+ * the title is no command line, so no argument is shown that the call did not have.
+ */
+export const commandArgs = (item: WorkItem): { command: string } | null =>
+  item.title.trim() === "" || item.title === COMMAND_TOOL ? null : { command: item.title };
 
 /**
  * The tool the screens read an item's line from (`lineOf`), and its arguments, by the item's kind:
@@ -41,7 +48,7 @@ export const commandArgs = (item: WorkItem) => ({ command: item.title });
 function callOf(item: WorkItem): { toolName: string | null; args: Record<string, unknown> } {
   switch (item.kind) {
     case "command":
-      return { toolName: "exec", args: commandArgs(item) };
+      return { toolName: "exec", args: commandArgs(item) ?? {} };
     case "file_change":
       return { toolName: "edit", args: { path: item.title } };
     case "search":

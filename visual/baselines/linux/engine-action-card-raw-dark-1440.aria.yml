@@ -57,7 +57,7 @@
         - tab "Readable"
         - tab "Raw" [selected]
       - tabpanel "Raw":
-        - region "What the gateway sent":
+        - region "What this Mac sent":
           - term: Tool
           - definition:
             - text: exec

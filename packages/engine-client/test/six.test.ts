@@ -135,6 +135,8 @@ describe("a command's place, on the engine", () => {
 describe("a step's raw output, on the engine", () => {
   it.each([
     { kind: "command", title: "cat AGENTS.md", detail: "# Ada\nKeep the beds watered." },
+    // A command whose call named no command line, titled by its tool's name.
+    { kind: "command", title: "Bash", detail: null },
     { kind: "file_change", title: "a.ts, b.ts, c.ts and 2 more", detail: null },
     { kind: "search", title: "TODO", detail: null },
   ] as const)(
@@ -170,7 +172,9 @@ describe("a step's raw output, on the engine", () => {
           runId: item.turnId,
           // A command's arguments are its recorded command line; no other kind's are kept.
           call:
-            kind === "command" ? { kind, title, arguments: { command: title } } : { kind, title },
+            kind === "command" && title !== "Bash"
+              ? { kind, title, arguments: { command: title } }
+              : { kind, title },
           result: detail,
         },
       });
@@ -180,7 +184,7 @@ describe("a step's raw output, on the engine", () => {
       expect(step.argsText).toBeNull();
       // Raw names what Readable reads the command from.
       if (kind === "command" && read?.status === "available")
-        expect(callArgs(read.raw)).toEqual(step.args);
+        expect(callArgs(read.raw) ?? {}).toEqual(step.args);
     },
   );
 });

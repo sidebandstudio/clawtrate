@@ -674,6 +674,8 @@ export function ActionScope({
   );
   const scope = useScopeCards();
   const handover = useStepHandover();
+  // On the engine no history row holds a call: where its record places a reply, the calls go first.
+  const onEngine = useEngineMachine() !== undefined;
   const { selected, rawState } = scope.cards;
   const { placement, startedTasks, lateQuestions } = scope;
 
@@ -742,17 +744,11 @@ export function ActionScope({
       engineRuns.flatMap((run) => run.steps.flatMap((s) => (s.toolCallId ? [s.toolCallId] : []))),
     );
     const engineRunIds = new Set(engineRuns.map((run) => run.id));
-    const inRows = new Set(
-      transcript.items.flatMap((item) =>
-        item.blocks.flatMap((block) => (block.kind === "tool-call" ? [block.callId] : [])),
-      ),
-    );
-    // The block history holds a run's reply in, known by where it stands (`replyRow`): an engine
-    // run's, and one's whose calls no row holds, which are drawn before it, where the run made them.
+    // The block history holds a run's reply in, known by where it stands (`replyRow`): a run the
+    // engine draws, and on the engine any run, whose calls are then drawn before it. A gateway's
+    // row that lost its calls doesn't say where they were: they stay after its rows.
     const replies = new Map<string, { run: string; block: number }>();
-    for (const run of transcript.runs) {
-      const held = engineRunIds.has(run.id);
-      if (!held && run.steps.some((s) => s.toolCallId && inRows.has(s.toolCallId))) continue;
+    for (const run of onEngine ? transcript.runs : engineRuns) {
       const row = replyRow(run, transcript.items);
       if (row) replies.set(row.itemId, { run: run.id, block: row.block });
     }
@@ -767,6 +763,11 @@ export function ActionScope({
       runOf.set(item.id, run);
       if (run) lastItem.set(run.id, item.id);
     }
+    const inRows = new Set(
+      transcript.items.flatMap((item) =>
+        item.blocks.flatMap((block) => (block.kind === "tool-call" ? [block.callId] : [])),
+      ),
+    );
     const drawnOf = new Map<string, Set<string>>();
     const tally = new Tally();
     const built: Array<{
@@ -888,6 +889,7 @@ export function ActionScope({
     ctx,
     quiet,
     thinkingShown,
+    onEngine,
   ]);
 
   const placed = useMemo(() => {
@@ -915,7 +917,9 @@ export function ActionScope({
       readOnly,
       effort,
       ...(runEfforts ? { runEfforts } : {}),
-      arriving: () => drawn.current,
+      arriving: (callId: string) =>
+        arrived.current.has(callId) ? "again" : drawn.current ? "new" : "first",
+      drew: (callId: string) => void arrived.current.add(callId),
       on,
     };
   }, [
@@ -932,8 +936,9 @@ export function ActionScope({
   ]);
 
   useKeepFocus(env.stepOf);
-  // Cards drawn with the feed's first drawing are not arrivals; later ones are.
+  // Cards drawn with the feed's first drawing are not arrivals; later ones are, once.
   const drawn = useRef(false);
+  const arrived = useRef(new Set<string>());
   useEffect(() => {
     drawn.current = true;
   }, []);

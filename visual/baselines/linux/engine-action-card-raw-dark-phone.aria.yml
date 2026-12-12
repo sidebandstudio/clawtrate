@@ -1,0 +1,63 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:39 PM
+    - paragraph: Read your instructions
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - group:
+      - text: Ran cat cat AGENTS.md Call made
+      - tablist "Detail view":
+        - tab "Readable"
+        - tab "Raw" [selected]
+      - tabpanel "Raw":
+        - region "What this Mac sent":
+          - term: Tool
+          - definition:
+            - text: exec
+            - button "Copy tool name"
+          - paragraph: Arguments
+          - button "Copy arguments"
+          - text: "{ \"command\": \"cat AGENTS.md\" }"
+          - paragraph: Result
+          - button "Copy result"
+          - text: "# Otto Keep the disks under 80% full."
+          - paragraph: Timing
+          - term: Started
+          - definition: not reported
+          - term: Ended
+          - definition: not reported
+          - term: Took
+          - definition: not reported
+          - paragraph: Identifiers
+          - term: Tool call
+          - definition:
+            - text: read-instructions
+            - button "Copy tool call id"
+          - term: Run
+          - definition:
+            - text: turn-1
+            - button "Copy run id"
+          - term: Session
+          - definition:
+            - text: agent:otto:disk-space
+            - button "Copy session id"
+    - paragraph: Your instructions say to keep the disks under 80% full.
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - group: Worked for 9s 1 action
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status: Otto finished
+- status

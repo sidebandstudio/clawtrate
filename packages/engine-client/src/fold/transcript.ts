@@ -182,28 +182,31 @@ function writing(record: TaskRecord, turn: Turn): { messageId: string; text: str
 }
 
 /**
- * The turn's reply: what it is writing now, else its last message, whole; and whether no message
- * the conversation draws (`drawn`) stands between the turn's own message and it, in the record's
- * order.
+ * The turn's reply as the run draws it: what it is writing now, which no row holds yet; else its
+ * last message, whole, only where history's row of it is known to be the reply's (`replyRow`):
+ * the engine's order shows it began after every item of its turn (`TaskRecord.begun`), and no
+ * message the conversation draws (`drawn`) stands between the turn's own message and it. Any other
+ * message is drawn from history alone, once.
  */
 function replyOf(
   record: TaskRecord,
   turn: Turn,
   drawn: ReadonlySet<string>,
 ): { messageId: string; text: string; whole: boolean; first: boolean } | null {
+  const now = writing(record, turn);
+  if (now !== null) return { ...now, whole: false, first: false };
   const last = record.messages.findLast(
     (message) => message.turnId === turn.id && message.role === "bot",
   );
-  const now = writing(record, turn);
-  const reply = now ?? (last === undefined ? null : { messageId: last.id, text: last.text });
-  if (reply === null) return null;
-  const { messageId, text } = reply;
-  const whole = now === null;
+  if (last === undefined || !drawn.has(turn.messageId)) return null;
+  const began = record.begun?.[last.id];
+  const afterCalls =
+    began !== undefined &&
+    record.items.every((item) => item.turnId !== turn.id || item.ordinal <= began);
   const from = record.messages.findIndex((message) => message.id === turn.messageId);
-  const at = record.messages.findIndex((message) => message.id === messageId);
-  const between = record.messages.slice(from + 1, at === -1 ? undefined : at);
-  const first = from !== -1 && between.every((message) => !drawn.has(message.id));
-  return { messageId, text, whole, first };
+  const at = record.messages.indexOf(last);
+  const first = record.messages.slice(from + 1, at).every((message) => !drawn.has(message.id));
+  return afterCalls && first ? { messageId: last.id, text: last.text, whole: true, first } : null;
 }
 
 /**

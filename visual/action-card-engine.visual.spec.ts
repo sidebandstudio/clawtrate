@@ -1,9 +1,11 @@
-// An action card on the engine, against approved baselines, dark, at 1440, with commands shown:
-// opened where it was tapped, it is above the bot's reply while the turn runs and after it ends,
-// and its Raw names the command's arguments as Readable does. The transcript is the engine client's
-// fold of a made-up record (packages/engine-client/src/fold/transcript.ts), and Raw's answer is the
-// engine client's own read of it (packages/engine-client/src/commands/extras.ts).
-import { test, type Page } from "@playwright/test";
+// An action card on the engine, against approved baselines, dark, at 1440 and at phone width.
+// With commands shown, a card opened while the turn runs stays where it was tapped, above the bot's
+// reply and 8 px from it, as the turn ends, and the reply is drawn once; its Raw names the
+// command's arguments as Readable does. With commands hidden, the run line stays after the reply
+// and its list opens under it. The transcript is the engine client's fold of a made-up record
+// (packages/engine-client/src/fold/transcript.ts), and Raw's answer is the engine client's own read
+// of it (packages/engine-client/src/commands/extras.ts).
+import { test, type Locator, type Page } from "@playwright/test";
 import type { ClawtrateState, StepRead, Transcript } from "../packages/core/src/index.ts";
 import type { Message, Turn, WorkItem } from "../packages/engine/src/wire/frames.ts";
 import { EXTRA_COMMANDS } from "../packages/engine-client/src/commands/extras.ts";
@@ -74,6 +76,8 @@ function record(ended: boolean): TaskRecord {
     requests: [],
     earlier: false,
     live: {},
+    // This client saw the reply begin after the turn's one command.
+    begun: { replied: 1 },
   };
 }
 
@@ -91,20 +95,28 @@ async function rawRead(held: TaskRecord): Promise<StepRead | null> {
 }
 
 /** Otto's disk task as the engine folds the record, with Raw answered as the engine client reads it. */
-async function onTurn(page: Page, ended: boolean) {
+async function onTurn(page: Page, ended: boolean, commands: "show" | "hide" = "show") {
+  await openFixture(page, `${OPEN}${commands === "show" ? "&commands=show" : ""}`);
+  await onEngine(page);
+  const raw = await rawRead(record(ended));
+  await page.evaluate((raw) => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    const fixture = clawtrateFixture as Fixture & { invoke: (c: unknown) => Promise<unknown> };
+    const invoke = fixture.invoke.bind(fixture);
+    fixture.invoke = async (command: unknown) =>
+      (command as { type: string }).type === "readStepRaw" ? raw : invoke(command);
+  }, raw);
+  await turnIs(page, ended);
+}
+
+/** The task's transcript as the engine folds the record, the turn running or ended. */
+async function turnIs(page: Page, ended: boolean) {
   const held = record(ended);
   const folded = transcriptOf(TASK, { ...held, task: { botId: "otto" } as TaskRecord["task"] }, AT);
-  const raw = await rawRead(held);
-  await openFixture(page, `${OPEN}&commands=show`);
-  await onEngine(page);
   await page.evaluate(
-    ({ task, folded, raw }) => {
+    ({ task, folded }) => {
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
-      const fixture = clawtrateFixture as Fixture & { invoke: (c: unknown) => Promise<unknown> };
-      const invoke = fixture.invoke.bind(fixture);
-      fixture.invoke = async (command: unknown) =>
-        (command as { type: string }).type === "readStepRaw" ? raw : invoke(command);
-      fixture.setState((state: ClawtrateState) => ({
+      clawtrateFixture.setState((state: ClawtrateState) => ({
         ...state,
         transcripts: {
           ...state.transcripts,
@@ -118,7 +130,7 @@ async function onTurn(page: Page, ended: boolean) {
         },
       }));
     },
-    { task: TASK, folded, raw },
+    { task: TASK, folded },
   );
 }
 
@@ -135,33 +147,72 @@ async function opened(page: Page) {
   return card;
 }
 
-for (const size of SIZES.filter(({ name }) => name === "1440")) {
+/** The reply's bubble, drawn once, and how far below the card's end it starts. */
+async function gapToReply(page: Page, card: Locator) {
+  const reply = transcript(page).locator(".bubble", { hasText: REPLY });
+  await expect(reply).toHaveCount(1);
+  const end = await card.evaluate((node) => node.getBoundingClientRect().bottom);
+  const start = await reply.evaluate((node) => node.getBoundingClientRect().top);
+  return { end, start };
+}
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`An action card on the engine at ${size.name}`, () => {
     test.use(contextFor(size));
 
-    for (const ended of [false, true]) {
-      const when = ended ? "after the turn ends" : "while the turn runs";
-      test(`opened, it is above the reply, ${when}`, async ({ page }) => {
-        await onTurn(page, ended);
-        const card = await opened(page);
-        await expect(card).toContainText(`Command${COMMAND}`);
-        const reply = transcript(page).getByText(REPLY);
-        await expect(reply).toHaveCount(1);
-        const cardBox = (await card.boundingBox())!;
-        const replyBox = (await reply.boundingBox())!;
-        expect(cardBox.y + cardBox.height).toBeLessThanOrEqual(replyBox.y);
-        await page.mouse.move(0, 0);
-        await settle(page);
-        await expect(page).toHaveScreenshot(
-          `engine-action-card-${ended ? "ended" : "running"}-dark-${size.name}.png`,
-        );
-      });
-    }
+    test("opened while the turn runs, it stays above the reply, 8 px apart, as the turn ends", async ({
+      page,
+    }) => {
+      await onTurn(page, false);
+      const card = await opened(page);
+      await expect(card).toContainText(`Command${COMMAND}`);
+      await settle(page);
+      const running = await gapToReply(page, card);
+      expect(running.start - running.end).toBe(8);
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`engine-action-card-running-dark-${size.name}.png`);
+      await turnIs(page, true);
+      await expect(transcript(page).getByTestId("run-line")).toHaveCount(1);
+      await expect(card.getByRole("tab", { name: "Readable" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      // Moved into history's row, it neither rises nor fades in again.
+      await expect(card).not.toHaveAttribute("data-fresh");
+      await expect(card).toHaveAttribute("data-kept");
+      await settle(page);
+      const ended = await gapToReply(page, card);
+      // Nothing moved as the turn ended.
+      expect(ended).toEqual(running);
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`engine-action-card-ended-dark-${size.name}.png`);
+    });
+
+    test("with commands hidden, the run line stays after the reply and its list opens under it", async ({
+      page,
+    }) => {
+      await onTurn(page, true, "hide");
+      const line = transcript(page).getByTestId("run-line");
+      await line.locator("summary").first().click();
+      const listed = line.getByText("Ran a command");
+      await expect(listed).toBeVisible();
+      const reply = transcript(page).locator(".bubble", { hasText: REPLY });
+      await expect(reply).toHaveCount(1);
+      const replyEnd = await reply.evaluate((node) => node.getBoundingClientRect().bottom);
+      const lineTop = await line.evaluate((node) => node.getBoundingClientRect().top);
+      expect(lineTop).toBeGreaterThan(replyEnd);
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`engine-action-card-hidden-dark-${size.name}.png`);
+    });
 
     test("its Raw names the command's arguments, as Readable does", async ({ page }) => {
       await onTurn(page, true);
       const card = await opened(page);
       await card.getByRole("tab", { name: "Raw" }).click();
+      await expect(card.getByRole("region", { name: "What this Mac sent" })).toBeVisible();
       await expect(card.getByText("Arguments", { exact: true })).toBeVisible();
       await expect(card).toContainText(`"command": "${COMMAND}"`);
       await expect(card).not.toContainText("names no arguments");

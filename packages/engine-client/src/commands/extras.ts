@@ -51,7 +51,8 @@ export const EXTRA_COMMANDS = {
       itemId,
     })) as { item: WorkItem; cut: boolean };
     // A command's arguments are its command line, which the engine keeps; no other kind's are kept.
-    const args = item.kind === "command" ? { arguments: commandArgs(item) } : {};
+    const line = item.kind === "command" ? commandArgs(item) : null;
+    const args = line === null ? {} : { arguments: line };
     const call = { kind: item.kind, title: item.title, ...args };
     return {
       status: "available",
