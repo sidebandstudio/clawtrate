@@ -307,6 +307,29 @@ async function readyPage(page: Page, theme: Theme, bots: ImportBotPreview[]) {
   return shown;
 }
 
+async function holdFolderPicker(page: Page) {
+  await page.evaluate(() => {
+    const host = window as unknown as {
+      clawtrateFixture: Fixture & { chooseFolder?: () => Promise<string | null> };
+      pick?: (path: string) => void;
+    };
+    host.clawtrateFixture.chooseFolder = () =>
+      new Promise((resolve) => {
+        host.pick = resolve;
+      });
+    host.clawtrateFixture.setState((state) => ({ ...state }));
+  });
+  return () =>
+    page.evaluate(async () => {
+      (window as unknown as { pick: (path: string) => void }).pick("/Volumes/Backup/openclaw");
+      // Let the picker continuation run before counting requests that it could have sent.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+}
+
+const chosenPaths = (page: Page) =>
+  page.evaluate(() => (window as unknown as { chosenPaths?: string[] }).chosenPaths ?? []);
+
 for (const theme of ["dark", "light"] as const) {
   for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
     const name = (scene: string) => `bring-bots-over-${scene}-${theme}-${size.name}.png`;
@@ -507,6 +530,50 @@ for (const theme of ["dark", "light"] as const) {
       });
 
       if (theme === "dark") {
+        test("a folder picked after returning to this Mac asks to choose again", async ({
+          page,
+        }) => {
+          const shown = await firstRun(page, theme, { bots: [], hermes: false });
+          const finish = await holdFolderPicker(page);
+          const mac = await page.evaluate(() => {
+            const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+            return clawtrateFixture.getState().connection;
+          });
+          const chooseFolder = shown.getByRole("button", { name: "Choose folder" });
+          await chooseFolder.click();
+          await onTheMachine(page);
+          await expect(shown.getByText("On homelab", { exact: true })).toBeVisible();
+          await page.evaluate((mac) => {
+            const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+            clawtrateFixture.setState((state) => ({
+              ...state,
+              connection: { ...mac, target: state.connection.target + 1 },
+            }));
+          }, mac);
+          await expect(chooseFolder).toBeVisible();
+          await finish();
+          await expect(shown.getByTestId("bring-folder-note")).toHaveText(
+            "That folder wasn't checked because the connection changed. Choose it again.",
+          );
+          expect(await chosenPaths(page)).toEqual([]);
+          await picture(page, name("folder-interrupted-ready"));
+        });
+
+        test("a folder picked while the sources reconnect asks to choose again", async ({
+          page,
+        }) => {
+          const opened = await sheet(page, theme, { folder: true });
+          const finish = await holdFolderPicker(page);
+          await opened.getByRole("button", { name: "Choose folder" }).click();
+          await connection(page, "reconnecting");
+          await finish();
+          await connection(page, "connected");
+          await expect(opened.getByTestId("bring-folder-note")).toHaveText(
+            "That folder wasn't checked because the connection changed. Choose it again.",
+          );
+          expect(await chosenPaths(page)).toEqual([]);
+        });
+
         const typedSheet = async (page: Page, answer: Record<string, unknown>) => {
           const shown = await readyPage(page, theme, FOUR);
           await shown.getByRole("button", { name: "Bring them over" }).click();
@@ -759,6 +826,7 @@ async function onTheMachine(page: Page) {
         ...state.connection,
         engine: true,
         gatewayId: "engine-homelab-0123456789abcdef",
+        target: state.connection.target + 1,
         computer: "homelab",
         scopes: ["read", "operate", "manage"],
         machine: {
@@ -816,39 +884,12 @@ test.describe("Bring your bots over, on a machine set up from the first run", ()
     page,
   }) => {
     const shown = await firstRun(page, "dark", { bots: [], hermes: false });
-    // The picker answers only when the test says, and each read of a chosen folder is counted.
-    await page.evaluate(() => {
-      const host = window as unknown as {
-        clawtrateFixture: Fixture & {
-          chooseFolder?: () => Promise<string | null>;
-          invoke(command: { type: string; path?: string }): Promise<unknown>;
-        };
-        pick?: (path: string) => void;
-        chosenReads?: number;
-      };
-      host.chosenReads = 0;
-      host.clawtrateFixture.chooseFolder = () =>
-        new Promise((resolve) => {
-          host.pick = resolve;
-        });
-      const invoke = host.clawtrateFixture.invoke.bind(host.clawtrateFixture);
-      host.clawtrateFixture.invoke = (command) => {
-        if (command.path !== undefined) host.chosenReads! += 1;
-        return invoke(command);
-      };
-      host.clawtrateFixture.setState((state) => ({ ...state }));
-    });
+    const finish = await holdFolderPicker(page);
     await shown.getByTestId("bring-found").getByRole("button", { name: "Choose folder" }).click();
     await onTheMachine(page);
     await expect(shown.getByText("On homelab", { exact: true })).toBeVisible();
-    await page.evaluate(() =>
-      (window as unknown as { pick: (path: string) => void }).pick("/Volumes/Backup/openclaw"),
-    );
-    await page.waitForTimeout(500);
-    expect(
-      await page.evaluate(() => (window as unknown as { chosenReads: number }).chosenReads),
-    ).toBe(0);
-    await expect(shown.getByTestId("bring-folder-note")).toHaveCount(0);
+    await finish();
+    expect(await chosenPaths(page)).toEqual([]);
   });
 
   test("a look that got no answer isn't nothing found: it looks again once connected", async ({

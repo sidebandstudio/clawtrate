@@ -6,6 +6,7 @@ import {
   pictureWithChoice,
   type AvatarChoice,
   type ClawtrateBridge,
+  type ConnectionState,
   type EngineAgent,
   type EngineAgentKind,
   type EngineImport,
@@ -126,7 +127,7 @@ async function previewed(
 }
 
 /** What a chosen folder that brought nothing says under Choose folder. */
-export type ChosenNote = "refused" | "empty" | "failed";
+export type ChosenNote = "refused" | "empty" | "failed" | "interrupted";
 
 /**
  * The engine's refusal of a chosen folder, its `CHOSEN_REFUSED` (held equal by a test), found
@@ -134,6 +135,11 @@ export type ChosenNote = "refused" | "empty" | "failed";
  * rejection is the check failing, not the folder.
  */
 export const ENGINE_CHOSEN_REFUSED = "That folder isn't an OpenClaw or Hermes home of yours.";
+
+export const connectedEngine = (connection: ConnectionState): string | null =>
+  connection.engine && connection.status === "connected"
+    ? `${connection.gatewayId}#${connection.target}`
+    : null;
 
 /**
  * Reads what the engine found once `enabled` and connected to it (`engine`: the engine the app is
@@ -151,14 +157,12 @@ export function useFound(bridge: ClawtrateBridge, enabled: boolean, engine: stri
   const shownOn = useRef<string | null>(null);
   /** The engine last read whole; null after a read that failed or a home that didn't answer. */
   const readOn = useRef<string | null>(null);
-  /** The engine connected now, for an answer that comes after the app moved on. */
-  const engineNow = useRef(engine);
-  useEffect(() => {
-    engineNow.current = engine;
-  }, [engine]);
   const read = useCallback(
     async (on: string) => {
+      const moved = () => connectedEngine(bridge.getState().connection) !== on;
+      if (moved()) return;
       const at = ++reads.current;
+      readOn.current = null;
       if (on !== shownOn.current) {
         // Another engine's homes are not this one's, nor are the folders chosen on it: none shows
         // while this one is read.
@@ -171,28 +175,30 @@ export function useFound(bridge: ClawtrateBridge, enabled: boolean, engine: stri
       let homes: FoundHome[];
       try {
         const listed = await bridge.invoke({ type: "importHomes" });
+        if (moved()) return;
         homes = await Promise.all(
           listed.map((home) => previewed(bridge, home, undefined, unanswered)),
         );
       } catch {
         // Nowhere to look, or no answer: not "nothing found". What this engine showed stays.
-        if (at !== reads.current) return;
-        readOn.current = null;
+        if (at !== reads.current || moved()) return;
         setFound((was) =>
           was.homes.length > 0 ? { ...was, status: "ready" } : { status: "idle", homes: [] },
         );
         return;
       }
       for (const path of chosen.current) {
+        if (moved()) return;
         try {
           const [home] = await bridge.invoke({ type: "importHomes", path });
+          if (moved()) return;
           if (home !== undefined && !homes.some((each) => each.id === home.id))
             homes.push(await previewed(bridge, home, path, unanswered));
         } catch {
           // No longer a home of the person's: left out.
         }
       }
-      if (at !== reads.current) return;
+      if (at !== reads.current || moved()) return;
       readOn.current = missed.size === 0 ? on : null;
       // A home whose bots didn't answer keeps the bots this engine showed for it.
       setFound((was) => ({
@@ -210,12 +216,11 @@ export function useFound(bridge: ClawtrateBridge, enabled: boolean, engine: stri
    * and null when the app moved to another engine. None of these folders is kept.
    */
   const choose = useCallback(
-    async (path: string): Promise<{ home: string } | ChosenNote | null> => {
+    async (path: string): Promise<{ home: string } | Exclude<ChosenNote, "interrupted"> | null> => {
       // The picker answers whenever the person closes it, and the bridge reads on whichever engine
       // is connected by then: a folder chosen on one engine is never read on another (#2381).
-      const moved = () => engineNow.current !== engine;
-      if (engine === null) return "refused";
-      if (moved()) return null;
+      const moved = () => connectedEngine(bridge.getState().connection) !== engine;
+      if (engine === null || moved()) return null;
       let home: ImportHome | undefined;
       try {
         home = (await bridge.invoke({ type: "importHomes", path }))[0];
@@ -230,17 +235,21 @@ export function useFound(bridge: ClawtrateBridge, enabled: boolean, engine: stri
       const { bots } = await previewed(bridge, home, path);
       if (moved()) return null;
       if (bots?.length === 0) return "empty";
-      if (!chosen.current.includes(path)) chosen.current = [...chosen.current, path];
+      const added = !chosen.current.includes(path);
+      if (added) chosen.current = [...chosen.current, path];
       await read(engine);
-      return { home: home.id };
+      if (!moved()) return { home: home.id };
+      if (added && shownOn.current === engine)
+        chosen.current = chosen.current.filter((folder) => folder !== path);
+      return null;
     },
     [bridge, read, engine],
   );
   const again = useCallback(() => {
-    if (engine === null) return;
+    if (engine === null || connectedEngine(bridge.getState().connection) !== engine) return;
     setFound((was) => ({ ...was, status: "looking" }));
     void read(engine);
-  }, [read, engine]);
+  }, [bridge, read, engine]);
   useEffect(() => {
     // Once connected, on each other engine, and again after a read that wasn't whole.
     if (!enabled || engine === null || readOn.current === engine) return;
