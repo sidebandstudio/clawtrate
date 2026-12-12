@@ -2031,14 +2031,24 @@ describe("an opened action says each thing once (#2428)", () => {
   const labels = (c: ActionCall) => readableOf(c).rows.map((row) => row.label);
   it("leaves out the command where the card's line shows it, and keeps it where the line doesn't", () => {
     const ran = call("exec", { command: "cat AGENTS.md" }, { details: { exitCode: 0 } });
-    expect(lineOf(ran).detail).toBe("cat AGENTS.md");
+    // "Ran cat" and "AGENTS.md": the line shows the whole command, its program as the object.
+    expect(lineOf(ran).detail).toBe("AGENTS.md");
+    expect(lineOf(ran).command).toBe("cat AGENTS.md");
     expect(labels(ran)).not.toContain("Command");
+    const wrapped = call(
+      "exec",
+      { command: "/usr/bin/env cat AGENTS.md" },
+      { details: { exitCode: 0 } },
+    );
+    expect(lineOf(wrapped).detail).toBe("/usr/bin/env cat AGENTS.md");
+    expect(labels(wrapped)).not.toContain("Command");
     const timedOut = call(
       "exec",
       { command: "sleep 99", timeout: 5 },
       { isError: true, text: "Command timed out", details: { status: "timeout" } },
     );
     expect(lineOf(timedOut).detail).not.toContain("sleep 99");
+    expect(lineOf(timedOut).command).toBeUndefined();
     expect(readableOf(timedOut).rows).toContainEqual({
       label: "Command",
       value: "sleep 99",

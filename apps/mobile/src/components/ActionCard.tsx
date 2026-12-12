@@ -552,16 +552,7 @@ export function ActionCard({
               },
             ]
           : []),
-        // Readable leaves out the command the line shows, and the line isn't selectable.
-        ...(line.mono && line.detail
-          ? [
-              {
-                name: "copyCommand",
-                label: W.copyCommand,
-                act: () => void copy(line.uncut ?? line.detail, copiedWords("command")),
-              },
-            ]
-          : []),
+        ...commandChoice(line),
       ]
     : [
         {
@@ -638,6 +629,7 @@ export function ActionCard({
                 key={call.id}
                 call={call}
                 cards={cards}
+                held={held}
                 onDisclosureChange={onDisclosureChange}
               />
             ))
@@ -648,19 +640,37 @@ export function ActionCard({
   );
 }
 
+/** Copy command, where a line shows a command: Readable leaves it out, and the line isn't selectable. */
+function commandChoice(line: ShownLine) {
+  const { command } = line;
+  return command
+    ? [
+        {
+          name: "copyCommand",
+          label: W.copyCommand,
+          act: () => void copy(command, copiedWords("command")),
+        },
+      ]
+    : [];
+}
+
 /** A row inside an opened fold: the action in the singular, opening to its own detail (7.4). */
 function FoldRow({
   call,
   cards,
+  held,
   onDisclosureChange,
 }: {
   call: ActionCall;
   cards: ActionCards;
+  held: MessageEnv | null | undefined;
   onDisclosureChange: (open: boolean) => void;
 }) {
   const { c } = useTheme();
   const [open, setOpen] = useView<boolean>(cards.taskKey, viewKeys.call(call.id), false);
   const line = callLine(call, cards.ctx);
+  const choices = commandChoice(line);
+  const heldAt = useRef<number | null>(null);
   return (
     <View testID="action-row-item" style={{ gap: S["space-2"] }}>
       <Pressable
@@ -669,6 +679,22 @@ function FoldRow({
         accessibilityLabel={open && line.uncut !== undefined ? undefined : line.spoken}
         accessibilityState={{ expanded: open }}
         accessibilityValue={open ? undefined : { text: W.collapsed }}
+        accessibilityActions={choices.map(({ name, label }) => ({ name, label }))}
+        onAccessibilityAction={({ nativeEvent }: AccessibilityActionEvent) => {
+          choices.find((each) => each.name === nativeEvent.actionName)?.act();
+        }}
+        delayLongPress={HOLD_MS}
+        onPressIn={() => {
+          heldAt.current = held?.scrolls() ?? null;
+        }}
+        onLongPress={() => {
+          // The conversation moved under the finger, or there is nothing to copy: no sheet.
+          if (!held || heldAt.current !== held.scrolls() || choices.length === 0) return;
+          held.sheet(
+            [line.verb, line.object, line.detail].filter(Boolean).join(" "),
+            choices.map(({ label, act }) => ({ label, writes: false, act })),
+          );
+        }}
         onPress={() => {
           onDisclosureChange(!open);
           setOpen(!open);

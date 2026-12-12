@@ -562,17 +562,20 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     const sizes = card(drawn, "Ran du");
     await press(sizes);
     const box = shell(sizes);
-    const command = "du -sh /srv/media/*";
+    // "Ran du" and "-sh /srv/media/*": the line says the command once, and Readable doesn't again.
+    const args = "-sh /srv/media/*";
     const leaves = box.findAll(
       (node) =>
         typeof node.type === "string" &&
         node.children.length > 0 &&
         node.children.every((child) => typeof child === "string") &&
-        node.children.join("") === command,
+        node.children.join("").includes(args),
     );
     expect(leaves).toHaveLength(1);
     expect(one(drawn, "action-detail", box).props.numberOfLines).toBeUndefined();
-    expect(textOf(one(drawn, "action-readable", box))).toContain("Runs on");
+    const readable = textOf(one(drawn, "action-readable", box));
+    expect(readable).toContain("Runs on");
+    expect(readable).not.toContain("Command");
     expect(textOf(box)).not.toContain("does not say whether the work was done");
     client.stop();
   });
@@ -907,12 +910,54 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     await settle(() => native.copied.length === 1);
     const shown = command.replaceAll(SECRET, REDACTED);
     expect(native.copied).toEqual([shown]);
-    expect(textOf(one(drawn, "action-detail", shell(ran)))).toBe(shown);
+    expect(textOf(one(drawn, "action-detail", shell(ran)))).toBe(shown.slice("rsync ".length));
     expect(native.announced).toContain("Copied command");
     expect(ran.props.accessibilityActions).toContainEqual({
       name: "copyCommand",
       label: "Copy command",
     });
+    client.stop();
+  });
+
+  it("F-431: a row of a fold of commands offers Copy command too, by touch and hold and to VoiceOver (#2428)", async () => {
+    const rows = [
+      {
+        role: "user",
+        content: "Check the disks.",
+        timestamp: AT,
+        __openclaw: { id: "u1", seq: 1 },
+      },
+      assistant("a1", 2, [
+        toolCall("c1", "exec", { command: "df -h /srv/media" }),
+        toolCall("c2", "exec", { command: `du -sh /srv/media/* --exclude=${SECRET}` }),
+      ]),
+      result("c1", "exec", 3, "84% used"),
+      result("c2", "exec", 4, "12G films"),
+    ];
+    const { client, task } = await opened({ rows: () => rows });
+    const drawn = await draw(client, { task });
+    const fold = card(drawn, "Commands · 2 calls");
+    if (!isOpen(fold)) await press(fold);
+    const row = all(drawn, "action-row").find((each) =>
+      (each.props.accessibilityLabel as string).startsWith("Ran du"),
+    )!;
+    const shown = `du -sh /srv/media/* --exclude=${REDACTED}`;
+    expect(row.props.accessibilityActions).toEqual([
+      { name: "copyCommand", label: "Copy command" },
+    ]);
+    await act(async () => {
+      row.props.onPressIn({ nativeEvent: {} });
+      row.props.onLongPress({ nativeEvent: {} });
+    });
+    expect(native.sheets.at(-1)!.options.options).toEqual(["Copy command", "Cancel"]);
+    await choose("Copy command");
+    await settle(() => native.copied.length === 1);
+    expect(native.copied).toEqual([shown]);
+    await act(async () =>
+      row.props.onAccessibilityAction({ nativeEvent: { actionName: "copyCommand" } }),
+    );
+    await settle(() => native.copied.length === 2);
+    expect(native.copied[1]).toBe(shown);
     client.stop();
   });
 
