@@ -10,7 +10,7 @@ import type {
   Transcript,
   TranscriptItem,
 } from "@clawtrate/core";
-import { WayInRow } from "./OtherComputer.tsx";
+import { OTHER_WORDS, SavedWait, syncHold, WayInRow } from "./OtherComputer.tsx";
 import {
   browserUse,
   cutRow,
@@ -1439,6 +1439,9 @@ export function Conversation({
   // gateway yet (docs/design/bot-opens-main.md).
   const firstRun = !!onFirstBot && (!task || (task.isMain === true && taskCount === 0));
   // The bot's main conversation is the bot: its name alone. A task adds its title.
+  // The view kept of the machine, shown while it answers: Send waits until this task's own read.
+  const { saved } = connection;
+  const held = task ? syncHold(connection, task.key, transcript) : null;
   const pillName = bot
     ? task && !firstRun
       ? task.isMain === true
@@ -1803,6 +1806,12 @@ export function Conversation({
             {task && !firstRun && task.isMain !== true && (
               <span className="title-pill-task">{task.title}</span>
             )}
+            {/* Where the rail isn't, the pill says it syncs. */}
+            {saved && (
+              <span className="title-pill-sync" title={OTHER_WORDS.lastSynced(saved.at)}>
+                {OTHER_WORDS.syncing}
+              </span>
+            )}
           </button>
         ) : (
           <span />
@@ -1853,15 +1862,16 @@ export function Conversation({
         <JobLine bot={bot} connection={connection} readOnly={info.readOnly} />
       )}
       {task?.isMain === true && !firstRun && bot && <NewBotLines bot={bot} />}
-      {task && !firstRun && bot && interactive && (
+      {task && !firstRun && bot && saved && <SavedWait connection={connection} />}
+      {task && !firstRun && bot && (interactive || saved) && (
         <>
           {/* Where the composer stands in the conversation, when the reading view hasn't it. */}
           <div className="composer-place" ref={composerPlace} />
           {createPortal(
             <Composer
-              key={`composer:${connection.gatewayUrl ?? ""}:${task.key}`}
+              key={`composer:${connection.gatewayUrl ?? saved?.url ?? ""}:${task.key}`}
               bot={bot}
-              gateway={connection.gatewayUrl}
+              gateway={connection.gatewayUrl ?? saved?.url ?? null}
               gatewayId={connection.gatewayId}
               taskKey={task.key}
               transcript={transcript}
@@ -1896,12 +1906,13 @@ export function Conversation({
               }}
               onAnnounce={onAnnounce}
               focusRef={fieldRef}
+              holding={held}
             />,
             composerHost,
           )}
         </>
       )}
-      {task && !firstRun && bot && !interactive && (
+      {task && !firstRun && bot && !interactive && !saved && (
         <AccessBar bot={bot.name} connection={connection} info={info} />
       )}
       <p className="visually-hidden" role="status" aria-live="polite" data-testid="announcer">

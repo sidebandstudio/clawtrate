@@ -12,6 +12,7 @@ import {
   type OtherComputer,
   type OtherComputerAnswer,
   type OtherComputerRead,
+  type Transcript,
 } from "@clawtrate/core";
 import {
   createContext,
@@ -26,6 +27,7 @@ import { Creature } from "./Avatar.tsx";
 import { useBridge } from "./bridge.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
 import { CommandLine } from "./ConnectScreen.tsx";
+import { clockTime, daysAgo, fullDate, machineName } from "./format.ts";
 import { ChevronIcon, CloseIcon, MachineIcon } from "./icons.tsx";
 import { MACHINES_WORDS } from "./setup/machine-words.ts";
 
@@ -84,7 +86,30 @@ export const OTHER_WORDS = {
   },
   unreachable: (name: string, here: string) => `Could not reach ${name} from ${here}.`,
   failed: (name: string) => `Couldn't connect to ${name}.`,
+  /** The view kept of it, shown at once while it answers; and why Send waits meanwhile. */
+  syncing: "Syncing…",
+  holding: "You can send when this chat finishes syncing.",
+  lastSynced: (at: number) =>
+    daysAgo(at) <= 0 ? `Last synced at ${clockTime(at)}` : `Last synced ${fullDate(at)}`,
 } as const;
+
+/**
+ * Why Send waits on the task `key` while the window shows the view kept of the machine: until that
+ * task's own read is the one shown, on a live connection. Null once it is, or with nothing kept shown.
+ */
+export function syncHold(
+  connection: Pick<ConnectionState, "saved" | "status">,
+  key: string,
+  transcript: Pick<Transcript, "status"> | undefined,
+): string | null {
+  const { saved } = connection;
+  if (saved === undefined) return null;
+  return saved.tasks.includes(key) ||
+    connection.status !== "connected" ||
+    transcript?.status !== "ready"
+    ? OTHER_WORDS.holding
+    : null;
+}
 
 /** What the sheet says went wrong: its line, and the reason under it when one was given. */
 export type SheetProblem = { line: string; reason?: string };
@@ -719,6 +744,32 @@ export function OtherPhone({ other }: { other: OtherComputer }) {
       </div>
       <p className="settings-note">{OTHER_WORDS.doneThere(other.name)}</p>
     </>
+  );
+}
+
+/**
+ * Over the view kept of the machine, after a long wait for it: still connecting, and Try now, in
+ * line above the composer and never over the chat. Nothing before then.
+ */
+export function SavedWait({ connection }: { connection: ConnectionState }) {
+  const { now, trying, tryNow } = useWait(connection);
+  const stage = connection.status === "connected" ? null : waitStage(connection, now, trying);
+  if (stage !== "waiting" && stage !== "trying") return null;
+  return (
+    <div className="saved-wait" role="status" data-testid="saved-wait">
+      <span className="other-wrap">
+        {OTHER_WORDS.stillConnecting(connection.otherComputer?.name ?? machineName(connection))}
+      </span>
+      <button
+        type="button"
+        className="button"
+        data-size="sm"
+        aria-disabled={trying || undefined}
+        onClick={tryNow}
+      >
+        {OTHER_WORDS.tryNow}
+      </button>
+    </div>
   );
 }
 

@@ -108,7 +108,7 @@ import {
   taskMenuItems,
 } from "./task-menu.ts";
 import { isUnread } from "./unread.ts";
-import { loadingWord, machineView, useWait } from "./OtherComputer.tsx";
+import { loadingWord, machineView, OTHER_WORDS, useWait } from "./OtherComputer.tsx";
 import { dropQuotes } from "./quotes.ts";
 import { dragThread } from "./thread-links.ts";
 
@@ -788,9 +788,14 @@ export function Rail({
   const words = presenceWords(connection, catchingUp, updating);
   // The other machine's bots loading: the foot says the wait's stage, as its cover does.
   const wait = useWait(connection);
-  const loading = connection.otherComputer?.current
-    ? loadingWord(machineView({ connection, discovery }, wait.now, wait.trying))
-    : null;
+  // The view kept of it, shown while it answers: syncing, with when it was last confirmed.
+  const { saved } = connection;
+  const loading = saved
+    ? OTHER_WORDS.syncing
+    : connection.otherComputer?.current
+      ? loadingWord(machineView({ connection, discovery }, wait.now, wait.trying))
+      : null;
+  const lastSynced = saved ? OTHER_WORDS.lastSynced(saved.at) : null;
   // On the engine, the computer the bots run on and whether it runs, as Settings says them: no
   // address, which is only this window's way to it. A paired app is told the computer's name.
   const engineAt = connection.engine
@@ -810,7 +815,7 @@ export function Rail({
     : null;
   // The name given on this device, or else the address (titlebar.md, section 4).
   const gateway = engineAt?.computer ?? connection.gatewayName ?? address;
-  const dot = presenceDot(connection, catchingUp, updating);
+  const dot = saved ? "busy" : presenceDot(connection, catchingUp, updating);
   const onScreenKey = routinesOpen ? null : (selection.task?.key ?? null);
   const manual = roster.prefs.sort === "manual";
   const sortLabel = SORT_ORDERS.find((order) => order.id === roster.prefs.sort)!.label;
@@ -2232,7 +2237,7 @@ export function Rail({
   ];
 
   const gatewayName = engineAt
-    ? `${gateway}, ${engineAt.state.replace("…", "").toLowerCase()}.`
+    ? `${gateway}, ${engineAt.state.replace("…", "").toLowerCase()}.${lastSynced ? ` ${lastSynced}.` : ""}`
     : `${gateway}, ${words.replace("…", "").toLowerCase()}. Open the gateway menu.`;
 
   const onContextMenu = (bot: Bot) => (event: MouseEvent<HTMLButtonElement>) => {
@@ -2672,7 +2677,7 @@ export function Rail({
           aria-haspopup="menu"
           aria-expanded={menu?.kind === "gateway"}
           aria-label={gatewayName}
-          title={pictures ? gatewayName : undefined}
+          title={pictures ? gatewayName : (lastSynced ?? undefined)}
           onClick={(event) => openGatewayMenu(event.currentTarget)}
           onKeyDown={onGatewayKey}
         >

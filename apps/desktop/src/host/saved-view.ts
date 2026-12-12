@@ -93,7 +93,9 @@ type SavedItem = {
  * or gateway wrote, and nothing of a run still under way.
  */
 export function visibleItems(transcript: Transcript): SavedItem[] {
-  const running = new Set(transcript.runs.filter((run) => !isTerminal(run.state)).map((run) => run.id));
+  const running = new Set(
+    transcript.runs.filter((run) => !isTerminal(run.state)).map((run) => run.id),
+  );
   const kept: SavedItem[] = [];
   for (const item of transcript.items) {
     if (item.role !== "user" && item.role !== "assistant") continue;
@@ -102,7 +104,11 @@ export function visibleItems(transcript: Transcript): SavedItem[] {
     const blocks: SavedBlock[] = [];
     for (const block of item.blocks)
       if (block.kind === "text" && block.text !== "")
-        blocks.push(block.clipped ? { kind: "text", text: block.text, clipped: true } : { kind: "text", text: block.text });
+        blocks.push(
+          block.clipped
+            ? { kind: "text", text: block.text, clipped: true }
+            : { kind: "text", text: block.text },
+        );
     if (blocks.length > 0)
       kept.push({ id: item.id, role: item.role, timestamp: item.timestamp, blocks });
   }
@@ -196,9 +202,11 @@ export const savedTranscript = (key: string, items: SavedItem[]): Transcript => 
   ...emptyActivity,
   sessionKey: key,
   status: "ready",
-  items: items.map(
-    (item): TranscriptItem => ({ ...item, model: null, blocks: item.blocks.map((block) => ({ ...block })) }),
-  ),
+  items: items.map((item): TranscriptItem => ({
+    ...item,
+    model: null,
+    blocks: item.blocks.map((block) => ({ ...block })),
+  })),
   error: null,
   hasMore: false,
   live: null,
@@ -220,15 +228,25 @@ function readBot(value: unknown): Bot | null {
   if (!isObject(value) || !isText(value.id) || !isText(value.name)) return null;
   const { theme, avatarUrl } = value;
   if (theme !== null && !isText(theme)) return null;
-  if (avatarUrl !== null && !(isText(avatarUrl) && choiceFromPicture(avatarUrl) !== null)) return null;
-  return savedBot({ ...(value as unknown as Bot), theme, avatarUrl, isDefault: value.isDefault === true });
+  if (avatarUrl !== null && !(isText(avatarUrl) && choiceFromPicture(avatarUrl) !== null))
+    return null;
+  return savedBot({
+    ...(value as unknown as Bot),
+    theme,
+    avatarUrl,
+    isDefault: value.isDefault === true,
+  });
 }
 
 function readTask(value: unknown, botId: string): Task | null {
   if (!isObject(value) || !isText(value.key) || value.botId !== botId || !isText(value.title))
     return null;
   if (!isTime(value.updatedAt)) return null;
-  return savedTask({ ...(value as unknown as Task), isMain: value.isMain === true, pinned: value.pinned === true });
+  return savedTask({
+    ...(value as unknown as Task),
+    isMain: value.isMain === true,
+    pinned: value.pinned === true,
+  });
 }
 
 function readItem(value: unknown): SavedItem | null {
@@ -238,7 +256,11 @@ function readItem(value: unknown): SavedItem | null {
   const blocks: SavedBlock[] = [];
   for (const block of value.blocks) {
     if (!isObject(block) || block.kind !== "text" || !isText(block.text)) return null;
-    blocks.push(block.clipped === true ? { kind: "text", text: block.text, clipped: true } : { kind: "text", text: block.text });
+    blocks.push(
+      block.clipped === true
+        ? { kind: "text", text: block.text, clipped: true }
+        : { kind: "text", text: block.text },
+    );
   }
   return { id: value.id, role: value.role, timestamp: value.timestamp, blocks };
 }
@@ -297,7 +319,11 @@ export function savedViews(
     await rename(next, path);
   };
   /** A record's fields, when it is this version's, this profile's and this pairing's; else null. */
-  const unseal = async (path: string, id: string, kind: string): Promise<Json | null | "missing"> => {
+  const unseal = async (
+    path: string,
+    id: string,
+    kind: string,
+  ): Promise<Json | null | "missing"> => {
     let bytes: Buffer;
     try {
       bytes = await readFile(path);
@@ -358,7 +384,10 @@ export function savedViews(
     const bots = state.bots.slice(0, SAVED_BOTS).map(savedBot);
     const tasksOf = (count: number) =>
       Object.fromEntries(
-        bots.map((bot) => [bot.id, (state.tasksByBot[bot.id] ?? []).slice(0, count).map(savedTask)]),
+        bots.map((bot) => [
+          bot.id,
+          (state.tasksByBot[bot.id] ?? []).slice(0, count).map(savedTask),
+        ]),
       );
     let tasksByBot = tasksOf(perBot);
     const sidebar = () => ({ engine, url: connection.gatewayUrl, bots, tasksByBot, selected });
@@ -366,7 +395,10 @@ export function savedViews(
       tasksByBot = tasksOf((perBot = Math.floor(perBot / 2)));
     const path = join(folder, SIDEBAR);
     const content = JSON.stringify(sidebar());
-    if (!stale() && (written.get(path) !== content || now() - (sidebarAt.get(path) ?? 0) >= SIDEBAR_AGAIN_MS)) {
+    if (
+      !stale() &&
+      (written.get(path) !== content || now() - (sidebarAt.get(path) ?? 0) >= SIDEBAR_AGAIN_MS)
+    ) {
       await seal(path, { ...base, kind: SIDEBAR, ...sidebar() });
       written.set(path, content);
       sidebarAt.set(path, now());
@@ -380,14 +412,21 @@ export function savedViews(
 
   /** Past the total, the chats used least recently go first, then the oldest sidebars. */
   const evict = async () => {
-    const entries: { path: string; folder: string; size: number; at: number; sidebar: boolean }[] = [];
+    const entries: { path: string; folder: string; size: number; at: number; sidebar: boolean }[] =
+      [];
     for (const id of await readdir(dir).catch(() => [] as string[])) {
       const folder = join(dir, id);
       for (const name of await readdir(folder).catch(() => [] as string[])) {
         const path = join(folder, name);
         const facts = await stat(path).catch(() => null);
         if (facts?.isFile())
-          entries.push({ path, folder, size: facts.size, at: facts.mtimeMs, sidebar: name === SIDEBAR });
+          entries.push({
+            path,
+            folder,
+            size: facts.size,
+            at: facts.mtimeMs,
+            sidebar: name === SIDEBAR,
+          });
       }
     }
     let total = entries.reduce((sum, entry) => sum + entry.size, 0);
@@ -417,7 +456,8 @@ export function savedViews(
     if (final) gone.add(id);
     removals.set(id, (removals.get(id) ?? 0) + 1);
     pending.delete(id);
-    for (const path of [...written.keys()]) if (path.startsWith(join(dir, id))) written.delete(path);
+    for (const path of [...written.keys()])
+      if (path.startsWith(join(dir, id))) written.delete(path);
     for (const key of [...from.keys()]) if (key.startsWith(`${id}\n`)) from.delete(key);
     return queue(() => rm(join(dir, id), { recursive: true, force: true }));
   };
@@ -439,7 +479,13 @@ export function savedViews(
         tasksByBot[bot.id] = listed;
       }
       const selected = kept?.selected;
-      if (kept === null || bots === null || tasks === null || !(selected === null || isText(selected)) || !(kept.url === null || isText(kept.url))) {
+      if (
+        kept === null ||
+        bots === null ||
+        tasks === null ||
+        !(selected === null || isText(selected)) ||
+        !(kept.url === null || isText(kept.url))
+      ) {
         // Damaged, another profile's or pairing's, or another version's: never shown, and gone.
         await remove(pairing, false);
         return null;
@@ -449,7 +495,13 @@ export function savedViews(
       if (selected !== null) {
         const path = join(folder, taskFile(selected));
         const record = await unseal(path, id, "chat");
-        const items = record !== null && record !== "missing" && record.engine === engineId && record.task === selected ? all(record.items, readItem) : null;
+        const items =
+          record !== null &&
+          record !== "missing" &&
+          record.engine === engineId &&
+          record.task === selected
+            ? all(record.items, readItem)
+            : null;
         if (items !== null && items.length > 0) {
           chat = savedTranscript(selected, items);
           // Opened: the last chat to go when room is needed.
