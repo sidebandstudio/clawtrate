@@ -869,6 +869,11 @@ export type OutgoingMessage = {
    */
   earlierDelivery?: "unknown" | "unconfirmed";
   /**
+   * On the engine: its command went, again under its id, and no answer came. It is never sent
+   * again, nor waits for a connection: the engine's own message takes its place if it has one.
+   */
+  unanswered?: true;
+  /**
    * The gateway refused the marker that says it comes from Clawtrate (`send-marker.ts`), so it
    * went without it; sent again, it goes the same way, as the gateway took it.
    */

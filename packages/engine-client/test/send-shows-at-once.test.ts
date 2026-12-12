@@ -1,0 +1,274 @@
+// A message shows in its task the moment it is sent, before the engine answers: a row on its way,
+// which the engine's own message replaces, found by the command that sent it or by the id its
+// answer made, never by its words or when it came.
+import type { ScriptStep } from "@clawtrate/agents";
+import { isTerminal, type ClawtrateState, type Transcript } from "@clawtrate/core";
+import { describe, expect, it, vi } from "vitest";
+import { visibleItems } from "../../../apps/desktop/src/host/saved-view.ts";
+import { sendingLineFor } from "../../ui/src/live.ts";
+import { EngineRefusal, OutcomeUnknownError, RETRY_FIRST_MS } from "../src/index.ts";
+import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
+
+/** The rows on their way in the task's outbox. */
+const going = (transcript: Transcript | undefined) =>
+  transcript?.outbox.filter((message) => message.status === "sending") ?? [];
+
+/** The person's messages in the chat with these words. */
+const said = (transcript: Transcript | undefined, text: string) =>
+  transcript?.items.filter(
+    (item) =>
+      item.role === "user" && item.blocks[0]?.kind === "text" && item.blocks[0].text === text,
+  ) ?? [];
+
+/** The engine's answers to commands and its task events wait until let through. */
+const holdAnswers = (me: Peer) => {
+  me.hold.when = (frame) => frame.t === "result" || frame.t === "task.events";
+};
+
+/** The held frames of one kind, let through in the order they came. */
+const deliver = (me: Peer, t: string) => {
+  const these = me.hold.frames.filter((each) => each.frame.t === t);
+  me.hold.frames = me.hold.frames.filter((each) => each.frame.t !== t);
+  for (const each of these) each.deliver();
+};
+
+/** The engine's answer to a command has come to this client, held. */
+const answerHeld = (me: Peer, count = 1) =>
+  vi.waitFor(() =>
+    expect(me.hold.frames.filter((each) => each.frame.t === "result")).toHaveLength(count),
+  );
+
+const sendText = (me: Peer, key: string, text: string) =>
+  me.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
+
+/** Once nothing is on its way, the person's messages with these words. */
+const settled = (me: Peer, key: string, text: string, count = 1) =>
+  until(me.client, (state: ClawtrateState) => {
+    const transcript = state.transcripts[key];
+    const rows = said(transcript, text);
+    return going(transcript).length === 0 && rows.length === count && rows;
+  });
+
+/** A task whose first turn has finished, open in a client of its own. */
+async function idle(options: Parameters<typeof peer>[1] = {}, turns: ScriptStep[][] = []) {
+  const { address } = await engine([[{ type: "say", pieces: ["Hello."] }], ...turns, [], [], []]);
+  const me = await peer(address, options);
+  const botId = await bot(me);
+  const { key } = await me.apply({ type: "createTask", botId, text: "Hi", label: null });
+  await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "completed");
+  return { me, key };
+}
+
+describe("a message on its way", () => {
+  it("F-081: shows at once, a turn of its own with Sending, and never in the kept view", async () => {
+    const { me, key } = await idle();
+    holdAnswers(me);
+    const sending = sendText(me, key, "Next");
+    const [row] = await until(
+      me.client,
+      (state) => going(state.transcripts[key]).length === 1 && going(state.transcripts[key]),
+    );
+    expect(row).toMatchObject({ text: "Next", mode: "new", runId: null, attachments: [] });
+    expect(row!.unanswered).toBeUndefined();
+    const transcript = me.client.state.transcripts[key]!;
+    expect(said(transcript, "Next")).toEqual([]);
+    expect(transcript.runs.every((run) => isTerminal(run.state))).toBe(true);
+    expect(sendingLineFor(transcript, true)?.phrase).toBe("Sending");
+    // The saved view keeps the chat's own messages: never one on its way.
+    expect(JSON.stringify(visibleItems(transcript))).not.toContain("Next");
+
+    me.hold.when = null;
+    for (const each of me.hold.frames.splice(0)) each.deliver();
+    const { messageId } = await sending;
+    const rows = await settled(me, key, "Next");
+    expect(rows.map((item) => item.id)).toEqual([messageId]);
+    expect(JSON.stringify(visibleItems(me.client.state.transcripts[key]!))).toContain("Next");
+  });
+
+  it("F-081: is replaced by the engine's message when its event comes before the answer", async () => {
+    const { me, key } = await idle();
+    holdAnswers(me);
+    const sending = sendText(me, key, "Next");
+    await until(me.client, (state) => going(state.transcripts[key]).length === 1);
+    await answerHeld(me);
+
+    // The event names the command: the row goes with no answer yet.
+    me.hold.when = (frame) => frame.t === "result";
+    deliver(me, "task.events");
+    const [one] = await settled(me, key, "Next");
+    expect(me.hold.frames.map((each) => each.frame.t)).toEqual(["result"]);
+
+    me.hold.when = null;
+    deliver(me, "result");
+    const { messageId } = await sending;
+    expect(one!.id).toBe(messageId);
+    expect(said(me.client.state.transcripts[key], "Next")).toHaveLength(1);
+  });
+
+  it("F-081: waits for the engine's message when the answer comes before the event", async () => {
+    const { me, key } = await idle();
+    holdAnswers(me);
+    const sending = sendText(me, key, "Next");
+    await until(me.client, (state) => going(state.transcripts[key]).length === 1);
+    await answerHeld(me);
+
+    me.hold.when = (frame) => frame.t === "task.events";
+    deliver(me, "result");
+    const { messageId } = await sending;
+    // The answer names the message: the row stays until the record holds it.
+    expect(going(me.client.state.transcripts[key])).toHaveLength(1);
+    expect(said(me.client.state.transcripts[key], "Next")).toEqual([]);
+
+    me.hold.when = null;
+    deliver(me, "task.events");
+    const rows = await settled(me, key, "Next");
+    expect(rows.map((item) => item.id)).toEqual([messageId]);
+  });
+
+  it("F-081: across a reconnect whose snapshot holds it, is replaced once its answer names it", async () => {
+    let snapshot = false;
+    const { me, key } = await idle({
+      // Read again whole, as the engine may answer a follow after a long drop.
+      rewrite: (frame) => {
+        if (snapshot && frame.t === "follow" && frame.stream === "task") delete frame.after;
+      },
+    });
+    holdAnswers(me);
+    const sending = sendText(me, key, "Next");
+    await until(me.client, (state) => going(state.transcripts[key]).length === 1);
+    await answerHeld(me);
+    const sentId = me.sockets.at(-1)!.sent.findLast((frame) => frame.kind === "message.send")!.id;
+
+    // The connection drops before the event or the answer reaches the client.
+    me.hold.frames = [];
+    me.hold.when = (frame) => frame.t === "result";
+    snapshot = true;
+    me.sockets.at(-1)!.socket.terminate();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    me.clock.advance(RETRY_FIRST_MS);
+    await until(me.client, (state) => said(state.transcripts[key], "Next").length === 1);
+    await answerHeld(me);
+    // Its words alone never match it: it waits for its answer.
+    expect(going(me.client.state.transcripts[key])).toHaveLength(1);
+
+    me.hold.when = null;
+    deliver(me, "result");
+    const { messageId } = await sending;
+    const rows = await settled(me, key, "Next");
+    expect(rows.map((item) => item.id)).toEqual([messageId]);
+    const again = me.sockets.at(-1)!.sent;
+    expect(
+      again.find((frame) => frame.t === "follow" && frame.stream === "task"),
+    ).not.toHaveProperty("after");
+    // Sent again once, under its own id.
+    expect(again.filter((frame) => frame.kind === "message.send").map((frame) => frame.id)).toEqual(
+      [sentId],
+    );
+  });
+
+  it("F-081: the same words sent twice are two rows, each replaced by its own command's message", async () => {
+    const { me, key } = await idle();
+    holdAnswers(me);
+    const first = sendText(me, key, "Same");
+    const second = sendText(me, key, "Same");
+    const rows = await until(
+      me.client,
+      (state) => going(state.transcripts[key]).length === 2 && going(state.transcripts[key]),
+    );
+    expect(rows.map((row) => row.text)).toEqual(["Same", "Same"]);
+    expect(rows[0]!.id).not.toBe(rows[1]!.id);
+    await answerHeld(me, 2);
+
+    // The first command's event alone: only its row goes.
+    me.hold.when = (frame) => frame.t === "result";
+    const events = me.hold.frames.filter((each) => each.frame.t === "task.events");
+    me.hold.frames = me.hold.frames.filter((each) => !events.includes(each));
+    const firstEvents = events.findIndex((each) =>
+      (each.frame.events as { kind: string }[]).some((event) => event.kind === "message.sent"),
+    );
+    for (const each of events.slice(0, firstEvents + 1)) each.deliver();
+    const left = await until(
+      me.client,
+      (state) => going(state.transcripts[key]).length === 1 && going(state.transcripts[key]),
+    );
+    expect(left.map((row) => row.id)).toEqual([rows[1]!.id]);
+    expect(
+      me.client.record(key)!.messages.filter((message) => message.text === "Same"),
+    ).toHaveLength(1);
+
+    for (const each of events.slice(firstEvents + 1)) each.deliver();
+    me.hold.when = null;
+    deliver(me, "result");
+    const ids = [(await first).messageId, (await second).messageId];
+    const both = await settled(me, key, "Same", 2);
+    expect(new Set(ids).size).toBe(2);
+    expect(both.map((item) => item.id).sort()).toEqual([...ids].sort());
+  });
+
+  it("F-081: sent into a running turn goes to it, with no Sending line", async () => {
+    let release = () => {};
+    const paused = new Promise<void>((resolve) => (release = resolve));
+    const { address } = await engine([[{ type: "pause", ms: 1 }], [], []], {
+      agent: { clock: { sleep: () => paused }, capabilities: { canSteer: true } },
+    });
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, text: "Hi", label: null });
+    const runId = await until(
+      me.client,
+      (state) => state.transcripts[key]?.runs.find((run) => run.state === "running")?.id,
+    );
+
+    holdAnswers(me);
+    const sending = sendText(me, key, "More");
+    const [row] = await until(
+      me.client,
+      (state) => going(state.transcripts[key]).length === 1 && going(state.transcripts[key]),
+    );
+    expect(row).toMatchObject({ mode: "steer", runId });
+    expect(sendingLineFor(me.client.state.transcripts[key]!, true)).toBeNull();
+
+    me.hold.when = null;
+    for (const each of me.hold.frames.splice(0)) each.deliver();
+    const { messageId } = await sending;
+    const [steered] = await settled(me, key, "More");
+    expect(steered).toMatchObject({ id: messageId, steered: true });
+    release();
+  });
+
+  it("F-081: refused, goes, and the refusal comes back as the engine's", async () => {
+    const { me, key } = await idle();
+    await me.apply({ type: "archiveTask", key, stop: false, stamp: stamp(me.client) });
+    await expect(sendText(me, key, "Too late")).rejects.toBeInstanceOf(EngineRefusal);
+    expect(going(me.client.state.transcripts[key])).toEqual([]);
+    expect(said(me.client.state.transcripts[key], "Too late")).toEqual([]);
+  });
+
+  it("F-081: whose answer is lost stays, is never sent again, and the engine's message replaces it", async () => {
+    const { me, key } = await idle();
+    holdAnswers(me);
+    const sending = sendText(me, key, "Next");
+    await until(me.client, (state) => going(state.transcripts[key]).length === 1);
+    await answerHeld(me);
+
+    // Dropped before the answer, sent again under its id, and dropped again before that answer.
+    me.hold.frames = [];
+    me.sockets.at(-1)!.socket.terminate();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    me.clock.advance(RETRY_FIRST_MS);
+    await answerHeld(me);
+    me.hold.frames = [];
+    me.sockets.at(-1)!.socket.terminate();
+    await expect(sending).rejects.toBeInstanceOf(OutcomeUnknownError);
+    const [row] = going(me.client.state.transcripts[key]);
+    expect(row).toMatchObject({ text: "Next", unanswered: true });
+    expect(sendingLineFor(me.client.state.transcripts[key]!, true)).toBeNull();
+
+    me.hold.when = null;
+    me.clock.advance(2 * RETRY_FIRST_MS);
+    const rows = await settled(me, key, "Next");
+    expect(rows).toHaveLength(1);
+    expect(me.sockets).toHaveLength(3);
+    expect(me.sockets[2]!.sent.some((frame) => frame.kind === "message.send")).toBe(false);
+  });
+});

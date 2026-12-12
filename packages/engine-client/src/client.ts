@@ -9,6 +9,8 @@ import {
   type ClawtrateState,
   type ConnectionSettings,
   type ConnectOptions,
+  type OutgoingAttachmentInfo,
+  type OutgoingMessage,
   type SendLimits,
   type Store,
   type Transcript,
@@ -41,8 +43,22 @@ import type { HostClient } from "./host.ts";
 import { OutcomeUnknownError } from "./errors.ts";
 import { createBotPictures, type PictureRead } from "./pictures.ts";
 import { keepRoutines } from "./commands/routines.ts";
-import { createRequests, type Committed } from "./requests.ts";
+import { createRequests, NOT_CONNECTED, type Committed } from "./requests.ts";
 import { decodeServerFrame, OPEN, type EngineSocket } from "./socket.ts";
+
+/** A message on its way, as it shows until the engine's own is in its task: words and files. */
+export type Shown = { text: string; attachments: OutgoingAttachmentInfo[] };
+
+/** The row a message on its way shows in, which the command that sends it names (`command`). */
+export type Outgoing = { readonly id: string };
+
+/** A message on its way, in this client only: its row, and what names the engine's message. */
+type Going = {
+  taskId: string;
+  row: OutgoingMessage;
+  commandId: string | null;
+  messageId: string | null;
+};
 
 /** A device session's id and the token it says hello with: the app keeps them in its own safe store. */
 export interface PairedDevice {
@@ -87,7 +103,14 @@ export interface EngineClient extends HostClient {
   suspend(): void;
   retry(): void;
   disconnect(): void;
-  command(kind: string, payload: Payload): Promise<Committed>;
+  /** `outgoing`, for a `message.send`: the row it sends, which the engine's message replaces. */
+  command(kind: string, payload: Payload, outgoing?: Outgoing): Promise<Committed>;
+  /**
+   * Shows a person's message in its task's outbox at once, while `send` sends it with `command`.
+   * The engine's own message replaces it; a send that is refused, or never went, takes it away; one
+   * whose answer never came stays, `unanswered`.
+   */
+  sending<T>(taskId: string, shown: Shown, send: (outgoing: Outgoing) => Promise<T>): Promise<T>;
   read(kind: string, payload: Payload): Promise<unknown>;
   call(kind: string, payload: Payload): Promise<unknown>;
   /** Follows a task for one more opener; the first one asks the engine for it. */
@@ -156,6 +179,13 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let shellRead = false;
   /** Each task's follows still to be answered: an answer holds what was, not news. */
   const unanswered = new Map<string, number>();
+  /**
+   * The messages on their way, by their rows' ids, each until its task's record holds the engine's
+   * own: the one whose `message.sent` names the command that sent it, or the one its answer made.
+   * Never matched by words or time. In memory, and only of the engine this client speaks to.
+   */
+  const sendings = new Map<string, Going>();
+  let sent = 0;
 
   const update = (change: (state: ClawtrateState) => ClawtrateState) => store.update(change);
   const connection = (change: Partial<ClawtrateState["connection"]>) =>
@@ -181,16 +211,40 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       else transcripts[taskId] = transcript;
       return { ...state, transcripts };
     });
-  const setRecord = (taskId: string, record: TaskRecord) => {
-    if (records.get(taskId) === record) return;
-    records.set(taskId, record);
+  /** The task's transcript from its record, with the messages on their way after its outbox. */
+  const show = (taskId: string) => {
+    const record = records.get(taskId);
+    if (record === undefined) return;
     const { turnLimitMinutes: limit, connection, bots, tasksByBot } = store.get();
     const transcript = transcriptOf(taskId, record, clock.now(), limit, bots, tasksByBot);
-    // A command an agent's program ran names no host: it ran on the engine's computer.
-    setTranscript(
-      taskId,
-      connection.computer ? { ...transcript, runsOn: connection.computer } : transcript,
-    );
+    const going = [...sendings.values()].filter((each) => each.taskId === taskId);
+    const outbox = [...transcript.outbox, ...going.map((each) => each.row)];
+    setTranscript(taskId, {
+      ...transcript,
+      ...(going.length > 0 && { outbox }),
+      // A command an agent's program ran names no host: it ran on the engine's computer.
+      ...(connection.computer && { runsOn: connection.computer }),
+    });
+  };
+  /** Messages on their way that the record now holds, gone; whether there were any. */
+  const arrived = (taskId: string, record: TaskRecord, commands?: ReadonlySet<string>) => {
+    let any = false;
+    for (const [id, each] of sendings) {
+      if (each.taskId !== taskId) continue;
+      const { commandId, messageId } = each;
+      const made =
+        messageId !== null && record.messages.some((message) => message.id === messageId);
+      if (!made && (commandId === null || commands?.has(commandId) !== true)) continue;
+      sendings.delete(id);
+      any = true;
+    }
+    return any;
+  };
+  /** `commands`: those whose `message.sent` the record now holds. */
+  const setRecord = (taskId: string, record: TaskRecord, commands?: ReadonlySet<string>) => {
+    if (!arrived(taskId, record, commands) && records.get(taskId) === record) return;
+    records.set(taskId, record);
+    show(taskId);
   };
 
   /** A frame's change, folded as news. */
@@ -283,10 +337,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         const held = records.get(frame.taskId);
         if (held === undefined || !follows.has(frame.taskId)) return;
         const fold = () =>
-          setRecord(
-            frame.taskId,
-            frame.t === "task.live" ? applyLive(held, frame) : applyEvents(held, frame.events),
-          );
+          frame.t === "task.live"
+            ? setRecord(frame.taskId, applyLive(held, frame))
+            : setRecord(frame.taskId, applyEvents(held, frame.events), sentBy(frame.events));
         if (catchUp) fold();
         else asNews(fold);
         return;
@@ -304,6 +357,13 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       }
     }
   };
+
+  /** The commands whose message each `message.sent` of these events is. */
+  function sentBy(events: readonly { kind: string; commandId: string }[]): Set<string> {
+    return new Set(
+      events.filter((each) => each.kind === "message.sent").map((each) => each.commandId),
+    );
+  }
 
   /** One follow of the task answered; false when none was waiting. */
   function answered(taskId: string): boolean {
@@ -385,6 +445,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     for (const wait of reaching) wait.fail(new OutcomeUnknownError());
     reaching.clear();
     records.clear();
+    sendings.clear();
     bots = [];
     pictures.forget();
     subscriptions = null;
@@ -433,6 +494,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       const fresh = url !== store.get().connection.gatewayUrl;
       if (fresh) {
         records.clear();
+        sendings.clear();
         bots = [];
         pictures.forget();
         subscriptions = null;
@@ -477,6 +539,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       close();
       address = null;
       records.clear();
+      sendings.clear();
       bots = [];
       pictures.forget();
       subscriptions = null;
@@ -493,8 +556,57 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       close();
       address = null;
     },
-    command: (kind, payload) =>
-      (requests.add("command", kind, payload, sender()) as Promise<Committed>).then(reached),
+    command(kind, payload, outgoing) {
+      const going = outgoing === undefined ? undefined : sendings.get(outgoing.id);
+      const named = going && ((id: string) => void (going.commandId = id));
+      const asked = requests.add("command", kind, payload, sender(), named) as Promise<Committed>;
+      // Its answer names the message it made: the row goes once the record holds that one.
+      if (going !== undefined) {
+        asked.then(
+          ({ made }) => {
+            going.messageId = made[0] ?? null;
+            const held = records.get(going.taskId);
+            if (held !== undefined && arrived(going.taskId, held)) show(going.taskId);
+          },
+          () => {},
+        );
+      }
+      return asked.then(reached);
+    },
+    sending(taskId, shown, send) {
+      const id = `sending:${++sent}`;
+      // Where the engine will put it, by what the record holds now: into the running turn, after
+      // the turns waiting, or a turn of its own.
+      const turns = records.get(taskId)?.turns ?? [];
+      const running = turns.find((turn) => turn.status === "running");
+      const steer = running?.canSteer === true && !running.stopRequested ? running : undefined;
+      const busy = turns.some((turn) => turn.status === "running" || turn.status === "queued");
+      const row: OutgoingMessage = {
+        id,
+        text: shown.text,
+        mode: steer ? "steer" : busy ? "queue" : "new",
+        status: "sending",
+        runId: steer?.id ?? null,
+        messageSeq: null,
+        leftAt: null,
+        createdAt: clock.now(),
+        error: null,
+        attachments: shown.attachments,
+      };
+      const going: Going = { taskId, row, commandId: null, messageId: null };
+      sendings.set(id, going);
+      show(taskId);
+      return send({ id }).catch((error: unknown) => {
+        if (sendings.get(id) !== going) throw error;
+        const unknown = error instanceof OutcomeUnknownError;
+        // Its answer was lost: it stays, and the engine's own message replaces it if it has one.
+        if (unknown && going.commandId !== null) going.row = { ...row, unanswered: true };
+        else sendings.delete(id);
+        show(taskId);
+        // What never went was not sent: the composer gives it back.
+        throw unknown && going.commandId === null ? new Error(NOT_CONNECTED) : error;
+      });
+    },
     read: (kind, payload) => requests.add("read", kind, payload, sender()),
     call: (kind, payload) => requests.add("call", kind, payload, sender()),
     follow(taskId) {
@@ -510,6 +622,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       if (openers === 0) return;
       follows.delete(taskId);
       records.delete(taskId);
+      for (const [id, each] of sendings) if (each.taskId === taskId) sendings.delete(id);
       if (ready) send({ t: "unfollow", stream: "task", taskId });
       setTranscript(taskId, undefined);
     },

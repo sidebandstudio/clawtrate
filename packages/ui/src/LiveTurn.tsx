@@ -70,7 +70,8 @@ export function OutgoingBubble({
       break;
     case "awaiting-access":
     case "sending":
-      if (!connected) caption = <span>Sends when reconnected</span>;
+      // Only one that waits for the connection: one the engine never answered is not sent again.
+      if (!connected && !message.unanswered) caption = <span>Sends when reconnected</span>;
       break;
     case "checking":
       caption = <span>No answer from the gateway yet. Checking whether it was sent…</span>;

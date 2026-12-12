@@ -64,16 +64,21 @@ export function createRequests(prefix: string) {
   };
 
   return {
-    /** A new request; `send` gives it to the socket when one is ready, else it waits for one. */
+    /**
+     * A new request; `send` gives it to the socket when one is ready, else it waits for one.
+     * `named` is told its id as soon as it has one.
+     */
     add(
       t: Request["t"],
       kind: string,
       payload: Payload,
       send: ((frame: Request) => boolean) | null,
+      named?: (id: string) => void,
     ) {
       return new Promise<unknown>((resolve, reject) => {
         if (send === null) return reject(new Error(NOT_CONNECTED));
         const frame = { t, id: `${prefix}:${++count}`, kind, payload };
+        named?.(frame.id);
         const entry: Pending = { frame, sends: 0, resolve, reject };
         pending.set(frame.id, entry);
         if (send(frame)) entry.sends = 1;

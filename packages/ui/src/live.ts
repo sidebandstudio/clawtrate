@@ -270,6 +270,20 @@ export function statusLineFor(
 }
 
 /**
+ * The status line while a message of yours goes, connected, to a task where nothing runs:
+ * "Sending", once however many go, until a run takes the line. Null for a message going into or
+ * after a run, and for one the engine never answered, which is not going any more.
+ */
+export function sendingLineFor(transcript: Transcript, connected: boolean): StatusLineView | null {
+  const going = transcript.outbox.some(
+    (message) => message.mode === "new" && message.status === "sending" && !message.unanswered,
+  );
+  if (!connected || !going) return null;
+  const phrase = actionWords.VERBS.send[0];
+  return { state: "thinking", badge: null, phrase, tone: "live", startedAt: null, callId: null };
+}
+
+/**
  * The status line's accessible name: the bot, its state and the phrase, and what a press does
  * when it brings the running action's card into view (section 5).
  */

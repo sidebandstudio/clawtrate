@@ -138,32 +138,35 @@ export async function sendWithFiles(
   // A file taken back is on the engine already, under the id the composer names it by.
   const own = ids.filter((id) => !taken.has(id));
   const files = store.get(own);
-  const links = await checkedLinks(client, botOf(client, taskId), linkKeys);
-  const fileIds: string[] = [];
-  /** What this send put, by the host's id: the composer may let a file go meanwhile. */
-  const putAs = new Map<string, string>();
-  try {
-    for (const [index, file] of files.entries()) {
-      const fileId = await put(client, taskId, file);
-      fileIds.push(fileId);
-      putAs.set(own[index]!, fileId);
-      held.set(own[index]!, fileId);
+  const attachments = files.map(({ fileName, mimeType, content }) => ({
+    fileName,
+    mimeType,
+    sizeBytes: sizeOf(content),
+  }));
+  return client.sending(taskId, { text, attachments }, async (outgoing) => {
+    const links = await checkedLinks(client, botOf(client, taskId), linkKeys);
+    const fileIds: string[] = [];
+    /** What this send put, by the host's id: the composer may let a file go meanwhile. */
+    const putAs = new Map<string, string>();
+    try {
+      for (const [index, file] of files.entries()) {
+        const fileId = await put(client, taskId, file);
+        fileIds.push(fileId);
+        putAs.set(own[index]!, fileId);
+        held.set(own[index]!, fileId);
+      }
+      const payload = { taskId, text, files: ids.map((id) => putAs.get(id) ?? id), ...links };
+      const { made } = await client.command("message.send", payload, outgoing);
+      store.release(own);
+      for (const id of ids) taken.delete(id);
+      return made[0]!;
+    } catch (error) {
+      drop(client, fileIds);
+      throw error;
+    } finally {
+      for (const id of own) held.delete(id);
     }
-    const { made } = await client.command("message.send", {
-      taskId,
-      text,
-      files: ids.map((id) => putAs.get(id) ?? id),
-      ...links,
-    });
-    store.release(own);
-    for (const id of ids) taken.delete(id);
-    return made[0]!;
-  } catch (error) {
-    drop(client, fileIds);
-    throw error;
-  } finally {
-    for (const id of own) held.delete(id);
-  }
+  });
 }
 
 /** Every byte of a file of the task, a read at a time. */

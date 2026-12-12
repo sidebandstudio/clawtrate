@@ -33,16 +33,18 @@ function answerOf(request: AgentRequest, given: QuestionAnswer | { text: string 
   return { optionId: option.id };
 }
 
-/** The first message of a new task, or of an empty one. */
-async function send(
+/** A message to a task, shown in it at once while it goes. */
+function send(
   client: EngineClient,
   taskId: string,
   text: string,
   linkKeys?: readonly string[],
 ): Promise<string> {
-  const links = await checkedLinks(client, botOf(client, taskId), linkKeys);
-  const { made } = await client.command("message.send", { taskId, text, ...links });
-  return made[0]!;
+  return client.sending(taskId, { text, attachments: [] }, async (outgoing) => {
+    const links = await checkedLinks(client, botOf(client, taskId), linkKeys);
+    const { made } = await client.command("message.send", { taskId, text, ...links }, outgoing);
+    return made[0]!;
+  });
 }
 
 /** How many set-up asks with an id each client remembers, as a gateway keeps them. */
