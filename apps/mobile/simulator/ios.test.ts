@@ -469,6 +469,24 @@ const LARGEST_TEXT_SCROLL_MS = 180_000;
 const SETTINGS_SCROLL_MS = 120_000;
 
 const openSettings = [tap({ id: "settings-button" }), waitFor({ id: "settings" }, 20_000)];
+
+/** The system's dialog for notifications. */
+const ASKING = { text: ".*Would Like to Send You Notifications.*" };
+
+/** The notifications' sender, standing in on loopback: whatever registers gets an address. */
+async function standInSender() {
+  const sender = createServer((request, response) => {
+    request.resume();
+    request.on("end", () =>
+      response
+        .writeHead(200, { "content-type": "application/json" })
+        .end(JSON.stringify({ address: "address-1" })),
+    );
+  });
+  await new Promise<void>((resolve) => sender.listen(0, "127.0.0.1", resolve));
+  onTestFinished(() => new Promise<void>((resolve) => sender.close(() => resolve())));
+  return `http://127.0.0.1:${(sender.address() as { port: number }).port}`;
+}
 const gatewayDetails = [
   tap({ id: "gateway-details-open" }),
   waitFor({ id: "gateway-details" }, 20_000),
@@ -5458,46 +5476,74 @@ describe("the iOS app", () => {
       const engine = env.engine;
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
       const [juniper] = await engineBots(engine.url, engine.credential, ["Juniper"]);
-      // The sender, standing in: whatever the Simulator registers is answered an address.
-      const sender = createServer((request, response) => {
-        request.resume();
-        request.on("end", () =>
-          response
-            .writeHead(200, { "content-type": "application/json" })
-            .end(JSON.stringify({ address: "address-1" })),
-        );
-      });
-      await new Promise<void>((resolve) => sender.listen(0, "127.0.0.1", resolve));
-      onTestFinished(() => new Promise<void>((resolve) => sender.close(() => resolve())));
-      const { port } = sender.address() as { port: number };
-      const asking = { text: ".*Would Like to Send You Notifications.*" };
+      const push = await standInSender();
       // iOS keeps the answer until the app is deleted.
       reinstall();
-      launch({ fresh: true, engine: true, push: `http://127.0.0.1:${port}` });
+      launch({ fresh: true, engine: true, push });
       await steps("notifications-launch", [
         waitFor({ id: "home" }, 120_000),
         waitFor({ id: `bot-${juniper}` }, 60_000),
         tap({ id: `bot-${juniper}` }),
         waitFor({ id: "composer-field" }, 60_000),
-        notSee(asking),
+        notSee(ASKING),
       ]);
       await steps("notifications-first-send", [
         typeInto("composer-field", "Water the beds"),
         waitFor({ id: "send" }),
         tap({ id: "send" }),
-        waitFor(asking, 30_000),
+        waitFor(ASKING, 30_000),
       ]);
       await shoot("notifications-ask");
       await steps("notifications-allowed", [
         tap({ text: "Allow" }),
-        waitGone(asking, 10_000),
+        waitGone(ASKING, 10_000),
         waitFor(lit(ENGINE_REPLY), 120_000),
         waitGone({ id: "stop" }, 60_000),
         typeInto("composer-field", "And the roses?"),
         tap({ id: "send" }),
         waitFor({ text: ".*And the roses\\?.*" }, 30_000),
-        notSee(asking),
+        notSee(ASKING),
       ]);
+    },
+  );
+
+  it(
+    "on the engine: F-206: on iPhone, Settings says notifications are not asked yet, then off with Open Settings after a No, or on after Allow",
+    { tags: ["engine"] },
+    async () => {
+      if (!env.engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const push = await standInSender();
+      // A fresh install each time: iOS keeps the answer until the app is deleted.
+      const askFromSettings = async (name: string, answer: Selector) => {
+        reinstall();
+        launch({ fresh: true, engine: true, push });
+        await steps(name, [
+          waitFor({ id: "home" }, 120_000),
+          ...openSettings,
+          scrollTo({ id: "notifications" }, "DOWN", SETTINGS_SCROLL_MS),
+          see(lit("Notifications, Not asked yet")),
+          tap({ id: "notifications" }),
+          waitFor(ASKING, 30_000),
+          tap(answer),
+          waitGone(ASKING, 10_000),
+        ]);
+      };
+      await askFromSettings("notifications-denied", { text: "Don.t Allow" });
+      await steps("notifications-off", [
+        waitFor({ id: "notifications-off" }, 20_000),
+        see(lit("Notifications are off")),
+        see({ id: "notifications-open-settings" }),
+        notSee(lit("Notifications, Not asked yet")),
+        still,
+      ]);
+      await shoot("notifications-off");
+      await askFromSettings("notifications-allowed", { text: "Allow" });
+      await steps("notifications-on", [
+        waitFor(lit("Notifications, On"), 20_000),
+        notSee(lit("Notifications are off")),
+        still,
+      ]);
+      await shoot("notifications-on");
     },
   );
 

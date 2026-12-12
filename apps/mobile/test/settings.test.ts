@@ -1799,7 +1799,13 @@ describe("F-206: Notifications in iPhone Settings", () => {
     act(() => renderer.unmount());
   });
 
-  it("follows what iOS says when the app comes back, and shows nothing before iOS has said", () => {
+  it("follows what iOS says when the app comes back, and shows nothing before iOS has said or without notifications", () => {
+    // A build that names no sender, and a gateway, have none.
+    for (const engine of [true, false]) {
+      const none = settings(vi.fn(), connected, null, () => {}, undefined, engine).renderer;
+      expect(none.root.findAll((node) => node.props.testID === "notifications")).toEqual([]);
+      act(() => none.unmount());
+    }
     const { renderer, permission } = open(null);
     expect(texts(renderer).filter((text) => text.startsWith("Notifications"))).toEqual([]);
     act(() => permission.set("denied"));
@@ -1808,13 +1814,5 @@ describe("F-206: Notifications in iPhone Settings", () => {
     expect(texts(renderer)).not.toContain("Notifications are off");
     expect(texts(renderer)).toContain("On");
     act(() => renderer.unmount());
-  });
-
-  it("is not there without notifications: a build with no sender, or a gateway", () => {
-    for (const engine of [true, false]) {
-      const { renderer } = settings(vi.fn(), connected, null, () => {}, undefined, engine);
-      expect(renderer.root.findAll((node) => node.props.testID === "notifications")).toEqual([]);
-      act(() => renderer.unmount());
-    }
   });
 });
