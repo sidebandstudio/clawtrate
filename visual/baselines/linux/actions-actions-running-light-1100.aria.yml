@@ -111,7 +111,7 @@
       - text: Read 2 files backup-2026-11-15.log, prune-2026-11.log
       - time: 2.0s
     - paragraph: Both logs are fine. Checking how full the disk is.
-    - group: Running du du -sh /srv/media/* 0:31
+    - group: Running du -sh /srv/media/* 0:31
     - 'button "Otto, working: Running du. Show the action."': Running du · 3 actions
     - status
   - button "Attach files"

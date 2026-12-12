@@ -22,6 +22,7 @@ import {
   botMessageNote,
   callRaw,
   clockOf as clock,
+  conversationLine,
   firstLineOf,
   incomingRaw,
   LIVE_STATES,
@@ -33,6 +34,7 @@ import {
   receivedPending,
   receivedState,
   recipientName,
+  ROUTINE,
   recipientPhrase,
   recipientTask,
   resultLink,
@@ -160,7 +162,10 @@ export function BotMessageCardView({
   const sender = env.bot ?? botFor(env.bots, null, "The bot");
   const lost = env.connection.status !== "connected";
   const [, word] = MESSAGED_STATES[key];
+  const shown = lost && LIVE_STATES.has(key) ? `Last seen ${word.toLowerCase()}` : word;
   const first = firstLineOf(card.text);
+  // The engine gave neither the message nor a reply: the conversation is in the recipient's task.
+  const onlyTask = env.connection.engine === true && card.text === null && card.reply === null;
   const domId = cardDomId({ kind: "bot-message", id: card.id });
   const names = { sender: sender.name, recipient: recipient.name, task: task?.title ?? null };
 
@@ -226,7 +231,12 @@ export function BotMessageCardView({
       id={domId}
       data-testid="messaged-card"
     >
-      <summary aria-label={`${verb} ${target}: ${first} ${word}.`} title={first}>
+      <summary
+        aria-label={
+          first ? `${verb} ${target}: ${first} ${shown}.` : `${verb} ${target}. ${shown}.`
+        }
+        title={first}
+      >
         <span className="messaged-verb">{verb}</span>
         <span className="messaged-who">
           <Avatar bot={recipientBot} />
@@ -244,7 +254,9 @@ export function BotMessageCardView({
             {sender.name} and {recipient.name} may be missing.
           </p>
         )}
-        {full ? (
+        {onlyTask ? (
+          <p className="exchange-note">{conversationLine(recipient.name)}</p>
+        ) : full ? (
           <ol
             className="exchange"
             aria-label={
@@ -282,7 +294,7 @@ export function BotMessageCardView({
               startedAt: card.requestedAt,
               endedAt: card.endedAt,
             },
-            botMessageIds(card),
+            botMessageIds(card, step?.messaged !== undefined),
             step?.status === "failed" ? card.error : null,
             step ? step.status === "running" || step.status === "waiting" : false,
             step?.truncated ?? false,
@@ -535,13 +547,18 @@ export function T3CodeCardView({ card, read }: { card: McpCallCard; read: StepRa
 
 // "Message from <bot>" --------------------------------------------------------------
 
-/** The receiving side: the message that started a run here, with that run's state. */
+/**
+ * The receiving side: the message that started a run here, with that run's state. A `routine`'s
+ * says "Routine" in the place of its sender, and shows its words with no avatar.
+ */
 export function ReceivedCardView({
   message,
   run,
+  routine = false,
 }: {
   message: InterSessionMessage;
   run: Run | undefined;
+  routine?: boolean;
 }) {
   const env = useCardEnv();
   const raw = useRawDisclosure();
@@ -558,18 +575,23 @@ export function ReceivedCardView({
     <details
       className="card messaged"
       data-run-id={run?.id}
-      data-target="from"
+      data-target={routine ? "routine" : "from"}
       data-state={state}
       data-connection={lost ? "lost" : undefined}
       data-testid="received-card"
       id={`received-${message.itemId.replace(/[^\w-]/g, "_")}`}
     >
-      <summary aria-label={`Message from ${senderName}: ${first} ${word}.`} title={first}>
-        <span className="messaged-verb">Message from</span>
-        <span className="messaged-who">
-          <Avatar bot={sender} />
-          {senderName}
-        </span>
+      <summary
+        aria-label={`${routine ? ROUTINE : `Message from ${senderName}`}: ${first} ${word}.`}
+        title={first}
+      >
+        <span className="messaged-verb">{routine ? ROUTINE : "Message from"}</span>
+        {!routine && (
+          <span className="messaged-who">
+            <Avatar bot={sender} />
+            {senderName}
+          </span>
+        )}
         <span className="messaged-first">{first}</span>
         <span className="state" data-tone={tone ?? undefined}>
           <Glyph state={mark} />
@@ -579,8 +601,15 @@ export function ReceivedCardView({
       </summary>
       <div className="messaged-body">
         <ol className="exchange">
-          <SentItem sender={sender} verb="sent" at={message.timestamp} text={message.text} />
-          {state !== "working" && (
+          {routine ? (
+            <li className="exchange-item">
+              <span />
+              <div className="exchange-text">{message.text}</div>
+            </li>
+          ) : (
+            <SentItem sender={sender} verb="sent" at={message.timestamp} text={message.text} />
+          )}
+          {state !== "queued" && state !== "working" && (
             <NoteItem lead={env.bot ? <Avatar bot={env.bot} /> : <span />} who={me}>
               <p className="exchange-note">{receivedNote(state, me, pending?.kind ?? null, run)}</p>
             </NoteItem>

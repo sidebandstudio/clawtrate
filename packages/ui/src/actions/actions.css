@@ -185,6 +185,11 @@
   animation: card-fade-in var(--dur-quick) linear both;
 }
 
+/* An open card that only moved: its body is as it was. */
+.action[data-kept] > .action-body {
+  animation: none;
+}
+
 .action:not([data-fold]) > .action-body > .step-body {
   padding-left: 14px;
   padding-right: 14px;

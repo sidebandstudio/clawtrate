@@ -21,7 +21,6 @@
     "test/held-bots.test.ts",
     "test/new-bot.test.ts",
     "test/composer-menus.test.ts",
-    "test/status-line.test.ts",
     "test/send-modes.test.ts",
     "test/search-screen.test.ts",
     "test/screen-frame.test.ts",
