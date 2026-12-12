@@ -112,12 +112,20 @@ describe("a reply that arrives whole", () => {
     expect(reply({ state: "stopped" })).toContain("61%");
   });
 
-  it("cut short by Stop or a failure, shows its words at once, marked Incomplete", () => {
-    for (const state of ["stopped", "failed"] as const) {
-      const html = reply({ state, textComplete: false });
+  it("cut short by Stop or a failure, shows its words at once, marked Incomplete unless a stop's note says so", () => {
+    for (const [over, incomplete] of [
+      [{ state: "failed" }, true],
+      // A stop the gateway hasn't confirmed draws no "Stopped after" line.
+      [{ state: "stopped", outcomeKnown: false }, true],
+      // A confirmed stop's note says the reply was cut off (#2430).
+      [{ state: "stopped", outcomeKnown: true }, false],
+      // A turn limit ends in a card that doesn't.
+      [{ state: "stopped", outcomeKnown: true, turnLimit: 10 }, true],
+    ] as const) {
+      const html = reply({ ...over, textComplete: false });
       expect(html).toContain("Done. The disk is now at 61%.");
       expect(html).not.toContain("reply-writing");
-      expect(html).toContain('data-testid="incomplete"');
+      expect(html.includes('data-testid="incomplete"')).toBe(incomplete);
     }
     expect(reply({ state: "completed", textComplete: true })).not.toContain(
       'data-testid="incomplete"',
