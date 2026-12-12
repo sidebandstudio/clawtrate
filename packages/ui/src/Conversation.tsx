@@ -147,7 +147,16 @@ function Turn({
   const role = item.role === "user" ? "user" : "assistant";
   const time = item.timestamp === null ? undefined : fullDate(item.timestamp);
   return (
-    <div className="turn" data-role={role} data-item={item.id} data-testid="transcript-turn">
+    <div
+      className="turn"
+      data-role={role}
+      data-item={item.id}
+      // A turn with words: one a machine's kept view keeps, so a reader's place can be held by it.
+      data-words={
+        item.blocks.some((block) => block.kind === "text" && block.text !== "") || undefined
+      }
+      data-testid="transcript-turn"
+    >
       <ReplyQuote item={item} />
       {role === "assistant" ? (
         <>
@@ -676,11 +685,18 @@ function TranscriptView({
     const element = scroller.current;
     if (!element) return;
     const line = readingLine(element);
-    const turn = following.current
-      ? undefined
-      : [...element.querySelectorAll<HTMLElement>("[data-item]")].find(
-          (node) => node.getBoundingClientRect().bottom > line + 1,
-        );
+    // The turn with words at the reading line, else the nearest one above it (a tool's turn, or a
+    // line, isn't kept), else the first below.
+    const turns = following.current
+      ? []
+      : [...element.querySelectorAll<HTMLElement>("[data-item][data-words]")];
+    const at = turns.findIndex((node) => node.getBoundingClientRect().bottom > line + 1);
+    const turn =
+      at < 0
+        ? turns.at(-1)
+        : at > 0 && turns[at]!.getBoundingClientRect().top > line
+          ? turns[at - 1]
+          : turns[at];
     const place = turn
       ? { item: turn.dataset.item!, offset: Math.round(turn.getBoundingClientRect().top - line) }
       : { item: null, offset: 0 };

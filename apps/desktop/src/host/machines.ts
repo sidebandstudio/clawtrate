@@ -375,8 +375,11 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   /** This device's session on the machine or computer in use, while one is. */
   const pairingNow = (): Pairing | null => {
     if (using()) return { kind: "machine", device: kept!.device.id };
+    // The computer only while the windows are on it and its own client is the one in use.
     const other = computers.paired();
-    return other?.current ? { kind: "computer", device: other.device } : null;
+    return other?.current && computers.client.state.connection.otherComputer?.current === true
+      ? { kind: "computer", device: other.device }
+      : null;
   };
   /**
    * `state` with the saved view, while it is of the pairing in use and of the engine that answers,
@@ -422,7 +425,11 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     pairedComputer = otherEnded ? null : computerNow;
     const pairing = pairingNow();
     if (pairing === null || (using() && revoked)) return;
-    views.keep(pairing, using() ? client!.state : computers.client.state, selected, places, opened);
+    // Only the pairing's own client's state is kept as its view, never another's shown meanwhile,
+    // and never this computer's own engine's.
+    const live = using() ? client!.state : other?.state;
+    if (!live || live.connection.gatewayId === other?.here) return;
+    views.keep(pairing, live, selected, places, opened);
   };
   const store: Store<ClawtrateState> = createStore(shown());
   const refresh = () => {
@@ -976,13 +983,27 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
             return Promise.resolve(undefined as never);
           }
           // The task opened last is the one the view keeps as open.
-          if (command.type === "openSession") {
+          // The task a window opened last is the one the view keeps as open; a preview (Search's)
+          // is never it. Another task open now: the one the view kept no longer holds the window.
+          if (command.type === "openSession" && command.preview !== true) {
             selected = command.key;
             keepViews(command.key);
-            // Another task open now: the one the view kept no longer holds the window.
             store.set(shown());
           }
-          return held.inner.apply(command);
+          const done = held.inner.apply(command);
+          if (command.type !== "closeSession") return done;
+          // A task no window has open any more holds nothing: no view waits on it.
+          return done.then((result) => {
+            const { key } = command;
+            if (
+              selected === key &&
+              ![...sessions].some((each) => each.inner.openTasks().has(key))
+            ) {
+              selected = null;
+              store.set(shown());
+            }
+            return result;
+          });
         },
         openTasks: () => held.inner.openTasks(),
         computerViewer: () => null,

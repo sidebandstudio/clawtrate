@@ -309,7 +309,11 @@ export type BridgeCommand =
   | { type: "helpReadAgain" }
   | { type: "helpRepair" }
   | { type: "helpClose" }
-  | { type: "openSession"; key: string }
+  /**
+   * Hold a task open for this view. `preview`: only to look at it (Search's preview), never the
+   * task the view has open, which the desktop app keeps as a machine's open chat.
+   */
+  | { type: "openSession"; key: string; preview?: true }
   | { type: "closeSession"; key: string }
   /**
    * Read a task this viewer holds again, as the retry of a failed history read.
@@ -3444,8 +3448,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         runId: id(command.runId, "run id"),
       };
     case "openSession":
+      return {
+        type: "openSession",
+        key: sessionKey(command.key),
+        ...(command.preview === true ? { preview: true as const } : {}),
+      };
     case "closeSession":
-      return { type: command.type, key: sessionKey(command.key) };
+      return { type: "closeSession", key: sessionKey(command.key) };
     case "reloadSession":
       return {
         type: "reloadSession",

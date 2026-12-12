@@ -11,6 +11,7 @@ import {
   GATEWAY_CUT_NOTE,
   isTerminal,
   MAX_PICTURE_CHARS,
+  textBlockCut,
   type Bot,
   type ClawtrateState,
   type ReadingPlace,
@@ -98,6 +99,8 @@ type SavedItem = {
   role: "user" | "assistant";
   timestamp: number | null;
   blocks: SavedBlock[];
+  /** The texts the state had cut to its bound (`blocks[i].text`), marked as the live chat marks them. */
+  cut?: string[];
 };
 
 /**
@@ -115,15 +118,25 @@ export function visibleItems(transcript: Transcript): SavedItem[] {
     if (item.gatewayEvent || item.sessionNotice || item.skillNote || item.engineLine) continue;
     if (item.runId !== undefined && running.has(item.runId)) continue;
     const blocks: SavedBlock[] = [];
-    for (const block of item.blocks)
-      if (block.kind === "text" && block.text !== "")
-        blocks.push(
-          block.clipped
-            ? { kind: "text", text: block.text, clipped: true }
-            : { kind: "text", text: block.text },
-        );
+    const cut: string[] = [];
+    for (const [at, block] of item.blocks.entries()) {
+      if (block.kind !== "text" || block.text === "") continue;
+      // A text the state cut to its bound keeps its mark, at its place among the words kept.
+      if (!block.clipped && textBlockCut(item, at)) cut.push(`blocks[${blocks.length}].text`);
+      blocks.push(
+        block.clipped
+          ? { kind: "text", text: block.text, clipped: true }
+          : { kind: "text", text: block.text },
+      );
+    }
     if (blocks.length > 0)
-      kept.push({ id: item.id, role: item.role, timestamp: item.timestamp, blocks });
+      kept.push({
+        id: item.id,
+        role: item.role,
+        timestamp: item.timestamp,
+        blocks,
+        ...(cut.length > 0 ? { cut } : {}),
+      });
   }
   return kept;
 }
@@ -191,9 +204,10 @@ export function recentWindow(items: SavedItem[]): SavedItem[] {
 }
 
 /**
- * What a chat open for a while keeps: from where its first window began, with what came since, while
- * that stays within `SAVED_TASK_GUARD`; else its recent window. History read by scrolling up comes
- * before that start, so it is never written.
+ * What a chat open for a while keeps: from `from` (where its first window began, or a reader's place
+ * further back), with what came since, while that stays within `SAVED_TASK_GUARD`; else its recent
+ * window. History read by scrolling up is written only back to a place the reader stopped at; read
+ * and scrolled past, it never is.
  */
 export function chatItems(items: SavedItem[], from: string | undefined): SavedItem[] {
   const window = recentWindow(items);
@@ -298,7 +312,39 @@ function readItem(value: unknown): SavedItem | null {
         : { kind: "text", text: block.text },
     );
   }
-  return { id: value.id, role: value.role, timestamp: value.timestamp, blocks };
+  const cut = value.cut;
+  if (
+    cut !== undefined &&
+    !(
+      Array.isArray(cut) &&
+      cut.every((path) => isText(path) && /^blocks\[(\d+)\]\.text$/.test(path))
+    )
+  )
+    return null;
+  return {
+    id: value.id,
+    role: value.role,
+    timestamp: value.timestamp,
+    blocks,
+    ...(cut === undefined ? {} : { cut: [...(cut as string[])] }),
+  };
+}
+
+/** `place` on a kept message: its own, else the nearest kept one at or above it, else below. */
+function keptPlace(
+  place: ReadingPlace | null,
+  items: readonly TranscriptItem[],
+  visible: readonly SavedItem[],
+): ReadingPlace | null {
+  if (place === null) return null;
+  const ids = new Set(visible.map((item) => item.id));
+  if (ids.has(place.item)) return place;
+  const at = items.findIndex((item) => item.id === place.item);
+  if (at < 0) return place;
+  const above = items.slice(0, at).findLast((item) => ids.has(item.id));
+  const below = items.slice(at + 1).find((item) => ids.has(item.id));
+  const near = above ?? below;
+  return near === undefined ? null : { item: near.id, offset: 0 };
 }
 
 /** A reader's place as a record keeps it; null at the end, or when it isn't one. */
@@ -425,7 +471,9 @@ export function savedViews(
       const visible = visibleItems(transcript);
       // Where the reader is: a place older than where the chat's record begins is kept with it,
       // while that stays within the guard.
-      const place = places.get(key) ?? null;
+      // A place on a message that isn't kept (a tool's, the bot's thinking, a line) is the nearest
+      // kept message at or above it.
+      const place = keptPlace(places.get(key) ?? null, transcript.items, visible);
       const begun = from.get(`${id}\n${key}`);
       const at = (item: string | undefined) => visible.findIndex((each) => each.id === item);
       const placeAt = place === null ? -1 : at(place.item);
