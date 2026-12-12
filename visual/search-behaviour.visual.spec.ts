@@ -502,11 +502,37 @@ test("F-033: Try again opens a result whose first open was refused", async ({ pa
   await options(page, "messages")
     .filter({ hasText: /^Try again$/ })
     .click();
-  // Only an open acquires the slot that became available.
-  await expect.poll(() => sent(page, "openSession")).toContainEqual({ type: "openSession", key });
+  // Only an open acquires the slot that became available; while the palette shows the result,
+  // it is a preview.
+  await expect
+    .poll(() => sent(page, "openSession"))
+    .toContainEqual({ type: "openSession", key, preview: true });
+  expect(await sent(page, "openSession")).not.toContainEqual({ type: "openSession", key });
   await release(page);
   await expect(palette(page)).toHaveCount(0);
   await expect(page.locator(".turn[data-search-focus]")).toBeFocused();
+  // Accepted: the chat itself opens it, as the window's open task.
+  await expect.poll(() => sent(page, "openSession")).toContainEqual({ type: "openSession", key });
+});
+
+test("F-033: a result only previewed and left is never the window's open task", async ({
+  page,
+}) => {
+  const key = "agent:otto:disk-space";
+  await search(page, "clear the transcode", "scene=main&bot=pip&task=agent:pip:week&search=on");
+  const user = options(page, "messages").filter({ hasText: "· User" });
+  await expect(user).toBeVisible();
+  await unload(page, key);
+  await user.click();
+  await expect
+    .poll(() => sent(page, "openSession"))
+    .toContainEqual({ type: "openSession", key, preview: true });
+  await page.keyboard.press("Escape");
+  await expect(palette(page)).toHaveCount(0);
+  // Its preview let go; the window's own task stays the one it had.
+  expect((await sessionsAfter(page, key)).at(-1)).toBe("closeSession");
+  expect(await sent(page, "openSession")).not.toContainEqual({ type: "openSession", key });
+  await expect(page.getByRole("button", { name: /^Pip, / }).first()).toBeVisible();
 });
 
 test("F-033: Try again on a history that failed opens the message once the history loads", async ({

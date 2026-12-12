@@ -151,6 +151,7 @@ import {
 } from "../host/runtime.ts";
 import { deviceNameOf, sealedComputerStore, withOtherComputer } from "../host/other-computer.ts";
 import { sealedMachineStore, withMachines, type MachinesRuntime } from "../host/machines.ts";
+import { savedViews } from "../host/saved-view.ts";
 import { engineAgents, engineHome, engineReachesHome, ON_ENGINE } from "../engine/mode.ts";
 import { markGatewayWelcomeSeen, readGatewayBefore } from "../host/gateway-before.ts";
 import {
@@ -877,6 +878,7 @@ async function startOnEngine(): Promise<boolean> {
     // The person's own `ssh`, settings and agent; the home as the system has it.
     transport: machineTransport({ env: process.env, home: userInfo().homedir }),
     store: sealedMachineStore(join(app.getPath("userData"), "machine"), box),
+    views: savedViews(join(app.getPath("userData"), "machine-views"), box),
     // The engine package this build's release ships; a build given none answers `no-package`.
     pkg: ENGINE_PACKAGE,
     deviceName: deviceNameOf(hostname()),

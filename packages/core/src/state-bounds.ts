@@ -250,6 +250,8 @@ import type {
   ListedRow,
   MachineWait,
   QuietEnd,
+  ReadingPlace,
+  SavedMark,
   QuietTail,
   ReadStamp,
   DiscoveryState,
@@ -907,6 +909,7 @@ const item = flagged<TranscriptItem>()({
   gatewayEvent: FLAG,
   sessionNotice: FLAG,
   sessionNoticeAfter: NUMBER,
+  sender: ENUM,
   engineLine,
 });
 const reaction = object<MessageReaction>()({
@@ -1062,6 +1065,12 @@ const connection = object<ConnectionState>()({
   lan: object<LanState>()({ on: FLAG, listening: FLAG, reason: ENUM, port: NUMBER }),
   joined: object<PhoneJoined>()({ codeId: ID, deviceId: ID, name: NAME }),
   wait: object<MachineWait>()({ since: NUMBER, failed: NUMBER }),
+  saved: object<SavedMark>()({
+    at: NUMBER,
+    tasks: list(1, ID),
+    url: text(MAX_GATEWAY_URL_CHARS),
+    place: object<ReadingPlace>()({ item: ID, offset: NUMBER }),
+  }),
 });
 const discovery = object<DiscoveryState>()({
   status: ENUM,

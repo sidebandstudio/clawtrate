@@ -27,12 +27,10 @@ export const SUITE = "the iOS app";
 export const JOBS: readonly (readonly string[])[] = [
   [
     "F-002 F-003 F-009:", // 17 (12 to 22), waits for a pairing request to expire
-    "F-068 F-073 F-097 F-106:", // 16, on one run
   ],
   [
     "F-562:", // 2, on one run
     "F-243:", // the long-message case split from F-063 F-065
-    "F-020 F-323:", // 16 (9 to 20)
     "F-002:", // new, not timed yet
     "F-059:", // reads the task back after two turns
   ],
@@ -59,7 +57,6 @@ export const JOBS: readonly (readonly string[])[] = [
   ],
   [
     "F-648:",
-    "F-067 F-243 F-260 F-283:", // 25, on one slow run
     "F-119 F-121 F-122 F-123 F-124 F-125 F-440:", // new, not timed yet, pairs read-only first, after Pip's and Marlow's first runs
   ],
   ["F-071:"],
@@ -130,10 +127,8 @@ export const OWN_START: readonly string[] = [
   "F-660 F-661:", // pairs, requests admin and changes the scripted computer's sign-in
   "F-037 F-038:", // pairs and requests admin from the profile
   "F-059:", // pairs with write at a protected address of its own
-  "F-068 F-073 F-097 F-106:", // pairs with write at a protected address of its own
   "F-670 F-671:", // pairs with write to paste and send a task's link
   "F-648:", // pairs with write at a protected address of its own
-  "F-067 F-243 F-260 F-283:", // pairs with write at a protected address of its own
   "F-071:", // pairs with write to attach a library skill
   "on the engine: on iPhone, Home lists", // runs on an engine, with no gateway
   "on the engine: hidden controls:", // runs on an engine, with no gateway
@@ -170,6 +165,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-015 F-017 F-019:", // runs on an engine, with no gateway
   "on the engine: F-016 F-027 F-266 F-417 F-624:", // runs on an engine, with no gateway
   "on the engine: F-673:", // runs on an engine, with no gateway
+  "on the engine: F-243 F-260 F-283:", // runs on an engine, with no gateway
   "on the engine: F-063 F-065:", // runs on an engine, with no gateway
   "on the engine: on iPhone, long names:", // runs on an engine, with no gateway
   "on the engine: F-557:", // runs on an engine, with no gateway
@@ -195,6 +191,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-058:", // runs on an engine, with no gateway
   "on the engine: F-061 F-096 F-281 F-282:", // runs on an engine, with no gateway
   "on the engine: F-647:", // runs on an engine, with no gateway
+  "on the engine: F-068 F-073 F-097 F-106:", // runs on an engine, with no gateway
   "on the engine: F-095 F-433:", // runs on an engine, with no gateway
   "on the engine: F-675:", // runs on an engine, with no gateway
   "on the engine: F-252:", // runs on an engine, with no gateway

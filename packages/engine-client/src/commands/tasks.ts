@@ -75,6 +75,8 @@ export const TASK_COMMANDS = {
   async closeSession(command, viewer) {
     viewer.close(command.key);
   },
+  // Where a reader is: only the desktop app keeps it, with a machine's kept view.
+  async keepPlace() {},
   async reloadSession(command, { client, mine }) {
     const key = mine(command.key);
     if (command.failed !== undefined && client.state.transcripts[key]?.error !== command.failed) {

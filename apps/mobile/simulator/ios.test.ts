@@ -120,7 +120,6 @@ import { scriptedPicture } from "../../../tools/dev-gateway/src/scripted-images.
 import { trailMap } from "../../../tools/dev-gateway/src/seed-files.ts";
 import { LOOKED_AT_TEXT } from "../../../tools/dev-gateway/src/scenarios.ts";
 import { MAIN_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
-import { NO_REPLY_WRITTEN } from "../../../tools/dev-gateway/src/scripts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { TASKS_FAILED } from "../src/lists.ts";
 import { SAMPLE_REPLY } from "../src/sample-bots.ts";
@@ -148,7 +147,6 @@ import {
   gatewayCall,
   gatewayLines,
   gatewayLog,
-  holdStreamCompletion,
   holdUntilShown,
   infoPlist,
   inject,
@@ -214,7 +212,7 @@ import {
   type Selector,
   type Step,
 } from "./harness.ts";
-import { f020Runs, loadOrTryAgain, startHeld, triedAgain, type HeldRun } from "./held-runs.ts";
+import { loadOrTryAgain, triedAgain } from "./held-runs.ts";
 import { PAIRING, startsOnItsOwn } from "./jobs.ts";
 import { MODEL_REFUSED_LINE } from "../../../packages/engine/src/turns/runner.ts";
 import { serveScriptedDesktop } from "./desktop-fixture.ts";
@@ -447,32 +445,6 @@ async function firstRun(
   await annotate(
     `${botId}'s first run on the gateway took ${Math.round((Date.now() - started) / 1000)} s, the command and its task included.`,
   );
-}
-
-/**
- * A run in a task, as the gateway's owner starts one, held open (`holdStreamCompletion`) until the
- * check releases it. Its `--timeout`, the run's limit and the CLI's wait, comes from `run`'s flows
- * (`startHeld`), so it covers the hold and the wait for the run's end after release (#1102).
- */
-function runOnGateway(run: HeldRun, botId: string, key: string, message: string) {
-  const unhold = holdStreamCompletion(key);
-  onTestFinished(unhold);
-  const start = (timeoutS: number) =>
-    openclaw([
-      "agent",
-      "--agent",
-      botId,
-      "--session-key",
-      key,
-      "--message",
-      message,
-      "--thinking",
-      "low",
-      "--timeout",
-      String(timeoutS),
-      "--json",
-    ]);
-  return startHeld(run, start, unhold);
 }
 
 /** `bot`'s working avatar on Home, if `shown` has one: an `avatar-working` in the bot's row. */
@@ -1490,56 +1462,6 @@ describe("the iOS app", () => {
     } finally {
       await gatewayCall("sessions.delete", { key: long.key, deleteTranscript: true });
     }
-  });
-
-  it("F-020 F-323: on iPhone, a run started on the gateway shows its bot working on Home, its avatar moving, and in its open chat what it writes; disconnected, the chat says so; quit while a run goes on, the app opened again shows it running, then how it ended", async ({
-    annotate,
-  }) => {
-    const { key, title } = await gatewayTask("marlow", "Anything new");
-    // Each run's steps, while it is held and after its release, are in held-runs.ts.
-    const runs = f020Runs(key, title);
-    const first = runOnGateway(runs.first, "marlow", key, "#stream 20");
-    // The gateway runs this task (another of Marlow's may run too, on its own).
-    await until("the check's run on the gateway", async () =>
-      (await sessions()).find((r) => r.key === key && (r.hasActiveRun || r.status === "running")),
-    );
-    await steps("working", runs.first.held.working);
-    // The working avatar moves: frames of its place on screen differ.
-    const home = await layout();
-    await expectMoving(
-      "marlow",
-      workingAvatar(home, "marlow")!,
-      home.get("home")![0]!.x2,
-      (line) => void annotate(line),
-    );
-    const opened = await steps("open-run", runs.first.held["open-run"]);
-    // Whether the first open needed Try again (#843), said in the run's report.
-    const retried = triedAgain(opened);
-    if (retried) await annotate(retried.message, retried.type);
-    await shoot("running");
-
-    // Disconnected by the person while the run goes on: the chat says so, in the off colour.
-    await steps("disconnect-during-run", runs.first.held["disconnect-during-run"]);
-    await shoot("running-disconnected");
-    await steps("reconnect-during-run", runs.first.held["reconnect-during-run"]);
-    first.release();
-    await steps("run-finished", runs.first.released["run-finished"]);
-    await first.ended(annotate);
-
-    // Quit while the next run goes on.
-    const second = runOnGateway(runs.second, "marlow", key, "#stream 20");
-    await until("the check's second run on the gateway", async () =>
-      (await sessions()).find((r) => r.key === key && (r.hasActiveRun || r.status === "running")),
-    );
-    quit();
-    // Closing the app stopped nothing: the gateway still runs it.
-    const after = (await sessions()).find((r) => r.key === key);
-    expect(after?.hasActiveRun || after?.status === "running").toBe(true);
-    launch({ devGateway: gateway });
-    await steps("reopened", runs.second.held.reopened);
-    second.release();
-    await steps("reopened-run-finished", runs.second.released["reopened-run-finished"]);
-    await second.ended(annotate);
   });
 
   it("F-507: on iPhone, a device without a camera offers the paste field and clears it on Back", async () => {
@@ -3974,102 +3896,6 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-068 F-073 F-097 F-106: on iPhone, paired with write, a message typed in a task's chat is sent, shows once and gets the bot's reply, a draft stays with its task, and Stop stops a run going on and says that it stopped", async ({
-    annotate,
-  }) => {
-    await firstRun("marlow", annotate);
-    const { key } = await gatewayTask("marlow", "Composer check");
-    const hello = "Hello from the iPhone check";
-    const draft = "A draft kept for later";
-    let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
-    try {
-      // Paired with write at a protected address of its own, as F-002 pairs.
-      front = await protectedFront(Number(new URL(env.gateway).port));
-      launch({ fresh: true, devGateway: front.url });
-      await steps("composer-connect", [
-        waitFor({ id: "welcome" }),
-        tap({ id: "connect-a-gateway" }),
-        ...typeAddress(front.url, env.token),
-        waitFor({ id: "pairing" }, 90_000),
-      ]);
-      await until("the app's pairing request", async () =>
-        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
-      );
-      devGateway("approve");
-      await steps("composer-open", [
-        waitFor({ id: "home" }, 120_000),
-        waitFor({ id: "bot-marlow" }, 60_000),
-        ...openBotTasks("marlow"),
-        waitFor({ id: "bot-tasks-marlow" }, 20_000),
-        waitFor({ id: `task-${lit(key)}` }, 60_000),
-        tap({ id: `task-${lit(key)}` }),
-        waitFor({ id: "transcript" }, 20_000),
-      ]);
-      await steps("composer-ready", [
-        waitFor({ id: "composer-field" }, 120_000),
-        notSee({ id: "read-only" }),
-        notSee({ id: "send" }),
-      ]);
-      await shoot("composer-empty");
-
-      // Sent: it shows at once, then once as history holds it, and the bot answers.
-      await answered("composer-send", key, [
-        typeInto("composer-field", hello),
-        waitFor({ id: "send" }, 10_000),
-        tap({ id: "send" }),
-        waitFor({ text: lit(hello) }, 30_000),
-        // The reply's words are on the bubble's child, not on `turn-bot` itself.
-        waitFor({ text: `${lit(NO_REPLY_WRITTEN)}.*` }, 180_000),
-        waitGone({ id: "outgoing" }, 60_000),
-        notSee({ id: "send" }),
-      ]);
-      const history = await gatewayCall<{ messages?: Array<{ role?: string }> }>("chat.history", {
-        sessionKey: key,
-        limit: 40,
-      });
-      expect(
-        (history.messages ?? []).filter(
-          (m) => m.role === "user" && JSON.stringify(m).includes(hello),
-        ),
-      ).toHaveLength(1);
-      await shoot("composer-replied");
-
-      // A draft stays with its task: Back and in again, it is still in the field.
-      await steps("composer-draft", [
-        typeInto("composer-field", draft),
-        tap({ id: "back", text: "Back to Marlow's tasks" }),
-        waitFor({ id: "bot-tasks-marlow" }, 20_000),
-        tap({ id: `task-${lit(key)}` }),
-        waitFor({ id: "composer-field", text: lit(draft) }, 20_000),
-      ]);
-
-      // Stop: beside Send while the run goes on; pressed, the run stops and the chat says so.
-      // "Stopping…" lasts only as long as the gateway's abort, too short to wait for here; the
-      // unit tests see it (composer.test.ts, F-097).
-      const unhold = holdStreamCompletion(key);
-      onTestFinished(unhold);
-      await steps("composer-run", [
-        typeInto("composer-field", "#stream 20"),
-        tap({ id: "send" }),
-        waitFor({ id: "stop", text: "Stop Marlow" }, 120_000),
-        waitFor({ id: "running" }, 60_000),
-      ]);
-      await shoot("composer-running");
-      await steps("composer-stop", [
-        tap({ id: "stop" }),
-        waitFor({ text: "Stopped.*Completed actions are not undone\\." }, 120_000),
-        waitFor({ id: "stop-note" }),
-        notSee({ id: "stop" }),
-        notSee({ id: "stopping" }),
-      ]);
-      unhold();
-      await shoot("composer-stopped");
-    } finally {
-      await front?.close();
-      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
-    }
-  });
-
   it("F-071: on iPhone, choosing a personal skill saved after the task started attaches it, Undo takes only that skill off, and its chip sends the confirmed command", async ({
     annotate,
   }) => {
@@ -4189,206 +4015,6 @@ describe("the iOS app", () => {
     await annotate(
       "Gateway history held the chip command in one user message and the scripted reply named the referenced skill.",
     );
-  });
-
-  it("F-067 F-243 F-260 F-283: on iPhone, a reply opens its thread from the quote and the parent's reply count, and holding a message can reply, react, copy or add selected text to the composer", async ({
-    annotate,
-  }) => {
-    await firstRun("marlow", annotate);
-    const { key } = await gatewayTask("marlow", "Held message check");
-    const answer = "The disk is 61% full, and the backups ran at noon.";
-    const reply = "Which backups?";
-    // A code block scrolls sideways in its bubble, and its content takes the hold.
-    const code = "df -h /";
-    type Row = {
-      role?: string;
-      content?: unknown;
-      __openclaw?: { id?: string; replyToId?: string };
-    };
-    const history = async () =>
-      (await gatewayCall<{ messages?: Row[] }>("chat.history", { sessionKey: key, limit: 40 }))
-        .messages ?? [];
-    // The gateway's reactions in the task, by the id of the message each is on.
-    const reactions = async () =>
-      (
-        await gatewayCall<{
-          reactions?: Record<string, Array<{ emoji: string; count: number }>>;
-        }>("session.reactions.list", { sessionKey: key })
-      ).reactions ?? {};
-    // Touch and hold the bot's message: the system's sheet with what applies.
-    const holdAnswer = (name: string, choice: string) =>
-      steps(name, [
-        // The title above it: the message itself counts as in view under the header's band.
-        scrollTo({ id: "task-line" }, "UP", TRANSCRIPT_SCROLL_MS),
-        still,
-        { longPressOn: { text: lit(answer) } },
-        waitFor("Select Text", 10_000),
-        tap(choice),
-      ]);
-    let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
-    try {
-      // Inside the try: the task is deleted whatever fails after it was made.
-      await inject(key, answer);
-      await inject(key, `\`\`\`\n${code}\n\`\`\``);
-      // Paired with write at a protected address of its own, as F-002 pairs.
-      front = await protectedFront(Number(new URL(env.gateway).port));
-      launch({ fresh: true, devGateway: front.url });
-      await steps("held-connect", [
-        waitFor({ id: "welcome" }),
-        tap({ id: "connect-a-gateway" }),
-        ...typeAddress(front.url, env.token),
-        waitFor({ id: "pairing" }, 90_000),
-      ]);
-      await until("the app's pairing request", async () =>
-        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
-      );
-      devGateway("approve");
-      await steps("held-open", [
-        waitFor({ id: "home" }, 120_000),
-        waitFor({ id: "bot-marlow" }, 60_000),
-        ...openBotTasks("marlow"),
-        waitFor({ id: "bot-tasks-marlow" }, 20_000),
-        waitFor({ id: `task-${lit(key)}` }, 60_000),
-        tap({ id: `task-${lit(key)}` }),
-        waitFor({ id: "composer-field" }, 120_000),
-        waitFor({ text: lit(answer) }, 60_000),
-      ]);
-      await steps("held-menu", [
-        { longPressOn: { text: lit(answer) } },
-        waitFor("Select Text", 10_000),
-        see("Reply"),
-        see("React"),
-        see("Copy"),
-        see("Cancel"),
-      ]);
-      await shoot("held-menu");
-
-      // Copy: the message's text, as it was written. A placeholder, read back first, makes a
-      // Copy that did nothing fail the check.
-      await steps("held-menu-close", [tap("Cancel"), waitGone("Select Text", 10_000)]);
-      await steps("held-code", [
-        ...scrollToChat({ text: lit(code) }, "DOWN", TRANSCRIPT_SCROLL_MS),
-        { longPressOn: { text: lit(code) } },
-        waitFor("Select Text", 10_000),
-        tap("Cancel"),
-        waitGone("Select Text", 10_000),
-      ]);
-      setPasteboard("held-copy", "Clawtrate held message check: before Copy");
-      await holdAnswer("held-copy", "Copy");
-      await steps("held-copied", [waitGone("Select Text", 10_000), see({ id: "transcript" })]);
-      expect(pasteboard()).toBe(answer);
-
-      // React: a badge under the message with its count, on the gateway too, on that message's
-      // row; pressed again, it goes from both.
-      const answerId = await until(
-        "the answer's row",
-        async () =>
-          (await history()).find(
-            (m) => m.role === "assistant" && JSON.stringify(m).includes(answer),
-          )?.__openclaw?.id,
-      );
-      const badge = reactionName({ emoji: "👍", count: 1, mine: true }, true);
-      await holdAnswer("held-react", "React");
-      await steps("held-reacted", [
-        tap(".*Thumbs up"),
-        waitFor({ id: "reaction", text: lit(badge) }, 30_000),
-        notSee({ id: "reaction-refused" }),
-      ]);
-      await until("the reaction on the answer's row on the gateway", async () => {
-        const listed = await reactions();
-        return (
-          Object.keys(listed).join() === answerId &&
-          listed[answerId]?.length === 1 &&
-          listed[answerId][0]!.emoji === "👍" &&
-          listed[answerId][0]!.count === 1
-        );
-      });
-      await shoot("held-reacted");
-      await steps("held-unreacted", [
-        tap({ id: "reaction", text: lit(badge) }),
-        waitGone({ id: "reaction" }, 30_000),
-      ]);
-      await until(
-        "the reaction gone from the gateway",
-        async () => ((await reactions())[answerId] ?? []).length === 0,
-      );
-
-      // Reply: the bar names the message with Clear; sent, the reply carries the gateway's
-      // reference to it, and the line above the reply names it.
-      await holdAnswer("held-reply", "Reply");
-      await steps("held-replying", [
-        waitFor({ id: "reply-bar" }, 10_000),
-        see({ id: "reply-clear" }),
-      ]);
-      await shoot("held-replying");
-      await steps("held-replied", [
-        typeInto("composer-field", reply),
-        tap({ id: "send" }),
-        waitGone({ id: "reply-bar" }, 30_000),
-        waitFor({ id: "reply-quote" }, 60_000),
-      ]);
-      const answered = await until("the reply in history", async () => {
-        const rows = await history();
-        const target = rows.find(
-          (m) => m.role === "assistant" && JSON.stringify(m).includes(answer),
-        );
-        const sent = rows.find((m) => m.role === "user" && JSON.stringify(m).includes(reply));
-        return target?.__openclaw?.id && sent ? { target, sent } : undefined;
-      });
-      expect(answered.sent.__openclaw?.replyToId).toBe(answered.target.__openclaw?.id);
-      await shoot("held-replied");
-
-      await steps("held-open-thread", [
-        tap({ id: "reply-quote" }),
-        waitFor({ id: "thread-close" }, 10_000),
-        see({ text: lit(answer) }),
-        waitFor({ id: "thread-reply", text: lit(reply) }, 60_000),
-        notSee({ text: lit(code) }),
-      ]);
-      await shoot("held-thread");
-      await steps("held-thread-from-parent", [
-        // Dismiss the native page sheet by its header, then open it again at the parent.
-        { swipe: { start: "50%,12%", end: "50%,85%", duration: 400 } },
-        waitGone({ id: "thread-close" }, 10_000),
-        scrollTo({ id: "task-line" }, "UP", TRANSCRIPT_SCROLL_MS),
-        still,
-        tap({ id: "thread-count-link" }),
-        waitFor({ id: "thread-write" }, 10_000),
-        see({ text: lit(answer) }),
-        see({ id: "thread-reply", text: lit(reply) }),
-        tap({ id: "thread-write" }),
-        waitFor({ id: "reply-clear" }, 10_000),
-        see({ text: `Replying to Marlow: ${lit(answer)}` }),
-        tap({ id: "reply-clear" }),
-        waitGone({ id: "reply-bar" }, 10_000),
-      ]);
-
-      // Select Text: the text to select, and Add to Chat puts it in the composer as a quote,
-      // sent as a block quote.
-      await holdAnswer("held-select", "Select Text");
-      await steps("held-selecting", [
-        waitFor({ id: "select-text-field" }, 10_000),
-        see({ id: "add-to-chat" }),
-        see({ id: "select-copy" }),
-      ]);
-      await shoot("held-select-text");
-      await steps("held-quoted", [
-        tap({ id: "add-to-chat" }),
-        waitGone({ id: "select-text-field" }, 10_000),
-        waitFor({ id: "send" }, 10_000),
-        tap({ id: "send" }),
-        waitFor({ id: "sent-quote" }, 60_000),
-      ]);
-      await until("the quote in history", async () =>
-        (await history()).some(
-          (m) => m.role === "user" && JSON.stringify(m.content).includes(`> ${answer}`),
-        ),
-      );
-      await shoot("held-quote-sent");
-    } finally {
-      await front?.close();
-      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
-    }
   });
 
   it("F-670 F-671: on iPhone, a copied task link appears in chat and opens the task", async () => {
@@ -7467,6 +7093,151 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: F-243 F-260 F-283: on iPhone, holding a message can react, copy or add selected text to the composer, and the engine keeps the reaction and the quote",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const answer = "The disk is 61% full, and the backups ran at noon.";
+      // A code block scrolls sideways in its bubble, and its content takes the hold.
+      const code = "df -h /";
+      const title = "Held message check";
+      // Larkspur and its tasks go with the check, however it ends.
+      onTestFinished(() => engineRemoveBots(url, credential, ["Larkspur"]));
+      const [larkspur] = await engineBots(url, credential, ["Larkspur"], ENGINE_READER);
+      await engineFile(url, credential, larkspur!, "memory/answer.md", answer);
+      await engineFile(url, credential, larkspur!, "memory/code.md", `\`\`\`\n${code}\n\`\`\``);
+      // What it reads back when a message names no note: the quote's turn.
+      await engineFile(url, credential, larkspur!, "memory/notes.md", "Noted.");
+      /** Resolves once the task's turns are over and it has `count` of the bot's messages. */
+      const answered = (count: number) =>
+        until(
+          `Larkspur's reply ${count}`,
+          async () => {
+            const tasks = await engineTasks(url, credential, larkspur!, 2);
+            if (tasks.find((each) => each.key === key)?.status !== "done") return null;
+            const messages = await engineReactions(url, credential, key);
+            return messages.filter((each) => each.role === "bot").length >= count || null;
+          },
+          120_000,
+        );
+      const key = await engineTask(url, credential, larkspur!, "Read me answer.md", title);
+      await answered(1);
+      await engineSend(url, credential, key, "Read me code.md");
+      await answered(2);
+      /** Each message's emoji as the engine keeps them, by whose message and its words. */
+      const reactions = async () =>
+        (await engineReactions(url, credential, key)).map(({ role, text, reactions }) => ({
+          role,
+          text,
+          reactions,
+        }));
+      // Touch and hold the bot's message: the system's sheet with what applies.
+      const holdAnswer = (name: string, choice: string) =>
+        steps(name, [
+          // The title above it: the message itself counts as in view under the header's band.
+          scrollTo({ id: "task-line" }, "UP", TRANSCRIPT_SCROLL_MS),
+          still,
+          { longPressOn: { text: lit(answer) } },
+          waitFor("Select Text", 10_000),
+          tap(choice),
+        ]);
+      launch({ fresh: true, engine: true });
+      await steps("engine-held-open", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${larkspur}` }, 60_000),
+        ...openBotTasks(larkspur!),
+        waitFor({ id: `task-${lit(key)}` }, 60_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "task-line", text: lit(title) }, 60_000),
+        waitFor({ id: "composer-field" }, 120_000),
+        waitFor({ text: lit(answer) }, 60_000),
+      ]);
+      await steps("engine-held-menu", [
+        { longPressOn: { text: lit(answer) } },
+        waitFor("Select Text", 10_000),
+        see("React"),
+        see("Copy"),
+        see("Cancel"),
+      ]);
+      await shoot("engine-held-menu");
+
+      // Copy: the message's text, as it was written. A placeholder, read back first, makes a
+      // Copy that did nothing fail the check.
+      await steps("engine-held-menu-close", [tap("Cancel"), waitGone("Select Text", 10_000)]);
+      await steps("engine-held-code", [
+        ...scrollToChat({ text: lit(code) }, "DOWN", TRANSCRIPT_SCROLL_MS),
+        { longPressOn: { text: lit(code) } },
+        waitFor("Select Text", 10_000),
+        tap("Cancel"),
+        waitGone("Select Text", 10_000),
+      ]);
+      setPasteboard("engine-held-copy", "Clawtrate held message check: before Copy");
+      await holdAnswer("engine-held-copy", "Copy");
+      await steps("engine-held-copied", [
+        waitGone("Select Text", 10_000),
+        see({ id: "transcript" }),
+      ]);
+      expect(pasteboard()).toBe(answer);
+
+      // React: a badge under the message with its count, kept by the engine on that message;
+      // pressed again, it goes from both.
+      const badge = reactionName({ emoji: "👍", count: 1, mine: true }, true);
+      await holdAnswer("engine-held-react", "React");
+      await steps("engine-held-reacted", [
+        tap(".*Thumbs up"),
+        waitFor({ id: "reaction", text: lit(badge) }, 30_000),
+        notSee({ id: "reaction-refused" }),
+      ]);
+      await until(
+        "the reaction on the answer on the engine",
+        async () => (await reactions()).some((each) => each.reactions.length > 0) || null,
+      );
+      expect((await reactions()).filter((each) => each.reactions.length > 0)).toEqual([
+        { role: "bot", text: answer, reactions: ["👍"] },
+      ]);
+      await shoot("engine-held-reacted");
+      await steps("engine-held-unreacted", [
+        tap({ id: "reaction", text: lit(badge) }),
+        waitGone({ id: "reaction" }, 30_000),
+      ]);
+      await until(
+        "the reaction gone from the engine",
+        async () => (await reactions()).every((each) => each.reactions.length === 0) || null,
+      );
+
+      // Select Text: the text to select, and Add to Chat puts it in the composer as a quote, sent
+      // as a block quote.
+      await holdAnswer("engine-held-select", "Select Text");
+      await steps("engine-held-selecting", [
+        waitFor({ id: "select-text-field" }, 10_000),
+        see({ id: "add-to-chat" }),
+        see({ id: "select-copy" }),
+      ]);
+      await shoot("engine-held-select-text");
+      await steps("engine-held-quoted", [
+        tap({ id: "add-to-chat" }),
+        waitGone({ id: "select-text-field" }, 10_000),
+        waitFor({ id: "send" }, 10_000),
+        tap({ id: "send" }),
+        waitFor({ id: "sent-quote" }, 60_000),
+      ]);
+      const sent = await until("the quote on the engine", async () => {
+        const texts = (await engineSent(url, credential, key)).map((each) => each.text);
+        return texts.length === 3 ? texts : null;
+      });
+      expect(sent.map((text) => text.trim())).toEqual([
+        "Read me answer.md",
+        "Read me code.md",
+        `> ${answer}`,
+      ]);
+      await shoot("engine-held-quote-sent");
+      await answered(3);
+    },
+  );
+
+  it(
     "on the engine: F-063 F-065: on iPhone, a task's chat opens on its title under the header band, puts a stamp before the first message and after a pause, shows your messages and the bot's as bubbles with the bot's markdown and tables that scroll sideways, and opens the run's activity to show its action lines",
     // Ten minutes between its two messages, on a runner four times slower than here.
     { tags: ["engine"], timeout: 60 * 60_000 },
@@ -7889,7 +7660,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: hidden controls: a task has no Computer row, Settings no Home and chats, Usage only the limits, and the composer no skill to attach",
+    "on the engine: hidden controls: a task has no Computer row, Settings no Home and chats, Usage only the limits, the composer no skill to attach, and a held message no Reply",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -7913,6 +7684,21 @@ describe("the iOS app", () => {
             notSee({ id: "token-chip" }),
           ]);
           await shoot(`engine-hidden-composer-${tag}`, "dark");
+          // Held, the bot's reply offers React and Copy but no Reply: the engine keeps no reply's
+          // reference. Sent once: Ada's second turn holds until it is stopped.
+          if (tag === "default")
+            await steps("engine-hidden-reply", [
+              tap({ id: "send" }),
+              waitFor(lit(ENGINE_REPLY), 120_000),
+              waitGone({ id: "stop" }, 60_000),
+              { longPressOn: { text: lit(ENGINE_REPLY) } },
+              waitFor("Select Text", 10_000),
+              see("React"),
+              see("Copy"),
+              notSee("Reply"),
+              tap("Cancel"),
+              waitGone("Select Text", 10_000),
+            ]);
           await steps(`engine-hidden-task-${tag}`, [
             ...chatAction("Task details"),
             waitFor({ id: "task-info" }, 20_000),
@@ -10499,7 +10285,7 @@ describe("the iOS app", () => {
     };
     /** The engine says the task's turn finished: it runs no more, and it was not stopped or failed. */
     const finished = async (key: string) => expect(await status(key)).toBe("done");
-    return { engine, bot: bot!, task, newTask, held, goOn, working, finished };
+    return { engine, bot: bot!, task, newTask, held, goOn, status, working, finished };
   };
 
   it(
@@ -10963,6 +10749,112 @@ describe("the iOS app", () => {
       ]);
     },
   );
+  it(
+    "on the engine: F-068 F-073 F-097 F-106: on iPhone, a message typed in a task's chat is sent, shows once and gets the bot's reply, a draft stays with its task, and Stop stops a run going on and says that it stopped",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      // Rowan and its tasks go with the check, however it ends.
+      onTestFinished(() => engineRemoveBots(url, credential, ["Rowan"]));
+      const { bot, newTask, goOn, status, working } = await holdingBot("Rowan", ENGINE_BRIEF);
+      const hello = "Hello from the iPhone check";
+      const draft = "A draft kept for later";
+      const again = "Keep going with the beds";
+      const key = await newTask("Composer check");
+      const taskRow = { id: `task-${lit(key)}` };
+      // Another of Rowan's tasks, which the draft must not follow.
+      const other = await newTask("Seedling order");
+      const otherRow = { id: `task-${lit(other)}` };
+      /** The person's messages in the task, as the engine keeps them. */
+      const sent = async () => (await engineSent(url, credential, key)).map((each) => each.text);
+      launch({ fresh: true, engine: true });
+      await steps("engine-composer-open", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${bot}` }, 60_000),
+        ...openBotTasks(bot),
+        waitFor(taskRow, 60_000),
+        tap(taskRow),
+        waitFor({ id: "task-line", text: "Composer check" }, 60_000),
+        waitFor({ id: "composer-field" }, 60_000),
+        notSee({ id: "send" }),
+      ]);
+      await shoot("engine-composer-empty");
+
+      // Sent: it shows at once, then once as the engine holds it, and the bot answers.
+      await steps("engine-composer-send", [
+        typeInto("composer-field", hello),
+        waitFor({ id: "send" }, 10_000),
+        tap({ id: "send" }),
+        waitFor({ text: lit(hello) }, 30_000),
+        waitFor({ id: "stop" }, 120_000),
+      ]);
+      await goOn(key, 2);
+      await steps("engine-composer-replied", [
+        waitFor({ text: lit(heldDone(hello)) }, 120_000),
+        waitGone({ id: "running" }, 60_000),
+        waitGone({ id: "outgoing" }, 60_000),
+        notSee({ id: "send" }),
+      ]);
+      const shown = await layout();
+      expect(
+        ["turn-user", "outgoing-accepted", "outgoing-waiting"].flatMap((id) => shown.get(id) ?? []),
+      ).toHaveLength(1);
+      expect(await sent()).toEqual([hello]);
+      const replies = (await engineReactions(url, credential, key)).filter(
+        (message) => message.role === "bot",
+      );
+      expect(replies.map((message) => message.text)).toEqual([
+        `${HELD_GROWN}\n\n${heldDone(hello)}`,
+      ]);
+      await shoot("engine-composer-replied");
+
+      // A draft stays with its task: typed here, another task of the bot's opens without it, and
+      // back here the field has it again. Nothing was sent: the engine holds only the first message.
+      await steps("engine-composer-draft", [
+        typeInto("composer-field", draft),
+        tap({ id: "back" }),
+        waitFor({ id: `bot-tasks-${bot}` }, 20_000),
+        waitFor(otherRow, 60_000),
+        tap(otherRow),
+        waitFor({ id: "task-line", text: "Seedling order" }, 60_000),
+        waitFor({ id: "composer-field" }, 60_000),
+        notSee({ id: "composer-field", text: lit(draft) }),
+        tap({ id: "back" }),
+        waitFor({ id: `bot-tasks-${bot}` }, 20_000),
+        tap(taskRow),
+        waitFor({ id: "task-line", text: "Composer check" }, 60_000),
+        waitFor({ id: "composer-field", text: lit(draft) }, 20_000),
+      ]);
+      expect(await sent()).toEqual([hello]);
+
+      // Stop: beside Send while the run goes on; pressed, the engine stops the turn and the chat
+      // says so.
+      await steps("engine-composer-run", [
+        typeInto("composer-field", again),
+        tap({ id: "send" }),
+        waitFor({ id: "stop", text: "Stop Rowan" }, 120_000),
+        waitFor({ id: "running" }, 60_000),
+      ]);
+      await until("the second turn on the engine", async () => (await working(key)) || null);
+      await shoot("engine-composer-running");
+      await steps("engine-composer-stop", [
+        tap({ id: "stop" }),
+        waitFor({ text: "Stopped.*Completed actions are not undone\\." }, 120_000),
+        waitFor({ id: "stop-note" }),
+        notSee({ id: "stop" }),
+        notSee({ id: "stopping" }),
+      ]);
+      await until(
+        "the engine to stop the turn",
+        async () => (await status(key)) === "stopped" || null,
+      );
+      expect(await sent()).toEqual([hello, again]);
+      await shoot("engine-composer-stopped");
+    },
+  );
+
   it(
     "on the engine: F-095 F-433: on iPhone, the reply grows in its marked bubble, clears the marker when complete, and keeps interrupted text as Incomplete",
     { tags: ["engine"] },

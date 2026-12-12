@@ -1,4 +1,5 @@
 import {
+  isPersonsOwn,
   isStopNow,
   jsonTextLength,
   MAX_MENU_QUERY_CHARS,
@@ -30,6 +31,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -285,6 +287,7 @@ export function Composer({
   onAnnounce,
   focusRef,
   limits,
+  holding = null,
 }: {
   bot: Bot;
   /** The gateway's address: drafts are kept per gateway and per task. */
@@ -304,9 +307,15 @@ export function Composer({
   focusRef: React.RefObject<HTMLTextAreaElement | null>;
   /** What the gateway said one message may carry; Clawtrate's own ceilings until it has. */
   limits: SendLimits | null;
+  /**
+   * Why Send waits while the chat shown is the copy kept of it, until this task's own read: said
+   * by Send and the field. Nothing is sent, and the draft stays, until then.
+   */
+  holding?: string | null;
 }) {
   const ceilings = limits ?? DEFAULT_LIMITS;
   const bridge = useBridge();
+  const holdingId = useId();
   // A draft belongs to one task on one gateway.
   const draftKey = `${gateway ?? ""}|${taskKey}`;
   const [text, setTextState] = useState(() => readDraft(draftKey));
@@ -539,14 +548,16 @@ export function Composer({
     tokens.length > 0 ||
     quotes.length > 0 ||
     linked.length > 0;
-  const canSend = hasContent && !refused && !uploading && !attaching;
-  const refusalReason = refused
-    ? (linkRefused ??
-      quotesRefused ??
-      readingRefused ??
-      whole ??
-      "Remove the files that are too large to send.")
-    : null;
+  const canSend = hasContent && !refused && !uploading && !attaching && holding === null;
+  const refusalReason =
+    holding ??
+    (refused
+      ? (linkRefused ??
+        quotesRefused ??
+        readingRefused ??
+        whole ??
+        "Remove the files that are too large to send.")
+      : null);
 
   const stop = useCallback(
     (run: Run) => {
@@ -568,6 +579,8 @@ export function Composer({
   const sendAs = useCallback(
     async (how: SendMode | "new-task") => {
       if (!canSend) {
+        // Waiting for the chat's own read: nothing is sent, and the draft stays as it is.
+        if (holding !== null) return;
         // A refused file already says why beside it; a file on its way says nothing else.
         if (hasContent && uploading && !refused)
           onNotice({
@@ -803,6 +816,7 @@ export function Composer({
     [
       reading,
       canSend,
+      holding,
       hasContent,
       uploading,
       attaching,
@@ -1180,7 +1194,7 @@ export function Composer({
       const last = (
         transcript?.outbox.filter((message) => !shelf.includes(message)).at(-1)?.text ??
         transcript?.items
-          .findLast((item) => item.role === "user")
+          .findLast((item) => isPersonsOwn(item, transcript.interSession))
           ?.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : []))
           .join("\n")
       )?.trim();
@@ -1790,6 +1804,7 @@ export function Composer({
               value={text}
               placeholder={reading ? askAboutFile(bot.name) : view.placeholder}
               aria-label={reading ? askAboutFile(bot.name) : view.placeholder}
+              aria-describedby={holding === null ? undefined : holdingId}
               data-testid="composer-input"
               onChange={(event) => {
                 setText(event.target.value);
@@ -1814,6 +1829,11 @@ export function Composer({
               onKeyDown={onFieldKey}
               onPaste={onPaste}
             />
+            {holding !== null && (
+              <span id={holdingId} hidden>
+                {holding}
+              </span>
+            )}
             {reading?.chip && reading.page !== null && (
               <span className="chip page-chip" data-testid="page-chip">
                 {pageChip(reading.page)}

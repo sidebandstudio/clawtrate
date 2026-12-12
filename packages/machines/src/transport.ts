@@ -71,8 +71,8 @@ export interface Answer {
 // its own `ssh` with the person's settings for that host: it gets none of these options.
 
 /**
- * Shown to the person in "Show what runs" (`shownCommands`): the options that refuse what `ssh`
- * would otherwise ask about.
+ * The options that refuse what `ssh` would otherwise ask about, so a host key is only ever checked,
+ * never taken.
  * - `StrictHostKeyChecking=yes`: a host that is not already among the person's known hosts is
  *   refused, never added. This, not the package's own lookup, is what keeps a key from being taken.
  * - `UpdateHostKeys=no`: no key the host offers is ever written to the known hosts.
@@ -389,7 +389,7 @@ export type LookFailure =
 
 export type LookResult = Looked | LookFailure;
 
-/** The steps the app shows, each with its "Show what runs". */
+/** The steps the app shows. */
 export type StepId = "connected" | "installing" | "keep-running" | "connect" | "phone" | "remove";
 
 // ---------------------------------------------------------------------------------------------
@@ -530,7 +530,7 @@ export type ConnectStep = "status" | "forward" | "pair";
  *   dials the socket path and redeems the code at once through it, sending the `Host` header of
  *   the engine's own loopback name and `enginePort` (the engine answers only to that), and keeps the device's credential as for any
  *   engine. **The code is in this field and nowhere else**: the package keeps nothing, and puts it
- *   in no other field, error or shown command.
+ *   in no other field or error.
  * - `not-installed`: the box has no engine's program at all (`sh` found none: exit 127).
  * - `not-running`: the engine is installed and does not answer on the box.
  * - `connect-failed`: with `at`.
@@ -570,7 +570,7 @@ export type PhoneCodeStep = "status" | "pair";
  * - `made`: `code` is a pairing code good once until `expiresAt`, for the engine at `phone`, the
  *   box's own Tailscale address (checked as `keepRunning`'s `phone` is). **The caller shows the
  *   code to the person, for their phone, and keeps it nowhere**: the package keeps nothing, and
- *   puts it in no other field, error or shown command.
+ *   puts it in no other field or error.
  * - `no-phone`: the engine has no address a phone can reach (Tailscale can't serve it); no code.
  * - `not-installed`: the box has no engine's program at all (`sh` found none: exit 127).
  * - `not-running`: the engine is installed and does not answer on the box.

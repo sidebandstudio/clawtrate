@@ -135,6 +135,16 @@ export type OtherComputerRuntime = EngineHostRuntime & {
   forget(): Promise<void>;
   /** `retry`: on a machine reached over SSH, keep its engine running first; nothing here. */
   phoneCode(retry?: boolean): Promise<OtherComputerPhoneCode>;
+  /**
+   * This device's session on the kept computer; null when none is kept. `current` only while the
+   * client in use is that session's own, with its own state (`state`); and this computer's engine.
+   */
+  paired(): {
+    device: string;
+    current: boolean;
+    state: ClawtrateState | null;
+    here: string | null;
+  } | null;
 };
 
 export async function withOtherComputer(
@@ -147,6 +157,8 @@ export async function withOtherComputer(
   const localClient = local.client as EngineClient;
   let kept = await kept$.load();
   let remote: EngineClient | null = null;
+  /** The session `remote` is this device's, so a client is never taken for another's. */
+  let remoteFor: string | null = null;
   /**
    * When each of the latest codes was first seen here: one refused past its five minutes has
    * expired. Only the latest few are kept.
@@ -228,6 +240,7 @@ export async function withOtherComputer(
   const startRemote = (device: PairedDevice, host: string) => {
     remote?.stop();
     remote = deviceClient(device);
+    remoteFor = device.id;
     wait = { since: now(), failed: 0 };
     triedAt = null;
     void remote.connect({ url: engineUrl(host) });
@@ -416,6 +429,16 @@ export async function withOtherComputer(
       await keep(null);
       switched();
       await revoke(client, device.id);
+    },
+    paired: () => {
+      if (kept === null) return null;
+      const own = kept.current && remote !== null && remoteFor === kept.device.id ? remote : null;
+      return {
+        device: kept.device.id,
+        current: own !== null,
+        state: own?.state ?? null,
+        here: localClient.state.connection.gatewayId,
+      };
     },
     async phoneCode() {
       if (!kept?.current || remote?.state.connection.status !== "connected")
