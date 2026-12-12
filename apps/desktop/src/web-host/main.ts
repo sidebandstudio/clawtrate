@@ -21,7 +21,9 @@
 // with the secret. It listens on loopback only (access.ts).
 // `--engine` (or CLAWTRATE_ENGINE=1) runs the engine in this process instead of
 // connecting to a gateway, in the `engine` folder of the instance's run folder,
-// with scripted agents only: no agent program runs.
+// with scripted agents only: no agent program runs. With CLAWTRATE_KEPT_CHECK, a test profile's
+// folder, the engine's end-to-end specs check a machine's kept view across a restart
+// (kept-check.ts).
 
 import { readFileSync, realpathSync } from "node:fs";
 import type { AddressInfo } from "node:net";
@@ -131,7 +133,7 @@ async function main(): Promise<void> {
     privateAccess = { secret, publicOrigin: listen.publicOrigin };
     newSecret = created;
   }
-  const runtime: HostRuntime | EngineHostRuntime = engine
+  const started: HostRuntime | EngineHostRuntime = engine
     ? await startHostRuntime({
         kind: "web",
         displayName: "Clawtrate Web",
@@ -162,6 +164,13 @@ async function main(): Promise<void> {
         // The setup look never resumes a saved gateway.
         resume: start.resume,
       });
+  // The kept view's check, on the engine only.
+  const checked = engine ? process.env.CLAWTRATE_KEPT_CHECK : undefined;
+  const runtime: HostRuntime | EngineHostRuntime = checked
+    ? await (
+        await import("./kept-check.ts")
+      ).keptCheck(started as EngineHostRuntime, checked, process.env.CLAWTRATE_KEPT_LINK)
+    : started;
   const programs = new ProgramRunner();
   let closeSetup = async () => {};
   // Never on the engine, which refuses the setup look above.

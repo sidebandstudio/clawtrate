@@ -1,17 +1,9 @@
-import { FAST, openTask } from "../../../packages/core/test/client-harness.ts";
-import { until } from "../../../packages/core/test/fake-gateway.ts";
-import {
-  CONNECTION_CHANGED_AFTER_SEND,
-  applySidebarChange,
-  gatewayStamp,
-  INTERACTIVE_SCOPES,
-  READ_SCOPES,
-} from "@clawtrate/core";
+import { applySidebarChange } from "@clawtrate/core";
 import { forgetGateway } from "../src/gateway-actions.ts";
 // What a bot offers on Home on iPhone, apart from how it is drawn: where the arrangement lives,
 // the sheet and its words, a change shown while it goes to the gateway, this phone's own
 // arrangement per gateway, and when a touch is a swipe. held-bots.test.ts draws them over the
-// real client.
+// real client; a pin through a gateway's client is in bot-actions-gateway.test.ts.
 
 import {
   parseSidebar,
@@ -402,46 +394,4 @@ describe("when a touch on a row is a swipe", () => {
     expect(endsOpen(30, 0, true, 168)).toBe(true);
     expect(endsOpen(100, 0, true, 168)).toBe(false);
   });
-});
-
-it("F-014: a sent pin with a lost answer is unconfirmed on the same connection", async () => {
-  const { client, gateway } = await openTask({ client: { ...FAST, requestTimeoutMs: 120 } });
-  gateway.handlers["users.prefs.get"] = () => ({ status: "ok", entries: {} });
-  gateway.handlers["users.prefs.set"] = () => new Promise(() => {});
-  try {
-    await until(() => client.state.connection.gatewayId !== null);
-    const stamp = gatewayStamp(client.state.connection);
-    await expect(
-      client.changeSidebar({ op: "pin", botId: "pip", pinned: true }, null, { stamp }),
-    ).rejects.toThrow(CONNECTION_CHANGED_AFTER_SEND);
-    expect(gateway.calls("users.prefs.set")).toHaveLength(1);
-    expect(gatewayStamp(client.state.connection)).toEqual(stamp);
-  } finally {
-    client.stop();
-  }
-});
-
-it("F-014: a pin is shown when getting write access first reconnects to the same gateway", async () => {
-  const { client, gateway } = await openTask({ held: READ_SCOPES });
-  gateway.handlers["users.prefs.get"] = () => ({ status: "ok", entries: {} });
-  gateway.handlers["users.prefs.set"] = () => ({ status: "ok" });
-  gateway.handlers["device.scopes.requestUpgrade"] = () => ({
-    requestId: "pin-upgrade",
-    status: "pending",
-  });
-  gateway.handlers["device.scopes.waitUpgrade"] = () => ({
-    requestId: "pin-upgrade",
-    status: "approved",
-    deviceToken: "token-W",
-    scopes: [...INTERACTIVE_SCOPES],
-  });
-  try {
-    await until(() => client.state.connection.gatewayId !== null);
-    const stamp = gatewayStamp(client.state.connection);
-    await client.changeSidebar({ op: "pin", botId: "pip", pinned: true }, null, { stamp });
-    expect(gateway.connects).toHaveLength(2);
-    expect(client.state.sidebar?.prefs?.pins).toEqual(["pip"]);
-  } finally {
-    client.stop();
-  }
 });
