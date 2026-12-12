@@ -909,10 +909,36 @@ export function engineRemoveBots(url: string, credential: string, names: readonl
   });
 }
 
+/** The bot of this name as the engine keeps it, with its job: its `SOUL.md`, as the phone reads it. */
+export function engineBotNamed(url: string, credential: string, name: string) {
+  return asOwner(url, credential, async (client) => {
+    const { id } = await settled(client, `the bot named ${name}`, (state) =>
+      state.bots.find((bot) => bot.name === name),
+    );
+    const bot = client.bot(id)!;
+    const soul = (await client.read("bot.file", { botId: id, name: "SOUL.md" })) as {
+      text: string;
+    };
+    return {
+      id,
+      name: bot.name,
+      subscription: bot.subscription,
+      job: soul.text.replace(/\n$/, ""),
+    };
+  });
+}
+
 /** Adds a subscription of the bots' agent, at `home`, as the owner does on the computer. */
 export function engineSubscription(url: string, credential: string, name: string, home: string) {
   return asOwner(url, credential, (client) =>
     client.command("subscription.add", { agent: "codex", name, home }),
+  );
+}
+
+/** Removes a subscription a check added, moving any bot on it to its agent's default first. */
+export function engineRemoveSubscription(url: string, credential: string, subscriptionId: string) {
+  return asOwner(url, credential, (client) =>
+    client.command("subscription.remove", { subscriptionId, moveBotsTo: "codex" }),
   );
 }
 
