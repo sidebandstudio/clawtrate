@@ -105,12 +105,7 @@ import {
   waitForDuoLabels,
 } from "./duo-posture.ts";
 import { issuedPath } from "../../../packages/core/src/pictures.ts";
-import {
-  instanceForm,
-  instancePorts,
-  mustApprove,
-  openInstance,
-} from "../../../tools/dev-gateway/src/cli.ts";
+import { instanceForm, instancePorts, openInstance } from "../../../tools/dev-gateway/src/cli.ts";
 import { DESKTOP_PORT_OFFSET } from "../../../tools/dev-gateway/src/instance.ts";
 import {
   DESKTOP_ACCOUNT,
@@ -124,9 +119,7 @@ import {
 import { scriptedPicture } from "../../../tools/dev-gateway/src/scripted-images.ts";
 import { trailMap } from "../../../tools/dev-gateway/src/seed-files.ts";
 import { LOOKED_AT_TEXT } from "../../../tools/dev-gateway/src/scenarios.ts";
-import { scriptedRoutine } from "../../../tools/dev-gateway/src/routines.ts";
 import { MAIN_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
-import { HOLD_PATH } from "../../../tools/dev-gateway/src/fake-provider.ts";
 import { NO_REPLY_WRITTEN } from "../../../tools/dev-gateway/src/scripts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { TASKS_FAILED } from "../src/lists.ts";
@@ -283,6 +276,7 @@ import {
   HELD_GROWN,
   heldDone,
   engineBotSettings,
+  engineTaskPlace,
   engineTaskSettings,
   engineModel,
   engineNotes,
@@ -1110,19 +1104,64 @@ describe("the iOS app", () => {
 
   const searchOnDuo = process.env.CLAWTRATE_IOS_FORM === "duo";
   const searchCheck = searchOnDuo
-    ? "F-622 F-693: Search opens on iPhone Duo"
-    : "on iPhone, Search opens from Home's top right with its field ready, asks the gateway once typing pauses, opens a message's chat, and Back returns to the same results; Cancel empties it";
-  it(searchCheck, async ({ annotate }) => {
+    ? "on the engine: F-622 F-693: Search opens on iPhone Duo"
+    : "on the engine: on iPhone, Search opens from Home's top right with its field ready, asks the engine once typing pauses, opens a message's chat, and Back returns to the same results; Cancel empties it";
+  it(searchCheck, { tags: ["engine"] }, async () => {
+    // Through a proxy that reads what the app asks the engine.
+    const { engine, link, launchThrough } = await cuttableEngine();
+    const { url, credential } = engine;
+    // Marram and its tasks go with the check, however it ends.
+    onTestFinished(() => engineRemoveBots(url, credential, ["Marram"]));
+    const [marram] = await engineBots(url, credential, ["Marram"]);
+    const title = "Disk almost full in the potting shed";
+    const asked = "Yes, clear the transcode cache.";
+    await engineTask(url, credential, marram!, asked, title);
+    // More tasks, each with its reply, for a long list of results.
+    for (const other of ["Backups of the potting shed", "Seeds to reorder", "Weekly report"])
+      await engineTask(
+        url,
+        credential,
+        marram!,
+        `Please see to the ${other.toLowerCase()}.`,
+        other,
+      );
+    launchThrough();
+    /** The searches the app asked the engine for, each by its words. */
+    const searches = () =>
+      link.sent.flatMap((text) => {
+        const frame = JSON.parse(text) as {
+          t?: string;
+          kind?: string;
+          payload?: { text?: string };
+        };
+        return frame.t === "read" && frame.kind === "messages.search" ? [frame.payload?.text] : [];
+      });
+    // Search opens with the keyboard up and its field focused: text typed with no tap on the field
+    // goes into it. A fresh device's first keyboard shows its tip about sliding to type, closed
+    // once it has come.
+    const openSearch: Step[] = [
+      tap({ id: "search-button", text: "Search" }),
+      waitFor({ id: "search-field" }, 20_000),
+      still,
+      {
+        runFlow: {
+          when: { visible: { text: "Continue" } },
+          commands: [tap({ text: "Continue" })],
+        },
+      },
+      // The keyboard's space bar, once the tip is gone.
+      waitFor({ id: "space" }, 20_000),
+    ];
+    await steps("engine-search-home", [
+      waitFor({ id: "home" }, 120_000),
+      waitFor({ id: `bot-${marram}` }, 60_000),
+    ]);
     if (await shoot()) {
-      const task = {
-        id: "search-option-task:.*",
-        text: "Task Disk almost full on the media box,.*",
-      };
+      const task = { id: "search-option-task:.*", text: `Task ${lit(title)},.*` };
       await steps("search-task-title", [
-        waitFor({ id: "home" }),
-        tap({ id: "search-button", text: "Search" }),
-        waitFor({ id: "search-field" }),
-        typeInto("search-field", "full"),
+        ...openSearch,
+        { inputText: "full" },
+        see({ id: "search-field", text: "full" }),
         waitFor(task),
       ]);
       const postures = canUnfold ? (["folded", "upright", "wide"] as const) : (["folded"] as const);
@@ -1162,57 +1201,32 @@ describe("the iOS app", () => {
         waitFor({ id: "home" }),
       ]);
     }
-    // The person's message in the seeded disk task, as VoiceOver reads its row.
+    // The person's message in the disk task, as VoiceOver reads its row.
     const message = {
       id: "search-option-message:.*",
-      text: "Message in Disk almost full on the media box, from a user, .*: Yes, clear the transcode cache\\.",
+      text: `Message in ${lit(title)}, from a user, .*: ${lit(asked)}`,
     };
-    // The gateway's first message search can take long on a slow runner: asked here first, so one
-    // that never finds the message fails with its own words. Its time, beside another request's,
-    // says how near a search is to the app's 8 seconds.
-    const started = Date.now();
-    await gatewayCall("agents.list", {});
-    const listed = Date.now();
-    await until(
-      "the gateway's own search to find the message",
-      async () => {
-        const found = await gatewayCall("sessions.search", {
-          query: "transcode",
-          scope: { excludeCron: true, excludeSubagents: true },
-          limit: 25,
-        }).catch(() => null);
-        return JSON.stringify(found).includes("agent:otto:disk-space") || null;
-      },
-      180_000,
-    );
-    await annotate(
-      `The gateway's own search took ${((Date.now() - listed) / 1000).toFixed(1)} s through the command, agents.list ${((listed - started) / 1000).toFixed(1)} s.`,
-    );
+    const before = searches().length;
     await steps("search-find", [
-      waitFor({ id: "home" }),
-      tap({ id: "search-button", text: "Search" }),
-      waitFor({ id: "search-field" }, 20_000),
+      ...openSearch,
       see({ id: "search-scope-all", text: "All" }),
-      typeInto("search-field", "transcode"),
-      // A search the gateway doesn't answer in 8 seconds says so, with Try again: pressed, each
-      // time the row or the failure has come, as a person would.
-      {
-        repeat: {
-          while: { notVisible: message },
-          times: 4,
-          commands: [
-            waitFor({ id: "search-option-message.*" }, 30_000),
-            {
-              runFlow: {
-                when: { visible: { id: "search-option-messages:retry" } },
-                commands: [tap({ id: "search-option-messages:retry" })],
-              },
-            },
-          ],
-        },
-      },
+      // Typed into the field as it opened, with no tap first.
+      { inputText: "transcode" },
+      see({ id: "search-field", text: "transcode" }),
       waitFor(message, 30_000),
-      // Bots asks the gateway nothing and shows no message; All shows it again.
+      still,
+    ]);
+    // The field has been still a while. The app asks only once typing pauses: Maestro types the
+    // first letter, waits, then types the rest at once, so the app may ask for "t" in that wait,
+    // and then for the whole word once, last. A search on every keystroke would ask 9 times.
+    await pause(2_000);
+    const asks = searches().slice(before);
+    expect(asks.filter((text) => text === "transcode")).toHaveLength(1);
+    expect(asks.at(-1)).toBe("transcode");
+    expect(asks.every((text) => text !== undefined && "transcode".startsWith(text))).toBe(true);
+    expect(asks.length).toBeLessThan("transcode".length);
+    await steps("search-scopes", [
+      // Bots asks the engine nothing and shows no message; All shows it again.
       tap({ id: "search-scope-bots" }),
       notSee(message),
       tap({ id: "search-scope-all" }),
@@ -1222,7 +1236,9 @@ describe("the iOS app", () => {
     await steps("search-open-and-back", [
       tap(message),
       waitFor({ id: "transcript" }, 30_000),
-      see({ id: "title-pill", text: "Otto" }),
+      see({ id: "title-pill", text: "Marram" }),
+      // The task's own chat, which holds the message found, not the bot's main one.
+      waitFor(lit(asked), 20_000),
       tap({ id: "back", text: "Back to Search" }),
       waitFor(message, 20_000),
       see({ id: "search-field", text: "transcode" }),
@@ -1230,9 +1246,9 @@ describe("the iOS app", () => {
       waitFor({ id: "home" }, 20_000),
       tap({ id: "search-button" }),
       waitFor({ id: "search-field" }, 20_000),
+      still,
       notSee({ id: "search-field", text: "transcode" }),
       notSee(message),
-      still,
       tap({ id: "search-cancel" }),
       waitFor({ id: "home" }, 20_000),
     ]);
@@ -3565,105 +3581,104 @@ describe("the iOS app", () => {
     },
   );
 
-  it("F-351: on iPhone, Run once now runs a paused routine once and leaves it paused", async ({
-    annotate,
-  }) => {
-    const name = "Morning notes";
-    const sessionKey = "agent:pip:ios-morning-notes";
-    const { id } = await gatewayCall<{ id: string }>("cron.add", {
-      ...scriptedRoutine(name, "pip", "Please reply in plain text about the morning notes."),
-      sessionTarget: `session:${sessionKey}`,
-      enabled: false,
-    });
-    onTestFinished(() => gatewayCall("cron.remove", { id }).then(() => {}));
-    const writes: unknown[] = [];
-    const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
-      fromPhone(frame) {
-        if (frame.method === "cron.run" || frame.method === "cron.update")
-          writes.push([frame.method, (frame as { params?: unknown }).params]);
-        return null;
-      },
-    });
-    onTestFinished(() => front.close());
-    const phone = await pairWritingPhone(front.url);
-    await steps("routine-request-admin", [
-      waitFor({ id: "bot-pip" }, 120_000),
-      ...openBotTasks("pip"),
-      tap({ id: "bot-name", text: "Pip" }),
-      scrollTo({ id: "bot-job-access-ask" }, "DOWN"),
-      tap({ id: "bot-job-access-ask" }),
-    ]);
-    const admin = await until("the phone's admin request", async () =>
-      (await devices()).pending.find(
-        (r) => r.deviceId === phone.deviceId && r.requestId && r.scopes?.includes("operator.admin"),
-      ),
-    );
-    await mustApprove(openInstance(env.instance), "devices", admin.requestId!, admin.deviceId!);
-    const row = { id: `routine-${lit(id)}` };
-    await steps("routine-paused", [
-      tap({ id: "back", text: lit("Back to Pip's tasks") }),
-      scrollTo({ id: "bot-routines" }, "DOWN"),
-      tap({ id: "bot-routines" }),
-      waitFor(row),
-      tap(row),
-      waitFor({ id: "routines-title", text: name }),
-      waitFor({ id: "routine-active" }, 120_000),
-    ]);
-    await shoot("routine-paused");
-    const run = { id: "routine-run-now", text: "Run once now", enabled: true };
-    const model = `http://127.0.0.1:${instancePorts(openInstance(env.instance)).providerPort}${HOLD_PATH}`;
-    const hold = async (action: "hold" | "release") => {
-      const response = await fetch(model, {
-        method: "POST",
-        body: JSON.stringify({ session: sessionKey, action }),
+  it(
+    "on the engine: F-351: on iPhone, Run once now runs a paused routine once and leaves it paused, and a second while that run goes on is skipped",
+    { tags: ["engine"] },
+    async ({ annotate }) => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      // Burnet holds each turn's reply until it is told twice to go on (`ENGINE_BRIEF`).
+      const [burnet] = await engineBots(url, credential, ["Burnet"], ENGINE_BRIEF);
+      const name = "Morning notes";
+      const { made } = await engineCommand(url, credential, "checkin.create", {
+        botId: burnet,
+        name,
+        text: "Please reply in plain text about the morning notes.",
+        schedule: { kind: "every", ms: 3_600_000, anchor: Date.now() },
+        target: "new-task",
       });
-      expect(response.ok, `the scripted model can ${action} the routine's reply`).toBe(true);
-    };
-    await hold("hold");
-    onTestFinished(() => hold("release"));
-    await steps("routine-run-once", [
-      see(run),
-      tap(run),
-      waitFor(lit("Running once. It stays paused."), 120_000),
-    ]);
-    // Let admission and model startup finish before making the second request. The held
-    // stream keeps the run in progress while Maestro starts the next flow.
-    await until(
-      "the routine's model stream waiting to finish",
-      async () => {
-        const response = await fetch(`${model}?session=${encodeURIComponent(sessionKey)}`);
-        expect(response.ok).toBe(true);
-        return ((await response.json()) as { waiting: number }).waiting === 1;
-      },
-      180_000,
-    );
-    await steps("routine-already-running", [
-      waitFor(run),
-      tap(run),
-      waitFor(lit("It's already running.")),
-    ]);
-    expect(await gatewayCall("cron.get", { id })).toMatchObject({
-      id,
-      enabled: false,
-      state: { runningAtMs: expect.any(Number) },
-    });
-    await hold("release");
-    await steps("routine-finished", [
-      scrollTo({ text: "Run history" }, "DOWN"),
-      scrollTo({ id: "routine-run-.*", text: ".*started by hand, Succeeded.*" }, "DOWN", 120_000),
-    ]);
-    await shoot("routine-run-finished");
-    expect(writes).toEqual(Array(2).fill(["cron.run", { id, mode: "force" }]));
-    expect(await gatewayCall("cron.get", { id })).toMatchObject({ id, enabled: false });
-    const history = await gatewayCall<{ entries: unknown[] }>("cron.runs", { id, limit: 5 });
-    expect(history.entries).toEqual([expect.objectContaining({ jobId: id, status: "ok" })]);
-    await annotate(
-      "The gateway recorded one successful run. It reported the routine paused during the run and after it finished.",
-      "notice",
-    );
-    await gatewayCall("cron.update", { id, patch: { enabled: true } });
-    await steps("routine-now-active", [scrollTo({ id: "routine-run-now", text: "Run now" }, "UP")]);
-  });
+      const id = made[0]!;
+      onTestFinished(async () => {
+        await engineCommand(url, credential, "checkin.remove", { checkInId: id });
+        // A run's held turn ends, wherever the check stopped.
+        await engineGoOn(url, credential, burnet!);
+        await engineGoOn(url, credential, burnet!);
+      });
+      await engineCommand(url, credential, "checkin.disable", { checkInId: id });
+      const row = { id: `routine-${lit(id)}`, text: `${lit(name)}, Paused, .+` };
+      const run = { id: "routine-run-now", text: "Run once now", enabled: true };
+      launch({ fresh: true, engine: true });
+      await steps("engine-routine-paused", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${burnet}` }, 60_000),
+        ...openBotTasks(burnet!),
+        scrollTo({ id: "bot-routines" }, "DOWN"),
+        tap({ id: "bot-routines" }),
+        waitFor(row, 60_000),
+        tap(row),
+        waitFor({ id: "routines-title", text: lit(name) }),
+        waitFor({ id: "routine-active" }, 60_000),
+        see(run),
+      ]);
+      await shoot("engine-routine-paused");
+      await steps("engine-routine-run-once", [
+        tap(run),
+        scrollTo({ id: "routine-run-.*", text: ".*, Running" }, "DOWN", 120_000),
+      ]);
+      const once = await until("the engine's record of the run", async () => {
+        const read = await engineRoutine(url, credential, id);
+        return read.runs.length === 1 ? read : null;
+      });
+      expect(once.routine.enabled).toBe(false);
+      expect(once.runs[0]).toMatchObject({ status: "sent", turn: { state: "running" } });
+      // The engine records a second run while the first goes on, and skips it.
+      const skipped = {
+        id: "routine-run-.*",
+        text: `.*${lit(", Skipped: Its last run has not finished.")}`,
+      };
+      await steps("engine-routine-run-again", [
+        scrollTo(run, "UP"),
+        tap(run),
+        scrollTo(skipped, "DOWN", 120_000),
+        see({ id: "routine-run-.*", text: ".*, Running" }),
+      ]);
+      await shoot("engine-routine-skipped");
+      const twice = await engineRoutine(url, credential, id);
+      expect(twice.routine.enabled).toBe(false);
+      expect(twice.runs).toMatchObject([
+        { status: "skipped-busy", taskId: null },
+        { status: "sent", turn: { state: "running" } },
+      ]);
+      await engineGoOn(url, credential, burnet!);
+      await engineGoOn(url, credential, burnet!);
+      const ended = await until("the run's turn to end", async () => {
+        const read = await engineRoutine(url, credential, id);
+        return read.runs[1]?.turn?.state === "done" ? read : null;
+      });
+      expect(ended.routine.enabled).toBe(false);
+      expect(ended.runs).toHaveLength(2);
+      await annotate(
+        "The engine recorded one run that sent its message and one skipped while it went on, and kept the routine paused throughout.",
+        "notice",
+      );
+      // The run's row says how its turn ended; still paused, the button runs it once. Turned on
+      // elsewhere, it says Run now.
+      try {
+        await steps("engine-routine-run-finished", [
+          scrollTo({ id: "routine-run-.*", text: ".*, Done" }, "DOWN", 60_000),
+          notSee({ id: "routine-run-.*", text: ".*, Running" }),
+        ]);
+      } finally {
+        await shoot("engine-routine-run-finished");
+      }
+      await steps("engine-routine-still-paused", [scrollTo(run, "UP")]);
+      await engineCommand(url, credential, "checkin.enable", { checkInId: id });
+      await steps("engine-routine-now-active", [
+        waitFor({ id: "routine-run-now", text: "Run now" }, 60_000),
+      ]);
+    },
+  );
 
   it(
     "on the engine: F-115: on iPhone, a file a bot attaches shows under its message with its name and size, and Save opens the share sheet for it at once, from a file of the app's own that is gone once the sheet closes",
@@ -4716,159 +4731,6 @@ describe("the iOS app", () => {
           gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {}),
         ),
       );
-    }
-  });
-
-  it("F-022 F-056 F-277 F-278: on iPhone, paired with write, touching and holding a task offers Rename, Mark as unread, Archive and Delete; a rename shows in the list and on the gateway, Mark as unread marks it there, Archive moves it into the bot's Archived group and Restore brings it back, and Delete asks first in the desktop's words and removes it", async () => {
-    const { key, title } = await gatewayTask("marlow", "Task actions check");
-    const renamed = `${title} renamed`;
-    type Session = { sessionId?: string; label?: string; unread?: boolean; archived?: boolean };
-    // The gateway's row for the task, or null only when it answers that it has none: a read that
-    // fails fails the check, and is never taken for a task gone or restored.
-    const described = async (): Promise<Session | null> => {
-      const answer = await gatewayCall<{ session?: Session | null }>("sessions.describe", { key });
-      if (answer.session === null) return null;
-      if (!answer.session) throw new Error(`sessions.describe answered no row for ${key}`);
-      return answer.session;
-    };
-    // Read inside the clean-up below, so a read that fails still removes the task.
-    let sessionId: string | undefined;
-    // The same session, there and not archived.
-    const listedAgain = async () => {
-      const found = await described();
-      return found !== null && found.sessionId === sessionId && found.archived !== true;
-    };
-    let deleted = false;
-    let failed = false;
-    const row = { id: `task-${lit(key)}` };
-    // Touch and hold the task's row: the system's sheet with what applies.
-    const holdTask = (name: string, choice: string) =>
-      steps(name, [{ longPressOn: row }, waitFor("Mark as (un)?read", 10_000), tap(choice)]);
-    let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
-    try {
-      sessionId = (await described())?.sessionId;
-      if (!sessionId) throw new Error(`The gateway gave no session for ${key}`);
-      // Paired with write at a protected address of its own, as F-002 pairs.
-      front = await protectedFront(Number(new URL(env.gateway).port));
-      launch({ fresh: true, devGateway: front.url });
-      await steps("task-actions-connect", [
-        waitFor({ id: "welcome" }),
-        tap({ id: "connect-a-gateway" }),
-        ...typeAddress(front.url, env.token),
-        waitFor({ id: "pairing" }, 90_000),
-      ]);
-      await until("the app's pairing request", async () =>
-        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
-      );
-      devGateway("approve");
-      await steps("task-actions-open", [
-        waitFor({ id: "home" }, 120_000),
-        waitFor({ id: "bot-marlow" }, 60_000),
-        ...openBotTasks("marlow"),
-        waitFor({ id: "bot-tasks-marlow" }, 20_000),
-        waitFor(row, 60_000),
-      ]);
-      await steps("task-actions-menu", [
-        { longPressOn: row },
-        waitFor("Mark as unread", 10_000),
-        see("Rename"),
-        see("Archive"),
-        see(lit("Delete…")),
-        see("Cancel"),
-      ]);
-      await shoot("task-actions-menu");
-      await steps("task-actions-menu-close", [tap("Cancel"), waitGone("Mark as unread", 10_000)]);
-
-      // Rename: the title in a field; saved, the list and the gateway have the new name.
-      await holdTask("task-actions-rename", "Rename");
-      await steps("task-actions-renaming", [
-        waitFor({ id: "rename-field" }, 10_000),
-        see({ id: "rename-save" }),
-        see({ id: "rename-cancel" }),
-        typeInto("rename-field", renamed),
-      ]);
-      await shoot("task-actions-rename");
-      await steps("task-actions-renamed", [
-        tap({ id: "rename-save" }),
-        waitGone({ id: "rename-field" }, 10_000),
-        waitFor({ id: `task-title-${lit(key)}`, text: lit(renamed) }, 30_000),
-      ]);
-      await until(
-        "the new name on the gateway",
-        async () => (await described())?.label === renamed,
-      );
-
-      // Mark as unread: the gateway has it unread, and the sheet then offers Mark as read.
-      await holdTask("task-actions-unread", "Mark as unread");
-      await until(
-        "the task unread on the gateway",
-        async () => (await described())?.unread === true,
-      );
-      await steps("task-actions-read-offered", [
-        { longPressOn: row },
-        waitFor("Mark as read", 10_000),
-        tap("Cancel"),
-        waitGone("Mark as read", 10_000),
-      ]);
-
-      // Archive: the task leaves the list for the bot's Archived group; Restore brings it back.
-      await holdTask("task-actions-archive", "Archive");
-      await steps("task-actions-archived", [
-        waitGone(row, 30_000),
-        scrollTo({ id: "archived-toggle" }, "DOWN"),
-        still,
-        tap({ id: "archived-toggle" }),
-        waitFor({ id: `archived-task-${lit(key)}` }, 30_000),
-      ]);
-      await until(
-        "the task archived on the gateway",
-        async () => (await described())?.archived === true,
-      );
-      await shoot("task-actions-archived");
-      await steps("task-actions-restore", [
-        tap({ id: `archived-task-${lit(key)}` }),
-        waitFor("Restore", 10_000),
-        tap("Restore"),
-        waitGone({ id: `archived-task-${lit(key)}` }, 30_000),
-        scrollTo(row, "UP"),
-      ]);
-      await until("the same task restored on the gateway", listedAgain);
-
-      // Delete: asked first, in the desktop's words; Cancel keeps it, Delete removes it.
-      await holdTask("task-actions-delete", lit("Delete…"));
-      await steps("task-actions-delete-asked", [
-        waitFor(lit(`Delete “${renamed}”?`), 10_000),
-        see(".*It can't be undone.*"),
-      ]);
-      await shoot("task-actions-delete");
-      await steps("task-actions-delete-cancel", [tap("Cancel"), see(row)]);
-      // Cancel kept it: the same session, still there.
-      expect(await listedAgain()).toBe(true);
-      await holdTask("task-actions-delete-again", lit("Delete…"));
-      await steps("task-actions-deleted", [
-        waitFor(lit(`Delete “${renamed}”?`), 10_000),
-        tap("Delete"),
-        waitGone(row, 30_000),
-      ]);
-      await until(
-        "the gateway's answer that the task is gone",
-        async () => (await described()) === null,
-      );
-      deleted = true;
-    } catch (error) {
-      failed = true;
-      throw error;
-    } finally {
-      await front?.close();
-      // A task the check didn't delete is removed, and a removal that fails shows: it fails a
-      // check that passed, and is logged after the error of one that didn't.
-      if (!deleted)
-        await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(
-          (cleanup: unknown) => {
-            if (!failed) throw cleanup;
-            console.error(`Couldn't remove the check's task ${key}:`, cleanup);
-          },
-        );
     }
   });
 
@@ -9532,6 +9394,121 @@ describe("the iOS app", () => {
         await reread("ax5", false);
       } finally {
         textSize("large");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
+    "on the engine: F-022 F-056 F-277 F-278: on iPhone, touching and holding a task offers Rename, Mark as unread, Archive and Delete; the engine keeps the new name and the unread mark, Archive moves it into the bot's Archived group and Restore brings it back, and Delete asks first and removes it",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const burdock = (await engineBots(url, credential, ["Burdock"]))[0]!;
+      const title = "Stake the runner beans";
+      const renamed = "Beans staked";
+      const key = await engineTask(url, credential, burdock, title, title);
+      const place = () => engineTaskPlace(url, credential, burdock, key);
+      // A task left behind is deleted, archived or not.
+      onTestFinished(async () => {
+        if ((await place()).place !== "gone")
+          await engineCommand(url, credential, "task.delete", { taskId: key });
+      });
+      // Its first reply has ended, and it is read, so the sheet offers Mark as unread.
+      await until("the task's first reply", async () => (await place()).status === "done", 120_000);
+      await engineCommand(url, credential, "task.mark", { taskId: key, unread: false });
+      await until("the task read", async () => (await place()).unread === false);
+      const row = { id: `task-${key}` };
+      const holdTask = (name: string, choice: string) =>
+        steps(name, [{ longPressOn: row }, waitFor("Mark as (un)?read", 10_000), tap(choice)]);
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-task-actions-menu", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `bot-${burdock}` }, 60_000),
+          ...openBotTasks(burdock),
+          waitFor({ id: `bot-tasks-${burdock}` }, 20_000),
+          waitFor(row, 60_000),
+          { longPressOn: row },
+          waitFor("Mark as unread", 10_000),
+          see("Rename"),
+          see("Archive"),
+          see(lit("Delete…")),
+          see("Cancel"),
+        ]);
+        await shoot("engine-task-actions-menu", "dark");
+        await steps("engine-task-actions-menu-close", [
+          tap("Cancel"),
+          waitGone("Mark as unread", 10_000),
+        ]);
+
+        // Rename: saved, the list and the engine have the new name.
+        await holdTask("engine-task-actions-rename", "Rename");
+        await steps("engine-task-actions-renaming", [
+          waitFor({ id: "rename-field" }, 10_000),
+          typeInto("rename-field", renamed),
+          tap({ id: "rename-save" }),
+          waitGone({ id: "rename-field" }, 10_000),
+          waitFor({ id: `task-title-${key}`, text: lit(renamed) }, 30_000),
+        ]);
+        await until("the new name on the engine", async () => (await place()).title === renamed);
+
+        // Mark as unread: the engine has it unread, and the sheet then offers Mark as read.
+        await holdTask("engine-task-actions-unread", "Mark as unread");
+        await until("the task unread on the engine", async () => (await place()).unread === true);
+        await steps("engine-task-actions-read-offered", [
+          { longPressOn: row },
+          waitFor("Mark as read", 10_000),
+          tap("Cancel"),
+          waitGone("Mark as read", 10_000),
+        ]);
+
+        // Archive: the task leaves the list for the bot's Archived group; Restore brings it back.
+        await holdTask("engine-task-actions-archive", "Archive");
+        await steps("engine-task-actions-archived", [
+          waitGone(row, 30_000),
+          scrollTo({ id: "archived-toggle" }, "DOWN"),
+          still,
+          tap({ id: "archived-toggle" }),
+          waitFor({ id: `archived-task-${key}` }, 30_000),
+        ]);
+        await until("the task archived on the engine", async () => {
+          const now = await place();
+          return now.place === "archived" && now.title === renamed;
+        });
+        await shoot("engine-task-actions-archived", "dark");
+        await steps("engine-task-actions-restore", [
+          tap({ id: `archived-task-${key}` }),
+          waitFor("Restore", 10_000),
+          tap("Restore"),
+          waitGone({ id: `archived-task-${key}` }, 30_000),
+          scrollTo(row, "UP"),
+        ]);
+        await until("the task restored on the engine", async () => {
+          const now = await place();
+          return now.place === "listed" && now.title === renamed;
+        });
+
+        // Delete: asked first, in the desktop's words; Cancel keeps it, Delete removes it.
+        await holdTask("engine-task-actions-delete", lit("Delete…"));
+        await steps("engine-task-actions-delete-asked", [
+          waitFor(lit(`Delete “${renamed}”?`), 10_000),
+          see(".*It can't be undone.*"),
+        ]);
+        await shoot("engine-task-actions-delete", "dark");
+        await steps("engine-task-actions-delete-cancel", [tap("Cancel"), see(row)]);
+        expect((await place()).place).toBe("listed");
+        await holdTask("engine-task-actions-delete-again", lit("Delete…"));
+        await steps("engine-task-actions-deleted", [
+          waitFor(lit(`Delete “${renamed}”?`), 10_000),
+          tap("Delete"),
+          waitGone(row, 30_000),
+        ]);
+        await until("the task gone from the engine", async () => (await place()).place === "gone");
+      } finally {
         simctlOnce(["ui", env.device, "appearance", "light"]);
       }
     },
