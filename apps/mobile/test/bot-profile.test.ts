@@ -1183,6 +1183,58 @@ it("on the engine the profile has no Usage row, since one bot's usage is counts 
   }
 });
 
+it("F-040: on the engine the profile reads what the bot is for and shows it under its heading", async () => {
+  const { client, open } = fixture();
+  let view: ReactTestRenderer | undefined;
+  try {
+    const stamp = await open();
+    vi.spyOn(client, "refreshProfileBot").mockResolvedValue();
+    // A device the engine lets in holds the engine's own scopes, none of the gateway's.
+    client.store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, scopes: ["read", "operate", "manage"], engine: true },
+    }));
+    const session = createBridgeSession(client);
+    const send = vi.fn((command: BridgeCommand) =>
+      command.type === "readBotJob"
+        ? Promise.resolve({ job: "Pip looks after the garden.", stamp })
+        : session.apply(command),
+    );
+    runtime.mockReturnValue({ client, send, redact: String, redactExcerpt: String, engine: true });
+    await act(async () => {
+      view = create(
+        createElement(
+          ThemeContext.Provider,
+          { value: themeFor("dark") },
+          createElement(BotProfile, {
+            bot: client.state.bots[0]!,
+            state: client.state,
+            stamp,
+            reader: createProfileReader(),
+            visible: true,
+            left: 0,
+            preview: null,
+            onBack: vi.fn(),
+            onRoutines: vi.fn(),
+            onUsage: vi.fn(),
+            onFiles: vi.fn(),
+          }),
+        ),
+      );
+    });
+    const job = () =>
+      view!.root.findAll(
+        (node) => typeof node.type === "string" && node.props.testID === "bot-job-value",
+      )[0]?.props.children;
+    await act(() => until(() => job() !== undefined));
+    expect(job()).toBe("Pip looks after the garden.");
+    expect(send).toHaveBeenCalledWith({ type: "readBotJob", botId });
+  } finally {
+    if (view) await act(async () => view!.unmount());
+    client.stop();
+  }
+});
+
 it("F-043 #2074 #2243: a fast-mode press that raced a change to a model without it names that model through the profile's reload, never by its id, until a reconnect", async () => {
   const { client, open } = fixture(true);
   let view: ReactTestRenderer | undefined;
