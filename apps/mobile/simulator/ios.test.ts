@@ -1363,10 +1363,8 @@ describe("the iOS app", () => {
         waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),
         waitFor({ id: `task-${lit(long.key)}` }, 60_000),
         tap({ id: `task-${lit(long.key)}` }),
-        // A bubble this tall is mostly off screen. Jump to the last visible lines.
-        waitFor({ id: "jump-to-latest" }, 60_000),
-        tap({ id: "jump-to-latest" }),
-        waitFor({ id: "reply-ellipsis" }, 20_000),
+        // A bubble this tall is mostly off screen; the task opens at its last visible lines.
+        waitFor({ id: "reply-ellipsis" }, 60_000),
         see({ id: "reply-show-all", text: "Show all" }),
         notSee({ id: "shortened-note" }),
         ...openMenu,
@@ -10004,10 +10002,9 @@ describe("the iOS app", () => {
         see({ id: "state-working", childOf: { id: taskRow } }),
         tap({ id: taskRow }),
         ...loadOrTryAgain(`${lit(HELD_FIRST)}.*`),
-        // Text streams with no tool call: the bot is writing, not thinking.
-        waitFor({ id: "jump-to-latest", text: "Writing\\. Jump to latest" }, 60_000),
-        tap({ id: "jump-to-latest" }),
-        waitFor({ id: "running-text", text: "Writing" }, 30_000),
+        // Text streams with no tool call: the bot is writing, not thinking. The task opens at its
+        // end and follows it.
+        waitFor({ id: "running-text", text: "Writing" }, 60_000),
         see({ id: "running-avatar-live" }),
       ]);
       const retried = triedAgain(opened);
