@@ -94,7 +94,12 @@ export function stepOf(item: WorkItem, messaged: Messaged | null = null): Step {
     raw:
       messaged === null
         ? null
-        : { call: { args }, result: { details: { status: "ok", sessionKey: messaged.taskId } } },
+        : {
+            source: "live",
+            runId: item.turnId,
+            call: { args },
+            result: { details: { status: "ok", sessionKey: messaged.taskId } },
+          },
     rawSize: null,
     ...(reasoning ? {} : { args }),
     ...(item.kind === "command" ? { commandBearing: true } : {}),
