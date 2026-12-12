@@ -1253,6 +1253,31 @@ describe("tools for agents", () => {
     expect(await call("start_task", { message: "One more" })).toEqual({ text: limit, error: true });
   });
 
+  it("names the task a waiting send started when that task's turn ends without a reply", async () => {
+    const e = await engine();
+    const mine = await e.working("ada");
+    const { mcp } = await e.client(mine.token);
+    const sent = mcp.callTool({
+      name: "message_bot",
+      arguments: { bot: "Bo", message: "Wait for me", wait: true },
+    });
+    const started = () =>
+      e.record.shell().tasks.find((task) => task.botId === "bo" && !task.isMain);
+    await vi.waitFor(() =>
+      expect(e.record.snapshot(String(started()?.id)).turns[0]?.status).toBe("running"),
+    );
+    const task = started()!;
+    e.commit("turn.stop", { turnId: String(e.record.snapshot(task.id).turns[0]?.id) });
+    e.release();
+    const result = await sent;
+    const blocks = result.content as { type: string; uri?: string; text?: string }[];
+    expect(result.isError).not.toBe(true);
+    expect(blocks[0]?.text).toMatch(/without a reply\.$/);
+    expect(blocks.flatMap((block) => (block.type === "resource_link" ? [block.uri] : []))).toEqual([
+      `${STARTED_TASK_ADDRESS}${task.id}`,
+    ]);
+  });
+
   it("names the task a call started on that call's item, live, in the snapshot and after a restart", async () => {
     const e = await engine();
     e.commit("bot.create", { name: "Cy", job: "", agent: "codex" });

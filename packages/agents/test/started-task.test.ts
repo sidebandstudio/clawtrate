@@ -52,6 +52,7 @@ describe("a call that started a task, as Claude Code reports it", () => {
         ["toolu_c", own("start_task")],
         ["toolu_d", own("message_bot")],
         ["toolu_e", "mcp__other__message_bot"],
+        ["toolu_f", `mcp__${TOOL_SERVER_NAME}__evil__start_task`],
       ),
       // The second send's result comes first; the first waited for its reply.
       result("toolu_b", {
@@ -67,6 +68,8 @@ describe("a call that started a task, as Claude Code reports it", () => {
       result("toolu_d", "No bot is named Zed.", true),
       // Another server can say anything; it names nothing.
       result("toolu_e", { content: [link("task-e")] }),
+      // A server whose name only starts as the engine's does is another server.
+      result("toolu_f", { content: [], resourceLinks: [link("task-f")] }),
     ].flatMap((message) => translator.events(message, "turn-1"));
     expect(ended(events)).toEqual([
       ["toolu_b", "completed", "task-b"],
@@ -74,9 +77,10 @@ describe("a call that started a task, as Claude Code reports it", () => {
       ["toolu_c", "completed", "task-c"],
       ["toolu_d", "failed", undefined],
       ["toolu_e", "completed", undefined],
+      ["toolu_f", "completed", undefined],
     ]);
     // A running call names nothing yet.
-    expect(items(events).filter((item) => item.status === "running")).toHaveLength(5);
+    expect(items(events).filter((item) => item.status === "running")).toHaveLength(6);
     expect(items(events).some((item) => item.status === "running" && item.startedTaskId)).toBe(
       false,
     );

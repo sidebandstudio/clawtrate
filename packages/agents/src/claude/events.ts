@@ -94,7 +94,13 @@ export class Translator {
             ...describeTool(block.name, block.input),
           };
           this.#tools.set(block.id, item);
-          if (this.#engineTools !== undefined && block.name.startsWith(this.#engineTools)) {
+          // The engine's own server only: a tool name holds no `__` after its server's prefix, so
+          // another server whose name starts the same (`clawtrate__x`) is not taken for it.
+          const tool =
+            this.#engineTools !== undefined && block.name.startsWith(this.#engineTools)
+              ? block.name.slice(this.#engineTools.length)
+              : undefined;
+          if (tool !== undefined && tool !== "" && !tool.includes("__")) {
             this.#engineCalls.add(block.id);
           }
           events.push(item);

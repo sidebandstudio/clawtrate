@@ -72,7 +72,8 @@ export const messageBot = defineTool({
       .map((each) => each.text)
       .join("\n\n");
     if (ended.payload.status !== "finished") {
-      return refuse(`${started} Its turn ended ${String(ended.payload.status)} without a reply.`);
+      // The task was started, so the call still names it: said, not refused.
+      return naming(`${started} Its turn ended ${String(ended.payload.status)} without a reply.`);
     }
     return naming(cutAtWord(reply, MAX_REPLY_CHARS));
   },
