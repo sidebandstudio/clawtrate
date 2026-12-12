@@ -423,6 +423,11 @@ export interface WorkItem {
   status: string;
   title: string;
   detail: unknown;
+  /**
+   * The call as the agent's program gave it, its secrets hidden: only in `task.item`'s answer,
+   * and only when the program gave one that fits in `ITEM_DETAIL_MAX_BYTES`.
+   */
+  input?: unknown;
   ordinal: number;
 }
 

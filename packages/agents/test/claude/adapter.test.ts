@@ -962,6 +962,7 @@ describe("Claude turns are bound to the messages they sent, by uuid", () => {
       ["failed", "echo [hidden] | missing-command"],
     ]);
     expect(command[1]!.detail).toBe("[hidden]: missing-command: not found");
+    expect(command[0]!.input).toMatchObject({ command: "echo [hidden] | missing-command" });
   });
 });
 

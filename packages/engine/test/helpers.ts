@@ -4,8 +4,11 @@ import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
+/** Takes the item input's migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_ITEM_INPUT = "ALTER TABLE items DROP COLUMN input_json;";
+
 /** Takes the push address's migration back out, for a test that stands in for a record from before it. */
-export const BEFORE_PUSH_ADDRESS = "ALTER TABLE devices DROP COLUMN push_address;";
+export const BEFORE_PUSH_ADDRESS = `${BEFORE_ITEM_INPUT} ALTER TABLE devices DROP COLUMN push_address;`;
 
 /** Takes the closed bots' migration back out, for a test that stands in for a record from before it. */
 export const BEFORE_CLOSED_TO = `${BEFORE_PUSH_ADDRESS} ALTER TABLE bots DROP COLUMN closed_to_json;`;

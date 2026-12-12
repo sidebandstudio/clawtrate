@@ -744,6 +744,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           status,
           title,
           detail: detail ?? null,
+          ...(event.input === undefined ? {} : { input: event.input }),
           ...changed,
         });
         return;

@@ -589,6 +589,14 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE devices ADD COLUMN push_address TEXT;
     `,
   },
+  {
+    version: 30,
+    // A work item's call as the agent's program gave it, its secrets hidden, as JSON; null when it
+    // gave none. Read with `task.item` only, so a snapshot stays its size.
+    sql: `
+      ALTER TABLE items ADD COLUMN input_json TEXT;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

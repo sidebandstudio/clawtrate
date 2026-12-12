@@ -296,6 +296,7 @@ import {
   revokeDevices,
   ENGINE_APPROVER,
   ENGINE_BED,
+  ENGINE_FOLDER,
   ENGINE_INSTRUCTIONS,
   ENGINE_LOOKED,
   ENGINE_LOOKER,
@@ -10659,6 +10660,8 @@ describe("the iOS app", () => {
         waitFor({ id: "action-raw-block-text" }, 30_000),
       ]);
       expect(await rawResult()).toContain(ENGINE_INSTRUCTIONS);
+      // #2420: the call as the agent gave it, with the folder it ran in.
+      expect(await rawResult()).toContain(`"cwd": "${ENGINE_FOLDER}"`);
       await shoot("engine-action-raw");
 
       // F-429: leaving the task and coming back, it is still open, on Raw.
