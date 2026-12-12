@@ -30,7 +30,13 @@ import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { PlusIcon, SortIcon } from "../components/icons.tsx";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { barAction } from "../presentation/vertical-bar.ts";
-import { SearchButton, SettingsButton, settingsButtonLabel, Top } from "../components/Top.tsx";
+import {
+  SearchButton,
+  SettingsButton,
+  settingsButtonLabel,
+  settingsButtonValue,
+  Top,
+} from "../components/Top.tsx";
 import { Button, Name, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
 import { StateMark } from "../components/StateMark.tsx";
 import { PriorityRow } from "../components/PriorityRow.tsx";
@@ -270,6 +276,7 @@ export function Home({
   const [refreshing, setRefreshing] = useState(false);
   const actions = useBotActions({ state, kept, onNewTask, onProfile });
   const vertical = useVerticalBar();
+  const settingsValue = settingsButtonValue(state);
   const model = homeModel(state, seen, now, kept, actions.arrangement);
   // The engine has no Main Bot: there Home starts with the list, as the sample bots' Home does.
   const mainId = state.connection.engine === true ? null : "clawtrate-main-bot";
@@ -431,6 +438,7 @@ export function Home({
           actions={[
             barAction("settings-button", "slider.horizontal.3", "Settings", "leading", onSettings, {
               label: sample ? "Settings" : settingsButtonLabel(state),
+              ...(!sample && settingsValue !== undefined && { value: settingsValue }),
             }),
             ...(sort
               ? [barAction("home-sort", "line.3.horizontal.decrease", "Sort", "pinned", sort)]

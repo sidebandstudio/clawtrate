@@ -42,6 +42,10 @@
   line-height: 1.4;
 }
 
+.bring-sheet .bring-folder-path {
+  margin: 10px 0 0;
+}
+
 /* What a chosen folder brought, refused or empty: grey, and set apart as Choose folder's answer. */
 p.fr-line.bring-folder-note {
   margin-top: 6px;

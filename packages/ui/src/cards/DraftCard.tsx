@@ -73,8 +73,7 @@ export function DraftCard({ draft, messageId }: { draft: Draft; messageId: strin
     setReading(false);
   }
   const [pending, setPending] = useState(false);
-  const [copied, setCopied] = useState<"copied" | "failed" | null>(null);
-  const { copied: checked, copy: copyNow } = useCopied();
+  const { copied, copy: copyNow } = useCopied();
   const [rawOpen, setRawOpen] = useState(false);
   const rawId = useId();
   const text = useRef<HTMLDivElement>(null);
@@ -85,11 +84,6 @@ export function DraftCard({ draft, messageId }: { draft: Draft; messageId: strin
   const action = useRef<HTMLButtonElement>(null);
   const announce = (words: string) => env?.announce(words);
 
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(null), 1400);
-    return () => clearTimeout(timer);
-  }, [copied]);
   useEffect(() => {
     const target = focusNext.current;
     if (!target) return;
@@ -127,10 +121,8 @@ export function DraftCard({ draft, messageId }: { draft: Draft; messageId: strin
   };
   const copy = async () => {
     if ((await copyNow(draft.body)) === "copied") {
-      setCopied("copied");
       announce(`Copied the ${draft.kind}`);
     } else {
-      setCopied("failed");
       if (text.current) selectContents(text.current);
       announce(RAW_WORDS.notCopiedSelected);
     }
@@ -252,11 +244,10 @@ export function DraftCard({ draft, messageId }: { draft: Draft; messageId: strin
           data-variant="primary"
           data-size="sm"
           aria-label={`${DRAFT_WORDS.copy} the ${draft.kind}`}
-          data-copied={copied ?? undefined}
           data-testid="draft-copy"
           onClick={() => void copy()}
         >
-          <CopyFace copied={checked}>{DRAFT_WORDS.copy}</CopyFace>
+          <CopyFace copied={copied}>{DRAFT_WORDS.copy}</CopyFace>
         </button>
         {commandsShown && (
           <button

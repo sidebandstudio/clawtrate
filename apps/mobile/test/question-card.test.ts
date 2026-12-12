@@ -54,7 +54,7 @@ import { createSharing, SAVE_TO_FILES } from "../src/host/share.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { CHAT_MIN, type WindowShape } from "../src/presentation/panes.ts";
 import { CLOSED_UNKNOWN } from "../src/presentation/questions.ts";
-import { conversationRows } from "../src/presentation/conversation-list.ts";
+import { conversationRows, type ConversationRow } from "../src/presentation/conversation-list.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
 import { S } from "../src/theme/index.ts";
@@ -498,7 +498,9 @@ describe("F-674: a question after the gateway's wait", () => {
   it("F-674: a needs card stays open with its field and the task waits until a message follows", async () => {
     const { client, gateway } = await expired("needs");
     const row = () =>
-      conversationRows(client.state, [BOT], {}, start, null).find((row) => row.key === KEY);
+      conversationRows(client.state, [BOT], {}, start, null).find(
+        (row): row is ConversationRow => row.key === KEY,
+      );
     await until(() => client.state.openQuestions?.open.some((entry) => entry.key === KEY) === true);
     expect(row()).toMatchObject({ state: "waiting", preview: "Waiting for you" });
     const drawn = await draw(client);

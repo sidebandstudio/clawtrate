@@ -425,6 +425,32 @@ describe("peersText", () => {
     });
     expect(await transport.peersText(call)).toBe("{}");
   });
+
+  it("asks the app's own program when the tailscale on the PATH fails, as one without its daemon does", async () => {
+    const fake = fakes(["ssh", "tailscale"]);
+    const app = join(fake.dir, "..", "ts-app");
+    installFake(app);
+    const env = {
+      ...fake.env({
+        tailscale: { stderr: "failed to connect to local Tailscale daemon", code: 1 },
+      }),
+      FAKE_TS_APP: JSON.stringify({ stdout: '{"Peer":{}}' }),
+    };
+    const transport = machineTransport({ env, home: fake.home, tailscaleApp: app });
+    expect(await transport.peersText(call)).toBe('{"Peer":{}}');
+    expect(fake.calls().map((each) => [each.program, ...each.args])).toEqual([
+      ["tailscale", "status", "--json"],
+      ["ts-app", "status", "--json"],
+    ]);
+    // One that answered too much is not asked again.
+    const flooded = machineTransport({
+      env: { ...env, FAKE_TAILSCALE: JSON.stringify({ flood: PEERS_LIMIT_BYTES + 1 }) },
+      home: fake.home,
+      tailscaleApp: app,
+    });
+    expect(await flooded.peersText(call)).toBeNull();
+    expect(fake.calls()).toHaveLength(3);
+  });
 });
 
 /** Whether the stand-in's socket at `path` takes a connection. */
