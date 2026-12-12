@@ -24,6 +24,7 @@ export const startTask = defineTool({
       text: message,
       ...(title === undefined ? {} : { title }),
     });
-    return `Started task ${String(events[0]?.taskId)}.`;
+    const taskId = String(events[0]?.taskId);
+    return { text: `Started task ${taskId}.`, startedTaskId: taskId };
   },
 });

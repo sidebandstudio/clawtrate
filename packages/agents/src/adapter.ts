@@ -329,6 +329,8 @@ export interface WorkItemEvent {
    * is changing, a kind not known yet given as `changed`.
    */
   readonly changes?: readonly ChangedFile[];
+  /** On a completed call of the engine's tool that started a task: that task's id. */
+  readonly startedTaskId?: string;
 }
 
 export interface RequestOption {
