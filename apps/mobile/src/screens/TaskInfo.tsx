@@ -771,7 +771,8 @@ export function TaskInfo({
   const marks = changeMarks(transcript);
   const sorted = sortFiles(list?.files ?? [], sort);
   const emptyList = !!list && sorted.length === 0;
-  const commandsRan = !!(list && transcript && commandsSince(transcript, list.checkedAt));
+  // Null: a command with no time (the engine's, #2504) may have run since the check.
+  const commandsRan = list && transcript ? commandsSince(transcript, list.checkedAt) : false;
   const handedOver = transcript?.items
     .map((item) => ({
       id: item.id,
@@ -899,9 +900,9 @@ export function TaskInfo({
                 {NOT_YET.taskFiles}
               </Txt>
             ) : (
-              // With no files, Refresh shows only once commands ran since the check (F-448); offline,
-              // the line still says when the list was last checked.
-              (!emptyList || commandsRan || !online) && (
+              // With no files, Refresh shows unless no command can have run since the check (F-448);
+              // offline, the line still says when the list was last checked.
+              (!emptyList || commandsRan !== false || !online) && (
                 <ListingControls
                   sort={sort}
                   setSort={setSort}
@@ -909,7 +910,7 @@ export function TaskInfo({
                   checkedAt={list?.checkedAt ?? null}
                   busy={listing.loading}
                   refresh={() => listing.refresh()}
-                  command={commandsRan}
+                  command={commandsRan === true}
                   empty={emptyList}
                 />
               )

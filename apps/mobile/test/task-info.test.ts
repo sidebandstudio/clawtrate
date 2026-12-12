@@ -248,6 +248,28 @@ describe("Task details", () => {
     expect(buttons(renderer).some((label) => label?.startsWith("Sort"))).toBe(false);
   });
 
+  /** A task whose one command step ran over these times; the listing says it was checked at 2. */
+  const commandAt = (startedAt: number | null, endedAt: number | null) => ({
+    items: [],
+    runs: [{ steps: [{ kind: "tool", toolName: "exec", status: "done", startedAt, endedAt }] }],
+  });
+
+  it("F-448: with no files, a command that started before the check and ended after it still offers Refresh (#2432)", async () => {
+    const renderer = await draw(TASK, listed([]), false, state, commandAt(1, 3));
+    expect(texts(renderer)).toContain("Commands ran since then. Refresh to see what they changed.");
+    expect(buttons(renderer)).toContain("Refresh");
+    // Checked after it ended: nothing since.
+    const settled = await draw(TASK, listed([]), false, state, commandAt(1, 1.5));
+    expect(buttons(settled)).not.toContain("Refresh");
+  });
+
+  it("F-448: on the engine, a command with no time keeps Refresh on an empty list, with no line it can't back (#2504)", async () => {
+    const renderer = await draw(TASK, listed([]), true, state, commandAt(null, null));
+    expect(buttons(renderer)).toContain("Refresh");
+    expect(texts(renderer).some((text) => text.startsWith("Commands ran since then"))).toBe(false);
+    expect(buttons(renderer).some((label) => label?.startsWith("Sort"))).toBe(false);
+  });
+
   it("F-446: with files, Sort says its order and its menu sorts by name and back by modified time (#2432)", async () => {
     const renderer = await draw(
       TASK,
