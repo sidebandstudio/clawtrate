@@ -110,6 +110,10 @@ export const ENGINE_DRAFTER = "Drafts replies about the garden for other places.
 export const ENGINE_DRAFT_REPLY =
   "Here's one for the thread.\n\nDraft reply for X\n\nIn reply to Ivy Marsh (@ivy)\n\n> Raised beds aren't worth the wood. Change my mind.\n\nMine warm up a week sooner in spring, and the weeds gave up first.\n\nEnd draft\n\nWant it shorter?";
 
+/** The job of a bot that says nothing for `PONDER_MS` of each turn, then `ENGINE_REPLY`. */
+export const ENGINE_PONDERER = "Thinks a while before it answers.";
+const PONDER_MS = 20_000;
+
 /** The job of a bot that answers each message with "Noted: " and the message. */
 export const ENGINE_NOTER = "Notes down what it is told.";
 /**
@@ -543,6 +547,13 @@ class LookedAgent extends ScriptedAgent {
       ],
     ],
   });
+  readonly #ponderer = new ScriptedAgent({
+    clock: { sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms).unref()) },
+    turns: Array.from(
+      { length: 10 },
+      () => [{ type: "pause", ms: PONDER_MS }, say(ENGINE_REPLY)] as const,
+    ),
+  });
   readonly #drafter = new ScriptedAgent({
     turns: [[{ type: "say", pieces: [ENGINE_DRAFT_REPLY] }]],
   });
@@ -569,6 +580,7 @@ class LookedAgent extends ScriptedAgent {
     const own = input?.instructions.split("The other bots here:")[0] ?? "";
     if (own.includes(ENGINE_TALKER)) return this.#talker.openSession(input);
     if (own.includes(ENGINE_DRAFTER)) return this.#drafter.openSession(input);
+    if (own.includes(ENGINE_PONDERER)) return this.#ponderer.openSession(input);
     if (input !== undefined && own.includes(ENGINE_CHANGER)) return changer(input);
     if (own.includes(ENGINE_REFUSER)) return this.#refuser.openSession(input);
     if (own.includes(ENGINE_THINKER)) return this.#thinker.openSession(input);
