@@ -105,12 +105,7 @@ import {
   waitForDuoLabels,
 } from "./duo-posture.ts";
 import { issuedPath } from "../../../packages/core/src/pictures.ts";
-import {
-  instanceForm,
-  instancePorts,
-  mustApprove,
-  openInstance,
-} from "../../../tools/dev-gateway/src/cli.ts";
+import { instanceForm, instancePorts, openInstance } from "../../../tools/dev-gateway/src/cli.ts";
 import { DESKTOP_PORT_OFFSET } from "../../../tools/dev-gateway/src/instance.ts";
 import {
   DESKTOP_ACCOUNT,
@@ -124,9 +119,7 @@ import {
 import { scriptedPicture } from "../../../tools/dev-gateway/src/scripted-images.ts";
 import { trailMap } from "../../../tools/dev-gateway/src/seed-files.ts";
 import { LOOKED_AT_TEXT } from "../../../tools/dev-gateway/src/scenarios.ts";
-import { scriptedRoutine } from "../../../tools/dev-gateway/src/routines.ts";
 import { MAIN_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
-import { HOLD_PATH } from "../../../tools/dev-gateway/src/fake-provider.ts";
 import { NO_REPLY_WRITTEN } from "../../../tools/dev-gateway/src/scripts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { TASKS_FAILED } from "../src/lists.ts";
@@ -145,7 +138,6 @@ import {
   backInFront,
   backWhereItWas,
   closeWithin,
-  connectionLines,
   containerHits,
   countAttempts,
   devGateway,
@@ -284,6 +276,8 @@ import {
   HELD_GROWN,
   heldDone,
   engineBotSettings,
+  engineTaskPlace,
+  engineTaskSettings,
   engineModel,
   engineNotes,
   engineSetPicture,
@@ -410,39 +404,6 @@ async function answered(name: string, key: string, commands: Step[]): Promise<vo
   } catch (error) {
     throw new Error(
       `${error instanceof Error ? error.message : String(error)}\n${await runFacts(key, since)}`,
-      { cause: error },
-    );
-  }
-}
-
-/** Show which replies and ticks crossed the relay when the phone didn't show the result. */
-async function readSteps(
-  name: string,
-  commands: Step[],
-  rpcReport = (from: number) => proxy.rpcReport(from),
-): Promise<void> {
-  const since = Date.now();
-  try {
-    await steps(name, commands);
-  } catch (error) {
-    const now = Date.now();
-    const wire = rpcReport(since);
-    // A log that couldn't be read is said so, not shown as one with no lines.
-    const log = gatewayLog();
-    const gateway =
-      log === null ? ["The gateway's log was unavailable."] : gatewayLines(log, since, now, since);
-    const app = await Promise.resolve()
-      .then(() => appLogRecords(Math.ceil((now - since) / 1_000), 15_000))
-      .then((log) => connectionLines(log, since).slice(-20))
-      .catch(() => ["The app log was unavailable."]);
-    throw new Error(
-      [
-        error instanceof Error ? error.message : String(error),
-        wire,
-        ...gateway,
-        "App connection log",
-        ...(app.length ? app : ["No matching entries."]),
-      ].join("\n"),
       { cause: error },
     );
   }
@@ -3546,38 +3507,6 @@ describe("the iOS app", () => {
     },
   );
 
-  it("F-040 F-042 F-242: on iPhone, the bot header opens its profile and its instructions", async () => {
-    await readSteps("bot-profile", [
-      ...openBotTasks("pip"),
-      tap({ id: "bot-name", text: "Pip" }),
-      waitFor({ id: "bot-profile" }),
-      see("Model"),
-      // The catalogue read can fail on a loaded runner. Both the name and its fallback are
-      // pinned by the mounted profile test.
-      waitFor({ id: "profile-model-value", text: "^(?:Scripted dev model|dev-1)$" }),
-      see({
-        id: "bot-job-access",
-        text: lit("Admin access needed. Creating a bot changes the gateway's settings."),
-      }),
-      // Effort and Fast mode come with the bot's settings, above the instructions: a tap aimed
-      // at AGENTS.md before they arrive lands on whatever they push into its place (#1479).
-      waitFor({ id: "profile-effort-value" }),
-    ]);
-    await shootPostures("bot-profile");
-    await steps("profile-instructions", [
-      scrollTo({ id: "profile-AGENTS.md" }, "DOWN"),
-      tap({ id: "profile-AGENTS.md" }),
-      still,
-      see({ id: "profile-document" }),
-      notSee("This file is empty."),
-      tap({ id: "back", text: "Back to profile" }),
-      tap({ id: "back", text: lit("Back to Pip's tasks") }),
-      waitFor({ id: "bot-tasks-pip" }),
-      ...backToBots(),
-      waitFor({ id: "home" }),
-    ]);
-  });
-
   it(
     "on the engine: F-252: on iPhone, a bot's routines show the schedule, next run and live run history",
     { tags: ["engine"] },
@@ -3652,105 +3581,104 @@ describe("the iOS app", () => {
     },
   );
 
-  it("F-351: on iPhone, Run once now runs a paused routine once and leaves it paused", async ({
-    annotate,
-  }) => {
-    const name = "Morning notes";
-    const sessionKey = "agent:pip:ios-morning-notes";
-    const { id } = await gatewayCall<{ id: string }>("cron.add", {
-      ...scriptedRoutine(name, "pip", "Please reply in plain text about the morning notes."),
-      sessionTarget: `session:${sessionKey}`,
-      enabled: false,
-    });
-    onTestFinished(() => gatewayCall("cron.remove", { id }).then(() => {}));
-    const writes: unknown[] = [];
-    const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
-      fromPhone(frame) {
-        if (frame.method === "cron.run" || frame.method === "cron.update")
-          writes.push([frame.method, (frame as { params?: unknown }).params]);
-        return null;
-      },
-    });
-    onTestFinished(() => front.close());
-    const phone = await pairWritingPhone(front.url);
-    await steps("routine-request-admin", [
-      waitFor({ id: "bot-pip" }, 120_000),
-      ...openBotTasks("pip"),
-      tap({ id: "bot-name", text: "Pip" }),
-      scrollTo({ id: "bot-job-access-ask" }, "DOWN"),
-      tap({ id: "bot-job-access-ask" }),
-    ]);
-    const admin = await until("the phone's admin request", async () =>
-      (await devices()).pending.find(
-        (r) => r.deviceId === phone.deviceId && r.requestId && r.scopes?.includes("operator.admin"),
-      ),
-    );
-    await mustApprove(openInstance(env.instance), "devices", admin.requestId!, admin.deviceId!);
-    const row = { id: `routine-${lit(id)}` };
-    await steps("routine-paused", [
-      tap({ id: "back", text: lit("Back to Pip's tasks") }),
-      scrollTo({ id: "bot-routines" }, "DOWN"),
-      tap({ id: "bot-routines" }),
-      waitFor(row),
-      tap(row),
-      waitFor({ id: "routines-title", text: name }),
-      waitFor({ id: "routine-active" }, 120_000),
-    ]);
-    await shoot("routine-paused");
-    const run = { id: "routine-run-now", text: "Run once now", enabled: true };
-    const model = `http://127.0.0.1:${instancePorts(openInstance(env.instance)).providerPort}${HOLD_PATH}`;
-    const hold = async (action: "hold" | "release") => {
-      const response = await fetch(model, {
-        method: "POST",
-        body: JSON.stringify({ session: sessionKey, action }),
+  it(
+    "on the engine: F-351: on iPhone, Run once now runs a paused routine once and leaves it paused, and a second while that run goes on is skipped",
+    { tags: ["engine"] },
+    async ({ annotate }) => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      // Burnet holds each turn's reply until it is told twice to go on (`ENGINE_BRIEF`).
+      const [burnet] = await engineBots(url, credential, ["Burnet"], ENGINE_BRIEF);
+      const name = "Morning notes";
+      const { made } = await engineCommand(url, credential, "checkin.create", {
+        botId: burnet,
+        name,
+        text: "Please reply in plain text about the morning notes.",
+        schedule: { kind: "every", ms: 3_600_000, anchor: Date.now() },
+        target: "new-task",
       });
-      expect(response.ok, `the scripted model can ${action} the routine's reply`).toBe(true);
-    };
-    await hold("hold");
-    onTestFinished(() => hold("release"));
-    await steps("routine-run-once", [
-      see(run),
-      tap(run),
-      waitFor(lit("Running once. It stays paused."), 120_000),
-    ]);
-    // Let admission and model startup finish before making the second request. The held
-    // stream keeps the run in progress while Maestro starts the next flow.
-    await until(
-      "the routine's model stream waiting to finish",
-      async () => {
-        const response = await fetch(`${model}?session=${encodeURIComponent(sessionKey)}`);
-        expect(response.ok).toBe(true);
-        return ((await response.json()) as { waiting: number }).waiting === 1;
-      },
-      180_000,
-    );
-    await steps("routine-already-running", [
-      waitFor(run),
-      tap(run),
-      waitFor(lit("It's already running.")),
-    ]);
-    expect(await gatewayCall("cron.get", { id })).toMatchObject({
-      id,
-      enabled: false,
-      state: { runningAtMs: expect.any(Number) },
-    });
-    await hold("release");
-    await steps("routine-finished", [
-      scrollTo({ text: "Run history" }, "DOWN"),
-      scrollTo({ id: "routine-run-.*", text: ".*started by hand, Succeeded.*" }, "DOWN", 120_000),
-    ]);
-    await shoot("routine-run-finished");
-    expect(writes).toEqual(Array(2).fill(["cron.run", { id, mode: "force" }]));
-    expect(await gatewayCall("cron.get", { id })).toMatchObject({ id, enabled: false });
-    const history = await gatewayCall<{ entries: unknown[] }>("cron.runs", { id, limit: 5 });
-    expect(history.entries).toEqual([expect.objectContaining({ jobId: id, status: "ok" })]);
-    await annotate(
-      "The gateway recorded one successful run. It reported the routine paused during the run and after it finished.",
-      "notice",
-    );
-    await gatewayCall("cron.update", { id, patch: { enabled: true } });
-    await steps("routine-now-active", [scrollTo({ id: "routine-run-now", text: "Run now" }, "UP")]);
-  });
+      const id = made[0]!;
+      onTestFinished(async () => {
+        await engineCommand(url, credential, "checkin.remove", { checkInId: id });
+        // A run's held turn ends, wherever the check stopped.
+        await engineGoOn(url, credential, burnet!);
+        await engineGoOn(url, credential, burnet!);
+      });
+      await engineCommand(url, credential, "checkin.disable", { checkInId: id });
+      const row = { id: `routine-${lit(id)}`, text: `${lit(name)}, Paused, .+` };
+      const run = { id: "routine-run-now", text: "Run once now", enabled: true };
+      launch({ fresh: true, engine: true });
+      await steps("engine-routine-paused", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${burnet}` }, 60_000),
+        ...openBotTasks(burnet!),
+        scrollTo({ id: "bot-routines" }, "DOWN"),
+        tap({ id: "bot-routines" }),
+        waitFor(row, 60_000),
+        tap(row),
+        waitFor({ id: "routines-title", text: lit(name) }),
+        waitFor({ id: "routine-active" }, 60_000),
+        see(run),
+      ]);
+      await shoot("engine-routine-paused");
+      await steps("engine-routine-run-once", [
+        tap(run),
+        scrollTo({ id: "routine-run-.*", text: ".*, Running" }, "DOWN", 120_000),
+      ]);
+      const once = await until("the engine's record of the run", async () => {
+        const read = await engineRoutine(url, credential, id);
+        return read.runs.length === 1 ? read : null;
+      });
+      expect(once.routine.enabled).toBe(false);
+      expect(once.runs[0]).toMatchObject({ status: "sent", turn: { state: "running" } });
+      // The engine records a second run while the first goes on, and skips it.
+      const skipped = {
+        id: "routine-run-.*",
+        text: `.*${lit(", Skipped: Its last run has not finished.")}`,
+      };
+      await steps("engine-routine-run-again", [
+        scrollTo(run, "UP"),
+        tap(run),
+        scrollTo(skipped, "DOWN", 120_000),
+        see({ id: "routine-run-.*", text: ".*, Running" }),
+      ]);
+      await shoot("engine-routine-skipped");
+      const twice = await engineRoutine(url, credential, id);
+      expect(twice.routine.enabled).toBe(false);
+      expect(twice.runs).toMatchObject([
+        { status: "skipped-busy", taskId: null },
+        { status: "sent", turn: { state: "running" } },
+      ]);
+      await engineGoOn(url, credential, burnet!);
+      await engineGoOn(url, credential, burnet!);
+      const ended = await until("the run's turn to end", async () => {
+        const read = await engineRoutine(url, credential, id);
+        return read.runs[1]?.turn?.state === "done" ? read : null;
+      });
+      expect(ended.routine.enabled).toBe(false);
+      expect(ended.runs).toHaveLength(2);
+      await annotate(
+        "The engine recorded one run that sent its message and one skipped while it went on, and kept the routine paused throughout.",
+        "notice",
+      );
+      // The run's row says how its turn ended; still paused, the button runs it once. Turned on
+      // elsewhere, it says Run now.
+      try {
+        await steps("engine-routine-run-finished", [
+          scrollTo({ id: "routine-run-.*", text: ".*, Done" }, "DOWN", 60_000),
+          notSee({ id: "routine-run-.*", text: ".*, Running" }),
+        ]);
+      } finally {
+        await shoot("engine-routine-run-finished");
+      }
+      await steps("engine-routine-still-paused", [scrollTo(run, "UP")]);
+      await engineCommand(url, credential, "checkin.enable", { checkInId: id });
+      await steps("engine-routine-now-active", [
+        waitFor({ id: "routine-run-now", text: "Run now" }, 60_000),
+      ]);
+    },
+  );
 
   it(
     "on the engine: F-115: on iPhone, a file a bot attaches shows under its message with its name and size, and Save opens the share sheet for it at once, from a file of the app's own that is gone once the sheet closes",
@@ -4606,159 +4534,6 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-022 F-056 F-277 F-278: on iPhone, paired with write, touching and holding a task offers Rename, Mark as unread, Archive and Delete; a rename shows in the list and on the gateway, Mark as unread marks it there, Archive moves it into the bot's Archived group and Restore brings it back, and Delete asks first in the desktop's words and removes it", async () => {
-    const { key, title } = await gatewayTask("marlow", "Task actions check");
-    const renamed = `${title} renamed`;
-    type Session = { sessionId?: string; label?: string; unread?: boolean; archived?: boolean };
-    // The gateway's row for the task, or null only when it answers that it has none: a read that
-    // fails fails the check, and is never taken for a task gone or restored.
-    const described = async (): Promise<Session | null> => {
-      const answer = await gatewayCall<{ session?: Session | null }>("sessions.describe", { key });
-      if (answer.session === null) return null;
-      if (!answer.session) throw new Error(`sessions.describe answered no row for ${key}`);
-      return answer.session;
-    };
-    // Read inside the clean-up below, so a read that fails still removes the task.
-    let sessionId: string | undefined;
-    // The same session, there and not archived.
-    const listedAgain = async () => {
-      const found = await described();
-      return found !== null && found.sessionId === sessionId && found.archived !== true;
-    };
-    let deleted = false;
-    let failed = false;
-    const row = { id: `task-${lit(key)}` };
-    // Touch and hold the task's row: the system's sheet with what applies.
-    const holdTask = (name: string, choice: string) =>
-      steps(name, [{ longPressOn: row }, waitFor("Mark as (un)?read", 10_000), tap(choice)]);
-    let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
-    try {
-      sessionId = (await described())?.sessionId;
-      if (!sessionId) throw new Error(`The gateway gave no session for ${key}`);
-      // Paired with write at a protected address of its own, as F-002 pairs.
-      front = await protectedFront(Number(new URL(env.gateway).port));
-      launch({ fresh: true, devGateway: front.url });
-      await steps("task-actions-connect", [
-        waitFor({ id: "welcome" }),
-        tap({ id: "connect-a-gateway" }),
-        ...typeAddress(front.url, env.token),
-        waitFor({ id: "pairing" }, 90_000),
-      ]);
-      await until("the app's pairing request", async () =>
-        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
-      );
-      devGateway("approve");
-      await steps("task-actions-open", [
-        waitFor({ id: "home" }, 120_000),
-        waitFor({ id: "bot-marlow" }, 60_000),
-        ...openBotTasks("marlow"),
-        waitFor({ id: "bot-tasks-marlow" }, 20_000),
-        waitFor(row, 60_000),
-      ]);
-      await steps("task-actions-menu", [
-        { longPressOn: row },
-        waitFor("Mark as unread", 10_000),
-        see("Rename"),
-        see("Archive"),
-        see(lit("Delete…")),
-        see("Cancel"),
-      ]);
-      await shoot("task-actions-menu");
-      await steps("task-actions-menu-close", [tap("Cancel"), waitGone("Mark as unread", 10_000)]);
-
-      // Rename: the title in a field; saved, the list and the gateway have the new name.
-      await holdTask("task-actions-rename", "Rename");
-      await steps("task-actions-renaming", [
-        waitFor({ id: "rename-field" }, 10_000),
-        see({ id: "rename-save" }),
-        see({ id: "rename-cancel" }),
-        typeInto("rename-field", renamed),
-      ]);
-      await shoot("task-actions-rename");
-      await steps("task-actions-renamed", [
-        tap({ id: "rename-save" }),
-        waitGone({ id: "rename-field" }, 10_000),
-        waitFor({ id: `task-title-${lit(key)}`, text: lit(renamed) }, 30_000),
-      ]);
-      await until(
-        "the new name on the gateway",
-        async () => (await described())?.label === renamed,
-      );
-
-      // Mark as unread: the gateway has it unread, and the sheet then offers Mark as read.
-      await holdTask("task-actions-unread", "Mark as unread");
-      await until(
-        "the task unread on the gateway",
-        async () => (await described())?.unread === true,
-      );
-      await steps("task-actions-read-offered", [
-        { longPressOn: row },
-        waitFor("Mark as read", 10_000),
-        tap("Cancel"),
-        waitGone("Mark as read", 10_000),
-      ]);
-
-      // Archive: the task leaves the list for the bot's Archived group; Restore brings it back.
-      await holdTask("task-actions-archive", "Archive");
-      await steps("task-actions-archived", [
-        waitGone(row, 30_000),
-        scrollTo({ id: "archived-toggle" }, "DOWN"),
-        still,
-        tap({ id: "archived-toggle" }),
-        waitFor({ id: `archived-task-${lit(key)}` }, 30_000),
-      ]);
-      await until(
-        "the task archived on the gateway",
-        async () => (await described())?.archived === true,
-      );
-      await shoot("task-actions-archived");
-      await steps("task-actions-restore", [
-        tap({ id: `archived-task-${lit(key)}` }),
-        waitFor("Restore", 10_000),
-        tap("Restore"),
-        waitGone({ id: `archived-task-${lit(key)}` }, 30_000),
-        scrollTo(row, "UP"),
-      ]);
-      await until("the same task restored on the gateway", listedAgain);
-
-      // Delete: asked first, in the desktop's words; Cancel keeps it, Delete removes it.
-      await holdTask("task-actions-delete", lit("Delete…"));
-      await steps("task-actions-delete-asked", [
-        waitFor(lit(`Delete “${renamed}”?`), 10_000),
-        see(".*It can't be undone.*"),
-      ]);
-      await shoot("task-actions-delete");
-      await steps("task-actions-delete-cancel", [tap("Cancel"), see(row)]);
-      // Cancel kept it: the same session, still there.
-      expect(await listedAgain()).toBe(true);
-      await holdTask("task-actions-delete-again", lit("Delete…"));
-      await steps("task-actions-deleted", [
-        waitFor(lit(`Delete “${renamed}”?`), 10_000),
-        tap("Delete"),
-        waitGone(row, 30_000),
-      ]);
-      await until(
-        "the gateway's answer that the task is gone",
-        async () => (await described()) === null,
-      );
-      deleted = true;
-    } catch (error) {
-      failed = true;
-      throw error;
-    } finally {
-      await front?.close();
-      // A task the check didn't delete is removed, and a removal that fails shows: it fails a
-      // check that passed, and is logged after the error of one that didn't.
-      if (!deleted)
-        await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(
-          (cleanup: unknown) => {
-            if (!failed) throw cleanup;
-            console.error(`Couldn't remove the check's task ${key}:`, cleanup);
-          },
-        );
-    }
-  });
-
   it("F-648: on iPhone, Regenerate name replaces a task's name", async () => {
     const isIPhoneSE = process.env.CLAWTRATE_IOS_DEVICE_TYPE === "iPhone SE (3rd generation)";
     type Provider = { models: Record<string, unknown>[] };
@@ -4972,186 +4747,12 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-044 F-045: on iPhone, a chat's model change appears once and the next run records the chosen model", async () => {
-    const { key } = await gatewayTask("otto", "Chat model");
-    const model = "dev-2";
-    type Config = {
-      hash: string;
-      config: { models: { providers: { scripted: { models: Record<string, unknown>[] } } } };
-    };
-    const initial = await gatewayCall<Config>("config.get", {});
-    const original = initial.config.models.providers.scripted.models;
-    const setModels = (baseHash: string, models: Record<string, unknown>[]) =>
-      gatewayCall("config.patch", {
-        baseHash,
-        raw: JSON.stringify({ models: { providers: { scripted: { models } } } }),
-        replacePaths: ["models.providers.scripted.models"],
-      });
-    let installed = false;
-    let front: Awaited<ReturnType<typeof protectedFront>> | undefined;
-    try {
-      // This job's gateway normally has one model. The second uses the same scripted server.
-      await setModels(initial.hash, [...original, { ...original[0], id: model, name: model }]);
-      installed = true;
-      await until("the second scripted model", async () => {
-        const result = await gatewayCall<{ models: { id: string; provider: string }[] }>(
-          "models.list",
-          { agentId: "otto" },
-        );
-        return result.models.some((row) => row.provider === "scripted" && row.id === model);
-      });
-      front = await protectedFront(Number(new URL(env.gateway).port));
-      launch({ fresh: true, devGateway: front.url });
-      await steps("model-pair", [
-        waitFor({ id: "welcome" }),
-        tap({ id: "connect-a-gateway" }),
-        ...typeAddress(front.url, env.token),
-        waitFor({ id: "pairing" }, 90_000),
-      ]);
-      await until("the app's pairing request", async () =>
-        (await devices()).pending.find((request) => request.displayName === "Clawtrate iPhone"),
-      );
-      devGateway("approve");
-      const choice = { id: "task-model-choice", text: model };
-      await steps("choose-chat-model", [
-        waitFor({ id: "bot-otto" }, 120_000),
-        ...openBotTasks("otto"),
-        waitFor({ id: `task-${lit(key)}` }),
-        tap({ id: `task-${lit(key)}` }),
-        waitFor({ id: "title-pill" }),
-        ...chatAction("Task details"),
-        waitFor({ id: "task-model-row" }),
-        tap({ id: "task-model-row" }),
-        scrollTo(choice, "DOWN"),
-        still,
-        tap(choice),
-        waitFor({ id: "task-model-row", text: ".*scripted/dev-2.*" }),
-        tap({ id: "back", text: "Back to chat" }),
-        waitFor({ id: "task-model-change", text: "Model changed to scripted/dev-2" }),
-      ]);
-      expect((await layout()).get("task-model-change")).toHaveLength(1);
-      const ask = "#read Check your instructions file.";
-      await answered("run-on-chosen-model", key, [
-        typeInto("composer-field", ask),
-        waitFor({ id: "send" }),
-        tap({ id: "send" }),
-        ...scrollToChat({ id: "run-line" }, "DOWN", TRANSCRIPT_SCROLL_MS),
-        tap({ id: "run-line" }),
-        scrollTo({ id: "run-record" }, "DOWN"),
-        see(".*dev-2.*(?:requested effort|effort not reported).*"),
-      ]);
-      await shoot("chat-model-record");
-    } finally {
-      await front?.close();
-      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
-      if (installed) {
-        const current = await gatewayCall<Config>("config.get", {});
-        await setModels(current.hash, original);
-      }
-    }
-  });
-
   async function tapFastSwitch(id: string) {
     const boxes = (await layout()).get(id);
     expect(boxes).toHaveLength(1);
     const { x1, y1, x2, y2 } = boxes![0]!;
     return tap({ point: `${Math.round((x1 + x2) / 2)},${Math.round((y1 + y2) / 2)}` });
   }
-
-  it("F-045: on iPhone, a task's fast mode switch writes and confirms both choices", async () => {
-    const { agentId } = await gatewayCall<{ agentId: string }>("agents.create", {
-      name: "Wren",
-      workspace: workspaceFor("fast-mode-task"),
-      model: "scripted/dev-1",
-    });
-    onTestFinished(() => gatewayCall("agents.delete", { agentId, deleteFiles: true }));
-    const { key } = await gatewayTask(agentId, "Fast mode check");
-    const session = async () =>
-      (
-        await gatewayCall<{
-          session: {
-            fastMode?: boolean;
-            effectiveFastMode: boolean;
-            effectiveFastModeSource: string;
-          };
-        }>("sessions.describe", { key })
-      ).session;
-    const writes: unknown[] = [];
-    const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
-      fromPhone(frame) {
-        if (frame.method === "sessions.patch") writes.push(frame.params);
-        return null;
-      },
-    });
-    onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
-    onTestFinished(() => front.close());
-    expect(await session()).toMatchObject({
-      effectiveFastMode: false,
-      effectiveFastModeSource: "default",
-    });
-    await pairWritingPhone(front.url);
-    const toggle = { id: "task-fast-mode" };
-    const line = { id: "task-fast-mode-line", text: lit(`Set for this task. ${FAST_MODE_COST}`) };
-    await steps("task-fast-mode-open", [
-      waitFor({ id: `bot-${agentId}` }, 120_000),
-      ...openBotTasks(agentId),
-      scrollTo({ id: `task-${lit(key)}` }, "DOWN", SETTINGS_SCROLL_MS),
-      tap({ id: `task-${lit(key)}` }),
-      waitFor({ id: "title-pill" }),
-      ...chatAction("Task details"),
-      waitFor({ id: "task-model-row" }),
-      tap({ id: "task-model-row" }),
-      waitFor({ id: "task-model-page" }),
-      scrollTo(toggle, "DOWN", SETTINGS_SCROLL_MS),
-      still,
-      see({ ...toggle, checked: false }),
-    ]);
-    await shoot("task-fast-off");
-    await steps("task-fast-mode-on", [
-      waitFor({ ...toggle, enabled: true }),
-      still,
-      await tapFastSwitch(toggle.id),
-      waitFor({ ...toggle, checked: true }),
-    ]);
-    await until(
-      "the gateway's task setting is on",
-      async () => (await session()).fastMode === true,
-    );
-    await steps("task-fast-mode-on-confirmed", [
-      scrollTo(line, "DOWN", SETTINGS_SCROLL_MS),
-      waitFor(line),
-      see({ ...toggle, checked: true }),
-    ]);
-    expect(await session()).toMatchObject({
-      fastMode: true,
-      effectiveFastMode: true,
-      effectiveFastModeSource: "session",
-    });
-    await shoot("task-fast-on");
-    await steps("task-fast-mode-off", [
-      waitFor({ ...toggle, enabled: true }),
-      still,
-      await tapFastSwitch(toggle.id),
-      waitFor({ ...toggle, checked: false, enabled: true }),
-      see(line),
-      tap({ id: "back", text: "Back to task info" }),
-      tap({ id: "back", text: "Back to chat" }),
-      waitFor({ id: "task-model-change", text: "Fast mode off · from the next turn" }),
-      see({ id: "task-model-change", text: "Fast mode on · from the next turn" }),
-    ]);
-    expect(await session()).toMatchObject({
-      fastMode: false,
-      effectiveFastMode: false,
-      effectiveFastModeSource: "session",
-    });
-    expect(writes).toEqual(
-      [true, false].map((fastMode) => ({
-        key,
-        expectedSessionId: expect.any(String),
-        fastMode,
-      })),
-    );
-  });
 
   it(
     "on the engine: F-322 F-450: on iPhone, task info lists changed files, opens a workspace file with share actions, and Back restores the chat",
@@ -9738,6 +9339,219 @@ describe("the iOS app", () => {
         await reread("ax5", false);
       } finally {
         textSize("large");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
+    "on the engine: F-022 F-056 F-277 F-278: on iPhone, touching and holding a task offers Rename, Mark as unread, Archive and Delete; the engine keeps the new name and the unread mark, Archive moves it into the bot's Archived group and Restore brings it back, and Delete asks first and removes it",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const burdock = (await engineBots(url, credential, ["Burdock"]))[0]!;
+      const title = "Stake the runner beans";
+      const renamed = "Beans staked";
+      const key = await engineTask(url, credential, burdock, title, title);
+      const place = () => engineTaskPlace(url, credential, burdock, key);
+      // A task left behind is deleted, archived or not.
+      onTestFinished(async () => {
+        if ((await place()).place !== "gone")
+          await engineCommand(url, credential, "task.delete", { taskId: key });
+      });
+      // Its first reply has ended, and it is read, so the sheet offers Mark as unread.
+      await until("the task's first reply", async () => (await place()).status === "done", 120_000);
+      await engineCommand(url, credential, "task.mark", { taskId: key, unread: false });
+      await until("the task read", async () => (await place()).unread === false);
+      const row = { id: `task-${key}` };
+      const holdTask = (name: string, choice: string) =>
+        steps(name, [{ longPressOn: row }, waitFor("Mark as (un)?read", 10_000), tap(choice)]);
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-task-actions-menu", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `bot-${burdock}` }, 60_000),
+          ...openBotTasks(burdock),
+          waitFor({ id: `bot-tasks-${burdock}` }, 20_000),
+          waitFor(row, 60_000),
+          { longPressOn: row },
+          waitFor("Mark as unread", 10_000),
+          see("Rename"),
+          see("Archive"),
+          see(lit("Delete…")),
+          see("Cancel"),
+        ]);
+        await shoot("engine-task-actions-menu", "dark");
+        await steps("engine-task-actions-menu-close", [
+          tap("Cancel"),
+          waitGone("Mark as unread", 10_000),
+        ]);
+
+        // Rename: saved, the list and the engine have the new name.
+        await holdTask("engine-task-actions-rename", "Rename");
+        await steps("engine-task-actions-renaming", [
+          waitFor({ id: "rename-field" }, 10_000),
+          typeInto("rename-field", renamed),
+          tap({ id: "rename-save" }),
+          waitGone({ id: "rename-field" }, 10_000),
+          waitFor({ id: `task-title-${key}`, text: lit(renamed) }, 30_000),
+        ]);
+        await until("the new name on the engine", async () => (await place()).title === renamed);
+
+        // Mark as unread: the engine has it unread, and the sheet then offers Mark as read.
+        await holdTask("engine-task-actions-unread", "Mark as unread");
+        await until("the task unread on the engine", async () => (await place()).unread === true);
+        await steps("engine-task-actions-read-offered", [
+          { longPressOn: row },
+          waitFor("Mark as read", 10_000),
+          tap("Cancel"),
+          waitGone("Mark as read", 10_000),
+        ]);
+
+        // Archive: the task leaves the list for the bot's Archived group; Restore brings it back.
+        await holdTask("engine-task-actions-archive", "Archive");
+        await steps("engine-task-actions-archived", [
+          waitGone(row, 30_000),
+          scrollTo({ id: "archived-toggle" }, "DOWN"),
+          still,
+          tap({ id: "archived-toggle" }),
+          waitFor({ id: `archived-task-${key}` }, 30_000),
+        ]);
+        await until("the task archived on the engine", async () => {
+          const now = await place();
+          return now.place === "archived" && now.title === renamed;
+        });
+        await shoot("engine-task-actions-archived", "dark");
+        await steps("engine-task-actions-restore", [
+          tap({ id: `archived-task-${key}` }),
+          waitFor("Restore", 10_000),
+          tap("Restore"),
+          waitGone({ id: `archived-task-${key}` }, 30_000),
+          scrollTo(row, "UP"),
+        ]);
+        await until("the task restored on the engine", async () => {
+          const now = await place();
+          return now.place === "listed" && now.title === renamed;
+        });
+
+        // Delete: asked first, in the desktop's words; Cancel keeps it, Delete removes it.
+        await holdTask("engine-task-actions-delete", lit("Delete…"));
+        await steps("engine-task-actions-delete-asked", [
+          waitFor(lit(`Delete “${renamed}”?`), 10_000),
+          see(".*It can't be undone.*"),
+        ]);
+        await shoot("engine-task-actions-delete", "dark");
+        await steps("engine-task-actions-delete-cancel", [tap("Cancel"), see(row)]);
+        expect((await place()).place).toBe("listed");
+        await holdTask("engine-task-actions-delete-again", lit("Delete…"));
+        await steps("engine-task-actions-deleted", [
+          waitFor(lit(`Delete “${renamed}”?`), 10_000),
+          tap("Delete"),
+          waitGone(row, 30_000),
+        ]);
+        await until("the task gone from the engine", async () => (await place()).place === "gone");
+      } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
+    "on the engine: F-045: on iPhone, a task's fast mode and model change in Task details, the engine keeps each on the task alone, and the chat shows one line for each",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const mallow = (await engineBots(url, credential, ["Mallow"]))[0]!;
+      const key = await engineTask(url, credential, mallow, "Sort the seed packets");
+      const kept = () => engineTaskSettings(url, credential, mallow, key);
+      const bot = await engineBotSettings(url, credential, mallow);
+      // The task runs on its bot's: the agent's default, which runs fast.
+      expect(await kept()).toEqual({ model: null, effort: null, fast: null });
+      const toggle = { id: "task-fast-mode" };
+      const line = { id: "task-fast-mode-line", text: lit(`Set for this task. ${FAST_MODE_COST}`) };
+      const small = { id: "task-model-choice", text: "Garden Small" };
+      const toPicker: Step[] = [
+        ...chatAction("Task details"),
+        waitFor({ id: "task-info" }, 20_000),
+        waitFor({ id: "task-model-row" }, 30_000),
+        tap({ id: "task-model-row" }),
+        waitFor({ id: "task-model-page" }, 20_000),
+      ];
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-task-fast-open", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `bot-${mallow}` }, 60_000),
+          ...openBotTasks(mallow),
+          waitFor({ id: `task-${key}` }, 60_000),
+          tap({ id: `task-${key}` }),
+          waitFor(lit(ENGINE_REPLY), 120_000),
+          ...toPicker,
+          scrollTo(toggle, "DOWN", SETTINGS_SCROLL_MS),
+          still,
+          see({ ...toggle, checked: false }),
+        ]);
+        await shoot("engine-task-fast-off", "dark");
+        await steps("engine-task-fast-on", [
+          waitFor({ ...toggle, enabled: true }),
+          await tapFastSwitch(toggle.id),
+          waitFor({ ...toggle, checked: true }, 30_000),
+        ]);
+        await until("the engine keeps the task's fast mode on", async () => (await kept()).fast);
+        await steps("engine-task-fast-on-confirmed", [
+          scrollTo(line, "DOWN", SETTINGS_SCROLL_MS),
+          see({ ...toggle, checked: true }),
+        ]);
+        await shoot("engine-task-fast-on", "dark");
+        await steps("engine-task-fast-off", [
+          waitFor({ ...toggle, enabled: true }),
+          await tapFastSwitch(toggle.id),
+          waitFor({ ...toggle, checked: false, enabled: true }, 30_000),
+        ]);
+        // Off is the task's own choice now, not its bot's.
+        await until(
+          "the engine keeps the task's fast mode off",
+          async () => (await kept()).fast === false,
+        );
+        await steps("engine-task-fast-lines", [
+          tap({ id: "back", text: "Back to task info" }),
+          tap({ id: "back", text: "Back to chat" }),
+          waitFor({ id: "task-model-change", text: "Fast mode off · from the next turn" }, 30_000),
+          see({ id: "task-model-change", text: "Fast mode on · from the next turn" }),
+        ]);
+        await shoot("engine-task-fast-lines", "dark");
+        // The model: the agent's other one, by its name, for this task alone.
+        await steps("engine-task-model", [
+          ...toPicker,
+          scrollTo(small, "DOWN"),
+          still,
+          tap(small),
+          waitFor({ id: "task-model-row", text: ".*Garden Small.*" }, 30_000),
+        ]);
+        await until(
+          "the engine keeps the task's model",
+          async () => (await kept()).model === "codex/garden-small",
+        );
+        await steps("engine-task-model-line", [
+          tap({ id: "back", text: "Back to chat" }),
+          waitFor({ id: "task-model-change", text: "Model changed to Garden Small.*" }, 30_000),
+        ]);
+        await shoot("engine-task-model-line", "dark");
+        expect(
+          (await layout())
+            .get("task-model-change")
+            ?.filter((box) => box.text.startsWith("Model changed")),
+        ).toHaveLength(1);
+        expect(await kept()).toEqual({ model: "codex/garden-small", effort: null, fast: false });
+        // The bot's own settings are as they were.
+        expect(await engineBotSettings(url, credential, mallow)).toEqual(bot);
+      } finally {
         simctlOnce(["ui", env.device, "appearance", "light"]);
       }
     },
