@@ -3,6 +3,7 @@
 // setting, so the sender sits behind TLS on loopback, as it would behind a proxy, with a
 // certificate made for this run that Node is told to trust; fetch refuses it before that.
 import { execFileSync } from "node:child_process";
+import { createDecipheriv, createECDH, hkdfSync, randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
@@ -90,7 +91,7 @@ async function command(peer: Peer, kind: string, payload: Frame): Promise<string
 }
 
 describe("the engine through the push sender", () => {
-  it("notifies a closed phone at the stand-in APNs with the bot's name, the sentence and the ids", async () => {
+  it("F-697: notifies a closed phone at the stand-in APNs with the sentence, the ids and the brief only the phone opens", async () => {
     const dir = tempDir("push-sender-engine-");
     const apnsStandIn = await standInApns();
     onTestFinished(() => apnsStandIn.close());
@@ -149,7 +150,17 @@ describe("the engine through the push sender", () => {
       pair: { code: value.code, name: "Phone" },
     });
     expect(await phone.next()).toMatchObject({ t: "welcome" });
-    expect(await ask(phone, "call", "device.push.set", { address })).toMatchObject({ ok: true });
+    // The phone's key pair, made for this run.
+    const own = createECDH("prime256v1");
+    own.generateKeys();
+    const auth = randomBytes(16);
+    const key = {
+      p256dh: own.getPublicKey().toString("base64url"),
+      auth: auth.toString("base64url"),
+    };
+    expect(await ask(phone, "call", "device.push.set", { address, key })).toMatchObject({
+      ok: true,
+    });
     phone.socket.close();
     await phone.closed;
     await vi.waitFor(async () => {
@@ -163,12 +174,24 @@ describe("the engine through the push sender", () => {
       token: TOKEN,
       headers: { "apns-topic": "dev.clawtrate.mobile", "apns-push-type": "alert" },
       payload: {
-        aps: { alert: { title: "Ada", body: "Finished." } },
+        aps: { alert: { body: "Finished." }, "mutable-content": 1 },
         engineId: engine.engineId,
         botId,
         taskId,
         kind: "finished",
       },
     });
+    // RFC 8291's receiving side, as the phone's extension opens it.
+    const body = Buffer.from(String(apnsStandIn.pushed[0]!.payload.brief), "base64url");
+    const [salt, theirs, record] = [body.subarray(0, 16), body.subarray(21, 86), body.subarray(86)];
+    const info = Buffer.concat([Buffer.from("WebPush: info\0"), own.getPublicKey(), theirs]);
+    const ikm = Buffer.from(hkdfSync("sha256", own.computeSecret(theirs), auth, info, 32));
+    const derive = (label: string, length: number) =>
+      Buffer.from(hkdfSync("sha256", ikm, salt, `Content-Encoding: ${label}\0`, length));
+    const decipher = createDecipheriv("aes-128-gcm", derive("aes128gcm", 16), derive("nonce", 12));
+    decipher.setAuthTag(record.subarray(-16));
+    const opened = Buffer.concat([decipher.update(record.subarray(0, -16)), decipher.final()]);
+    expect(opened.toString("utf8")).toBe("Done\u0002");
+    expect(JSON.stringify(apnsStandIn.pushed[0])).not.toContain("Ada");
   });
 });

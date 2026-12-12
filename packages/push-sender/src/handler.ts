@@ -1,8 +1,8 @@
 // The sender, free of any one host: a fetch-style handler over a store and an APNs client.
 // `POST /register` turns a phone's APNs token into a push address; `POST /` takes the engine's
 // body for an address and sends the alert. It logs fixed lines and statuses alone: never a body, a
-// name, a token or an address.
-import { NOTICE_WORDS, noticeName } from "@clawtrate/core";
+// token or an address.
+import { NOTICE_WORDS } from "@clawtrate/core";
 import type { Apns } from "./apns.ts";
 import type { ApnsEnvironment, Store } from "./store.ts";
 
@@ -14,6 +14,8 @@ export type PushKind = keyof typeof PUSH_WORDS;
 export const MAX_BODY_BYTES = 4096;
 /** The longest id the engine's body may carry, for each of `engineId`, `botId` and `taskId`. */
 export const MAX_ID_CHARS = 256;
+/** The longest brief, sealed and base64url, the engine sends. Its own are under 800. */
+export const MAX_BRIEF_CHARS = 1024;
 /** The longest address the engine keeps. */
 export const MAX_ADDRESS_CHARS = 512;
 /** An APNs device token, hex. Apple's are 64 characters today and may grow. */
@@ -88,27 +90,25 @@ const answer = (status: number, body?: object): Response =>
     : Response.json(body, { status, headers: { "cache-control": "no-store" } });
 
 /**
- * What APNs is sent for one moment: option A's alert, titled with the bot's name, and the ids the
- * phone opens the task with. Option B's ciphertext will go beside them, with the alert kept as its
- * fallback.
+ * What APNs is sent for one moment: option A's sentence, the ids the phone opens the task with, and
+ * the brief as the engine sealed it. `mutable-content` lets the phone's extension name the bot and
+ * open the brief; when it fails or runs out of time, iOS shows the sentence.
  */
 export function apnsPayload(moment: {
   kind: PushKind;
   engineId: string;
   botId: string;
   taskId: string;
-  botName: string;
+  brief?: string;
 }): object {
-  const { kind, engineId, botId, taskId, botName } = moment;
+  const { kind, engineId, botId, taskId, brief } = moment;
   return {
-    aps: {
-      alert: { title: noticeName(botName) ?? "Clawtrate", body: PUSH_WORDS[kind] },
-      sound: "default",
-    },
+    aps: { alert: { body: PUSH_WORDS[kind] }, sound: "default", "mutable-content": 1 },
     engineId,
     botId,
     taskId,
     kind,
+    ...(brief !== undefined && { brief }),
   };
 }
 
@@ -144,7 +144,7 @@ export function createHandler(options: HandlerOptions): Handler {
 
   const push = async (request: Request): Promise<Response> => {
     const body = await readJson(request);
-    const { address, kind, engineId, botId, taskId, botName } = body ?? {};
+    const { address, kind, engineId, botId, taskId, brief } = body ?? {};
     if (
       !printable(address, MAX_ADDRESS_CHARS) ||
       typeof kind !== "string" ||
@@ -152,7 +152,10 @@ export function createHandler(options: HandlerOptions): Handler {
       !printable(engineId, MAX_ID_CHARS) ||
       !printable(botId, MAX_ID_CHARS) ||
       !printable(taskId, MAX_ID_CHARS) ||
-      typeof botName !== "string"
+      (brief !== undefined &&
+        (typeof brief !== "string" ||
+          brief.length > MAX_BRIEF_CHARS ||
+          !/^[A-Za-z0-9_-]+$/.test(brief)))
     ) {
       return answer(400);
     }
@@ -162,7 +165,13 @@ export function createHandler(options: HandlerOptions): Handler {
     const sent = await apns.send(
       device.token,
       device.environment,
-      apnsPayload({ kind: kind as PushKind, engineId, botId, taskId, botName }),
+      apnsPayload({
+        kind: kind as PushKind,
+        engineId,
+        botId,
+        taskId,
+        ...(brief !== undefined && { brief }),
+      }),
     );
     if (sent.status === 200) return answer(200);
     if (sent.status === 410 || (sent.status === 400 && sent.reason === "BadDeviceToken")) {
