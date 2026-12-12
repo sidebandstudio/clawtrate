@@ -47,7 +47,9 @@ export function paced() {
     clock: { sleep: () => new Promise<void>((go) => waiting.push(go)) },
     /** Let the turn go on from the pause it waits at, once it has reached one. */
     async next() {
-      await until(() => waiting.length > 0);
+      await until(() => waiting.length > 0).catch(() => {
+        throw new Error("the turn reached no pause to go on from");
+      });
       waiting.shift()!();
     },
   };

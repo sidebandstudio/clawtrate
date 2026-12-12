@@ -181,6 +181,23 @@ const TURN: ScriptStep[] = [
   { type: "say", pieces: [REPLY] },
   PAUSE,
 ];
+/** The turn's action `id` is shown, with `status` when given. */
+const ran = (id: string, status?: string) => (transcript: Transcript) =>
+  transcript.runs
+    .at(-1)
+    ?.steps.some(
+      (each) => each.toolCallId === id && (status === undefined || each.status === status),
+    ) === true;
+/** The turn's reply says `text`, live or as its message. */
+const said = (text: string) => (transcript: Transcript) =>
+  transcript.runs.at(-1)?.text === text ||
+  transcript.items.some(
+    (item) =>
+      item.role === "assistant" &&
+      item.blocks.some((block) => block.kind === "text" && block.text === text),
+  );
+/** The turn ended. */
+const ended = (transcript: Transcript) => transcript.runs.at(-1)?.state === "completed";
 /** An earlier turn, answered whole, so the chat has something to scroll. */
 const EARLIER: ScriptStep[] = [{ type: "say", pieces: ["Hi."] }];
 
@@ -267,12 +284,11 @@ async function opened(
       );
       await sleep(20);
     });
-  /** The turn goes on to its next pause, or to its end. */
-  const step = () =>
+  /** The turn goes on to its next pause, or to its end, until the phone shows its last event. */
+  const step = (shown: (transcript: Transcript) => boolean) =>
     act(async () => {
-      const before = transcript();
       await pace.next();
-      await until(() => transcript() !== before);
+      await until(() => shown(transcript()));
       await sleep(20);
     });
   if (options.start !== false) await start();
@@ -314,13 +330,16 @@ async function lay(
 const CREDENTIAL = "device-token-7f3a9c2e5b8d1f4a6c0e9b7d3a5f8c1e2b4d6f8a0c";
 
 describe("#55: the status line while a bot works", () => {
-  it("F-081 F-083 F-085: right after a send, before the engine's agent says anything, the line shows the bot's avatar thinking and the phrase Thinking, with no bot name in front", async () => {
-    const { chat, renderer } = await opened({ start: false });
+  it("F-081 F-083 F-085: once the engine has the send, before its agent says anything, the line shows the bot's avatar thinking and the phrase Thinking, with no bot name in front", async () => {
+    const { chat, renderer, transcript } = await opened({ start: false });
     expect(all(renderer, "running")).toHaveLength(0);
     await act(async () => one(renderer, "composer-field").props.onChangeText(ASK));
     await act(async () => one(renderer, "send").props.onPress({ nativeEvent: {} }));
-    await act(() => until(() => chat.me.client.state.transcripts[chat.key]!.runs.length === 1));
+    // The engine's run of the message, its turn waiting at its first pause: nothing said yet.
+    await act(() => until(() => transcript().runs[0]?.state === "running"));
     expect(chat.sent("message.send")).toHaveLength(1);
+    expect(transcript().runs[0]!.steps).toEqual([]);
+    expect(transcript().runs[0]!.text).toBe("");
     expect(textOf(one(renderer, "running-text"))).toBe("Thinking");
     expect(avatarOf(renderer).props).toMatchObject({ bot: BOT, size: 28, state: "thinking" });
     expect(one(renderer, "running").props.accessibilityLabel).toBe("Otto, thinking.");
@@ -333,15 +352,15 @@ describe("#55: the status line while a bot works", () => {
       return statusLineFor(activeRun(t)!, t, { connected: true, interactive: true }).phrase;
     };
     expect(textOf(one(renderer, "running-text"))).toBe("Thinking");
-    await step();
+    await step(ran("c1", "running"));
     expect(textOf(one(renderer, "running-text"))).toBe(desktop());
     expect(desktop()).not.toBe("Thinking");
     expect(avatarOf(renderer).props.state).toBe("working");
-    await step();
+    await step((t) => ran("c1", "done")(t) && said(REPLY)(t));
     // A bubble came, and the card's command ended: the line stays, at the end.
     expect(all(renderer, "running")).toHaveLength(1);
     expect(all(renderer, "turn-bot").length).toBeGreaterThan(0);
-    await step();
+    await step(ended);
     await act(async () => until(() => activeRun(transcript()) === undefined));
     expect(all(renderer, "running")).toHaveLength(0);
   });
@@ -362,7 +381,7 @@ describe("#55: the status line while a bot works", () => {
   it("F-087 F-662: the status button opens the actions in place and keeps VoiceOver focus", async () => {
     const { renderer, step } = await opened();
     expect(one(renderer, "running").props.accessibilityRole).toBeUndefined();
-    await step();
+    await step(ran("c1", "running"));
     const line = () => one(renderer, "running");
     expect(line().props.accessibilityRole).toBe("button");
     expect(line().props.accessibilityLabel).toMatch(/^Otto, working: .+\.$/);
@@ -390,7 +409,7 @@ describe("#55: the status line while a bot works", () => {
     });
     await act(async () => secrets.learn("connection", JSON.stringify({ token: CREDENTIAL })));
     await start();
-    await step();
+    await step(ran("s1"));
     const phrase = textOf(one(renderer, "running-text"));
     expect(phrase).toMatch(/^Searching the web for /);
     const label = one(renderer, "running").props.accessibilityLabel as string;
@@ -414,7 +433,7 @@ describe("#55: the status line while a bot works", () => {
     });
     // The run started after the chat opened.
     expect(native.announced).toEqual(["Otto is working"]);
-    await step();
+    await step((t) => ran("c2", "running")(t) && said("It is full.")(t));
     expect(native.announced).toEqual(["Otto is working"]);
     // The line is one element, by its name.
     expect(one(renderer, "running").props.accessibilityLabel).toMatch(/^Otto, working: /);
@@ -422,7 +441,7 @@ describe("#55: the status line while a bot works", () => {
     const other = await draw();
     expect(all(other, "running")).toHaveLength(1);
     expect(native.announced).toEqual(["Otto is working"]);
-    await step();
+    await step(ended);
     await act(async () => until(() => native.announced.length > 1));
     await act(() => sleep(20));
     // Said once by each chat open on it.
@@ -467,7 +486,7 @@ describe("#55: the status line while a bot works", () => {
       };
       checkButton("Jump to latest", "Jump to latest");
       await start();
-      await step();
+      await step(ran("search"));
       const phrase = textOf(one(renderer, "running-text"));
       expect(phrase).toBe(`Searching the web for "${query}"`);
       const live = checkButton(phrase, `${phrase}. Jump to latest`);
