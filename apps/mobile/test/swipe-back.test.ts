@@ -688,7 +688,7 @@ it("F-242: profile swipe returns to the header or the held bot's Home row", asyn
   expect(host(renderer.root, "BotTasks")).toHaveLength(1);
 });
 
-describe("F-207 F-405: a tapped notification", () => {
+describe("F-207: a tapped notification", () => {
   const engineId = "engine-1";
   const tap: Tap = { engineId, botId: bot.id, taskId: first.key };
   /** The engine said welcome and listed its tasks. */

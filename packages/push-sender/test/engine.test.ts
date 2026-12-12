@@ -94,7 +94,7 @@ const MESSAGE = "Tidy the shed by the roses";
 const REPLY = "The shed is tidy";
 
 describe("the engine through the push sender", () => {
-  it("F-207 F-405: notifies a closed phone at the stand-in APNs with the bot's name, the sentence and the ids that open the task, and no words of the task", async () => {
+  it("F-207: notifies a closed phone at the stand-in APNs with the bot's name, the sentence and the ids that open the task, and no words of the task", async () => {
     const dir = tempDir("push-sender-engine-");
     const apnsStandIn = await standInApns();
     onTestFinished(() => apnsStandIn.close());

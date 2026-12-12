@@ -5503,7 +5503,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-207 F-405: on iPhone, a tapped notification opens its task at the waiting approval, and one from another engine or for a task that's gone opens Home",
+    "on the engine: F-207: on iPhone, a tapped notification opens its task at the waiting approval, and one from another engine or for a task that's gone opens Home",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;

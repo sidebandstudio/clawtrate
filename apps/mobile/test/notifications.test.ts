@@ -440,7 +440,7 @@ describe("in the background", () => {
   });
 });
 
-describe("F-207 F-405: a tapped notification", () => {
+describe("F-207: a tapped notification", () => {
   it("opens the task its ids name once this engine is back and lists it, and Home for another engine or a task that's gone", async () => {
     host.push = { sender: sender.url, system };
     host.permission = "granted";
