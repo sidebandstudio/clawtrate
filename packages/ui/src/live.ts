@@ -697,6 +697,25 @@ export function earlierPlace(
 }
 
 /**
+ * The first row after a run's message that starts another run, such as a routine's or another
+ * bot's message queued behind it, whatever that run's state (#2485): the run's live block ends
+ * above it, after the run's own rows. Null where none follows, the run's message is not on the
+ * page, or that row is not a message the conversation draws endings before.
+ */
+export function nextRunRow(
+  run: Run,
+  transcript: Pick<Transcript, "items" | "runs">,
+): string | null {
+  const at = transcript.items.findIndex((item) => item.id === run.anchorItemId);
+  if (at < 0) return null;
+  const starts = new Set(
+    transcript.runs.filter((each) => each !== run).map((each) => each.anchorItemId),
+  );
+  const next = transcript.items.slice(at + 1).find((item) => starts.has(item.id));
+  return next?.role === "user" ? next.id : null;
+}
+
+/**
  * Steers the gateway accepted into `run` that history does not hold yet, drawn as bubbles: the
  * run's ending is drawn under them, in the foot, until history holds them (#1244). A steer is the
  * run's while it is an alias of the run (through a rename, `queueAliases`), or once the gateway

@@ -13,14 +13,12 @@ import { join } from "node:path";
 import {
   AVATAR_BALL,
   AVATAR_COLORS,
-  contentText,
   choiceFromPicture,
   FAST_MODE_COST,
   noFastModeWords,
   SHELLFOLK_CREAM,
   avatarScene,
   avatarVariation,
-  botMainConversationKey,
   defaultAvatar,
   firstChoice,
   INTERACTIVE_SCOPES,
@@ -36,9 +34,8 @@ import {
   MAX_TEXT_BLOCK_CHARS,
   splitDrafts,
   parseSidebar,
+  parseThreadLinkMarkdown,
   SIDEBAR_PREF_KEY,
-  taskLinkMarkdown,
-  threadLinkHref,
   threadLinkMarkdown,
   THREAD_LINK_PREFIX,
   THREAD_LINK_WORDS,
@@ -230,10 +227,13 @@ import {
   engineLateReply,
   engineLink,
   engineMadeLines,
+  engineMessagedBot,
+  ENGINE_PASSED,
   ENGINE_MADE,
   ENGINE_RENAMED,
   enginePicture,
   engineReactions,
+  engineIdOf,
   engineRemoveBots,
   engineRemoveSubscription,
   engineRequests,
@@ -3680,132 +3680,6 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-670 F-671: on iPhone, a copied task link appears in chat and opens the task", async () => {
-    const destination = await gatewayTask("marlow", "Backup schedule");
-    const conversation = await gatewayTask("pip", "Links in chat");
-    const removed = await gatewayTask("marlow", "Old router setup");
-    await gatewayCall("sessions.delete", { key: removed.key, deleteTranscript: true });
-    const { deviceId: gatewayId } = await gatewayCall<{ deviceId: string }>(
-      "gateway.identity.get",
-      {},
-    );
-    const expected = taskLinkMarkdown(destination, gatewayId)!;
-    const gone = threadLinkMarkdown({ gateway: gatewayId, key: removed.key }, removed.title)!;
-    const elsewhere = threadLinkMarkdown(
-      { gateway: "f".repeat(64), key: destination.key },
-      "Trip plan",
-    )!;
-    const reply = threadLinkMarkdown({ gateway: gatewayId, key: destination.key }, "Backups")!;
-    const openChip = { id: "thread-link-open", text: lit(destination.title) };
-    const sentChip = { ...openChip, childOf: { id: "turn-user" } };
-    const latest = { id: "jump-to-latest" };
-    const taskRow = { id: `task-${lit(destination.key)}` };
-    const here = { id: "task-line", text: lit(conversation.title) };
-    const goneChip = {
-      id: "thread-link-gone",
-      text: lit(`${removed.title}, ${THREAD_LINK_WORDS.gone}`),
-    };
-    const otherChip = {
-      id: "thread-link-elsewhere",
-      text: lit(`Trip plan, ${THREAD_LINK_WORDS.elsewhere}`),
-    };
-    const front = await protectedFront(Number(new URL(env.gateway).port));
-    try {
-      await pairWritingPhone(front.url);
-      const bot = { id: "bot-marlow" };
-      const mainHref = threadLinkHref({
-        gateway: gatewayId,
-        key: botMainConversationKey("marlow", []),
-      });
-      setPasteboard("before copying the main task link", "Empty clipboard check");
-      await steps("thread-link-main-copy", [
-        waitFor({ id: "home" }, 120_000),
-        waitFor(bot),
-        { longPressOn: bot },
-        waitFor("Copy link", 10_000),
-        tap("Copy link"),
-        waitGone("Copy link", 10_000),
-      ]);
-      await until("the bot's main task link is on the pasteboard", async () =>
-        pasteboard().endsWith(`(${mainHref})`),
-      );
-      await steps("thread-link-copy-menu", [
-        ...openBotTasks("marlow"),
-        waitFor(taskRow),
-        { longPressOn: taskRow },
-        waitFor("Copy link", 10_000),
-      ]);
-      await shoot("thread-link-task-sheet");
-      setPasteboard("before copying the task link", "Empty clipboard check");
-      await steps("thread-link-copy", [tap("Copy link"), waitGone("Copy link", 10_000)]);
-      await until("the task's link is on the pasteboard", async () => pasteboard() === expected);
-      const field = { id: "composer-field" };
-      const recipient = { id: `task-${lit(conversation.key)}` };
-      await steps("thread-link-send", [
-        ...backToBots(),
-        waitFor({ id: "bot-pip" }),
-        ...openBotTasks("pip"),
-        waitFor(recipient),
-        tap(recipient),
-        waitFor(field),
-        tap(field),
-        still,
-        {
-          repeat: {
-            times: 4,
-            while: { notVisible: "Paste" },
-            commands: [{ longPressOn: field }, still],
-          },
-        },
-        waitFor("Paste", 15_000),
-        tap("Paste"),
-        waitFor({ ...field, text: `.*${lit(THREAD_LINK_PREFIX)}.*` }, 15_000),
-        tap({ id: "send" }),
-        waitFor(openChip, 90_000),
-        waitGone({ id: "outgoing" }, 90_000),
-      ]);
-      await until("the copied link was saved as message text", async () => {
-        const history = await gatewayCall<{
-          messages?: Array<{ role?: string; content: unknown }>;
-        }>("chat.history", { sessionKey: conversation.key, limit: 10 });
-        return history.messages?.some(
-          (message) => message.role === "user" && contentText(message.content) === expected,
-        );
-      });
-      // Reopen from the list so the transcript is clear of the keyboard in either phone form.
-      await steps("thread-link-return-to-sent-message", [
-        tap({ id: "back" }),
-        waitFor(recipient),
-        tap(recipient),
-        { runFlow: { when: { notVisible: sentChip }, commands: [scrollTo(sentChip, "UP")] } },
-        waitFor(sentChip),
-      ]);
-      await shoot("thread-link-sent");
-      await inject(conversation.key, `${reply}\n\n${gone}\n\n${elsewhere}`);
-      await steps("thread-link-reply", [
-        { runFlow: { when: { visible: latest }, commands: [tap(latest), waitGone(latest)] } },
-        waitFor(goneChip),
-        see(otherChip),
-        tap(goneChip),
-        tap(otherChip),
-        see(here),
-      ]);
-      await shoot("thread-link-reply");
-      await steps("thread-link-open", [
-        { runFlow: { when: { notVisible: sentChip }, commands: [scrollTo(sentChip, "UP")] } },
-        tap(sentChip),
-        waitFor({ id: "task-line", text: lit(destination.title) }),
-      ]);
-    } finally {
-      await front.close();
-      await Promise.all(
-        [destination, conversation].map(({ key }) =>
-          gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {}),
-        ),
-      );
-    }
-  });
-
   it("F-648: on iPhone, Regenerate name replaces a task's name", async () => {
     const isIPhoneSE = process.env.CLAWTRATE_IOS_DEVICE_TYPE === "iPhone SE (3rd generation)";
     type Provider = { models: Record<string, unknown>[] };
@@ -3989,7 +3863,7 @@ describe("the iOS app", () => {
     },
   );
 
-  it("F-119 F-121 F-122 F-123 F-124 F-125 F-440: on iPhone, a Messaged card opens to the exchange and collapses in place; touch and hold copies the message, and after reopening, Back from the recipient's task or its deletion returns to the open card", async ({
+  it("F-119 F-121 F-122 F-123 F-124 F-440: on iPhone, a Messaged card opens to the exchange and collapses in place; touch and hold copies the message, and after reopening, Back from the recipient's task or its deletion returns to the open card", async ({
     annotate,
   }) => {
     await firstRun("pip", annotate);
@@ -4131,6 +4005,114 @@ describe("the iOS app", () => {
         await gatewayCall("sessions.delete", { key: each, deleteTranscript: true }).catch(() => {});
     }
   });
+
+  it(
+    "on the engine: F-125 F-440: on iPhone, another bot's message shows in the task it started as Message from that bot, never as yours, opens to the message and collapses in place, and touch and hold copies it",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const names = ["Dunnock", "Plover"];
+      onTestFinished(() => engineRemoveBots(url, credential, names));
+      const [dunnock, plover] = await engineBots(url, credential, names);
+      // Dunnock's agent messages Plover with the engine's `message_bot`, which starts Plover's task.
+      const sent = await engineMessagedBot(url, credential, dunnock!, "Plover");
+      // The engine's record: the message is Dunnock's, from the task whose turn sent it, and not
+      // the person's.
+      expect(sent.received).toEqual([
+        { text: ENGINE_PASSED, senderId: dunnock, fromTask: sent.key, sender: "bot" },
+      ]);
+      const [first, second] = ENGINE_PASSED.split("\n") as [string, string];
+      const task = { id: `task-${lit(sent.there)}` };
+      // Its run here has ended: the state the row says after the first line.
+      const card = {
+        id: "messaged-toggle",
+        text: lit(`Message from Dunnock: ${first} Completed.`),
+      };
+      const body = { id: "messaged-body" };
+      const sentText = { id: "messaged-sent", text: `(?s)${lit(first)}.*${lit(second)}` };
+      const who = { id: "messaged-who", text: "Message from.*Dunnock" };
+      const open = (largest = false): Step[] => [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${plover}` }, 60_000),
+        ...openBotTasks(plover!),
+        waitFor(task, 60_000),
+        tap(task),
+        waitFor({ id: "transcript" }, 60_000),
+        // At the largest size the chat opens on its first lines, with the row below them, and the
+        // whole row is taller than the room under the header: from the chat's end, its sender's
+        // line is scrolled to.
+        ...(largest
+          ? [
+              { tapOn: { id: "jump-to-latest", optional: true } },
+              waitGone({ id: "jump-to-latest" }, 20_000),
+              scrollTo(who, "UP", TRANSCRIPT_SCROLL_MS),
+              // A slow, short drag up, so "Jump to latest" doesn't cover the sender's name.
+              { swipe: { start: "50%,60%", end: "50%,40%", duration: 1_000 } },
+              still,
+              see(who),
+            ]
+          : [waitFor(card, 60_000)]),
+        still,
+      ];
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-message-from", [
+          ...open(),
+          see(who),
+          see({ id: "messaged-first", text: lit(first) }),
+          notSee(body),
+          // The chat is showing: the bot's reply to the message is there, and the message is no
+          // bubble of the person's.
+          see(lit(ENGINE_REPLY)),
+          notSee({ id: "turn-user" }),
+          notSee({ text: `(?s).*${lit(second)}.*` }),
+        ]);
+        const closed = await layout();
+        const box = (shown: Awaited<ReturnType<typeof layout>>) => {
+          const found = shown.get(card.id)?.[0];
+          expect(found, card.id).toBeDefined();
+          return found!;
+        };
+        await shoot("engine-message-from", "dark");
+        // F-440: a placeholder, read back first, makes a Copy that did nothing fail the check.
+        setPasteboard("engine-message-from-hold", "Clawtrate engine check: before Copy message");
+        await steps("engine-message-from-hold", [
+          { longPressOn: card },
+          waitFor("Copy message", 10_000),
+          see("Copy raw"),
+          tap("Copy message"),
+          waitGone("Copy message", 10_000),
+        ]);
+        expect(pasteboard()).toBe(ENGINE_PASSED);
+        await steps("engine-message-from-open", [
+          tap(card),
+          waitFor(body, 10_000),
+          see(sentText),
+          see({ id: "messaged-note", text: lit("This run has finished.") }),
+          still,
+        ]);
+        await shoot("engine-message-from-open", "dark");
+        await steps("engine-message-from-reclose", [
+          tap(card),
+          waitGone(body, 10_000),
+          notSee(sentText),
+          see(card),
+          still,
+        ]);
+        expect(box(await layout())).toEqual(box(closed));
+        textSize("accessibility-extra-extra-extra-large");
+        launch({ engine: true });
+        await steps("engine-message-from-ax5", [...open(true), notSee({ id: "turn-user" })]);
+        await shoot("engine-message-from-ax5", "dark");
+      } finally {
+        textSize("large");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
 
   const dismissKeyboard = {
     swipe: { from: { id: "transcript" }, direction: "UP", duration: 400 },
@@ -7895,6 +7877,9 @@ describe("the iOS app", () => {
             waitFor({ id: `bot-tasks-${ada}` }, 20_000),
             tap({ id: "bot-name", text: "Ada" }),
             waitFor({ id: "bot-profile" }, 20_000),
+            // Below "What it's for" at the largest text size, so the row is scrolled to first; its
+            // value reads "Not reported" until the bot's settings arrive, so it is waited for there.
+            scrollTo({ id: "profile-model-value" }, "DOWN", SETTINGS_SCROLL_MS),
             waitFor({ id: "profile-model-value", text: lit("Codex's default") }, 30_000),
             scrollTo(fast, "DOWN", SETTINGS_SCROLL_MS),
             still,
@@ -7971,6 +7956,8 @@ describe("the iOS app", () => {
           await steps(`engine-profile-routines-${tag}`, [
             // To the profile's top: a row just under the header counts as in view but isn't pressable.
             ...profileTop,
+            // At the largest text size "What it's for" pushes the row below the screen.
+            scrollTo({ id: "profile-routines" }, "DOWN", SETTINGS_SCROLL_MS),
             // A tap while the long scroll still settles only stops it: tapped again, as a person would.
             ...tapUntilShown(
               { id: "profile-routines" },
@@ -8528,6 +8515,142 @@ describe("the iOS app", () => {
         // The profile shows a name the engine has committed: it keeps it already.
         expect(await engineBotName(url, credential, angelica)).toBe("Marjoram");
         await shoot("engine-rename-saved", "dark");
+      } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
+    "on the engine: F-670 F-671: on iPhone, a copied task link appears in chat and opens the task, and a link to a task that is gone or on another engine says so",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Lungwort", "Borage"]));
+      const [lungwort] = await engineBots(url, credential, ["Lungwort"]);
+      // The chat the link goes to notes each message down and ends its turn: nothing waits.
+      const [borage] = await engineBots(url, credential, ["Borage"], ENGINE_NOTER);
+      const destination = "Backup schedule";
+      const key = await engineTask(url, credential, lungwort!, "Plan the backups", destination);
+      // Sent in Borage's empty main chat, the pasted link is its first message: the one a chip's
+      // `childOf: turn-user` finds, apart from the noter's reply, which says the link back.
+      const borageMain = (await engineTasks(url, credential, borage!)).find((task) => task.isMain)!;
+      const conversation = borageMain.key;
+      const engineId = await engineIdOf(url, credential);
+      const removed = await engineTask(url, credential, lungwort!, "Reset it", "Old router setup");
+      await engineCommand(url, credential, "task.delete", { taskId: removed });
+      const main = (await engineTasks(url, credential, lungwort!)).find((task) => task.isMain)!;
+      const row = { id: `task-${key}` };
+      const field = { id: "composer-field" };
+      const openChip = { id: "thread-link-open", text: lit(destination) };
+      const sentChip = { ...openChip, childOf: { id: "turn-user" } };
+      const goneChip = {
+        id: "thread-link-gone",
+        text: lit(`Old router setup, ${THREAD_LINK_WORDS.gone}`),
+      };
+      // Its words are left out: on the engine the phone still says the gateway's.
+      const otherChip = { id: "thread-link-elsewhere", text: `${lit("Trip plan")}, .*` };
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        // The bot's main chat, from Home.
+        setPasteboard("before copying the main task link", "Empty clipboard check");
+        await steps("engine-link-main-copy", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `bot-${lungwort}` }, 60_000),
+          { longPressOn: { id: `bot-${lungwort}` } },
+          waitFor("Copy link", 10_000),
+          tap("Copy link"),
+          waitGone("Copy link", 10_000),
+        ]);
+        const mainLink = await until("the main task's link on the pasteboard", async () =>
+          parseThreadLinkMarkdown(pasteboard()),
+        );
+        expect(mainLink.link).toEqual({ gateway: engineId, key: main.key });
+        // A task's, from its row.
+        await steps("engine-link-copy-menu", [
+          ...openBotTasks(lungwort!),
+          waitFor(row, 60_000),
+          { longPressOn: row },
+          waitFor("Copy link", 10_000),
+        ]);
+        await shoot("engine-link-task-sheet", "dark");
+        setPasteboard("before copying the task link", "Empty clipboard check");
+        await steps("engine-link-copy", [tap("Copy link"), waitGone("Copy link", 10_000)]);
+        const expected = threadLinkMarkdown({ gateway: engineId, key }, destination)!;
+        await until("the task's link on the pasteboard", async () => pasteboard() === expected);
+        await steps("engine-link-send", [
+          ...backToBots(),
+          waitFor({ id: `bot-${borage}` }, 60_000),
+          tap({ id: `bot-${borage}` }),
+          waitFor(field, 60_000),
+          tap(field),
+          still,
+          {
+            repeat: {
+              times: 4,
+              while: { notVisible: "Paste" },
+              commands: [{ longPressOn: field }, still],
+            },
+          },
+          waitFor("Paste", 15_000),
+          tap("Paste"),
+          waitFor({ ...field, text: `.*${lit(THREAD_LINK_PREFIX)}.*` }, 15_000),
+          tap({ id: "send" }),
+          waitFor(sentChip, 90_000),
+          waitGone({ id: "outgoing" }, 90_000),
+        ]);
+        // The engine keeps the link as the message's words.
+        await until("the copied link saved as the message", async () =>
+          (await engineSent(url, credential, conversation)).some(
+            (message) => message.text === expected,
+          ),
+        );
+        await shoot("engine-link-sent", "dark");
+        // The pasted chip opens the task, while it is the chat's one link a person sent.
+        await steps("engine-link-open", [
+          tap(sentChip),
+          waitFor({ id: "task-line", text: lit(destination) }, 30_000),
+        ]);
+        // Links sent from the owner's other device: one to the task deleted, one on another engine,
+        // and the destination's under an older title, last, so the noter's reply says it back too.
+        const gone = threadLinkMarkdown({ gateway: engineId, key: removed }, "Old router setup")!;
+        const elsewhere = threadLinkMarkdown({ gateway: "f".repeat(64), key }, "Trip plan")!;
+        const older = threadLinkMarkdown({ gateway: engineId, key }, "Backups")!;
+        await engineSend(url, credential, conversation, `${gone}\n\n${elsewhere}\n\n${older}`);
+        launch({ engine: true });
+        await steps("engine-link-others", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `bot-${borage}` }, 60_000),
+          tap({ id: `bot-${borage}` }),
+          waitFor(field, 60_000),
+          {
+            runFlow: {
+              when: { visible: { id: "jump-to-latest" } },
+              commands: [tap({ id: "jump-to-latest" })],
+            },
+          },
+          waitFor(goneChip, 60_000),
+          see(otherChip),
+          tap(goneChip),
+          tap(otherChip),
+          // Neither opens anything: once the screen settles, the chat is still Borage's.
+          still,
+          see(goneChip),
+          notSee({ id: "task-line", text: lit(destination) }),
+        ]);
+        // The link written "Backups" shows the task's current title, in the message and the reply.
+        await until("the older link under the current title, twice", async () =>
+          ((await layout()).get("thread-link-open") ?? []).filter(
+            ({ text }) => text === destination,
+          ).length >= 2
+            ? true
+            : null,
+        );
+        await steps("engine-link-current-title", [notSee({ text: ".*Backups.*" })]);
+        await shoot("engine-link-others", "dark");
       } finally {
         simctlOnce(["ui", env.device, "appearance", "light"]);
       }
