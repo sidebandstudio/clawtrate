@@ -246,7 +246,7 @@ describe("Task details", () => {
           (node.type as unknown) === "Pressable" &&
           String(node.props.accessibilityLabel).startsWith("Sort: "),
       );
-      await act(async () => sort.props.onPress());
+      await act(async () => sort.props.onPress({ nativeEvent: {} }));
       const sheet = sheets.at(-1)!;
       expect(sheet.options).toEqual(["Name", "Modified, newest first", "Cancel"]);
       await act(async () => sheet.choose(sheet.options.indexOf(option)));
