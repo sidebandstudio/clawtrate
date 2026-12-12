@@ -164,6 +164,8 @@ type GatewayOptions = {
   main?: boolean;
   /** More of Otto's tasks, older than Disk space. */
   ottoTasks?: number;
+  /** Otto's job, the label beside its name. */
+  ottoJob?: string;
 };
 
 /**
@@ -182,7 +184,7 @@ function prefsGateway(options: GatewayOptions = {}) {
     agents: [
       { id: "main", identity: { name: "Juniper" } },
       ...(options.extras ?? []).map((id) => ({ id })),
-      { id: "otto", identity: { name: "Otto" } },
+      { id: "otto", identity: { name: "Otto", theme: options.ottoJob } },
       { id: "pip", identity: { name: "Pip" } },
     ],
   });
@@ -526,6 +528,40 @@ it("F-017: the bot name leads its preview and time on Home", async () => {
   expect(all(drawn, "bot-time-otto")).toHaveLength(0);
   expect(one(drawn, "bot-name-otto").children).toEqual(["Otto"]);
   expect(row.props.accessibilityLabel).toContain(words);
+});
+
+it("F-017: a bot's job shows beside its name on Home only when it fits whole", async () => {
+  const JOB = { long: "Keeps the media box tidy and its backups running", short: "Backups" };
+  const layout = (width: number) => ({ nativeEvent: { layout: { width } } });
+  /** Home at 200 points with Otto's name 36 wide, its time 34, and its job as wide as `jobWidth`. */
+  const drawAt = async (job: string, jobWidth: number) => {
+    const { client } = await phone({ ottoJob: job });
+    const drawn = await draw(client);
+    const line = one(drawn, "bot-otto").find(
+      (node) => String(node.type) === "View" && typeof node.props.onLayout === "function",
+    );
+    await act(async () => line.props.onLayout(layout(200)));
+    const measured = line.findAll(
+      (node) => String(node.type) === "Text" && typeof node.props.onLayout === "function",
+    );
+    // The name, the time, the job, and the job cut to its first letter where a row may shorten it.
+    const widths = [36, 34, jobWidth, 20];
+    await act(async () => measured.forEach((node, i) => node.props.onLayout(layout(widths[i]!))));
+    return drawn;
+  };
+  // 114 points are left for the job's pill, 16 of them its padding.
+  const long = await drawAt(JOB.long, 140);
+  expect(all(long, "bot-label-otto")).toHaveLength(0);
+  expect(one(long, "bot-name-otto").children).toEqual(["Otto"]);
+  expect(one(long, "bot-time-otto").props.style[1]).toContainEqual({ marginLeft: "auto" });
+
+  const short = await drawAt(JOB.short, 40);
+  expect(one(short, "bot-label-otto").children).toEqual([JOB.short]);
+  let pill = one(short, "bot-label-otto");
+  while (String(pill.type) !== "View") pill = pill.parent!;
+  expect(pill.props.style[1]).toMatchObject({ width: 56 });
+  expect(one(short, "bot-name-otto").children).toEqual(["Otto"]);
+  expect(one(short, "bot-time-otto").props.style[1]).toContainEqual({ marginLeft: "auto" });
 });
 
 it("Home draws its main bot's creature on the centre line, and a row's as cropped", async () => {
