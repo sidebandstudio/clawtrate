@@ -221,7 +221,6 @@ import {
   typeInto,
   until,
   waitFor,
-  waitForLayout,
   waitGone,
   whereAre,
   withSetupCode,
@@ -270,6 +269,7 @@ import {
   ENGINE_RENAMED,
   enginePicture,
   engineReactions,
+  engineRemoveBots,
   engineRequests,
   engineSend,
   engineSendFiles,
@@ -1961,164 +1961,6 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-027: iPhone Home hides and restores bots while a hidden bot finishes its task", async ({
-    annotate,
-  }) => {
-    const { read, keep, other } = await arrangementDevice("Clawtrate hidden bot reader");
-    const before = await read();
-    const others = ["otto", "pip", MAIN_BOT];
-    const seeded = {
-      pins: [],
-      sections: [],
-      hidden: [],
-      order: ["marlow", ...others],
-      rev: (parseSidebar(before).rev ?? 0) + 1,
-    };
-    const front = await protectedFront(Number(new URL(env.gateway).port));
-    onTestFinished(() => front.close());
-    const { key } = await gatewayTask("marlow", "While hidden");
-    onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
-    const history = () =>
-      other.request<{
-        inFlightRun?: { runId: string } | null;
-        messages: Array<{ role: string; content: unknown }>;
-      }>("chat.history", { sessionKey: key, limit: 10 });
-    const expectKept = async (hidden: string[], rev: number) => {
-      const value = await until("the hidden bots on the reader's connection", async () => {
-        const prefs = await read();
-        return parseSidebar(prefs).rev === rev ? prefs : undefined;
-      });
-      expect(value).toEqual({ ...seeded, hidden, rev });
-    };
-    const row = (bot: string) => ({ id: `bot-${bot}` });
-    const botName = (bot: string) =>
-      bot === MAIN_BOT ? "Juniper" : `${bot[0]!.toUpperCase()}${bot.slice(1)}`;
-    // `ActionSheetIOS` calls back before iOS finishes closing the sheet, so the row leaves while
-    // iOS can still ignore touches on Home (#1974). Wait for the sheet to go first, and hold again
-    // as a person would if a hold doesn't open it.
-    const hide = (bot: string) => {
-      const name = botName(bot);
-      const open = holdUntilShown(row(bot), "Hide from sidebar", `Hold ${name}`);
-      return {
-        name,
-        open,
-        steps: [
-          ...open,
-          notSee("This device only"),
-          tap("Hide from sidebar"),
-          waitGone("Hide from sidebar"),
-          waitGone(row(bot)),
-        ],
-      };
-    };
-    const toggle = { id: "hidden-toggle" };
-    const unhide = { id: "unhide-marlow", text: "Unhide Marlow" };
-    const working = { ...row("marlow"), text: "Marlow, working, .*" };
-    const reply = "Here is a plain reply, streamed in small pieces with no reasoning first.";
-
-    await keep(seeded, before);
-    try {
-      await pairWritingPhone(front.url);
-      await steps("hidden-home", [
-        waitFor(row("marlow"), 120_000),
-        ...others.map((bot) => see(row(bot))),
-        notSee(toggle),
-      ]);
-      const release = holdStreamCompletion(key);
-      onTestFinished(release);
-      const runId = `hidden-${Date.now().toString(36)}`;
-      await gatewayCall("chat.send", { sessionKey: key, message: "#text", idempotencyKey: runId });
-      await until(
-        "Marlow's run before hiding",
-        async () => (await history()).inFlightRun?.runId === runId,
-      );
-      const hideMarlow = hide("marlow");
-      const folded = await steps("hidden-folded", [
-        waitFor(working, 90_000),
-        ...hideMarlow.steps,
-        waitFor({ ...toggle, text: "Hidden bots, 1" }),
-        notSee(unhide),
-      ]);
-      const marlowSheet = tapsTaken(
-        hideMarlow.open,
-        folded,
-        `${hideMarlow.name}'s sheet`,
-        "opened",
-      );
-      await annotate(marlowSheet.message, marlowSheet.type);
-      await expectKept(["marlow"], seeded.rev + 1);
-      await shoot("hidden-folded");
-      await steps("hidden-working", [tap(toggle), waitFor(working), see(unhide)]);
-      const at = await layout();
-      const box = (id: string) => {
-        const found = at.get(id)?.[0];
-        expect(found, id).toBeDefined();
-        return found!;
-      };
-      for (const bot of others) expect(box(row(bot).id).y2).toBeLessThanOrEqual(box(toggle.id).y1);
-      expect(box(toggle.id).y2).toBeLessThanOrEqual(box(row("marlow").id).y1);
-      expect((await history()).inFlightRun?.runId).toBe(runId);
-      await shoot("hidden-working");
-      release();
-      await until(
-        "the same hidden task's finished reply",
-        async () => {
-          const saved = await history();
-          return (
-            !saved.inFlightRun &&
-            saved.messages.some((m) => m.role === "assistant" && contentText(m.content) === reply)
-          );
-        },
-        90_000,
-      );
-      await steps("hidden-reply", [
-        waitFor({ id: "bot-preview-marlow", text: lit(reply) }, 90_000),
-        notSee(working),
-        see(unhide),
-      ]);
-      await expectKept(["marlow"], seeded.rev + 1);
-      await shoot("hidden-reply");
-      await annotate(
-        `A separate operator read run ${runId} on ${key} before Hide and while hidden, then read its completed assistant reply while the same hidden preference revision was still stored.`,
-        "notice",
-      );
-
-      const hides = others.map(hide);
-      const allFolded = await steps("hidden-all-folded", [
-        tap(toggle),
-        waitGone(unhide),
-        notSee(row("marlow")),
-        ...hides.flatMap((each) => each.steps),
-        waitFor({ ...toggle, text: "Show hidden bots, 4" }),
-        ...seeded.order.map((bot) => notSee(row(bot))),
-      ]);
-      for (const each of hides) {
-        const opened = tapsTaken(each.open, allFolded, `${each.name}'s sheet`, "opened");
-        await annotate(opened.message, opened.type);
-      }
-      await expectKept(seeded.order, seeded.rev + 4);
-      await shoot("hidden-all-folded");
-      await steps("hidden-all-open", [
-        tap(toggle),
-        waitFor({ ...toggle, text: "Hidden bots, 4" }),
-        ...seeded.order.map((bot) => see({ id: `unhide-${bot}` })),
-      ]);
-      await shoot("hidden-all-open");
-      await steps("hidden-restored", [
-        tap(unhide),
-        waitGone(unhide),
-        tap(toggle),
-        waitFor(row("marlow")),
-        see({ ...toggle, text: "Hidden bots, 3" }),
-        ...others.map((bot) => notSee(row(bot))),
-      ]);
-      await expectKept(others, seeded.rev + 5);
-      await shoot("hidden-restored");
-    } finally {
-      await keep(before, await read());
-    }
-  });
-
   it("F-014: iPhone Home saves Pin and Unpin and reads back a pin whose reply was lost", async ({
     annotate,
   }) => {
@@ -2259,402 +2101,6 @@ describe("the iOS app", () => {
         `The gateway accepted all ${writes} phone preference writes. The relay dropped the third write's successful reply and removed the sidebar key from ${mutedNotifications} change notifications. Home returned Otto to a row with an unconfirmed notice. The relaunch read restored his tile.`,
       );
     } finally {
-      await keep(before, await read());
-    }
-  });
-
-  it("F-016: iPhone Home creates a named section, moves bots in and out, and shows another device's section change", async () => {
-    const { read, keep } = await arrangementDevice("Clawtrate section check");
-    const before = await read();
-    const seeded = {
-      pins: [MAIN_BOT],
-      order: ["marlow", "pip"],
-      hidden: ["otto"],
-      sections: [],
-      rev: (parseSidebar(before).rev ?? 0) + 1,
-    };
-    const front = await protectedFront(Number(new URL(env.gateway).port));
-    onTestFinished(() => front.close());
-    const openMove = (bot: string) => [
-      { longPressOn: { id: `bot-${bot}` } },
-      waitFor("Move to…"),
-      tap("Move to…"),
-      waitFor({ id: "section-name" }),
-    ];
-    const expectKept = async (revision: number, bots: string[]) => {
-      const prefs = await until("the phone's section change on the gateway", async () => {
-        const value = parseSidebar(await read());
-        return value.rev === revision ? value : undefined;
-      });
-      expect(prefs).toEqual({ ...seeded, sections: [{ name: "Planning", bots }], rev: revision });
-      return prefs;
-    };
-    const expectHomeOrder = async (first: string, second: string, third: string) => {
-      const at = await layout();
-      const y = (id: string) => {
-        const row = at.get(id)?.[0];
-        expect(row, id).toBeDefined();
-        return row!.y1;
-      };
-      expect(y(first)).toBeLessThan(y(second));
-      expect(y(second)).toBeLessThan(y(third));
-    };
-    const header = { id: "section-Planning" };
-    await keep(seeded, before);
-    try {
-      await pairWritingPhone(front.url);
-      await steps("sections-home", [
-        waitFor({ id: "bot-pip" }),
-        see({ id: "bot-marlow" }),
-        see({ id: `pin-${MAIN_BOT}` }),
-        notSee(header),
-      ]);
-      await shoot("sections-before");
-      await steps("sections-create", [
-        ...openMove("pip"),
-        tap({ id: "section-name" }),
-        { inputText: "Planning" },
-        tap("Create section"),
-        waitFor(header),
-        see({ id: "bot-pip" }),
-      ]);
-      await expectKept(seeded.rev + 1, ["pip"]);
-      await steps("sections-destinations", openMove("marlow"));
-      await shoot("sections-destinations");
-      await steps("sections-join", [tap("Move to Planning"), waitFor(header)]);
-      await expectKept(seeded.rev + 2, ["pip", "marlow"]);
-      await expectHomeOrder(header.id, "bot-marlow", "bot-pip");
-      await shoot("sections-after");
-      await steps("sections-remove", [
-        ...openMove("pip"),
-        tap("Remove from Planning"),
-        waitFor(header),
-      ]);
-      const kept = await expectKept(seeded.rev + 3, ["marlow"]);
-      await expectHomeOrder("bot-pip", header.id, "bot-marlow");
-      await keep(
-        { ...kept, sections: [{ name: "Research", bots: ["pip"] }], rev: seeded.rev + 4 },
-        kept,
-      );
-      await steps("sections-from-other-device", [
-        waitFor({ id: "section-Research" }),
-        notSee(header),
-      ]);
-      await expectHomeOrder("bot-marlow", "section-Research", "bot-pip");
-    } finally {
-      await keep(before, await read());
-    }
-  });
-
-  it("F-417: on iPhone, drag a handle in Edit order and Done keeps the new Home order after relaunch", async ({
-    annotate,
-  }) => {
-    const { read, keep } = await arrangementDevice("Clawtrate handle check");
-    const before = await read();
-    const seeded = {
-      pins: [MAIN_BOT],
-      sections: [{ name: "Planning", bots: ["otto"] }],
-      hidden: [],
-      order: ["pip", "marlow", "otto"],
-      rev: (parseSidebar(before).rev ?? 0) + 1,
-    };
-    const front = await protectedFront(Number(new URL(env.gateway).port));
-    onTestFinished(() => front.close());
-    const positions = async (stage: string, prefix: string, first: string, second: string) => {
-      const firstId = `${prefix}-${first}`;
-      const secondId = `${prefix}-${second}`;
-      // Each read runs to its end: a loaded hosted runner took 100 s for a short Maestro flow,
-      // its start included, and a read stopped at 60 s failed every run (#1479).
-      const [firstBox, secondBox] = await waitForLayout(
-        stage,
-        (at) => {
-          const a = at.get(firstId)?.[0];
-          const b = at.get(secondId)?.[0];
-          return a && b ? ([a, b] as const) : undefined;
-        },
-        { describe: (at) => whereAre(at, firstId, secondId) },
-      );
-      const center = ({ x1, x2, y1, y2 }: typeof firstBox) => ({
-        x: Math.round((x1 + x2) / 2),
-        y: Math.round((y1 + y2) / 2),
-      });
-      const top = center(firstBox);
-      const bottom = center(secondBox);
-      expect(top.y, stage).toBeLessThan(bottom.y);
-      const line = `${stage}: ${first} (${top.x}, ${top.y}), ${second} (${bottom.x}, ${bottom.y}) pt`;
-      console.log(line);
-      await annotate(line, "notice");
-      return { first: `${top.x},${top.y}`, second: `${bottom.x},${bottom.y}` };
-    };
-    const editorShot = async (name: string) => {
-      const box = await waitForLayout(
-        `editor bounds (${name})`,
-        (at) => at.get("order-editor")?.[0],
-        {
-          describe: (at) =>
-            at.size === 0 ? "empty screen hierarchy" : `no order-editor (saw ${at.size} ids)`,
-        },
-      );
-      try {
-        for (const [scheme, palette] of [
-          ["light", LIGHT],
-          ["dark", DARK],
-        ] as const) {
-          simctlOnce(["ui", env.device, "appearance", scheme]);
-          await until(
-            `the editor's ${scheme} background`,
-            async () => near(screen(box.x2)(box.x2 / 2, box.y2 - 55), rgb(palette.bg)) || undefined,
-          );
-          await shoot(name, scheme);
-        }
-      } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
-      }
-    };
-    await keep(seeded, before);
-    try {
-      await pairWritingPhone(front.url);
-      await steps("handle-home", [
-        waitFor({ id: "home-sort" }, 120_000),
-        see({ id: "bot-pip" }),
-        see({ id: "bot-marlow" }),
-        see({ id: "section-Planning" }),
-      ]);
-      await positions("Home before", "bot", "pip", "marlow");
-      await shoot("order-home-before");
-      await steps("handle-open", [
-        tap({ id: "home-sort" }),
-        waitFor("Edit order"),
-        tap("Edit order"),
-        waitFor({ id: "order-handle-pip" }),
-      ]);
-      await editorShot("order-edit-before");
-      const handles = await positions("Handles before", "order-handle", "pip", "marlow");
-      // Both endpoints come from the actual handles in the iOS accessibility tree, in points.
-      await steps("handle-drag", [
-        { swipe: { start: handles.second, end: handles.first, duration: 650 } },
-      ]);
-      await positions("Handles after dragging", "order-handle", "marlow", "pip");
-      await editorShot("order-edit-after");
-      expect(await read()).toEqual(seeded);
-      // Another device hides the gateway's own bot while the draft is open.
-      const concurrent = { ...seeded, hidden: ["main"], rev: seeded.rev + 1 };
-      await keep(concurrent, seeded);
-      await steps("handle-done", [
-        tap({ id: "order-done" }),
-        waitGone({ id: "order-done" }),
-        waitFor({ id: "bot-marlow" }),
-        see({ id: "section-Planning" }),
-        see({ id: `pin-${MAIN_BOT}` }),
-      ]);
-      const committed = {
-        ...concurrent,
-        order: ["marlow", "pip", "otto"],
-        rev: concurrent.rev + 1,
-      };
-      await until("the phone's submitted order", async () => {
-        const value = await read();
-        if (parseSidebar(value).rev !== committed.rev) return undefined;
-        expect(value).toEqual(committed);
-        return true;
-      });
-      await positions("Home after Done", "bot", "marlow", "pip");
-      await shoot("order-home-after");
-      launch({ devGateway: front.url });
-      await steps("handle-relaunch", [
-        waitFor({ id: "home-sort" }, 120_000),
-        see({ id: "bot-marlow" }),
-        see({ id: "bot-pip" }),
-      ]);
-      await positions("Home after relaunch", "bot", "marlow", "pip");
-      expect(await read()).toEqual(committed);
-    } finally {
-      await keep(before, await read());
-    }
-  });
-
-  it("F-266 F-624: iPhone Home keeps moved rows and tiles after relaunch and labels a device-only move", async () => {
-    const { read, keep } = await arrangementDevice("Clawtrate bot order check");
-    const before = await read();
-    const seeded = {
-      pins: ["otto", MAIN_BOT],
-      order: ["pip", "marlow"],
-      sections: [],
-      hidden: [],
-      rev: (parseSidebar(before).rev ?? 0) + 1,
-    };
-    let deviceOnly = false;
-    let localReads = 0;
-    let localWrites = 0;
-    const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
-      fromPhone(frame) {
-        if (!deviceOnly) return null;
-        const keys = frame.params?.keys;
-        if (
-          frame.method === "users.prefs.get" &&
-          frame.id &&
-          Array.isArray(keys) &&
-          keys.length === 1 &&
-          keys[0] === SIDEBAR_PREF_KEY
-        ) {
-          localReads++;
-          return {
-            type: "res",
-            id: frame.id,
-            ok: true,
-            payload: { status: "no_durable_identity" },
-          };
-        }
-        const entries = frame.params?.entries;
-        if (
-          frame.method === "users.prefs.set" &&
-          entries &&
-          typeof entries === "object" &&
-          Object.hasOwn(entries, SIDEBAR_PREF_KEY)
-        )
-          localWrites++;
-        return null;
-      },
-    });
-    onTestFinished(() => front.close());
-    await keep(seeded, before);
-    try {
-      await pairWritingPhone(front.url);
-      const pip = { id: "bot-pip" };
-      const marlow = { id: "bot-marlow" };
-      const otto = { id: "pin-otto" };
-      const juniper = { id: `pin-${MAIN_BOT}` };
-      await steps("bot-order-home", [
-        waitFor({ id: "home" }, 120_000),
-        waitFor(pip, 60_000),
-        see(otto),
-        see(juniper),
-      ]);
-      if (process.env.CLAWTRATE_IOS_FORM === "duo") {
-        const seen = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1);
-        expect(seen?.bar === "left" || seen?.bar === "right").toBe(true);
-      }
-      const precedes = async (first: string, second: string, axis: "x1" | "y1") => {
-        const at = await layout();
-        expect(at.get(first)?.[0]?.[axis], first).toBeLessThan(at.get(second)?.[0]?.[axis] ?? -1);
-      };
-      await precedes(pip.id, marlow.id, "y1");
-      await precedes(otto.id, juniper.id, "y1");
-      await shoot("bot-order-before");
-
-      await steps("bot-order-move-row", [{ longPressOn: pip }, waitFor("Move down", 10_000)]);
-      await shoot("bot-order-row-menu");
-      await steps("bot-order-choose-down", [tap("Move down"), waitGone("Move down", 10_000)]);
-      const moved = await until("the phone's row move on the gateway", async () => {
-        const value = parseSidebar(await read());
-        return value.rev === seeded.rev + 1 ? value : undefined;
-      });
-      expect(moved.order.slice(0, 2)).toEqual(["marlow", "pip"]);
-      expect(moved.pins).toEqual(seeded.pins);
-      await precedes(marlow.id, pip.id, "y1");
-
-      await steps("bot-order-move-tile", [
-        { longPressOn: juniper },
-        waitFor("Move up", 10_000),
-        tap("Move up"),
-        waitGone("Move up", 10_000),
-      ]);
-      const next = await until("the phone's pinned move on the gateway", async () => {
-        const value = parseSidebar(await read());
-        return value.rev === seeded.rev + 2 ? value : undefined;
-      });
-      expect(next.pins).toEqual([MAIN_BOT, "otto"]);
-      expect(next.order).toEqual(moved.order);
-      await precedes(juniper.id, otto.id, "y1");
-      await shoot("bot-order-after");
-
-      // launch terminates the app before starting it with its saved pairing.
-      launch({ devGateway: front.url });
-      await steps("bot-order-relaunch", [
-        waitFor(juniper, 120_000),
-        waitFor(pip),
-        see(marlow),
-        see(otto),
-      ]);
-      await precedes(marlow.id, pip.id, "y1");
-      await precedes(juniper.id, otto.id, "y1");
-      expect(await read()).toEqual(next);
-      await shoot("bot-order-relaunch");
-
-      textSize("accessibility-extra-extra-extra-large");
-      await shoot("bot-order-large-text-home");
-      await steps("bot-order-large-text", [
-        waitFor(otto),
-        { longPressOn: otto },
-        waitFor("Move up", 10_000),
-      ]);
-      await shoot("bot-order-large-text-menu");
-      await steps("bot-order-move-at-largest", [tap("Move up"), waitGone("Move up", 10_000)]);
-      const largest = await until("the phone's move at the largest text size", async () => {
-        const value = parseSidebar(await read());
-        return value.rev === seeded.rev + 3 ? value : undefined;
-      });
-      expect(largest.pins).toEqual(seeded.pins);
-      expect(largest.order).toEqual(moved.order);
-
-      // Only this phone's sidebar read receives no_durable_identity. The paired reader
-      // above still reaches the same gateway directly and can see any accidental write.
-      textSize("large");
-      deviceOnly = true;
-      launch({ devGateway: front.url });
-      const rows: [string, string, string, string] = [
-        pip.id,
-        marlow.id,
-        "bot-otto",
-        `bot-${MAIN_BOT}`,
-      ];
-      await steps("bot-order-local-home", [
-        waitFor({ id: "connection-dot-connected" }, 120_000),
-        ...rows.map((id) => waitFor({ id })),
-        notSee(otto),
-        notSee(juniper),
-      ]);
-      expect(localReads).toBeGreaterThan(0);
-      // Without a saved order Home uses recent activity, which earlier checks can change.
-      const at = await layout();
-      const ordered = [pip.id, marlow.id, "bot-otto"].sort(
-        (a, b) => at.get(a)![0]!.y1 - at.get(b)![0]!.y1,
-      );
-      const first = ordered[0]!;
-      const second = ordered[1]!;
-      await steps("bot-order-local-menu", [
-        { longPressOn: { id: second } },
-        waitFor("Move up"),
-        see("This device only"),
-      ]);
-      await shoot("bot-order-local-menu");
-      await steps("bot-order-local-move", [tap("Move up"), waitGone("Move up")]);
-      await precedes(second, first, "y1");
-
-      const readsBeforeQuit = localReads;
-      launch({ devGateway: front.url });
-      await steps("bot-order-local-relaunch", [
-        waitFor({ id: "connection-dot-connected" }, 120_000),
-        waitFor({ id: second }),
-        see({ id: first }),
-      ]);
-      await until("the relaunched phone's sidebar read", async () => localReads > readsBeforeQuit);
-      await precedes(second, first, "y1");
-      expect(localWrites).toBe(0);
-      expect(await read()).toEqual(largest);
-      await shoot("bot-order-local-relaunch");
-
-      // Forget this gateway's local order before the next check pairs to it.
-      await steps("bot-order-local-forget", [
-        tap({ id: "settings-button" }),
-        scrollTo({ id: "forget" }, "DOWN", SETTINGS_SCROLL_MS),
-        tap({ id: "forget" }),
-        waitFor(lit("Use another gateway?")),
-        tap(lit("Use another gateway")),
-        waitFor({ id: "address-field" }),
-      ]);
-    } finally {
-      textSize("large");
       await keep(before, await read());
     }
   });
@@ -9096,6 +8542,59 @@ describe("the iOS app", () => {
         expect(positions.get(`bot-preview-${bot.id}`)?.[0]?.text).toBe(bot.line);
       }
       await shoot("engine-home");
+    },
+  );
+
+  it(
+    "on the engine: F-016 F-027 F-266 F-417 F-624: on iPhone, Home offers no way to arrange the bots: no Sort or Edit order, no Hidden bots, a swiped row opens nothing, and a held bot's sheet has no Hide, Move to… or Move up and down",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      // The engine keeps no arrangement of the bots, so the phone never learns where one would
+      // live and offers none of it (`arrangementPlace` in src/presentation/bot-actions.ts).
+      const names = ["Burdock", "Lovage"];
+      onTestFinished(() => engineRemoveBots(url, credential, names));
+      const ids = await engineBots(url, credential, names);
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        const rows = ids.map((id) => ({ id: `bot-${id}` }));
+        await steps("engine-arrange-home", [
+          waitFor({ id: "home" }, 120_000),
+          ...rows.map((row) => waitFor(row, 60_000)),
+          notSee({ id: "home-sort" }),
+          notSee({ id: "hidden-toggle" }),
+        ]);
+        await shoot("engine-arrange-home", "dark");
+        const [row] = rows;
+        const id = ids[0]!;
+        await steps("engine-arrange-swipe", [
+          { swipe: { from: row!, direction: "LEFT" } },
+          still,
+          see(row!),
+          notSee({ id: `swipe-pin-${id}` }),
+          notSee({ id: `swipe-hide-${id}` }),
+          notSee({ id: `swipe-unpin-${id}` }),
+        ]);
+        await steps("engine-arrange-sheet", [
+          ...holdUntilShown(row!, "Profile", `Hold ${names[0]}`),
+          see("New task"),
+          ...["Pin", "Hide from sidebar", "Move to…", "Move up", "Move down"].map((word) =>
+            notSee(word),
+          ),
+          notSee("This device only"),
+        ]);
+        await shoot("engine-arrange-sheet", "dark");
+        await steps("engine-arrange-sheet-closed", [
+          tap("Cancel"),
+          waitGone("Profile"),
+          waitFor(row!),
+        ]);
+      } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
     },
   );
 

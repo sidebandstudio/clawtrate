@@ -144,11 +144,7 @@ export const OWN_START: readonly string[] = [
   "F-535:", // pairs at a protected address of its own
   "F-683:", // pairs at a protected address of its own
   "F-002:", // pairs with write at a protected address of its own
-  "F-027:", // pairs with write to hide and restore bots
   "F-014:", // pairs with write to pin and unpin
-  "F-016:", // pairs with write to change sections
-  "F-417:", // pairs with write to drag a bot by its handle
-  "F-266 F-624:", // pairs with write and checks the shared and device-only arrangements
   "F-044 F-045:", // pairs with write at a protected address of its own
   "F-045:", // pairs with write to change a task's fast mode
   "F-043: on iPhone, only an admin changes a bot's effort",
@@ -194,6 +190,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-665:", // runs on an engine, with no gateway
   "on the engine: on iPhone, a dropped connection", // runs on an engine, with no gateway
   "on the engine: F-015 F-017 F-019:", // runs on an engine, with no gateway
+  "on the engine: F-016 F-027 F-266 F-417 F-624:", // runs on an engine, with no gateway
   "on the engine: F-673:", // runs on an engine, with no gateway
   "on the engine: F-063 F-065:", // runs on an engine, with no gateway
   "on the engine: on iPhone, long names:", // runs on an engine, with no gateway
