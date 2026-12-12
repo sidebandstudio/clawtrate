@@ -1,7 +1,7 @@
 // A task's chat (visual-language.md, sections 8 and 12; conversation.md,
 // section 18). The bot's face and floating controls stay above the transcript.
-// The status strip sits above the transcript, in its own space. A named task
-// opens at its start, its title first. The
+// The status strip sits above the transcript, in its own space. A task opens
+// at its end, its name kept in the header under the bot's. The
 // stamps, your messages and the bot's as bubbles, the files you sent under your
 // message (a picture is read once it is on screen), the bot's markdown, the files
 // it handed over under the message that carried them (Save, F-115), and
@@ -283,8 +283,8 @@ const NEAR_END = 96;
 /** Within this distance of the top, the page before what is shown is read: the desktop's. */
 const EARLIER_AT = 400;
 
-/** The title's key among the rows whose places are kept. */
-const TASK_LINE = "task-line";
+/** The transcript's start: the first of the rows whose places are kept, and where the checks scroll up to. */
+const TRANSCRIPT_START = "transcript-start";
 const rowKey = (row: ConversationRow) => `${row.kind}:${row.id}`;
 /** Your messages, in history or still in the outbox. */
 const mine = (row: ConversationRow) => row.kind === "user" || row.kind === "outgoing";
@@ -749,22 +749,6 @@ export function NoChat() {
   );
 }
 
-/** The transcript starts with its task's name. */
-function TaskHeading({ title }: { title: string }) {
-  const { redact } = useRuntime();
-  return (
-    <Txt
-      testID="task-line"
-      accessibilityRole="header"
-      size={S["text-base"]}
-      weight="medium"
-      style={{ textAlign: "center" }}
-    >
-      {redact(title)}
-    </Txt>
-  );
-}
-
 function Empty({
   title,
   body,
@@ -928,8 +912,7 @@ export function Chat({
   const hasComposer = writes || runtime.sample !== undefined;
   // A touch on the chat above the composer closes its "/" or "@" menu.
   const outside = useOutside();
-  // A task opens at its start. The main conversation starts by following its latest message.
-  const [startAtEnd] = useState(() => opensAtLatest(task.isMain, at, arrive));
+  const [startAtEnd] = useState(() => opensAtLatest(at, arrive));
   const following = useRef(startAtEnd);
   /** Where the reader was when the following last held at the end, or on its way there. */
   const followedAt = useRef(0);
@@ -1239,10 +1222,12 @@ export function Chat({
     });
   }, [note]);
   const laidOut = (): RowBox[] =>
-    [TASK_LINE, ...rows.map(rowKey)].flatMap((key) => {
+    [TRANSCRIPT_START, ...rows.map(rowKey)].flatMap((key) => {
       const box = boxes.current.get(key);
       if (!box) return [];
-      return [{ key, y: key === TASK_LINE ? box.y : bodyTop.current + box.y, height: box.height }];
+      return [
+        { key, y: key === TRANSCRIPT_START ? box.y : bodyTop.current + box.y, height: box.height },
+      ];
     });
   const returnToPlace = () => {
     // With nothing to go back to, the rows are not read: each row's layout calls this.
@@ -1283,8 +1268,8 @@ export function Chat({
       was.height !== height &&
       returning.current === null &&
       at !== null &&
-      at !== TASK_LINE &&
-      above([TASK_LINE, ...rows.map(rowKey)])
+      at !== TRANSCRIPT_START &&
+      above([TRANSCRIPT_START, ...rows.map(rowKey)])
     ) {
       returning.current = nextReturning(
         nextReturning(null, {
@@ -1918,6 +1903,7 @@ export function Chat({
               onChoose: ({ nativeEvent }) => chooseMore(nativeEvent),
             }}
             sidebar={sidebar}
+            task={task.isMain ? undefined : task.title}
           />
         </View>
         <ScrollView
@@ -2091,11 +2077,11 @@ export function Chat({
           }}
         >
           <View
-            onLayout={(event) => measure(TASK_LINE, event)}
+            testID={TRANSCRIPT_START}
+            collapsable={false}
+            onLayout={(event) => measure(TRANSCRIPT_START, event)}
             style={{ paddingBottom: S["space-2"] }}
-          >
-            {!task.isMain && <TaskHeading title={task.title} />}
-          </View>
+          />
           {body}
           {setupAsk?.state === "unasked" && (
             <Empty title={notAskedWords(redact(bot.name))} body={null}>
