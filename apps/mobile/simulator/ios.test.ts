@@ -6948,14 +6948,16 @@ describe("the iOS app", () => {
       await steps("engine-home-jobs", [
         waitFor({ id: "home" }, 120_000),
         waitFor({ id: `bot-preview-${otto}`, text: lit(ENGINE_REPLY) }, 120_000),
+      ]);
+      const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
+      await shoot(`engine-home-jobs-${duo ? "duo-folded" : "iphone"}`, "dark");
+      await steps("engine-home-jobs-labels", [
         see({ id: `bot-name-${otto}`, text: "Otto" }),
         see({ id: `bot-time-${otto}` }),
         notSee({ id: `bot-label-${otto}` }),
         see({ id: `bot-name-${pip}`, text: "Pip" }),
         see({ id: `bot-label-${pip}`, text: "Trips" }),
       ]);
-      const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
-      await shoot(`engine-home-jobs-${duo ? "duo-folded" : "iphone"}`, "dark");
     },
   );
 
