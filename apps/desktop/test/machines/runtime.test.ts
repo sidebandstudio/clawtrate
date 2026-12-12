@@ -286,9 +286,6 @@ describe("a machine reached over SSH", () => {
       revoked: false,
       removal: null,
     });
-    // What runs there, from the package, for the step asked.
-    expect(runtime.shown("connected")[0]).toMatch(/ssh .* box true$/);
-    expect(runtime.shown("installing")[0]).toContain("engine-linux-x64.tar.gz");
   });
 
   it("never puts the pairing code in the store, the log or any state a window sees", async () => {

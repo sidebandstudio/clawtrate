@@ -271,13 +271,12 @@ export type BridgeCommand =
   /**
    * Bots on a machine reached over SSH (`ssh-machines.ts`), answered by the desktop host on its
    * engine: list the person's machines, add one by its SSH name (its progress is in
-   * `connection.machine`), show what a step runs there, connect it again, remove Clawtrate from it,
-   * only forget it here (Clawtrate and its bots stay there), go to its bots or back to this
-   * computer's, and remove the phone that joined it with a code made there.
+   * `connection.machine`), connect it again, remove Clawtrate from it, only forget it here
+   * (Clawtrate and its bots stay there), go to its bots or back to this computer's, and remove the
+   * phone that joined it with a code made there.
    */
   | { type: "machinesFound" }
   | { type: "machineAdd"; name: string }
-  | { type: "machineShown"; step: string }
   | { type: "machineConnectAgain" }
   | { type: "machineRemove" }
   | { type: "machineForget" }
@@ -1270,7 +1269,6 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   sharingOff: SharingOff;
   machinesFound: FoundMachine[];
   machineAdd: void;
-  machineShown: string[];
   machineConnectAgain: void;
   machineRemove: MachineResult;
   machineForget: void;
@@ -3087,11 +3085,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       if (typeof command.name !== "string" || command.name.length > MAX_SSH_NAME_CHARS)
         throw new Error("That isn't a machine's name.");
       return { type: "machineAdd", name: command.name };
-    case "machineShown":
-      // The step is the machines package's word; the host shows nothing for one it doesn't have.
-      if (typeof command.step !== "string" || !/^[a-z-]{1,32}$/.test(command.step))
-        throw new Error("Invalid step.");
-      return { type: "machineShown", step: command.step };
     case "machineUse":
       return {
         type: "machineUse",
@@ -4363,7 +4356,6 @@ class ViewerSession implements BridgeSession {
       case "sharingOff":
       case "machinesFound":
       case "machineAdd":
-      case "machineShown":
       case "machineConnectAgain":
       case "machineRemove":
       case "machineForget":

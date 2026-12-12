@@ -59,7 +59,6 @@ export const JOBS: readonly (readonly string[])[] = [
   ],
   [
     "F-648:",
-    "F-067 F-243 F-260 F-283:", // 25, on one slow run
     "F-119 F-121 F-122 F-123 F-124 F-125 F-440:", // new, not timed yet, pairs read-only first, after Pip's and Marlow's first runs
   ],
   [
@@ -137,7 +136,6 @@ export const OWN_START: readonly string[] = [
   "F-670 F-671:", // pairs with write to paste and send a task's link
   "F-649: task picker:", // pairs with write to choose and send a task
   "F-648:", // pairs with write at a protected address of its own
-  "F-067 F-243 F-260 F-283:", // pairs with write at a protected address of its own
   "F-070 F-071:", // pairs with write at a protected address of its own
   "F-071:", // pairs with write to attach a library skill
   "on the engine: on iPhone, Home lists", // runs on an engine, with no gateway
@@ -173,6 +171,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-015 F-017 F-019:", // runs on an engine, with no gateway
   "on the engine: F-016 F-027 F-266 F-417 F-624:", // runs on an engine, with no gateway
   "on the engine: F-673:", // runs on an engine, with no gateway
+  "on the engine: F-243 F-260 F-283:", // runs on an engine, with no gateway
   "on the engine: F-063 F-065:", // runs on an engine, with no gateway
   "on the engine: on iPhone, long names:", // runs on an engine, with no gateway
   "on the engine: F-557:", // runs on an engine, with no gateway

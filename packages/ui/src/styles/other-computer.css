@@ -433,18 +433,6 @@
   margin-top: 8px;
 }
 
-.mh-runs {
-  margin: -4px 0 12px;
-}
-
-/* Show what runs under a machine's phone: folded, its commands opening under it. */
-.b-settings .facts > div.mh-phone-runs {
-  display: block;
-  min-height: 0;
-  padding: 0 0 14px;
-  border-top: 0;
-}
-
 .mh-remove-head {
   display: flex;
   align-items: flex-start;
