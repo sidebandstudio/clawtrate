@@ -20,6 +20,7 @@ import { GatewayError, until } from "../../../packages/core/test/fake-gateway.ts
 import { READ_SCOPES } from "../../../packages/core/src/scopes.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import { ARRANGEMENTS_KEY, createArrangements, type Arrangements } from "../src/arrangements.ts";
+import { FOLDED_KEY } from "../src/folded.ts";
 import { BOT_ACTION_WORDS as W } from "../src/presentation/bot-actions.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
@@ -57,6 +58,8 @@ const native = vi.hoisted(() => ({
   moves: [] as Array<{ how: "set" | "spring"; to: number }>,
   /** Where Home's list was asked to scroll. */
   scrolls: [] as Array<{ index: number; viewPosition?: number }>,
+  /** The phone's settings. */
+  settings: new Map<string, unknown>(),
 }));
 
 vi.mock("react-native", async () => {
@@ -106,6 +109,11 @@ vi.mock("react-native", async () => {
       isReduceMotionEnabled: async () => native.reduceMotion,
     },
     AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+    Settings: {
+      get: (key: string) => native.settings.get(key),
+      set: (values: Record<string, unknown>) =>
+        Object.entries(values).forEach(([key, value]) => native.settings.set(key, value)),
+    },
   };
 });
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
@@ -144,6 +152,7 @@ beforeEach(() => {
   native.reduceMotion = false;
   native.moves = [];
   native.scrolls = [];
+  native.settings = new Map();
 });
 const shown: ReactTestRenderer[] = [];
 const clients: ClawtrateClient[] = [];
@@ -329,6 +338,7 @@ async function draw(
   shape: WindowShape | null = null,
   engine = false,
   list = false,
+  selectedKey: string | null = null,
 ): Promise<Drawn> {
   const session = createBridgeSession(client);
   const commands: BridgeCommand[] = [];
@@ -358,7 +368,7 @@ async function draw(
         seen: {},
         now: Date.now(),
         kept: null,
-        selectedKey: null,
+        selectedKey,
         onOpen: () => {},
         onSearch: () => {},
         onNewTask: (botId: string) => void newTasks.push(botId),
@@ -799,6 +809,51 @@ describe("a bot's tasks in the list beside a chat", () => {
     await press(more());
     expect(native.scrolls).toEqual([{ index: ottoAt, viewPosition: 0 }]);
     expect(textOf(more())).toContain("Show all 5");
+  });
+});
+
+describe("folding a bot's tasks in the list beside a chat (F-694)", () => {
+  it("F-694: a bot's chevron folds and unfolds its tasks, turns, says whether they show, and this phone keeps it for the gateway", async () => {
+    const { client } = await phone({ ottoTasks: 4 });
+    const drawn = await draw(client, undefined, null, false, true);
+    const fold = (on = drawn) => one(on, "pane-fold-otto");
+    const turned = (on = drawn) =>
+      fold(on).findByType("View" as never).props.style.transform[0].rotate as string;
+    expect(fold().props.accessibilityLabel).toBe("Otto's tasks");
+    expect(fold().props.accessibilityState).toEqual({ expanded: true });
+    expect(turned()).toBe("90deg");
+    expect(has(drawn, `pane-task-${OTTO_TASK}`)).toBe(true);
+
+    await press(fold());
+    expect(fold().props.accessibilityState).toEqual({ expanded: false });
+    expect(turned()).toBe("0deg");
+    expect(has(drawn, `pane-task-${OTTO_TASK}`)).toBe(false);
+    expect(has(drawn, "pane-more-otto")).toBe(false);
+    // Pip's tasks stay as they were.
+    expect(has(drawn, "pane-task-agent:pip:plan")).toBe(true);
+    expect(JSON.parse(native.settings.get(FOLDED_KEY) as string)).toEqual({
+      "gateway-a": ["otto"],
+    });
+
+    // Drawn again, as after a relaunch: still folded, until unfolded.
+    const again = await draw(client, undefined, null, false, true);
+    expect(fold(again).props.accessibilityState).toEqual({ expanded: false });
+    expect(has(again, `pane-task-${OTTO_TASK}`)).toBe(false);
+    await press(fold(again));
+    expect(fold(again).props.accessibilityState).toEqual({ expanded: true });
+    expect(has(again, `pane-task-${OTTO_TASK}`)).toBe(true);
+    expect(has(again, "pane-more-otto")).toBe(true);
+    expect(JSON.parse(native.settings.get(FOLDED_KEY) as string)).toEqual({});
+  });
+
+  it("F-694: the open task stays in view while its bot is folded", async () => {
+    const { client } = await phone({ ottoTasks: 4 });
+    const drawn = await draw(client, undefined, null, false, true, "agent:otto:more-3");
+    await press(one(drawn, "pane-fold-otto"));
+    expect(has(drawn, "pane-task-agent:otto:more-3")).toBe(true);
+    expect(has(drawn, `pane-task-${OTTO_TASK}`)).toBe(false);
+    expect(has(drawn, "pane-task-agent:otto:more-0")).toBe(false);
+    expect(has(drawn, "pane-more-otto")).toBe(false);
   });
 });
 

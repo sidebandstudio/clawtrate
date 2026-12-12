@@ -21,6 +21,8 @@ export type ConversationRow = {
   state: RunState | null;
   spoken: string;
   selected: boolean;
+  /** A bot's row with tasks under it: whether they are shown. Null for a task, or a bot with none. */
+  fold: "open" | "folded" | null;
 };
 
 /** The tasks a bot shows under it before "Show all", as the desktop's list shows in one pane. */
@@ -33,7 +35,8 @@ export type ListRow = ConversationRow | MoreRow;
 
 /**
  * The bot is its own main conversation. Only its other listed tasks are nested beneath it: the
- * first `TASKS_SHOWN`, always with the open one, unless the bot is in `showAll`.
+ * first `TASKS_SHOWN`, always with the open one, unless the bot is in `showAll`. A bot in `folded`
+ * keeps only the open one.
  */
 export function conversationRows(
   state: ClawtrateState,
@@ -42,6 +45,7 @@ export function conversationRows(
   now: number,
   selectedKey: string | null,
   showAll: ReadonlySet<string> = new Set(),
+  folded: ReadonlySet<string> = new Set(),
 ): ListRow[] {
   const current = state.connection.status === "connected" && state.discovery.status === "ready";
   const unreadSeen = unreadSeenOnPhone(state, seen);
@@ -68,10 +72,14 @@ export function conversationRows(
               state.quietTails?.[task.key],
             ).preview,
       selected: task.key === selectedKey,
+      fold: null,
     }));
+    if (tasks.length === 0) return [main!];
+    if (folded.has(bot.id))
+      return [{ ...main!, fold: "folded" }, ...tasks.filter((row) => row.selected)];
     const all = showAll.has(bot.id);
     return [
-      main!,
+      { ...main!, fold: "open" },
       ...visibleTasks(tasks, selectedKey, all, TASKS_SHOWN),
       ...(tasks.length > TASKS_SHOWN
         ? [{ key: `more:${bot.id}`, bot, count: tasks.length, all }]
