@@ -43,6 +43,11 @@ interface Done {
   command?: boolean;
   /** Presses of Sign in on another computer: each starts the sign-in by code. */
   awayPress?: number;
+  /**
+   * The engine said it can't start a sign-in by code (`not-supported`, as on Windows): the row
+   * says to sign in inside the program, and none is asked of it again while the page is open.
+   */
+  awayNotSupported?: true;
 }
 
 function Button({
@@ -143,6 +148,7 @@ function AwaySignIn({
   hello,
   pressed,
   checkAgain,
+  notSupported,
 }: {
   row: EngineAgent;
   where: string;
@@ -151,6 +157,8 @@ function AwaySignIn({
   /** Raised by each press of the row's Sign in: the sign-in starts, and Claude Code's page opens. */
   pressed: number;
   checkAgain: () => void;
+  /** The engine can't start a sign-in by code at all: trying again would never start one. */
+  notSupported: () => void;
 }) {
   const bridge = useBridge();
   const { agent } = row;
@@ -197,7 +205,9 @@ function AwaySignIn({
           return;
         }
         live.current = false;
-        if (answer.result === "failed") setEnd("failed");
+        if (answer.result !== "failed") return;
+        if (answer.reason === "not-supported") notSupported();
+        else setEnd("failed");
       },
       () => {
         live.current = false;
@@ -718,7 +728,7 @@ export function FirstRun({
     }
     const waiting = row.signingIn || mine.signIn === "pending" || mine.signIn === "started";
     let second: ReactNode;
-    if (!row.canSignIn)
+    if (!row.canSignIn || (byCode(agent) && mine.awayNotSupported))
       second = (
         <Step n={2} at="now" title={W.signIn} line={W.signInThere(facts.name)}>
           <div className="fr-acts">
@@ -737,6 +747,7 @@ export function FirstRun({
           hello={hello}
           pressed={mine.awayPress ?? 0}
           checkAgain={() => checkAgain(agent)}
+          notSupported={() => mark(agent, { awayNotSupported: true })}
         />
       );
     else if (waiting)

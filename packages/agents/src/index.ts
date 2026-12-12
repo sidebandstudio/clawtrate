@@ -18,7 +18,14 @@ export { guardMarks, mark, MARKS, type MarkName } from "./marks.ts";
 export { isFileInside, pathFacts, type PathFacts } from "./paths.ts";
 export { OWN_SETTINGS_REFUSAL, OWN_SETTINGS_RULE } from "./settings-files.ts";
 export { engineToolPrompt, OWN_TOOLS, STARTED_TASK_ADDRESS } from "./engine-tools.ts";
-export { ProgramNotFoundError, programOnPath } from "./find.ts";
+export {
+  ProgramNotFoundError,
+  programOnPath,
+  sameProgram,
+  THIS_HOST,
+  type LaunchHost,
+} from "./find.ts";
+export { sessionProgram } from "./sign-in.ts";
 export {
   CLAUDE_HOME_VARIABLE,
   CLAUDE_SIGN_IN,

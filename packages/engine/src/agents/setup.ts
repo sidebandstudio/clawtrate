@@ -17,11 +17,14 @@ import {
   claudeSignInAddress,
   CODEX_HOME_VARIABLE,
   CODEX_SIGN_IN,
-  programOnPath,
+  sameProgram,
+  sessionProgram,
   SIGN_IN_ADDRESS_MAX_CHARS,
   SIGN_IN_BROWSER,
+  THIS_HOST,
   type AgentAdapter,
   type AgentLook,
+  type LaunchHost,
   type LookInput,
   type ProgramLaunch,
 } from "@clawtrate/agents";
@@ -154,6 +157,11 @@ export interface AgentSetUp {
   readonly fetch?: InstallerGet;
   /** Whether a program is there and may be run (`lockf`, `bash`); tests give a stand-in. */
   readonly canRun?: (path: string) => boolean;
+  /**
+   * The computer a sign-in's program is looked for on, as the agents' adapters look: this one, or
+   * a test's made-up one with its own platform.
+   */
+  readonly host?: LaunchHost;
 }
 
 /** Whether `promise` settles within `ms`. */
@@ -498,18 +506,10 @@ const isAgent = (value: unknown): value is BotAgent =>
  * the device way, in its own app-server.
  */
 const SIGN_INS: Readonly<
-  Record<
-    BotAgent,
-    { program: string; args: readonly string[]; homeVariable: string; away?: readonly string[] }
-  >
+  Record<BotAgent, { args: readonly string[]; homeVariable: string; away?: readonly string[] }>
 > = {
-  claude: {
-    program: "claude",
-    args: CLAUDE_SIGN_IN,
-    homeVariable: CLAUDE_HOME_VARIABLE,
-    away: CLAUDE_SIGN_IN_AWAY,
-  },
-  codex: { program: "codex", args: CODEX_SIGN_IN, homeVariable: CODEX_HOME_VARIABLE },
+  claude: { args: CLAUDE_SIGN_IN, homeVariable: CLAUDE_HOME_VARIABLE, away: CLAUDE_SIGN_IN_AWAY },
+  codex: { args: CODEX_SIGN_IN, homeVariable: CODEX_HOME_VARIABLE },
 };
 
 const sameList = (a: readonly string[], b: readonly string[]): boolean =>
@@ -537,8 +537,11 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const platform = setUp?.platform ?? process.platform;
   /** Installs are offered where the desktop app's install has been proven: macOS. */
   const canInstallHere = setUp !== undefined && platform === "darwin";
-  /** A sign-in is started only where its command can be checked exactly: not on Windows. */
-  const canSignInHere = setUp !== undefined && platform !== "win32";
+  const canSignInHere = setUp !== undefined;
+  /** An away sign-in reads its program's output, and its `BROWSER` is a POSIX path: not on Windows. */
+  const canSignInAwayHere = canSignInHere && platform !== "win32";
+  /** Where a sign-in's program is found, as a session's adapter finds it. */
+  const host = setUp?.host ?? THIS_HOST;
   const kinds = AGENTS.filter((agent) => agents.get(agent)?.look !== undefined);
   const defaults = new Map<BotAgent, Seen>();
   /** Named subscriptions' last looks, for `agents.look`. */
@@ -982,17 +985,20 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
 
   /**
    * The check right before a sign-in's start: the program is the one a session of the agent starts
-   * (the first on the agents' PATH), the arguments exactly its sign-in's, the folder the engine's
-   * home, and the environment exactly a session's (the agents' own, with a named subscription's
-   * home variable). It throws before anything starts.
+   * (the first on the agents' PATH; on Windows a program, never a launcher, its path compared as
+   * Windows resolves it: `sameProgram`), the arguments exactly its sign-in's, the folder the
+   * engine's home, and the environment exactly a session's (the agents' own, with a named
+   * subscription's home variable). It throws before anything starts, and gives what is started:
+   * the program the engine found, with the arguments, folder and environment it expects, never
+   * the adapter's spelling of them.
    */
   const checkSignIn = async (
     target: Target,
     launch: ProgramLaunch,
     away = false,
-  ): Promise<void> => {
+  ): Promise<ProgramLaunch> => {
     const sign = SIGN_INS[target.agent];
-    const program = await programOnPath(sign.program, env);
+    const program = await sessionProgram(target.agent, env, host);
     const session =
       target.home === undefined ? { ...env } : { ...env, [sign.homeVariable]: target.home };
     // Away, its arguments are its away sign-in's, and nothing opens a browser here.
@@ -1001,13 +1007,14 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     if (
       program === undefined ||
       args === undefined ||
-      launch.command !== program ||
+      !sameProgram(launch.command, program, host) ||
       !sameList(launch.args, args) ||
       launch.cwd !== cwd ||
       launch.windowsVerbatimArguments !== undefined ||
       !sameEnv(launch.env, expected)
     )
       throw new Error("refusing a sign-in the engine doesn't start");
+    return { command: program, args, cwd, env: expected };
   };
 
   /**
@@ -1054,9 +1061,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     }
     if (away) return pasteSignIn(target, going, launch, release);
     try {
-      await checkSignIn(target, launch);
+      const checked = await checkSignIn(target, launch);
       if (going.over || closed) return { result: "failed", reason: "could-not-start" };
-      going.child = setUp!.start(launch);
+      going.child = setUp!.start(checked);
     } catch {
       release();
       return { result: "failed", reason: "could-not-start" };
@@ -1078,9 +1085,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   ): Promise<SignInAnswer> => {
     let child: AwayChild;
     try {
-      await checkSignIn(target, launch, true);
+      const checked = await checkSignIn(target, launch, true);
       if (going.over || closed) return { result: "failed", reason: "could-not-start" };
-      child = (setUp!.startAway ?? spawnAwayProgram)(launch, claudeSignInAddress);
+      child = (setUp!.startAway ?? spawnAwayProgram)(checked, claudeSignInAddress);
     } catch {
       release();
       return { result: "failed", reason: "could-not-start" };
@@ -1264,7 +1271,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         const adapter = agents.get(target.agent);
         const way = adapter?.deviceSignIn ?? SIGN_INS[target.agent].away;
         if (adapter?.signInLaunch === undefined || way === undefined) return notAvailable;
-        if (!canSignInHere) return { value: { result: "failed", reason: "not-supported" } };
+        if (!canSignInAwayHere) return { value: { result: "failed", reason: "not-supported" } };
         const answer = await signIn(target, starterOf(caller));
         return closed ? CLOSING : { value: answer };
       },

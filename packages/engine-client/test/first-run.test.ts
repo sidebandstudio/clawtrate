@@ -9,8 +9,8 @@ import {
   CLAUDE_SIGN_IN,
   CLAUDE_SIGN_IN_AWAY,
   CODEX_SIGN_IN,
-  programOnPath,
   ScriptedAgent,
+  sessionProgram,
   SIGN_IN_BROWSER,
   type AgentLook,
   type ProgramLaunch,
@@ -37,6 +37,8 @@ import { connected, engine, manualClock, peer, until } from "./engine.ts";
 const SCRIPT = new TextEncoder().encode("#!/bin/sh\nexit 0\n");
 const ARGS = { claude: CLAUDE_SIGN_IN, codex: CODEX_SIGN_IN } as const;
 type Agent = keyof typeof ARGS;
+/** The agent's program as this computer looks for it (on Windows `.exe`). */
+const programFile = (agent: Agent) => (process.platform === "win32" ? `${agent}.exe` : agent);
 // Made up: no sign-in page, code or account is real.
 const ADDRESS = "https://claude.ai/oauth/authorize?code=true&state=made-up-address-7f3c";
 const PASTED = "made-up-pasted-code-91d2#state-4b";
@@ -50,16 +52,17 @@ async function setUp(options: { claudeTurns?: (readonly ScriptStep[])[] } = {}) 
   let opened!: () => void;
   const firstLook = new Promise<void>((resolve) => (opened = resolve));
   const place = (agent: Agent) => {
-    writeFileSync(join(folder, agent), "#!/bin/sh\nexit 3\n");
-    chmodSync(join(folder, agent), 0o755);
+    writeFileSync(join(folder, programFile(agent)), "#!/bin/sh\nexit 3\n");
+    chmodSync(join(folder, programFile(agent)), 0o755);
   };
+  // Each agent finds its program as its sessions do, which is what the engine checks a sign-in by.
   const agentOf = (agent: Agent) =>
     Object.assign(
       new ScriptedAgent({ turns: agent === "claude" ? (options.claudeTurns ?? []) : [] }),
       {
         async look(input: { env: Readonly<Record<string, string>> }): Promise<AgentLook> {
           await firstLook;
-          if ((await programOnPath(agent, input.env)) === undefined) return { found: false };
+          if ((await sessionProgram(agent, input.env)) === undefined) return { found: false };
           return { found: true, signedIn: signed[agent] };
         },
         async signInLaunch(input: {
@@ -67,7 +70,7 @@ async function setUp(options: { claudeTurns?: (readonly ScriptStep[])[] } = {}) 
           cwd: string;
           away?: boolean;
         }) {
-          const command = await programOnPath(agent, input.env);
+          const command = await sessionProgram(agent, input.env);
           if (command === undefined) return undefined;
           if (input.away !== true)
             return { command, args: ARGS[agent], cwd: input.cwd, env: { ...input.env } };
@@ -148,7 +151,8 @@ async function setUp(options: { claudeTurns?: (readonly ScriptStep[])[] } = {}) 
   const viewer = await peer(started.address);
   const installs = () =>
     launches.filter((each) => !Object.values(ARGS).includes(each.args as never));
-  const signIns = (agent: Agent) => launches.filter((each) => each.command === join(folder, agent));
+  const signIns = (agent: Agent) =>
+    launches.filter((each) => each.command === join(folder, programFile(agent)));
   return {
     ...viewer,
     address: started.address,

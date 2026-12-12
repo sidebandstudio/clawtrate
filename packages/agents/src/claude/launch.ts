@@ -4,7 +4,8 @@
 // whose `query` starts the program with these options:
 // - pathToClaudeCodeExecutable: always the person's own installed `claude`, never the program
 //   that ships inside the SDK's package (those are not even installed). An explicit path must be
-//   absolute: the program starts in the bot's folder, which the bot's agent can write.
+//   absolute: the program starts in the bot's folder, which the bot's agent can write. On Windows
+//   it is always a program, never a launcher (`findClaude`).
 // - cwd: the bot's folder, where Claude Code works.
 // - env: the environment the session was opened with, plus CLAUDE_CODE_STARTUP_FAILURE_RESULTS,
 //   which makes Claude Code report a failed start (such as a conversation to resume that is gone)
@@ -56,7 +57,16 @@ import type {
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { NameTaskInput, OpenSessionInput, PermissionMode } from "../adapter.ts";
-import { isProgram, programOnPath, ProgramNotFoundError } from "../find.ts";
+import {
+  isProgram,
+  isQualified,
+  programOnPath,
+  ProgramNotFoundError,
+  THIS_HOST,
+  windowsProgram,
+  type LaunchHost,
+  type WindowsPackage,
+} from "../find.ts";
 import { namePrompt, type ProgramCall } from "../name.ts";
 import { TOOL_SERVER_NAME } from "../engine-tools.ts";
 
@@ -106,21 +116,32 @@ function claudeMode(mode: PermissionMode = "full-access"): ClaudeMode {
   throw new Error(`Claude Code does not offer the "${mode}" permission mode`);
 }
 
+/** Claude Code's npm package: its launchers start the program in its own `bin` folder. */
+const CLAUDE_PACKAGE: WindowsPackage = {
+  entry: ["node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe"],
+  script: false,
+  program: (entry) => entry,
+};
+
 /**
- * The `claude` to start: the absolute path given, or else the first `claude` on the session's PATH
- * that is a file Claude Code could be started from. This is also the program `readClaudeStatus` asks.
+ * The `claude` to start: the absolute path given (on Windows one naming its drive or share), or
+ * else the first `claude` on the session's PATH that is a file Claude Code could be started from;
+ * on Windows, the program it is or its launcher leads to (`windowsProgram`). This is also the
+ * program `readClaudeStatus` asks.
  */
 export async function findClaude(
   env: Readonly<Record<string, string>>,
   explicitPath?: string,
+  host: LaunchHost = THIS_HOST,
 ): Promise<string> {
-  if (explicitPath !== undefined && !isAbsolute(explicitPath)) {
+  const windows = host.platform === "win32";
+  if (explicitPath !== undefined && !(windows ? isQualified : isAbsolute)(explicitPath)) {
     throw new Error(`Claude Code's path must be absolute, not ${explicitPath}`);
   }
-  const name = process.platform === "win32" ? "claude.exe" : "claude";
-  const found =
-    explicitPath === undefined
-      ? await programOnPath(name, env)
+  const found = windows
+    ? windowsProgram(explicitPath ?? "claude", env, host, CLAUDE_PACKAGE)
+    : explicitPath === undefined
+      ? await programOnPath("claude", env)
       : (await isProgram(explicitPath))
         ? explicitPath
         : undefined;

@@ -1,6 +1,6 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import type { AgentEvent, Recording } from "../../src/index.ts";
 import { limitWindow } from "../../src/claude/events.ts";
@@ -982,9 +982,7 @@ describe("a person's files, sent to Claude Code", () => {
   };
   const line = (...files: { path: string }[]) =>
     `<attached-files>${FILES_ARE_YOURS} The person attached: ` +
-    files
-      .map((file) => `"${file.path.split("/").at(-1)}" at ${JSON.stringify(file.path)}`)
-      .join("; ") +
+    files.map((file) => `"${basename(file.path)}" at ${JSON.stringify(file.path)}`).join("; ") +
     "</attached-files>";
   const image = {
     type: "image",

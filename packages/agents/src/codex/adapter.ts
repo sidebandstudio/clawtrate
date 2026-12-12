@@ -13,16 +13,17 @@ import type {
 } from "../adapter.ts";
 import { COULD_NOT_LOOK } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
-import { ProgramNotFoundError } from "../find.ts";
 import { nameOf, runProgram, spawnProgram, withDeadline, type StartProgram } from "../name.ts";
 import {
   codexLaunch,
   codexNameCall,
+  codexNameProgram,
   codexToolServerList,
   CODEX_PLANS,
   CODEX_SIGN_IN,
   CODEX_TOOL_SERVER_LIST_MS,
   codexProgramLaunch,
+  codexSessionLaunch,
   enabledToolServers,
   findCodex,
   refuseNul,
@@ -72,11 +73,12 @@ export class CodexAdapter implements AgentAdapter {
    */
   async openSession(input: OpenSessionInput): Promise<AgentSession> {
     permissionPolicy(input.permissionMode);
-    const launch = codexLaunch(input, this.#options.codexPath);
-    refuseNul(launch);
+    const { codexPath } = this.#options;
+    const named = codexLaunch(input, codexPath);
+    refuseNul(named);
     // A recording's transport stands in for the program, which is then not looked for.
-    if (this.#options.start === undefined && !(await findCodex(input.env, this.#options.codexPath)))
-      throw new ProgramNotFoundError("Codex is not installed: there is no `codex` on the PATH");
+    const launch =
+      this.#options.start === undefined ? await codexSessionLaunch(input, codexPath) : named;
     const start = this.#options.start ?? spawnCodex;
     let process: CodexProcess;
     try {
@@ -172,19 +174,20 @@ export class CodexAdapter implements AgentAdapter {
   async nameTask(input: NameTaskInput): Promise<string> {
     const program = "Codex";
     const start = this.#options.startProgram ?? spawnProgram;
-    const { codexPath } = this.#options;
     return withDeadline(program, input, async (signal) => {
+      // Looked for once: a later look could find another program, an install landing between.
+      const codex = codexNameProgram(input, this.#options.codexPath);
       const toolServers = await withDeadline(
         program,
         { deadlineMs: CODEX_TOOL_SERVER_LIST_MS, signal },
         async (listing) => {
-          const call = codexToolServerList(input, codexPath);
+          const call = codexToolServerList(input, codex);
           refuseNul(call);
           const listed = await runProgram(start, call, program, listing);
           return listed.code === 0 ? enabledToolServers(listed.stdout) : [];
         },
       ).catch(() => []);
-      const call = codexNameCall(input, toolServers, codexPath);
+      const call = codexNameCall(input, codex, toolServers);
       refuseNul(call);
       return nameOf(
         await runProgram(start, call, program, signal),

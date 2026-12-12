@@ -16,8 +16,6 @@ export interface ProgramCall {
   readonly cwd: string;
   readonly env: Readonly<Record<string, string>>;
   readonly stdin: string;
-  /** The arguments are already quoted for `cmd.exe`. */
-  readonly windowsVerbatimArguments?: true;
 }
 
 /** How a program ended; `stderr` is kept only to recognise a refusal and is never shown. */
@@ -62,7 +60,6 @@ export const programStarter =
       cwd: call.cwd,
       env: call.env,
       stdio: ["pipe", "pipe", "pipe"],
-      ...(call.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     });
     let stdout = "";
     let stderr = "";

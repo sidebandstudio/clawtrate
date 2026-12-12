@@ -29,11 +29,15 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
   },
 }));
 
-/** A folder with files named `claude` and `codex` that nothing runs: they are only found. */
+/**
+ * A folder with files named `claude` and `codex` (on Windows `claude.exe` and `codex.exe`) that
+ * nothing runs: they are only found.
+ */
 const folder = mkdtempSync(join(tmpdir(), "speed-test-"));
 for (const name of ["claude", "codex"]) {
-  writeFileSync(join(folder, name), "#!/bin/sh\nexit 1\n");
-  chmodSync(join(folder, name), 0o755);
+  const path = join(folder, process.platform === "win32" ? `${name}.exe` : name);
+  writeFileSync(path, "#!/bin/sh\nexit 1\n");
+  chmodSync(path, 0o755);
 }
 afterAll(() => rmSync(folder, { recursive: true, force: true }));
 const env = { PATH: folder };

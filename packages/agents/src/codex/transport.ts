@@ -16,7 +16,6 @@ export function spawnCodex(launch: CodexLaunch, spawn: typeof nodeSpawn = nodeSp
     cwd: launch.cwd,
     env: launch.env,
     stdio: ["pipe", "pipe", "ignore"],
-    ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
   });
   const frameListeners = new Set<(frame: unknown) => void>();
   const exitListeners = new Set<(exit: ProgramExit) => void>();
