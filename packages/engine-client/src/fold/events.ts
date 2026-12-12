@@ -1,13 +1,14 @@
 // Each event the engine stores for a task, folded into the client's record of it as the engine's
 // own projector writes its rows.
-import type {
-  AgentRequest,
-  Message,
-  Payload,
-  StoredEvent,
-  TaskLink,
-  Turn,
-  WorkItem,
+import {
+  MAX_STARTED_TASK_ID_CHARS,
+  type AgentRequest,
+  type Message,
+  type Payload,
+  type StoredEvent,
+  type TaskLink,
+  type Turn,
+  type WorkItem,
 } from "@clawtrate/engine/wire";
 import type { TaskRecord } from "./record.ts";
 
@@ -35,6 +36,12 @@ function change<T>(list: readonly T[], match: (row: T) => boolean, edit: (row: T
 }
 
 const byOrdinal = (a: Message, b: Message) => a.ordinal - b.ordinal;
+
+/** An item's started task as an event names it; nothing for a value that is not one. */
+const startedTask = (value: unknown): Pick<WorkItem, "startedTaskId"> =>
+  typeof value === "string" && value !== "" && value.length <= MAX_STARTED_TASK_ID_CHARS
+    ? { startedTaskId: value }
+    : {};
 
 function queuedTurn(event: StoredEvent, id: string, messageId: string): Turn {
   // A steered message queued again may already have been given to the program.
@@ -97,8 +104,6 @@ function lineUndone(record: TaskRecord, match: (line: NonNullable<Message["line"
   };
 }
 
-/** One an event kind; the kinds a transcript doesn't draw are left out. */
-
 /**
  * A bot message begins now, after every item its turn holds (`TaskRecord.begun`), unless the
  * record already knows the message: then where it began is known already, or not at all.
@@ -114,6 +119,7 @@ export function begin(record: TaskRecord, messageId: string, turnId: string): Ta
   return { ...record, begun: { ...record.begun, [messageId]: Math.max(0, ...items) } };
 }
 
+/** One an event kind; the kinds a transcript doesn't draw are left out. */
 export const PROJECT: Record<string, Projector> = {
   "message.sent"(record, event) {
     const { payload } = event;
@@ -400,6 +406,7 @@ export const PROJECT: Record<string, Projector> = {
       status: text(payload, "status"),
       title: text(payload, "title"),
       detail: payload.detail ?? null,
+      ...startedTask(payload.startedTaskId),
     };
     const known = record.items.find((item) => item.turnId === turnId && item.id === id);
     if (known !== undefined) {

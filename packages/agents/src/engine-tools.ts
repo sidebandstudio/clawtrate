@@ -8,6 +8,32 @@ import { cleanText } from "./text.ts";
 /** The name each program knows the engine's own tool server by. */
 export const TOOL_SERVER_NAME = "clawtrate";
 
+/**
+ * How a call of the engine's tool that started a task names it: a `resource_link` in its result
+ * whose address is this followed by the task's id, put there by the engine when it made the task.
+ */
+export const STARTED_TASK_ADDRESS = "clawtrate:task/";
+/** A started task's id is at most this long. */
+export const STARTED_TASK_ID_MAX_CHARS = 128;
+
+/**
+ * The task a call's result says it started: the one `resource_link` among `links` whose address
+ * is `STARTED_TASK_ADDRESS` and an id; undefined for none or several. Read only from a call of the
+ * engine's own tool server: another server can say anything.
+ */
+export function startedTaskOf(links: unknown): string | undefined {
+  if (!Array.isArray(links)) return undefined;
+  const ids = links.flatMap((link: unknown) => {
+    if (typeof link !== "object" || link === null) return [];
+    const { type, uri } = link as Record<string, unknown>;
+    if (type !== undefined && type !== "resource_link") return [];
+    if (typeof uri !== "string" || !uri.startsWith(STARTED_TASK_ADDRESS)) return [];
+    const id = uri.slice(STARTED_TASK_ADDRESS.length);
+    return id !== "" && id.length <= STARTED_TASK_ID_MAX_CHARS ? [id] : [];
+  });
+  return ids.length === 1 ? ids[0] : undefined;
+}
+
 /** The engine's own tool server as an adapter knows it: its name, and the engine's card words. */
 export interface EngineServer {
   readonly name: string;

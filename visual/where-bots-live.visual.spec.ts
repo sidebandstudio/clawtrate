@@ -12,7 +12,8 @@ import type {
 } from "../packages/core/src/index.ts";
 import { foundMachines } from "../packages/machines/src/found.ts";
 import type { Transport } from "../packages/machines/src/transport.ts";
-import { contextFor, expect, openFixture, picture, SIZES, type Theme } from "./fixture.ts";
+import { contextFor, expect, openFixture, picture, settle, SIZES, type Theme } from "./fixture.ts";
+import { reconnect } from "./link-chips-helpers.ts";
 
 const FIRST = "scene=first-bot&access=admin&accounts=none&other=connected";
 
@@ -371,6 +372,18 @@ for (const theme of ["dark", "light"] as const) {
 
     test.describe(`Where your bots live, ${theme}, at ${size.name}`, () => {
       test.use(contextFor(size, theme));
+
+      test("the page stays as it was while the connection comes back", async ({ page }) => {
+        const shown = await open(page, FOUND, theme);
+        // Held from the drop until the bots are read again, never closed and opened anew (#2416).
+        for (const step of ["dropped", "greeted", "read"] as const) {
+          await reconnect(page, step);
+          await settle(page);
+          await expect(shown).toHaveCount(1);
+          await expect(shown.getByRole("button", { name: "Use this Mac" })).toBeVisible();
+          if (step === "dropped") await picture(page, name("reconnecting"));
+        }
+      });
 
       test("1: the machines found, this Mac, Windows listed, and another machine", async ({
         page,
@@ -802,6 +815,31 @@ test.describe("Where your bots live, after an OpenClaw gateway", () => {
           shown.getByRole("button", { name: "Use attic.tailnet-example.ts.net", exact: true }),
         ).toBeVisible();
         await picture(page, `where-bots-live-no-tailnet-dark-${size.name}.png`);
+      });
+
+      test("a Tailscale device with no MagicDNS name: under the alias that names its address, else by its address", async ({
+        page,
+      }) => {
+        const unnamed = (address: string) => ({
+          ...device("", address, "linux", true),
+          DNSName: "",
+        });
+        const status = JSON.stringify({
+          MagicDNSSuffix: "tailnet-example.ts.net",
+          Self: device("this-mac", "198.51.100.1", "macOS", true),
+          Peer: { "nodekey:7": unnamed("198.51.100.7"), "nodekey:8": unnamed("198.51.100.254") },
+        });
+        const shown = await open(
+          page,
+          await grouped("Host shed\n  HostName 198.51.100.7\n", status),
+          "dark",
+        );
+        await expect(shown.locator('[data-machine="shed"]')).toBeVisible();
+        await expect(shown.getByRole("button", { name: "Use shed", exact: true })).toBeVisible();
+        await expect(
+          shown.getByRole("button", { name: "Use 198.51.100.254", exact: true }),
+        ).toBeVisible();
+        await picture(page, `where-bots-live-no-dns-name-dark-${size.name}.png`);
       });
     });
   }

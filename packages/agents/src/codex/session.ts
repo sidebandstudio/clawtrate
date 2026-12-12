@@ -197,6 +197,7 @@ export class CodexSession implements AgentSession {
       turn: this.#turn,
       endedTurns: this.#endedTurns,
       hide: (text) => this.#secrets.text(text),
+      engineServer: this.#engine?.name,
     });
     if (!effect) return;
     if (effect.limits) {

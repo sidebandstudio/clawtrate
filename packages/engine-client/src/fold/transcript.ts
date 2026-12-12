@@ -3,6 +3,7 @@ import {
   cleanFileName,
   emptyActivity,
   type EngineLine,
+  type InterSessionMessage,
   isShownPictureType,
   isTerminal,
   type MessageReaction,
@@ -14,7 +15,7 @@ import {
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
-import type { Message, TaskFile, Turn } from "@clawtrate/engine/wire";
+import type { Message, Task, TaskFile, Turn } from "@clawtrate/engine/wire";
 import { approvalCard, drawnAs, questionCard } from "./cards.ts";
 import type { TaskRecord } from "./record.ts";
 import { runOf } from "./runs.ts";
@@ -126,6 +127,12 @@ function itemOf(message: Message): TranscriptItem {
     messageId: message.id,
     ...(bot && message.turnId !== null ? { runId: message.turnId } : {}),
     ...(message.status === "steered" ? { steered: true } : {}),
+    // In the person's place, sent by a bot: said, so nothing takes it as the person's.
+    ...(role === "user" && message.fromBot !== null
+      ? { sender: "bot" as const }
+      : role === "user" && message.checkInId !== null
+        ? { sender: "check-in" as const }
+        : {}),
     ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
     ...(message.links.length > 0 ? { links: linksOf(message) } : {}),
     ...handedOf(message),
@@ -134,6 +141,33 @@ function itemOf(message: Message): TranscriptItem {
   };
   items.set(message, item);
   return item;
+}
+
+/** A bot by its id and name, as the state lists it. */
+type Named = { id: string; name: string };
+
+/**
+ * A message another bot sent this task's bot (`message_bot`), as the cards draw a message from
+ * another bot: who sent it is the message's own `fromBot`, never the task's `startedBy` or where the
+ * message sits, and it is named as `bots` names that bot. A bot's own check-in names its own bot
+ * and is not one. The task it came from is `startedBy`'s only when that names the same bot.
+ */
+function incomingOf(
+  message: Message,
+  task: Task | null,
+  bots: readonly Named[],
+): InterSessionMessage | null {
+  if (message.fromBot === null || task === null || message.fromBot === task.botId) return null;
+  const from = task.startedBy?.botId === message.fromBot ? task.startedBy.taskId : null;
+  return {
+    itemId: message.id,
+    text: message.text,
+    sourceSessionKey: from,
+    sourceTool: null,
+    senderLabel: bots.find((bot) => bot.id === message.fromBot)?.name ?? null,
+    senderAgentId: message.fromBot,
+    timestamp: message.createdAt,
+  };
 }
 
 /** A link written as `threadLinkMarkdown` writes it, and a run of them, as `withThreadLinks` does. */
@@ -224,13 +258,15 @@ function reactionsOf(record: TaskRecord): Record<string, MessageReaction[]> {
 
 /**
  * `turnLimitMinutes` is the engine's turn limit now: a turn the engine stopped at its limit
- * (`stopReason` `limit`, nothing else) is drawn as one the limit stopped.
+ * (`stopReason` `limit`, nothing else) is drawn as one the limit stopped. `bots` name the bots
+ * that sent a message here.
  */
 export function transcriptOf(
   key: string,
   record: TaskRecord,
   loadedAt: number | null,
   turnLimitMinutes?: number,
+  bots: readonly Named[] = [],
 ): Transcript {
   const running = record.turns.some((turn) => turn.status === "running");
   const waiting = new Map<string, Turn>();
@@ -239,13 +275,17 @@ export function transcriptOf(
   }
   const outbox: OutgoingMessage[] = [];
   const shown: TranscriptItem[] = [];
+  const incoming: InterSessionMessage[] = [];
   for (const message of record.messages) {
     const turn = waiting.get(message.id);
+    const from = incomingOf(message, record.task, bots);
     // The person's own queued message waits in the outbox, also while nothing runs in its task
-    // (the engine's lanes are all busy), so Send now and Cancel stay within reach. Any other
-    // (a check-in's) waits there only while a turn runs.
+    // (the engine's lanes are all busy), so Send now and Cancel stay within reach. A check-in's
+    // waits there only while a turn runs. Another bot's never does: it is that bot's, in place.
     const own = message.role === "person" && message.checkInId === null;
-    if (turn !== undefined && (running || own)) outbox.push(outgoing(message, turn));
+    if (from !== null) incoming.push(from);
+    if (turn !== undefined && from === null && (running || own))
+      outbox.push(outgoing(message, turn));
     // A system line is drawn from its fields, in place: one of a kind this build does not draw
     // is left out (`drawnLine`).
     else if (message.line && drawnLine(message.line) === null) continue;
@@ -288,7 +328,7 @@ export function transcriptOf(
       : {}),
     live: active === undefined ? null : { runId: active.id, text: active.text },
     linkedRuns: {},
-    interSession: [],
+    interSession: incoming,
     mcpTools: {},
     reactions: reactionsOf(record),
     loadedAt,

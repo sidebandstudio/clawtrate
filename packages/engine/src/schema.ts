@@ -589,6 +589,14 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE devices ADD COLUMN push_address TEXT;
     `,
   },
+  {
+    version: 30,
+    // The task a bot's call of `message_bot` or `start_task` started, on that call's item; null
+    // for every other item.
+    sql: `
+      ALTER TABLE items ADD COLUMN started_task_id TEXT;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
