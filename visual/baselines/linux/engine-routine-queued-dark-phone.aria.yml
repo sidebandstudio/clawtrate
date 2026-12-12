@@ -1,0 +1,26 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:21 PM
+    - paragraph: Clear the old logs on the media box first.
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - group:
+      - text: Routine Queued
+      - list:
+        - listitem: Check the free space on every disk and say which ones are under 20%.
+    - group "Otto, thinking.": Thinking
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Stop Otto"
+  - button "Request a steer" [disabled]
+  - status: Otto is working
+- status

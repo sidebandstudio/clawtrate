@@ -122,12 +122,19 @@ describe("cut 1: a card is open until a message of the person's follows its call
     ).toBe("open");
   });
 
-  it("another bot's message after its call is not the person's, and closes nothing", () => {
+  it("a routine's or another bot's message after its call is not the person's, and closes nothing", () => {
+    for (const sender of ["check-in", "bot"] as const) {
+      const theirs = { ...person("u2", "Lake loop"), sender };
+      expect(cards([run([step()])], [person("u0"), called("a1"), theirs])[0]!.state).toBe("open");
+    }
+  });
+
+  it("another session's message after its call, on the gateway, is not the person's either", () => {
     const fromPip = {
       itemId: "u2",
       text: "Lake loop",
-      sourceSessionKey: null,
-      sourceTool: null,
+      sourceSessionKey: "agent:pip:main",
+      sourceTool: "sessions_send",
       senderLabel: null,
       senderAgentId: "pip",
       timestamp: null,

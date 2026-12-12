@@ -105,6 +105,17 @@ function drawnLine(line: NonNullable<Message["line"]>): EngineLine | null {
   }
 }
 
+/**
+ * Who wrote a message in the person's place when it was not the person: a routine (`checkInId`,
+ * checked first, since a bot's own routine names that bot in `fromBot` too) or another bot
+ * (`fromBot`). Null for the person's own. The one mark of such a message, wherever it is read.
+ */
+function senderOf(message: Message): NonNullable<TranscriptItem["sender"]> | null {
+  if (message.role !== "person") return null;
+  if (message.checkInId !== null) return "check-in";
+  return message.fromBot !== null ? "bot" : null;
+}
+
 /** One item a stored message: the same message object always gives the same item. */
 const items = new WeakMap<Message, TranscriptItem>();
 
@@ -114,6 +125,7 @@ function itemOf(message: Message): TranscriptItem {
   const role = ROLES[message.role] ?? "system";
   const bot = role === "assistant";
   const line = message.line === null ? null : drawnLine(message.line);
+  const sender = senderOf(message);
   const item: TranscriptItem = {
     id: message.id,
     role,
@@ -127,12 +139,8 @@ function itemOf(message: Message): TranscriptItem {
     messageId: message.id,
     ...(bot && message.turnId !== null ? { runId: message.turnId } : {}),
     ...(message.status === "steered" ? { steered: true } : {}),
-    // In the person's place, sent by a bot: said, so nothing takes it as the person's.
-    ...(role === "user" && message.fromBot !== null
-      ? { sender: "bot" as const }
-      : role === "user" && message.checkInId !== null
-        ? { sender: "check-in" as const }
-        : {}),
+    // In the person's place, sent by a routine or a bot: said, so nothing takes it as the person's.
+    ...(sender === null ? {} : { sender }),
     ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
     ...(message.links.length > 0 ? { links: linksOf(message) } : {}),
     ...handedOf(message),
@@ -148,16 +156,17 @@ type Named = { id: string; name: string };
 
 /**
  * A message another bot sent this task's bot (`message_bot`), as the cards draw a message from
- * another bot: who sent it is the message's own `fromBot`, never the task's `startedBy` or where the
- * message sits, and it is named as `bots` names that bot. A bot's own check-in names its own bot
- * and is not one. The task it came from is `startedBy`'s only when that names the same bot.
+ * another bot: one whose item's `sender` is `bot` (`senderOf`), so a routine's never is. Who sent
+ * it is the message's own `fromBot`, never the task's `startedBy` or where the message sits, and it
+ * is named as `bots` names that bot. The task it came from is `startedBy`'s only when that names
+ * the same bot.
  */
 function incomingOf(
   message: Message,
   task: Task | null,
   bots: readonly Named[],
 ): InterSessionMessage | null {
-  if (message.fromBot === null || task === null || message.fromBot === task.botId) return null;
+  if (senderOf(message) !== "bot" || task === null) return null;
   const from = task.startedBy?.botId === message.fromBot ? task.startedBy.taskId : null;
   return {
     itemId: message.id,
@@ -268,7 +277,6 @@ export function transcriptOf(
   turnLimitMinutes?: number,
   bots: readonly Named[] = [],
 ): Transcript {
-  const running = record.turns.some((turn) => turn.status === "running");
   const waiting = new Map<string, Turn>();
   for (const turn of record.turns) {
     if (turn.status === "queued") waiting.set(turn.messageId, turn);
@@ -280,12 +288,11 @@ export function transcriptOf(
     const turn = waiting.get(message.id);
     const from = incomingOf(message, record.task, bots);
     // The person's own queued message waits in the outbox, also while nothing runs in its task
-    // (the engine's lanes are all busy), so Send now and Cancel stay within reach. A check-in's
-    // waits there only while a turn runs. Another bot's never does: it is that bot's, in place.
-    const own = message.role === "person" && message.checkInId === null;
+    // (the engine's lanes are all busy), so Send now and Cancel stay within reach. A routine's or
+    // another bot's never does: it is theirs, in place.
+    const own = message.role === "person" && senderOf(message) === null;
     if (from !== null) incoming.push(from);
-    if (turn !== undefined && from === null && (running || own))
-      outbox.push(outgoing(message, turn));
+    if (turn !== undefined && own) outbox.push(outgoing(message, turn));
     // A system line is drawn from its fields, in place: one of a kind this build does not draw
     // is left out (`drawnLine`).
     else if (message.line && drawnLine(message.line) === null) continue;

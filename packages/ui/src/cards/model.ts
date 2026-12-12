@@ -18,6 +18,7 @@ import type {
   StartedTaskState,
   StepRaw,
   Task,
+  TranscriptItem,
 } from "@clawtrate/core";
 import { cleanLine, MAX_TITLE_CHARS, startedTaskOf } from "@clawtrate/core";
 import type { RawContent } from "./raw.ts";
@@ -937,14 +938,35 @@ export const NOT_LISTED_LINE =
 
 // "Message from <bot>" ------------------------------------------------------------------
 
+/** What the received row says in the place of "Message from <bot>" for a routine's message. */
+export const ROUTINE = "Routine";
+
+/**
+ * A routine's message on the engine (`sender` `check-in`), as the received row reads a message:
+ * its own words, from no other session or bot.
+ */
+export function routineMessage(item: TranscriptItem): InterSessionMessage {
+  return {
+    itemId: item.id,
+    text: item.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join("\n"),
+    sourceSessionKey: null,
+    sourceTool: null,
+    senderLabel: null,
+    senderAgentId: null,
+    timestamp: item.timestamp,
+  };
+}
+
 /** The receiving card's states: the recipient's own run. */
-export type ReceivedState = "working" | "waiting" | "completed" | "failed" | "stopped" | "unknown";
+export type ReceivedState =
+  "queued" | "working" | "waiting" | "completed" | "failed" | "stopped" | "unknown";
 
 /** [mark, word, tone] for each receiving state. */
 export const RECEIVED_STATES: Record<
   ReceivedState,
   [string, string, "accent" | "warn" | "danger" | null]
 > = {
+  queued: ["queued", "Queued", null],
   working: ["working", "Working", "accent"],
   waiting: ["waiting", "Waiting for you", "warn"],
   completed: ["check", "Completed", null],
@@ -965,7 +987,9 @@ export function receivedState(run: Run | undefined): ReceivedState {
     return "unknown";
   }
   switch (run.state) {
+    // Behind a turn still running: its own has not started.
     case "queued":
+      return "queued";
     case "running":
     case "stopping":
       return "working";
@@ -1004,7 +1028,7 @@ export function receivedPending(
   return pending ? { id: pending.id, kind: "kind" in pending ? "approval" : "question" } : null;
 }
 
-/** What the open receiving card says of its run, in every state but Working. */
+/** What the open receiving card says of its run, in every state but Queued and Working. */
 export function receivedNote(
   state: ReceivedState,
   /** The recipient's own name. */
