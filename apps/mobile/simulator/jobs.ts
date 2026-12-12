@@ -155,7 +155,6 @@ export const OWN_START: readonly string[] = [
   "F-043: on iPhone, a bot's fast mode",
   "F-660 F-661:", // pairs, requests admin and changes the scripted computer's sign-in
   "F-037 F-038:", // pairs and requests admin from the profile
-  "F-095 F-433:", // pairs read-only through a relay that holds the first reply in place
   "F-351:", // pairs and requests admin before running a routine
   "F-035:", // pairs with write to open New bot
   "F-520:", // pairs with write and requests admin
@@ -221,6 +220,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-058:", // runs on an engine, with no gateway
   "on the engine: F-061 F-096 F-281 F-282:", // runs on an engine, with no gateway
   "on the engine: F-647:", // runs on an engine, with no gateway
+  "on the engine: F-095 F-433:", // runs on an engine, with no gateway
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */
