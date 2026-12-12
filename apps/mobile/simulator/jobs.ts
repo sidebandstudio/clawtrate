@@ -27,12 +27,10 @@ export const SUITE = "the iOS app";
 export const JOBS: readonly (readonly string[])[] = [
   [
     "F-002 F-003 F-009:", // 17 (12 to 22), waits for a pairing request to expire
-    "F-068 F-073 F-097 F-106:", // 16, on one run
   ],
   [
     "F-562:", // 2, on one run
     "F-243:", // the long-message case split from F-063 F-065
-    "F-020 F-323:", // 16 (9 to 20)
     "F-002:", // new, not timed yet
     "F-059:", // reads the task back after two turns
   ],
@@ -132,7 +130,6 @@ export const OWN_START: readonly string[] = [
   "F-660 F-661:", // pairs, requests admin and changes the scripted computer's sign-in
   "F-037 F-038:", // pairs and requests admin from the profile
   "F-059:", // pairs with write at a protected address of its own
-  "F-068 F-073 F-097 F-106:", // pairs with write at a protected address of its own
   "F-670 F-671:", // pairs with write to paste and send a task's link
   "F-649: task picker:", // pairs with write to choose and send a task
   "F-648:", // pairs with write at a protected address of its own
@@ -197,6 +194,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-058:", // runs on an engine, with no gateway
   "on the engine: F-061 F-096 F-281 F-282:", // runs on an engine, with no gateway
   "on the engine: F-647:", // runs on an engine, with no gateway
+  "on the engine: F-068 F-073 F-097 F-106:", // runs on an engine, with no gateway
   "on the engine: F-095 F-433:", // runs on an engine, with no gateway
   "on the engine: F-675:", // runs on an engine, with no gateway
   "on the engine: F-252:", // runs on an engine, with no gateway

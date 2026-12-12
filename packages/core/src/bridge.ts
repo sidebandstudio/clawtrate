@@ -308,7 +308,11 @@ export type BridgeCommand =
   | { type: "helpReadAgain" }
   | { type: "helpRepair" }
   | { type: "helpClose" }
-  | { type: "openSession"; key: string }
+  /**
+   * Hold a task open for this view. `preview`: only to look at it (Search's preview), never the
+   * task the view has open, which the desktop app keeps as a machine's open chat.
+   */
+  | { type: "openSession"; key: string; preview?: true }
   | { type: "closeSession"; key: string }
   /**
    * Read a task this viewer holds again, as the retry of a failed history read.
@@ -317,6 +321,12 @@ export type BridgeCommand =
   | { type: "reloadSession"; key: string; failed?: string }
   /** Read the page before what an open task shows: its reader reached the top (#1670). */
   | { type: "loadEarlier"; key: string }
+  /**
+   * Where the reader is in an open task, on another machine's engine: the message at the reading
+   * line and how far its top is from it, or null at the end. The desktop app keeps it with the
+   * task's kept view (`ConnectionState.saved`); every other host takes it and does nothing.
+   */
+  | { type: "keepPlace"; key: string; item: string | null; offset: number }
   /** Ask the gateway's owner for the interactive scopes; shown in `connection.upgrade`. */
   /** Ask the gateway's owner for the interactive tier, or with `tier: "admin"` for admin with it. */
   | { type: "requestAccess"; tier?: "admin" | "pairing"; stamp?: GatewayStamp }
@@ -1278,6 +1288,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   closeSession: void;
   reloadSession: void;
   loadEarlier: void;
+  keepPlace: void;
   requestAccess: void;
   requestFullControl: void;
   dismissFullControl: void;
@@ -3430,8 +3441,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         runId: id(command.runId, "run id"),
       };
     case "openSession":
+      return {
+        type: "openSession",
+        key: sessionKey(command.key),
+        ...(command.preview === true ? { preview: true as const } : {}),
+      };
     case "closeSession":
-      return { type: command.type, key: sessionKey(command.key) };
+      return { type: "closeSession", key: sessionKey(command.key) };
     case "reloadSession":
       return {
         type: "reloadSession",
@@ -3442,6 +3458,17 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "loadEarlier":
       return { type: "loadEarlier", key: sessionKey(command.key) };
+    case "keepPlace": {
+      const { item, offset } = command;
+      if (typeof offset !== "number" || !Number.isFinite(offset) || Math.abs(offset) > 1e6)
+        throw new Error("invalid offset");
+      return {
+        type: "keepPlace",
+        key: sessionKey(command.key),
+        item: item === null ? null : id(item, "item id"),
+        offset: Math.round(offset),
+      };
+    }
     case "listTaskFiles":
       return { type: "listTaskFiles", key: sessionKey(command.key) };
     case "listHandedFiles":
@@ -4249,6 +4276,8 @@ class ViewerSession implements BridgeSession {
       case "loadEarlier":
         if (!this.open.has(command.key)) throw new Error(NOT_OPEN_IN_VIEW);
         return client.loadEarlier(command.key);
+      case "keepPlace":
+        return;
       case "requestAccess":
         return client.requestAccess(command.tier ?? "interactive", false, command.stamp);
       case "requestFullControl":
