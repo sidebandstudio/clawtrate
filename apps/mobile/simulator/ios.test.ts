@@ -9835,10 +9835,9 @@ describe("the iOS app", () => {
         see({ id: "state-working", childOf: { id: taskRow } }),
         tap({ id: taskRow }),
         ...loadOrTryAgain(`${lit(HELD_FIRST)}.*`),
-        // Text streams with no tool call: the bot is writing, not thinking.
-        waitFor({ id: "jump-to-latest", text: "Writing\\. Jump to latest" }, 60_000),
-        tap({ id: "jump-to-latest" }),
-        waitFor({ id: "running-text", text: "Writing" }, 30_000),
+        // Text streams with no tool call: the bot is writing, not thinking. The task opens at its
+        // end and follows it.
+        waitFor({ id: "running-text", text: "Writing" }, 60_000),
         see({ id: "running-avatar-live" }),
       ]);
       const retried = triedAgain(opened);
