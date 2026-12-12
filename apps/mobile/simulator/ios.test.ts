@@ -9582,6 +9582,7 @@ describe("the iOS app", () => {
         tap({ id: "thought-raw-toggle" }),
         ...scrollToChat({ id: "action-raw" }, "DOWN"),
       ]);
+      await shoot("engine-thought-raw");
       // Another task, then this one again: the thought is still open.
       await steps("engine-thought-return", [
         tap({ id: "back" }),
