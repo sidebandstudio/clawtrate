@@ -953,6 +953,46 @@ it("on the engine, a run that sent its message says it started, in no tone of it
   expect(tree()).not.toContain("Succeeded");
 });
 
+it("on the engine, a run's row reads again when its task stops working, and not on a render with nothing new", async () => {
+  onEngine = true;
+  let turn: "running" | "done" = "running";
+  send.mockImplementation(async () => ({
+    runs: [{ ...run(NOW), sessionKey: KEY, turn }],
+    nextOffset: null,
+  }));
+  const reads = () =>
+    send.mock.calls.filter(([command]) => command.type === "readRoutineRuns").length;
+  const withTask = (status: "running" | "done") => {
+    const state = fixture();
+    state.tasksByBot = { [bot.id]: [{ ...task, status }] } as ClawtrateState["tasksByBot"];
+    return state;
+  };
+  await render(withTask("running"));
+  expect(tree()).toContain("Running");
+  await render(withTask("running"));
+  expect(reads()).toBe(1);
+  // The run's turn ends: no new run, the routine reads as before, its task is done.
+  turn = "done";
+  await render(withTask("done"));
+  expect(reads()).toBe(2);
+  expect(tree()).toContain("Done");
+  expect(tree()).not.toContain("Running");
+  await render(withTask("done"));
+  expect(reads()).toBe(2);
+});
+
+it("on a gateway, a run's task that stops working reads nothing again", async () => {
+  send.mockResolvedValue({
+    runs: [{ ...run(NOW), sessionKey: KEY, turn: "running" }],
+    nextOffset: null,
+  });
+  const state = fixture();
+  state.tasksByBot = { [bot.id]: [{ ...task, status: "done" }] } as ClawtrateState["tasksByBot"];
+  await render(state);
+  await render({ ...state });
+  expect(send.mock.calls.filter(([command]) => command.type === "readRoutineRuns")).toHaveLength(1);
+});
+
 it("on a gateway, a failed read of the runs keeps its words and Try again", async () => {
   send.mockRejectedValue(new Error("Read failed."));
   await render(fixture(), active.id);

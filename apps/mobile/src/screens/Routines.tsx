@@ -395,6 +395,20 @@ function RoutineDetail({
     setKept({ connection: historyConnection, history: readHistory });
   const history =
     readHistory ?? (ranOnce && kept?.connection === historyConnection ? kept.history : null);
+  // On the engine a run's turn ends with no new run: once the task of a run the history shows
+  // running has stopped working, the history is read again.
+  const turnEnded =
+    engine === true &&
+    history !== null &&
+    history.runs.some((run) => {
+      const task = run.turn === "running" ? runTask(state, run) : undefined;
+      return task !== undefined && task.status !== "running" && task.status !== "waiting";
+    });
+  useEffect(() => {
+    if (turnEnded) retry();
+    // `retry` is new each render; only the turn's end reads again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [turnEnded]);
   const running =
     !gone && routine.runningAt !== null ? runTime(routine.runningAt, now, viewerZone()) : null;
   const loadOlder = () => {
