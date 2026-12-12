@@ -70,7 +70,7 @@ function Row({ row, onOpen, held, animate }: BotItem) {
       testID={`bot-label-${redact(row.bot.id)}`}
       size={S["text-xs"]}
       color="text-muted"
-      numberOfLines={1}
+      numberOfLines={stack ? undefined : 1}
     >
       {labelText}
     </Txt>
@@ -146,7 +146,7 @@ function Row({ row, onOpen, held, animate }: BotItem) {
             nameKey={nameText}
             time={time}
             {...(labelText && label
-              ? { tag: { text: labelText, node: label, padding: 8, style: pill } }
+              ? { tag: { text: labelText, node: label, padding: 8, style: pill, whole: true } }
               : {})}
             gap={S["space-2"]}
             alignTimeRight
