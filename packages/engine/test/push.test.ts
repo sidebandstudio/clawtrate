@@ -1,5 +1,5 @@
-// Notifications to a closed phone: the push address a device keeps, the four kinds sent to a
-// stand-in sender, and the ping that ends a socket that stopped answering.
+// Notifications to a closed phone: the push address a device keeps with its choices, the five kinds
+// sent to a stand-in sender, and the ping that ends a socket that stopped answering.
 import { createServer as createTcpServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -12,6 +12,7 @@ import {
   PING_INTERVAL_MS,
   PUSH_ADDRESS_MAX_CHARS,
   PUSH_BODY_MAX_BYTES,
+  PUSH_CHOICES_MAX,
   PUSH_FAILED_LINE,
   PUSH_MAX_IN_FLIGHT,
   PUSH_RETRY_MS,
@@ -21,7 +22,13 @@ import {
   startEngine,
   type EngineRecord,
 } from "../src/index.ts";
-import { createPushNotifier, pushUrlAllowed } from "../src/devices/push.ts";
+import {
+  createPushNotifier,
+  pushAllowed,
+  pushKindOf,
+  pushUrlAllowed,
+} from "../src/devices/push.ts";
+import type { StateView, StoredEvent } from "../src/types.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { standInSender, type StandInSender } from "./push-sender.ts";
 import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
@@ -29,6 +36,7 @@ import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } fro
 const ADDRESS = "sealed-push-address-7f3a9c";
 const NO_DEVICE = "Only a paired device can keep a push address.";
 const BAD_ADDRESS = "That push address can't be used.";
+const BAD_CHOICES = "Those notification choices can't be used.";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** Long enough for a send that was going to happen to have come. */
@@ -81,10 +89,12 @@ async function closeDevice(me: Peer, device: { peer: Peer; id: string }) {
   }
 }
 
-/** A device that keeps `address` and has no socket open. */
-async function closedDevice(port: number, me: Peer, address = ADDRESS) {
+/** A device that keeps `address`, with `choices`, and has no socket open. */
+async function closedDevice(port: number, me: Peer, address = ADDRESS, choices: Frame = {}) {
   const device = await pairDevice(port, me);
-  expect(await ask(device.peer, "call", "device.push.set", { address })).toEqual({ value: null });
+  expect(await ask(device.peer, "call", "device.push.set", { address, ...choices })).toEqual({
+    value: null,
+  });
   await closeDevice(me, device);
   return device;
 }
@@ -147,6 +157,66 @@ describe("a device's push address", () => {
         value: null,
       });
     }
+  });
+
+  it("refuses choices that can't be used or hold a key it doesn't read, leaving those kept, until a set replaces them", async () => {
+    const path = recordPath();
+    const { port, me } = await setUp(testRecord(path));
+    const device = await pairDevice(port, me);
+    const at = (hour: number, minute = 0) => ({ hour, minute });
+    const quiet = { from: at(22), to: at(8), timeZone: "Europe/Paris" };
+    const bad: Frame[] = [
+      { quiet: { ...quiet, from: at(24) } },
+      { quiet: { ...quiet, to: at(8, 1.5) } },
+      { quiet: { ...quiet, timeZone: "Mars/Base" } },
+      { quiet: { from: at(22), to: at(8) } },
+      { quiet: null },
+      { quiet: { ...quiet, on: "yes" } },
+      { quiet: { ...quiet, days: [1, 2] } },
+      { quiet: { ...quiet, from: { ...at(22), second: 0 } } },
+      { quiet: { ...quiet, to: [8, 0] } },
+      { showWords: true },
+      { off: "bot" },
+      { off: [42] },
+      { off: ["two words"] },
+      { off: Array.from({ length: PUSH_CHOICES_MAX + 1 }, (_, n) => `bot-${n}`) },
+      { tasks: [{ taskId: "task" }] },
+      { tasks: [{ taskId: "", on: true }] },
+      { tasks: { taskId: "task", on: true } },
+      { tasks: [{ taskId: "task", on: true, until: 0 }] },
+    ];
+    const kept = () => {
+      const db = new DatabaseSync(path, { readOnly: true });
+      try {
+        return db
+          .prepare("SELECT push_address, push_choices_json FROM devices WHERE id = ?")
+          .get(device.id);
+      } finally {
+        db.close();
+      }
+    };
+    expect(kept()).toEqual({ push_address: null, push_choices_json: null });
+    const choices = {
+      quiet: { on: true, ...quiet },
+      off: ["bot-1"],
+      tasks: [{ taskId: "task-1", on: true }],
+    };
+    expect(
+      await ask(device.peer, "call", "device.push.set", { address: ADDRESS, ...choices }),
+    ).toEqual({ value: null });
+    const saved = { push_address: ADDRESS, push_choices_json: JSON.stringify(choices) };
+    expect(kept()).toEqual(saved);
+    for (const choices of bad) {
+      expect(
+        await ask(device.peer, "call", "device.push.set", { address: "other", ...choices }),
+      ).toEqual({ refused: BAD_CHOICES });
+    }
+    expect(kept()).toEqual(saved);
+    // An address alone, as a phone from before choices sends it, keeps none.
+    expect(await ask(device.peer, "call", "device.push.set", { address: ADDRESS })).toEqual({
+      value: null,
+    });
+    expect(kept()).toEqual({ push_address: ADDRESS, push_choices_json: null });
   });
 
   it("is in no stored event, receipt, effect or answer, and goes with a revoked device or sharing off", async () => {
@@ -260,6 +330,58 @@ describe("the ping", () => {
     expect(talking.socket.readyState).toBe(WebSocket.OPEN);
     clock.advance(PING_INTERVAL_MS);
     await talking.closed;
+  });
+});
+
+describe("pushKindOf", () => {
+  /** A routine's turn that started at 100 and finished, in a task holding `messages`. */
+  const routineEnd = (messages: Frame[]) => {
+    const turn = { id: "turn", taskId: "task", messageId: "start", startedAt: 100 };
+    const start = { id: "start", role: "person", checkInId: "routine", turnId: null, file: null };
+    const state = {
+      turn: (id: string) => (id === turn.id ? turn : undefined),
+      message: (id: string) => (id === start.id ? start : undefined),
+      messages: () => [start, ...messages],
+    } as unknown as StateView;
+    const event = { kind: "turn.ended", payload: { turnId: "turn", status: "finished" } };
+    return pushKindOf(event as unknown as StoredEvent, state);
+  };
+  const file = { id: "file", name: "report.pdf", type: "application/pdf", size: 3 };
+  const bot = (fields: Frame) => ({ role: "bot", text: "", file: null, createdAt: 150, ...fields });
+
+  it("counts a routine's run as `routine` when it left words or a file, and nothing else", () => {
+    expect(routineEnd([bot({ turnId: "turn", text: "Done." })])).toBe("routine");
+    // A file handed with `send_file` names no turn.
+    expect(routineEnd([bot({ turnId: null, file })])).toBe("routine");
+    expect(routineEnd([bot({ turnId: "turn", file })])).toBe("routine");
+    expect(routineEnd([])).toBeUndefined();
+    expect(routineEnd([bot({ turnId: "turn", text: " \n" })])).toBeUndefined();
+    // A file handed before the run started, or words of another turn, are not its own.
+    expect(routineEnd([bot({ turnId: null, file, createdAt: 50 })])).toBeUndefined();
+    expect(routineEnd([bot({ turnId: "earlier", text: "Done." })])).toBeUndefined();
+  });
+});
+
+describe("pushAllowed", () => {
+  const at = (hour: number, minute = 0) => ({ hour, minute });
+  const paris = { from: at(22), to: at(8), timeZone: "Europe/Paris" };
+
+  it("reads quiet hours by the device's time zone on each side of a clock change", () => {
+    // Paris moves from UTC+1 to UTC+2 at 01:00 UTC on 29 March 2026: 06:30 UTC is 07:30 the
+    // day before, inside, and 08:30 the day of, outside.
+    expect(pushAllowed({ quiet: paris }, "bot", "task", Date.UTC(2026, 2, 28, 6, 30))).toBe(false);
+    expect(pushAllowed({ quiet: paris }, "bot", "task", Date.UTC(2026, 2, 29, 6, 30))).toBe(true);
+    // And back at 01:00 UTC on 25 October 2026: 06:30 UTC is 08:30 the day before, outside, and
+    // 07:30 the day of, inside.
+    expect(pushAllowed({ quiet: paris }, "bot", "task", Date.UTC(2026, 9, 24, 6, 30))).toBe(true);
+    expect(pushAllowed({ quiet: paris }, "bot", "task", Date.UTC(2026, 9, 25, 6, 30))).toBe(false);
+  });
+
+  it("takes quiet hours switched off as none, as the desktop's `inQuietHours` does", () => {
+    const night = Date.UTC(2026, 0, 10, 23, 0);
+    expect(pushAllowed({ quiet: paris }, "bot", "task", night)).toBe(false);
+    expect(pushAllowed({ quiet: { on: true, ...paris } }, "bot", "task", night)).toBe(false);
+    expect(pushAllowed({ quiet: { on: false, ...paris } }, "bot", "task", night)).toBe(true);
   });
 });
 
@@ -542,10 +664,17 @@ describe("notifications to a closed device", () => {
     expect(parsed(sender).map((body) => body.address)).toEqual(["kept-address", "paired-again"]);
   });
 
-  it("sends a routine's question, approval and failure, never its finish; a stopped turn sends nothing", async () => {
+  it("sends a routine's reply once, and its question, approval and failure; a routine with no reply and a stopped turn send nothing", async () => {
     const sender = await standInSender();
     // Each run is a task of its own, its session the next; the person's task opens last.
-    const sessions = [[say("Checked")], [FAIL], [QUESTION], [APPROVAL], [HOLD, say("Person's")]];
+    const sessions = [
+      [[]],
+      [say("Checked")],
+      [FAIL],
+      [QUESTION],
+      [APPROVAL],
+      [HOLD, say("Person's")],
+    ];
     const { engine, me } = await engineWith(sessions, { pushUrl: sender.url });
     const { botId, taskId } = await botAndTask(me);
     await closedDevice(engine.port, me);
@@ -583,28 +712,95 @@ describe("notifications to a closed device", () => {
 
     const first = await routine();
     await ended(await runOf(first));
-    await ended(await runOf(first));
+    await settle();
+    expect(sender.bodies).toEqual([]);
+    const replied = await runOf(first);
+    await ended(replied);
     await sender.received(1);
-    const asked = await runOf(first);
+    await ended(await runOf(first));
     await sender.received(2);
+    const asked = await runOf(first);
+    await sender.received(3);
     const second = await routine();
     await runOf(second);
-    await sender.received(3);
-    expect(parsed(sender).map((body) => body.kind)).toEqual(["failed", "question", "approval"]);
-    expect(parsed(sender)[1]?.taskId).toBe(asked);
+    await sender.received(4);
+    expect(parsed(sender).map((body) => body.kind)).toEqual([
+      "routine",
+      "failed",
+      "question",
+      "approval",
+    ]);
+    expect(parsed(sender)[0]).toMatchObject({ taskId: replied, botId, botName: "Ada" });
+    expect(parsed(sender)[2]?.taskId).toBe(asked);
+    expect(sender.bodies.join("\n")).not.toContain("Checked");
 
     // A person's turn, stopped while it runs.
     const began = await message(me, taskId, "turn.began");
     await command(me, "turn.stop", { turnId: began.payload.turnId });
     expect((await eventOf(me, taskId, "turn.ended")).payload.status).toBe("stopped");
     await message(me, taskId);
-    await sender.received(4);
+    await sender.received(5);
     await settle();
     expect(parsed(sender).map((body) => body.kind)).toEqual([
+      "routine",
       "failed",
       "question",
       "approval",
       "finished",
+    ]);
+  });
+
+  it("skips a device inside its quiet hours, or with the bot or the task switched off, and keeps nothing for later", async () => {
+    const sender = await standInSender();
+    const { engine, me, clock } = await engineWith([[say("One"), say("Two")]], {
+      pushUrl: sender.url,
+    });
+    const { botId, taskId } = await botAndTask(me);
+    const at = (hour: number, minute = 0) => ({ hour, minute });
+    // The engine's clock starts at midnight UTC, 19:00 the evening before in New York.
+    const devices: [string, Frame][] = [
+      ["plain", {}],
+      ["quiet", { quiet: { from: at(0), to: at(1), timeZone: "UTC" } }],
+      ["across-midnight", { quiet: { from: at(23), to: at(0, 30), timeZone: "UTC" } }],
+      ["quiet-elsewhere", { quiet: { from: at(0), to: at(1), timeZone: "America/New_York" } }],
+      ["equal-ends", { quiet: { from: at(0), to: at(0), timeZone: "UTC" } }],
+      ["quiet-on", { quiet: { on: true, from: at(0), to: at(1), timeZone: "UTC" } }],
+      ["quiet-switched-off", { quiet: { on: false, from: at(0), to: at(1), timeZone: "UTC" } }],
+      ["bot-off", { off: [botId] }],
+      ["task-off", { tasks: [{ taskId, on: false }] }],
+      ["task-on", { off: [botId], tasks: [{ taskId, on: true }] }],
+      ["other-task-on", { off: [botId], tasks: [{ taskId: "another", on: true }] }],
+    ];
+    for (const [address, choices] of devices) {
+      await closedDevice(engine.port, me, address, choices);
+    }
+    const sentTo = () => parsed(sender).map((body) => body.address);
+
+    await message(me, taskId);
+    await sender.received(5);
+    await settle();
+    expect(sentTo().sort()).toEqual([
+      "equal-ends",
+      "plain",
+      "quiet-elsewhere",
+      "quiet-switched-off",
+      "task-on",
+    ]);
+
+    // Quiet hours end at their end's minute; what they silenced is not sent now.
+    clock.jump(60 * 60_000);
+    await message(me, taskId);
+    await sender.received(13);
+    await settle();
+    expect(sentTo().slice(5).sort()).toEqual([
+      "across-midnight",
+      "equal-ends",
+      "plain",
+      "quiet",
+      "quiet-elsewhere",
+      "quiet-on",
+      "quiet-switched-off",
+      "task-on",
     ]);
   });
 

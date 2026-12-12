@@ -4,8 +4,11 @@
 import type { StateView, StoredEvent } from "../types.ts";
 import { ENGINE_PUSH, httpsAddressProblem } from "../address.ts";
 
-/** What happened: a question or an approval card waits, or a turn ended finished or failed. */
-export type PushKind = "question" | "approval" | "finished" | "failed";
+/**
+ * What happened: a question or an approval card waits, a turn ended finished or failed, or a
+ * routine's run ended with a reply.
+ */
+export type PushKind = "question" | "approval" | "finished" | "failed" | "routine";
 
 /** The environment setting that names the sender's address, https only. */
 export const PUSH_URL_ENV = "CLAWTRATE_ENGINE_PUSH_URL";
@@ -96,8 +99,8 @@ export function pushBody(address: string, moment: PushMoment): string {
 
 /**
  * The kind of notification `event` is the moment of, or none: an open request is a question or an
- * approval card, and a turn's end is `finished` or `failed`. A stopped turn sends nothing, and a
- * routine's own run never `finished`.
+ * approval card, and a turn's end is `finished` or `failed`. A stopped turn sends nothing. A
+ * routine's own run that finished is `routine` when it left a reply, and nothing when it did not.
  */
 export function pushKindOf(event: StoredEvent, state: StateView): PushKind | undefined {
   const { kind, payload } = event;
@@ -110,7 +113,143 @@ export function pushKindOf(event: StoredEvent, state: StateView): PushKind | und
   if (payload.status !== "finished") return undefined;
   const turn = typeof payload.turnId === "string" ? state.turn(payload.turnId) : undefined;
   const message = turn === undefined ? undefined : state.message(turn.messageId);
-  return message?.checkInId == null ? "finished" : undefined;
+  if (turn === undefined || message?.checkInId == null) return "finished";
+  // A handed file's message names no turn; one turn of a task runs at a time, so a file handed
+  // since this one started is its own.
+  const replied = state
+    .messages(turn.taskId)
+    .some(
+      (each) =>
+        each.role === "bot" &&
+        (each.turnId === turn.id
+          ? each.text.trim() !== "" || each.file !== null
+          : each.turnId === null &&
+            each.file !== null &&
+            each.createdAt >= (turn.startedAt ?? Infinity)),
+    );
+  return replied ? "routine" : undefined;
+}
+
+/** A time of day on the device's clock: an hour (0 to 23) and a minute (0 to 59). */
+export interface PushClockTime {
+  hour: number;
+  minute: number;
+}
+
+/**
+ * What a device chose about its notifications, as `device.push.set` gives them with its address:
+ * quiet hours in its own time zone, the bots it switched off, and tasks with their own On or Off,
+ * which is over their bot's switch.
+ */
+export interface PushChoices {
+  /** As the desktop's `QuietHours`: `on: false` is none at all. */
+  quiet?: { on?: boolean; from: PushClockTime; to: PushClockTime; timeZone: string };
+  off?: string[];
+  tasks?: { taskId: string; on: boolean }[];
+}
+
+/** `off` and `tasks` each hold this many at most. */
+export const PUSH_CHOICES_MAX = 1000;
+
+/** An object of no keys but `keys`: what a newer phone adds is refused, never ignored. */
+const only = (value: unknown, keys: readonly string[]): value is Record<string, unknown> =>
+  typeof value === "object" &&
+  value !== null &&
+  !Array.isArray(value) &&
+  Object.keys(value).every((key) => keys.includes(key));
+
+const isId = (value: unknown): value is string =>
+  typeof value === "string" && /^[\x21-\x7e]{1,128}$/.test(value);
+
+const clockTime = (value: unknown): PushClockTime | undefined => {
+  if (!only(value, ["hour", "minute"])) return undefined;
+  const { hour, minute } = value;
+  return Number.isInteger(hour) &&
+    Number.isInteger(minute) &&
+    (hour as number) >= 0 &&
+    (hour as number) <= 23 &&
+    (minute as number) >= 0 &&
+    (minute as number) <= 59
+    ? { hour: hour as number, minute: minute as number }
+    : undefined;
+};
+
+const timeZoneOf = (value: unknown): string | undefined => {
+  if (typeof value !== "string" || value.length > 64) return undefined;
+  try {
+    return new Intl.DateTimeFormat("en-US", { timeZone: value }).resolvedOptions().timeZone;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * The choices in a `device.push.set` payload, from the phone: none given is none at all, as for a
+ * payload with an address alone. Undefined when any part given can't be used.
+ */
+export function pushChoicesFrom(payload: Record<string, unknown>): PushChoices | undefined {
+  if (!only(payload, ["address", "quiet", "off", "tasks"])) return undefined;
+  const { quiet, off, tasks } = payload;
+  const choices: PushChoices = {};
+  if (quiet !== undefined) {
+    if (!only(quiet, ["on", "from", "to", "timeZone"])) return undefined;
+    const { on, from, to, timeZone } = quiet;
+    const start = clockTime(from);
+    const end = clockTime(to);
+    const zone = timeZoneOf(timeZone);
+    if (start === undefined || end === undefined || zone === undefined) return undefined;
+    if (on !== undefined && typeof on !== "boolean") return undefined;
+    choices.quiet = { ...(on === undefined ? {} : { on }), from: start, to: end, timeZone: zone };
+  }
+  if (off !== undefined) {
+    if (!Array.isArray(off) || off.length > PUSH_CHOICES_MAX || !off.every(isId)) return undefined;
+    choices.off = off;
+  }
+  if (tasks !== undefined) {
+    if (!Array.isArray(tasks) || tasks.length > PUSH_CHOICES_MAX) return undefined;
+    const own: { taskId: string; on: boolean }[] = [];
+    for (const each of tasks as unknown[]) {
+      if (!only(each, ["taskId", "on"])) return undefined;
+      const { taskId, on } = each;
+      if (!isId(taskId) || typeof on !== "boolean") return undefined;
+      own.push({ taskId, on });
+    }
+    choices.tasks = own;
+  }
+  return choices;
+}
+
+/**
+ * Whether a moment of the bot's task reaches a device with `choices` at `now`, as the desktop
+ * decides (`noticesBetween`): never inside quiet hours, which run from the start's minute until the
+ * end's on the device's clock, across midnight when the start is later, and are none when the two
+ * are equal or `on` is false; else by the task's own On or Off, else by its bot's switch. Nothing is kept for later.
+ */
+export function pushAllowed(
+  choices: PushChoices | null,
+  botId: string,
+  taskId: string,
+  now: number,
+): boolean {
+  if (choices === null) return true;
+  const { quiet, off = [], tasks = [] } = choices;
+  if (quiet !== undefined && quiet.on !== false) {
+    const minuteOf = (time: PushClockTime) => time.hour * 60 + time.minute;
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: quiet.timeZone,
+      hourCycle: "h23",
+      hour: "numeric",
+      minute: "numeric",
+    }).formatToParts(now);
+    const part = (type: string) => Number(parts.find((each) => each.type === type)?.value);
+    const at = part("hour") * 60 + part("minute");
+    const from = minuteOf(quiet.from);
+    const to = minuteOf(quiet.to);
+    const inForce = from < to ? at >= from && at < to : from > to && (at >= from || at < to);
+    if (inForce) return false;
+  }
+  const own = tasks.find((each) => each.taskId === taskId);
+  return own === undefined ? !off.includes(botId) : own.on;
 }
 
 /** The time and the timers a notifier uses: the server's own. */
