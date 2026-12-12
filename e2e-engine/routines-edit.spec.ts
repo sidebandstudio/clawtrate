@@ -6,7 +6,12 @@
 // write's answer lost holds it in the page's own bridge socket, as a connection that drops it would.
 
 import { expect, test, type Page } from "@playwright/test";
-import type { Routine, RoutineRuns, RoutineSchedule } from "../packages/core/src/index.ts";
+import type {
+  ClawtrateState,
+  Routine,
+  RoutineRuns,
+  RoutineSchedule,
+} from "../packages/core/src/index.ts";
 import { fieldsOf, MAX_ROUTINE_TEXT_CHARS } from "../packages/core/src/index.ts";
 import { schedule, seedBot, seedCommand, seedRoutine } from "./seed.ts";
 import { ownEngine } from "./own-engine.ts";
@@ -79,11 +84,13 @@ const UNANSWERED = { status: "unknown", error: "The engine didn't answer." };
  * The page's bridge, with one command held at a time. `holdLate` answers a command as unanswered
  * without sending it; `land` sends it on later, as a write whose answer was lost might arrive,
  * and drops its answer. `holdCommand` holds one command: sent on (`forward`) with its answer held,
- * or not sent at all; either way the test gives the answer, or an error for one not sent.
+ * or not sent at all; either way the test gives the answer, or an error for one not sent. `omit`
+ * leaves a routine out of the host's list, as a list past its cap of 200 would.
  */
 async function intercept(page: Page) {
   let late: { type: string; land?: () => void } | null = null;
   let held: { type: string; forward: boolean; ready: (reply: Reply) => void } | null = null;
+  let omitted: string | null = null;
   await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
     const server = ws.connectToServer();
     let hold: { id: string; ready: (reply: Reply) => void } | null = null;
@@ -123,7 +130,15 @@ async function intercept(page: Page) {
         type: string;
         id?: string;
         value?: unknown;
+        state?: ClawtrateState;
       };
+      if (response.state && omitted !== null) {
+        // The host's list, as one past its cap would be: this routine left out of it.
+        const { routines } = response.state;
+        routines.routines = routines.routines.filter((routine) => routine.name !== omitted);
+        routines.omitted = 1;
+        return ws.send(JSON.stringify(response));
+      }
       if (response.type === "result" && response.id && dropped.delete(response.id)) return;
       if (hold && response.type === "result" && response.id === hold.id) {
         hold.ready((value = response.value) => ws.send(JSON.stringify({ ...response, value })));
@@ -136,6 +151,10 @@ async function intercept(page: Page) {
       const it: { type: string; land?: () => void } = { type };
       late = it;
       return { land: () => it.land?.() };
+    },
+    /** The host's list leaves out the routine `name` from now on, or none again with null. */
+    omit(name: string | null) {
+      omitted = name;
     },
     holdCommand(type: string, forward: boolean): Promise<Reply> {
       const ready = Promise.withResolvers<Reply>();
@@ -415,6 +434,30 @@ test("F-189: a save in doubt with a long instruction is found as saved, after a 
   await expect(editor(page).getByTestId("editor-changed")).toHaveCount(0);
   await unknown.getByRole("button", { name: "Close" }).click();
   expect((await readBack(made.id))?.text).toBe(long);
+});
+
+test("F-189: an editor opened from one bot's read checks a routine the whole list left out with a read of its own", async ({
+  page,
+}) => {
+  const bridge = await intercept(page);
+  const botId = await seedBot(url(), "Ninebark");
+  const name = "Ninebark left out";
+  await openRoutines(page);
+  bridge.omit(name);
+  const made = await seedRoutine(url(), { botId, name, schedule: HOURLY });
+  await expect(view(page).getByTestId("routines-omitted")).toBeVisible();
+  await expect(row(page, name)).toHaveCount(0);
+  await view(page).getByRole("combobox", { name: "Bots" }).selectOption({ label: "Ninebark" });
+  await row(page, name).locator(".r-row-main").click();
+  const held = bridge.holdCommand("readRoutine", true);
+  await view(page).getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(editor(page).getByLabel("Name")).toHaveValue(name);
+  await expect(editor(page).getByTestId("editor-deleted")).toHaveCount(0);
+  (await held)();
+  await editor(page).getByLabel("Name").fill("Ninebark renamed");
+  await save(page).click();
+  await expect(editor(page)).toHaveCount(0);
+  expect((await readBack(made.id))?.name).toBe("Ninebark renamed");
 });
 
 test("F-189: a routine deleted while its editor is open keeps the draft, and saves it as a new routine that runs when the original did", async ({
