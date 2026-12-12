@@ -2,8 +2,10 @@
 // dialog shows the first time the person sends a message, never at launch or pairing, with nothing
 // of the app's own before it. iOS asks only once, so after a No nothing asks again. Once allowed,
 // the phone registers with the sender and gives the engine the address it answers, on every
-// connection. Once refused or turned off, it clears it.
+// connection. Once refused or turned off, it clears it. Settings shows what iOS says (4.2), read
+// again each time the app comes to the foreground.
 
+import { createStore, type Store } from "@clawtrate/core";
 import type { EngineClient } from "@clawtrate/engine-client";
 import type { Permission, PushHost } from "./host/push.ts";
 
@@ -12,6 +14,12 @@ export type Push = {
   connected(): void;
   /** A message went: the first one asks. */
   sent(): void;
+  /** The app came back with its socket open: the engine hears only a change. */
+  foreground(): void;
+  /** "Not asked yet" was pressed: the system's dialog. */
+  ask(): void;
+  /** What iOS said last; null until it has answered. */
+  permission: Store<Permission | null>;
 };
 
 export function createPush({ sender, system }: PushHost, engine: Pick<EngineClient, "call">): Push {
@@ -44,15 +52,24 @@ export function createPush({ sender, system }: PushHost, engine: Pick<EngineClie
   };
   // Nothing here is shown: a failure is tried again on the next connection.
   const quietly = (work: Promise<unknown>) => void work.catch(() => {});
+  const permission = createStore<Permission | null>(null);
+  const read = (answer: Permission) => (permission.set(answer), answer);
+  const now = () => system.permission().then(read);
+  const ask = () => system.ask().then(read).then(tell);
   // The first send of a launch looks; two sends in a row ask once.
   let looked: Promise<unknown> | null = null;
+  quietly(now());
   return {
-    connected: () => quietly(system.permission().then(tell)),
+    permission,
+    connected: () => quietly(now().then(tell)),
     sent: () =>
+      quietly((looked ??= now().then((answer) => (answer === "undetermined" ? ask() : undefined)))),
+    foreground: () => {
+      const before = permission.get();
       quietly(
-        (looked ??= system
-          .permission()
-          .then((now) => (now === "undetermined" ? system.ask().then(tell) : undefined))),
-      ),
+        now().then((answer) => (before !== null && answer !== before ? tell(answer) : undefined)),
+      );
+    },
+    ask: () => quietly(ask()),
   };
 }

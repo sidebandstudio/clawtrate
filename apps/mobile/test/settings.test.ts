@@ -39,6 +39,8 @@ import { DARK, TOUCH } from "../src/theme/tokens.ts";
 import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 import { VerticalBarHost, type BarProps } from "../src/components/VerticalBar.tsx";
 import type { Panes, WindowShape } from "../src/presentation/panes.ts";
+import type { Permission } from "../src/host/push.ts";
+import type { Push } from "../src/push.ts";
 
 const native = vi.hoisted(() => ({
   focus: vi.fn(),
@@ -48,6 +50,7 @@ const native = vi.hoisted(() => ({
     vi.fn<
       (options: { title: string; options: string[] }, choose: (index: number) => void) => void
     >(),
+  openURL: vi.fn(async (_url: string) => {}),
   app: {
     currentState: "active",
     addEventListener: vi.fn(() => ({ remove: () => {} })),
@@ -76,6 +79,7 @@ vi.mock("react-native", async () => {
       sendAccessibilityEvent: native.focus,
     },
     AppState: native.app,
+    Linking: { openURL: native.openURL },
     Switch: ({
       accessibilityRole,
       onValueChange,
@@ -1742,6 +1746,75 @@ describe("iPhone Settings on the engine", () => {
       } finally {
         engine.dispose();
       }
+    }
+  });
+});
+
+describe("F-206: Notifications in iPhone Settings", () => {
+  const connected = { ...initialState.connection, status: "connected" as const };
+  /** Settings on an engine, with what iOS last said about notifications. */
+  function open(said: Permission | null) {
+    const permission = createStore<Permission | null>(said);
+    const ask = vi.fn();
+    const push = { permission, ask } as unknown as Push;
+    const { renderer } = settings(vi.fn(), connected, null, () => {}, undefined, true, { push });
+    return { renderer, permission, ask };
+  }
+  const texts = (renderer: ReactTestRenderer) =>
+    renderer.root
+      .findAll((node) => (node.type as string) === "Text" && !hidden(node))
+      .map((node) => textOf(node));
+
+  it("not asked yet: a row that shows the system's dialog when pressed", () => {
+    const { renderer, ask } = open("undetermined");
+    expect(byRole(renderer, "button", "Notifications, Not asked yet")).toHaveLength(1);
+    press(renderer, "notifications");
+    expect(ask).toHaveBeenCalledOnce();
+    expect(texts(renderer)).not.toContain("Notifications are off");
+    act(() => renderer.unmount());
+  });
+
+  it("allowed: says they are on, with nothing to press, after Appearance", () => {
+    const { renderer } = open("granted");
+    const row = renderer.root.find(
+      (node) => typeof node.type === "string" && node.props.testID === "notifications",
+    );
+    expect(row.props.accessibilityLabel).toBe("Notifications, On");
+    expect(row.props.onPress).toBeUndefined();
+    expect(byRole(renderer, "button", "Open Settings")).toEqual([]);
+    const shown = texts(renderer);
+    expect(shown.indexOf("Notifications")).toBeGreaterThan(shown.indexOf("Appearance"));
+    act(() => renderer.unmount());
+  });
+
+  it("off in iOS: says so first, then Open Settings opens Clawtrate's notification page", () => {
+    const { renderer } = open("denied");
+    const shown = texts(renderer);
+    expect(shown.indexOf("Notifications are off")).toBeGreaterThan(-1);
+    expect(shown.indexOf("Open Settings")).toBeGreaterThan(shown.indexOf("Notifications are off"));
+    native.openURL.mockClear();
+    press(renderer, "notifications-open-settings");
+    expect(native.openURL).toHaveBeenCalledExactlyOnceWith("app-settings:notifications");
+    expect(byRole(renderer, "button", "Notifications, Not asked yet")).toEqual([]);
+    act(() => renderer.unmount());
+  });
+
+  it("follows what iOS says when the app comes back, and shows nothing before iOS has said", () => {
+    const { renderer, permission } = open(null);
+    expect(texts(renderer).filter((text) => text.startsWith("Notifications"))).toEqual([]);
+    act(() => permission.set("denied"));
+    expect(texts(renderer)).toContain("Notifications are off");
+    act(() => permission.set("granted"));
+    expect(texts(renderer)).not.toContain("Notifications are off");
+    expect(texts(renderer)).toContain("On");
+    act(() => renderer.unmount());
+  });
+
+  it("is not there without notifications: a build with no sender, or a gateway", () => {
+    for (const engine of [true, false]) {
+      const { renderer } = settings(vi.fn(), connected, null, () => {}, undefined, engine);
+      expect(renderer.root.findAll((node) => node.props.testID === "notifications")).toEqual([]);
+      act(() => renderer.unmount());
     }
   });
 });

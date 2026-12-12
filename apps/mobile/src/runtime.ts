@@ -36,7 +36,7 @@ import { manageGateways, type Gateways } from "./gateways.ts";
 import { createInlinePictures } from "./inline-pictures.ts";
 import { countedHolds } from "./holds.ts";
 import { createQuestionDrafts, type QuestionDrafts } from "./question-drafts.ts";
-import { createPush } from "./push.ts";
+import { createPush, type Push } from "./push.ts";
 import { createIosHost, type IosHost } from "./host/index.ts";
 import { createGatewayStore } from "./host/gateways.ts";
 import type { DevGatewayHint } from "./host/dev-gateway.ts";
@@ -119,6 +119,8 @@ export type Runtime = {
    * engine counts the phone as connected and notifies no one (docs/design/push.md, 2.4).
    */
   away?: (background: boolean) => void;
+  /** Notifications while the app is closed, on an engine in a build that names their sender. */
+  push?: Push;
 };
 
 export async function eraseLocalGateway(
@@ -379,7 +381,9 @@ function createRuntime(
   const away = (background: boolean) => {
     if (!background) {
       leaving?.();
+      // A socket opened again tells the engine on its own (`push.connected`).
       if (suspended) engine!.retry();
+      else push?.foreground();
       suspended = false;
       return;
     }
@@ -416,6 +420,7 @@ function createRuntime(
     ...(devGatewayLaunch && { devGatewayLaunch }),
     ...(simulator && { simulator: true as const }),
     ...(engine && { engine: true as const, away }),
+    ...(push && { push }),
     ...(engine &&
       joined && {
         engineSession: {

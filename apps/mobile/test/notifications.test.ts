@@ -401,6 +401,56 @@ describe("F-011: notifications on the engine", () => {
   });
 });
 
+describe("F-206: what iOS says, read each time the app comes to the foreground", () => {
+  it("clears the engine's address when turned off in iOS, and sets it again when turned back on, with the socket still open", async () => {
+    host.push = { sender: sender.url, system };
+    host.permission = "granted";
+    const runtime = await pair();
+    await vi.waitFor(() =>
+      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1" }]]),
+    );
+    expect(runtime.push!.permission.get()).toBe("granted");
+    const opened = host.opened.length;
+
+    host.permission = "denied";
+    runtime.away!(false);
+    await vi.waitFor(() => expect(runtime.push!.permission.get()).toBe("denied"));
+    await vi.waitFor(() => expect(pushCalls().at(-1)).toEqual(["device.push.clear", {}]));
+
+    host.permission = "granted";
+    runtime.away!(false);
+    await vi.waitFor(() =>
+      expect(pushCalls().at(-1)).toEqual(["device.push.set", { address: "address-1" }]),
+    );
+    expect(runtime.push!.permission.get()).toBe("granted");
+
+    // Unchanged, the engine hears nothing.
+    runtime.away!(false);
+    await settle();
+    expect(pushCalls()).toEqual([
+      ["device.push.set", { address: "address-1" }],
+      ["device.push.clear", {}],
+      ["device.push.set", { address: "address-1" }],
+    ]);
+    expect(host.opened).toHaveLength(opened);
+    expect(host.asks).toBe(0);
+  });
+
+  it("is known before anything is asked, and asking from Settings sets the address", async () => {
+    host.push = { sender: sender.url, system };
+    const runtime = await pair();
+    await vi.waitFor(() => expect(runtime.push!.permission.get()).toBe("undetermined"));
+    expect(pushCalls()).toEqual([]);
+
+    runtime.push!.ask();
+    await vi.waitFor(() =>
+      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1" }]]),
+    );
+    expect(host.asks).toBe(1);
+    expect(runtime.push!.permission.get()).toBe("granted");
+  });
+});
+
 describe("in the background", () => {
   it("the engine socket closes, so the engine notifies the sender, and it opens again on coming back", async () => {
     host.push = { sender: sender.url, system };
