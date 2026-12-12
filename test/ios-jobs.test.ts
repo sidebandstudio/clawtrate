@@ -120,7 +120,7 @@ describe("the iOS job lists", () => {
       const sentFiles = expect.stringMatching(/^on the engine: F-687:/);
       const frame = expect.stringMatching(/^on the engine: F-678:/);
       expect(selected(duoPattern(), titles)).toEqual([
-        expect.stringMatching(/^F-622 F-693:/),
+        expect.stringMatching(/^on the engine: F-622 F-693:/),
         expect.stringMatching(/^on the engine: F-622 F-665:/),
         sample,
         firstRun,
