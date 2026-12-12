@@ -8,9 +8,10 @@
 import { createRequire } from "node:module";
 import type * as FileSystem from "node:fs";
 
-const require = createRequire(import.meta.url);
+// Not named `require`: the build's ES module shim declares that name at the bundle's top.
+const load = createRequire(import.meta.url);
 const plain = (
-  process.versions.electron ? require("original-fs") : require("node:fs")
+  process.versions.electron ? load("original-fs") : load("node:fs")
 ) as typeof FileSystem;
 
 /** `rm` that never reads an .asar file as a folder. */

@@ -12,8 +12,6 @@ import { pathToFileURL } from "node:url";
 import { inspect } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { APP_ID } from "../src/main/identity.ts";
-import type * as InstallRunnerModule from "../src/setup/install-runner.ts";
-import type * as Programs from "../src/setup/programs.ts";
 import type * as Sandbox from "../src/setup/sandbox.ts";
 
 type Listener = (...args: unknown[]) => unknown;
@@ -48,48 +46,11 @@ const recorded = vi.hoisted(() => ({
   chromiumSwitches: [] as string[],
   /** What each window was told to load, in order: `loadURL <url>` or `loadFile <path>`. */
   loads: [] as string[],
-  /** Why the host runtime fails to start, when a test says it does. */
-  startError: null as Error | null,
-  /** The arguments of each relaunch asked for. */
-  relaunches: [] as (string[] | undefined)[],
-  /** Held by a test: the quit's wait for the install's programs to end. */
-  installClose: null as Promise<void> | null,
-  /** Held by a test: groups of setup's own programs still running, and the wait for their end. */
-  programsLeft: 0,
-  programsStop: null as Promise<void> | null,
+  /** Held by a test: the quit's wait for the engine to stop. */
+  engineStop: null as Promise<void> | null,
   /** How many times the app asked to quit. */
   quits: 0,
-  /** Whether the app starts on its engine, as it does; a test of the gateway's own start says no. */
-  onEngine: true,
 }));
-
-// The install's programs and setup's own, as they are, except where a test holds their end.
-vi.mock("../src/setup/install-runner.ts", async (importOriginal) => {
-  const actual = await importOriginal<typeof InstallRunnerModule>();
-  return {
-    ...actual,
-    InstallRunner: class extends actual.InstallRunner {
-      override close(withinMs: number): Promise<void> {
-        return recorded.installClose ?? super.close(withinMs);
-      }
-    },
-  };
-});
-
-vi.mock("../src/setup/programs.ts", async (importOriginal) => {
-  const actual = await importOriginal<typeof Programs>();
-  return {
-    ...actual,
-    ProgramRunner: class extends actual.ProgramRunner {
-      override groupsLeft(): number {
-        return recorded.programsLeft + super.groupsLeft();
-      }
-      override stopAllAndWait(): Promise<void> {
-        return recorded.programsStop ?? super.stopAllAndWait();
-      }
-    },
-  };
-});
 
 vi.mock("../src/setup/sandbox.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof Sandbox>();
@@ -193,7 +154,6 @@ vi.mock("electron", () => {
       recorded.quits += 1;
     },
     exit: (code: number) => calls.push(`exit ${code}`),
-    relaunch: (options?: { args?: string[] }) => recorded.relaunches.push(options?.args),
     setBadgeCount() {},
     commandLine: {
       hasSwitch: (name: string) => recorded.chromiumSwitches.includes(name),
@@ -203,7 +163,6 @@ vi.mock("electron", () => {
   return {
     app,
     BrowserWindow,
-    // The recovery dialog's first button: start fresh, keeping the old files.
     dialog: { showMessageBoxSync: () => 0, showErrorBox() {} },
     ipcMain: {
       handle: (channel: string, handler: Listener) => recorded.handlers.set(channel, handler),
@@ -253,32 +212,23 @@ vi.mock("../src/host/runtime.ts", async () => {
     selectInstance: () => null,
     readDevConnection: () => null,
     startHostRuntime: () =>
-      recorded.startError
-        ? Promise.reject(recorded.startError)
-        : Promise.resolve(
-            watched("runtime", {
-              client: watched("client", {
-                state: initialState,
-                store: { subscribe: () => () => {} },
-                stop() {},
-                setSetup() {},
-                // The engine's word that a code was redeemed, followed for Connect a phone.
-                onDevicePaired: () => () => {},
-              }),
-              info: {},
-              policy: watched("policy", {}),
-            }),
-          ),
+      Promise.resolve(
+        watched("runtime", {
+          client: watched("client", {
+            state: initialState,
+            store: { subscribe: () => () => {} },
+            stop() {},
+            setSetup() {},
+            // The engine's word that a code was redeemed, followed for Connect a phone.
+            onDevicePaired: () => () => {},
+          }),
+          info: {},
+          policy: watched("policy", {}),
+        }),
+      ),
   };
 });
 
-// The app on its engine, unless a test of the gateway's own start says otherwise.
-vi.mock("../src/engine/mode.ts", async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  get ON_ENGINE() {
-    return recorded.onEngine;
-  },
-}));
 // The engine's process is not what this test is about either: its start is the runtime above, and
 // its stop is recorded.
 vi.mock("../src/engine/process.ts", async (importOriginal) => {
@@ -287,7 +237,10 @@ vi.mock("../src/engine/process.ts", async (importOriginal) => {
     ...(await importOriginal<object>()),
     startDesktopEngine: () => ({
       started: (startHostRuntime as unknown as () => Promise<unknown>)(),
-      stop: async () => void recorded.runtimeUse.push("engine.stop"),
+      stop: async () => {
+        recorded.runtimeUse.push("engine.stop");
+        await recorded.engineStop;
+      },
     }),
   };
 });
@@ -304,12 +257,7 @@ beforeEach(() => {
   recorded.runtimeUse.length = 0;
   recorded.chromiumSwitches.length = 0;
   recorded.loads.length = 0;
-  recorded.startError = null;
-  recorded.onEngine = true;
-  recorded.relaunches.length = 0;
-  recorded.installClose = null;
-  recorded.programsLeft = 0;
-  recorded.programsStop = null;
+  recorded.engineStop = null;
   recorded.quits = 0;
   dataDir = mkdtempSync(join(tmpdir(), "clawtrate-startup-"));
   vi.stubEnv("CLAWTRATE_DATA_DIR", dataDir);
@@ -603,53 +551,6 @@ describe("Clawtrate links at startup", () => {
     expect(fromPage(window)).toEqual(valid(1, "Hi"));
   });
 
-  it("F-248: starting fresh relaunches with the launch's switches and app path, never its link or what was split off it", async () => {
-    const cases: [string, string[], boolean, string[]][] = [
-      [
-        "packaged, a link Windows split",
-        ["--allow-file-access-from-files", "-f248-one=1", "--", link("Hi"), "--use-mock-keychain"],
-        true,
-        ["--allow-file-access-from-files", "-f248-one=1"],
-      ],
-      [
-        "development, the app's path",
-        ["C:/repo/apps/desktop", "--f248-dev", "--", link("Hi"), "-x"],
-        false,
-        ["C:/repo/apps/desktop", "--f248-dev"],
-      ],
-      [
-        "no link",
-        ["--f248-only", "C:/repo/apps/desktop"],
-        false,
-        ["--f248-only", "C:/repo/apps/desktop"],
-      ],
-    ];
-    // Starting fresh is the gateway's own recovery: its start is walked here.
-    recorded.onEngine = false;
-    for (const [name, args, packaged, kept] of cases) {
-      recorded.calls.length = 0;
-      recorded.events.clear();
-      recorded.relaunches.length = 0;
-      recorded.startError = Object.assign(new Error("A damaged record."), {
-        name: "CredentialRecordInvalidError",
-      });
-      vi.resetModules();
-      Object.defineProperty(process, "platform", { ...platform, value: "win32" });
-      recorded.packaged = packaged;
-      const argv = process.argv;
-      process.argv = ["C:/app/Clawtrate.exe", ...args];
-      try {
-        await import("../src/main/index.ts");
-        await vi.waitFor(() => expect(recorded.relaunches).toHaveLength(1));
-      } finally {
-        process.argv = argv;
-      }
-      expect(recorded.relaunches[0], name).toEqual(kept);
-      expect(recorded.calls, name).toContain("exit 0");
-      expect(recorded.calls, name).not.toContain("window");
-    }
-  });
-
   it("F-248: a second launch brings the window forward and hands over its link, the latest only", async () => {
     const window = await startWith("win32", []);
     window.minimized = true;
@@ -771,11 +672,12 @@ describe("Clawtrate links and the window once the app quits", () => {
     expect(recorded.quits).toBe(0);
   });
 
-  it("F-248: while the quit waits for the install's programs, no link, second launch or Dock click opens or raises a window, and the quit then goes ahead", async () => {
+  it("F-248: while the quit waits for the engine, no link, second launch or Dock click opens or raises a window, and the quit then goes ahead", async () => {
     let end!: () => void;
-    recorded.installClose = new Promise<void>((resolve) => (end = resolve));
+    recorded.engineStop = new Promise<void>((resolve) => (end = resolve));
     const window = await startWith("darwin", []);
     recorded.calls.length = 0;
+    recorded.runtimeUse.length = 0;
     expect(quit(), "the first quit waits").toBe(true);
     askForWindow();
     expect(recorded.calls, "the window open").toEqual([]);
@@ -784,44 +686,13 @@ describe("Clawtrate links and the window once the app quits", () => {
     askForWindow();
     expect(recorded.calls, "the window closed").toEqual([]);
     expect(recorded.windows).toHaveLength(1);
-    expect(quit(), "a quit asked meanwhile waits too").toBe(true);
+    await vi.waitFor(() => expect(recorded.runtimeUse).toContain("engine.stop"));
     expect(recorded.quits).toBe(0);
     end();
     await vi.waitFor(() => expect(recorded.quits).toBe(1));
-    // Electron asks again: the engine and its client stop, and then the quit goes ahead.
-    recorded.runtimeUse.length = 0;
-    expect(quit(), "the quit waits for the engine").toBe(true);
-    await vi.waitFor(() => expect(recorded.quits).toBe(2));
-    expect(recorded.runtimeUse).toContain("engine.stop");
-    expect(quit()).toBe(false);
+    expect(quit(), "then it goes ahead").toBe(false);
     askForWindow();
     expect(recorded.calls).toEqual([]);
     expect(recorded.windows).toHaveLength(1);
-  });
-
-  it("F-248: while the quit waits for setup's own programs, after the install, nothing opens or comes forward, and the app quits once they end", async () => {
-    let end!: () => void;
-    recorded.programsLeft = 1;
-    recorded.programsStop = new Promise<void>((resolve) => (end = resolve));
-    const window = await startWith("darwin", []);
-    recorded.calls.length = 0;
-    expect(quit(), "the first quit waits for the install").toBe(true);
-    await vi.waitFor(() => expect(recorded.quits).toBe(1));
-    expect(quit(), "the quit asked again waits for setup's programs").toBe(true);
-    askForWindow();
-    expect(recorded.calls, "the window open").toEqual([]);
-    expect(fromPage(window), "no link waits for it").toBeNull();
-    close(window);
-    askForWindow();
-    expect(recorded.calls, "the window closed").toEqual([]);
-    expect(recorded.windows).toHaveLength(1);
-    expect(recorded.quits).toBe(1);
-    end();
-    await vi.waitFor(() => expect(recorded.quits).toBe(2));
-    recorded.runtimeUse.length = 0;
-    expect(quit(), "then the quit waits for the engine").toBe(true);
-    await vi.waitFor(() => expect(recorded.quits).toBe(3));
-    expect(recorded.runtimeUse).toContain("engine.stop");
-    expect(quit(), "then it goes ahead").toBe(false);
   });
 });

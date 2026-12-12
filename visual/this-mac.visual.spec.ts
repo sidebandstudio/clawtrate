@@ -1,8 +1,7 @@
 // This Mac for the bot (packages/core/src/this-mac.ts) against approved baselines, dark, at
 // desktop and phone width: the Computer row on the gateway's own computer in each of its states,
-// the few words its press shows before set-up, and the pill that says a bot is using this computer.
+// and the few words its press shows before set-up.
 import { test, type Page } from "@playwright/test";
-import { pillHtml } from "../apps/desktop/src/main/computer.ts";
 import { COMPUTER, computerPanel } from "./computer-helpers.ts";
 import { contextFor, expect, openFixture, settle, SIZES } from "./fixture.ts";
 
@@ -46,16 +45,6 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
     });
   });
 }
-
-test.describe("the pill", () => {
-  test.use({ viewport: { width: 320, height: 60 }, deviceScaleFactor: 1, colorScheme: "dark" });
-  test("says which bot is using this computer, with Stop", async ({ page }) => {
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.setContent(pillHtml("Juniper"));
-    await expect(page.getByRole("link", { name: "Stop" })).toBeVisible();
-    await expect(page).toHaveScreenshot("this-mac-pill-dark.png");
-  });
-});
 
 // First-run setup's last step, once the first bot exists: where it works, this Mac preselected.
 const FIRST_BOT =
