@@ -114,9 +114,19 @@ export function pushKindOf(event: StoredEvent, state: StateView): PushKind | und
   const turn = typeof payload.turnId === "string" ? state.turn(payload.turnId) : undefined;
   const message = turn === undefined ? undefined : state.message(turn.messageId);
   if (turn === undefined || message?.checkInId == null) return "finished";
+  // A handed file's message names no turn; one turn of a task runs at a time, so a file handed
+  // since this one started is its own.
   const replied = state
     .messages(turn.taskId)
-    .some((each) => each.role === "bot" && each.turnId === turn.id && each.text.trim() !== "");
+    .some(
+      (each) =>
+        each.role === "bot" &&
+        (each.turnId === turn.id
+          ? each.text.trim() !== "" || each.file !== null
+          : each.turnId === null &&
+            each.file !== null &&
+            each.createdAt >= (turn.startedAt ?? Infinity)),
+    );
   return replied ? "routine" : undefined;
 }
 
@@ -132,7 +142,8 @@ export interface PushClockTime {
  * which is over their bot's switch.
  */
 export interface PushChoices {
-  quiet?: { from: PushClockTime; to: PushClockTime; timeZone: string };
+  /** As the desktop's `QuietHours`: `on: false` is none at all. */
+  quiet?: { on?: boolean; from: PushClockTime; to: PushClockTime; timeZone: string };
   off?: string[];
   tasks?: { taskId: string; on: boolean }[];
 }
@@ -140,11 +151,19 @@ export interface PushChoices {
 /** `off` and `tasks` each hold this many at most. */
 export const PUSH_CHOICES_MAX = 1000;
 
+/** An object of no keys but `keys`: what a newer phone adds is refused, never ignored. */
+const only = (value: unknown, keys: readonly string[]): value is Record<string, unknown> =>
+  typeof value === "object" &&
+  value !== null &&
+  !Array.isArray(value) &&
+  Object.keys(value).every((key) => keys.includes(key));
+
 const isId = (value: unknown): value is string =>
   typeof value === "string" && /^[\x21-\x7e]{1,128}$/.test(value);
 
 const clockTime = (value: unknown): PushClockTime | undefined => {
-  const { hour, minute } = (value ?? {}) as Record<string, unknown>;
+  if (!only(value, ["hour", "minute"])) return undefined;
+  const { hour, minute } = value;
   return Number.isInteger(hour) &&
     Number.isInteger(minute) &&
     (hour as number) >= 0 &&
@@ -169,15 +188,18 @@ const timeZoneOf = (value: unknown): string | undefined => {
  * payload with an address alone. Undefined when any part given can't be used.
  */
 export function pushChoicesFrom(payload: Record<string, unknown>): PushChoices | undefined {
+  if (!only(payload, ["address", "quiet", "off", "tasks"])) return undefined;
   const { quiet, off, tasks } = payload;
   const choices: PushChoices = {};
   if (quiet !== undefined) {
-    const { from, to, timeZone } = (quiet ?? {}) as Record<string, unknown>;
+    if (!only(quiet, ["on", "from", "to", "timeZone"])) return undefined;
+    const { on, from, to, timeZone } = quiet;
     const start = clockTime(from);
     const end = clockTime(to);
     const zone = timeZoneOf(timeZone);
     if (start === undefined || end === undefined || zone === undefined) return undefined;
-    choices.quiet = { from: start, to: end, timeZone: zone };
+    if (on !== undefined && typeof on !== "boolean") return undefined;
+    choices.quiet = { ...(on === undefined ? {} : { on }), from: start, to: end, timeZone: zone };
   }
   if (off !== undefined) {
     if (!Array.isArray(off) || off.length > PUSH_CHOICES_MAX || !off.every(isId)) return undefined;
@@ -187,7 +209,8 @@ export function pushChoicesFrom(payload: Record<string, unknown>): PushChoices |
     if (!Array.isArray(tasks) || tasks.length > PUSH_CHOICES_MAX) return undefined;
     const own: { taskId: string; on: boolean }[] = [];
     for (const each of tasks as unknown[]) {
-      const { taskId, on } = (each ?? {}) as Record<string, unknown>;
+      if (!only(each, ["taskId", "on"])) return undefined;
+      const { taskId, on } = each;
       if (!isId(taskId) || typeof on !== "boolean") return undefined;
       own.push({ taskId, on });
     }
@@ -200,7 +223,7 @@ export function pushChoicesFrom(payload: Record<string, unknown>): PushChoices |
  * Whether a moment of the bot's task reaches a device with `choices` at `now`, as the desktop
  * decides (`noticesBetween`): never inside quiet hours, which run from the start's minute until the
  * end's on the device's clock, across midnight when the start is later, and are none when the two
- * are equal; else by the task's own On or Off, else by its bot's switch. Nothing is kept for later.
+ * are equal or `on` is false; else by the task's own On or Off, else by its bot's switch. Nothing is kept for later.
  */
 export function pushAllowed(
   choices: PushChoices | null,
@@ -210,7 +233,7 @@ export function pushAllowed(
 ): boolean {
   if (choices === null) return true;
   const { quiet, off = [], tasks = [] } = choices;
-  if (quiet !== undefined) {
+  if (quiet !== undefined && quiet.on !== false) {
     const minuteOf = (time: PushClockTime) => time.hour * 60 + time.minute;
     const parts = new Intl.DateTimeFormat("en-US", {
       timeZone: quiet.timeZone,
