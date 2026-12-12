@@ -11178,27 +11178,31 @@ describe("the iOS app", () => {
         ]);
         await until("the engine keeps fast mode on", async () => (await kept()).fast);
         await shoot("engine-fast-on", "dark");
+        // Each change left the bot's other settings as they were.
+        expect(await kept()).toEqual({ model: "garden-large", effort: "high", fast: true });
+        const reread = async (tag: string, on: boolean) => {
+          launch({ engine: true });
+          await steps(`engine-effort-reread-${tag}`, [
+            ...openProfile,
+            scrollTo(value("High"), "DOWN", SETTINGS_SCROLL_MS),
+            ...toFast,
+            see({ ...fast, checked: on }),
+          ]);
+          await shoot(`engine-effort-reread-${tag}`, "dark");
+        };
+        // Read again from the engine after a relaunch while fast mode is on, which a new bot never shows.
+        textSize("large");
+        await reread("default", true);
         await steps("engine-fast-off", [
           await tapFastSwitch(fast.id),
           waitFor({ ...fast, checked: false, enabled: true }, 30_000),
           see(cost),
         ]);
         await until("the engine keeps fast mode off", async () => !(await kept()).fast);
-        // Each change left the bot's other settings as they were.
         expect(await kept()).toEqual({ model: "garden-large", effort: "high", fast: false });
-        // Read again from the engine after a relaunch, at the largest text size too.
-        for (const size of ["large", "accessibility-extra-extra-extra-large"] as const) {
-          const tag = size === "large" ? "default" : "ax5";
-          textSize(size);
-          launch({ engine: true });
-          await steps(`engine-effort-reread-${tag}`, [
-            ...openProfile,
-            scrollTo(value("High"), "DOWN", SETTINGS_SCROLL_MS),
-            ...toFast,
-            see({ ...fast, checked: false }),
-          ]);
-          await shoot(`engine-effort-reread-${tag}`, "dark");
-        }
+        // And at the largest text size.
+        textSize("accessibility-extra-extra-extra-large");
+        await reread("ax5", false);
       } finally {
         textSize("large");
         simctlOnce(["ui", env.device, "appearance", "light"]);
