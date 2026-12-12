@@ -24,4 +24,5 @@
       - listitem: Approve and remove other devices
     - button "Check now"
     - button "Use another gateway"
-  - paragraph: Request 5d2a90c4 · this device a41c9e02 · Web preview 0.1.0
+  - paragraph: Web preview 0.1.0
+  - group: Details

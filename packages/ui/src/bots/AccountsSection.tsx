@@ -83,6 +83,7 @@ export function useAccountsSection({
   const granted = useGranted(connection);
   const admin = connection.canAdmin;
   const engine = connection.engine === true;
+  const computer = engine ? (connection.computer ?? "this computer") : undefined;
   useFindAccounts(connection, shown);
 
   // Settings reads the accounts when it opens, and so the locks of the bots on them.
@@ -205,7 +206,7 @@ export function useAccountsSection({
       connected: connection.status === "connected",
       connectedAt: connection.connectedAt,
     });
-    const { tone, word } = stateWord(account, now, engine);
+    const { tone, word } = stateWord(account, now, computer);
     const keeper = account.keptBy
       ? (bots.find((bot) => bot.id === account.keptBy)?.name ?? account.keptBy)
       : null;
@@ -579,7 +580,7 @@ export function useAccountsSection({
                       bots={bots}
                       now={now}
                       onOpen={() => go({ page: "account", id: each.id })}
-                      engine={engine}
+                      computer={computer}
                     />
                   ))}
                 </ul>

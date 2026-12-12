@@ -15,4 +15,5 @@
       - button "Try again"
       - button "Get help"
     - button "Use another gateway"
-  - paragraph: This device a41c9e02 · Web preview 0.1.0
+  - paragraph: Web preview 0.1.0
+  - group: Details

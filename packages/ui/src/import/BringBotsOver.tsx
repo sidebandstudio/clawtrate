@@ -20,6 +20,7 @@ import { AGENT_FACTS } from "../setup/first-run-words.ts";
 import { requestBringOver } from "./door.ts";
 import {
   botStates,
+  connectedEngine,
   listedCreature,
   foundByProduct,
   noticeOf,
@@ -270,7 +271,7 @@ const LONG_STOP = 64;
 
 /** Under Choose folder: why the folder brought no bots, set apart as its answer. */
 export function FolderNote({ note, typed = false }: { note: ChosenNote | null; typed?: boolean }) {
-  if (note === null) return null;
+  if (note === null || (typed && note === "interrupted")) return null;
   return (
     <p className="fr-line bring-folder-note" data-testid="bring-folder-note">
       {note === "refused"
@@ -279,7 +280,9 @@ export function FolderNote({ note, typed = false }: { note: ChosenNote | null; t
           : W.folderRefused
         : note === "failed"
           ? W.folderFailed
-          : W.folderEmpty}
+          : note === "interrupted"
+            ? W.folderInterrupted
+            : W.folderEmpty}
     </p>
   );
 }
@@ -778,13 +781,7 @@ export function BringNotice({
 export function BringOverRow({ name, onClose }: { name: string; onClose: () => void }) {
   const bridge = useBridge();
   const { connection } = useClawtrateState();
-  const { found } = useFound(
-    bridge,
-    connection.canAdmin,
-    connection.engine && connection.status === "connected"
-      ? `${connection.gatewayId}#${connection.target}`
-      : null,
-  );
+  const { found } = useFound(bridge, connection.canAdmin, connectedEngine(connection));
   if (!connection.canAdmin) return null;
   const byProduct = foundByProduct(found);
   return (

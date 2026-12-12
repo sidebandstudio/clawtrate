@@ -6,7 +6,7 @@
     - heading "Clawtrate on this device" [level=4]
     - paragraph: This build can't install updates itself.
     - group "Update status":
-      - text: Clawtrate 0.1.0 Downloading Clawtrate 0.2.0… 41,000 of 120,000 bytes
+      - text: Clawtrate 0.1.0 Downloading Clawtrate 0.2.0… 41.0 MB of 120.0 MB
       - progressbar "Downloading Clawtrate 0.2.0"
     - text: Update track
     - radiogroup "Update track":

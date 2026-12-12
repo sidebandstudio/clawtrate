@@ -88,6 +88,22 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
   });
 }
 
+test("F-002: the connect and pairing screens show the app's version, with this device's ids behind Details", async ({
+  page,
+}) => {
+  for (const [scene, ids] of [
+    ["connect", "This device a41c9e02"],
+    ["pairing", "Request 5d2a90c4 · this device a41c9e02"],
+  ] as const) {
+    await openFixture(page, `scene=${scene}`, "light");
+    const foot = page.locator(".connect-foot");
+    await expect(foot.locator("> p")).toHaveText("Web preview 0.1.0");
+    await expect(foot.getByText(ids, { exact: true })).toBeHidden();
+    await foot.getByText("Details", { exact: true }).click();
+    await expect(foot.getByText(ids, { exact: true })).toBeVisible();
+  }
+});
+
 test("F-003: a step list says connecting, then pairing, then loading bots", async ({ page }) => {
   await openFixture(page, "scene=connecting", "light");
   await expect(steps(page)).toHaveText([
