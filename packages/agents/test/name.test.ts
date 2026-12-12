@@ -69,6 +69,9 @@ const ADAPTERS = {
 };
 
 const env = { PATH: claude.dir, HOME: "/nonexistent", TOKEN: SECRET };
+/** The `codex` a call starts: on Windows, only a program found on that PATH, which nothing runs. */
+const CODEX = process.platform === "win32" ? join(claude.dir, "codex.exe") : "codex";
+if (process.platform === "win32") writeFileSync(CODEX, "");
 const input = { text: "Person: why does login fail?", env, cwd: "/bots/ada" };
 
 const CLAUDE_ARGS = [
@@ -215,7 +218,7 @@ describe("a task's name from the Codex program", () => {
       ["exec", ...NO_PLUGIN_ARGS, ...codexArgs().slice(1)],
     ]);
     const [call] = named();
-    expect(call).toMatchObject({ command: "codex", cwd: "/bots/ada" });
+    expect(call).toMatchObject({ command: CODEX, cwd: "/bots/ada" });
     expect(call?.env).toEqual(env);
     expect(call?.args.join(" ")).not.toContain("mcp_servers");
     // The person's default model: a fixed one may not run on their sign-in.

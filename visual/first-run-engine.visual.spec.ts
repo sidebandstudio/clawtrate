@@ -626,6 +626,71 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       expect(await calls(page)).toEqual([{ type: "signInAgent", agent: "claude", away: true }]);
     });
 
+    test("where the engine can't sign in by code, the row says to sign in inside the program", async ({
+      page,
+    }) => {
+      test.skip(
+        size.name !== "1440",
+        "Drawn at 1440; its phone picture is in the test that takes one.",
+      );
+      // As an engine on Windows answers another computer's app.
+      await firstRun(
+        page,
+        [row("claude", "not-signed-in"), row("codex", "not-signed-in")],
+        "studio",
+        false,
+      );
+      await opens(page);
+      await answers(page, {
+        signInAgent: { result: "failed", reason: "not-supported" },
+        stopAgentSignIn: undefined,
+        refreshAccounts: undefined,
+      });
+      const claude = agentRow(page, "claude");
+      const there = "Sign in inside Claude Code itself, then press Check again.";
+      await claude.getByRole("button", { name: "Sign in" }).click();
+      await expect(claude).toContainText(there);
+      await expect(claude.getByRole("button")).toHaveText(["Check again"]);
+      // Check again looks again, and asks for no sign-in it can't start.
+      await claude.getByRole("button", { name: "Check again" }).click();
+      await expect
+        .poll(() => calls(page))
+        .toEqual([
+          { type: "signInAgent", agent: "claude", away: true },
+          { type: "refreshAccounts" },
+        ]);
+      await expect(claude).toContainText(there);
+      // Any other failure still offers Try again.
+      await answers(page, { signInAgent: { result: "failed", reason: "could-not-start" } });
+      const codex = agentRow(page, "codex");
+      await codex.getByRole("button", { name: "Sign in" }).click();
+      await expect(codex).toContainText("Sign-in didn't finish.");
+      await expect(codex.getByRole("button", { name: "Try again" })).toBeVisible();
+      expect(await opened(page)).toEqual([]);
+    });
+
+    test("on this PC, a sign-in it can't reach and can't take by code is done in the program", async ({
+      page,
+    }) => {
+      test.skip(
+        size.name !== "1440",
+        "Drawn at 1440; its phone picture is in the test that takes one.",
+      );
+      await firstRun(
+        page,
+        [row("codex", "not-signed-in", { signedOutBecause: "unreachable" })],
+        "this PC",
+      );
+      await opens(page);
+      await answers(page, { signInAgent: { result: "failed", reason: "not-supported" } });
+      const codex = agentRow(page, "codex");
+      await codex.getByRole("button", { name: "Sign in" }).click();
+      await expect(codex).toContainText("Sign in inside Codex itself, then press Check again.");
+      await expect(codex.getByRole("button")).toHaveText(["Check again"]);
+      expect(await calls(page)).toEqual([{ type: "signInAgent", agent: "codex", away: true }]);
+      expect(await opened(page)).toEqual([]);
+    });
+
     test("a code past its time has expired, with Get a new code", async ({ page }) => {
       test.skip(
         size.name !== "1440",

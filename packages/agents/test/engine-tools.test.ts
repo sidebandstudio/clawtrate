@@ -521,14 +521,9 @@ describe("in ask, the Codex adapter", () => {
   it("is started so every approval of a tool call names its server, only when asking", () => {
     const plain = { cwd: "/w", instructions: "", env: {} };
     const input = { ...plain, toolServer: TOOL_SERVER };
-    const mac = { platform: "darwin" as const, exists: () => false };
     const flag = "features.tool_call_mcp_elicitation=true";
-    expect(codexLaunch({ ...input, permissionMode: "ask" }, undefined, mac).args).toContain(flag);
-    expect(
-      codexLaunch({ ...input, permissionMode: "full-access" }, undefined, mac).args,
-    ).not.toContain(flag);
-    expect(codexLaunch({ ...plain, permissionMode: "ask" }, undefined, mac).args).not.toContain(
-      flag,
-    );
+    expect(codexLaunch({ ...input, permissionMode: "ask" }).args).toContain(flag);
+    expect(codexLaunch({ ...input, permissionMode: "full-access" }).args).not.toContain(flag);
+    expect(codexLaunch({ ...plain, permissionMode: "ask" }).args).not.toContain(flag);
   });
 });

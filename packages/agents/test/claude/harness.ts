@@ -15,8 +15,9 @@ import type { HoldPoint } from "../../src/replay/player.ts";
 import { loadRecording } from "../recordings.ts";
 
 /**
- * A folder holding a file named `claude` that may be executed, for the adapter to find on a PATH.
- * Nothing ever runs it: every test hands the adapter a stand-in for the SDK's `query`.
+ * A folder holding a file named `claude` (on Windows `claude.exe`) that may be executed, for the
+ * adapter to find on a PATH. Nothing ever runs it: every test hands the adapter a stand-in for the
+ * SDK's `query`.
  */
 export function fakeClaudeFolder(): {
   readonly dir: string;
@@ -24,7 +25,7 @@ export function fakeClaudeFolder(): {
   remove(): void;
 } {
   const dir = mkdtempSync(join(tmpdir(), "claude-adapter-test-"));
-  const path = join(dir, "claude");
+  const path = join(dir, process.platform === "win32" ? "claude.exe" : "claude");
   writeFileSync(path, "#!/bin/sh\nexit 1\n");
   chmodSync(path, 0o755);
   return { dir, path, remove: () => rmSync(dir, { recursive: true, force: true }) };

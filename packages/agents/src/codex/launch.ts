@@ -1,12 +1,24 @@
 // How Codex is started. Nothing else in the adapter decides it.
 
-import { existsSync } from "node:fs";
 import { win32 } from "node:path";
 import type { NameTaskInput, OpenSessionInput } from "../adapter.ts";
-import { isProgram, programOnPath } from "../find.ts";
+import {
+  isPackage,
+  isProgram,
+  isWithin,
+  packageManifest,
+  programOnPath,
+  ProgramNotFoundError,
+  THIS_HOST,
+  windowsProgram,
+  type LaunchHost,
+  type WindowsPackage,
+} from "../find.ts";
 import { namePrompt, type ProgramCall } from "../name.ts";
 import { CODEX_STANDARD_TIER } from "./models.ts";
 import type { PlanType } from "./protocol/PlanType.ts";
+
+export type { LaunchHost };
 
 /** The variable that carries the tool server's token to Codex, so it never sits on a command line. */
 export const TOOL_SERVER_TOKEN_VARIABLE = "CLAWTRATE_TOOL_SERVER_TOKEN";
@@ -16,16 +28,100 @@ export interface CodexLaunch {
   readonly args: readonly string[];
   readonly cwd: string;
   readonly env: Readonly<Record<string, string>>;
-  /** The arguments are already quoted for `cmd.exe`. */
-  readonly windowsVerbatimArguments?: true;
 }
 
-export interface LaunchHost {
-  readonly platform: NodeJS.Platform;
-  readonly exists: (path: string) => boolean;
+/**
+ * Each Windows processor's tag, as Codex publishes its program for it, and the folder its program
+ * is in. Codex names that processor's package `@openai/codex-<tag>`.
+ */
+const CODEX_WINDOWS_TARGETS: Readonly<Record<string, readonly [string, string]>> = {
+  x64: ["win32-x64", "x86_64-pc-windows-msvc"],
+  arm64: ["win32-arm64", "aarch64-pc-windows-msvc"],
+};
+
+/** Where a package's `vendor` folder holds Codex's program: today's, then 0.100.0's. */
+const CODEX_PROGRAM_FOLDERS = ["bin", "codex"];
+
+/** Codex's own package, as its folders from `node_modules`. */
+const CODEX_NAME = ["node_modules", "@openai", "codex"];
+
+/** Whether `list` is `[value]`, and nothing more. */
+const isOnly = (list: unknown, value: string): boolean =>
+  Array.isArray(list) && list.length === 1 && list[0] === value;
+
+/**
+ * Whether `folder`, the package Codex's script finds for this processor as `@openai/codex-<tag>`,
+ * is the one Codex's own package, in `codex`, names. npm puts it in a folder of that name. pnpm
+ * puts the package that name stands for, `npm:@openai/codex@<version>-<tag>`, in a folder of
+ * Codex's own name, and links the name to it: then Codex's manifest declares exactly that, for its
+ * own version, and that package's manifest names `@openai/codex` at that version, for `win32` on
+ * this processor alone. Codex's manifest is read first, so no other is read unless it declares one.
+ */
+function isCodexPlatform(
+  folder: string,
+  codex: string,
+  [tag, arch]: readonly [string, string],
+  host: LaunchHost,
+): boolean {
+  const name = `codex-${tag}`;
+  if (isPackage(folder, ["node_modules", "@openai", name], host)) return true;
+  if (!isPackage(folder, CODEX_NAME, host) || !isPackage(codex, CODEX_NAME, host)) return false;
+  const own = packageManifest(codex, host);
+  if (own?.name !== "@openai/codex" || typeof own.version !== "string") return false;
+  const version = `${own.version}-${tag}`;
+  const declared = own.optionalDependencies;
+  if (
+    typeof declared !== "object" ||
+    declared === null ||
+    (declared as Record<string, unknown>)[`@openai/${name}`] !== `npm:@openai/codex@${version}`
+  )
+    return false;
+  const platform = packageManifest(folder, host);
+  return (
+    platform?.name === "@openai/codex" &&
+    platform.version === version &&
+    isOnly(platform.os, "win32") &&
+    isOnly(platform.cpu, arch)
+  );
 }
 
-const THIS_HOST: LaunchHost = { platform: process.platform, exists: existsSync };
+/**
+ * Codex's npm package: its launchers start `bin\codex.js`, which starts the program in this
+ * processor's package, found as Node finds a package from that script's real folder, or else in
+ * its own `vendor` folder. Either package is the one Codex's names where the file system resolves
+ * it (`isCodexPlatform`, `isPackage`), never another a link leads to. The program is in one of
+ * `CODEX_PROGRAM_FOLDERS` there, and is none when both hold one, as no install lays out.
+ */
+const CODEX_PACKAGE: WindowsPackage = {
+  entry: [...CODEX_NAME, "bin", "codex.js"],
+  script: true,
+  program: (entry, host) => {
+    const arch = host.arch ?? process.arch;
+    const target = CODEX_WINDOWS_TARGETS[arch];
+    if (target === undefined) return undefined;
+    const [tag, triple] = target;
+    const programIn = (folder: string): string | undefined => {
+      const found = CODEX_PROGRAM_FOLDERS.map((each) =>
+        win32.join(folder, "vendor", triple, each, "codex.exe"),
+      ).filter((program) => host.exists(program));
+      return found.length === 1 && isWithin(folder, found[0]!, host) ? found[0] : undefined;
+    };
+    const scripts = win32.dirname(entry);
+    const codex = win32.dirname(scripts);
+    for (let folder = scripts; ; folder = win32.dirname(folder)) {
+      const platform = win32.join(folder, "node_modules", "@openai", `codex-${tag}`);
+      if (
+        win32.basename(folder).toLowerCase() !== "node_modules" &&
+        host.exists(win32.join(platform, "package.json"))
+      )
+        return isCodexPlatform(platform, codex, [tag, arch], host)
+          ? programIn(platform)
+          : undefined;
+      if (win32.dirname(folder) === folder)
+        return isPackage(codex, CODEX_NAME, host) ? programIn(codex) : undefined;
+    }
+  },
+};
 
 /** The variable Codex reads its home folder from: its settings, sign-in and conversations. */
 export const CODEX_HOME_VARIABLE = "CODEX_HOME";
@@ -40,17 +136,16 @@ export function codexEnv(
 
 /**
  * The `codex` a session would start, as the system would find it: `codexPath`, or the first on the
- * session's PATH; undefined when there is none.
+ * session's PATH; on Windows, the program it is or its launcher leads to (`windowsProgram`).
+ * Undefined when there is none.
  */
 export async function findCodex(
   env: Readonly<Record<string, string>>,
   codexPath?: string,
   host: LaunchHost = THIS_HOST,
 ): Promise<string | undefined> {
-  if (host.platform === "win32") {
-    const resolved = resolveOnWindows(codexPath ?? "codex", env, host);
-    return host.exists(resolved) ? resolved : undefined;
-  }
+  if (host.platform === "win32")
+    return windowsProgram(codexPath ?? "codex", env, host, CODEX_PACKAGE);
   if (codexPath !== undefined) return (await isProgram(codexPath)) ? codexPath : undefined;
   return programOnPath("codex", env);
 }
@@ -90,23 +185,17 @@ export function codexProgramLaunch(
     readonly home?: string;
     readonly cwd: string;
   },
-  host: LaunchHost = THIS_HOST,
 ): CodexLaunch {
-  const env = codexEnv(input.env, input.home);
-  if (host.platform !== "win32") return { command: codex, args, cwd: input.cwd, env };
-  return { ...windowsCommand(codex, args, env), cwd: input.cwd, env };
+  return { command: codex, args, cwd: input.cwd, env: codexEnv(input.env, input.home) };
 }
 
 /**
- * `codex app-server` from the person's PATH (or `codexPath`), in the session's folder, with the
- * session's environment. Codex's home is set only when the session names one; otherwise it runs
- * on the person's own settings.
+ * `codex app-server` started as `codex`: the program `codexSessionLaunch` found, or the name a
+ * recording's transport is given. In the session's folder, with the session's environment.
+ * Codex's home is set only when the session names one; otherwise it runs on the person's own
+ * settings.
  */
-export function codexLaunch(
-  input: OpenSessionInput,
-  codexPath?: string,
-  host: LaunchHost = THIS_HOST,
-): CodexLaunch {
+export function codexLaunch(input: OpenSessionInput, codex = "codex"): CodexLaunch {
   const args = ["app-server"];
   const env = codexEnv(input.env, input.home);
   if (input.toolServer) {
@@ -128,13 +217,23 @@ export function codexLaunch(
     // adapter can tell the engine's own tools and say what each call wants to do.
     if (input.permissionMode === "ask") args.push("-c", "features.tool_call_mcp_elicitation=true");
   }
-  const command = codexPath ?? "codex";
-  if (host.platform !== "win32") return { command, args, cwd: input.cwd, env };
-  return {
-    ...windowsCommand(resolveOnWindows(command, env, host), args, env),
-    cwd: input.cwd,
-    env,
-  };
+  return { command: codex, args, cwd: input.cwd, env };
+}
+
+/**
+ * A session's `codexLaunch` of the `codex` `findCodex` finds. It is looked for once, and the very
+ * program found is started: never a bare name, which Windows would look for in the bot's folder
+ * first. None found throws `ProgramNotFoundError`.
+ */
+export async function codexSessionLaunch(
+  input: OpenSessionInput,
+  codexPath?: string,
+  host: LaunchHost = THIS_HOST,
+): Promise<CodexLaunch> {
+  const codex = await findCodex(input.env, codexPath, host);
+  if (codex === undefined)
+    throw new ProgramNotFoundError("Codex is not installed: there is no `codex` on the PATH");
+  return codexLaunch(input, codex);
 }
 
 /** The effort a task's name is asked at when no list says the model's lowest. */
@@ -182,32 +281,38 @@ const NO_PLUGINS = [
   "features.apps=false",
 ];
 
-/** `codex` with `args`, from the person's PATH (or `codexPath`), as this host starts it. */
+/**
+ * The `codex` a task's name calls start, from the person's PATH (or `codexPath`), as this host
+ * starts it. On Windows the program `findCodex` finds, never a bare name, which Windows would look
+ * for in the bot's folder first; none found throws `ProgramNotFoundError`. Looked for once, so the
+ * list and the name start the very same program.
+ */
+export function codexNameProgram(
+  input: NameTaskInput,
+  codexPath?: string,
+  host: LaunchHost = THIS_HOST,
+): string {
+  const named = codexPath ?? "codex";
+  if (host.platform !== "win32") return named;
+  const program = windowsProgram(named, codexEnv(input.env, input.home), host, CODEX_PACKAGE);
+  if (program === undefined)
+    throw new ProgramNotFoundError("Codex is not installed: there is no `codex` on the PATH");
+  return program;
+}
+
+/** `codex` with `args`: the `codexNameProgram` given, as it is, never looked for again. */
 function codexCall(
   args: readonly string[],
   input: NameTaskInput,
   stdin: string,
-  codexPath: string | undefined,
-  host: LaunchHost,
+  codex: string,
 ): ProgramCall {
-  const env = codexEnv(input.env, input.home);
-  const command = codexPath ?? "codex";
-  if (host.platform !== "win32") return { command, args, cwd: input.cwd, env, stdin };
-  return {
-    ...windowsCommand(resolveOnWindows(command, env, host), args, env),
-    cwd: input.cwd,
-    env,
-    stdin,
-  };
+  return { command: codex, args, cwd: input.cwd, env: codexEnv(input.env, input.home), stdin };
 }
 
 /** `codex mcp list --json`: the tool servers the person has set up, read before a name call. */
-export function codexToolServerList(
-  input: NameTaskInput,
-  codexPath?: string,
-  host: LaunchHost = THIS_HOST,
-): ProgramCall {
-  return codexCall([...NO_PLUGINS, "mcp", "list", "--json"], input, "", codexPath, host);
+export function codexToolServerList(input: NameTaskInput, codex: string): ProgramCall {
+  return codexCall([...NO_PLUGINS, "mcp", "list", "--json"], input, "", codex);
 }
 
 /** The names of the enabled servers in that list; none when it cannot be read. */
@@ -228,7 +333,8 @@ export function enabledToolServers(stdout: string): string[] {
 
 /**
  * One `codex exec` that answers with a task's name, with the prompt on stdin and the answer as
- * its last message on stdout: from the same `codex` and environment a session uses, the model and
+ * its last message on stdout: from `codex` (`codexNameProgram`, which the list starts too) and the
+ * environment a session uses, the model and
  * effort `codexNameModel` picks from the list (a fixed one may not run on their sign-in) at
  * standard speed, so a model whose own default tier is the faster one does not run in it, nothing
  * saved (`--ephemeral`), a
@@ -238,9 +344,8 @@ export function enabledToolServers(stdout: string): string[] {
  */
 export function codexNameCall(
   input: NameTaskInput,
+  codex: string,
   toolServers: readonly string[] = [],
-  codexPath?: string,
-  host: LaunchHost = THIS_HOST,
 ): ProgramCall {
   const table = toolServers.map((name) => `${JSON.stringify(name)}={enabled=false}`).join(",");
   const { model, effort } = codexNameModel(input);
@@ -266,7 +371,7 @@ export function codexNameCall(
     "features.hooks=false",
     "-",
   ];
-  return codexCall(args, input, namePrompt(input.text), codexPath, host);
+  return codexCall(args, input, namePrompt(input.text), codex);
 }
 
 /** Refuses a NUL byte, which the program could not be given, naming where it is but never it. */
@@ -281,56 +386,4 @@ export function refuseNul(launch: CodexLaunch): void {
   if (launch.command.includes("\0") || launch.cwd.includes("\0")) {
     throw new Error("the program or its folder holds a NUL byte");
   }
-}
-
-/** Windows finds only `.exe` and `.com` without a shell; npm installs Codex as `codex.cmd`. */
-export function resolveOnWindows(
-  command: string,
-  env: Readonly<Record<string, string>>,
-  host: LaunchHost,
-): string {
-  const variable = (name: string) =>
-    Object.entries(env).find(([key]) => key.toUpperCase() === name)?.[1];
-  const extensions = (variable("PATHEXT") ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean);
-  const named = win32.extname(command) === "" ? extensions : ["", ...extensions];
-  const folders =
-    command.includes("\\") || command.includes("/")
-      ? [""]
-      : (variable("PATH") ?? "").split(";").filter(Boolean);
-  for (const folder of folders) {
-    for (const extension of named) {
-      const candidate = folder ? win32.join(folder, command + extension) : command + extension;
-      if (host.exists(candidate)) return candidate;
-    }
-  }
-  return command;
-}
-
-const CMD_META = /([()\][%!^"`<>&|;, *?])/g;
-// npm's `.cmd` shims hand their arguments to `cmd.exe` a second time.
-const NPM_SHIM = /(node_modules[\\/]\.bin|[\\/]npm)[\\/][^\\/]+\.cmd$/i;
-
-/**
- * A `.cmd` or `.bat` runs through `cmd.exe /d /s /c`, each argument quoted on its own. The
- * quoting is ported from cross-spawn 7.0.6 (lib/util/escape.js, lib/parse.js; MIT).
- */
-function windowsCommand(
-  resolved: string,
-  args: readonly string[],
-  env: Readonly<Record<string, string>>,
-): Pick<CodexLaunch, "command" | "args" | "windowsVerbatimArguments"> {
-  if (!/\.(cmd|bat)$/i.test(resolved)) return { command: resolved, args };
-  const twice = NPM_SHIM.test(resolved);
-  const quoted = args.map((arg) => {
-    let escaped = arg.replace(/(?=(\\+?)?)\1"/g, '$1$1\\"').replace(/(?=(\\+?)?)\1$/, "$1$1");
-    escaped = `"${escaped}"`.replace(CMD_META, "^$1");
-    return twice ? escaped.replace(CMD_META, "^$1") : escaped;
-  });
-  const line = [win32.normalize(resolved).replace(CMD_META, "^$1"), ...quoted].join(" ");
-  const shell = Object.entries(env).find(([key]) => key.toUpperCase() === "COMSPEC")?.[1];
-  return {
-    command: shell ?? "cmd.exe",
-    args: ["/d", "/s", "/c", `"${line}"`],
-    windowsVerbatimArguments: true,
-  };
 }

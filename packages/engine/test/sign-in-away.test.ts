@@ -118,10 +118,14 @@ function claudeScript(
   return { read };
 }
 
-/** A file named `codex`, which nothing runs: the adapter's stand-in transport is started instead. */
+/**
+ * A file named `codex` (on Windows `codex.exe`), which nothing runs: the adapter's stand-in
+ * transport is started instead.
+ */
 function placeCodex(folder: string) {
-  writeFileSync(join(folder, "codex"), "#!/bin/sh\nexit 3\n");
-  chmodSync(join(folder, "codex"), 0o755);
+  const path = join(folder, process.platform === "win32" ? "codex.exe" : "codex");
+  writeFileSync(path, "#!/bin/sh\nexit 3\n");
+  chmodSync(path, 0o755);
 }
 
 /**
