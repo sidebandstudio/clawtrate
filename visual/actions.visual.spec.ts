@@ -577,6 +577,17 @@ test.describe("action cards", () => {
     await expect(command.getByRole("tabpanel")).not.toContainText("tail -n 2");
     await expect(command.getByRole("tabpanel")).toContainText("Runs on");
     await expect(command.getByRole("tabpanel")).toContainText("Exit code");
+    // The line's command can be selected to copy it: the drag that selects it doesn't close the card.
+    const ran = line(command).locator(".action-detail .mono");
+    const at = (await ran.boundingBox())!;
+    await page.mouse.move(at.x + 1, at.y + at.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(at.x + at.width + 4, at.y + at.height / 2, { steps: 8 });
+    await page.mouse.up();
+    await expect(command).toHaveAttribute("open", "");
+    expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(
+      "tail -n 2 logs/backup-2026-11-15.log",
+    );
     // Nothing above it moved.
     expect((await cards(page).nth(0).boundingBox())!.y).toBe(before!.y);
     // A fold opens to one row per action, in the singular; a row opens to its own detail.

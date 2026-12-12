@@ -40,6 +40,7 @@ type Redact = (text: string) => string;
 
 export const ACTION_DETAIL_WORDS = {
   copyResult: "Copy result",
+  copyCommand: "Copy command",
   copyList: "Copy list",
   /** What a copy of a result the gateway cut says it copied. */
   received: "what was received",
