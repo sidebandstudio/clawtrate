@@ -419,6 +419,11 @@
 }
 
 /* A row that opens a page: the whole row is the button, ending in its chevron. */
+/* Rule 8: the page's lesser choice, centred under the card like the welcome above it. */
+.fr-foot.wbl-skip {
+  justify-content: center;
+}
+
 .fr-row.wbl-open {
   width: 100%;
   border: 0;

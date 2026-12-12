@@ -463,7 +463,6 @@ function Screens({
           <SetupCodeEntry
             source={codeSource}
             onBack={leaveCode}
-            onAdvanced={openAddress}
             onConnect={() => setCodeTarget(connection.target)}
             onPaired={submitted}
             onFailure={setCodeProblem}

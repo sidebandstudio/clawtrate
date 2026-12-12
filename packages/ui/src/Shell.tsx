@@ -778,20 +778,24 @@ export function Shell({
     lookAgain();
     setBringOpen({ at: "sources" });
   }, [lookAgain]);
-  // Choose folder, only on this Mac's own engine: a folder picked here is a folder on this Mac.
-  // A folder refused or without bots says so under Choose folder until another one is chosen.
+  // Choose folder, only on this Mac's own engine: a folder picked here is a folder on this Mac. On
+  // a machine set up over SSH its path is typed instead. A folder refused or without bots says so
+  // under Choose folder until another one is chosen.
   const [folderNote, setFolderNote] = useState<ChosenNote | null>(null);
+  const lookIn = async (path: string) => {
+    const chosen = await chooseHome(path);
+    setFolderNote(typeof chosen === "string" ? chosen : null);
+    return chosen === null || typeof chosen === "string" ? null : chosen.home;
+  };
   const pickFolder = bridge.chooseFolder?.bind(bridge);
   const chooseFolder =
     pickFolder && !onMachine && state.connection.scopes.includes("owner")
       ? async () => {
           const path = await pickFolder().catch(() => null);
-          if (path === null) return null;
-          const chosen = await chooseHome(path);
-          setFolderNote(typeof chosen === "string" ? chosen : null);
-          return chosen === null || typeof chosen === "string" ? null : chosen.home;
+          return path === null ? null : lookIn(path);
         }
       : undefined;
+  const typeFolder = onMachine && state.connection.scopes.includes("manage") ? lookIn : undefined;
   useEffect(() => setBringOverHandler(openBring), [openBring]);
   const bringOver = useBringOver(bridge, state.engineImport);
   // The first launch after the move from an OpenClaw gateway is past once the first run is skipped
@@ -1884,11 +1888,12 @@ export function Shell({
             folderNote={folderNote}
             gateway={firstBotSetup && info.gatewayBefore !== undefined}
             onChooseFolder={
-              chooseFolder &&
-              (() =>
-                void chooseFolder().then((home) => {
-                  if (home !== null) setBringOpen({ at: "choose", home });
-                }))
+              chooseFolder
+                ? () =>
+                    void chooseFolder().then((home) => {
+                      if (home !== null) setBringOpen({ at: "choose", home });
+                    })
+                : typeFolder && openBring
             }
             onStart={() => {
               setAgentsPage(false);
@@ -1908,6 +1913,7 @@ export function Shell({
             initial={bringOpen}
             onAgain={lookAgain}
             onChooseFolder={chooseFolder}
+            onTypeFolder={typeFolder}
             folderNote={folderNote}
             onUpdates={() => {
               setBringOpen(null);
