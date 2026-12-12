@@ -6,8 +6,10 @@ import type { ScriptStep } from "@clawtrate/agents";
 import {
   AttachmentStore,
   isTerminal,
+  newTaskMade,
   unansweredSend,
   validateAttachmentMeta,
+  withThreadLinks,
   type ClawtrateState,
   type Transcript,
 } from "@clawtrate/core";
@@ -46,6 +48,7 @@ const keptBy = async (sending: Promise<unknown>) => {
   );
   expect(error).toBeInstanceOf(OutcomeUnknownError);
   expect(unansweredSend(error)).toBe(true);
+  return error;
 };
 
 /** A send held until its answer, with its command out once. */
@@ -446,7 +449,7 @@ describe("a message on its way", () => {
     expect(going(me.client.state.transcripts[key])).toEqual([]);
   });
 
-  it("F-081: a new task's first message whose answer is lost stays, as any send does", async () => {
+  it("F-081 F-282: a new task's first message whose answer is lost stays, as any send does, and says its task was made", async () => {
     const { address } = await engine([[], []]);
     const me = await peer(address);
     const botId = await bot(me);
@@ -473,7 +476,8 @@ describe("a message on its way", () => {
     await answerHeld(me);
     me.hold.frames = [];
     me.sockets.at(-1)!.socket.terminate();
-    await keptBy(creating);
+    // The engine's answer to the task's own command made it: only the message's answer was lost.
+    expect(newTaskMade(await keptBy(creating))).toBe(true);
     expect(going(me.client.state.transcripts[key])).toMatchObject([
       { text: "First", unanswered: true },
     ]);
@@ -481,10 +485,11 @@ describe("a message on its way", () => {
     me.hold.when = null;
     me.clock.advance(2 * RETRY_FIRST_MS);
     await settled(me, key, "First");
+    expect(copies(me, key, "First")).toBe(1);
     expect(me.sockets[2]!.sent.some((frame) => frame.kind === "message.send")).toBe(false);
   });
 
-  it("F-081: a new task whose own answer is lost shows nothing on its way, so it is given back", async () => {
+  it("F-081 F-282: a new task made before its message, whose own answer is lost, sent nothing of it, so it is given back", async () => {
     const { address } = await engine([[]]);
     const me = await peer(address);
     const botId = await bot(me);
@@ -500,6 +505,14 @@ describe("a message on its way", () => {
     me.hold.frames = [];
     me.sockets.at(-1)!.socket.terminate();
     await givenBack(creating);
+    // Its task.create carried no message, and its message was never sent.
+    const sent = me.sockets.flatMap(({ sent }) => sent);
+    const creates = sent.filter((frame) => frame.kind === "task.create");
+    expect(creates.map((frame) => (frame.payload as { text?: string }).text)).toEqual([
+      undefined,
+      undefined,
+    ]);
+    expect(sent.some((frame) => frame.kind === "message.send")).toBe(false);
   });
 
   it("F-081: held while a question waits, in the held place, with no Sending line", async () => {
@@ -610,4 +623,105 @@ describe("a message on its way", () => {
     await until(me.client, (state) => going(state.transcripts[key]).length === 0);
     release();
   });
+  it("F-282: losing both answers to a new task with a linked task must not hand back a delivered message", async () => {
+    const { me, key, botId } = await idle();
+    const threads = await me.apply({ type: "linkTasks", keys: [key] });
+    expect(threads).toHaveLength(1);
+    const command = {
+      type: "createTask" as const,
+      botId,
+      label: null,
+      text: withThreadLinks("Check this", threads),
+      linkKeys: [key],
+    };
+    me.hold.when = (frame) => frame.t === "result";
+    const creation = me.apply(command).catch((error: unknown) => error);
+    await answerHeld(me);
+    const first = me.hold.frames[0]!.frame;
+    expect(first.ok).toBe(true);
+    const firstKey = (first.made as string[])[0]!;
+    me.hold.frames = [];
+    me.sockets.at(-1)!.socket.terminate();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    me.clock.advance(RETRY_FIRST_MS);
+    await answerHeld(me);
+    expect(me.hold.frames[0]!.frame.id).toBe(first.id);
+    expect(me.hold.frames[0]!.frame.made).toEqual(first.made);
+    me.hold.frames = [];
+    me.sockets.at(-1)!.socket.terminate();
+    const error = await creation;
+    const wouldRestore = !unansweredSend(error);
+    me.hold.when = null;
+    me.clock.advance(2 * RETRY_FIRST_MS);
+    await until(me.client, (state) => state.connection.status === "connected");
+    await me.apply({ type: "openSession", key: firstKey });
+    const matching = (task: string) =>
+      me.client
+        .record(task)
+        ?.messages.filter(
+          (message) =>
+            message.role === "person" &&
+            message.text === command.text &&
+            message.links[0]?.taskId === key,
+        ) ?? [];
+    await until(me.client, () => matching(firstKey).length === 1);
+    const keys = [firstKey];
+    if (wouldRestore) {
+      const again = await me.apply(command);
+      expect(again.key).not.toBe(firstKey);
+      await until(me.client, () => matching(again.key).length === 1);
+      keys.push(again.key);
+    }
+    const copies = keys.reduce((sum, each) => sum + matching(each).length, 0);
+    expect(copies).toEqual(1);
+    expect(wouldRestore).toBe(false);
+    // Whether its task was made is not known: the composer says to look at the bot's tasks.
+    expect(error).toBeInstanceOf(OutcomeUnknownError);
+    expect(newTaskMade(error)).toBe(false);
+    // Sent again only under its own id, never as a second command.
+    const creates = me.sockets
+      .flatMap(({ sent }) => sent)
+      .filter((frame) => frame.kind === "task.create" && frame.id === first.id);
+    expect(creates).toHaveLength(2);
+    expect(me.sockets[2]!.sent.some((frame) => frame.kind === "task.create")).toBe(false);
+  });
+
+  it("F-282: a new task with a linked task, sent and unanswered, is given back when this client leaves its engine", async () => {
+    const { me, key, botId } = await idle();
+    const threads = await me.apply({ type: "linkTasks", keys: [key] });
+    me.hold.when = (frame) => frame.t === "result";
+    const text = withThreadLinks("Check this", threads);
+    const creating = me.apply({ type: "createTask", botId, label: null, text, linkKeys: [key] });
+    creating.catch(() => {});
+    await answerHeld(me);
+    me.client.disconnect();
+    await givenBack(creating);
+  });
+
+  // A task made with no message in it is no send: what it ends with is as it was.
+  for (const how of ["createTask", "newTask"] as const) {
+    it(`F-282: a new task made with no message (${how}) whose answer is lost is no unanswered send`, async () => {
+      const { address } = await engine([]);
+      const me = await peer(address);
+      const botId = await bot(me);
+      me.hold.when = (frame) => frame.t === "result";
+      const creating =
+        how === "newTask"
+          ? me.apply({ type: "newTask", botId, label: null })
+          : me.apply({ type: "createTask", botId, text: "", label: null });
+      creating.catch(() => {});
+      await answerHeld(me);
+      me.hold.frames = [];
+      me.sockets.at(-1)!.socket.terminate();
+      await until(me.client, (state) => state.connection.status === "reconnecting");
+      me.clock.advance(RETRY_FIRST_MS);
+      await answerHeld(me);
+      me.hold.frames = [];
+      me.sockets.at(-1)!.socket.terminate();
+      if (how === "createTask") return givenBack(creating);
+      const error = await creating.catch((failed: unknown) => failed);
+      expect(error).toBeInstanceOf(OutcomeUnknownError);
+      expect(unansweredSend(error)).toBe(false);
+    });
+  }
 });

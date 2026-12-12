@@ -1,7 +1,8 @@
 // A message sent on the engine shows at once, dark, at 1440 and at phone width: your bubble on its
 // way and Sending in the status line while the engine has not answered, then the engine's own
 // message with its run's line in the same place. A send whose answer never came stays in the chat
-// and is not given back to the composer to be sent twice.
+// and is not given back to the composer to be sent twice; a new task's says so once where it was
+// sent from, dark, at 1440 and at phone width.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
@@ -107,10 +108,13 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   });
 }
 
-/** The composer's answer to `type` is refused once with these words, marked or not. */
-async function refuse(page: Page, type: string, unanswered: boolean) {
+/** The fields an unanswered send's error carries: whether it went, and whether its task was made. */
+type Marks = { unanswered?: true; taskMade?: true };
+
+/** The composer's answer to `type` is refused with these words, with these marks. */
+async function refuse(page: Page, type: string, marks: Marks) {
   await page.evaluate(
-    ({ type, unanswered }) => {
+    ({ type, marks }) => {
       const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
       const original = fixture.invoke.bind(fixture);
       const asked = window as unknown as { asked?: string[] };
@@ -118,49 +122,127 @@ async function refuse(page: Page, type: string, unanswered: boolean) {
         const kind = (command as { type: string }).type;
         (asked.asked ??= []).push(kind);
         if (kind !== type) return original(command);
-        const error = new Error("The engine didn't confirm it.");
-        return Promise.reject(unanswered ? Object.assign(error, { unanswered: true }) : error);
+        return Promise.reject(Object.assign(new Error("The engine didn't confirm it."), marks));
       };
     },
-    { type, unanswered },
+    { type, marks },
   );
+}
+
+const field = (page: Page) => page.getByTestId("composer-input");
+const notices = (page: Page) => page.locator(".composer-shelf [role=alert]");
+const START_NEW = "ControlOrMeta+Shift+Enter";
+const UNCONFIRMED = "Couldn't confirm your message was sent.";
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`A new task whose answer never came at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    for (const { made, reason, name } of [
+      {
+        made: false,
+        reason: "Check Otto's tasks before sending again.",
+        name: "send-new-task-unconfirmed",
+      },
+      {
+        made: true,
+        reason: "Check the new task before sending again.",
+        name: "send-new-task-made-unconfirmed",
+      },
+    ]) {
+      test(`F-282: ${made ? "made, its message's answer lost" : "made with its message, unconfirmed"}: one notice here, nothing given back, no Try again`, async ({
+        page,
+      }) => {
+        await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed`);
+        await refuse(
+          page,
+          "createTask",
+          made ? { unanswered: true, taskMade: true } : { unanswered: true },
+        );
+        const heading = page.getByRole("heading", { level: 1 });
+        const title = await heading.textContent();
+        await field(page).fill("Look at the printer instead");
+        await page.keyboard.press(START_NEW);
+        const notice = notices(page);
+        await expect(notice).toHaveCount(1);
+        await expect(notice).toContainText(`${UNCONFIRMED} ${reason}`);
+        await expect(notice.getByRole("button", { name: "Try again" })).toHaveCount(0);
+        await expect(field(page)).toHaveValue("");
+        await expect(page.getByTestId("announcer")).not.toHaveText("Started as a new task");
+        // Still the conversation it was sent from.
+        await expect(heading).toHaveText(title!);
+        await picture(page, `${name}-dark-${size.name}.png`);
+
+        await notice.getByRole("button", { name: "Dismiss" }).click();
+        await expect(notices(page)).toHaveCount(0);
+      });
+    }
+  });
 }
 
 test.describe("A send whose answer never came", () => {
   test.use(contextFor(SIZES[0]!));
 
-  for (const { type, how, keys } of [
-    { type: "sendMessage", how: "a message", keys: "Enter" },
-    { type: "createTask", how: "a new task's first message", keys: "ControlOrMeta+Shift+Enter" },
+  for (const { type, how, keys, said } of [
+    { type: "sendMessage", how: "a message", keys: "Enter", said: "says nothing went wrong" },
+    {
+      type: "createTask",
+      how: "a new task's first message",
+      keys: START_NEW,
+      said: "says once it couldn't confirm it",
+    },
   ]) {
-    test(`F-081 F-073: ${how} is not given back to the composer, and says nothing went wrong`, async ({
+    test(`F-081 F-073 F-282: ${how} is not given back to the composer, and ${said}`, async ({
       page,
     }) => {
       await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed`);
-      await refuse(page, type, true);
-      const field = page.getByTestId("composer-input");
-      await field.fill("Lost on the way");
+      await refuse(page, type, { unanswered: true });
+      await field(page).fill("Lost on the way");
       await page.keyboard.press(keys);
-      await expect(field).toHaveValue("");
+      await expect(field(page)).toHaveValue("");
       const asked = await page.evaluate(() => (window as unknown as { asked: string[] }).asked);
       expect(asked).toContain(type);
       await page.keyboard.type("typed meanwhile");
-      await expect(field).toHaveValue("typed meanwhile");
-      await expect(page.locator(".composer-shelf [role=alert]")).toHaveCount(0);
+      await expect(field(page)).toHaveValue("typed meanwhile");
+      if (type === "sendMessage") await expect(notices(page)).toHaveCount(0);
+      else
+        await expect(notices(page)).toHaveText([
+          `${UNCONFIRMED} Check Otto's tasks before sending again.`,
+        ]);
     });
   }
+
+  test("F-282: a new task whose message is confirmed says it started, with no notice", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed`);
+    await field(page).fill("Look at the printer instead");
+    await page.keyboard.press(START_NEW);
+    await expect(page.getByTestId("announcer")).toHaveText("Started as a new task");
+    await expect(field(page)).toHaveValue("");
+    await expect(notices(page)).toHaveCount(0);
+  });
+
+  test("F-282: a new task's send that never went is given back, by its mark, never its words", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed`);
+    await refuse(page, "createTask", {});
+    await field(page).fill("Never went");
+    await page.keyboard.press(START_NEW);
+    await expect(notices(page)).toContainText("Couldn't start a new task.");
+    await expect(notices(page)).not.toContainText(UNCONFIRMED);
+    await expect(field(page)).toHaveValue("Never went");
+  });
 
   test("F-081 F-073: is told by its mark, never its words: the same words unmarked are given back", async ({
     page,
   }) => {
     await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed`);
-    await refuse(page, "sendMessage", false);
-    const field = page.getByTestId("composer-input");
-    await field.fill("Refused on the way");
+    await refuse(page, "sendMessage", {});
+    await field(page).fill("Refused on the way");
     await page.keyboard.press("Enter");
-    await expect(page.locator(".composer-shelf [role=alert]")).toContainText(
-      "Couldn't send this message.",
-    );
-    await expect(field).toHaveValue("Refused on the way");
+    await expect(notices(page)).toContainText("Couldn't send this message.");
+    await expect(field(page)).toHaveValue("Refused on the way");
   });
 });

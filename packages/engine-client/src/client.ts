@@ -126,6 +126,13 @@ export interface EngineClient extends HostClient {
    * whose answer never came stays, `unanswered`.
    */
   sending<T>(taskId: string, shown: Shown, send: (outgoing: Outgoing) => Promise<T>): Promise<T>;
+  /**
+   * A command that makes a task with a person's first message in it, which no task's outbox can
+   * show on its way. As `sending` ends a send: one that went and whose answer never came throws,
+   * `unanswered`; one that never went, or whose engine was left, changed or forgotten, says it was
+   * not connected, and the composer gives it back.
+   */
+  sendingNew(kind: string, payload: Payload): Promise<Committed>;
   /** A message of the task still on its way, by its row's id, as it shows. */
   going(taskId: string, rowId: string): Shown | undefined;
   read(kind: string, payload: Payload): Promise<unknown>;
@@ -159,6 +166,9 @@ export interface EngineClient extends HostClient {
    */
   onBotPurged(listener: (purged: BotPurged) => void): () => void;
 }
+
+/** Sent, in the chat or still on its way: never given back (`unansweredSend`). */
+const markUnanswered = (error: unknown) => Object.assign(error as Error, { unanswered: true });
 
 export function createEngineClient(options: EngineClientOptions): EngineClient {
   const { open, clock = SYSTEM_CLOCK, reconnect = true, fileLimits = null } = options;
@@ -202,6 +212,13 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
    * Never matched by words or time. In memory, and only of the engine this client speaks to.
    */
   const sendings = new Map<string, Going>();
+  /** `sendingNew`'s commands while their answers are out, kept as `sendings` are. */
+  const sendingsNew = new Set<Went>();
+  /** Nothing on its way is kept: its engine was left, changed or forgotten. */
+  const forgetSendings = () => {
+    sendings.clear();
+    sendingsNew.clear();
+  };
   let sent = 0;
 
   const update = (change: (state: ClawtrateState) => ClawtrateState) => store.update(change);
@@ -469,7 +486,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     for (const wait of reaching) wait.fail(new OutcomeUnknownError());
     reaching.clear();
     records.clear();
-    sendings.clear();
+    forgetSendings();
     bots = [];
     pictures.forget();
     subscriptions = null;
@@ -519,7 +536,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       if (fresh) {
         records.clear();
         // What waits for its answer keeps its row while it may still go to the same engine.
-        if (reconnect) sendings.clear();
+        if (reconnect) forgetSendings();
         bots = [];
         pictures.forget();
         subscriptions = null;
@@ -564,7 +581,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       close();
       address = null;
       records.clear();
-      sendings.clear();
+      forgetSendings();
       bots = [];
       pictures.forget();
       subscriptions = null;
@@ -625,17 +642,15 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       const going: Going = { taskId, shown, row, went, messageId: null, arrived: false };
       sendings.set(id, going);
       show(taskId);
-      /** In the chat or still on its way: never given back (`unansweredSend`). */
-      const unanswered = (error: unknown) => Object.assign(error as Error, { unanswered: true });
       return send({ id }).catch((error: unknown) => {
         // The engine's own message is in the chat: nothing is given back.
-        if (going.arrived) throw unanswered(error);
+        if (going.arrived) throw markUnanswered(error);
         const kept = sendings.get(id) === going;
         // It went, and its answer was lost: it stays, and the engine's own message replaces it.
         if (kept && went.sends > 0 && error instanceof OutcomeUnknownError) {
           going.row = { ...row, unanswered: true };
           show(taskId);
-          throw unanswered(error);
+          throw markUnanswered(error);
         }
         if (kept) {
           sendings.delete(id);
@@ -645,6 +660,25 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         // it back, and the person sends it again or not.
         throw error instanceof OutcomeUnknownError ? new Error(NOT_CONNECTED) : error;
       });
+    },
+    sendingNew(kind, payload) {
+      const went: Went = { id: null, sends: 0 };
+      sendingsNew.add(went);
+      const asked = requests.add("command", kind, payload, sender(), went) as Promise<Committed>;
+      return asked.then(reached).then(
+        (committed) => {
+          sendingsNew.delete(went);
+          return committed;
+        },
+        (error: unknown) => {
+          // As `sending`: it went, and its answer was lost; or it never went, or its engine went.
+          const kept = sendingsNew.delete(went);
+          if (kept && went.sends > 0 && error instanceof OutcomeUnknownError) {
+            throw markUnanswered(error);
+          }
+          throw error instanceof OutcomeUnknownError ? new Error(NOT_CONNECTED) : error;
+        },
+      );
     },
     going(taskId, rowId) {
       const going = sendings.get(rowId);

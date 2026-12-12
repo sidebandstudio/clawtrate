@@ -17,7 +17,8 @@ declare global {
 function answered(value: unknown): unknown {
   const refused = (value as Partial<CrossedRefusal> | null)?.refusedFor;
   if (refused === undefined) return value;
-  throw bridgeError(refused.error, refused.taskId, refused.linkState, refused.unanswered);
+  const { error, taskId, linkState, unanswered, taskMade } = refused;
+  throw bridgeError(error, taskId, linkState, unanswered, taskMade);
 }
 
 /** Bridge over Electron IPC, through the API the preload script exposes. */

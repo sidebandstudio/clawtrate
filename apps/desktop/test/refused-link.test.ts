@@ -1,7 +1,7 @@
 // A refusal for one task a command named, across Electron's IPC: main hands it over as a value
 // (`crossedRefusal`), as IPC keeps only an error's words, and the window's bridge throws it again
 // with that task. Any other error crosses as it is.
-import { crossedRefusal, unansweredSend, type BridgeCommand } from "@clawtrate/core";
+import { crossedRefusal, newTaskMade, unansweredSend, type BridgeCommand } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import type { DesktopHostApi } from "../src/preload/index.ts";
 import { createDesktopBridge } from "../src/renderer/bridge-desktop.ts";
@@ -59,6 +59,24 @@ describe("a refused command, through the desktop's IPC", () => {
     expect((kept as Error).message).toBe("The engine didn't confirm it.");
     const plain = await bridge.invoke(send).catch((error: unknown) => error);
     expect(unansweredSend(plain)).toBe(false);
+  });
+
+  it("reaches the window saying a new task's unanswered first message went after its task was made", async () => {
+    const words = "The engine didn't confirm it.";
+    const made = Object.assign(new Error(words), { unanswered: true, taskMade: true });
+    const unsure = Object.assign(new Error(words), { unanswered: true });
+    // Only ever beside `unanswered`: alone it is no unanswered send, and doesn't cross.
+    const alone = Object.assign(new Error(words), { taskMade: true });
+    const bridge = await windowBridge([made, unsure, alone]);
+    const create: BridgeCommand = { type: "createTask", botId: "b1", text: "hi", label: null };
+    const kept = await bridge.invoke(create).catch((error: unknown) => error);
+    expect(unansweredSend(kept)).toBe(true);
+    expect(newTaskMade(kept)).toBe(true);
+    expect({ ...(kept as object) }).toEqual({ unanswered: true, taskMade: true });
+    const notKnown = await bridge.invoke(create).catch((error: unknown) => error);
+    expect(unansweredSend(notKnown)).toBe(true);
+    expect(newTaskMade(notKnown)).toBe(false);
+    await expect(bridge.invoke(create)).rejects.toBe(alone);
   });
 
   it("lets every other error cross as it is", async () => {

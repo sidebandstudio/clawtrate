@@ -13,6 +13,7 @@ import {
   MAX_MESSAGE_CHARS,
   MAX_MESSAGE_JSON_CHARS,
   MAX_QUOTES,
+  newTaskMade,
   quotedMessage,
   refusedLinkState,
   refusedTaskId,
@@ -180,6 +181,20 @@ export const command = (event: { metaKey: boolean; ctrlKey: boolean }) =>
   isMac() ? event.metaKey : event.ctrlKey;
 
 export type Notice = { id: string; title: string; reason: string | null; retry?: () => void };
+
+/**
+ * What a Start as new task whose answer never came says, once, in the conversation it was sent
+ * from, with no Try again: the message may be in a task already. Whether its task was made comes
+ * from the error's own field (`newTaskMade`), never from its words.
+ */
+export function unconfirmedNewTask(error: unknown, bot: string): Omit<Notice, "id"> {
+  return {
+    title: "Couldn't confirm your message was sent.",
+    reason: newTaskMade(error)
+      ? "Check the new task before sending again."
+      : `Check ${bot}'s tasks before sending again.`,
+  };
+}
 
 /**
  * A message's text as it is sent: a skill's or command's chip first, as its own text (the gateway
@@ -797,8 +812,11 @@ export function Composer({
         else if (how === "queue" || view.stopping) onAnnounce("Queued");
       } catch (error) {
         // Sent, and no answer came: it stays in the conversation, on its way, and isn't given back
-        // to be sent twice.
-        if (unansweredSend(error)) return;
+        // to be sent twice. A new task's says so here, since nothing of it shows in this one.
+        if (unansweredSend(error)) {
+          if (how === "new-task") onNotice(unconfirmedNewTask(error, bot.name));
+          return;
+        }
         putBack();
         send.settle(false);
         const reason = error instanceof Error ? error.message : String(error);
@@ -836,6 +854,7 @@ export function Composer({
       slashRows,
       bridge,
       bot.id,
+      bot.name,
       taskKey,
       draftKey,
       setText,

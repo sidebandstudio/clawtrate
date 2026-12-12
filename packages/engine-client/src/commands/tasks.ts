@@ -1,5 +1,5 @@
 // The connection, tasks and chat: each command as the engine's own.
-import type { QuestionAnswer } from "@clawtrate/core";
+import { unansweredSend, type QuestionAnswer } from "@clawtrate/core";
 import type { AgentRequest } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { OutcomeUnknownError } from "../errors.ts";
@@ -54,8 +54,8 @@ const MAX_SETUPS = 32;
 const setups = new WeakMap<EngineClient, Map<string, Promise<{ messageId: string }>>>();
 
 /**
- * A new task whose answer was lost: no message of it shows on its way, so it is not sent as far as
- * the person can see, and the composer gives it back.
+ * A new task made with no message in it, whose answer was lost: nothing of the person's was sent,
+ * so the composer gives the message back.
  */
 const givenBack = <T>(making: Promise<T>) =>
   making.catch((error: unknown) => {
@@ -98,20 +98,23 @@ export const TASK_COMMANDS = {
   },
 
   // Followed before its first message, so nothing of the reply is missed. A message that links
-  // threads is made with its task in one write instead, so a link refused makes nothing.
+  // threads is made with its task in one write instead, so a link refused makes nothing; one that
+  // went and whose answer was lost is never given back, as any send's isn't: it may be in its task.
   async createTask(command, { client, created }) {
     const { botId, text, label } = command;
     const links = await checkedLinks(client, botId, command.linkKeys);
     if (text !== "" && links.links !== undefined) {
-      return givenBack(
-        created(async () => {
-          const payload = { botId, title: label ?? "", text, ...links };
-          return (await client.command("task.create", payload)).made[0]!;
-        }),
-      );
+      return created(async () => {
+        const payload = { botId, title: label ?? "", text, ...links };
+        return (await client.sendingNew("task.create", payload)).made[0]!;
+      });
     }
     const task = await givenBack(created(() => newTask(client, botId, label)));
-    if (text !== "") await send(client, task.key, text);
+    if (text === "") return task;
+    // The task is made, by the engine's answer: only its message's own answer may be lost.
+    await send(client, task.key, text).catch((error: unknown) => {
+      throw unansweredSend(error) ? Object.assign(error as Error, { taskMade: true }) : error;
+    });
     return task;
   },
   async newTask(command, { client }) {
