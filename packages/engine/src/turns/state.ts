@@ -56,6 +56,7 @@ export const toItem = (row: Row): WorkItem => ({
   title: String(row.title),
   detail: JSON.parse(String(row.detail_json)) as unknown,
   ordinal: Number(row.ordinal),
+  ...(row.started_task_id == null ? {} : { startedTaskId: String(row.started_task_id) }),
 });
 
 export const toRequest = (row: Row): AgentRequest => ({
@@ -329,11 +330,13 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   "item.changed"(db, event) {
     const turnId = value(event, "turnId");
     db.prepare(
-      `INSERT INTO items (turn_id, id, task_id, kind, status, title, detail_json, ordinal)
+      `INSERT INTO items (turn_id, id, task_id, kind, status, title, detail_json, ordinal,
+         started_task_id)
        VALUES (?, ?, ?, ?, ?, ?, ?,
-         (SELECT COALESCE(MAX(ordinal), 0) + 1 FROM items WHERE turn_id = ?))
+         (SELECT COALESCE(MAX(ordinal), 0) + 1 FROM items WHERE turn_id = ?), ?)
        ON CONFLICT (turn_id, id) DO UPDATE SET kind = excluded.kind, status = excluded.status,
-         title = excluded.title, detail_json = excluded.detail_json`,
+         title = excluded.title, detail_json = excluded.detail_json,
+         started_task_id = COALESCE(excluded.started_task_id, started_task_id)`,
     ).run(
       turnId,
       value(event, "itemId"),
@@ -343,6 +346,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       value(event, "title"),
       JSON.stringify(event.payload.detail ?? null),
       turnId,
+      typeof event.payload.startedTaskId === "string" ? event.payload.startedTaskId : null,
     );
     if (event.payload.status === "completed") {
       recordChanges(db, event, Number(event.payload.changesTotal) > ITEM_CHANGES_MAX);

@@ -248,7 +248,10 @@ import type {
   ConnectionState,
   GatewayStamp,
   ListedRow,
+  MachineWait,
   QuietEnd,
+  ReadingPlace,
+  SavedMark,
   QuietTail,
   ReadStamp,
   DiscoveryState,
@@ -906,6 +909,7 @@ const item = flagged<TranscriptItem>()({
   gatewayEvent: FLAG,
   sessionNotice: FLAG,
   sessionNoticeAfter: NUMBER,
+  sender: ENUM,
   engineLine,
 });
 const reaction = object<MessageReaction>()({
@@ -974,6 +978,7 @@ export const TRANSCRIPT: Bound = flagged<Transcript>()({
   // Names and a root are ids: a cut one would name another tool or folder.
   builtinTools: list(MAX_BUILTIN_TOOLS, id(MAX_TOOL_NAME_CHARS)),
   workspaceRoot: id(MAX_STEP_PATH_CHARS),
+  runsOn: NAME,
   startTasks: object<StartTasks>()({ can: FLAG, reason: text(MAX_START_TASKS_REASON_CHARS) }),
   reactions: map(MAX_REACTED_MESSAGES, MAX_ID_CHARS, list(MAX_REACTIONS_PER_MESSAGE, reaction)),
   loadedAt: NUMBER,
@@ -1059,6 +1064,13 @@ const connection = object<ConnectionState>()({
   }),
   lan: object<LanState>()({ on: FLAG, listening: FLAG, reason: ENUM, port: NUMBER }),
   joined: object<PhoneJoined>()({ codeId: ID, deviceId: ID, name: NAME }),
+  wait: object<MachineWait>()({ since: NUMBER, failed: NUMBER }),
+  saved: object<SavedMark>()({
+    at: NUMBER,
+    tasks: list(1, ID),
+    url: text(MAX_GATEWAY_URL_CHARS),
+    place: object<ReadingPlace>()({ item: ID, offset: NUMBER }),
+  }),
 });
 const discovery = object<DiscoveryState>()({
   status: ENUM,
@@ -1702,6 +1714,7 @@ const signIn = object<SignInState>()({
 });
 const botCreation = object<BotCreationState>()({
   name: NAME,
+  job: text(MAX_NEW_BOT_JOB_CHARS),
   status: ENUM,
   slow: FLAG,
   botId: ID,

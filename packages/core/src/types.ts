@@ -185,11 +185,38 @@ export type ConnectionState = {
   otherComputer?: OtherComputer;
   /** The desktop app on its engine: the machine reached over SSH it keeps, and its latest run. */
   machine?: MachineState;
+  /**
+   * The desktop app on another machine's engine, while it isn't connected: when this wait for it
+   * began (it was chosen, the app started on it, or its connection dropped) and how many tries
+   * failed since. A new wait starts on each; absent once it is connected.
+   */
+  wait?: MachineWait;
+  /**
+   * The desktop app on another machine's engine, while the window shows the copy it kept of that
+   * machine's last view: when the engine last confirmed it, the tasks whose chat shown is that copy,
+   * and the address its drafts are kept under. Absent once everything shown is live.
+   */
+  saved?: SavedMark;
   /** On the engine, to its owner: the engine on the local network; absent where it can't listen. */
   lan?: LanState;
   /** On the engine, to its owner: the latest phone or app that joined with a code. */
   joined?: PhoneJoined;
 };
+
+/** A wait for another machine's engine (`ConnectionState.wait`). */
+export type MachineWait = { since: number; failed: number };
+
+/** A kept view of another machine's engine, shown until its live one (`ConnectionState.saved`). */
+export type SavedMark = {
+  at: number;
+  tasks: string[];
+  url: string | null;
+  /** In the kept chat, where the reader was: the message at the reading line and its offset. */
+  place?: ReadingPlace;
+};
+
+/** A reader's place in a chat: the message at the reading line, its top `offset` px from it. */
+export type ReadingPlace = { item: string; offset: number };
 
 /**
  * Where a screen's values were read: the gateway's identity and the host's target then. A write
@@ -617,6 +644,11 @@ export type TranscriptItem = {
   /** Paths of fields cut to their bound; `readHistoryItem` reads the item whole, keeping nothing. */
   cut?: string[];
   /**
+   * On the engine, a row in the person's place that a bot sent: another bot's message (`bot`) or a
+   * check-in's (`check-in`). Present only then; a machine's kept view never takes it as theirs.
+   */
+  sender?: "bot" | "check-in";
+  /**
    * On the engine, a system line the screen draws from these fields, in its own words; the item
    * has no blocks. Only the engine sets it, and only for a kind this build draws.
    */
@@ -842,6 +874,11 @@ export type Transcript = TaskActivity & {
    * Absent or null when the gateway has not said; nothing is inferred then.
    */
   workspaceRoot?: string | null;
+  /**
+   * On the engine, the computer its bots run on (`ConnectionState.computer`): where a command that
+   * names no host ran. Absent on a gateway, where that is the gateway's host.
+   */
+  runsOn?: string;
   /**
    * The reactions on the messages this transcript shows, by the gateway's message id
    * (`session.reactions.list`, then `session.reaction` events). Absent until read.

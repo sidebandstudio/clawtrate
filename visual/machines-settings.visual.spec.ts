@@ -1,7 +1,7 @@
-// Settings › Machines on this Mac's engine (panel 9), a machine's page connected, unreachable and
-// no longer connected (panels 7 and 8 on it), its phone's code (making one, the shared code sheet
-// with the code, the phone that joined and the code expired, and what stopped it), the Remove sheet
-// with Show what runs, a failed removal, the removed line with its "i", and a computer added with a
+// Settings › Machines on this Mac's engine (panel 9), a machine's page connected, waiting for it
+// and no longer connected (panel 8 on it), its phone's code (making one, the shared code sheet
+// with the code, the phone that joined and the code expired, and what stopped it), the Remove sheet,
+// a failed removal, the removed line with its "i", and a computer added with a
 // setup code: its page and its Remove sheet. The host is the desktop app; the machine commands are
 // the test's, answered as the host would. Every name and command is made up.
 import { test, type Page } from "@playwright/test";
@@ -16,13 +16,6 @@ import {
   SIZES,
   type Theme,
 } from "./fixture.ts";
-
-const SHOWN = [
-  "ssh -o StrictHostKeyChecking=yes homelab 'exec \"$HOME/.local/bin/clawtrate-engine\" tunnel off'",
-  "ssh -o StrictHostKeyChecking=yes homelab 'exec \"$HOME/.local/bin/clawtrate-engine\" service uninstall --json'",
-  "ssh -o StrictHostKeyChecking=yes homelab 'exec \"$HOME/.local/bin/clawtrate-engine\" status --json'",
-  "ssh -o StrictHostKeyChecking=yes homelab 'sh -s' < remove.sh",
-];
 
 const ENDED = {
   status: "error",
@@ -90,7 +83,7 @@ async function open(
     theme,
   );
   await page.evaluate(
-    ({ change, shown, removal, phone, joins, joined, agents }) => {
+    ({ change, removal, phone, joins, joined, agents }) => {
       const host = window as unknown as {
         clawtrateFixture: {
           invoke(command: { type: string }): Promise<unknown>;
@@ -101,7 +94,6 @@ async function open(
       const fixture = host.clawtrateFixture;
       const answers: Record<string, unknown> = {
         machinesFound: [],
-        machineShown: shown,
         machineRemove: removal,
         machineForget: undefined,
         machineUse: undefined,
@@ -151,7 +143,7 @@ async function open(
         ...(change.machine ? { engineAgents: agents } : {}),
       }));
     },
-    { change, shown: SHOWN, removal, phone, joins, joined: JOINED, agents: AGENTS },
+    { change, removal, phone, joins, joined: JOINED, agents: AGENTS },
   );
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
@@ -268,10 +260,6 @@ for (const theme of ["dark", "light"] as const) {
             "aria-disabled",
             "true",
           );
-          await expect(card.getByRole("button", { name: "Show what runs" })).toHaveAttribute(
-            "aria-expanded",
-            "false",
-          );
           await picture(page, name("ssh-phone-waiting"));
         });
 
@@ -311,11 +299,18 @@ for (const theme of ["dark", "light"] as const) {
           });
       }
 
-      test("the SSH machine's page, unreachable", async ({ page }) => {
-        const settings = await open(page, theme, onBox({ status: "reconnecting" }));
+      test("F-150: the SSH machine's page while it waits: the wait's words, and Try now", async ({
+        page,
+      }) => {
+        const wait = { since: NOW.getTime() - 3 * 60_000, failed: 2 };
+        const settings = await open(page, theme, onBox({ status: "reconnecting", wait }));
         await machinePage(page, settings, "ssh");
-        await expect(settings.getByText("Can't reach homelab", { exact: true })).toBeVisible();
-        await expect(settings.getByRole("button", { name: "Try now" })).toBeVisible();
+        const card = settings.getByTestId("other-waiting");
+        await expect(card.getByRole("status")).toHaveText(
+          "Still connecting to homelab…Check that the machine is online.",
+        );
+        await expect(card.getByRole("button", { name: "Try now" })).toBeVisible();
+        await expect(settings.getByText(/Can't reach/)).toHaveCount(0);
         await picture(page, name("ssh-unreachable"));
       });
 
@@ -332,15 +327,13 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("ssh-ended"));
       });
 
-      test("Remove, with Show what runs open", async ({ page }) => {
+      test("Remove: what it does, then Remove", async ({ page }) => {
         const settings = await open(page, theme, onBox());
         await machinePage(page, settings, "ssh");
         const sheet = await removeSheet(page, settings, /^Remove Clawtrate from homelab/);
         await expect(
           sheet.getByRole("heading", { name: "Remove Clawtrate from homelab?" }),
         ).toBeVisible();
-        await sheet.getByRole("button", { name: "Show what runs" }).click();
-        await expect(sheet.locator(".wbl-runs li")).toHaveCount(4);
         await picture(page, name("remove"));
       });
 

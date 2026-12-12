@@ -163,17 +163,13 @@ describe("foundMachines", () => {
     ]);
   });
 
-  it("gives a short name and its .ts.net name one row, with or without Tailscale's word", async () => {
+  it("gives a short name and its .ts.net name one row only on the tailnet Tailscale names", async () => {
     const settings = `Host attic\nHost attic.${TAILNET}\nHost loft\n  HostName attic.${TAILNET}\n`;
-    const names = ["attic", `attic.${TAILNET}`, "loft"];
-    expect(await found(settings)).toEqual([
-      { name: "attic", names, from: ["ssh"], windows: false, online: null },
-    ]);
     // A machine the tailnet no longer has: one row, its state not known.
     const others = peers({ "nodekey:g": on("garden", "198.51.100.3") }, TAILNET);
     expect((await found(settings, others)).find((each) => each.name === "attic")).toEqual({
       name: "attic",
-      names,
+      names: ["attic", `attic.${TAILNET}`, "loft"],
       from: ["ssh"],
       windows: false,
       online: null,
@@ -182,6 +178,50 @@ describe("foundMachines", () => {
     expect(
       (await found(`Host attic\nHost attic.elsewhere.ts.net\n`, others)).map((each) => each.name),
     ).toEqual(["garden", "attic", "attic.elsewhere.ts.net"]);
+    // With no word from Tailscale, which tailnet is yours isn't known (#2387): full names are
+    // compared, so a LAN name and two tailnets' names of it are three machines.
+    expect((await found(settings)).map(({ name, names }) => ({ name, names }))).toEqual([
+      { name: "attic", names: ["attic"] },
+      { name: `attic.${TAILNET}`, names: [`attic.${TAILNET}`, "loft"] },
+    ]);
+    expect(
+      (
+        await found(
+          `Host attic\nHost a\n  HostName attic.tailnet-a.ts.net\nHost b\n  HostName attic.tailnet-b.ts.net\n`,
+        )
+      ).map((each) => each.name),
+    ).toEqual(["attic", "a", "b"]);
+  });
+
+  it("keeps a device shared in from another tailnet apart from your own of the same short name", async () => {
+    const status = peers(
+      {
+        "nodekey:s": {
+          DNSName: "attic.elsewhere.ts.net.",
+          OS: "linux",
+          Online: true,
+          TailscaleIPs: ["198.51.100.7"],
+        },
+        "nodekey:o": on("attic", "198.51.100.4", "linux", false),
+      },
+      TAILNET,
+    );
+    expect(await found(`Host attic\n`, status)).toEqual([
+      {
+        name: "attic.elsewhere.ts.net",
+        names: ["attic.elsewhere.ts.net", "198.51.100.7"],
+        from: ["tailscale"],
+        windows: false,
+        online: true,
+      },
+      {
+        name: "attic",
+        names: ["attic", `attic.${TAILNET}`, "198.51.100.4"],
+        from: ["ssh", "tailscale"],
+        windows: false,
+        online: false,
+      },
+    ]);
   });
 
   it("folds an alias whose HostName is a device's address into that device, with what Tailscale says", async () => {
@@ -196,6 +236,35 @@ describe("foundMachines", () => {
         names: ["pc", "garden-pc", "198.51.100.9", `garden-pc.${TAILNET}`],
         from: ["ssh", "tailscale"],
         windows: true,
+        online: false,
+      },
+    ]);
+  });
+
+  it("lists a device with no MagicDNS name by its address, or under the alias whose HostName it is", async () => {
+    const bare = (address: string, Online: boolean): Device => ({
+      DNSName: "",
+      OS: "linux",
+      Online,
+      TailscaleIPs: [address, `2001:db8::${address.split(".")[3]}`],
+    });
+    const status = peers(
+      { "nodekey:s": bare("198.51.100.7", true), "nodekey:t": bare("198.51.100.8", false) },
+      TAILNET,
+    );
+    expect(await found(`Host shed\n  HostName 198.51.100.7\n`, status)).toEqual([
+      {
+        name: "shed",
+        names: ["shed", "198.51.100.7", "2001:db8::7"],
+        from: ["ssh", "tailscale"],
+        windows: false,
+        online: true,
+      },
+      {
+        name: "198.51.100.8",
+        names: ["198.51.100.8", "2001:db8::8"],
+        from: ["tailscale"],
+        windows: false,
         online: false,
       },
     ]);
@@ -330,6 +399,28 @@ describe("foundMachines", () => {
     expect(
       (await found("Host macbook-pro\nHost lab\n", null, "MacBook-Pro")).map((each) => each.name),
     ).toEqual(["lab"]);
+  });
+
+  it("knows this computer with no MagicDNS name by its address; the tailnet then only from MagicDNSSuffix", async () => {
+    const unnamedSelf = (suffix?: string) => {
+      const status = JSON.parse(peers({ "nodekey:a": on("attic", "198.51.100.4") }, suffix));
+      return JSON.stringify({ ...status, Self: { ...status.Self, DNSName: "" } });
+    };
+    const settings = `Host me\n  HostName 192.0.2.1\nHost attic\n`;
+    expect(await found(settings, unnamedSelf(TAILNET))).toEqual([
+      {
+        name: "attic",
+        names: ["attic", `attic.${TAILNET}`, "198.51.100.4"],
+        from: ["ssh", "tailscale"],
+        windows: false,
+        online: true,
+      },
+    ]);
+    // Without MagicDNSSuffix, an unnamed Self gives no tailnet, so a short name stays its own row.
+    expect((await found(settings, unnamedSelf())).map(({ names }) => names)).toEqual([
+      [`attic.${TAILNET}`, "198.51.100.4"],
+      ["attic"],
+    ]);
   });
 
   it("lists the settings alone when Tailscale is not on this computer", async () => {

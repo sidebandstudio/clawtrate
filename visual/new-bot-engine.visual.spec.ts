@@ -91,7 +91,7 @@ async function onEngine(page: Page, listed = false) {
           }),
           account("claude:claude", {
             title: "Your Claude Max plan",
-            detail: "Through Claude Code on this Mac.",
+            detail: "Through Claude Code.",
             status: "not-found",
           }),
           account("codex:work", {

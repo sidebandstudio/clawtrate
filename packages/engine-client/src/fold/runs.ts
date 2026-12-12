@@ -30,6 +30,16 @@ const STEP_STATUS: Record<string, Step["status"]> = {
   interrupted: "unknown",
 };
 
+/** The title an agent gives a command whose call named no command line: its tool's name. */
+const COMMAND_TOOL = "Bash";
+
+/**
+ * A command's arguments as the engine recorded them: its command line, the item's title. Null when
+ * the title is no command line, so no argument is shown that the call did not have.
+ */
+export const commandArgs = (item: WorkItem): { command: string } | null =>
+  item.title.trim() === "" || item.title === COMMAND_TOOL ? null : { command: item.title };
+
 /**
  * The tool the screens read an item's line from (`lineOf`), and its arguments, by the item's kind:
  * a command is its command line, a file change its path, a search its query. Any other is drawn
@@ -38,7 +48,7 @@ const STEP_STATUS: Record<string, Step["status"]> = {
 function callOf(item: WorkItem): { toolName: string | null; args: Record<string, unknown> } {
   switch (item.kind) {
     case "command":
-      return { toolName: "exec", args: { command: item.title } };
+      return { toolName: "exec", args: commandArgs(item) ?? {} };
     case "file_change":
       return { toolName: "edit", args: { path: item.title } };
     case "search":
@@ -67,7 +77,8 @@ export function stepOf(item: WorkItem): Step {
     status,
     startedAt: null,
     endedAt: null,
-    argsText: reasoning ? null : text(JSON.stringify(args, null, 2)),
+    // The title is enough for Readable, but the engine does not keep the call's input for Raw.
+    argsText: null,
     // While it runs, what it has written so far; once done, its output (a command's tail).
     output: detail !== null && (open || reasoning) ? text(detail) : null,
     result: open || reasoning ? null : text(detail ?? ""),
@@ -96,12 +107,16 @@ function closedCard(request: AgentRequest, turn: Turn): ClosedCard {
   return { ...card(request), reason: CLOSED[request.status] ?? ended };
 }
 
-/** One turn as a run: `text` is the reply it is writing, "" when none. */
+/**
+ * One turn as a run: `text` is its reply, "" when none; `whole` once the engine holds it whole.
+ * `first`: no message the conversation draws stands between the turn's own message and its reply,
+ * so the reply's row is the one after that message (`replyRow`), known from the record's order.
+ */
 export function runOf(
   turn: Turn,
   items: readonly WorkItem[],
   requests: readonly AgentRequest[],
-  text: { messageId: string; text: string } | null,
+  text: { messageId: string; text: string; whole: boolean; first: boolean } | null,
 ): Run {
   const open = requests.filter((request) => request.status === "open");
   return {
@@ -117,8 +132,10 @@ export function runOf(
     text: text?.text ?? "",
     textSource: text === null ? null : "agent",
     textItemId: text?.messageId ?? null,
-    // Only a turn that finished wrote its whole reply; one stopped or failed was cut short.
-    textComplete: turn.status === "finished",
+    ...(text?.first ? { textAfter: { call: null } } : {}),
+    // Only a turn that finished wrote its whole reply; one stopped or failed was cut short. A
+    // running turn's reply is whole once the engine holds it so.
+    textComplete: turn.status === "finished" || (turn.status === "running" && text?.whole === true),
     steps: items.map(stepOf),
     pendingCards: open.map(card),
     suspendedCards: [],

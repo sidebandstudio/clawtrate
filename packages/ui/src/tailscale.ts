@@ -9,8 +9,7 @@
  */
 export const TAILSCALE_COMMAND =
   "openclaw config set gateway.bind loopback && openclaw config set gateway.tailscale.mode serve && openclaw gateway restart";
-export const PROFILE_LINE =
-  "Add --profile <name> after openclaw if the gateway doesn't use the default profile.";
+export { OPENCLAW_PROFILE_LINE as PROFILE_LINE } from "@clawtrate/core";
 
 /** Whether a host name is a Tailscale one: an address in 100.64/10, or a `.ts.net` name. */
 export function tailscaleHost(hostname: string): boolean {

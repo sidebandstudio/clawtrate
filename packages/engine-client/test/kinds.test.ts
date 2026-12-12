@@ -17,10 +17,10 @@ const EVERY: Record<Kind, 0> = {
   setupConnect: 0, setupStart: 0, setupReset: 0, setupReadCode: 0, setupConnectCode: 0,
   setupCancelCode: 0, setupInstall: 0, setupInstalled: 0, setupRemove: 0, setupCloseRemoval: 0,
   otherComputerRead: 0, otherComputerConnect: 0, otherComputerUse: 0, otherComputerForget: 0,
-  otherComputerPhoneCode: 0, phoneWifiCode: 0, phoneWifiOn: 0, phoneAddressCode: 0, phoneRemove: 0, sharingOff: 0, machinesFound: 0, machineAdd: 0, machineShown: 0,
+  otherComputerPhoneCode: 0, phoneWifiCode: 0, phoneWifiOn: 0, phoneAddressCode: 0, phoneRemove: 0, sharingOff: 0, machinesFound: 0, machineAdd: 0,
   machineConnectAgain: 0, machineRemove: 0, machineForget: 0, machineUse: 0, machinePhoneRemove: 0,
   suspend: 0, retry: 0, helpCheck: 0, helpRepair: 0, helpClose: 0, openSession: 0, closeSession: 0,
-  reloadSession: 0, loadEarlier: 0, requestAccess: 0, requestFullControl: 0, dismissFullControl: 0,
+  reloadSession: 0, loadEarlier: 0, keepPlace: 0, requestAccess: 0, requestFullControl: 0, dismissFullControl: 0,
   sendMessage: 0, answerLateQuestion: 0, setReaction: 0, setTurnLimit: 0, readBotVoice: 0,
   setBotVoice: 0, readBotGuides: 0, undoSkillChange: 0, listSkillLibrary: 0, importLibrarySkill: 0,
   activateSkillLibrary: 0, setShowChannelChats: 0, setShowOtherToolSessions: 0,
@@ -86,6 +86,22 @@ describe("the commands a session answers", () => {
       await expect(outcome, kind).rejects.toBeInstanceOf(NotAvailable);
     }
     expect(refused.length + Object.keys(ANSWERED).length).toBe(Object.keys(EVERY).length);
+  });
+
+  it("takes a reader's place and does nothing with it", async () => {
+    const client = createEngineClient({
+      credential: "unused",
+      open: () => {
+        throw new Error("nothing is opened");
+      },
+    });
+    const session = createEngineSession(client);
+    const before = client.state;
+    await expect(
+      session.apply({ type: "keepPlace", key: "task-1", item: "m-1", offset: -12 }),
+    ).resolves.toBeUndefined();
+    expect(client.state).toBe(before);
+    expect([...session.openTasks()]).toEqual([]);
   });
 
   it("offers a host what it uses of core's client", () => {

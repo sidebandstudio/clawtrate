@@ -2,7 +2,7 @@
 // output, against a real engine in this process with its scripted agent.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { CHANGED_WHILE_CHOOSING } from "@clawtrate/core";
+import { callArgs, CHANGED_WHILE_CHOOSING } from "@clawtrate/core";
 import type { ScriptStep } from "@clawtrate/agents";
 import { BOT_LABEL_MAX_CHARS, REACTION_NOT_ONE } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
@@ -122,30 +122,69 @@ describe("a search of a bot's folder, on the engine", () => {
   });
 });
 
-describe("a step's raw output, on the engine", () => {
-  it("is the step's whole call and result as the engine kept it", async () => {
-    const work: ScriptStep[] = [
-      {
-        type: "work",
-        id: "w1",
-        kind: "command",
-        title: "ls -la",
-        detail: "a.txt\nb.txt",
-        status: "completed",
-      },
-      ...SAY,
-    ];
-    const { me, key } = await task(work);
-    const item = await until(me.client, () => me.client.record(key)?.items[0]);
-    const read = await me.apply({ type: "readStepRaw", key, stepId: `tool:${item.id}` });
-    expect(read).toEqual({
-      status: "available",
-      raw: {
-        source: "history",
-        runId: item.turnId,
-        call: { kind: "command", title: "ls -la" },
-        result: "a.txt\nb.txt",
-      },
-    });
+describe("a command's place, on the engine", () => {
+  it("is the engine's computer: its transcript says where commands ran (#2374)", async () => {
+    const { me, key } = await task();
+    await until(me.client, (state) => state.transcripts[key]?.runs[0]);
+    const { connection, transcripts } = me.client.state;
+    expect(connection.computer).toBeTruthy();
+    expect(transcripts[key]?.runsOn).toBe(connection.computer);
   });
+});
+
+describe("a step's raw output, on the engine", () => {
+  it.each([
+    { kind: "command", title: "cat AGENTS.md", detail: "# Ada\nKeep the beds watered." },
+    // A command whose call named no command line, titled by its tool's name.
+    { kind: "command", title: "Bash", detail: null },
+    { kind: "file_change", title: "a.ts, b.ts, c.ts and 2 more", detail: null },
+    { kind: "search", title: "TODO", detail: null },
+  ] as const)(
+    "F-093: uses the recorded $kind title and result without inventing arguments",
+    async ({ kind, title, detail }) => {
+      const work: ScriptStep[] = [
+        {
+          type: "work",
+          id: "w1",
+          kind,
+          title,
+          ...(detail === null ? {} : { detail }),
+          ...(kind === "file_change"
+            ? {
+                changes: ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts"].map((path) => ({
+                  path,
+                  kind: "changed",
+                })),
+              }
+            : {}),
+          status: "completed",
+        },
+        ...SAY,
+      ];
+      const { me, key } = await task(work);
+      const item = await until(me.client, () => me.client.record(key)?.items[0]);
+      const stepId = `tool:${item.id}`;
+      const read = await me.apply({ type: "readStepRaw", key, stepId });
+      expect(read).toEqual({
+        status: "available",
+        raw: {
+          source: "history",
+          runId: item.turnId,
+          // A command's arguments are its recorded command line; no other kind's are kept.
+          call:
+            kind === "command" && title !== "Bash"
+              ? { kind, title, arguments: { command: title } }
+              : { kind, title },
+          result: detail,
+        },
+      });
+      const step = await until(me.client, (state) =>
+        state.transcripts[key]?.runs.flatMap((run) => run.steps).find((step) => step.id === stepId),
+      );
+      expect(step.argsText).toBeNull();
+      // Raw names what Readable reads the command from.
+      if (kind === "command" && read?.status === "available")
+        expect(callArgs(read.raw) ?? {}).toEqual(step.args);
+    },
+  );
 });

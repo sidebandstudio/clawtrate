@@ -4,7 +4,8 @@
 // development gateway in e2e/setup.spec.ts.
 import { expect, test, type Page } from "@playwright/test";
 import type { BridgeCommand, ClawtrateBridge, ClawtrateState } from "../packages/core/src/index.ts";
-import { contextFor, NOW, openFixture, SIZES } from "./fixture.ts";
+import { SETUP_STATES } from "../apps/desktop/src/fixture/setup.ts";
+import { contextFor, NOW, openFixture, pictureOnly, SIZES } from "./fixture.ts";
 
 type SetupFixture = Pick<ClawtrateBridge, "getState" | "send"> & {
   sent: BridgeCommand[];
@@ -37,9 +38,14 @@ test("F-491: the first screen asks where OpenClaw runs, with two answers and Adv
   await expect(page.getByRole("heading", { name: "Where does OpenClaw run?" })).toBeVisible();
   await expect(rows(page)).toHaveText([
     "This computerClawtrate looks for OpenClaw here.",
-    "Another computerA computer you reach with SSH, such as a server or a desktop at home.",
+    "Another computerA server or a desktop at home, reached by its address and a token.",
   ]);
   await expect(page.getByRole("button", { name: "Advanced" })).toBeVisible();
+  await expect(
+    page.getByText(
+      "New to OpenClaw? Choose This computer, and Clawtrate says what it finds there.",
+    ),
+  ).toBeVisible();
   await expect(page.getByPlaceholder("Gateway address")).toHaveCount(0);
   await expect(page.getByPlaceholder("Gateway token, for pairing")).toHaveCount(0);
 });
@@ -230,12 +236,18 @@ test("F-493: Advanced is the address-and-token form as it was, and Back returns 
   await expect(page.getByRole("heading", { name: "Where does OpenClaw run?" })).toBeVisible();
 });
 
-test("Another computer leads to Advanced until reaching it over SSH is built", async ({ page }) => {
+test("F-491: Another computer opens the address and token form at once, until reaching it over SSH is built", async ({
+  page,
+}) => {
   await openFixture(page, "setup=first", "light");
   await rows(page).nth(1).click();
-  await expect(page.getByRole("heading", { name: "Another computer" })).toBeFocused();
-  await page.getByRole("button", { name: "Use Advanced" }).click();
-  await expect(page.getByPlaceholder("Gateway address")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Another computer" })).toHaveCount(0);
+  await expect(page.getByPlaceholder("Gateway address")).toBeFocused();
+  await expect(page.getByPlaceholder("Gateway address")).toHaveValue("");
+  await expect(page.getByPlaceholder("Gateway token, for pairing")).toBeVisible();
+  expect(await sent(page)).toEqual([]);
+  await page.getByRole("button", { name: "Back" }).click();
+  await expect(page.getByRole("heading", { name: "Where does OpenClaw run?" })).toBeFocused();
 });
 
 // No trace for F-517: a failing run's trace keeps the full address of each refused request.
@@ -517,10 +529,8 @@ test("F-602: a startup look without settings opens the local setup card", async 
   await expect(page.getByRole("heading", { name: "On this computer" })).toBeFocused();
   expect(await sent(page)).toEqual([]);
   await page.getByRole("button", { name: "It runs on another computer" }).click();
-  await expect(page.getByRole("heading", { name: "Another computer" })).toBeFocused();
-  await page.getByRole("button", { name: "Back" }).click();
-  await page.getByRole("button", { name: "Advanced", exact: true }).click();
   await expect(page.getByPlaceholder("Gateway address")).toBeFocused();
+  await expect(page.getByPlaceholder("Gateway address")).toHaveValue("");
 });
 
 test("F-602: simulated Start offers Connect for the same selected profile and port", async ({
@@ -892,6 +902,58 @@ test("F-602: Use This computer in Settings, over the Advanced form's local-route
   await expect(address).toHaveCount(0);
   expect(await gatewaySent(page)).toEqual(["setupLook"]);
 });
+
+for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
+  test.describe(`Saved gateway at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("F-602: Another computer after a Settings look keeps the saved gateway and its error", async ({
+      page,
+    }) => {
+      await openFixture(page, "setup=local-first", "dark");
+      await page.getByRole("button", { name: "Advanced" }).click();
+      await page.evaluate(() => {
+        const fixture = (window as unknown as { clawtrateFixture: SetupFixture }).clawtrateFixture;
+        fixture.setState((state) => ({
+          ...state,
+          connection: {
+            ...state.connection,
+            status: "error",
+            gatewayUrl: "ws://127.0.0.1:18789",
+            error: {
+              code: "LOCAL_ROUTE_ONLY",
+              message:
+                "This device is paired for This computer, so it doesn't use that pairing at a typed address. No credential was sent.",
+              hint: "Choose This computer to connect to it.",
+            },
+          },
+        }));
+      });
+      await page.keyboard.press("ControlOrMeta+,");
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await settings.getByRole("button", { name: "Gateway", exact: true }).click();
+      await settings.getByRole("button", { name: "Use This computer" }).click();
+      await expect(
+        page.getByRole("heading", { name: "Found your OpenClaw settings on this Mac" }),
+      ).toBeVisible();
+      await page.evaluate(
+        (setup) => {
+          const fixture = (window as unknown as { clawtrateFixture: SetupFixture })
+            .clawtrateFixture;
+          fixture.setState((state) => ({ ...state, setup }));
+        },
+        { ...SETUP_STATES["local-not-found"]!, unasked: false },
+      );
+      await page.getByRole("button", { name: "It runs on another computer" }).click();
+      await expect(page.getByPlaceholder("Gateway address")).toHaveValue("ws://127.0.0.1:18789");
+      await expect(page.getByRole("alert")).toContainText(
+        "This device is paired for This computer",
+      );
+      expect(await gatewaySent(page)).toEqual(["setupLook", "setupReset"]);
+      await pictureOnly(page).toHaveScreenshot(`1881-saved-gateway-dark-${size.name}.png`);
+    });
+  });
+}
 
 test("F-602: the host's late result for its look at start isn't put over a look and Connect the person started since", async ({
   page,

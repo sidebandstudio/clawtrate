@@ -1,0 +1,11 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto ·Syncing…
+  - button "Show work panel"
+  - heading "Loading messages…" [level=1]
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status
+- status

@@ -212,6 +212,12 @@ describe("Settings on the engine", () => {
     expect(gateway).toBe(draw("accounts", false, [plain]));
   });
 
+  it("Providers: a program that isn't on this Mac says so on its row and its page, not that it needs a sign-in", () => {
+    const html = draw("accounts", true, [{ ...CODEX, id: "codex:work", status: "not-found" }]);
+    expect(html).toContain("Not on this Mac");
+    expect(html).not.toContain("Needs sign-in");
+  });
+
   it("Providers: no sign-in or Claude plan of the gateway's, no connecting or default model", () => {
     // A gateway's account carries no title or line of the engine's.
     const { title: _title, detail: _detail, ...plain } = CODEX;

@@ -5,7 +5,6 @@
 // Once a run is done the app is on that machine, and the first run goes on there (`FirstRun`).
 import type { FoundMachine, GatewayBefore, MachineRun } from "@clawtrate/core";
 import { useEffect, useId, useState, type ReactNode } from "react";
-import { CommandText } from "../CommandText.tsx";
 import { useBridge } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
@@ -94,50 +93,6 @@ function Line({ parts }: { parts: readonly LinePart[] }) {
   );
 }
 
-/** "Show what runs": the commands the host says a step runs there, unfolded in place. */
-export function ShowRuns({ step, open: opened = false }: { step: string; open?: boolean }) {
-  const bridge = useBridge();
-  const [open, setOpen] = useState(opened);
-  const [lines, setLines] = useState<readonly string[] | null>(null);
-  const listId = useId();
-  useEffect(() => {
-    if (!open) return;
-    let current = true;
-    bridge.invoke({ type: "machineShown", step }).then(
-      (shown) => current && setLines(shown),
-      () => current && setLines([]),
-    );
-    return () => {
-      current = false;
-    };
-  }, [bridge, open, step]);
-  return (
-    <>
-      <button
-        type="button"
-        className="fr-link wbl-unfold"
-        aria-expanded={open}
-        aria-controls={listId}
-        onClick={() => setOpen(!open)}
-      >
-        {W.showRuns}
-        <ChevronIcon />
-      </button>
-      {open && lines !== null && lines.length > 0 && (
-        <ol className="wbl-runs" id={listId}>
-          {lines.map((line, index) => (
-            <li key={index}>
-              <code>
-                <CommandText command={line} />
-              </code>
-            </li>
-          ))}
-        </ol>
-      )}
-    </>
-  );
-}
-
 /**
  * Panel 1: the machines found, this computer, and another machine. Nothing is picked, except for
  * an install that connected to an OpenClaw gateway (`before`): the gateway's machine comes first,
@@ -194,7 +149,7 @@ export function MachinesList({
       <ul className="fr-card">
         {away !== null && (
           <li className="fr-agent" data-machine={away} data-gateway="">
-            <div className="fr-row">
+            <div className="fr-row" data-long-name={away.length > LONG_NAME ? "" : undefined}>
               <Mark>
                 <ServerIcon />
               </Mark>
@@ -211,7 +166,7 @@ export function MachinesList({
         {hereFirst && hereRow}
         {usable.map((each) => (
           <li key={each.name} className="fr-agent" data-machine={each.name}>
-            <div className="fr-row">
+            <div className="fr-row" data-long-name={each.name.length > LONG_NAME ? "" : undefined}>
               <Mark>
                 <ServerIcon />
               </Mark>
@@ -350,13 +305,11 @@ function Step({
   at,
   title,
   line,
-  children,
 }: {
   n: number;
   at: "now" | "done" | "later";
   title?: ReactNode;
   line?: ReactNode;
-  children?: ReactNode;
 }) {
   return (
     <li className="fr-step" data-at={at}>
@@ -370,13 +323,15 @@ function Step({
           </p>
         )}
         {line && <p className="fr-line">{line}</p>}
-        {children}
       </div>
     </li>
   );
 }
 
 /** A result's field, when it is the package's checked text. */
+// At phone width, a name past this many characters and its "Use <name>" leave neither room on one line.
+const LONG_NAME = 12;
+
 const textOf = (result: unknown, field: string): string | null => {
   const value = (result as Record<string, unknown> | undefined)?.[field];
   return typeof value === "string" ? value : null;
@@ -392,8 +347,6 @@ export function RunSteps({ run, here }: { run: MachineRun; here: string }) {
   const kept = results.keepRunning;
   const phone = kept?.state === "running" && (kept as { phone?: unknown }).phone != null;
   const titles = W.steps(name, here);
-  const shown = (step: number) =>
-    at(step) === "now" && <ShowRuns key={run.step} step={MACHINE_STEPS[step]!} />;
   return (
     <ul className="fr-card">
       <li className="fr-agent">
@@ -418,17 +371,13 @@ export function RunSteps({ run, here }: { run: MachineRun; here: string }) {
                   ? W.connectedLine(user)
                   : undefined
             }
-          >
-            {shown(0)}
-          </Step>
+          />
           <Step
             n={2}
             at={at(1)}
             title={titles[1]![at(1)]}
             line={at(1) === "later" ? undefined : W.installingLine}
-          >
-            {shown(1)}
-          </Step>
+          />
           <Step
             n={3}
             at={at(2)}
@@ -440,12 +389,8 @@ export function RunSteps({ run, here }: { run: MachineRun; here: string }) {
                   ? `${W.keepRunningLine(name)} ${W.phone}`
                   : W.keepRunningLine(name)
             }
-          >
-            {shown(2)}
-          </Step>
-          <Step n={4} at={at(3)} title={titles[3]![at(3)]}>
-            {shown(3)}
-          </Step>
+          />
+          <Step n={4} at={at(3)} title={titles[3]![at(3)]} />
         </ol>
       </li>
     </ul>
@@ -464,7 +409,7 @@ export function RunStopped({
 }) {
   const infoId = useId();
   const { button } = words;
-  const oneLine = !words.line && !words.code && !button && !words.shown;
+  const oneLine = !words.line && !words.code && !button;
   return (
     <ul className="fr-card">
       <li className="fr-agent">
@@ -474,7 +419,7 @@ export function RunStopped({
             <ServerIcon />
           </Mark>
           <div className="fr-grow">
-            <h2 className="fr-name wbl-title" id={titleId} tabIndex={-1}>
+            <h2 className="fr-name wbl-title" id={titleId} tabIndex={-1} data-b-focus>
               {words.title}
               {words.info && <InfoTip id={infoId} about={words.title} />}
             </h2>
@@ -494,11 +439,6 @@ export function RunStopped({
                 <Button primary onClick={onAgain}>
                   {button === "installAgain" ? W.installAgain : W.tryAgain}
                 </Button>
-              </div>
-            )}
-            {words.shown && (
-              <div className="fr-acts">
-                <ShowRuns step={words.shown} open />
               </div>
             )}
           </div>
@@ -547,6 +487,9 @@ export function WhereBotsLive({
         : { at: "list" },
   );
   const setView = (next: View) => (adding && next.at === "list" ? onClose() : setShown(next));
+  // Where the list's block began on screen when a run started: the run's page starts there too, so
+  // its welcome doesn't move.
+  const [top, setTop] = useState<number | null>(null);
   // Listed once, from the person's own settings: nothing is dialled.
   useEffect(() => {
     let current = true;
@@ -561,6 +504,8 @@ export function WhereBotsLive({
   const add = (name: string) => {
     const given = name.trim();
     if (given === "") return;
+    const list = document.querySelector('[data-testid="where-bots-live"] > .fr-page');
+    if (list) setTop(Math.max(0, list.getBoundingClientRect().top));
     // The host starts none while another runs: that one is shown, not one that isn't happening.
     if (run?.status === "running" && run.name !== given)
       return setView({ at: "run", name: run.name });
@@ -606,8 +551,8 @@ export function WhereBotsLive({
           onClose={back}
           testId="machine-run"
         >
-          <div className="fr-page">
-            <div className="s-top">
+          <div className="fr-page" style={adding || top === null ? undefined : { marginTop: top }}>
+            <div className={adding ? "s-top" : "s-top wbl-back"}>
               <button
                 type="button"
                 className="button"
@@ -619,16 +564,25 @@ export function WhereBotsLive({
                 {W.back}
               </button>
             </div>
+            {/* The list's welcome, where it was, while setup runs. */}
+            {!adding && <Welcome title={W.welcome} lead={W.lead} gateway={before !== undefined} />}
             {words ? (
-              <RunStopped
-                words={words}
-                titleId="machine-run-title"
-                onAgain={() => add(shown.name)}
-              />
+              <>
+                {!adding && (
+                  <div className="fr-part">
+                    <h3>{W.part}</h3>
+                  </div>
+                )}
+                <RunStopped
+                  words={words}
+                  titleId="machine-run-title"
+                  onAgain={() => add(shown.name)}
+                />
+              </>
             ) : (
               <>
-                <div className="fr-part wbl-first">
-                  <h2 id="machine-run-title" tabIndex={-1} className="wbl-part">
+                <div className={adding ? "fr-part wbl-first" : "fr-part"}>
+                  <h2 id="machine-run-title" tabIndex={-1} className="wbl-part" data-b-focus>
                     {W.part}
                   </h2>
                 </div>

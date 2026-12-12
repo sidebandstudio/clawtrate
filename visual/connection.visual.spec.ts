@@ -1,7 +1,8 @@
 // Parity rows for connecting and pairing, on fixed state. The same flows run
 // against a real development gateway in e2e/preview.spec.ts.
 import { expect, test, type Page } from "@playwright/test";
-import { contextFor, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
+import { defaultApprovalInstructions, type ClawtrateState } from "../packages/core/src/index.ts";
+import { contextFor, openFixture, OTTO_DISK, pictureOnly, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 
@@ -27,6 +28,80 @@ test("F-002: the pending-approval screen lists exactly the scopes this device as
   await expect(scopes).toHaveText("Read bots, tasks and conversations");
   // Pairing happens here, in the app: the command to approve it, and the wait.
   await expect(page.locator(".command code")).toHaveText(/devices approve 5d2a90c4/);
+});
+
+for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
+  test.describe(`OpenClaw profiles at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("F-002: the profile help opens separately and its option stays on one line", async ({
+      page,
+    }) => {
+      await openFixture(page, "scene=pairing", "dark");
+      const tip = page.getByRole("button", { name: "About OpenClaw profiles" });
+      const line = page.locator(".info-tip-card").filter({ hasText: "--profile <name>" });
+      await expect(tip).toHaveAttribute("aria-expanded", "false");
+      await expect(line).toBeHidden();
+      await tip.focus();
+      await expect(line).toBeVisible();
+      await expect(line.locator("span")).toHaveCSS("white-space", "nowrap");
+      await pictureOnly(page).toHaveScreenshot(`1881-profile-open-dark-${size.name}.png`);
+      await page.keyboard.press("Escape");
+      await expect(line).toBeHidden();
+    });
+
+    test("F-002: the desktop step-up shows the approval note with profile help", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed`, "dark");
+      await page.evaluate(
+        (approval) => {
+          const fixture = (
+            window as unknown as {
+              clawtrateFixture: {
+                setState(change: (state: ClawtrateState) => ClawtrateState): void;
+              };
+            }
+          ).clawtrateFixture;
+          fixture.setState((state) => ({
+            ...state,
+            connection: {
+              ...state.connection,
+              canWrite: false,
+              upgrade: {
+                ...state.connection.upgrade,
+                status: "pending",
+                requestId: "fixture-0001",
+                approveCommand: approval.command,
+                approveNote: approval.note,
+              },
+            },
+          }));
+        },
+        defaultApprovalInstructions("ws://192.0.2.10:18789", "fixture-0001"),
+      );
+      const bar = page.getByTestId("access-bar");
+      await expect(bar.getByText(/open http:\/\/127\.0\.0\.1:18789/)).toBeVisible();
+      await expect(bar.getByRole("button", { name: "About OpenClaw profiles" })).toBeVisible();
+      await pictureOnly(page).toHaveScreenshot(`1881-step-up-dark-${size.name}.png`);
+    });
+  });
+}
+
+test("F-002: the connect and pairing screens show the app's version, with this device's ids behind Details", async ({
+  page,
+}) => {
+  for (const [scene, ids] of [
+    ["connect", "This device a41c9e02"],
+    ["pairing", "Request 5d2a90c4 · this device a41c9e02"],
+  ] as const) {
+    await openFixture(page, `scene=${scene}`, "light");
+    const foot = page.locator(".connect-foot");
+    await expect(foot.locator("> p")).toHaveText("Web preview 0.1.0");
+    await expect(foot.getByText(ids, { exact: true })).toBeHidden();
+    await foot.getByText("Details", { exact: true }).click();
+    await expect(foot.getByText(ids, { exact: true })).toBeVisible();
+  }
 });
 
 test("F-003: a step list says connecting, then pairing, then loading bots", async ({ page }) => {
