@@ -1,13 +1,15 @@
 // A new bot's setup ask on the engine (F-627), through the phone's own asks (`createSetupAsks`)
 // and its session on a real engine in this process: a setup the engine refused is sent again by
-// the next press, once however often it is pressed, then settles; another bot's ask stays its own,
-// and a task of the bot that isn't its main one offers none. The asks' pages are in
+// the next press, once however often it is pressed, with the setup's words, then settles; an ask
+// taken before the refusal sends nothing, the refused one follows the bot's listed main
+// conversation, and another bot's ask stays its own. The asks' pages are in
 // new-bot.test.ts. Every name and text is invented.
 
 import type { Task } from "@clawtrate/core";
 import { createEngineSession } from "@clawtrate/engine-client";
 import { describe, expect, it, vi } from "vitest";
 import { bot, engine, peer, stamp, until } from "../../../packages/engine-client/test/engine.ts";
+import { MADE_SETUP_ASK } from "../../../packages/ui/src/bots/setup-ask.ts";
 import { newBotSetup } from "../src/presentation/new-bot.ts";
 import { createSetupAsks } from "../src/setup-asks.ts";
 
@@ -60,9 +62,19 @@ describe("F-627 on the engine: a new bot's setup ask", () => {
     asks.reconcile();
     asks.created(second, newBotSetup(second, "Sorts books.", at, false, true));
     expect(asks.forTask(bea, me.client.state)?.state).toBe("unasked");
-    // A task of the first bot that isn't its main one offers no ask.
-    const other: Task = { ...ada, key: "another-task", isMain: false };
-    expect(asks.forTask(other, me.client.state)).toBeNull();
+    // The ask taken before the refusal is stale: pressed again, it sends nothing.
+    await offered.ask();
+    expect(sends()).toHaveLength(1);
+    // The bot's main conversation listed under another key, as when it is made again. A refused
+    // setup was never sent, so it isn't bound to the first: it follows the listed main, as an
+    // unsent one does (new-bot.test.ts), and the old key is offered nothing.
+    const replacement: Task = { ...ada, key: "another-main", sessionId: "another-main" };
+    const replaced = {
+      ...me.client.state,
+      tasksByBot: { ...me.client.state.tasksByBot, [first]: [replacement] },
+    };
+    expect(asks.forTask(replacement, replaced)?.state).toBe("unasked");
+    expect(asks.forTask(ada, replaced)).toBeNull();
 
     const retry = asks.forTask(ada, me.client.state)!;
     expect(retry.state).toBe("unasked");
@@ -77,6 +89,12 @@ describe("F-627 on the engine: a new bot's setup ask", () => {
     });
     await retry.ask();
     expect(sends()).toHaveLength(2);
+    // Both presses sent the setup's words; the engine keeps them as the message.
+    expect(sends().map((frame) => (frame.payload as { text: string }).text)).toEqual([
+      MADE_SETUP_ASK,
+      MADE_SETUP_ASK,
+    ]);
+    expect(persons().map((message) => message.text)).toEqual([MADE_SETUP_ASK]);
     expect(asks.forTask(bea, me.client.state)?.state).toBe("unasked");
   });
 });

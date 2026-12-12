@@ -81,8 +81,18 @@ async function pip(options: { skills?: boolean } = {}) {
     ],
     { look: async () => ({ found: true, signedIn: true, models: MODELS }) },
   );
+  // Every frame the phone's client sends the engine, as `peer` records them.
+  const frames: Array<{ t: string; kind: string; payload: unknown }> = [];
   const phone = engineClient(
-    (url) => new WebSocket(url) as never,
+    (url) => {
+      const socket = new WebSocket(url);
+      const send = socket.send.bind(socket);
+      socket.send = ((data: string) => {
+        frames.push(JSON.parse(data) as (typeof frames)[number]);
+        send(data);
+      }) as typeof socket.send;
+      return socket as never;
+    },
     started.address,
     { credential: SECRET },
     new AttachmentStore({ newId: randomUUID }),
@@ -131,7 +141,10 @@ async function pip(options: { skills?: boolean } = {}) {
     redactExcerpt: String,
     engine: true,
   });
-  return { client, botId, stamp, sent };
+  /** The engine reads the phone asked for, of `kind`. */
+  const reads = (kind: string) =>
+    frames.filter((frame) => frame.t === "read" && frame.kind === kind).map((f) => f.payload);
+  return { client, botId, stamp, sent, reads };
 }
 
 /** The bot's profile, drawn with the engine's state as it is at each update. */
@@ -202,7 +215,9 @@ describe("a bot's profile on the engine", () => {
   });
 
   it("names the model, shows no Effort it doesn't report, shows the bot's own skill with its text and the agent's with one line", async () => {
-    const view = await profile(await pip({ skills: true }));
+    const chosen = await pip({ skills: true });
+    const view = await profile(chosen);
+    const skillReads = () => chosen.reads("bot.skill");
     await waitFor(() => tree(view).includes("Garden Small"));
     const value = view.root.find(
       (node) => typeof node.type === "string" && node.props.testID === "profile-model-value",
@@ -230,11 +245,19 @@ describe("a bot's profile on the engine", () => {
     await openSkill("prune, Cuts back what has overgrown.");
     await waitFor(() => tree(view).includes("Cut back to the second bud."));
     expect(tree(view)).toContain("Use when…");
+    expect(skillReads()).toEqual([{ botId: chosen.botId, name: "prune" }]);
     await back();
     // The agent's own: its name and description, and one grey line; nothing is read for it.
     await openSkill("seed, Sows the next row.");
     expect(tree(view)).toContain("Sows the next row.");
     expect(tree(view)).toContain("One of Codex's own skills. Its text stays with Codex.");
     expect(tree(view)).not.toContain("doesn't include instructions");
+    // Nothing is read for the agent's own, and no skill's file by its path: the bot's files read
+    // are its instructions alone.
+    expect(skillReads()).toHaveLength(1);
+    const skillFiles = chosen
+      .reads("bot.file")
+      .filter((read) => (read as { name: string }).name.startsWith("skills/"));
+    expect(skillFiles).toEqual([]);
   });
 });
