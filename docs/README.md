@@ -55,11 +55,13 @@ Every document in the repository, by what you want to do.
 - [Clawtrate installs its own plugins](design/plugins-install.md): every way a gateway takes a plugin, the app's own copy on this computer and over SSH, the engine's checks before a plugin runs, the one case that needs a publish, no restart, updates a person asks for, taking a plugin off, and which plugins are added at first setup.
 - [Doing, not asking](design/doing-not-asking.md): every place Clawtrate asks a person, what each becomes under the rule that only something destructive asks, commands on the person's computer, and the order of the conversions.
 - [Title bar](design/titlebar.md): the mark, wordmark and Beta pill, the update button's states, the gear for Settings, and naming a gateway on this device.
+- [Notifications on the iPhone](design/push.md): how a notification reaches a closed phone, what it may say, asking for permission, opening the right task, the badge, quiet hours and Live Activities.
 - [Prototype](design/prototype/README.md): static pages that show the design working.
 
 ## Research
 
 - [Gateway capabilities](research/gateway-capabilities.md): what a client can do against an OpenClaw gateway, method by method.
+- [The gateway's Web Push](research/web-push-spike.md): what an OpenClaw gateway sends to an endpoint of ours, for which moments, and to which device, from a development instance.
 - [Provider accounts and T3 Code](research/provider-accounts-and-t3-code.md): how OpenClaw handles provider accounts, and how a bot can work with T3 Code.
 - [The setup flow](research/setup-flow.md): first pairing, setup codes, the gateway's identity, installing and removing OpenClaw, SSH from a shipped app, and Tailscale, from OpenClaw's source and live runs.
 - `research/setup-flow/`: the probe behind the setup flow note.
