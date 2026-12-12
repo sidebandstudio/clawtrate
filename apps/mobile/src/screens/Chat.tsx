@@ -188,7 +188,7 @@ import {
   runningWords,
   wantsEarlier,
 } from "../transcript.ts";
-import { withRunActivity, type ConversationRow } from "../presentation/run-activity.ts";
+import { runUnfolds, withRunActivity, type ConversationRow } from "../presentation/run-activity.ts";
 import {
   OUTBOX_WORDS,
   withOutgoing,
@@ -1677,7 +1677,7 @@ export function Chat({
                   [
                     bot,
                     expanded(row.id),
-                    row.details.length > 0,
+                    runUnfolds(row, ending?.effort ?? null),
                     !obscured && (row.running ? lineOnScreen : onScreen.has(rowKey(row))),
                     // Only a finished run's line is held, so a running one isn't drawn again for it.
                     row.finished && actions.env?.drawn,
@@ -1689,7 +1689,7 @@ export function Chat({
                       line={row.running}
                       finished={row.finished}
                       text={row.text}
-                      hasDetails={row.details.length > 0 || row.finished !== null}
+                      hasDetails={runUnfolds(row, ending?.effort ?? null)}
                       bot={bot}
                       open={expanded(row.id)}
                       onScreen={

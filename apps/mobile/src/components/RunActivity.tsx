@@ -115,10 +115,11 @@ export function RunActivity({
   return (
     <Pressable
       testID={running ? "running" : "run-line"}
-      accessibilityRole="button"
+      // A run line with nothing to unfold is its words alone, still held for Copy run id.
+      accessibilityRole={hasDetails ? "button" : "text"}
       accessibilityLabel={label}
-      accessibilityState={{ expanded: open }}
-      accessibilityValue={open ? undefined : { text: "collapsed" }}
+      accessibilityState={hasDetails ? { expanded: open } : undefined}
+      accessibilityValue={hasDetails && !open ? { text: "collapsed" } : undefined}
       accessibilityActions={copyRunId ? [{ name: "copy", label: ENDING_WORDS.copyRunId }] : []}
       onAccessibilityAction={({ nativeEvent }: AccessibilityActionEvent) => {
         if (nativeEvent.actionName === "copy") copyRunId?.();
@@ -128,7 +129,7 @@ export function RunActivity({
         heldAt.current = held?.scrolls() ?? null;
       }}
       onLongPress={() => hold()}
-      onPress={() => toggle()}
+      onPress={hasDetails ? () => toggle() : undefined}
       style={({ pressed }) => ({
         minHeight: TOUCH.taskRow,
         flexDirection: "row",
@@ -146,7 +147,7 @@ export function RunActivity({
       ) : (
         summary
       )}
-      {moves && turn ? (
+      {!hasDetails ? null : moves && turn ? (
         <Animated.View
           style={{
             transform: [
