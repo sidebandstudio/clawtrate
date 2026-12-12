@@ -4234,6 +4234,207 @@ describe("the iOS app", () => {
     },
   );
 
+  it(
+    "on the engine: F-119 F-121 F-122 F-124 F-440: on iPhone, a Messaged card says the conversation is in the recipient's task and collapses in place; touch and hold copies its Raw, Open in goes to the task the message started, and Back from that task or its deletion returns to the open card",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const names = ["Bunting", "Tern"];
+      onTestFinished(() => engineRemoveBots(url, credential, names));
+      const [bunting] = await engineBots(url, credential, names);
+      // Bunting's agent messages Tern with the engine's `message_bot`, which starts Tern's task.
+      const sent = await engineMessagedBot(url, credential, bunting!, "Tern");
+      // The engine's record: Bunting's call started exactly the task Tern's message is in, and
+      // that message is Bunting's, from the task whose turn made the call.
+      expect(sent.opens).toEqual([sent.there]);
+      expect(sent.received).toEqual([
+        { text: ENGINE_PASSED, senderId: bunting, fromTask: sent.key, sender: "bot" },
+      ]);
+      const [first] = ENGINE_PASSED.split("\n") as [string];
+      // The engine keeps no message text or reply on the call: the card says Sent, and nothing more.
+      const card = { id: "messaged-toggle", text: lit("Messaged Tern. Sent.") };
+      const body = { id: "messaged-body" };
+      const line = { id: "messaged-note", text: lit("The conversation is in Tern's task.") };
+      const openIn = { id: "messaged-open", text: lit("Open this message in Tern's task") };
+      const openButton = /^Open this message in Tern's task$/;
+      const received = {
+        id: "messaged-toggle",
+        text: lit(`Message from Bunting: ${first} Completed.`),
+      };
+      const toCard: Step[] = [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${bunting}` }, 60_000),
+        ...openBotTasks(bunting!),
+        waitFor({ id: `task-${lit(sent.key)}` }, 60_000),
+        tap({ id: `task-${lit(sent.key)}` }),
+        waitFor({ id: "transcript" }, 60_000),
+        ...scrollToChat({ id: "run-line", text: ".*actions?.*" }, "DOWN", TRANSCRIPT_SCROLL_MS),
+        tap({ id: "run-line", text: ".*actions?.*" }),
+        // Maestro counts a row behind the composer in view, and at the largest size the card can
+        // stop there: from the chat's end it comes in from above, to the middle.
+        { tapOn: { id: "jump-to-latest", optional: true } },
+        waitGone({ id: "jump-to-latest" }, 20_000),
+        {
+          scrollUntilVisible: {
+            element: card,
+            direction: "UP",
+            timeout: TRANSCRIPT_SCROLL_MS,
+            centerElement: true,
+          },
+        },
+        still,
+      ];
+      const box = (shown: Awaited<ReturnType<typeof layout>>, id: string) => {
+        const found = shown.get(id)?.[0];
+        expect(found, id).toBeDefined();
+        return found!;
+      };
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-messaged-card", [
+          ...toCard,
+          see({ id: "messaged-who", text: "Messaged.*Tern" }),
+          notSee(body),
+        ]);
+        const closed = await layout();
+        await shoot("engine-messaged-closed", "dark");
+        // F-440: the engine kept no message text, so touch and hold offers Copy raw alone. A
+        // placeholder, read back first, makes a Copy that did nothing fail the check.
+        setPasteboard("engine-messaged-hold", "Clawtrate engine check: before Copy raw");
+        await steps("engine-messaged-hold", [
+          { longPressOn: card },
+          waitFor("Copy raw", 10_000),
+          notSee("Copy message"),
+          tap("Copy raw"),
+          waitGone("Copy raw", 10_000),
+        ]);
+        const raw = pasteboard();
+        expect(raw).toContain("clawtrate: message_bot");
+        expect(raw).toContain(`Recipient task: ${sent.there}`);
+        await steps("engine-messaged-open", [
+          tap(card),
+          waitFor(body, 10_000),
+          see(line),
+          see(openIn),
+          notSee({ id: "messaged-sent" }),
+          notSee(lit("This call's record has no message text.")),
+          still,
+        ]);
+        await shoot("engine-messaged-open", "dark");
+        expect(box(await layout(), card.id)).toEqual(box(closed, card.id));
+        // No scroll or navigation between these taps: the card closes back to where it was.
+        await steps("engine-messaged-reclose", [
+          tap(card),
+          waitGone(body, 10_000),
+          notSee(line),
+          see(card),
+          still,
+        ]);
+        const reclosed = await layout();
+        for (const id of ["turn-user", card.id]) expect(box(reclosed, id)).toEqual(box(closed, id));
+        // The opened card at the largest text size, for the desk, then back at the default size.
+        textSize("accessibility-extra-extra-extra-large");
+        launch({ engine: true });
+        // Taller than the screen: its top as it opens, then its foot.
+        await steps("engine-messaged-ax5-top", [
+          ...toCard,
+          tap(card),
+          waitFor(body, 10_000),
+          still,
+        ]);
+        await shoot("engine-messaged-open-ax5-top", "dark");
+        await steps("engine-messaged-ax5", [
+          // The opened card is taller than the room between the header and the composer, and
+          // Maestro counts what is behind the composer in view: from the chat's end, below the
+          // run's details, Open in is brought to the middle, its line above it.
+          { tapOn: { id: "jump-to-latest", optional: true } },
+          waitGone({ id: "jump-to-latest" }, 20_000),
+          {
+            scrollUntilVisible: {
+              element: openIn,
+              direction: "UP",
+              timeout: TRANSCRIPT_SCROLL_MS,
+              centerElement: true,
+            },
+          },
+          still,
+          see(line),
+          see(openIn),
+        ]);
+        await shoot("engine-messaged-open-ax5", "dark");
+        textSize("large");
+        launch({ engine: true });
+        await steps("engine-messaged-again", toCard);
+        await steps("engine-messaged-recipient-scroll", [
+          tap(card),
+          waitFor(line, 10_000),
+          ...scrollToChat(openIn, "DOWN"),
+        ]);
+        // Open in is found where it is now, once the card is open.
+        await steps("engine-messaged-recipient", [
+          await transcriptLinkTap(openButton),
+          // Tern's task the message started, at its Message from Bunting row.
+          waitFor(received, 60_000),
+          still,
+        ]);
+        await shoot("engine-messaged-recipient", "dark");
+        await steps("engine-messaged-back", [
+          tap({ id: "back" }),
+          // Bunting's task, the card still open.
+          waitFor(line, 20_000),
+          see(card),
+          ...scrollToChat(openIn, "DOWN"),
+        ]);
+        await shoot("engine-messaged-back", "dark");
+        await steps("engine-messaged-recipient-again", [
+          await transcriptLinkTap(openButton),
+          waitFor(received, 60_000),
+          still,
+        ]);
+        // Tern's task deleted on the engine while it shows: the phone goes back to Bunting's task,
+        // the card still open, saying only that the task isn't listed here: no line that points to
+        // it and no Open in.
+        await engineCommand(url, credential, "task.delete", { taskId: sent.there });
+        await steps("engine-messaged-gone", [
+          waitFor({ id: "messaged-not-listed" }, 60_000),
+          see(card),
+          notSee(received),
+          notSee(line),
+          notSee(openIn),
+          notSee({ id: "messaged-open" }),
+        ]);
+        await shoot("engine-messaged-gone", "dark");
+        // The same at the largest text size, in place: a relaunch folds the task again, and the
+        // fold draws no Messaged card for a task no longer listed (#2473).
+        const notListed = { id: "messaged-not-listed" };
+        textSize("accessibility-extra-extra-extra-large");
+        await steps("engine-messaged-gone-ax5", [
+          still,
+          { tapOn: { id: "jump-to-latest", optional: true } },
+          waitGone({ id: "jump-to-latest" }, 20_000),
+          {
+            scrollUntilVisible: {
+              element: notListed,
+              direction: "UP",
+              timeout: TRANSCRIPT_SCROLL_MS,
+              centerElement: true,
+            },
+          },
+          still,
+          notSee(line),
+          notSee({ id: "messaged-open" }),
+        ]);
+        await shoot("engine-messaged-gone-ax5", "dark");
+      } finally {
+        textSize("large");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
   const dismissKeyboard = {
     swipe: { from: { id: "transcript" }, direction: "UP", duration: 400 },
   };
