@@ -689,7 +689,7 @@ const RUNNER: Record<string, Decider> = {
   "turn.item"(state, command) {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "running") return NOTHING;
-    const { itemId, kind, status, title, detail } = command.payload;
+    const { itemId, kind, status, title, detail, input } = command.payload;
     const changes = checkedChanges(command.payload.changes);
     const total = Number(command.payload.changesTotal ?? changes?.length ?? 0);
     const carried =
@@ -706,6 +706,7 @@ const RUNNER: Record<string, Decider> = {
       status,
       title,
       detail: detail ?? null,
+      ...(input === undefined ? {} : { input }),
       ...carried,
     };
     const item: NewEvent = { kind: "item.changed", taskId: turn.taskId, payload };

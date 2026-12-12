@@ -337,7 +337,8 @@ export const TASK_READERS: Record<string, Reader> = {
 
   /**
    * One work item of a task's turn, as a snapshot carries it, whatever page its turn is on: its
-   * detail as it was kept, cut when past `ITEM_DETAIL_MAX_BYTES`.
+   * detail as it was kept, cut when past `ITEM_DETAIL_MAX_BYTES`, and its call's input when one
+   * was kept, left out (and `cut`) when past it.
    */
   "task.item"(db, payload) {
     const taskId = optionalText(payload, "taskId");
@@ -355,6 +356,11 @@ export const TASK_READERS: Record<string, Reader> = {
       .prepare("SELECT * FROM items WHERE turn_id = ? AND id = ? AND task_id = ?")
       .get(turnId, itemId, taskId);
     if (row === undefined) return { refused: "That step is not in the turn." };
-    return { value: itemForWire(toItem(row)) };
+    const answer = itemForWire(toItem(row));
+    if (row.input_json == null) return { value: answer };
+    const input = String(row.input_json);
+    if (Buffer.byteLength(input) > ITEM_DETAIL_MAX_BYTES)
+      return { value: { ...answer, cut: true } };
+    return { value: { ...answer, item: { ...answer.item, input: JSON.parse(input) as unknown } } };
   },
 };

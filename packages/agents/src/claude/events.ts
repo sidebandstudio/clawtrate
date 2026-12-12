@@ -86,6 +86,7 @@ export class Translator {
             id: block.id,
             status: "running",
             ...describeTool(block.name, block.input),
+            input: block.input,
           };
           this.#tools.set(block.id, item);
           events.push(item);

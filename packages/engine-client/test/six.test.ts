@@ -178,4 +178,34 @@ describe("a step's raw output, on the engine", () => {
       expect(step.argsText).toBeNull();
     },
   );
+
+  it("F-093: shows the call's input and folder as the agent gave them (#2420)", async () => {
+    const input = { command: "ls -la", cwd: "/work/otto" };
+    const work: ScriptStep[] = [
+      { type: "work", id: "w1", kind: "command", title: "ls -la", input, status: "running" },
+      {
+        type: "work",
+        id: "w1",
+        kind: "command",
+        title: "ls -la",
+        detail: "a.txt",
+        status: "completed",
+      },
+      ...SAY,
+    ];
+    const { me, key } = await task(work);
+    const item = await until(me.client, () =>
+      me.client.record(key)?.items.find((each) => each.status === "completed"),
+    );
+    const read = await me.apply({ type: "readStepRaw", key, stepId: `tool:${item.id}` });
+    expect(read).toEqual({
+      status: "available",
+      raw: {
+        source: "history",
+        runId: item.turnId,
+        call: { kind: "command", title: "ls -la", input },
+        result: "a.txt",
+      },
+    });
+  });
 });

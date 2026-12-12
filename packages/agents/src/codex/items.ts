@@ -39,6 +39,7 @@ export interface WorkItemView {
   readonly status: WorkItemStatus;
   readonly title: string;
   readonly detail?: string;
+  readonly input?: unknown;
   readonly changes?: readonly ChangedFile[];
 }
 
@@ -75,7 +76,12 @@ export function workItem(
     case "commandExecution": {
       const output = item.aggregatedOutput && hide(item.aggregatedOutput).trimEnd();
       const tail = output?.split("\n").slice(-OUTPUT_LINES).join("\n");
-      const shown = { kind: "command", status: status(item.status), title: item.command } as const;
+      const shown = {
+        kind: "command",
+        status: status(item.status),
+        title: item.command,
+        input: { command: item.command, cwd: item.cwd },
+      } as const;
       return completed && tail ? { ...shown, detail: tail } : shown;
     }
     case "fileChange": {
@@ -93,9 +99,15 @@ export function workItem(
         kind: "tool_call",
         status: status(item.status),
         title: `${item.server}: ${item.tool}`,
+        input: item.arguments,
       };
     case "dynamicToolCall":
-      return { kind: "tool_call", status: status(item.status), title: item.tool };
+      return {
+        kind: "tool_call",
+        status: status(item.status),
+        title: item.tool,
+        input: item.arguments,
+      };
     case "reasoning": {
       const summary = item.summary.join("\n");
       const shown = { kind: "thinking", status: status(), title: "Thinking" } as const;

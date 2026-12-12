@@ -49,7 +49,11 @@ export const EXTRA_COMMANDS = {
       turnId: held.turnId,
       itemId,
     })) as { item: WorkItem; cut: boolean };
-    const call = { kind: item.kind, title: item.title };
+    const call = {
+      kind: item.kind,
+      title: item.title,
+      ...(item.input === undefined ? {} : { input: item.input }),
+    };
     return {
       status: "available",
       raw: { source: "history", runId: item.turnId, call, result: item.detail ?? null },
