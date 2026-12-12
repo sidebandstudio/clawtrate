@@ -1885,7 +1885,7 @@ export function NewBot({
           !failed &&
           shared.length === 0 &&
           !onPlan &&
-          (partial
+          (partial || engine
             ? noAccounts(false)
             : planOffer({
                 instead: noAccounts(planFound),
@@ -2167,8 +2167,10 @@ export function NewBot({
               </header>
               <div className="b-body">
                 {/* The person's Claude plan: first when found, else Claude's tile among the plans
-                    (#1657); in New bot, not for a bot already half made. */}
-                {view.top && (first || !partial) ? planOffer({ before: view.body }) : view.body}
+                    (#1657); in New bot, not for a bot already half made; not on the engine. */}
+                {!engine && view.top && (first || !partial)
+                  ? planOffer({ before: view.body })
+                  : view.body}
               </div>
               {view.foot && <footer className="b-foot">{view.foot}</footer>}
               {announcer}

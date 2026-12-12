@@ -6,6 +6,7 @@
 // made up.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState, GatewayAccount } from "../packages/core/src/index.ts";
+import { CLAUDE_PLAN_WORDS } from "../packages/ui/src/bots/claude-plan-words.ts";
 import {
   contextFor,
   expect,
@@ -188,3 +189,60 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
   });
 }
+
+// With no accounts, the Claude plan offer is the gateway's: the engine can't check Claude Code's
+// sign-in (`claude=unknown` is what the page makes of the refusal), so it offers nothing that only
+// fails. A gateway is the control.
+test.describe("New bot with no accounts", () => {
+  test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
+
+  for (const engine of [true, false])
+    test(
+      engine ? "on the engine: no Claude plan offer" : "on a gateway: Claude's tile, as before",
+      async ({ page }) => {
+        await openFixture(
+          page,
+          `scene=main&${OTTO_DISK}&access=admin&accounts=none&claude=unknown`,
+        );
+        if (engine)
+          await page.evaluate(() =>
+            (
+              window as unknown as {
+                clawtrateFixture: {
+                  setState(change: (state: ClawtrateState) => ClawtrateState): void;
+                };
+              }
+            ).clawtrateFixture.setState((state) => ({
+              ...state,
+              connection: { ...state.connection, engine: true, computer: "this Mac" },
+            })),
+          );
+        await page.keyboard.press("ControlOrMeta+n");
+        await page.getByRole("textbox", { name: "Name" }).fill("Viral");
+        await page
+          .getByRole("textbox", { name: "What is it for?" })
+          .fill("Keeps my notes in order.");
+        await page.getByRole("button", { name: "Next" }).click();
+        const dialog = newBot(page);
+        await expect(dialog.getByTestId("no-accounts")).toBeVisible();
+        await expect(dialog.getByTestId("claude-plan-offer")).toHaveCount(0);
+        await dialog.getByRole("button", { name: "Connect an account", exact: true }).click();
+        await expect(dialog.getByRole("heading", { name: "Connect an account" })).toBeVisible();
+        const tile = dialog.locator('[data-tile="claude-plan"]');
+        if (engine) {
+          await expect(tile).toHaveCount(0);
+          await expect(dialog.getByText(CLAUDE_PLAN_WORDS.unknown)).toHaveCount(0);
+          const asked = await page.evaluate(
+            () =>
+              (
+                window as unknown as { clawtrateFixture: { sent: Array<{ type: string }> } }
+              ).clawtrateFixture.sent.filter((each) => each.type === "checkClaudeCode").length,
+          );
+          expect(asked).toBe(0);
+        } else {
+          await tile.click();
+          await expect(dialog.getByText(CLAUDE_PLAN_WORDS.unknown)).toBeVisible();
+        }
+      },
+    );
+});
