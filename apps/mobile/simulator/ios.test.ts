@@ -252,6 +252,7 @@ import {
   ENGINE_WORKING,
   ENGINE_HAND_OVER,
   engineBots,
+  engineRemoveBots,
   engineCommand,
   engineFile,
   engineHandedFiles,
@@ -1147,47 +1148,61 @@ describe("the iOS app", () => {
     ? "on the engine: F-622 F-693: Search opens on iPhone Duo"
     : "on the engine: on iPhone, Search opens from Home's top right with its field ready, asks the engine once typing pauses, opens a message's chat, and Back returns to the same results; Cancel empties it";
   it(searchCheck, { tags: ["engine"] }, async () => {
-    const engine = env.engine;
-    if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+    // Through a proxy that reads what the app asks the engine.
+    const { engine, link, launchThrough } = await cuttableEngine();
     const { url, credential } = engine;
+    // Marram and its tasks go with the check, however it ends.
+    onTestFinished(() => engineRemoveBots(url, credential, ["Marram"]));
     const [marram] = await engineBots(url, credential, ["Marram"]);
-    await engineTask(
-      url,
-      credential,
-      marram!,
-      "Yes, clear the transcode cache.",
-      "Disk almost full on the media box",
-    );
+    const title = "Disk almost full in the potting shed";
+    const asked = "Yes, clear the transcode cache.";
+    await engineTask(url, credential, marram!, asked, title);
     // More tasks, each with its reply, for a long list of results.
-    for (const title of ["Backups of the media box", "Certificates to renew", "Weekly report"])
+    for (const other of ["Backups of the potting shed", "Seeds to reorder", "Weekly report"])
       await engineTask(
         url,
         credential,
         marram!,
-        `Please see to the ${title.toLowerCase()}.`,
-        title,
+        `Please see to the ${other.toLowerCase()}.`,
+        other,
       );
-    launch({ fresh: true, engine: true });
+    launchThrough();
+    /** The searches the app asked the engine for, each by its words. */
+    const searches = () =>
+      link.sent.flatMap((text) => {
+        const frame = JSON.parse(text) as {
+          t?: string;
+          kind?: string;
+          payload?: { text?: string };
+        };
+        return frame.t === "read" && frame.kind === "messages.search" ? [frame.payload?.text] : [];
+      });
+    // Search opens with the keyboard up and its field focused: text typed with no tap on the field
+    // goes into it. A fresh device's first keyboard shows its tip about sliding to type, closed
+    // once it has come.
+    const openSearch: Step[] = [
+      tap({ id: "search-button", text: "Search" }),
+      waitFor({ id: "search-field" }, 20_000),
+      still,
+      {
+        runFlow: {
+          when: { visible: { text: "Continue" } },
+          commands: [tap({ text: "Continue" })],
+        },
+      },
+      // The keyboard's space bar, once the tip is gone.
+      waitFor({ id: "space" }, 20_000),
+    ];
     await steps("engine-search-home", [
       waitFor({ id: "home" }, 120_000),
       waitFor({ id: `bot-${marram}` }, 60_000),
     ]);
     if (await shoot()) {
-      const task = {
-        id: "search-option-task:.*",
-        text: "Task Disk almost full on the media box,.*",
-      };
+      const task = { id: "search-option-task:.*", text: `Task ${lit(title)},.*` };
       await steps("search-task-title", [
-        tap({ id: "search-button", text: "Search" }),
-        waitFor({ id: "search-field" }),
-        typeInto("search-field", "full"),
-        // A fresh device's keyboard first shows its tip about sliding to type, over the results.
-        {
-          runFlow: {
-            when: { visible: { text: "Continue" } },
-            commands: [tap({ text: "Continue" })],
-          },
-        },
+        ...openSearch,
+        { inputText: "full" },
+        see({ id: "search-field", text: "full" }),
         waitFor(task),
       ]);
       const postures = canUnfold ? (["folded", "upright", "wide"] as const) : (["folded"] as const);
@@ -1230,14 +1245,28 @@ describe("the iOS app", () => {
     // The person's message in the disk task, as VoiceOver reads its row.
     const message = {
       id: "search-option-message:.*",
-      text: "Message in Disk almost full on the media box, from a user, .*: Yes, clear the transcode cache\\.",
+      text: `Message in ${lit(title)}, from a user, .*: ${lit(asked)}`,
     };
+    const before = searches().length;
     await steps("search-find", [
-      tap({ id: "search-button", text: "Search" }),
-      waitFor({ id: "search-field" }, 20_000),
+      ...openSearch,
       see({ id: "search-scope-all", text: "All" }),
-      typeInto("search-field", "transcode"),
+      // Typed into the field as it opened, with no tap first.
+      { inputText: "transcode" },
+      see({ id: "search-field", text: "transcode" }),
       waitFor(message, 30_000),
+      still,
+    ]);
+    // The field has been still a while. The app asks only once typing pauses: Maestro types the
+    // first letter, waits, then types the rest at once, so the app may ask for "t" in that wait,
+    // and then for the whole word once, last. A search on every keystroke would ask 9 times.
+    await pause(2_000);
+    const asks = searches().slice(before);
+    expect(asks.filter((text) => text === "transcode")).toHaveLength(1);
+    expect(asks.at(-1)).toBe("transcode");
+    expect(asks.every((text) => text !== undefined && "transcode".startsWith(text))).toBe(true);
+    expect(asks.length).toBeLessThan("transcode".length);
+    await steps("search-scopes", [
       // Bots asks the engine nothing and shows no message; All shows it again.
       tap({ id: "search-scope-bots" }),
       notSee(message),
@@ -1249,6 +1278,8 @@ describe("the iOS app", () => {
       tap(message),
       waitFor({ id: "transcript" }, 30_000),
       see({ id: "title-pill", text: "Marram" }),
+      // The task's own chat, which holds the message found, not the bot's main one.
+      waitFor(lit(asked), 20_000),
       tap({ id: "back", text: "Back to Search" }),
       waitFor(message, 20_000),
       see({ id: "search-field", text: "transcode" }),
@@ -1256,9 +1287,9 @@ describe("the iOS app", () => {
       waitFor({ id: "home" }, 20_000),
       tap({ id: "search-button" }),
       waitFor({ id: "search-field" }, 20_000),
+      still,
       notSee({ id: "search-field", text: "transcode" }),
       notSee(message),
-      still,
       tap({ id: "search-cancel" }),
       waitFor({ id: "home" }, 20_000),
     ]);

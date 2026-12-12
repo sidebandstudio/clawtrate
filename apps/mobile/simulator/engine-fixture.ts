@@ -901,6 +901,14 @@ export function engineBots(
   });
 }
 
+/** Removes each bot of these names, with its tasks, as `engineBots` frees a name. */
+export function engineRemoveBots(url: string, credential: string, names: readonly string[]) {
+  return asOwner(url, credential, async (client, session) => {
+    await settled(client, "the engine's bots", (state) => state.discovery.status === "ready");
+    for (const name of names) await freeName(client, session, name);
+  });
+}
+
 /** Adds a subscription of the bots' agent, at `home`, as the owner does on the computer. */
 export function engineSubscription(url: string, credential: string, name: string, home: string) {
   return asOwner(url, credential, (client) =>
