@@ -14,7 +14,11 @@ import { WebSocket } from "ws";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import { throughSocket } from "../../src/host/machine-socket.ts";
 import { sealedMachineStore, withMachines } from "../../src/host/machines.ts";
-import { sealedComputerStore, withOtherComputer } from "../../src/host/other-computer.ts";
+import {
+  sealedComputerStore,
+  withOtherComputer,
+  type ComputerStore,
+} from "../../src/host/other-computer.ts";
 import { startHostRuntime } from "../../src/host/runtime.ts";
 import { pairingId, savedViews, type SavedViews } from "../../src/host/saved-view.ts";
 import { agents, boxTransport, engineBox, PKG, seedBox, until } from "./engine-box.ts";
@@ -95,10 +99,11 @@ async function host(
   hold: ReturnType<typeof staggered> = (socket) => socket,
   sealed: SecretBox | null = kept.box,
   views: SavedViews = savedViews(kept.views, sealed, { writeMs: 5 }),
+  computerStore: ComputerStore = sealedComputerStore(kept.computer, sealed),
 ) {
   const computers = await withOtherComputer({
     local,
-    store: sealedComputerStore(kept.computer, sealed),
+    store: computerStore,
     open: (url) => hold(new WebSocket(url) as unknown as EngineSocket),
     deviceName: "Studio Mac",
   });
@@ -129,10 +134,10 @@ type Host = Awaited<ReturnType<typeof host>>;
  * A window's chat in the first task of Ada: asked, answered, its run ended, and open. A reply whose
  * run is still under way is never kept, so a quit before the run ends keeps the question alone.
  */
-async function chatIn(runtime: Host) {
-  await until(runtime.client.store, (state) => state.bots.some((bot) => bot.name === "Ada"));
+async function chatIn(runtime: Host, name = "Ada") {
+  await until(runtime.client.store, (state) => state.bots.some((bot) => bot.name === name));
   const window = runtime.session({});
-  const botId = runtime.client.state.bots.find((bot) => bot.name === "Ada")!.id;
+  const botId = runtime.client.state.bots.find((bot) => bot.name === name)!.id;
   const { key } = await window.apply({ type: "createTask", botId, text: QUESTION, label: null });
   await window.apply({ type: "openSession", key });
   await until(runtime.client.store, (state) => {
@@ -182,6 +187,87 @@ function watch(runtime: Host, key: string) {
 }
 
 const ms = (since: number) => Math.round(performance.now() - since);
+
+/** No machine reached over SSH: every call refused. */
+const nowhere = {
+  run: async () => {
+    throw new Error("No machine here.");
+  },
+} as unknown as Transport;
+
+/** A bot on this Mac's engine, made as New bot makes one. */
+async function seedHere(local: Awaited<ReturnType<typeof thisMac>>, name: string) {
+  await until(local.client.store, (state) => state.connection.status === "connected");
+  const session = local.session({});
+  const { connection } = local.client.state;
+  await session.apply({
+    type: "createBot",
+    name,
+    avatar: null,
+    account: null,
+    provider: "codex",
+    model: "",
+    effort: null,
+    job: "Keeps this Mac tidy.",
+    stamp: { gatewayId: connection.gatewayId, target: connection.target },
+  });
+  await until(local.client.store, (state) => state.bots.some((bot) => bot.name === name));
+  session.dispose();
+}
+
+/** Another computer's engine with a bot named `name`, and a setup code for it each time asked. */
+async function computerWith(name: string) {
+  const engine = await startEngine({
+    home: join(tempDir("computer-"), "home"),
+    ownerSecret: "owner-secret-4e2d-9b1c-7a3f-55aa",
+    agents: agents(),
+    env: {},
+    computer: { host: name.toLowerCase(), os: "macOS 26.1", arch: "arm64" },
+  });
+  onTestFinished(() => engine.close());
+  const owner = createEngineClient({
+    credential: "owner-secret-4e2d-9b1c-7a3f-55aa",
+    open: (url) => new WebSocket(url) as unknown as EngineSocket,
+  });
+  onTestFinished(() => owner.stop());
+  void owner.connect({ url: `ws://127.0.0.1:${engine.port}/ws` });
+  await until(owner.store, (state) => state.connection.status === "connected");
+  await seedBox(owner, name);
+  return {
+    owner,
+    link: async () => {
+      const { code } = (await owner.call("device.code.create", {})) as { code: string };
+      return engineLink(`127.0.0.1:${engine.port}`, code);
+    },
+  };
+}
+
+/** The kept computer's store, its next save held until `release`; `saving` once it waits. */
+function pausedStore(kept: Profile) {
+  const inner = sealedComputerStore(kept.computer, kept.box);
+  const held = { saving: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
+  let paused = false;
+  const store: ComputerStore = {
+    load: () => inner.load(),
+    async save(next) {
+      if (paused) {
+        held.saving.resolve();
+        await held.release.promise;
+        paused = false;
+      }
+      return inner.save(next);
+    },
+  };
+  return { store, held, pause: () => (paused = true) };
+}
+
+/** The kept computer's session on its engine, as the profile keeps it. */
+const computerDevice = async (kept: Profile) =>
+  (
+    JSON.parse(await kept.box.decrypt(readFileSync(kept.computer))) as {
+      device: { id: string };
+    }
+  ).device.id;
 
 /** This device's session on the machine, as the profile keeps it. */
 const deviceOf = async (kept: Profile) =>
@@ -510,6 +596,113 @@ describe("the app started again on a machine it was using", () => {
     await expect.poll(() => fake.calls.includes("close")).toBe(true);
     slow.resolve();
     await closed;
+  });
+
+  it("F-287 keeps a task Search only looks at from taking the held chat's place", async () => {
+    const local = await thisMac();
+    const box = await engineBox();
+    await seedBox(box.owner);
+    const fake = boxTransport(box);
+    const kept = profile();
+    const first = await host(local, kept, fake.transport);
+    first.add("box");
+    await until(first.client.store, (state) => state.connection.machine?.run?.status === "done");
+    const other = await chatIn(first);
+    const key = await chatIn(first);
+    await first.close();
+    const bots = Promise.withResolvers<void>();
+    const history = Promise.withResolvers<void>();
+    const again = await host(
+      local,
+      kept,
+      fake.transport,
+      staggered({ bots: bots.promise, history: history.promise }),
+    );
+    const window = again.session({});
+    await window.apply({ type: "openSession", key });
+    // Search's preview of another task, opened and left.
+    await window.apply({ type: "openSession", key: other, preview: true });
+    expect(again.client.state.connection.saved).toMatchObject({ tasks: [key] });
+    bots.resolve();
+    await until(again.client.store, (state) => Boolean(state.discovery.botsRead));
+    await window.apply({ type: "closeSession", key: other });
+    expect(again.client.state.connection.saved).toMatchObject({ tasks: [key] });
+    expect(words(again.client.state, key)).toEqual([QUESTION, "Hi"]);
+    history.resolve();
+    await until(again.client.store, (state) => state.connection.saved === undefined);
+  });
+
+  it("F-287 lets the held chat go once no window has it open", async () => {
+    const local = await thisMac();
+    const box = await engineBox();
+    await seedBox(box.owner);
+    const fake = boxTransport(box);
+    const kept = profile();
+    const first = await host(local, kept, fake.transport);
+    first.add("box");
+    await until(first.client.store, (state) => state.connection.machine?.run?.status === "done");
+    const key = await chatIn(first);
+    await first.close();
+    const bots = Promise.withResolvers<void>();
+    const history = Promise.withResolvers<void>();
+    onTestFinished(() => history.resolve());
+    const again = await host(
+      local,
+      kept,
+      fake.transport,
+      staggered({ bots: bots.promise, history: history.promise }),
+    );
+    const window = again.session({});
+    await window.apply({ type: "openSession", key });
+    // The window leaves the chat for no other, before its history answered: nothing waits on it.
+    await window.apply({ type: "closeSession", key });
+    expect(again.client.state.connection.saved).toMatchObject({ tasks: [] });
+    bots.resolve();
+    await until(again.client.store, (state) => state.connection.saved === undefined);
+  });
+
+  it("F-150 never keeps this Mac's or another computer's view as a computer paired meanwhile", async () => {
+    const local = await thisMac();
+    await seedHere(local, "Mia");
+    const a = await computerWith("Alder");
+    const b = await computerWith("Birch");
+    const answers = Promise.withResolvers<void>();
+    onTestFinished(() => answers.resolve());
+    // This Mac, then B paired while its record's save is held and this Mac changes meanwhile.
+    for (const before of ["this Mac", "A"] as const) {
+      const kept = profile();
+      const paused = pausedStore(kept);
+      const held = staggered({ bots: answers.promise, history: answers.promise });
+      if (before === "A") {
+        // A in use, its chat open and its view kept.
+        const live = await host(local, kept, nowhere, undefined, kept.box, undefined, paused.store);
+        expect(await live.connect(await a.link())).toEqual({ kind: "connected" });
+        await chatIn(live, "Alder");
+        await live.close();
+        const device = await computerDevice(kept);
+        const view = await savedViews(kept.views, kept.box).load({ kind: "computer", device });
+        expect(view!.bots.map((bot) => bot.name)).toEqual(["Alder"]);
+      }
+      const app = await host(local, kept, nowhere, held, kept.box, undefined, paused.store);
+      paused.pause();
+      const connecting = app.connect(await b.link());
+      await paused.held.saving.promise;
+      // Meanwhile this Mac's bots change, and A's.
+      await seedHere(local, `Basil ${before === "A" ? 2 : 1}`);
+      if (before === "A") await seedBox(a.owner, "Aspen");
+      await new Promise((done) => setTimeout(done, 50));
+      paused.held.release.resolve();
+      expect(await connecting).toEqual({ kind: "connected" });
+      await app.close();
+      // B never answered: it has no record, so nothing of this Mac's or A's.
+      const device = await computerDevice(kept);
+      expect(await savedViews(kept.views, kept.box).load({ kind: "computer", device })).toBeNull();
+      // Started again with B still not answering: no one else's bots or chats.
+      const again = await host(local, kept, nowhere, held);
+      expect(again.client.state.connection.saved).toBeUndefined();
+      expect(again.client.state.bots).toEqual([]);
+      expect(Object.keys(again.client.state.transcripts)).toEqual([]);
+    }
   });
 
   it("F-150 shows no kept view without secure storage, or after Forget", async () => {

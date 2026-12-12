@@ -3,6 +3,7 @@
 import {
   emptyActivity,
   GATEWAY_CUT_NOTE,
+  textBlockCut,
   initialState,
   type Bot,
   type ClawtrateState,
@@ -300,6 +301,63 @@ describe("the saved views on disk", () => {
     view = await large.load(PAIRING);
     expect(view!.place).toEqual({ item: view!.chat!.items[0]!.id, offset: 0 });
     expect(view!.chat!.items[0]!.id).not.toBe("u0");
+  });
+
+  it("F-104 never keeps older pages read and scrolled past, only back to a place stopped at", async () => {
+    const dir = tempDir("views-");
+    const views = savedViews(dir, testBox(), { writeMs: 5 });
+    const all = turns(30);
+    // The first page, then twenty turns before it read by scrolling up and back to the end.
+    views.keep(PAIRING, live({ a: chat("a", all.slice(40)) }), "a", new Map([["a", null]]));
+    await views.flush();
+    views.keep(PAIRING, live({ a: chat("a", all) }), "a", new Map([["a", null]]));
+    await views.flush();
+    expect((await savedViews(dir, testBox()).load(PAIRING))!.chat!.items[0]!.id).toBe("u20");
+  });
+
+  it("F-104 holds a place on a message that isn't kept by the nearest kept one above it", async () => {
+    const dir = tempDir("views-");
+    const views = savedViews(dir, testBox(), { writeMs: 5 });
+    const tool: TranscriptItem = {
+      id: "t0",
+      role: "assistant",
+      timestamp: 1,
+      model: null,
+      blocks: [{ kind: "tool-call", callId: "c", name: "exec", args: "{}" } as never],
+    };
+    const items = [...turns(1), tool, ...turns(2).slice(2)];
+    views.keep(
+      PAIRING,
+      live({ a: chat("a", items) }),
+      "a",
+      new Map([["a", { item: "t0", offset: -30 }]]),
+    );
+    await views.flush();
+    const view = (await savedViews(dir, testBox()).load(PAIRING))!;
+    expect(view.chat!.items.map((item) => item.id)).toEqual(["u0", "a0", "u1", "a1"]);
+    expect(view.place).toEqual({ item: "a0", offset: 0 });
+  });
+
+  it("F-104 keeps the mark of a text the state cut to its bound", async () => {
+    const dir = tempDir("views-");
+    const views = savedViews(dir, testBox(), { writeMs: 5 });
+    const long: TranscriptItem = {
+      id: "a0",
+      role: "assistant",
+      timestamp: 1,
+      model: null,
+      blocks: [
+        { kind: "reasoning", text: "hidden" },
+        { kind: "text", text: "x".repeat(16_384) },
+      ],
+      cut: ["blocks[1].text"],
+    };
+    expect(visibleItems(chat("a", [long]))[0]!.cut).toEqual(["blocks[0].text"]);
+    views.keep(PAIRING, live({ a: chat("a", [text("u0", "user", "Tell me"), long]) }), "a");
+    await views.flush();
+    const kept = (await savedViews(dir, testBox()).load(PAIRING))!.chat!.items[1]!;
+    expect(kept.cut).toEqual(["blocks[0].text"]);
+    expect(textBlockCut(kept, 0)).toBe(true);
   });
 
   it("F-104 moves a chat's start only once it was written", async () => {
