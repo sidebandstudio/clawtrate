@@ -767,13 +767,11 @@ test.describe("1440 dark", () => {
       await page.getByTestId("create").click();
       await expect(newBot(page).getByText(words, { exact: true })).toBeVisible();
       await expect(newBot(page)).toBeVisible();
-      if (create === "failed") {
-        await newBot(page).getByRole("button", { name: "Back" }).click();
-        await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("Viral");
-        await expect(page.getByRole("textbox", { name: "What is it for?" })).toHaveValue(
-          "Keeps my notes in order.",
-        );
-      }
+      await newBot(page).getByRole("button", { name: "Back" }).click();
+      await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("Viral");
+      await expect(page.getByRole("textbox", { name: "What is it for?" })).toHaveValue(
+        "Keeps my notes in order.",
+      );
     }
   });
 
