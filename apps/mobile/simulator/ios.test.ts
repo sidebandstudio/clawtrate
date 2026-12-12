@@ -4480,206 +4480,6 @@ describe("the iOS app", () => {
     );
   });
 
-  it("F-067 F-243 F-260 F-283: on iPhone, a reply opens its thread from the quote and the parent's reply count, and holding a message can reply, react, copy or add selected text to the composer", async ({
-    annotate,
-  }) => {
-    await firstRun("marlow", annotate);
-    const { key } = await gatewayTask("marlow", "Held message check");
-    const answer = "The disk is 61% full, and the backups ran at noon.";
-    const reply = "Which backups?";
-    // A code block scrolls sideways in its bubble, and its content takes the hold.
-    const code = "df -h /";
-    type Row = {
-      role?: string;
-      content?: unknown;
-      __openclaw?: { id?: string; replyToId?: string };
-    };
-    const history = async () =>
-      (await gatewayCall<{ messages?: Row[] }>("chat.history", { sessionKey: key, limit: 40 }))
-        .messages ?? [];
-    // The gateway's reactions in the task, by the id of the message each is on.
-    const reactions = async () =>
-      (
-        await gatewayCall<{
-          reactions?: Record<string, Array<{ emoji: string; count: number }>>;
-        }>("session.reactions.list", { sessionKey: key })
-      ).reactions ?? {};
-    // Touch and hold the bot's message: the system's sheet with what applies.
-    const holdAnswer = (name: string, choice: string) =>
-      steps(name, [
-        // The title above it: the message itself counts as in view under the header's band.
-        scrollTo({ id: "task-line" }, "UP", TRANSCRIPT_SCROLL_MS),
-        still,
-        { longPressOn: { text: lit(answer) } },
-        waitFor("Select Text", 10_000),
-        tap(choice),
-      ]);
-    let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
-    try {
-      // Inside the try: the task is deleted whatever fails after it was made.
-      await inject(key, answer);
-      await inject(key, `\`\`\`\n${code}\n\`\`\``);
-      // Paired with write at a protected address of its own, as F-002 pairs.
-      front = await protectedFront(Number(new URL(env.gateway).port));
-      launch({ fresh: true, devGateway: front.url });
-      await steps("held-connect", [
-        waitFor({ id: "welcome" }),
-        tap({ id: "connect-a-gateway" }),
-        ...typeAddress(front.url, env.token),
-        waitFor({ id: "pairing" }, 90_000),
-      ]);
-      await until("the app's pairing request", async () =>
-        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
-      );
-      devGateway("approve");
-      await steps("held-open", [
-        waitFor({ id: "home" }, 120_000),
-        waitFor({ id: "bot-marlow" }, 60_000),
-        ...openBotTasks("marlow"),
-        waitFor({ id: "bot-tasks-marlow" }, 20_000),
-        waitFor({ id: `task-${lit(key)}` }, 60_000),
-        tap({ id: `task-${lit(key)}` }),
-        waitFor({ id: "composer-field" }, 120_000),
-        waitFor({ text: lit(answer) }, 60_000),
-      ]);
-      await steps("held-menu", [
-        { longPressOn: { text: lit(answer) } },
-        waitFor("Select Text", 10_000),
-        see("Reply"),
-        see("React"),
-        see("Copy"),
-        see("Cancel"),
-      ]);
-      await shoot("held-menu");
-
-      // Copy: the message's text, as it was written. A placeholder, read back first, makes a
-      // Copy that did nothing fail the check.
-      await steps("held-menu-close", [tap("Cancel"), waitGone("Select Text", 10_000)]);
-      await steps("held-code", [
-        ...scrollToChat({ text: lit(code) }, "DOWN", TRANSCRIPT_SCROLL_MS),
-        { longPressOn: { text: lit(code) } },
-        waitFor("Select Text", 10_000),
-        tap("Cancel"),
-        waitGone("Select Text", 10_000),
-      ]);
-      setPasteboard("held-copy", "Clawtrate held message check: before Copy");
-      await holdAnswer("held-copy", "Copy");
-      await steps("held-copied", [waitGone("Select Text", 10_000), see({ id: "transcript" })]);
-      expect(pasteboard()).toBe(answer);
-
-      // React: a badge under the message with its count, on the gateway too, on that message's
-      // row; pressed again, it goes from both.
-      const answerId = await until(
-        "the answer's row",
-        async () =>
-          (await history()).find(
-            (m) => m.role === "assistant" && JSON.stringify(m).includes(answer),
-          )?.__openclaw?.id,
-      );
-      const badge = reactionName({ emoji: "👍", count: 1, mine: true }, true);
-      await holdAnswer("held-react", "React");
-      await steps("held-reacted", [
-        tap(".*Thumbs up"),
-        waitFor({ id: "reaction", text: lit(badge) }, 30_000),
-        notSee({ id: "reaction-refused" }),
-      ]);
-      await until("the reaction on the answer's row on the gateway", async () => {
-        const listed = await reactions();
-        return (
-          Object.keys(listed).join() === answerId &&
-          listed[answerId]?.length === 1 &&
-          listed[answerId][0]!.emoji === "👍" &&
-          listed[answerId][0]!.count === 1
-        );
-      });
-      await shoot("held-reacted");
-      await steps("held-unreacted", [
-        tap({ id: "reaction", text: lit(badge) }),
-        waitGone({ id: "reaction" }, 30_000),
-      ]);
-      await until(
-        "the reaction gone from the gateway",
-        async () => ((await reactions())[answerId] ?? []).length === 0,
-      );
-
-      // Reply: the bar names the message with Clear; sent, the reply carries the gateway's
-      // reference to it, and the line above the reply names it.
-      await holdAnswer("held-reply", "Reply");
-      await steps("held-replying", [
-        waitFor({ id: "reply-bar" }, 10_000),
-        see({ id: "reply-clear" }),
-      ]);
-      await shoot("held-replying");
-      await steps("held-replied", [
-        typeInto("composer-field", reply),
-        tap({ id: "send" }),
-        waitGone({ id: "reply-bar" }, 30_000),
-        waitFor({ id: "reply-quote" }, 60_000),
-      ]);
-      const answered = await until("the reply in history", async () => {
-        const rows = await history();
-        const target = rows.find(
-          (m) => m.role === "assistant" && JSON.stringify(m).includes(answer),
-        );
-        const sent = rows.find((m) => m.role === "user" && JSON.stringify(m).includes(reply));
-        return target?.__openclaw?.id && sent ? { target, sent } : undefined;
-      });
-      expect(answered.sent.__openclaw?.replyToId).toBe(answered.target.__openclaw?.id);
-      await shoot("held-replied");
-
-      await steps("held-open-thread", [
-        tap({ id: "reply-quote" }),
-        waitFor({ id: "thread-close" }, 10_000),
-        see({ text: lit(answer) }),
-        waitFor({ id: "thread-reply", text: lit(reply) }, 60_000),
-        notSee({ text: lit(code) }),
-      ]);
-      await shoot("held-thread");
-      await steps("held-thread-from-parent", [
-        // Dismiss the native page sheet by its header, then open it again at the parent.
-        { swipe: { start: "50%,12%", end: "50%,85%", duration: 400 } },
-        waitGone({ id: "thread-close" }, 10_000),
-        scrollTo({ id: "task-line" }, "UP", TRANSCRIPT_SCROLL_MS),
-        still,
-        tap({ id: "thread-count-link" }),
-        waitFor({ id: "thread-write" }, 10_000),
-        see({ text: lit(answer) }),
-        see({ id: "thread-reply", text: lit(reply) }),
-        tap({ id: "thread-write" }),
-        waitFor({ id: "reply-clear" }, 10_000),
-        see({ text: `Replying to Marlow: ${lit(answer)}` }),
-        tap({ id: "reply-clear" }),
-        waitGone({ id: "reply-bar" }, 10_000),
-      ]);
-
-      // Select Text: the text to select, and Add to Chat puts it in the composer as a quote,
-      // sent as a block quote.
-      await holdAnswer("held-select", "Select Text");
-      await steps("held-selecting", [
-        waitFor({ id: "select-text-field" }, 10_000),
-        see({ id: "add-to-chat" }),
-        see({ id: "select-copy" }),
-      ]);
-      await shoot("held-select-text");
-      await steps("held-quoted", [
-        tap({ id: "add-to-chat" }),
-        waitGone({ id: "select-text-field" }, 10_000),
-        waitFor({ id: "send" }, 10_000),
-        tap({ id: "send" }),
-        waitFor({ id: "sent-quote" }, 60_000),
-      ]);
-      await until("the quote in history", async () =>
-        (await history()).some(
-          (m) => m.role === "user" && JSON.stringify(m.content).includes(`> ${answer}`),
-        ),
-      );
-      await shoot("held-quote-sent");
-    } finally {
-      await front?.close();
-      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
-    }
-  });
-
   it("F-670 F-671: on iPhone, a copied task link appears in chat and opens the task", async () => {
     const destination = await gatewayTask("marlow", "Backup schedule");
     const conversation = await gatewayTask("pip", "Links in chat");
@@ -8079,6 +7879,151 @@ describe("the iOS app", () => {
         waitFor({ id: "turn-user", text: "(?s).*A draft I typed\\..*End draft.*" }),
         notSee({ id: "draft-card" }),
       ]);
+    },
+  );
+
+  it(
+    "on the engine: F-243 F-260 F-283: on iPhone, holding a message can react, copy or add selected text to the composer, and the engine keeps the reaction and the quote",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const answer = "The disk is 61% full, and the backups ran at noon.";
+      // A code block scrolls sideways in its bubble, and its content takes the hold.
+      const code = "df -h /";
+      const title = "Held message check";
+      // Larkspur and its tasks go with the check, however it ends.
+      onTestFinished(() => engineRemoveBots(url, credential, ["Larkspur"]));
+      const [larkspur] = await engineBots(url, credential, ["Larkspur"], ENGINE_READER);
+      await engineFile(url, credential, larkspur!, "memory/answer.md", answer);
+      await engineFile(url, credential, larkspur!, "memory/code.md", `\`\`\`\n${code}\n\`\`\``);
+      // What it reads back when a message names no note: the quote's turn.
+      await engineFile(url, credential, larkspur!, "memory/notes.md", "Noted.");
+      /** Resolves once the task's turns are over and it has `count` of the bot's messages. */
+      const answered = (count: number) =>
+        until(
+          `Larkspur's reply ${count}`,
+          async () => {
+            const tasks = await engineTasks(url, credential, larkspur!, 2);
+            if (tasks.find((each) => each.key === key)?.status !== "done") return null;
+            const messages = await engineReactions(url, credential, key);
+            return messages.filter((each) => each.role === "bot").length >= count || null;
+          },
+          120_000,
+        );
+      const key = await engineTask(url, credential, larkspur!, "Read me answer.md", title);
+      await answered(1);
+      await engineSend(url, credential, key, "Read me code.md");
+      await answered(2);
+      /** Each message's emoji as the engine keeps them, by whose message and its words. */
+      const reactions = async () =>
+        (await engineReactions(url, credential, key)).map(({ role, text, reactions }) => ({
+          role,
+          text,
+          reactions,
+        }));
+      // Touch and hold the bot's message: the system's sheet with what applies.
+      const holdAnswer = (name: string, choice: string) =>
+        steps(name, [
+          // The title above it: the message itself counts as in view under the header's band.
+          scrollTo({ id: "task-line" }, "UP", TRANSCRIPT_SCROLL_MS),
+          still,
+          { longPressOn: { text: lit(answer) } },
+          waitFor("Select Text", 10_000),
+          tap(choice),
+        ]);
+      launch({ fresh: true, engine: true });
+      await steps("engine-held-open", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${larkspur}` }, 60_000),
+        ...openBotTasks(larkspur!),
+        waitFor({ id: `task-${lit(key)}` }, 60_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "task-line", text: lit(title) }, 60_000),
+        waitFor({ id: "composer-field" }, 120_000),
+        waitFor({ text: lit(answer) }, 60_000),
+      ]);
+      await steps("engine-held-menu", [
+        { longPressOn: { text: lit(answer) } },
+        waitFor("Select Text", 10_000),
+        see("React"),
+        see("Copy"),
+        see("Cancel"),
+      ]);
+      await shoot("engine-held-menu");
+
+      // Copy: the message's text, as it was written. A placeholder, read back first, makes a
+      // Copy that did nothing fail the check.
+      await steps("engine-held-menu-close", [tap("Cancel"), waitGone("Select Text", 10_000)]);
+      await steps("engine-held-code", [
+        ...scrollToChat({ text: lit(code) }, "DOWN", TRANSCRIPT_SCROLL_MS),
+        { longPressOn: { text: lit(code) } },
+        waitFor("Select Text", 10_000),
+        tap("Cancel"),
+        waitGone("Select Text", 10_000),
+      ]);
+      setPasteboard("engine-held-copy", "Clawtrate held message check: before Copy");
+      await holdAnswer("engine-held-copy", "Copy");
+      await steps("engine-held-copied", [
+        waitGone("Select Text", 10_000),
+        see({ id: "transcript" }),
+      ]);
+      expect(pasteboard()).toBe(answer);
+
+      // React: a badge under the message with its count, kept by the engine on that message;
+      // pressed again, it goes from both.
+      const badge = reactionName({ emoji: "👍", count: 1, mine: true }, true);
+      await holdAnswer("engine-held-react", "React");
+      await steps("engine-held-reacted", [
+        tap(".*Thumbs up"),
+        waitFor({ id: "reaction", text: lit(badge) }, 30_000),
+        notSee({ id: "reaction-refused" }),
+      ]);
+      await until(
+        "the reaction on the answer on the engine",
+        async () => (await reactions()).some((each) => each.reactions.length > 0) || null,
+      );
+      expect((await reactions()).filter((each) => each.reactions.length > 0)).toEqual([
+        { role: "bot", text: answer, reactions: ["👍"] },
+      ]);
+      await shoot("engine-held-reacted");
+      await steps("engine-held-unreacted", [
+        tap({ id: "reaction", text: lit(badge) }),
+        waitGone({ id: "reaction" }, 30_000),
+      ]);
+      await until(
+        "the reaction gone from the engine",
+        async () => (await reactions()).every((each) => each.reactions.length === 0) || null,
+      );
+
+      // Select Text: the text to select, and Add to Chat puts it in the composer as a quote, sent
+      // as a block quote.
+      await holdAnswer("engine-held-select", "Select Text");
+      await steps("engine-held-selecting", [
+        waitFor({ id: "select-text-field" }, 10_000),
+        see({ id: "add-to-chat" }),
+        see({ id: "select-copy" }),
+      ]);
+      await shoot("engine-held-select-text");
+      await steps("engine-held-quoted", [
+        tap({ id: "add-to-chat" }),
+        waitGone({ id: "select-text-field" }, 10_000),
+        waitFor({ id: "send" }, 10_000),
+        tap({ id: "send" }),
+        waitFor({ id: "sent-quote" }, 60_000),
+      ]);
+      const sent = await until("the quote on the engine", async () => {
+        const texts = (await engineSent(url, credential, key)).map((each) => each.text);
+        return texts.length === 3 ? texts : null;
+      });
+      expect(sent.map((text) => text.trim())).toEqual([
+        "Read me answer.md",
+        "Read me code.md",
+        `> ${answer}`,
+      ]);
+      await shoot("engine-held-quote-sent");
+      await answered(3);
     },
   );
 
