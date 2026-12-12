@@ -18,7 +18,6 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  ADMIN_SCOPES,
   AVATAR_BALL,
   AVATAR_COLORS,
   contentText,
@@ -9479,17 +9478,13 @@ describe("the iOS app", () => {
       const engine = env.engine;
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
       const { url, credential } = engine;
-      // The bot is removed at the end, under whichever name it has.
+      // Removed at the end, as Marjoram by then: a name no other check gives a bot.
       const made: string[] = [];
       onTestFinished(async () => {
         for (const botId of made) await engineCommand(url, credential, "bot.remove", { botId });
       });
-      // Both names free: the bot ends this check as Marjoram, so the one made by that name goes.
-      const bots = await engineBots(url, credential, ["Angelica", "Marjoram"]);
-      const [angelica, marjoram] = [bots[0]!, bots[1]!];
+      const angelica = (await engineBots(url, credential, ["Angelica"]))[0]!;
       made.push(angelica);
-      await engineCommand(url, credential, "bot.remove", { botId: marjoram });
-      await until("Marjoram gone", async () => !(await engineBotName(url, credential, marjoram)));
       const job = { id: "bot-job-value", text: lit("Angelica looks after the garden.") };
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
@@ -9512,10 +9507,8 @@ describe("the iOS app", () => {
           waitFor({ id: "profile-name", text: "Marjoram" }, 30_000),
           see(job),
         ]);
-        await until(
-          "the engine keeps the new name",
-          async () => (await engineBotName(url, credential, angelica)) === "Marjoram",
-        );
+        // The profile shows a name the engine has committed: it keeps it already.
+        expect(await engineBotName(url, credential, angelica)).toBe("Marjoram");
         await shoot("engine-rename-saved", "dark");
       } finally {
         simctlOnce(["ui", env.device, "appearance", "light"]);
