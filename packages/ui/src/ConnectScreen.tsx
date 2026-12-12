@@ -1010,6 +1010,7 @@ export function ConnectScreen({
   onStage?: StageThisComputer;
 }) {
   const pairing = connection.status === "pairing" && connection.pairing;
+  const pairingDeviceId = pairing && (connection.deviceId ?? pairing.deviceId).slice(0, 8);
   const host = `${info.kind === "web" ? "Web preview" : "Desktop"} ${info.version}`;
   const loadingBots = connection.status === "connected" && discovery.status === "loading";
   const settingUp = loadingBots || connection.status === "connecting";
@@ -1120,10 +1121,12 @@ export function ConnectScreen({
               codeAttempt={!!setup?.code}
             />
             <ConnectFoot
-              lead={host}
+              // Without a request id, the device id identifies the entry in the pending list.
+              lead={pairing.requestId ? host : `This device ${pairingDeviceId} · ${host}`}
               ids={
-                // A setup code's pairing has no request of its own (core's `requestId: ""`).
-                `${pairing.requestId ? `Request ${pairing.requestId.slice(0, 8)} · this device` : "This device"} ${(connection.deviceId ?? pairing.deviceId).slice(0, 8)}`
+                pairing.requestId
+                  ? `Request ${pairing.requestId.slice(0, 8)} · this device ${pairingDeviceId}`
+                  : null
               }
             />
           </>
@@ -1187,8 +1190,7 @@ export function ConnectScreen({
 }
 
 /**
- * The connection screens' foot (section 10): the host and its version. This device's ids, which
- * support asks for, are one level down (standard.md, rule 18), behind Details.
+ * The connection screens' foot (section 10). Ids used only for support sit behind Details.
  */
 function ConnectFoot({ lead, ids }: { lead: string; ids: string | null }) {
   return (

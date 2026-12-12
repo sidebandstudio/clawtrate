@@ -126,7 +126,9 @@ describe("the pairing screen's foot", () => {
               requestId,
               deviceId: "a41c9e02ffff",
               message: "pairing required",
-              approveCommand: "openclaw devices approve request",
+              approveCommand: requestId
+                ? `openclaw devices approve ${requestId}`
+                : "openclaw devices list",
               approveNote: null,
               requestedScopes: ["operator.read"],
             },
@@ -144,9 +146,10 @@ describe("the pairing screen's foot", () => {
     );
   });
 
-  it("F-002: a setup code's pairing, which has no request of its own, names only this device", () => {
+  it("F-002: a setup code's pairing shows the device id without opening Details", () => {
     const html = foot("");
-    expect(html).toContain('<p class="b-disclosure-body">This device a41c9e02</p>');
+    expect(html).toMatch(/^<p>This device a41c9e02 · Desktop test<\/p>/);
+    expect(html).not.toContain("<details");
     expect(html).not.toContain("Request");
   });
 });
