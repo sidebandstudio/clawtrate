@@ -100,33 +100,38 @@ async function draw(
     readOn: () => null,
     ...(engine && { engine: true }),
   } as unknown as Runtime;
-  let renderer!: ReactTestRenderer;
-  await act(async () => {
-    renderer = create(
+  const tree = () =>
+    createElement(
+      RuntimeContext.Provider,
+      { value: runtime },
       createElement(
-        RuntimeContext.Provider,
-        { value: runtime },
-        createElement(
-          ThemeContext.Provider,
-          { value: themeFor("dark") },
-          createElement(TaskInfo, {
-            state: shown,
-            opened: stamp,
-            task: { ...task, status: "idle", updatedAt: 1, preview: null, unread: false },
-            bot: BOT,
-            transcript,
-            onClose: () => {},
-            left: 0,
-            onPreviewChat: undefined,
-          } as Parameters<typeof TaskInfo>[0]),
-        ),
+        ThemeContext.Provider,
+        { value: themeFor("dark") },
+        createElement(TaskInfo, {
+          state: shown,
+          opened: stamp,
+          task: { ...task, status: "idle", updatedAt: 1, preview: null, unread: false },
+          bot: BOT,
+          transcript,
+          onClose: () => {},
+          left: 0,
+          onPreviewChat: undefined,
+        } as Parameters<typeof TaskInfo>[0]),
       ),
     );
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(tree());
   });
   // The read starts after a turn of the event loop, as the screen's does.
   await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
   drawn.push(renderer);
-  return renderer;
+  /** Draws the screen again over a new state, as the app does when the connection changes. */
+  const redraw = (now: ClawtrateState) => {
+    shown = now;
+    return act(async () => renderer.update(tree()));
+  };
+  return Object.assign(renderer, { redraw });
 }
 
 const textOf = (node: ReactTestInstance | string): string =>
@@ -210,6 +215,18 @@ describe("Task details", () => {
     expect(buttons(renderer).some((label) => label?.startsWith("Sort"))).toBe(false);
     expect(buttons(renderer)).not.toContain("Refresh");
     expect(texts(renderer).some((text) => /Checked|Checking/.test(text))).toBe(false);
+  });
+
+  it("F-448: with no files and the connection gone, still says when the list was last checked, with no sort or Refresh (#2432)", async () => {
+    const renderer = await draw(TASK, listed([]), false);
+    await renderer.redraw({
+      ...state,
+      connection: { ...state.connection, status: "disconnected", connectedAt: null },
+    });
+    expect(texts(renderer)).toContain("No files yet");
+    expect(texts(renderer).some((text) => text.startsWith("Last checked "))).toBe(true);
+    expect(buttons(renderer).some((label) => label?.startsWith("Sort"))).toBe(false);
+    expect(buttons(renderer)).not.toContain("Refresh");
   });
 
   it("F-448: with no files, still offers Refresh once commands ran since the check (#2432)", async () => {

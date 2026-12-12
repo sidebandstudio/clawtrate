@@ -896,8 +896,9 @@ export function TaskInfo({
                 {NOT_YET.taskFiles}
               </Txt>
             ) : (
-              // With no files, only commands run since the check give Refresh a reason to show (F-448).
-              (!emptyList || commandsRan) && (
+              // With no files, Refresh shows only once commands ran since the check (F-448); offline,
+              // the line still says when the list was last checked.
+              (!emptyList || commandsRan || !online) && (
                 <ListingControls
                   sort={sort}
                   setSort={setSort}

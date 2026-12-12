@@ -3942,7 +3942,7 @@ describe("the iOS app", () => {
   }
 
   it(
-    "on the engine: F-322 F-450: on iPhone, task info lists changed files, opens a workspace file with share actions, and Back restores the chat; with no files it shows no sort or Refresh",
+    "on the engine: F-322 F-450: on iPhone, task info lists changed files, sorts them from a menu, opens a workspace file with share actions, and Back restores the chat; with no files it shows no sort, and Refresh only once commands ran",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -3988,12 +3988,28 @@ describe("the iOS app", () => {
         see("Refresh"),
       ]);
       await shoot("task-files");
-      await steps("task-files-open", [
+      await steps("task-files-sort-sheet", [
+        tap({ text: "Sort: Modified.*" }),
+        waitFor("Modified, newest first"),
+        see("Cancel"),
+      ]);
+      await shoot("task-files-sort-sheet");
+      await steps("task-files-sort-name", [
+        tap("Name"),
+        waitFor({ text: "Sort: Name" }),
+        see(file),
+      ]);
+      await shoot("task-files-sort-name");
+      await steps("task-folder", [
         scrollTo({ id: "task-folder-row", text: "Heath's workspace, .*" }, "DOWN"),
         tap({ id: "task-folder-row", text: "Heath's workspace, .*" }),
         waitFor(folder, 60_000),
         tap(folder),
         waitFor(file, 60_000),
+        see({ text: "Sort: Name" }),
+      ]);
+      await shoot("task-folder");
+      await steps("task-files-open", [
         tap(file),
         waitFor({ id: "task-file-text" }, 60_000),
         still,
@@ -4009,6 +4025,36 @@ describe("the iOS app", () => {
         ...backToBots(),
         waitFor({ id: "home" }),
       ]);
+      // Fennel's turns run commands and touch no file: sent while Task info is open, one leaves the
+      // list empty with its check older than the commands.
+      const [fennel] = await engineBots(engine.url, engine.credential, ["Fennel"], ENGINE_READER);
+      await engineFile(
+        engine.url,
+        engine.credential,
+        fennel!,
+        "memory/notes.md",
+        "Water the beds.",
+      );
+      const quiet = await engineNewTask(engine.url, engine.credential, fennel!, "Read the notes");
+      await steps("task-files-command-before", [
+        ...openBotTasks(fennel!),
+        waitFor({ id: `bot-tasks-${fennel}` }, 20_000),
+        waitFor({ id: `task-${lit(quiet)}` }, 60_000),
+        tap({ id: `task-${lit(quiet)}` }),
+        waitFor({ id: "composer-field" }, 60_000),
+        ...chatAction("Task details"),
+        waitFor({ id: "task-info-details" }),
+        waitFor("No files yet", 60_000),
+        notSee("Refresh"),
+      ]);
+      await engineSend(engine.url, engine.credential, quiet, "Read me notes.md.");
+      await steps("task-files-command", [
+        waitFor({ text: "Commands ran since then.*" }, 120_000),
+        see("No files yet"),
+        see("Refresh"),
+        notSee({ text: "Sort: .*" }),
+      ]);
+      await shoot("task-files-command");
     },
   );
 
