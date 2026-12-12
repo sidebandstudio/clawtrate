@@ -437,11 +437,18 @@ export function routineView(
   env: MessagedEnv,
 ): MessagedView {
   const view = receivedView(routineMessage(item), run, env, item);
+  // With no run of its own yet, the desktop's row still says its instruction and its run's state,
+  // not known yet (`receivedState`), where a "Message from" line says neither.
+  const [mark, word, tone] = RECEIVED_STATES[receivedState(run)];
+  const state = view.state ?? { mark, word, tone };
+  const first = view.first || firstLineOf(view.sent.text);
   return {
     ...view,
     verb: ROUTINE,
     who: null,
-    spoken: view.state ? `${ROUTINE}: ${view.first} ${view.state.word}.` : ROUTINE,
+    first,
+    state,
+    spoken: `${ROUTINE}: ${first} ${state.word}.`,
     sent: { who: null, verb: "", at: "", text: view.sent.text },
   };
 }
