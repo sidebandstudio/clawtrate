@@ -568,6 +568,23 @@ it("F-017: a bot's job shows beside its name on Home only when it fits whole", a
   expect(one(short, "bot-time-otto").props.style[1]).toContainEqual({ marginLeft: "auto" });
 });
 
+it("F-017: at a large text size a bot's job wraps whole in a rounded box under its name", async () => {
+  const job = "Keeps the media box tidy and its backups running";
+  native.window = { ...native.window, fontScale: 2 };
+  try {
+    const { client } = await phone({ ottoJob: job });
+    const drawn = await draw(client);
+    const label = one(drawn, "bot-label-otto");
+    expect(label.children).toEqual([job]);
+    expect(label.props.numberOfLines).toBeUndefined();
+    let box = label;
+    while (String(box.type) !== "View") box = box.parent!;
+    expect(box.props.style).toMatchObject({ borderRadius: S["radius-sm"] });
+  } finally {
+    native.window = { ...native.window, fontScale: 1 };
+  }
+});
+
 it("Home draws its main bot's creature on the centre line, and a row's as cropped", async () => {
   const { client } = await phone({ extras: ["clawtrate-main-bot"] });
   const drawn = await draw(client);

@@ -129,7 +129,17 @@ function Row({ row, onOpen, held, animate }: BotItem) {
         <View style={{ flex: 1, gap: 4 }}>
           {name}
           {label && (
-            <View style={{ ...pill, alignSelf: "flex-start", paddingHorizontal: 8 }}>{label}</View>
+            // A job that wraps sits in a rounded box: a round pill would cut its first and last lines.
+            <View
+              style={{
+                ...pill,
+                alignSelf: "flex-start",
+                paddingHorizontal: 8,
+                borderRadius: S["radius-sm"],
+              }}
+            >
+              {label}
+            </View>
           )}
           <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
             {row.state && <StateMark state={row.state} />}
