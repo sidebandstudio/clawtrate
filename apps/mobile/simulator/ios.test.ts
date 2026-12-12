@@ -262,6 +262,7 @@ import {
   enginePicture,
   engineReactions,
   engineRemoveBots,
+  engineRemoveSubscription,
   engineRequests,
   engineSend,
   engineSendFiles,
@@ -8952,6 +8953,14 @@ describe("the iOS app", () => {
       // bot's name is free.
       await engineBots(url, credential, ["Chicory"]);
       await engineRemoveBots(url, credential, [name]);
+      // A subscription of this check's own, beside the default and any an earlier check added:
+      // with more than one that can answer, New bot chooses none by itself.
+      const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-hedgerow-"));
+      onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+      const {
+        made: [hedgerow],
+      } = await engineSubscription(url, credential, "Hedgerow", home);
+      onTestFinished(async () => void (await engineRemoveSubscription(url, credential, hedgerow!)));
       launchThrough();
       await steps("engine-new-bot-job-required", [
         waitFor({ id: "home" }, 120_000),
@@ -8982,12 +8991,12 @@ describe("the iOS app", () => {
         notSee({ id: "new-bot-gateway-choice" }),
       ]);
       await shoot("engine-new-bot-account");
-      const codex = { id: "new-bot-account", text: ".*Codex.*" };
+      const account = { id: "new-bot-account", text: ".*Hedgerow.*" };
       // The engine makes the bot with its name, picture and job in one command, so there is no
       // Finish; it sends the set-up ask by itself, on the engine the job is the bot's own already.
       await steps("engine-new-bot-create", [
-        scrollTo(codex, "DOWN"),
-        tap(codex),
+        scrollTo(account, "DOWN"),
+        tap(account),
         tap({ id: "new-bot-create", text: "Create and set up" }),
         waitGone({ id: "new-bot" }, 120_000),
         waitFor({ id: "transcript" }, 60_000),
@@ -8999,7 +9008,8 @@ describe("the iOS app", () => {
       ]);
       await shoot("engine-new-bot-first-message");
       const made = await engineBotNamed(url, credential, name);
-      expect(made.agent).toBe("codex");
+      // The bot runs on the subscription tapped, not the agent's default.
+      expect(made.subscription).toBe(hedgerow);
       expect(made.job).toBe(job);
       const main = (await engineTasks(url, credential, made.id)).find((task) => task.isMain)!;
       expect((await engineSent(url, credential, main.key)).map((sent) => sent.text)).toEqual([
@@ -9026,19 +9036,19 @@ describe("the iOS app", () => {
         tap({ id: "bot-job-change" }),
         typeInto("bot-job-field", draft),
       ]);
-      // The connection drops and comes back while the draft is open: the phone opens a new
-      // connection, and the draft is still there, unsaved.
-      const connections = link.heads.length;
+      // The connection drops while the draft is open, and the bot gets a label the phone can't
+      // hear of then: once the profile shows it, the phone has read the engine again, and the
+      // draft is still there, unsaved.
+      const label = "Bookshelf";
       await link.cut();
-      await pause(3_000);
-      await link.restore();
-      await until(
-        "the phone's new connection",
-        async () => link.heads.length > connections,
-        120_000,
-      );
+      try {
+        await engineCommand(url, credential, "bot.update", { botId: made.id, label });
+      } finally {
+        await link.restore();
+      }
       await steps("engine-new-bot-job-restored", [
-        waitFor({ id: "bot-job-field", text: lit(draft) }, 120_000),
+        waitFor({ text: lit(label) }, 120_000),
+        waitFor({ id: "bot-job-field", text: lit(draft) }, 60_000),
       ]);
       expect((await engineBotNamed(url, credential, name)).job).toBe(job);
       await shoot("engine-new-bot-job-restored");

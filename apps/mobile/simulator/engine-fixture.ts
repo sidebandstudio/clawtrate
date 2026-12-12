@@ -922,7 +922,7 @@ export function engineBotNamed(url: string, credential: string, name: string) {
     return {
       id,
       name: bot.name,
-      agent: bot.agent,
+      subscription: bot.subscription,
       job: soul.text.replace(/\n$/, ""),
     };
   });
@@ -932,6 +932,13 @@ export function engineBotNamed(url: string, credential: string, name: string) {
 export function engineSubscription(url: string, credential: string, name: string, home: string) {
   return asOwner(url, credential, (client) =>
     client.command("subscription.add", { agent: "codex", name, home }),
+  );
+}
+
+/** Removes a subscription a check added, moving any bot on it to its agent's default first. */
+export function engineRemoveSubscription(url: string, credential: string, subscriptionId: string) {
+  return asOwner(url, credential, (client) =>
+    client.command("subscription.remove", { subscriptionId, moveBotsTo: "codex" }),
   );
 }
 
