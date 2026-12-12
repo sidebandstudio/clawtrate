@@ -122,7 +122,6 @@ export const OWN_START: readonly string[] = [
   "F-683:", // pairs at a protected address of its own
   "F-002:", // pairs with write at a protected address of its own
   "F-014:", // pairs with write to pin and unpin
-  "F-670 F-671:", // pairs with write to paste and send a task's link
   "F-648:", // pairs with write at a protected address of its own
   "on the engine: on iPhone, Home lists", // runs on an engine, with no gateway
   "on the engine: hidden controls:", // runs on an engine, with no gateway
@@ -141,6 +140,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-070 F-071:", // runs on an engine, with no gateway
   "on the engine: F-649: task picker:", // runs on an engine, with no gateway
   "on the engine: F-038:", // runs on an engine, with no gateway
+  "on the engine: F-670 F-671:", // runs on an engine, with no gateway
   "on the engine: F-045:", // runs on an engine, with no gateway
   "on the engine: skill lines and marks:", // runs on an engine, with no gateway
   "on the engine: made and rename lines:", // runs on an engine, with no gateway
@@ -193,6 +193,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-235:", // runs on an engine, with no gateway
   "on the engine: on iPhone, Search opens", // runs on an engine, with no gateway
   "on the engine: F-351:", // runs on an engine, with no gateway
+  "on the engine: a routine's message:", // runs on an engine, with no gateway
   "on the engine: F-125 F-440:", // runs on an engine, with no gateway
 ];
 

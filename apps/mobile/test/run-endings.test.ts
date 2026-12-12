@@ -539,7 +539,7 @@ describe("#55: how a run ended, in the chat's rows", () => {
     }
   });
 
-  it("F-433: a reply a stop cut off is Incomplete under its row in history; a complete one is not", async () => {
+  it("F-433: a reply a stop cut off ends in its stop's note alone, with no Incomplete over it (#2430); a complete one has no note", async () => {
     const { client, gateway, transcript } = await opened([person("u-1", 1, ASK)]);
     try {
       frames(gateway, "run-9", [...start, ...said(PARTIAL)]);
@@ -556,7 +556,6 @@ describe("#55: how a run ended, in the chat's rows", () => {
       expect(shown(transcript()).map((row) => row.id)).toEqual([
         "u-1:0",
         "a-2:1:t0",
-        "incomplete:a-2:1",
         "ending:run-9",
       ]);
     } finally {
@@ -935,9 +934,11 @@ describe("the iPhone streaming reply", () => {
         await emit(4, ending, ending === "final" ? text : undefined);
         expect(bubbles().map(textOf)).toEqual([old, text]);
         expect(marker()).toHaveLength(0);
+        // A stop's note says it was cut off, so only a failure's reply is captioned (#2430).
         expect(all(drawn, "incomplete").map(textOf)).toEqual(
-          ending === "final" ? [] : ["Incomplete"],
+          ending === "error" ? ["Incomplete"] : [],
         );
+        expect(all(drawn, "stop-note")).toHaveLength(ending === "aborted" ? 1 : 0);
         gateway.handlers["chat.history"] = () => ({
           messages: [
             ...history,
@@ -950,9 +951,11 @@ describe("the iPhone streaming reply", () => {
         });
         expect(bubbles().map(textOf)).toEqual([old, text]);
         expect(marker()).toHaveLength(0);
+        // A stop's note says it was cut off, so only a failure's reply is captioned (#2430).
         expect(all(drawn, "incomplete").map(textOf)).toEqual(
-          ending === "final" ? [] : ["Incomplete"],
+          ending === "error" ? ["Incomplete"] : [],
         );
+        expect(all(drawn, "stop-note")).toHaveLength(ending === "aborted" ? 1 : 0);
       } finally {
         await act(async () => drawn.renderer.unmount());
         client.stop();

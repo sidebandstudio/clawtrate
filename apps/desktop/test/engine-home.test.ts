@@ -87,9 +87,6 @@ describe("the engine's home", () => {
       expect(launch.kind).not.toBe("production");
       // No folder named by the launch: a fresh private one of the run's.
       const startup = desktopStartup(launch, {
-        packaged: true,
-        devConnection: () => null,
-        autoConnectDev: () => false,
         launchData: () => null,
         privateData: () => join(run, "private"),
       });

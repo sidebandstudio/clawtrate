@@ -1079,7 +1079,8 @@ const BEFORE: Record<string, Drawing> = {
         "Stopped · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-x",
       ],
     ],
-    incomplete: ["run-x-a0:1"],
+    // Its stop's note says the reply was cut off (#2430).
+    incomplete: [],
     echoes: [],
     folded: [],
     drawsCards: [],
