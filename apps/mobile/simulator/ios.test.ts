@@ -105,12 +105,7 @@ import {
   waitForDuoLabels,
 } from "./duo-posture.ts";
 import { issuedPath } from "../../../packages/core/src/pictures.ts";
-import {
-  instanceForm,
-  instancePorts,
-  mustApprove,
-  openInstance,
-} from "../../../tools/dev-gateway/src/cli.ts";
+import { instanceForm, instancePorts, openInstance } from "../../../tools/dev-gateway/src/cli.ts";
 import { DESKTOP_PORT_OFFSET } from "../../../tools/dev-gateway/src/instance.ts";
 import {
   DESKTOP_ACCOUNT,
@@ -124,9 +119,7 @@ import {
 import { scriptedPicture } from "../../../tools/dev-gateway/src/scripted-images.ts";
 import { trailMap } from "../../../tools/dev-gateway/src/seed-files.ts";
 import { LOOKED_AT_TEXT } from "../../../tools/dev-gateway/src/scenarios.ts";
-import { scriptedRoutine } from "../../../tools/dev-gateway/src/routines.ts";
 import { MAIN_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
-import { HOLD_PATH } from "../../../tools/dev-gateway/src/fake-provider.ts";
 import { NO_REPLY_WRITTEN } from "../../../tools/dev-gateway/src/scripts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { TASKS_FAILED } from "../src/lists.ts";
@@ -3652,105 +3645,104 @@ describe("the iOS app", () => {
     },
   );
 
-  it("F-351: on iPhone, Run once now runs a paused routine once and leaves it paused", async ({
-    annotate,
-  }) => {
-    const name = "Morning notes";
-    const sessionKey = "agent:pip:ios-morning-notes";
-    const { id } = await gatewayCall<{ id: string }>("cron.add", {
-      ...scriptedRoutine(name, "pip", "Please reply in plain text about the morning notes."),
-      sessionTarget: `session:${sessionKey}`,
-      enabled: false,
-    });
-    onTestFinished(() => gatewayCall("cron.remove", { id }).then(() => {}));
-    const writes: unknown[] = [];
-    const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
-      fromPhone(frame) {
-        if (frame.method === "cron.run" || frame.method === "cron.update")
-          writes.push([frame.method, (frame as { params?: unknown }).params]);
-        return null;
-      },
-    });
-    onTestFinished(() => front.close());
-    const phone = await pairWritingPhone(front.url);
-    await steps("routine-request-admin", [
-      waitFor({ id: "bot-pip" }, 120_000),
-      ...openBotTasks("pip"),
-      tap({ id: "bot-name", text: "Pip" }),
-      scrollTo({ id: "bot-job-access-ask" }, "DOWN"),
-      tap({ id: "bot-job-access-ask" }),
-    ]);
-    const admin = await until("the phone's admin request", async () =>
-      (await devices()).pending.find(
-        (r) => r.deviceId === phone.deviceId && r.requestId && r.scopes?.includes("operator.admin"),
-      ),
-    );
-    await mustApprove(openInstance(env.instance), "devices", admin.requestId!, admin.deviceId!);
-    const row = { id: `routine-${lit(id)}` };
-    await steps("routine-paused", [
-      tap({ id: "back", text: lit("Back to Pip's tasks") }),
-      scrollTo({ id: "bot-routines" }, "DOWN"),
-      tap({ id: "bot-routines" }),
-      waitFor(row),
-      tap(row),
-      waitFor({ id: "routines-title", text: name }),
-      waitFor({ id: "routine-active" }, 120_000),
-    ]);
-    await shoot("routine-paused");
-    const run = { id: "routine-run-now", text: "Run once now", enabled: true };
-    const model = `http://127.0.0.1:${instancePorts(openInstance(env.instance)).providerPort}${HOLD_PATH}`;
-    const hold = async (action: "hold" | "release") => {
-      const response = await fetch(model, {
-        method: "POST",
-        body: JSON.stringify({ session: sessionKey, action }),
+  it(
+    "on the engine: F-351: on iPhone, Run once now runs a paused routine once and leaves it paused, and a second while that run goes on is skipped",
+    { tags: ["engine"] },
+    async ({ annotate }) => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      // Burnet holds each turn's reply until it is told twice to go on (`ENGINE_BRIEF`).
+      const [burnet] = await engineBots(url, credential, ["Burnet"], ENGINE_BRIEF);
+      const name = "Morning notes";
+      const { made } = await engineCommand(url, credential, "checkin.create", {
+        botId: burnet,
+        name,
+        text: "Please reply in plain text about the morning notes.",
+        schedule: { kind: "every", ms: 3_600_000, anchor: Date.now() },
+        target: "new-task",
       });
-      expect(response.ok, `the scripted model can ${action} the routine's reply`).toBe(true);
-    };
-    await hold("hold");
-    onTestFinished(() => hold("release"));
-    await steps("routine-run-once", [
-      see(run),
-      tap(run),
-      waitFor(lit("Running once. It stays paused."), 120_000),
-    ]);
-    // Let admission and model startup finish before making the second request. The held
-    // stream keeps the run in progress while Maestro starts the next flow.
-    await until(
-      "the routine's model stream waiting to finish",
-      async () => {
-        const response = await fetch(`${model}?session=${encodeURIComponent(sessionKey)}`);
-        expect(response.ok).toBe(true);
-        return ((await response.json()) as { waiting: number }).waiting === 1;
-      },
-      180_000,
-    );
-    await steps("routine-already-running", [
-      waitFor(run),
-      tap(run),
-      waitFor(lit("It's already running.")),
-    ]);
-    expect(await gatewayCall("cron.get", { id })).toMatchObject({
-      id,
-      enabled: false,
-      state: { runningAtMs: expect.any(Number) },
-    });
-    await hold("release");
-    await steps("routine-finished", [
-      scrollTo({ text: "Run history" }, "DOWN"),
-      scrollTo({ id: "routine-run-.*", text: ".*started by hand, Succeeded.*" }, "DOWN", 120_000),
-    ]);
-    await shoot("routine-run-finished");
-    expect(writes).toEqual(Array(2).fill(["cron.run", { id, mode: "force" }]));
-    expect(await gatewayCall("cron.get", { id })).toMatchObject({ id, enabled: false });
-    const history = await gatewayCall<{ entries: unknown[] }>("cron.runs", { id, limit: 5 });
-    expect(history.entries).toEqual([expect.objectContaining({ jobId: id, status: "ok" })]);
-    await annotate(
-      "The gateway recorded one successful run. It reported the routine paused during the run and after it finished.",
-      "notice",
-    );
-    await gatewayCall("cron.update", { id, patch: { enabled: true } });
-    await steps("routine-now-active", [scrollTo({ id: "routine-run-now", text: "Run now" }, "UP")]);
-  });
+      const id = made[0]!;
+      onTestFinished(async () => {
+        await engineCommand(url, credential, "checkin.remove", { checkInId: id });
+        // A run's held turn ends, wherever the check stopped.
+        await engineGoOn(url, credential, burnet!);
+        await engineGoOn(url, credential, burnet!);
+      });
+      await engineCommand(url, credential, "checkin.disable", { checkInId: id });
+      const row = { id: `routine-${lit(id)}`, text: `${lit(name)}, Paused, .+` };
+      const run = { id: "routine-run-now", text: "Run once now", enabled: true };
+      launch({ fresh: true, engine: true });
+      await steps("engine-routine-paused", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${burnet}` }, 60_000),
+        ...openBotTasks(burnet!),
+        scrollTo({ id: "bot-routines" }, "DOWN"),
+        tap({ id: "bot-routines" }),
+        waitFor(row, 60_000),
+        tap(row),
+        waitFor({ id: "routines-title", text: lit(name) }),
+        waitFor({ id: "routine-active" }, 60_000),
+        see(run),
+      ]);
+      await shoot("engine-routine-paused");
+      await steps("engine-routine-run-once", [
+        tap(run),
+        scrollTo({ id: "routine-run-.*", text: ".*, Running" }, "DOWN", 120_000),
+      ]);
+      const once = await until("the engine's record of the run", async () => {
+        const read = await engineRoutine(url, credential, id);
+        return read.runs.length === 1 ? read : null;
+      });
+      expect(once.routine.enabled).toBe(false);
+      expect(once.runs[0]).toMatchObject({ status: "sent", turn: { state: "running" } });
+      // The engine records a second run while the first goes on, and skips it.
+      const skipped = {
+        id: "routine-run-.*",
+        text: `.*${lit(", Skipped: Its last run has not finished.")}`,
+      };
+      await steps("engine-routine-run-again", [
+        scrollTo(run, "UP"),
+        tap(run),
+        scrollTo(skipped, "DOWN", 120_000),
+        see({ id: "routine-run-.*", text: ".*, Running" }),
+      ]);
+      await shoot("engine-routine-skipped");
+      const twice = await engineRoutine(url, credential, id);
+      expect(twice.routine.enabled).toBe(false);
+      expect(twice.runs).toMatchObject([
+        { status: "skipped-busy", taskId: null },
+        { status: "sent", turn: { state: "running" } },
+      ]);
+      await engineGoOn(url, credential, burnet!);
+      await engineGoOn(url, credential, burnet!);
+      const ended = await until("the run's turn to end", async () => {
+        const read = await engineRoutine(url, credential, id);
+        return read.runs[1]?.turn?.state === "done" ? read : null;
+      });
+      expect(ended.routine.enabled).toBe(false);
+      expect(ended.runs).toHaveLength(2);
+      await annotate(
+        "The engine recorded one run that sent its message and one skipped while it went on, and kept the routine paused throughout.",
+        "notice",
+      );
+      // The run's row says how its turn ended; still paused, the button runs it once. Turned on
+      // elsewhere, it says Run now.
+      try {
+        await steps("engine-routine-run-finished", [
+          scrollTo({ id: "routine-run-.*", text: ".*, Done" }, "DOWN", 60_000),
+          notSee({ id: "routine-run-.*", text: ".*, Running" }),
+        ]);
+      } finally {
+        await shoot("engine-routine-run-finished");
+      }
+      await steps("engine-routine-still-paused", [scrollTo(run, "UP")]);
+      await engineCommand(url, credential, "checkin.enable", { checkInId: id });
+      await steps("engine-routine-now-active", [
+        waitFor({ id: "routine-run-now", text: "Run now" }, 60_000),
+      ]);
+    },
+  );
 
   it(
     "on the engine: F-115: on iPhone, a file a bot attaches shows under its message with its name and size, and Save opens the share sheet for it at once, from a file of the app's own that is gone once the sheet closes",
