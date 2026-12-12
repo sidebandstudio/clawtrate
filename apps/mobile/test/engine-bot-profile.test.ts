@@ -1,0 +1,240 @@
+// A bot's profile on iPhone on the engine, rendered over the phone's own engine client
+// (`engineClient` in src/engine.ts, as the app makes it) on a real engine in this process whose
+// agent lists its models and reports its skills: no Usage row, what the bot is for under its
+// heading, the model by its name with no Effort it doesn't report, the bot's own skill with its
+// text, and the agent's with one line. The profile over a gateway is in bot-profile.test.ts. Out
+// of tsconfig.node.json and tsconfig.render.json, as engine.test.ts is: the profile brings React
+// Native's globals, which the engine's Node sources don't type-check under. Every name and text is
+// invented.
+
+import { randomUUID } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { AttachmentStore, type BridgeCommand } from "@clawtrate/core";
+import { createElement, useSyncExternalStore } from "react";
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { WebSocket } from "ws";
+import { engine, SECRET, until } from "../../../packages/engine-client/test/engine.ts";
+import { engineClient } from "../src/engine.ts";
+import { createProfileReader } from "../src/profile-read.ts";
+import { BotProfile } from "../src/screens/BotProfile.tsx";
+import { ThemeContext, themeFor } from "../src/theme/index.ts";
+
+vi.mock("react-native", async () => ({
+  ...(await import("./swipe-back-native.ts")).swipeBackNative(),
+  View: "View",
+  Text: "Text",
+  Switch: "Switch",
+  TextInput: "TextInput",
+  Pressable: "Pressable",
+  ScrollView: "ScrollView",
+  RefreshControl: "RefreshControl",
+  AccessibilityInfo: {
+    addEventListener: () => ({ remove: () => {} }),
+    isReduceMotionEnabled: async () => true,
+    sendAccessibilityEvent: vi.fn(),
+    announceForAccessibilityWithOptions: vi.fn(),
+  },
+}));
+vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("../src/components/Top.tsx", () => ({ BackButton: "BackButton" }));
+vi.mock("../src/components/Creature.tsx", () => ({ Creature: "Creature" }));
+vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
+vi.mock("../src/components/icons.tsx", () => ({ ChevronIcon: "ChevronIcon", EyeIcon: "EyeIcon" }));
+vi.mock("../src/screens/Usage.tsx", () => ({ Usage: "Usage" }));
+const runtime = vi.hoisted(() => vi.fn());
+vi.mock("../src/runtime.ts", () => ({ useRuntime: runtime }));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const JOB = "Looks after the garden.";
+/** The agent's models: the bot's runs with no effort to choose. */
+const MODELS = [
+  {
+    id: "garden-large",
+    name: "Garden Large",
+    isDefault: true,
+    efforts: ["low", "high"],
+    fast: true,
+  },
+  { id: "garden-small", name: "Garden Small", isDefault: false, efforts: [], fast: false },
+];
+/** What the agent says it offers once a session starts: two skills. */
+const SKILLS = [
+  { name: "prune", kind: "skill", description: "Cuts back what has overgrown." },
+  { name: "seed", kind: "skill", description: "Sows the next row." },
+] as const;
+
+/**
+ * A bot named Pip on garden-small, made through the phone's own engine client on an engine whose
+ * agent lists `MODELS`; `prune` is a skill of the bot's own folder. Once `skills` is set, a task's
+ * turn has run and the agent has said what it offers.
+ */
+async function pip(options: { skills?: boolean } = {}) {
+  const started = await engine(
+    [
+      [
+        { type: "commands", commands: [...SKILLS] },
+        { type: "say", pieces: ["Done."] },
+      ],
+    ],
+    { look: async () => ({ found: true, signedIn: true, models: MODELS }) },
+  );
+  const phone = engineClient(
+    (url) => new WebSocket(url) as never,
+    started.address,
+    { credential: SECRET },
+    new AttachmentStore({ newId: randomUUID }),
+  );
+  const { client, session } = phone;
+  onTestFinished(() => client.stop());
+  await client.connect({ url: started.address });
+  const engineOf = phone.engine;
+  await until(engineOf, (state) => state.connection.status === "connected");
+  await until(engineOf, (state) =>
+    state.accounts.models.some((each) => each.id === "garden-small"),
+  );
+  const stamp = {
+    gatewayId: client.state.connection.gatewayId,
+    target: client.state.connection.target,
+  };
+  const { botId } = await session.apply({
+    type: "createBot",
+    name: "Pip",
+    avatar: null,
+    account: null,
+    provider: "codex",
+    model: "garden-small",
+    effort: null,
+    job: JOB,
+    stamp,
+  });
+  await until(engineOf, (state) => state.bots.find((each) => each.id === botId));
+  const folder = join(started.home, "bots", botId, "skills", "prune");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "SKILL.md"), "Cut back to the second bud.\n");
+  if (options.skills) {
+    const { key } = await session.apply({ type: "createTask", botId, text: "Hi", label: null });
+    await until(engineOf, (state) =>
+      state.tasksByBot[botId]?.some((task) => task.key === key && task.status === "done"),
+    );
+  }
+  const sent: BridgeCommand[] = [];
+  runtime.mockReturnValue({
+    client,
+    send: (command: BridgeCommand) => {
+      sent.push(command);
+      return session.apply(command);
+    },
+    redact: String,
+    redactExcerpt: String,
+    engine: true,
+  });
+  return { client, botId, stamp, sent };
+}
+
+/** The bot's profile, drawn with the engine's state as it is at each update. */
+async function profile(chosen: Awaited<ReturnType<typeof pip>>) {
+  const { client, botId, stamp } = chosen;
+  function Live() {
+    const state = useSyncExternalStore(client.store.subscribe, client.store.get);
+    return createElement(BotProfile, {
+      bot: state.bots.find((each) => each.id === botId)!,
+      state,
+      stamp,
+      left: 0,
+      reader: createProfileReader(),
+      visible: true,
+      preview: null,
+      onBack: vi.fn(),
+      onRoutines: vi.fn(),
+      onUsage: vi.fn(),
+      onFiles: vi.fn(),
+    });
+  }
+  let view!: ReactTestRenderer;
+  await act(async () => {
+    view = create(
+      createElement(ThemeContext.Provider, { value: themeFor("dark") }, createElement(Live)),
+    );
+  });
+  onTestFinished(async () => {
+    await act(async () => view.unmount());
+  });
+  return view;
+}
+
+const ids = (view: ReactTestRenderer) =>
+  view.root
+    .findAll((node) => typeof node.type === "string" && typeof node.props.testID === "string")
+    .map((node) => node.props.testID as string);
+const tree = (view: ReactTestRenderer) =>
+  JSON.stringify(view.toJSON(), (key, value: unknown) =>
+    key === "refreshControl" ? undefined : value,
+  );
+/** Polls `check` within act until it passes, or fails after a few seconds. */
+async function waitFor(check: () => boolean) {
+  for (let left = 400; !check(); left -= 1) {
+    if (left <= 0) throw new Error("condition not met in time");
+    await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+  }
+}
+
+describe("a bot's profile on the engine", () => {
+  it("has no Usage row, since one bot's usage is counts the engine doesn't keep; Routines and Files stay", async () => {
+    const view = await profile(await pip());
+    await waitFor(() => ids(view).includes("profile-routines"));
+    expect(ids(view)).not.toContain("profile-usage");
+    expect(ids(view)).toContain("profile-files");
+  });
+
+  it("F-040: reads what the bot is for from the engine and shows it under its heading", async () => {
+    const chosen = await pip();
+    const view = await profile(chosen);
+    const job = () =>
+      view.root.findAll(
+        (node) => typeof node.type === "string" && node.props.testID === "bot-job-value",
+      )[0]?.props.children;
+    await waitFor(() => job() !== undefined);
+    expect(job()).toBe(JOB);
+    expect(chosen.sent).toContainEqual({ type: "readBotJob", botId: chosen.botId });
+  });
+
+  it("names the model, shows no Effort it doesn't report, shows the bot's own skill with its text and the agent's with one line", async () => {
+    const view = await profile(await pip({ skills: true }));
+    await waitFor(() => tree(view).includes("Garden Small"));
+    const value = view.root.find(
+      (node) => typeof node.type === "string" && node.props.testID === "profile-model-value",
+    );
+    expect(value.props.children).toBe("Garden Small");
+    expect(tree(view)).not.toContain('"Effort"');
+    expect(tree(view)).not.toContain("bot-fast-mode");
+    const press = (match: (node: ReactTestInstance) => boolean) =>
+      act(async () => view.root.find(match).props.onPress({ nativeEvent: {} }));
+    const openSkill = (label: string) =>
+      press(
+        (node) =>
+          node.type === ("Pressable" as ReactTestInstance["type"]) &&
+          node.props.accessibilityLabel === label,
+      );
+    const back = () =>
+      press(
+        (node) =>
+          node.type === ("BackButton" as ReactTestInstance["type"]) &&
+          node.props.label === "Back to profile",
+      );
+    await waitFor(() => tree(view).includes("Cuts back what has overgrown."));
+    expect(tree(view)).not.toContain("Status unavailable");
+    // The bot's own: its name, description and text, read from the engine.
+    await openSkill("prune, Cuts back what has overgrown.");
+    await waitFor(() => tree(view).includes("Cut back to the second bud."));
+    expect(tree(view)).toContain("Use when…");
+    await back();
+    // The agent's own: its name and description, and one grey line; nothing is read for it.
+    await openSkill("seed, Sows the next row.");
+    expect(tree(view)).toContain("Sows the next row.");
+    expect(tree(view)).toContain("One of Codex's own skills. Its text stays with Codex.");
+    expect(tree(view)).not.toContain("doesn't include instructions");
+  });
+});
