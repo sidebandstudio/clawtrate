@@ -35,7 +35,7 @@ const STEP_STATUS: Record<string, Step["status"]> = {
  * a command is its command line, a file change its path, a search its query. Any other is drawn
  * as the call its title names.
  */
-export function callOf(item: WorkItem): { toolName: string | null; args: Record<string, unknown> } {
+function callOf(item: WorkItem): { toolName: string | null; args: Record<string, unknown> } {
   switch (item.kind) {
     case "command":
       return { toolName: "exec", args: { command: item.title } };
@@ -67,7 +67,8 @@ export function stepOf(item: WorkItem): Step {
     status,
     startedAt: null,
     endedAt: null,
-    argsText: reasoning ? null : text(JSON.stringify(args, null, 2)),
+    // The title is enough for Readable, but the engine does not keep the call's input for Raw.
+    argsText: null,
     // While it runs, what it has written so far; once done, its output (a command's tail).
     output: detail !== null && (open || reasoning) ? text(detail) : null,
     result: open || reasoning ? null : text(detail ?? ""),

@@ -133,29 +133,49 @@ describe("a command's place, on the engine", () => {
 });
 
 describe("a step's raw output, on the engine", () => {
-  it("is the step's whole call and result as the engine kept it", async () => {
-    const work: ScriptStep[] = [
-      {
-        type: "work",
-        id: "w1",
-        kind: "command",
-        title: "ls -la",
-        detail: "a.txt\nb.txt",
-        status: "completed",
-      },
-      ...SAY,
-    ];
-    const { me, key } = await task(work);
-    const item = await until(me.client, () => me.client.record(key)?.items[0]);
-    const read = await me.apply({ type: "readStepRaw", key, stepId: `tool:${item.id}` });
-    expect(read).toEqual({
-      status: "available",
-      raw: {
-        source: "history",
-        runId: item.turnId,
-        call: { kind: "command", title: "ls -la", arguments: { command: "ls -la" } },
-        result: "a.txt\nb.txt",
-      },
-    });
-  });
+  it.each([
+    { kind: "command", title: "ls -la", detail: "a.txt\nb.txt" },
+    { kind: "file_change", title: "a.ts, b.ts, c.ts and 2 more", detail: null },
+    { kind: "search", title: "TODO", detail: null },
+  ] as const)(
+    "F-093: uses the recorded $kind title and result without inventing arguments",
+    async ({ kind, title, detail }) => {
+      const work: ScriptStep[] = [
+        {
+          type: "work",
+          id: "w1",
+          kind,
+          title,
+          ...(detail === null ? {} : { detail }),
+          ...(kind === "file_change"
+            ? {
+                changes: ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts"].map((path) => ({
+                  path,
+                  kind: "changed",
+                })),
+              }
+            : {}),
+          status: "completed",
+        },
+        ...SAY,
+      ];
+      const { me, key } = await task(work);
+      const item = await until(me.client, () => me.client.record(key)?.items[0]);
+      const stepId = `tool:${item.id}`;
+      const read = await me.apply({ type: "readStepRaw", key, stepId });
+      expect(read).toEqual({
+        status: "available",
+        raw: {
+          source: "history",
+          runId: item.turnId,
+          call: { kind, title },
+          result: detail,
+        },
+      });
+      const step = await until(me.client, (state) =>
+        state.transcripts[key]?.runs.flatMap((run) => run.steps).find((step) => step.id === stepId),
+      );
+      expect(step.argsText).toBeNull();
+    },
+  );
 });
