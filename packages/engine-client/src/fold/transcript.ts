@@ -110,7 +110,7 @@ function drawnLine(line: NonNullable<Message["line"]>): EngineLine | null {
  * checked first, since a bot's own routine names that bot in `fromBot` too) or another bot
  * (`fromBot`). Null for the person's own. The one mark of such a message, wherever it is read.
  */
-function senderOf(message: Message): TranscriptItem["sender"] | null {
+function senderOf(message: Message): NonNullable<TranscriptItem["sender"]> | null {
   if (message.role !== "person") return null;
   if (message.checkInId !== null) return "check-in";
   return message.fromBot !== null ? "bot" : null;
