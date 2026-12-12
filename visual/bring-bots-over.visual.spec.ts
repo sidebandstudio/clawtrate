@@ -12,7 +12,16 @@ import type {
   ImportResult,
 } from "../packages/core/src/index.ts";
 import { ENGINE_CHOSEN_REFUSED } from "../packages/ui/src/import/run.ts";
-import { contextFor, expect, openFixture, picture, settle, SIZES, type Theme } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  settle,
+  SIZES,
+  type Theme,
+} from "./fixture.ts";
 import { OPEN, TASK, onEngine, reconnect, type Fixture } from "./link-chips-helpers.ts";
 
 const FIRST = "scene=first-bot&access=admin&accounts=none";
@@ -932,5 +941,175 @@ test.describe("Bring your bots over, on a machine set up from the first run", ()
     await reconnect(page, "greeted");
     await reconnect(page, "read");
     await expect(shown.getByTestId("bring-found")).toContainText("Found 4 in OpenClaw");
+  });
+});
+
+/**
+ * The engine's list of homes, held until the returned `release` gives it: a look under way, then
+ * its answer, in the same open sheet.
+ */
+async function holdHomes(page: Page) {
+  await page.evaluate(() => {
+    const host = window as unknown as {
+      clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+      releaseHomes?: (homes: unknown) => void;
+      dropHomes?: () => void;
+    };
+    const invoke = host.clawtrateFixture.invoke.bind(host.clawtrateFixture);
+    const held = new Promise((resolve, reject) => {
+      host.releaseHomes = resolve;
+      host.dropHomes = () => reject(new Error("The connection to the engine dropped."));
+    });
+    host.clawtrateFixture.invoke = (command) =>
+      command.type === "importHomes" ? held : invoke(command);
+  });
+  return (homes: unknown) =>
+    page.evaluate((homes) => {
+      (window as unknown as { releaseHomes(homes: unknown): void }).releaseHomes(homes);
+    }, homes);
+}
+
+/** The look held by the last `holdHomes` gets no answer: it fails as a dropped link does. */
+const dropHomes = (page: Page) =>
+  page.evaluate(() => (window as unknown as { dropHomes(): void }).dropHomes());
+
+test.describe("Bring your bots over, from a machine's page in Settings", () => {
+  test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
+
+  /** The sheet, opened from homelab's page in Settings › Machines while its engine still looks. */
+  async function fromMachinePage(page: Page) {
+    await openFixture(
+      page,
+      `scene=main&${OTTO_DISK}&access=admin&panel=closed&other=connected`,
+      "dark",
+    );
+    await answers(page, {
+      importPreview: { [OC]: { product: "openclaw", bots: FOUR } },
+      machinesFound: [],
+    });
+    const release = await holdHomes(page);
+    await page.evaluate((agents) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: {
+          ...state.connection,
+          engine: true,
+          computer: "homelab",
+          otherComputer: { name: "homelab", host: "homelab", current: true, here: "this Mac" },
+          machine: {
+            kept: { name: "homelab", current: true, revoked: false, removal: null },
+            run: null,
+          },
+        },
+        engineAgents: agents,
+      }));
+    }, AGENTS);
+    const sheet = await openFromSettings(page);
+    return { sheet, release };
+  }
+
+  /** Settings › Machines › homelab › Bring your bots over: the sheet, each time a look again. */
+  async function openFromSettings(page: Page) {
+    await page.keyboard.press("ControlOrMeta+,");
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await settings
+      .getByRole("button", { name: /^Machines/ })
+      .first()
+      .click();
+    await settings.locator('[data-machine="ssh"] .mh-open').click();
+    await settings.locator('[data-page="bring-bots-over"]').click();
+    const sheet = page.getByTestId("bring-bots-over");
+    await expect(sheet.getByRole("heading", { name: "Bring your bots over" })).toBeVisible();
+    return sheet;
+  }
+
+  test("while it looks, one row says so; then the bots, and no ring around the sheet", async ({
+    page,
+  }) => {
+    const { sheet, release } = await fromMachinePage(page);
+    await expect(sheet.getByTestId("bring-looking")).toHaveText("Looking on homelab…");
+    await expect(sheet.locator(".fr-shim")).toHaveText("Looking on homelab…");
+    await picture(page, "bring-bots-over-looking-dark-1440.png");
+    await release(homes(false));
+    await expect(sheet.getByTestId("bring-source")).toContainText("4 bots on homelab");
+    await expect(sheet.getByTestId("bring-looking")).toHaveCount(0);
+    // The sheet never holds focus, nor draws a ring: given it, it hands focus to its controls.
+    await sheet.evaluate((dialog) => (dialog as HTMLElement).focus());
+    await expect(sheet).not.toBeFocused();
+    expect(await sheet.evaluate((dialog) => dialog.contains(document.activeElement))).toBe(true);
+    expect(await sheet.evaluate((dialog) => getComputedStyle(dialog).outlineStyle)).toBe("none");
+    await picture(page, "bring-bots-over-rows-dark-1440.png");
+  });
+
+  test("a look that gets no answer says so, and Try again looks again", async ({ page }) => {
+    const { sheet } = await fromMachinePage(page);
+    await dropHomes(page);
+    const row = sheet.getByTestId("bring-looking");
+    await expect(row.getByRole("status")).toHaveText("Couldn't check for bots on homelab.");
+    await expect(row.locator(".fr-shim")).toHaveCount(0);
+    const release = await holdHomes(page);
+    await row.getByRole("button", { name: "Try again" }).click();
+    await expect(row).toHaveText("Looking on homelab…");
+    await expect(row.getByRole("button", { name: "Try again" })).toHaveCount(0);
+    await release(homes(false));
+    await expect(sheet.getByTestId("bring-source")).toContainText("4 bots on homelab");
+    await expect(sheet.getByTestId("bring-looking")).toHaveCount(0);
+  });
+
+  test("a look again that gets no answer after nothing was found says so, with Try again", async ({
+    page,
+  }) => {
+    const { sheet, release } = await fromMachinePage(page);
+    // OpenClaw there has no bots: nothing to show, so the sheet says none were found.
+    await answers(page, { importPreview: { [OC]: { product: "openclaw", bots: [] } } });
+    await release(homes(false));
+    const row = sheet.getByTestId("bring-looking");
+    await expect(row).toHaveText("No bots found in OpenClaw on homelab.");
+    // Opened again, the look gets no answer: that's not "nothing found".
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+    await holdHomes(page);
+    if (await page.getByRole("dialog", { name: "Settings" }).isVisible())
+      await page.keyboard.press("Escape");
+    await openFromSettings(page);
+    await expect(sheet.getByTestId("bring-looking")).toHaveText("Looking on homelab…");
+    await dropHomes(page);
+    await expect(sheet.getByTestId("bring-looking").getByRole("status")).toHaveText(
+      "Couldn't check for bots on homelab.",
+    );
+    await expect(
+      sheet.getByTestId("bring-looking").getByRole("button", { name: "Try again" }),
+    ).toBeVisible();
+  });
+
+  test("a look that finds nothing says so, never blank", async ({ page }) => {
+    const { sheet, release } = await fromMachinePage(page);
+    await release([]);
+    await expect(sheet.getByTestId("bring-looking")).toHaveText(
+      "No bots found in OpenClaw on homelab.",
+    );
+    await expect(sheet.locator(".fr-shim")).toHaveCount(0);
+  });
+});
+
+test.describe("Bring your bots over, read again as the sheet opens", () => {
+  test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
+
+  test("a row read again says it is looking, and wakes with its count", async ({ page }) => {
+    const shown = await firstRun(page, "dark", { hermes: false });
+    await expect(shown.getByTestId("bring-found")).toContainText("Found 4 in OpenClaw");
+    const release = await holdHomes(page);
+    // Opening the sheet reads again: the row from the last read waits, and says so.
+    await shown.getByRole("button", { name: "Bring them over" }).click();
+    const sheet = page.getByTestId("bring-bots-over");
+    const row = sheet.getByTestId("bring-source");
+    await expect(row.locator(".fr-shim")).toHaveText("Looking…");
+    await expect(row.getByRole("button", { name: "Bring over" })).toBeDisabled();
+    await picture(page, "bring-bots-over-row-looking-dark-1440.png");
+    await release(homes(false));
+    await expect(row).toContainText("4 bots on this Mac");
+    await expect(row.locator(".fr-shim")).toHaveCount(0);
+    await expect(row.getByRole("button", { name: "Bring over" })).toBeEnabled();
   });
 });
