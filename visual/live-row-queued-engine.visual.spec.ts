@@ -129,7 +129,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       page,
     }) => {
       await withQueued(page, false);
-      await expect(page.getByTestId("received-card")).toHaveCount(2);
+      const rows = page.getByTestId("received-card");
+      await expect(rows).toHaveCount(2);
+      await expect(rows.nth(0)).toHaveAttribute("data-state", "queued");
+      await expect(rows.nth(1)).toHaveAttribute("data-state", "queued");
       await expect(page.getByLabel("Otto, thinking.")).toBeVisible();
       expect(await above(page, ROUTINE)).toBe(true);
       expect(await above(page, FROM_PIP)).toBe(true);
@@ -142,7 +145,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       page,
     }) => {
       await withQueued(page, true);
-      await expect(page.getByTestId("received-card")).toHaveCount(2);
+      const rows = page.getByTestId("received-card");
+      await expect(rows).toHaveCount(2);
+      await expect(rows.nth(0)).toHaveAttribute("data-state", "working");
+      await expect(rows.nth(1)).toHaveAttribute("data-state", "queued");
       await expect(page.getByLabel("Otto, thinking.")).toBeVisible();
       expect(await above(page, ROUTINE)).toBe(false);
       expect(await above(page, FROM_PIP)).toBe(true);
