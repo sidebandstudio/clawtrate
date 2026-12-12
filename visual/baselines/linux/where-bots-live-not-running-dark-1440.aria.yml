@@ -21,6 +21,7 @@
   - button "Connect"
   - status
 - dialog "Clawtrate isn't running on homelab.":
+  - button "Back"
   - list:
     - listitem:
       - heading "Clawtrate isn't running on homelab." [level=2]

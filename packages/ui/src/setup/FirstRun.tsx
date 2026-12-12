@@ -595,7 +595,9 @@ export function FirstRun({
             {foundBots > 0 && (machine !== null || ready) && (
               <p className="fr-line">{machine !== null ? B.comeOverOn(computer) : B.copiesHere}</p>
             )}
-            {foundBots === 0 && onChooseFolder && <FolderNote note={folderNote} />}
+            {foundBots === 0 && onChooseFolder && (
+              <FolderNote note={folderNote} typed={machine !== null} />
+            )}
           </div>
           {ready && foundBots > 0 && (
             <Button primary={bringLeads} onClick={onBringOver}>
@@ -604,7 +606,7 @@ export function FirstRun({
           )}
           {ready && foundBots === 0 && onChooseFolder && (
             <Button primary={false} onClick={onChooseFolder}>
-              {B.chooseFolder}
+              {machine !== null ? B.typeFolder : B.chooseFolder}
             </Button>
           )}
         </div>

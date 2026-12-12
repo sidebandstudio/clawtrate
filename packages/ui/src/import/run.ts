@@ -126,7 +126,14 @@ async function previewed(
 }
 
 /** What a chosen folder that brought nothing says under Choose folder. */
-export type ChosenNote = "refused" | "empty";
+export type ChosenNote = "refused" | "empty" | "failed";
+
+/**
+ * The engine's refusal of a chosen folder, its `CHOSEN_REFUSED` (held equal by a test), found
+ * inside the message as it arrives over the desktop's IPC and the web host's socket. Any other
+ * rejection is the check failing, not the folder.
+ */
+export const ENGINE_CHOSEN_REFUSED = "That folder isn't an OpenClaw or Hermes home of yours.";
 
 /**
  * Reads what the engine found once `enabled` and connected to it (`engine`: the engine the app is
@@ -194,7 +201,8 @@ export function useFound(bridge: ClawtrateBridge, enabled: boolean, engine: stri
   );
   /**
    * The home in a folder the person chose, read with the rest, by its id; "refused" when the
-   * engine refuses the folder, "empty" when it has no bots, neither of which is kept.
+   * engine refuses the folder, "empty" when it has no bots, "failed" when it couldn't be asked,
+   * none of which is kept.
    */
   const choose = useCallback(
     async (path: string): Promise<{ home: string } | ChosenNote> => {
@@ -202,8 +210,10 @@ export function useFound(bridge: ClawtrateBridge, enabled: boolean, engine: stri
       let home: ImportHome | undefined;
       try {
         home = (await bridge.invoke({ type: "importHomes", path }))[0];
-      } catch {
-        return "refused";
+      } catch (error) {
+        return error instanceof Error && error.message.includes(ENGINE_CHOSEN_REFUSED)
+          ? "refused"
+          : "failed";
       }
       if (home === undefined) return "refused";
       if ((await previewed(bridge, home, path)).bots?.length === 0) return "empty";
