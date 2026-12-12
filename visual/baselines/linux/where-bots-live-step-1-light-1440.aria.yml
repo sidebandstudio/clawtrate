@@ -22,6 +22,8 @@
   - status
 - dialog "Where your bots live":
   - button "Back"
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Your bots work around the clock on a machine you choose, with the Claude Code or Codex you already have.
   - heading "Where your bots live" [level=2]
   - list:
     - listitem:
@@ -31,7 +33,6 @@
         - listitem:
           - paragraph: Connecting over SSH…
           - paragraph: With your own SSH setup.
-          - button "Show what runs"
         - listitem:
           - paragraph: Install Clawtrate on studio
         - listitem:

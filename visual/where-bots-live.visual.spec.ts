@@ -69,11 +69,6 @@ const grouped = (settings = SETTINGS, status: string | null = STATUS) =>
     peersText: async () => status,
   } as unknown as Transport);
 
-/** What "Show what runs" lists for the install step, for the machine named in place of NAME. */
-const SHOWN = [
-  "ssh -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o VerifyHostKeyDNS=no NAME 'sh -s -- 0.9.0 https://example.com/engine.tgz' < install.sh",
-];
-
 const AGENTS: EngineAgent[] = [
   {
     agent: "claude",
@@ -136,48 +131,33 @@ async function open(page: Page, found: unknown[] = FOUND, theme?: Theme, before?
   await page.getByTestId("new-bot").waitFor();
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("new-bot")).toHaveCount(0);
-  await page.evaluate(
-    ({ found, shown }) => {
-      const host = window as unknown as {
-        clawtrateFixture: {
-          invoke(command: { type: string }): Promise<unknown>;
-          send(command: { type: string }): Promise<unknown>;
-        };
-        machineCalls: unknown[];
+  await page.evaluate((found) => {
+    const host = window as unknown as {
+      clawtrateFixture: {
+        invoke(command: { type: string }): Promise<unknown>;
+        send(command: { type: string }): Promise<unknown>;
       };
-      const invoke = host.clawtrateFixture.invoke.bind(host.clawtrateFixture);
-      const send = host.clawtrateFixture.send.bind(host.clawtrateFixture);
-      host.machineCalls = [];
-      const answers: Record<string, unknown> = {
-        machinesFound: found,
-        machineShown: shown,
-        machineAdd: undefined,
-        machineUse: undefined,
-      };
-      // "Show what runs" names the machine the run's page shows, as the host's does.
-      const runName = () =>
-        (
-          host as unknown as {
-            clawtrateFixture: {
-              getState(): { connection: { machine?: { run: { name: string } | null } | null } };
-            };
-          }
-        ).clawtrateFixture.getState().connection.machine?.run?.name ?? "studio";
-      host.clawtrateFixture.invoke = (command) => {
-        if (!(command.type in answers)) return invoke(command);
-        host.machineCalls.push(command);
-        if (command.type === "machineShown")
-          return Promise.resolve(shown.map((line) => line.replace("NAME", runName())));
-        return Promise.resolve(answers[command.type]);
-      };
-      host.clawtrateFixture.send = (command) => {
-        if (!(command.type in answers)) return send(command);
-        host.machineCalls.push(command);
-        return Promise.resolve();
-      };
-    },
-    { found, shown: SHOWN },
-  );
+      machineCalls: unknown[];
+    };
+    const invoke = host.clawtrateFixture.invoke.bind(host.clawtrateFixture);
+    const send = host.clawtrateFixture.send.bind(host.clawtrateFixture);
+    host.machineCalls = [];
+    const answers: Record<string, unknown> = {
+      machinesFound: found,
+      machineAdd: undefined,
+      machineUse: undefined,
+    };
+    host.clawtrateFixture.invoke = (command) => {
+      if (!(command.type in answers)) return invoke(command);
+      host.machineCalls.push(command);
+      return Promise.resolve(answers[command.type]);
+    };
+    host.clawtrateFixture.send = (command) => {
+      if (!(command.type in answers)) return send(command);
+      host.machineCalls.push(command);
+      return Promise.resolve();
+    };
+  }, found);
   if (before)
     await page.evaluate((before) => {
       const { clawtrateFixture } = window as unknown as {
@@ -475,17 +455,6 @@ for (const theme of ["dark", "light"] as const) {
           await picture(page, name(`step-${n}`));
         });
 
-      test("2: the install step's Show what runs, open", async ({ page }) => {
-        await open(page, FOUND, theme);
-        await page.getByRole("button", { name: "Use studio" }).click();
-        await machineRun(page, run("studio", "installing", "running", STEPS[1]![2]));
-        const shown = page.getByTestId("machine-run");
-        await shown.getByRole("button", { name: "Show what runs" }).click();
-        await expect(shown.getByText(SHOWN[0]!.replace("NAME", "studio"))).toBeVisible();
-        expect(await calls(page)).toContainEqual({ type: "machineShown", step: "installing" });
-        await picture(page, name("step-2-shown"));
-      });
-
       test("5: a host not known yet, its command to run once, and Try again", async ({ page }) => {
         await open(page, FOUND, theme);
         const shown = await added(page);
@@ -646,6 +615,99 @@ test.describe("Where your bots live: each other stopped state, dark, at 1440", (
       page.getByTestId("first-run").getByRole("heading", { name: "Welcome to Clawtrate" }),
     ).toBeVisible();
     expect(await calls(page)).toEqual([{ type: "machinesFound" }]);
+  });
+});
+
+/** What the page's size and place are read by: where its welcome, label and card sit, and its sizes. */
+const measured = (shown: Locator) =>
+  shown.evaluate((root) => {
+    const one = (selector: string) => root.querySelector<HTMLElement>(selector)!;
+    const at = (selector: string) => {
+      const { x, y, width } = one(selector).getBoundingClientRect();
+      return { x: Math.round(x), y: Math.round(y), width: Math.round(width) };
+    };
+    const font = (selector: string) => getComputedStyle(one(selector)).fontSize;
+    // Layout sizes, so a tick still settling in reads at its size.
+    const size = (selector: string) => [one(selector).offsetWidth, one(selector).offsetHeight];
+    return {
+      welcome: at(".fr-hero"),
+      title: { ...at(".fr-hero h2"), font: font(".fr-hero h2") },
+      label: { ...at(".fr-part"), font: font(".fr-part :is(h2, h3)") },
+      card: at(".fr-card"),
+      row: { height: one(".fr-row").offsetHeight, name: font(".fr-name"), line: font(".fr-line") },
+      mark: size(".fr-mark"),
+    };
+  });
+
+test.describe("Where your bots live: the steps keep the list's place and size, dark", () => {
+  for (const size of SIZES.filter(({ name }) => name === "1440" || name === "800")) {
+    test.describe(`at ${size.name}`, () => {
+      test.use(contextFor(size));
+
+      test("the list, then step 2 where it was", async ({ page }) => {
+        const list = await open(page);
+        const listed = await measured(list);
+        expect(listed.title.font).toBe("24px");
+        expect(listed.label.font).toBe("14px");
+        expect(listed.row).toEqual({ height: 68, name: "17px", line: "14px" });
+        expect(listed.mark).toEqual([40, 40]);
+        expect(listed.card.width).toBe(648);
+        // Centred: the card's middle is the window's.
+        expect(Math.abs(listed.card.x + listed.card.width / 2 - size.width / 2)).toBeLessThan(1);
+        await picture(page, `where-bots-live-scale-list-dark-${size.name}.png`);
+
+        await page.getByRole("button", { name: "Use studio" }).click();
+        await machineRun(page, run("studio", "installing", "running", STEPS[1]![2]));
+        const steps = page.getByTestId("machine-run");
+        await expect(steps.getByText("Step 2 of 4")).toBeVisible();
+        const stepped = await measured(steps);
+        // Nothing moved: the welcome, its title, the label and the card are where the list had them.
+        expect(stepped.welcome).toEqual(listed.welcome);
+        expect(stepped.title).toEqual(listed.title);
+        expect(stepped.label).toEqual(listed.label);
+        expect(stepped.card).toEqual(listed.card);
+        expect(stepped.row).toEqual(listed.row);
+        expect(stepped.mark).toEqual(listed.mark);
+        // Each step is a row of the list: its title and line, and its number as large as a mark.
+        const step = steps.locator(".fr-step").first();
+        await expect(step.locator(".fr-title")).toHaveCSS("font-size", "17px");
+        await expect(step.locator(".fr-line")).toHaveCSS("font-size", "14px");
+        for (const number of await steps.locator(".fr-num").all())
+          expect(
+            await number.evaluate((element) => [element.offsetWidth, element.offsetHeight]),
+          ).toEqual(listed.mark);
+        await picture(page, `where-bots-live-scale-step-2-dark-${size.name}.png`);
+      });
+    });
+  }
+
+  test.describe("at 1440", () => {
+    test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
+
+    test("2: the running step's light, halfway across", async ({ page }) => {
+      await open(page);
+      await page.getByRole("button", { name: "Use studio" }).click();
+      await machineRun(page, run("studio", "installing", "running", STEPS[1]![2]));
+      const shown = page.getByTestId("machine-run");
+      const light = shown.locator(".fr-shim");
+      // Only the running step carries the light; the one done and the ones to come are still.
+      await expect(light).toHaveCount(1);
+      await expect(shown.locator('.fr-step[data-at="now"] .fr-shim')).toHaveText(
+        "Installing Clawtrate on studio…",
+      );
+      await expect(light).toHaveCSS("animation-name", "shimmer");
+      // In this picture only, the light stops halfway across.
+      await light.evaluate((element) => {
+        element.style.animation = "none";
+        element.style.backgroundPosition = "50% 0";
+      });
+      await picture(page, "where-bots-live-step-2-shimmer-dark-1440.png");
+      // With less motion asked for, the words are plain.
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await light.evaluate((element) => element.removeAttribute("style"));
+      await expect(light).toHaveCSS("background-image", "none");
+      await expect(light).toHaveCSS("animation-name", "none");
+    });
   });
 });
 

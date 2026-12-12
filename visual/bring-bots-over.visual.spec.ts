@@ -3,7 +3,7 @@
 // (8), choosing (3) and again later (9), bringing over (4), what came (5) and what stayed behind
 // (6), and the line where a conversation brought over ends (10). The engine's answers are the
 // test's, as its client would give them; every bot and name is made up.
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import type {
   ClawtrateState,
   EngineAgent,
@@ -873,6 +873,23 @@ test.describe("Bring your bots over, on a machine set up from the first run", ()
     await onTheMachine(page);
     await expect(shown.getByTestId("bring-found")).toContainText("Found 4 in OpenClaw on homelab");
     await expect(shown.locator('[data-variant="primary"]')).toHaveText("Bring them over");
+    // Rule 24: a card of more than one line starts level with its icon's top. The faces and Bring
+    // them over sit on the title's line, and the line under it.
+    const found = shown.getByTestId("bring-found");
+    const middle = async (target: Locator) => {
+      const { y, height } = (await target.boundingBox())!;
+      return y + height / 2;
+    };
+    const title = found.locator(".fr-name");
+    const { y: titleTop } = (await title.boundingBox())!;
+    const titleLine =
+      titleTop +
+      (await title.evaluate((element) => parseFloat(getComputedStyle(element).lineHeight))) / 2;
+    expect(Math.abs((await middle(found.locator(".bring-stack"))) - titleLine)).toBeLessThan(1);
+    expect(
+      Math.abs((await middle(found.getByRole("button", { name: "Bring them over" }))) - titleLine),
+    ).toBeLessThan(1);
+    expect((await found.locator(".fr-line").boundingBox())!.y).toBeGreaterThan(titleTop + 20);
     await picture(page, "bring-bots-over-machine-connected-dark-1440.png");
   });
 

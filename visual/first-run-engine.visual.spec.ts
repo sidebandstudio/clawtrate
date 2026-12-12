@@ -160,6 +160,34 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 test.describe("The engine's first run at 1440", () => {
   test.use(contextFor(SIZES[0]!));
 
+  test("seven agents: the list grows, and Start's row stays at the bottom of the window", async ({
+    page,
+  }) => {
+    const shown = await firstRun(page, [row("claude", "ready"), row("codex", "not-found")]);
+    // Two agents: the page fits, and Start's row sits under the card with no line above it.
+    const foot = shown.locator(".fr-foot");
+    const line = () =>
+      foot.evaluate((element) => getComputedStyle(element, "::before").borderTopColor);
+    expect(await shown.evaluate((page) => page.scrollHeight <= page.clientHeight)).toBe(true);
+    await expect.poll(line).toBe("rgba(0, 0, 0, 0)");
+    await agentRow(page, "codex").getByRole("button", { name: "Set up" }).click();
+    await agents(page, [row("claude", "ready"), row("codex", "not-found", { installing: true })]);
+    await expect(agentRow(page, "codex")).toContainText("Installing Codex…");
+    // Seven rows, as more agents would add them: one column that grows, no grid and no Show more.
+    await shown.locator("ul.fr-card").evaluate((list) => {
+      for (let index = 0; index < 5; index += 1) list.append(list.children[0]!.cloneNode(true));
+    });
+    await expect(shown.locator("ul.fr-card > .fr-agent")).toHaveCount(7);
+    await shown.evaluate((page) => page.scrollBy(0, 160));
+    expect(await shown.evaluate((page) => page.scrollTop)).toBe(160);
+    // Scrolled, Start's row is at the bottom of the window, on the page with a hairline above it.
+    const box = (await foot.boundingBox())!;
+    expect(Math.round(box.y + box.height)).toBe(900);
+    await expect(foot.getByRole("button", { name: "Start" })).toBeInViewport();
+    await expect.poll(line).not.toBe("rgba(0, 0, 0, 0)");
+    await picture(page, "seven-agents", "1440");
+  });
+
   test("looking: each row waits on its line, and Start waits", async ({ page }) => {
     const shown = await firstRun(page, [row("claude", "looking"), row("codex", "looking")]);
     await expect(shown.getByText("Looking on this Mac…")).toHaveCount(2);

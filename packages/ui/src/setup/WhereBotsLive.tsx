@@ -419,7 +419,7 @@ export function RunStopped({
             <ServerIcon />
           </Mark>
           <div className="fr-grow">
-            <h2 className="fr-name wbl-title" id={titleId} tabIndex={-1}>
+            <h2 className="fr-name wbl-title" id={titleId} tabIndex={-1} data-b-focus>
               {words.title}
               {words.info && <InfoTip id={infoId} about={words.title} />}
             </h2>
@@ -487,6 +487,9 @@ export function WhereBotsLive({
         : { at: "list" },
   );
   const setView = (next: View) => (adding && next.at === "list" ? onClose() : setShown(next));
+  // Where the list's block began on screen when a run started: the run's page starts there too, so
+  // its welcome doesn't move.
+  const [top, setTop] = useState<number | null>(null);
   // Listed once, from the person's own settings: nothing is dialled.
   useEffect(() => {
     let current = true;
@@ -501,6 +504,8 @@ export function WhereBotsLive({
   const add = (name: string) => {
     const given = name.trim();
     if (given === "") return;
+    const list = document.querySelector('[data-testid="where-bots-live"] > .fr-page');
+    if (list) setTop(Math.max(0, list.getBoundingClientRect().top));
     // The host starts none while another runs: that one is shown, not one that isn't happening.
     if (run?.status === "running" && run.name !== given)
       return setView({ at: "run", name: run.name });
@@ -546,8 +551,8 @@ export function WhereBotsLive({
           onClose={back}
           testId="machine-run"
         >
-          <div className="fr-page">
-            <div className="s-top">
+          <div className="fr-page" style={adding || top === null ? undefined : { marginTop: top }}>
+            <div className={adding ? "s-top" : "s-top wbl-back"}>
               <button
                 type="button"
                 className="button"
@@ -559,16 +564,25 @@ export function WhereBotsLive({
                 {W.back}
               </button>
             </div>
+            {/* The list's welcome, where it was, while setup runs. */}
+            {!adding && <Welcome title={W.welcome} lead={W.lead} gateway={before !== undefined} />}
             {words ? (
-              <RunStopped
-                words={words}
-                titleId="machine-run-title"
-                onAgain={() => add(shown.name)}
-              />
+              <>
+                {!adding && (
+                  <div className="fr-part">
+                    <h3>{W.part}</h3>
+                  </div>
+                )}
+                <RunStopped
+                  words={words}
+                  titleId="machine-run-title"
+                  onAgain={() => add(shown.name)}
+                />
+              </>
             ) : (
               <>
-                <div className="fr-part wbl-first">
-                  <h2 id="machine-run-title" tabIndex={-1} className="wbl-part">
+                <div className={adding ? "fr-part wbl-first" : "fr-part"}>
+                  <h2 id="machine-run-title" tabIndex={-1} className="wbl-part" data-b-focus>
                     {W.part}
                   </h2>
                 </div>
