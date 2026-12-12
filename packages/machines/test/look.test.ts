@@ -8,7 +8,6 @@ import {
   readLines,
   WINDOWS_PROBE,
 } from "../src/look.ts";
-import { shownCommands } from "../src/shown.ts";
 import { ANSWER_LIMIT_BYTES, type Answer } from "../src/transport.ts";
 import { fakeTransport, lines } from "./fake.ts";
 
@@ -235,13 +234,11 @@ describe("the script", () => {
     expect(LOOK_SCRIPT).toContain("$HOME/.clawtrate-engine/program/current/bin/clawtrate-engine");
   });
 
-  it("asks a Mac its version, and Show what runs shows it", () => {
+  it("asks a Mac its version", () => {
     expect(LOOK_SCRIPT).toContain(
       `if [ "$(uname -s)" = Darwin ]; then put macos "$(sw_vers -productVersion 2>/dev/null)"; fi`,
     );
-    expect(
-      shownCommands("connected", "box").some((line) => line.includes("sw_vers -productVersion")),
-    ).toBe(true);
+    expect(LOOK_COMMAND).toContain("sw_vers -productVersion");
   });
 });
 

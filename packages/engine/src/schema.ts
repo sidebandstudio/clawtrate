@@ -591,6 +591,14 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   },
   {
     version: 30,
+    // The task a bot's call of `message_bot` or `start_task` started, on that call's item; null
+    // for every other item.
+    sql: `
+      ALTER TABLE items ADD COLUMN started_task_id TEXT;
+    `,
+  },
+  {
+    version: 31,
     // What the device chose about its notifications, given with its push address: quiet hours,
     // the bots switched off and the tasks' own settings, as JSON; null when it gave none.
     sql: `
