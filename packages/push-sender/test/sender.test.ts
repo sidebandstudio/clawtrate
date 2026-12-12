@@ -278,21 +278,22 @@ describe("the push sender", () => {
     expect(apnsStandIn.pushed.every((each) => each.claims !== undefined)).toBe(true);
   });
 
-  it("never logs a token, an address, a name or a body", async () => {
+  it("never logs a token, an address, a brief or a body", async () => {
     const { apnsStandIn, register, push, post, lines } = await setUp();
+    const sealed = { brief: randomBytes(48).toString("base64url") };
     const address = await register({ apnsToken: TOKEN, environment: "production" });
-    await push(address, "finished", "Pip");
+    await push(address, "finished", sealed);
     apnsStandIn.answerNext(400, `${TOKEN}${address}`);
-    await push(address, "failed", "Pip");
+    await push(address, "failed", sealed);
     apnsStandIn.answerNext(500, "InternalServerError");
-    await push(address, "failed", "Pip");
+    await push(address, "failed", sealed);
     apnsStandIn.answerNext(410, "Unregistered");
-    await push(address, "question", "Pip");
+    await push(address, "question", sealed);
     await push(address);
     await post("/", "{ not json");
     expect(lines.length).toBeGreaterThan(0);
     for (const line of lines) {
-      for (const secret of [TOKEN, address, "Pip", "engine-1", "bot-1", "task-1", "{"]) {
+      for (const secret of [TOKEN, address, sealed.brief, "engine-1", "bot-1", "task-1", "{"]) {
         expect(line).not.toContain(secret);
       }
     }
