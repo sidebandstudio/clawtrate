@@ -399,6 +399,34 @@ test("F-189: checking an unanswered edit shows a conflict only when the write di
 
 // Below the engine's own limit an instruction is never cut (packages/engine-client/src/commands/
 // routines.ts, `routineOf`), so a long one is checked whole.
+test("F-189: checking an unanswered edit that another viewer partly put back shows a conflict, not the old version", async ({
+  page,
+}) => {
+  const bridge = await intercept(page);
+  const botId = await seedBot(url(), "Fescue");
+  const made = await seedRoutine(url(), { botId, name: "Fescue put back", schedule: HOURLY });
+  const name = "Fescue, my partly undone edit";
+  await openPage(page, made.name);
+  await view(page).getByRole("button", { name: "Edit", exact: true }).click();
+  await editor(page).getByLabel("Name").fill(name);
+  await editor(page).getByLabel("Instruction").fill("Please wait");
+  const held = bridge.holdCommand("updateRoutine", true);
+  await save(page).click();
+  const reply = await held;
+  // The save landed. Another viewer puts the instruction back; the name stays this save's.
+  const landed = (await readBack(made.id))!;
+  expect(landed).toMatchObject({ name, text: "Please wait" });
+  await change(landed, { text: made.text });
+  await expect(view(page).locator("h1")).toHaveText(name);
+  reply(UNANSWERED);
+  const unknown = editor(page).getByTestId("editor-unknown");
+  await unknown.getByRole("button", { name: "Check now" }).click();
+  await expect(editor(page).getByTestId("editor-changed")).toBeVisible();
+  await expect(unknown).toHaveCount(0);
+  await editor(page).getByRole("button", { name: "Cancel" }).click();
+  expect(await readBack(made.id)).toMatchObject({ name, text: made.text });
+});
+
 test("F-189: a save in doubt with a long instruction is found as saved, after a create and after an edit", async ({
   page,
 }) => {
@@ -460,25 +488,36 @@ test("F-189: an editor opened from one bot's read checks a routine the whole lis
   expect((await readBack(made.id))?.name).toBe("Ninebark renamed");
 });
 
-test("F-189: a routine deleted while its editor is open keeps the draft, and saves it as a new routine that runs when the original did", async ({
+test("F-189: a save's late answer leaves a routine deleted meanwhile as a draft, saved as a new routine that runs when the original did", async ({
   page,
 }) => {
+  const bridge = await intercept(page);
   const botId = await seedBot(url(), "Olivine");
   const made = await seedRoutine(url(), { botId, name: "Olivine original", schedule: HOURLY });
+  const name = "Olivine kept draft";
   await openPage(page, made.name);
   await view(page).getByRole("button", { name: "Edit", exact: true }).click();
-  await editor(page).getByLabel("Name").fill("Olivine kept draft");
+  await editor(page).getByLabel("Name").fill(name);
+  // The save reaches the engine; its answer is held while another viewer deletes the routine.
+  const held = bridge.holdCommand("updateRoutine", true);
+  await save(page).click();
+  const reply = await held;
   expect((await remove(made.id)).status).toBe("removed");
   await expect(editor(page).getByTestId("editor-deleted")).toBeVisible();
-  await expect(editor(page).getByLabel("Name")).toHaveValue("Olivine kept draft");
-  await editor(page).getByRole("button", { name: "Save as a new routine" }).click();
+  // The save's answer arrives late: the editor stays, with the draft and its copy offered.
+  reply();
+  await expect(editor(page).getByTestId("editor-deleted")).toBeVisible();
+  await expect(editor(page).getByLabel("Name")).toHaveValue(name);
+  const copy = editor(page).getByRole("button", { name: "Save as a new routine" });
+  await expect(copy).toBeVisible();
+  await copy.click();
   await expect(editor(page)).toHaveCount(0);
-  await expect(view(page).getByRole("heading", { name: "Olivine kept draft" })).toBeVisible();
-  const [copy] = await named(botId, "Olivine kept draft");
-  expect(copy?.id).not.toBe(made.id);
+  await expect(view(page).getByRole("heading", { name })).toBeVisible();
+  const [made2] = await named(botId, name);
+  expect(made2?.id).not.toBe(made.id);
   // The copy runs when the original did: it keeps the original's anchor.
-  expect(copy?.schedule).toEqual(made.schedule);
-  expect(copy?.nextRunAt).toBe(made.nextRunAt);
+  expect(made2?.schedule).toEqual(made.schedule);
+  expect(made2?.nextRunAt).toBe(made.nextRunAt);
   expect(await readBack(made.id)).toBeNull();
 });
 

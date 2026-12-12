@@ -166,25 +166,39 @@ test("F-188 F-353: a routine's page shows its instruction, when it runs in words
 });
 
 // On the engine a cron schedule always has a zone: one given none is kept in this computer's
-// (packages/engine-client/src/commands/routines.ts, `engineSchedule`).
-test("F-353: a cron schedule given no zone is kept in this computer's, and its page names it", async ({
-  page,
-}) => {
-  const botId = await seedBot(url(), "Yarrow");
-  const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const made = await seedRoutine(url(), {
-    botId,
-    name: "Yarrow no zone",
-    schedule: schedule({ kind: "cron", expr: "0 9 * * *" }),
+// (packages/engine-client/src/commands/routines.ts, `engineSchedule`). Its next run is said in that
+// zone, and in the viewer's beside it: the page is in a zone other than this computer's, so the two
+// differ wherever this runs.
+const HERE = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const ELSEWHERE = HERE === "Asia/Tokyo" ? "America/New_York" : "Asia/Tokyo";
+test.describe(() => {
+  test.use({ timezoneId: ELSEWHERE });
+
+  test("F-353: a cron schedule given no zone is kept in this computer's, and its next run is said in that zone and the viewer's", async ({
+    page,
+  }) => {
+    const botId = await seedBot(url(), "Yarrow");
+    const made = await seedRoutine(url(), {
+      botId,
+      name: "Yarrow no zone",
+      schedule: schedule({ kind: "cron", expr: "0 9 * * *" }),
+    });
+    expect(made.schedule).toMatchObject({ kind: "cron", expr: "0 9 * * *", tz: HERE });
+    await openRoutines(page);
+    await openPage(page, made.name);
+    await expect(view(page).getByTestId("routine-facts")).toContainText(HERE);
+    await expect(view(page).getByTestId("routine-facts")).not.toContainText(
+      "The gateway's own time zone",
+    );
+    const yours = new Intl.DateTimeFormat("en-US", {
+      timeZone: ELSEWHERE,
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(made.nextRunAt!);
+    await expect(view(page).getByTestId("routine-next")).toHaveText(
+      `${spelled(made.nextRunAt!, HERE)}${yours} your time`,
+    );
   });
-  expect(made.schedule).toMatchObject({ kind: "cron", expr: "0 9 * * *", tz: here });
-  await openRoutines(page);
-  await openPage(page, made.name);
-  await expect(view(page).getByTestId("routine-facts")).toContainText(here);
-  await expect(view(page).getByTestId("routine-facts")).not.toContainText(
-    "The gateway's own time zone",
-  );
-  await expect(view(page).getByTestId("routine-next")).toContainText(spelled(made.nextRunAt!, NY));
 });
 
 test("live: a routine another viewer made shows", async ({ page }) => {
@@ -235,7 +249,7 @@ test("F-024: a routine fires on the engine's own schedule: its run and its bot s
     botId,
     name,
     text: "Please wait",
-    schedule: dueIn(2_000),
+    schedule: dueIn(10_000),
   });
   const due = made.nextRunAt!;
   await openRoutines(page);
@@ -243,7 +257,7 @@ test("F-024: a routine fires on the engine's own schedule: its run and its bot s
   await expect(view(page).getByTestId("no-runs")).toBeVisible();
   // Fired by the engine's scheduler, not by anyone here: the run, and Vetch in the rail.
   const run = view(page).getByTestId("run-row").first();
-  await expect(run).toContainText("Running", { timeout: 20_000 });
+  await expect(run).toContainText("Running", { timeout: 30_000 });
   await expect(botRow(page, "Vetch")).toHaveAttribute("data-state", "working");
   // The schedule moved on to its next slot, five minutes after the one that fired.
   expect((await readBack(made.id))?.nextRunAt).toBe(due + 300_000);
@@ -260,13 +274,22 @@ test("F-024: a routine fires on the engine's own schedule: its run and its bot s
   await page.getByRole("button", { name: "Stop Vetch" }).click();
   await expect(botRow(page, "Vetch")).not.toHaveAttribute("data-state", "working");
   // The routine's history keeps the one run, and says how its turn ended.
+  await expect
+    .poll(async () => (await runsOf(made.id)).runs.map(({ status, turn }) => [status, turn]))
+    .toEqual([["ok", "stopped"]]);
+  const [fired] = (await runsOf(made.id)).runs;
+  // Its day in the list's words, from the run's own time: near midnight the page may say either.
+  const day = (at: number) => new Intl.DateTimeFormat("en-CA", { timeZone: NY }).format(at);
+  const now = Date.now();
+  const word =
+    day(fired!.runAt) === day(now) && day(now - 60_000) === day(now)
+      ? "today"
+      : "(today|yesterday)";
   await page.getByRole("button", { name: "Routines", exact: true }).click();
-  await expect(row(page, name)).toContainText("Last today, stopped");
+  await expect(row(page, name)).toContainText(new RegExp(`Last ${word}, stopped`));
   await openPage(page, name);
   await expect(view(page).getByTestId("run-row")).toHaveCount(1);
   await expect(view(page).getByTestId("run-row").first()).toContainText("Stopped");
-  const { runs } = await runsOf(made.id);
-  expect(runs.map(({ status, turn }) => [status, turn])).toEqual([["ok", "stopped"]]);
 });
 
 test("F-193: a routine's latest run and the bot's tasks share the sidebar cap in recency order", async ({

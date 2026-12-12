@@ -14,6 +14,8 @@ test("F-201: on the engine a bot's check-ins are its routines: Settings has no C
 }) => {
   const botId = await seedBot(URL, "Sundew");
   await page.goto(URL);
+  // ⌘, is the shell's once it is up, as ⌘N is (new-bot.spec.ts): pressed before, it's lost.
+  await expect(page.getByTestId("plus")).toBeVisible();
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "General", exact: true }).click();
