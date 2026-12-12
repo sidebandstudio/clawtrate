@@ -10691,7 +10691,6 @@ describe("the iOS app", () => {
       );
       const other = await engineTask(url, credential, fennel!, "Is the shed locked?", "Shed check");
       const line = { id: "thought-line", text: "Thought.*" };
-      const activity = { id: "run-line", text: line.text };
       const body = { id: "thought-text", text: lit(ENGINE_THOUGHT) };
       const task = { id: `task-${key}` };
       launch({ fresh: true, engine: true });
@@ -10702,23 +10701,21 @@ describe("the iOS app", () => {
         waitFor(task, 60_000),
         tap(task),
         waitFor({ text: lit(ENGINE_THOUGHT_REPLY) }, 120_000),
-        scrollTo(activity, "UP"),
-        notSee(line),
+        scrollTo(line, "UP"),
         still,
         notSee({ id: "thought-text" }),
         notSee({ id: "thought-raw-toggle" }),
       ]);
+      // A run that only thought has one line: its thought's own.
       const closed = await layout();
-      expect(closed.get("run-line")).toHaveLength(1);
+      expect(closed.get("thought-line")).toHaveLength(1);
       expect(closed.get("turn-bot")).toHaveLength(1);
-      expect(closed.get("run-line")![0]!.y2).toBeLessThanOrEqual(
+      expect(closed.get("thought-line")![0]!.y2).toBeLessThanOrEqual(
         closed.get("turn-bot")![0]!.y1 + 1,
       );
-      for (const id of ["action-line", "thought-line"]) expect(closed.has(id), id).toBe(false);
+      for (const id of ["action-line", "run-line"]) expect(closed.has(id), id).toBe(false);
       await shoot("engine-thought-closed");
       await steps("engine-thought-open", [
-        tap(activity),
-        waitFor(line),
         tap(line),
         waitFor(body),
         see({ id: "thought-raw-toggle" }),

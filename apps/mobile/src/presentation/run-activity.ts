@@ -406,6 +406,16 @@ export function withRunActivity(
           ? actionWords.thoughtFor(ms === null ? null : actionWords.durationWords(ms))
           : "");
     if (!row.text && row.details.length === 0) continue;
+    // A finished run that only thought would say "Thought" above its own Thought line.
+    if (
+      !row.running &&
+      !row.finished &&
+      thoughts.length > 0 &&
+      thoughts.length === row.details.length
+    ) {
+      visible.push(...details);
+      continue;
+    }
     // The disclosure precedes both the details at its anchor and the row at that position.
     visible.push({ row, at: at - 0.75 });
     if (isOpen(row.id)) {
