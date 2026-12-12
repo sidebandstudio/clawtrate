@@ -673,7 +673,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     reload(taskId) {
       if (!follows.has(taskId)) return;
       records.delete(taskId);
-      setTranscript(taskId, loadingTranscript(taskId));
+      // Loading again, with what is on its way still shown.
+      show(taskId);
       if (ready) send(followFrame(taskId));
     },
     async loadEarlier(taskId) {

@@ -461,6 +461,10 @@ describe("a message on its way", () => {
     });
     expect(loading.status).toBe("loading");
     expect(going(loading)).toMatchObject([{ text: "Next", mode: "new" }]);
+    // Read again whole, it stays shown while it loads.
+    other.client.reload(key);
+    expect(other.client.state.transcripts[key]?.status).toBe("loading");
+    expect(going(other.client.state.transcripts[key])).toHaveLength(1);
 
     other.hold.when = null;
     for (const each of other.hold.frames.splice(0)) each.deliver();
