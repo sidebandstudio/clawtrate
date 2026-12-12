@@ -9647,6 +9647,8 @@ describe("the iOS app", () => {
       await steps("engine-action-hold", [
         { longPressOn: { id: "action-line", text: read } },
         waitFor("Copy result", 10_000),
+        // Readable doesn't repeat the command the line shows; the sheet copies it (#2428).
+        see("Copy command"),
       ]);
       await shoot("engine-action-hold");
       await steps("engine-action-copied", [
