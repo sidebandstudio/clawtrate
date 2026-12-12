@@ -180,7 +180,14 @@ const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "")
 export const command = (event: { metaKey: boolean; ctrlKey: boolean }) =>
   isMac() ? event.metaKey : event.ctrlKey;
 
-export type Notice = { id: string; title: string; reason: string | null; retry?: () => void };
+export type Notice = {
+  id: string;
+  title: string;
+  reason: string | null;
+  retry?: () => void;
+  /** Said in full, wrapping where it needs to, rather than cut to one line. */
+  wrap?: true;
+};
 
 /**
  * What a Start as new task whose answer never came says, once, in the conversation it was sent
@@ -188,11 +195,13 @@ export type Notice = { id: string; title: string; reason: string | null; retry?:
  * from the error's own field (`newTaskMade`), never from its words.
  */
 export function unconfirmedNewTask(error: unknown, bot: string): Omit<Notice, "id"> {
+  // Where to check is the point of it: it is said in full, never cut.
   return {
     title: "Couldn't confirm your message was sent.",
     reason: newTaskMade(error)
       ? "Check the new task before sending again."
       : `Check ${bot}'s tasks before sending again.`,
+    wrap: true,
   };
 }
 
@@ -1494,7 +1503,13 @@ export function Composer({
   const noticeRows: ReactNode[] = [];
   for (const notice of notices) {
     noticeRows.push(
-      <div className="shelf-row" data-tone="danger" key={notice.id} role="alert">
+      <div
+        className="shelf-row"
+        data-tone="danger"
+        key={notice.id}
+        role="alert"
+        {...(notice.wrap ? { "data-wrap": "" } : {})}
+      >
         <span className="shelf-text">
           <b>{notice.title}</b> {notice.reason && <span>{notice.reason}</span>}
         </span>

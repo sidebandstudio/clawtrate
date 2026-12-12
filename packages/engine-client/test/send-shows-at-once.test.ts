@@ -724,4 +724,54 @@ describe("a message on its way", () => {
       expect(unansweredSend(error)).toBe(false);
     });
   }
+  it.each(["event", "snapshot"])(
+    "F-282: the first message confirmed by its command ID in a %s is success even if both command replies are lost",
+    async (source) => {
+      const { address } = await engine([[], []]);
+      let snapshot = false;
+      const me = await peer(address, {
+        rewrite: (frame) => {
+          if (snapshot && frame.t === "follow" && frame.stream === "task") delete frame.after;
+        },
+      });
+      const botId = await bot(me);
+      const sends = () =>
+        me.sockets.flatMap((each) => each.sent).filter((frame) => frame.kind === "message.send");
+      // Only the message's answers wait, and for the snapshot, its events until the next connection.
+      me.hold.when = (frame) =>
+        (frame.t === "result" && sends().some((sent) => sent.id === frame.id)) ||
+        (source === "snapshot" && !snapshot && frame.t === "task.events");
+      const creation = me.apply({ type: "createTask", botId, text: "First", label: null }).then(
+        (task) => ({ task, error: null }),
+        (error: unknown) => ({ task: null, error }),
+      );
+      await answerHeld(me);
+      const commandId = sends()[0]!.id;
+      const key = (sends()[0]!.payload as { taskId: string }).taskId;
+      const confirmed = () =>
+        me.client
+          .record(key)
+          ?.messages.filter(
+            (message) => message.commandId === commandId && message.role === "person",
+          ) ?? [];
+      if (source === "event") await until(me.client, () => confirmed().length === 1);
+      else expect(confirmed()).toHaveLength(0);
+      me.hold.frames = [];
+      snapshot = source === "snapshot";
+      me.sockets.at(-1)!.socket.terminate();
+      await until(me.client, (state) => state.connection.status === "reconnecting");
+      me.clock.advance(RETRY_FIRST_MS);
+      await answerHeld(me);
+      await until(me.client, () => confirmed().length === 1);
+      expect(sends().map((frame) => frame.id)).toEqual([commandId, commandId]);
+      expect(going(me.client.state.transcripts[key])).toHaveLength(0);
+      me.hold.frames = [];
+      me.sockets.at(-1)!.socket.terminate();
+      const { task, error } = await creation;
+      expect(unansweredSend(error)).toBe(false);
+      expect(newTaskMade(error)).toBe(false);
+      expect(task?.key).toBe(key);
+      expect(error).toBeNull();
+    },
+  );
 });

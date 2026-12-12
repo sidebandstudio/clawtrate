@@ -12,6 +12,7 @@ describe("a new task whose message's answer never came", () => {
     expect(unconfirmedNewTask(error, "Otto")).toEqual({
       title: TITLE,
       reason: "Check the new task before sending again.",
+      wrap: true,
     });
   });
 
@@ -20,6 +21,7 @@ describe("a new task whose message's answer never came", () => {
     expect(unconfirmedNewTask(error, "Otto")).toEqual({
       title: TITLE,
       reason: "Check Otto's tasks before sending again.",
+      wrap: true,
     });
   });
 

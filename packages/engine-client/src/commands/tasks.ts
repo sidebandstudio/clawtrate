@@ -1,7 +1,7 @@
 // The connection, tasks and chat: each command as the engine's own.
 import { unansweredSend, type QuestionAnswer } from "@clawtrate/core";
 import type { AgentRequest } from "@clawtrate/engine/wire";
-import type { EngineClient } from "../client.ts";
+import { arrivedSend, type EngineClient } from "../client.ts";
 import { OutcomeUnknownError } from "../errors.ts";
 import { NOT_CONNECTED } from "../requests.ts";
 import { ANSWER, cardId, drawnAs, optionFor } from "../fold/cards.ts";
@@ -111,8 +111,10 @@ export const TASK_COMMANDS = {
     }
     const task = await givenBack(created(() => newTask(client, botId, label)));
     if (text === "") return task;
-    // The task is made, by the engine's answer: only its message's own answer may be lost.
+    // The task is made, by the engine's answer: only its message's own answer may be lost. One
+    // whose message the task holds, by the command that sent it, started as it should.
     await send(client, task.key, text).catch((error: unknown) => {
+      if (arrivedSend(error)) return;
       throw unansweredSend(error) ? Object.assign(error as Error, { taskMade: true }) : error;
     });
     return task;

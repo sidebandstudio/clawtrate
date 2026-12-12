@@ -134,6 +134,46 @@ const notices = (page: Page) => page.locator(".composer-shelf [role=alert]");
 const START_NEW = "ControlOrMeta+Shift+Enter";
 const UNCONFIRMED = "Couldn't confirm your message was sent.";
 
+/**
+ * The notice's words as drawn: how many lines they take, and whether any of them is cut, by the
+ * text's own bounds (its words are all in the DOM even when cut): wider or taller than its box,
+ * outside the notice or the window, or under its Dismiss. Dismiss and the composer stay in view.
+ */
+async function noticeLayout(page: Page) {
+  const notice = notices(page);
+  await expect(notice.getByRole("button", { name: "Dismiss" })).toBeInViewport({ ratio: 1 });
+  await expect(field(page)).toBeInViewport();
+  return notice.evaluate((row) => {
+    const text = row.querySelector<HTMLElement>(".shelf-text")!;
+    const dismiss = row.querySelector<HTMLElement>("button[aria-label=Dismiss]")!;
+    const box = text.getBoundingClientRect();
+    const outer = row.getBoundingClientRect();
+    const close = dismiss.getBoundingClientRect();
+    const words = document.createRange();
+    words.selectNodeContents(text);
+    const drawn = words.getBoundingClientRect();
+    const inside = (
+      inner: DOMRect,
+      around: { left: number; right: number; top: number; bottom: number },
+    ) =>
+      inner.left >= around.left - 0.5 &&
+      inner.right <= around.right + 0.5 &&
+      inner.top >= around.top - 0.5 &&
+      inner.bottom <= around.bottom + 0.5;
+    const viewport = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+    return {
+      lines: Math.round(box.height / parseFloat(getComputedStyle(text).lineHeight)),
+      overflows: text.scrollWidth > text.clientWidth || text.scrollHeight > text.clientHeight,
+      inNotice: inside(box, outer) && inside(drawn, box),
+      inViewport: inside(drawn, viewport),
+      clearOfDismiss: drawn.right <= close.left + 0.5,
+    };
+  });
+}
+
+/** Whole: every word drawn, none cut, Dismiss beside it. */
+const WHOLE = { overflows: false, inNotice: true, inViewport: true, clearOfDismiss: true };
+
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`A new task whose answer never came at ${size.name}`, () => {
     test.use(contextFor(size));
@@ -171,6 +211,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(page.getByTestId("announcer")).not.toHaveText("Started as a new task");
         // Still the conversation it was sent from.
         await expect(heading).toHaveText(title!);
+        // Said in full: on one line where it fits, wrapped at phone width, never cut.
+        const layout = await noticeLayout(page);
+        expect(layout).toMatchObject(WHOLE);
+        if (size.name === "phone") expect(layout.lines).toBeGreaterThan(1);
+        else expect(layout.lines).toBe(1);
         await picture(page, `${name}-dark-${size.name}.png`);
 
         await notice.getByRole("button", { name: "Dismiss" }).click();
@@ -179,6 +224,33 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     }
   });
 }
+
+test.describe("A new task whose answer never came, for a bot with a long name, at phone", () => {
+  test.use(contextFor(SIZES.find(({ name }) => name === "phone")!));
+
+  test("F-282: the bot's name breaks inside the notice's column, and every word shows", async ({
+    page,
+  }) => {
+    const name = "Quartermaster-of-the-overnight-media-box-backups";
+    await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed`);
+    await page.evaluate((name) => {
+      const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
+      fixture.setState((state) => ({
+        ...state,
+        bots: state.bots.map((bot) => (bot.id === "otto" ? { ...bot, name } : bot)),
+      }));
+    }, name);
+    await refuse(page, "createTask", { unanswered: true });
+    await field(page).fill("Look at the printer instead");
+    await page.keyboard.press(START_NEW);
+    await expect(notices(page)).toHaveText([
+      `${UNCONFIRMED} Check ${name}'s tasks before sending again.`,
+    ]);
+    const layout = await noticeLayout(page);
+    expect(layout).toMatchObject(WHOLE);
+    expect(layout.lines).toBeGreaterThan(2);
+  });
+});
 
 test.describe("A send whose answer never came", () => {
   test.use(contextFor(SIZES[0]!));

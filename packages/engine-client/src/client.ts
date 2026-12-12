@@ -8,6 +8,7 @@ import {
   MAX_HISTORY_ITEMS,
   questionPending,
   randomId,
+  unansweredSend,
   type ClawtrateState,
   type ConnectionSettings,
   type ConnectOptions,
@@ -169,6 +170,14 @@ export interface EngineClient extends HostClient {
 
 /** Sent, in the chat or still on its way: never given back (`unansweredSend`). */
 const markUnanswered = (error: unknown) => Object.assign(error as Error, { unanswered: true });
+
+/**
+ * A send whose answer never came, though its task's record holds the engine's own message for it,
+ * by the command that sent it or the id its answer made (`sending`): it is confirmed. This
+ * client's own fact; it never crosses a bridge.
+ */
+export const arrivedSend = (error: unknown) =>
+  unansweredSend(error) && (error as { arrived?: unknown }).arrived === true;
 
 export function createEngineClient(options: EngineClientOptions): EngineClient {
   const { open, clock = SYSTEM_CLOCK, reconnect = true, fileLimits = null } = options;
@@ -644,7 +653,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       show(taskId);
       return send({ id }).catch((error: unknown) => {
         // The engine's own message is in the chat: nothing is given back.
-        if (going.arrived) throw markUnanswered(error);
+        if (going.arrived) throw Object.assign(markUnanswered(error), { arrived: true });
         const kept = sendings.get(id) === going;
         // It went, and its answer was lost: it stays, and the engine's own message replaces it.
         if (kept && went.sends > 0 && error instanceof OutcomeUnknownError) {
