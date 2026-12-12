@@ -1227,6 +1227,22 @@ export function engineBotSettings(url: string, credential: string, botId: string
   });
 }
 
+/** The task's own model, effort and fast mode as the engine keeps them, each null for its bot's. */
+export function engineTaskSettings(url: string, credential: string, botId: string, key: string) {
+  return asOwner(url, credential, (client) =>
+    settled(client, "the task", (state) => {
+      const task = state.tasksByBot[botId]?.find((each) => each.key === key);
+      return (
+        task && {
+          model: task.modelOverride ?? null,
+          effort: task.effort ?? null,
+          fast: task.fast?.from === "task" ? (task.fast.own ?? null) : null,
+        }
+      );
+    }),
+  );
+}
+
 /**
  * Where the task is as the engine keeps it: among its bot's tasks with its title, status and unread
  * mark, archived with its title, or gone.
