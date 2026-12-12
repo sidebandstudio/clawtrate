@@ -1,5 +1,6 @@
 // A command's line names its program once (#2470): "Ran cat AGENTS.md", on the card and in its
-// accessible name, while Readable, Raw and Copy keep the whole command. Every text is invented.
+// accessible name, while the line's `command`, Raw and Copy keep the whole command. Every text is
+// invented.
 
 import { lineOf, readableOf, type ActionCall } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
@@ -67,9 +68,11 @@ describe("a command's line names its program once", () => {
     ).not.toMatch(/cat/);
   });
 
-  it("Readable, Raw and Copy keep the whole command", () => {
+  it("the line keeps the whole command for Copy, Readable doesn't say it again, and Raw has it", () => {
     const c = ran("cat AGENTS.md");
-    expect(readableOf(c).rows.find((r) => r.label === "Command")?.value).toBe("cat AGENTS.md");
+    expect(lineOf(c).command).toBe("cat AGENTS.md");
+    // The line shows it, so Readable doesn't repeat it (#2428).
+    expect(readableOf(c).rows.map((r) => r.label)).not.toContain("Command");
     const raw = rawContentOf(c, {
       sessionKey: "agent:otto:notes",
       stepOf: () => undefined,

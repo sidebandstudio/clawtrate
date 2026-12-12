@@ -31,6 +31,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type MouseEvent,
   type ReactNode,
 } from "react";
 import {
@@ -190,7 +191,7 @@ function LineSummary({
   title: string;
 }) {
   return (
-    <summary aria-label={spoken} title={title}>
+    <summary aria-label={spoken} title={title} onClick={keepWhenSelecting}>
       <span className="action-sentence">
         <span className="action-verb">{verb}</span>{" "}
         <span className="action-what">
@@ -426,6 +427,16 @@ const ROW_STATUS: Record<string, string> = {
   unknown: "skipped",
 };
 
+/**
+ * A drag that selects a line's text (an opened command, which Readable doesn't repeat) copies it;
+ * the click that ends it doesn't close the card or row.
+ */
+function keepWhenSelecting(event: MouseEvent<HTMLElement>) {
+  const selected = window.getSelection();
+  if (selected && !selected.isCollapsed && event.currentTarget.contains(selected.anchorNode))
+    event.preventDefault();
+}
+
 /** A row inside an opened fold: the action in the singular (7.4). */
 function FoldRow({ member, revision }: { member: FeedMember; revision: number }) {
   const env = useActionEnv();
@@ -440,10 +451,11 @@ function FoldRow({ member, revision }: { member: FeedMember; revision: number })
       data-call={call.id}
       id={actionDomId(call.id)}
       data-status={ROW_STATUS[line.outcome] ?? "done"}
+      data-command={line.command !== undefined ? "" : undefined}
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary aria-label={line.spoken} title={line.title}>
+      <summary aria-label={line.spoken} title={line.title} onClick={keepWhenSelecting}>
         <span className="step-node">
           {working ? <Glyph state="working" /> : <KindIcon icon={line.icon} />}
         </span>
