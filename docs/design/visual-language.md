@@ -405,7 +405,7 @@ No bar. Three things float over the top of the transcript in a 56 px band:
 
 ### The task's name
 
-The first line of every transcript is the task's title in full (14/500, centred, balanced over up to two lines). It is where the task is named on the phone, where the pill has no room for it. It is the conversation's heading: an `h1`, the only one on the screen, as the shell's title is today.
+The first line of every transcript is the task's title in full (14/500, centred, balanced over up to two lines). It is where the task is named on the phone, where the pill has no room for it; the iPhone app names it in the chat's header instead (section 12). It is the conversation's heading: an `h1`, the only one on the screen, as the shell's title is today.
 
 ### Messages
 
@@ -582,7 +582,7 @@ The shell stays mounted with its cached content when the connection drops. One c
 | A bot's task list | The bot's avatar and name, its task rows at touch sizes (title, time, mark), and "New task" | Home                |
 | A task's chat     | The conversation                                                                            | The bot's task list |
 
-Tapping a bot opens its task list, tapping a task opens its chat, Back returns to the task list, and Back again returns to Home. This holds for every bot, whatever its number of tasks. The narrow desktop window keeps the single unfolding list described above, because there the rail and its tasks are one pane.
+Tapping a bot opens its task list, tapping a task opens its chat, Back returns to the task list, and Back again returns to Home. This holds for every bot, whatever its number of tasks. A task's chat opens at its end, so the task's name sits in the header under the bot's pill, where it stays in view, and not at the start of the transcript. The bot's main conversation has no name of its own there. The narrow desktop window keeps the single unfolding list described above, because there the rail and its tasks are one pane.
 
 **iPhone Duo.** Folded, the outer display shows the three screens as above. Unfolded, the inner display shows two panes from the same route: the list (Home, or the bot's task list once a bot is open) and the chat. With the fold upright, each fills its side of the fold; with the fold across the screen, the list is a column of 280 to 360 points and a hairline divides it from the chat. With no task open, the chat pane says "No chat open". The open task's row has the selected background. Back in the chat closes it, and Back in the list returns to Home. Folding shows the open chat alone, with Back to the bot's tasks.
 

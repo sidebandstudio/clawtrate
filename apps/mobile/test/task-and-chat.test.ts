@@ -550,11 +550,14 @@ it.each([true, false])(
   },
 );
 
-it("F-694: a task that isn't its bot's main conversation opens at its latest message", async () => {
+it("F-694: a task that isn't its bot's main conversation opens at its latest message, its name in view", async () => {
   const { client } = await phone();
   try {
-    expect(client.state.tasksByBot.otto!.find((task) => task.key === KEY)!.isMain).not.toBe(true);
+    const task = client.state.tasksByBot.otto!.find((each) => each.key === KEY)!;
+    expect(task.isMain).not.toBe(true);
     const drawn = await draw(client);
+    // The transcript's start scrolls away, so the task is named in the header, which stays.
+    expect(one(drawn, "task-line").props.children).toBe(task.title);
     const transcript = () => one(drawn, "transcript");
     scroll.scrollToEnd.mockClear();
     await act(async () => {
@@ -576,7 +579,7 @@ describe("#2284: a task with history before its latest page", () => {
       item.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join(""),
     );
 
-  it("reads it with the top in view, says so meanwhile, and keeps the reader as far from the end", async () => {
+  it("reads it once the reader reaches the top, says so meanwhile, and keeps the reader as far from the end", async () => {
     const page = Promise.withResolvers<void>();
     const { client, gateway } = await phone({ earlier: page.promise });
     try {
@@ -585,7 +588,7 @@ describe("#2284: a task with history before its latest page", () => {
       expect(all(drawn, "earlier-note")).toHaveLength(0);
       const transcript = () => one(drawn, "transcript");
       scroll.scrollTo.mockClear();
-      // The task opens at its end; the reader drags to the top, and the page before is read by itself.
+      // The task opens at its end, far from its top; the reader drags up to it, and the page before is read.
       await act(async () => {
         transcript().props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
         transcript().props.onContentSizeChange(390, 1540);
@@ -612,6 +615,31 @@ describe("#2284: a task with history before its latest page", () => {
       // Nothing is before it now: no line, and no read again.
       expect(client.state.transcripts[KEY]!.hasMore).toBe(false);
       expect(all(drawn, "earlier-note")).toHaveLength(0);
+      expect(history(gateway)).toHaveLength(1);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("reads it with no scroll when the end the task opens at is near the top", async () => {
+    const page = Promise.withResolvers<void>();
+    const { client, gateway } = await phone({ earlier: page.promise });
+    try {
+      const drawn = await draw(client);
+      const transcript = () => one(drawn, "transcript");
+      // A first page a little taller than the chat: at its end, the top is within reach.
+      await act(async () => {
+        transcript().props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
+        transcript().props.onContentSizeChange(390, 900);
+      });
+      expect(history(gateway)).toHaveLength(1);
+      expect(one(drawn, "earlier-loading").props.children).toBe("Loading earlier messages…");
+      page.resolve();
+      await settle(() => said(client)[0] === "Pack the tent");
+      scroll.scrollToEnd.mockClear();
+      await act(async () => transcript().props.onContentSizeChange(390, 1160));
+      // The reader never left the end, so the page above leaves them there.
+      expect(scroll.scrollToEnd).toHaveBeenLastCalledWith({ animated: false });
       expect(history(gateway)).toHaveLength(1);
     } finally {
       client.stop();

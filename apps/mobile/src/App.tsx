@@ -862,7 +862,7 @@ function Screens({
         />
       </SwipeBack>
     ) : show.chat === "task" && (shown.name === "task" || shown.name === "new") && bot && task ? (
-      // Keyed by task: another task beside the list opens at its own start, while
+      // Keyed by task: another task beside the list opens at its own end, while
       // folding or unfolding with the same task keeps its view.
       <Chat
         key={task.key}
@@ -872,7 +872,7 @@ function Screens({
         syncPhase={taskSync.has(task.key) ? "dropped" : "none"}
         now={now}
         duo={shape?.hasHinge === true}
-        // The message Search opened it at is that visit's only: the next opens at the start.
+        // The message Search opened it at is that visit's only: the next opens at the end.
         onBack={onChatBack}
         backSwipe={backSwipe}
         onRead={onRead}

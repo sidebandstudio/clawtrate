@@ -82,6 +82,7 @@ export function ChatHeader({
   onProfile,
   more,
   sidebar,
+  task,
 }: {
   bot: Bot;
   pose: AvatarState;
@@ -97,6 +98,8 @@ export function ChatHeader({
   onProfile?: (() => void) | undefined;
   more?: Omit<ComponentProps<typeof ChatMenuButton>, "style" | "tint">;
   sidebar?: { hidden: boolean; toggle: (after: () => void) => void } | undefined;
+  /** The task's name, kept in view under the bot's; none in the bot's main conversation. */
+  task?: string | undefined;
 }) {
   const { c, scheme } = useTheme();
   const { redact } = useRuntime();
@@ -224,6 +227,19 @@ export function ChatHeader({
           {redact(bot.name)}
         </Txt>
       </Pressable>
+      {task !== undefined && (
+        <Txt
+          testID="task-line"
+          accessibilityRole="header"
+          size={S["text-base"]}
+          weight="medium"
+          numberOfLines={compact ? 1 : 2}
+          maxFontSizeMultiplier={HEADER_FONT_SCALE_LIMIT}
+          style={{ textAlign: "center", marginTop: S["space-2"] }}
+        >
+          {redact(task)}
+        </Txt>
+      )}
       {!vertical && more && (
         <ChatMenuButton
           {...more}
