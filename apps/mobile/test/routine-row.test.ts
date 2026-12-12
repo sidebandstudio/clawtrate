@@ -157,6 +157,25 @@ describe("a routine's message on the engine, on iPhone (#2474)", () => {
     );
   });
 
+  it("says Queued, with the queued mark and no note, while its turn waits behind one that runs, also when the connection is lost (#2476)", () => {
+    const transcript = folded([
+      sent("mine", "u1", 1, "Plan the beds."),
+      began("u1"),
+      sent("m2", "u2", 2, INSTRUCTION, "daily"),
+    ]);
+    const row = rowsOf(transcript).find((each) => each.kind === "received");
+    expect(row).toMatchObject({ itemId: "m2", routine: true, runId: "u2" });
+    const item = transcript.items.find((each) => each.id === "m2")!;
+    const run = transcript.runs.find((each) => each.id === "u2");
+    for (const lost of [false, true]) {
+      expect(routineView(item, run, { ...ENV, lost })).toMatchObject({
+        state: { mark: "queued", word: "Queued" },
+        spoken: `Routine: ${INSTRUCTION} Queued.`,
+        back: null,
+      });
+    }
+  });
+
   it("offers no Try again on a turn it started that failed: that would send it as the person's", () => {
     const failed = (checkInId?: string) => {
       const transcript = folded([
