@@ -228,6 +228,39 @@ describe("New bot on the engine", () => {
     expect(create(chosen)).toContain("disabled");
   });
 
+  it("F-034: reopens a draft kept on Connect an account at its Account step, the draft kept", () => {
+    remember("new-bot", {
+      draft: {
+        name: "Ada",
+        job: "Keeps my reading list.",
+        picture: null,
+        account: null,
+        model: null,
+        effort: null,
+      },
+      step: "connect",
+    });
+    const accounts = accountsOf([]);
+    const connection = connectionOf(true);
+    const html = renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge: bridgeOf({ ...initialState, accounts, connection }),
+        children: createElement(NewBot, {
+          accounts,
+          bots: [],
+          connection,
+          info: { readOnly: false } as never,
+          onClose: () => {},
+          onCreated: () => {},
+        }),
+      }),
+    ).replaceAll("&#x27;", "'");
+    expect(html).toContain(">Account</h2>");
+    expect(html).toContain("Choose the account Ada runs on.");
+    expect(html).toContain("To run Ada, set up Claude Code or Codex on this Mac.");
+    expect(html).not.toContain("Connect an account");
+  });
+
   it("shows each account's title and line, why one can't answer, and the model as words", () => {
     const html = draw({ engine: true, chosen: "codex:codex" });
     expect(radios(html)).toEqual([

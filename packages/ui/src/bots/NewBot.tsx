@@ -48,6 +48,7 @@ import {
   removalPendingLine,
 } from "./delete-words.ts";
 import { recall, remember } from "./memory.ts";
+import { requestAgentsPage } from "../setup/agents-page.ts";
 import {
   createFirstAndStarters,
   createLabel,
@@ -163,6 +164,7 @@ export function NewBot({
   onClose,
   onDeleteBot = null,
   onCreated,
+  canSetUp = false,
 }: {
   accounts: AccountsState;
   bots: readonly Bot[];
@@ -174,6 +176,8 @@ export function NewBot({
   onDeleteBot?: ((bot: { id: string; name: string; isDefault: boolean }) => void) | null;
   /** `setup`: the first message for a bot made here, to send in its main conversation, or say isn't sent. */
   onCreated: (botId: string, taskKey?: string, setup?: SetupAsk) => void;
+  /** On the engine, whether this person may set its agents up: Set up where no account is. */
+  canSetUp?: boolean;
 }) {
   const bridge = useBridge();
   const [draft, setDraftState] = useState<Draft>(() =>
@@ -182,11 +186,13 @@ export function NewBot({
       : { ...freshDraft(), ...recall<Kept>(KEPT)?.draft },
   );
   // A kept draft without a job (from an earlier build) starts where the job is asked.
-  const [step, setStepState] = useState<"look" | "account" | "connect">(() =>
+  const [stepState, setStepState] = useState<"look" | "account" | "connect">(() =>
     first || jobGiven(recall<Kept>(KEPT)?.draft.job ?? "")
       ? (recall<Kept>(KEPT)?.step ?? "look")
       : "look",
   );
+  // The engine has no Connect page: a draft kept there is on Account.
+  const step = connection.engine && stepState === "connect" ? "account" : stepState;
   const [jobMissing, setJobMissing] = useState(false);
   // On the engine, its refusal of Create, said under the name until the name is edited.
   const [nameRefused, setNameRefused] = useState<string | null>(null);
@@ -1795,7 +1801,11 @@ export function NewBot({
     // On the engine, why Create is off for want of an account that can answer.
     const chosenAccount = shared.find((each) => each.id === draft.account) ?? null;
     const engineLine =
-      engine && !loading && !failed && (draft.account === null || chosenAccount !== null)
+      engine &&
+      !loading &&
+      !failed &&
+      shared.length > 0 &&
+      (draft.account === null || chosenAccount !== null)
         ? engineCreateLine(
             chosenAccount,
             shared.some((each) => engineState(each, engine.computer) === null),
@@ -1816,8 +1826,28 @@ export function NewBot({
           </span>
         )}
         {!found && <h4>No accounts yet</h4>}
-        {!found && <p>Sign in with a subscription you already have, and {name} runs on it.</p>}
-        {admin && (
+        {!found && (
+          <p>
+            {engine
+              ? `To run ${name}, set up Claude Code or Codex on ${engine.computer}.`
+              : `Sign in with a subscription you already have, and ${name} runs on it.`}
+          </p>
+        )}
+        {engine && canSetUp && (
+          <div style={{ marginTop: 12 }}>
+            <button
+              type="button"
+              className="button"
+              data-variant="primary"
+              onClick={() => {
+                if (requestAgentsPage(null, "new-bot")) onClose();
+              }}
+            >
+              Set up
+            </button>
+          </div>
+        )}
+        {!engine && admin && (
           <div style={found ? undefined : { marginTop: 12 }}>
             <button
               type="button"

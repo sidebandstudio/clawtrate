@@ -76,11 +76,10 @@
     - button "Close"
   - paragraph: Choose the account Viral runs on.
   - heading "No accounts yet" [level=4]
-  - paragraph: Sign in with a subscription you already have, and Viral runs on it.
-  - button "Connect an account"
+  - paragraph: To run Viral, set up Claude Code or Codex on this Mac.
+  - button "Set up"
   - radiogroup "Accounts"
   - contentinfo:
     - button "Create and set up" [disabled]
-    - status: Neither Claude Code nor Codex is ready on this Mac yet.
   - status
 - status
