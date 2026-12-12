@@ -17,38 +17,25 @@ import type { SetupLookChoice } from "../web-host/setup-look.ts";
 export type DesktopStartup = {
   /** The data folder to use instead of the ordinary one, set before the single-instance lock. */
   userData: string | null;
-  devGateway: DevGatewayConnection | null;
-  autoConnectDev: boolean;
-  resume: boolean;
 };
 
 export function desktopStartup(
   launch: SetupLaunch,
   options: {
-    packaged: boolean;
-    /** The development gateway, read only for a development build that isn't sandboxed. */
-    devConnection: () => DevGatewayConnection | null;
-    autoConnectDev: () => boolean;
     /** The data folder the launch itself named (`--user-data-dir`), kept when setup is unavailable. */
     launchData: () => string | null;
     /** A fresh private temporary folder, when an isolated launch named none. */
     privateData: () => string;
   },
 ): DesktopStartup {
-  const sealed = { devGateway: null, autoConnectDev: false, resume: false } as const;
   switch (launch.kind) {
     case "sandbox":
-      return { userData: launch.sandbox.appData, ...sealed };
+      return { userData: launch.sandbox.appData };
     case "refused":
     case "windows":
-      return { userData: options.launchData() ?? options.privateData(), ...sealed };
+      return { userData: options.launchData() ?? options.privateData() };
     case "production":
-      return {
-        userData: null,
-        devGateway: options.packaged ? null : options.devConnection(),
-        autoConnectDev: !options.packaged && options.autoConnectDev(),
-        resume: true,
-      };
+      return { userData: null };
   }
 }
 

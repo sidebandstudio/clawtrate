@@ -913,6 +913,11 @@ export function engineBots(
   });
 }
 
+/** The engine's id, as it stamps its links and its owner's commands. */
+export function engineIdOf(url: string, credential: string) {
+  return asOwner(url, credential, async (client) => client.state.connection.gatewayId!);
+}
+
 /** Removes the bots of these names, as `engineBots` frees a name: a check leaves none it made. */
 export function engineRemoveBots(url: string, credential: string, names: readonly string[]) {
   return asOwner(url, credential, async (client, session) => {
@@ -1008,6 +1013,27 @@ export function engineRoutine(url: string, credential: string, checkInId: string
     const routine = (await client.read("checkin.get", { checkInId })) as { enabled: boolean };
     const page = await client.read("checkin.runs", { checkInId, limit: 20 });
     return { routine, runs: (page as { runs: EngineRoutineRun[] }).runs };
+  });
+}
+
+/**
+ * The task's messages as the engine records them, once its history is read: whose each is (its
+ * role, the routine that sent it, the bot that sent it) and its words.
+ */
+export function engineMessages(url: string, credential: string, key: string) {
+  return asOwner(url, credential, async (client, session) => {
+    await session.apply({ type: "openSession", key });
+    await settled(
+      client,
+      "the task's history",
+      (state) => state.transcripts[key]?.status === "ready",
+    );
+    return (client.record(key)?.messages ?? []).map((message) => ({
+      role: message.role,
+      checkInId: message.checkInId,
+      fromBot: message.fromBot,
+      text: message.text,
+    }));
   });
 }
 

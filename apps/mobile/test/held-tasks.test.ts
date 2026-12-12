@@ -5,7 +5,8 @@
 // system's sheet and its alert are lists of what was asked of them, and a hold is the press-in
 // and the long press iOS reports for it, and a swipe is what React Native's responder hears.
 // Beside the list, the chat's real read of the open task (`useGatewayRead`), as on iPhone Duo
-// unfolded; or, in its place, the list of every bot the open Duo shows beside a chat.
+// unfolded; or, in its place, the list of every bot the open Duo shows beside a chat. Rename is in
+// engine-held-tasks.test.ts, on the engine.
 
 import {
   ACTIVE_RUN_MESSAGE,
@@ -625,131 +626,6 @@ describe("touching and holding a task on iPhone", () => {
       target.props.onLongPress({ nativeEvent: {} });
     });
     expect(native.sheets).toEqual([]);
-    client.stop();
-  });
-});
-
-describe("Rename (F-056)", () => {
-  it("F-056: opens a sheet with the title in the field, focused and selected; Save shows the new name at once and the gateway gets it", async () => {
-    const { client, gateway } = await phone();
-    const reply = deferred<unknown>();
-    const patch = gateway.handlers["sessions.patch"]!;
-    gateway.handlers["sessions.patch"] = (params) => reply.promise.then(() => patch(params));
-    const drawn = await draw(client);
-    await choose((await hold(drawn, DISK))!, "Rename");
-    expect(one(drawn, "rename-field").props).toMatchObject({
-      value: "Disk space",
-      autoFocus: true,
-      selectTextOnFocus: true,
-      maxLength: 512,
-    });
-    for (const id of ["rename-save", "rename-cancel"])
-      expect(Object.assign({}, ...one(drawn, id).props.style({ pressed: false })).minHeight).toBe(
-        44,
-      );
-    await act(async () => one(drawn, "rename-field").props.onChangeText("  Disk\n check "));
-    await press(one(drawn, "rename-save"));
-    // At once, before the gateway answers, and the sheet is gone.
-    expect(all(drawn, "rename-sheet")).toHaveLength(0);
-    expect(titleOf(drawn, DISK)).toBe("Disk check");
-    expect(row(drawn, DISK).props.accessibilityLabel).toBe(`Disk check, ${timeOf(drawn, DISK)}`);
-    reply.resolve(null);
-    await settle(
-      () => client.state.tasksByBot.otto?.find((t) => t.key === DISK)?.title === "Disk check",
-    );
-    expect(gateway.calls("sessions.patch")).toEqual([{ key: DISK, label: "Disk check" }]);
-    expect(titleOf(drawn, DISK)).toBe("Disk check");
-    expect(native.announced).toContain("Renamed to Disk check.");
-    client.stop();
-  });
-
-  it("F-056: refused, the old name comes back with the gateway's words, scrubbed of a credential", async () => {
-    const { client } = await phone();
-    const drawn = await draw(client);
-    await choose((await hold(drawn, DISK))!, "Rename");
-    await act(async () => one(drawn, "rename-field").props.onChangeText("Backups"));
-    await press(one(drawn, "rename-save"));
-    await settle(() => all(drawn, "task-notice-text").length === 1);
-    expect(titleOf(drawn, DISK)).toBe("Disk space");
-    expect(notice(drawn)).toBe(
-      'Couldn\'t rename Disk space. Another task of this bot is already called "Backups".',
-    );
-
-    // The gateway's words carry this device's token: it is not shown.
-    const leaky = await draw(client, {
-      refuse: (command) =>
-        command.type === "renameTask" ? new Error(`rejected for ${SECRET}`) : null,
-    });
-    await choose((await hold(leaky, DISK))!, "Rename");
-    await act(async () => one(leaky, "rename-field").props.onChangeText("Disk check"));
-    await press(one(leaky, "rename-save"));
-    await settle(() => all(leaky, "task-notice-text").length === 1);
-    expect(titleOf(leaky, DISK)).toBe("Disk space");
-    expect(notice(leaky)).toBe(`Couldn't rename Disk space. rejected for ${REDACTED}`);
-    client.stop();
-  });
-
-  it("F-056: a rename sent while an earlier one is on its way keeps its name when the earlier one is refused", async () => {
-    const { client, gateway } = await phone();
-    const first = deferred<void>();
-    const second = deferred<void>();
-    const patch = gateway.handlers["sessions.patch"]!;
-    let patches = 0;
-    gateway.handlers["sessions.patch"] = (params) => {
-      patches += 1;
-      if (patches === 1)
-        return first.promise.then(() => {
-          throw new GatewayError({ code: "INVALID_REQUEST", message: "refused just now" });
-        });
-      return second.promise.then(() => patch(params));
-    };
-    const drawn = await draw(client);
-    const rename = async (label: string) => {
-      await choose((await hold(drawn, DISK))!, "Rename");
-      await act(async () => one(drawn, "rename-field").props.onChangeText(label));
-      await press(one(drawn, "rename-save"));
-    };
-    await rename("Disk check");
-    await settle(() => patches === 1);
-    await rename("Disk report");
-    expect(titleOf(drawn, DISK)).toBe("Disk report");
-    // The first is refused: the second, still on its way, keeps its name.
-    first.resolve();
-    await settle(() => native.announced.some((words) => words.startsWith("Couldn't rename")));
-    expect(notice(drawn)).toBe("Couldn't rename Disk space. refused just now");
-    expect(titleOf(drawn, DISK)).toBe("Disk report");
-    second.resolve();
-    await settle(
-      () => client.state.tasksByBot.otto?.find((t) => t.key === DISK)?.title === "Disk report",
-    );
-    expect(titleOf(drawn, DISK)).toBe("Disk report");
-    client.stop();
-  });
-
-  it("an empty name says so and sends nothing; the same name, or Cancel, closes it and sends nothing", async () => {
-    const { client, gateway } = await phone();
-    const drawn = await draw(client);
-    await choose((await hold(drawn, DISK))!, "Rename");
-    await act(async () => one(drawn, "rename-field").props.onChangeText("   "));
-    await press(one(drawn, "rename-save"));
-    expect(textOf(one(drawn, "rename-error"))).toBe("Name is empty.");
-    await act(async () => one(drawn, "rename-field").props.onChangeText("Disk space "));
-    await press(one(drawn, "rename-save"));
-    expect(all(drawn, "rename-sheet")).toHaveLength(0);
-    await choose((await hold(drawn, DISK))!, "Rename");
-    await press(one(drawn, "rename-cancel"));
-    expect(all(drawn, "rename-sheet")).toHaveLength(0);
-    expect(gateway.calls("sessions.patch")).toEqual([]);
-    client.stop();
-  });
-
-  it("F-056: a rename made elsewhere shows live", async () => {
-    const { client, gateway, rows } = await phone();
-    const drawn = await draw(client);
-    const renamed = { ...rows.get(DISK)!, label: "Renamed on the desktop", updatedAt: 30 };
-    rows.set(DISK, renamed);
-    gateway.emit("sessions.changed", { ...renamed, sessionKey: DISK });
-    await settle(() => titleOf(drawn, DISK) === "Renamed on the desktop");
     client.stop();
   });
 });

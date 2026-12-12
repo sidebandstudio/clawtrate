@@ -1,8 +1,8 @@
 // The keyboard takes the app's appearance in every field that opens one, and follows it when the
-// appearance changes while the field is open: the composer's field and a question card's own
-// answer in a task's chat, and the address screen's two fields. Rendered over the real core
-// client and bridge session against the in-memory gateway, as questions-with-actions.test.ts
-// draws the chat; the appearance is the theme's scheme (`themeFor`).
+// appearance changes while the field is open: here the address screen's two fields and the setup
+// code's, rendered over the real core client and bridge session against the in-memory gateway;
+// the appearance is the theme's scheme (`themeFor`). The composer's field and a question card's
+// own answer in a task's chat are in engine-question-chat.test.ts, on the engine.
 
 import {
   SETUP_PAIRING_APPEARED,
@@ -10,17 +10,11 @@ import {
   createBridgeSession,
   type ClawtrateClient,
 } from "@clawtrate/core";
-import { createElement, useSyncExternalStore, type ReactElement } from "react";
+import { createElement, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  agentEvent,
-  grantingGateway,
-  KEY,
-  openTask,
-} from "../../../packages/core/test/client-harness.ts";
-import { memoryStorage, until } from "../../../packages/core/test/fake-gateway.ts";
-import { askUserQuestionId } from "../../../packages/core/src/action-feed.ts";
+import { openTask } from "../../../packages/core/test/client-harness.ts";
+import { memoryStorage } from "../../../packages/core/test/fake-gateway.ts";
 import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
@@ -28,7 +22,6 @@ import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts } from "../src/drafts.ts";
 import { createQuestionDrafts } from "../src/question-drafts.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
-import { Chat } from "../src/screens/Chat.tsx";
 import { Address, Setup, SetupCodeEntry, Welcome } from "../src/screens/Connect.tsx";
 import { SETUP_CODE_WORDS } from "../src/presentation/connect-words.ts";
 import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
@@ -88,58 +81,6 @@ vi.mock("../src/host/index.ts", () => ({
 }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
-const BOT = {
-  id: "otto",
-  name: "Otto",
-  emoji: null,
-  avatarUrl: null,
-  theme: null,
-  model: null,
-  isDefault: false,
-};
-const TASK = {
-  key: KEY,
-  botId: "otto",
-  sessionId: null,
-  title: "Saturday",
-  preview: null,
-  updatedAt: null,
-  status: "idle" as const,
-  unread: false,
-};
-const RUN = "run-q";
-const ASKED = askUserQuestionId(RUN, "call_ask");
-const RECORD = {
-  id: ASKED,
-  questions: [
-    {
-      questionId: "route",
-      header: "Route",
-      question: "Which route should I plan for Saturday?",
-      options: [{ label: "Lake loop" }, { label: "Ridge trail" }],
-      isOther: true,
-    },
-  ],
-  agentId: "otto",
-  sessionKey: KEY,
-  runId: RUN,
-  createdAtMs: 1,
-  expiresAtMs: 9_000_000_000_000,
-  status: "pending",
-};
-
-/** A task whose run asks a question with an answer of the person's own. */
-async function asked() {
-  const gateway = grantingGateway();
-  gateway.handlers["chat.history"] = () => ({ messages: [], hasMore: false });
-  gateway.handlers["question.list"] = () => ({ questions: [RECORD] });
-  const opened = await openTask({ gateway });
-  gateway.emit("agent", agentEvent(RUN, 1, "lifecycle", { phase: "start" }));
-  gateway.emit("question.requested", RECORD);
-  await until(() => opened.transcript().questions[0]?.status === "pending");
-  return opened;
-}
 
 beforeEach(() => {
   vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
@@ -219,33 +160,6 @@ const keyboards = (renderer: ReactTestRenderer, ids: string[]) =>
   );
 
 describe("the keyboard and the app's appearance", () => {
-  it("the composer's field and a question card's own answer take the appearance, and follow it while open", async () => {
-    const { client } = await asked();
-    function Live() {
-      const state = useSyncExternalStore(client.store.subscribe, client.store.get);
-      return createElement(Chat, {
-        state,
-        bot: BOT,
-        task: TASK,
-        now: 0,
-        onBack: () => {},
-        onRead: () => {},
-      });
-    }
-    const drawn = await draw(client, () => createElement(Live));
-    const ids = ["composer-field", "question-own"];
-    expect(keyboards(drawn.renderer, ids)).toEqual({
-      "composer-field": "light",
-      "question-own": "light",
-    });
-    await drawn.appearance("dark");
-    expect(keyboards(drawn.renderer, ids)).toEqual({
-      "composer-field": "dark",
-      "question-own": "dark",
-    });
-    client.stop();
-  });
-
   it("the address screen's fields take the appearance, and follow it while open", async () => {
     const { client } = await openTask();
     const drawn = await draw(client, () =>

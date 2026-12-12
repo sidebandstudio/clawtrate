@@ -108,41 +108,13 @@ describe("a sandboxed host's start", () => {
     const refused = launch(null);
     expect([sandboxed.kind, refused.kind]).toEqual(["sandbox", "refused"]);
     for (const resolved of [sandboxed, refused]) {
-      // A development gateway, an auto-connect setting and the ordinary data folder, all on offer.
-      const devConnection = vi.fn(() => ({ url: SAVED, token: "dev-token", instance: "su1-test" }));
-      const autoConnectDev = vi.fn(() => true);
       const privateData = vi.fn(() => fake.base());
-      const startup = desktopStartup(resolved, {
-        packaged: false,
-        devConnection,
-        autoConnectDev,
-        launchData: () => null,
-        privateData,
-      });
-      expect(devConnection).not.toHaveBeenCalled();
-      expect(autoConnectDev).not.toHaveBeenCalled();
-      expect(startup).toMatchObject({ devGateway: null, autoConnectDev: false, resume: false });
+      const startup = desktopStartup(resolved, { launchData: () => null, privateData });
       expect(startup.userData).toBe(
         resolved.kind === "sandbox"
           ? join(folder.root, "app-data")
           : privateData.mock.results[0]?.value,
       );
-      // And a data folder that remembers a gateway, started that way, opens nothing.
-      const dataDir = join(startup.userData!, "gateway");
-      mkdirSync(dataDir, { recursive: true });
-      writeFileSync(
-        join(dataDir, "state.json"),
-        JSON.stringify({ connection: JSON.stringify({ url: SAVED, token: null }) }),
-      );
-      const runtime = await startHostRuntime({
-        kind: "desktop",
-        displayName: "Clawtrate Test",
-        version: "0.2.0",
-        dataDir,
-        ...startup,
-      });
-      expect(runtime.client.state.connection).toMatchObject({ status: "idle", gatewayUrl: null });
-      runtime.client.stop();
     }
     // The web host's setup look: no development gateway, no ordinary data folder.
     const chosen = setupLookChoice({ "setup-look": true, "setup-sandbox": folder.file }, context);
@@ -173,26 +145,13 @@ describe("a sandboxed host's start", () => {
         context: { platform, home: "/nowhere", uid: null },
       });
       expect(launch.kind).toBe(kind);
-      const devConnection = vi.fn(() => ({ url: SAVED, token: "dev-token", instance: "su1-test" }));
       const privateData = vi.fn(() => "/fresh");
       const startup = (launchData: string | null) =>
-        desktopStartup(launch, {
-          packaged: true,
-          devConnection,
-          autoConnectDev: () => true,
-          launchData: () => launchData,
-          privateData,
-        });
+        desktopStartup(launch, { launchData: () => launchData, privateData });
       // A harness's own --user-data-dir stays the data folder, so Chromium's files land where it looks.
-      expect(startup("/harness/profile")).toEqual({
-        userData: "/harness/profile",
-        devGateway: null,
-        autoConnectDev: false,
-        resume: false,
-      });
+      expect(startup("/harness/profile")).toEqual({ userData: "/harness/profile" });
       expect(privateData).not.toHaveBeenCalled();
       expect(startup(null).userData).toBe("/fresh");
-      expect(devConnection).not.toHaveBeenCalled();
       const main = readFileSync(new URL("../src/main/index.ts", import.meta.url), "utf8");
       expect(main).toContain('launchData: () => switchValue("user-data-dir") || null,');
     },
@@ -228,7 +187,7 @@ describe("a sandboxed host's start", () => {
     20_000,
   );
 
-  it("the desktop host resolves the launch before its lock and its runtime, and resumes only a person's app", () => {
+  it("the desktop host resolves the launch before its lock and its engine", () => {
     const main = readFileSync(new URL("../src/main/index.ts", import.meta.url), "utf8");
     const resolved = main.indexOf("resolveSetupLaunch({");
     const chosen = main.indexOf("desktopStartup(SETUP,");
@@ -237,9 +196,7 @@ describe("a sandboxed host's start", () => {
     expect(resolved).toBeLessThan(chosen);
     expect(chosen).toBeLessThan(placed);
     expect(placed).toBeLessThan(main.indexOf("app.requestSingleInstanceLock()"));
-    expect(placed).toBeLessThan(main.indexOf("await startHostRuntime("));
-    expect(main).toContain("devGateway: STARTUP.devGateway,");
-    expect(main).toContain("resume: STARTUP.resume,");
+    expect(placed).toBeLessThan(main.indexOf("await startOnEngine()"));
     const web = readFileSync(new URL("../src/web-host/main.ts", import.meta.url), "utf8");
     expect(web.indexOf("setupLookChoice(values")).toBeLessThan(
       web.indexOf("webStartup(setupLook,"),
