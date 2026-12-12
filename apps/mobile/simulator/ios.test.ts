@@ -8,9 +8,11 @@
 import { randomBytes } from "node:crypto";
 import {
   appendFileSync,
+  copyFileSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -7317,8 +7319,17 @@ describe("the iOS app", () => {
           waitGone(row, 20_000),
           waitFor({ id: "task-notice-restore" }, 20_000),
           see({ id: "task-notice-text", text: "Archived Backup check." }),
-          ...(shots ? [{ takeScreenshot: join(shots, "engine-task-archived-dark") }] : []),
+          // Maestro writes it only within the flow's own output folder.
+          ...(shots ? [{ takeScreenshot: "archived-line" }] : []),
         ]);
+        if (shots) {
+          const flow = join(import.meta.dirname, "../build/maestro/engine-task-archived");
+          const taken = readdirSync(flow, { recursive: true, encoding: "utf8" }).find((file) =>
+            file.endsWith("archived-line.png"),
+          );
+          if (!taken) throw new Error(`No picture of the archive's line in ${flow}.`);
+          copyFileSync(join(flow, taken), join(shots, "engine-task-archived-dark.png"));
+        }
       } finally {
         if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
       }
