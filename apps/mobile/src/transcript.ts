@@ -114,9 +114,9 @@ export type ChatRow =
   | { kind: "messaged"; id: string; callId: string }
   /**
    * A message from another bot: the "Message from" card of the run it started, by that run's id,
-   * or a line when it started none (F-125).
+   * or a line when it started none (F-125). A routine's (`routine`) is the same row, as "Routine".
    */
-  | { kind: "received"; id: string; itemId: string; runId: string | null }
+  | { kind: "received"; id: string; itemId: string; runId: string | null; routine?: true }
   | {
       kind: "event";
       id: string;
@@ -476,9 +476,16 @@ function rowsOf(
     if (words) rows.push({ kind: "engine-line", id: item.id, ...words });
     return rows;
   }
-  // Another bot's message is drawn as it came, never as yours or the bot's own words.
+  // Another bot's message, or a routine's, is drawn as it came, never as yours or the bot's own
+  // words.
   if (incoming) {
-    rows.push({ kind: "received", id: item.id, itemId: item.id, runId: incoming.runId });
+    rows.push({
+      kind: "received",
+      id: item.id,
+      itemId: item.id,
+      runId: incoming.runId,
+      ...(incoming.message === null ? { routine: true as const } : {}),
+    });
     return rows;
   }
   if (item.role === "system") {
@@ -561,7 +568,8 @@ function rowsOf(
 }
 
 /** A message from another session, and the run it started here, if one did. */
-type Incoming = { message: InterSessionMessage; runId: string | null };
+/** A message from another session, or a routine's, which has none (`message` null). */
+type Incoming = { message: InterSessionMessage | null; runId: string | null };
 
 /**
  * Each item's rows, kept while the item and what else they're read from are the same: the reply
@@ -640,12 +648,16 @@ export function chatRows(
     transcript.runs.flatMap((run) => (run.anchorItemId ? [[run.anchorItemId, run]] : [])),
   );
   let previousUser: string | null = null;
-  const incoming = new Map(
+  const incoming = new Map<string, Incoming>(
     transcript.interSession.map((message) => [
       message.itemId,
       { message, runId: started.get(message.itemId)?.id ?? null },
     ]),
   );
+  // A routine's message on the engine, which no other session sent (#2474).
+  for (const item of transcript.items)
+    if (item.sender === "check-in")
+      incoming.set(item.id, { message: null, runId: started.get(item.id)?.id ?? null });
   const active = activeRun(transcript);
   // History's block of the reply the live row draws, known by where it stands, never by its
   // words: left out, so the reply stays the live row the person was reading.
