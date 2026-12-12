@@ -210,7 +210,7 @@ describe("New bot on the engine", () => {
     );
     expect(radios(html)).toEqual([
       {
-        name: "Your ChatGPT plan, Through Codex on this Mac., Couldn't check Codex.",
+        name: "Your ChatGPT plan, Through Codex on this Mac, Couldn't check Codex.",
         checked: false,
         disabled: true,
       },
@@ -231,13 +231,13 @@ describe("New bot on the engine", () => {
   it("shows each account's title and line, why one can't answer, and the model as words", () => {
     const html = draw({ engine: true, chosen: "codex:codex" });
     expect(radios(html)).toEqual([
-      { name: "Your ChatGPT plan, Through Codex on this Mac.", checked: true, disabled: false },
+      { name: "Your ChatGPT plan, Through Codex on this Mac", checked: true, disabled: false },
       {
-        name: "Your Claude plan, Through Claude Code on this Mac., Not on this Mac",
+        name: "Your Claude plan, Through Claude Code on this Mac, Not on this Mac",
         checked: false,
         disabled: true,
       },
-      { name: "Work, Through Codex on this Mac., Not signed in", checked: false, disabled: true },
+      { name: "Work, Through Codex on this Mac, Not signed in", checked: false, disabled: true },
     ]);
     expect(html).toContain(
       '<p class="b-model-plain" data-testid="model-plain">Codex&#x27;s default</p>',
@@ -350,13 +350,13 @@ describe("first-bot setup on the engine", () => {
   it("lists every account, the one that can answer chosen, the others saying why", () => {
     const html = draw({ engine: true, first: true });
     expect(radios(html)).toEqual([
-      { name: "Your ChatGPT plan, Through Codex on this Mac.", checked: true, disabled: false },
+      { name: "Your ChatGPT plan, Through Codex on this Mac", checked: true, disabled: false },
       {
-        name: "Your Claude plan, Through Claude Code on this Mac., Not on this Mac",
+        name: "Your Claude plan, Through Claude Code on this Mac, Not on this Mac",
         checked: false,
         disabled: true,
       },
-      { name: "Work, Through Codex on this Mac., Not signed in", checked: false, disabled: true },
+      { name: "Work, Through Codex on this Mac, Not signed in", checked: false, disabled: true },
     ]);
     expect(create(html)).not.toContain("disabled");
     expect(createLine(html)).toBeNull();
@@ -370,7 +370,7 @@ describe("first-bot setup on the engine", () => {
       radios(both)
         .filter((each) => each.checked)
         .map((each) => each.name),
-    ).toEqual(["Your Claude plan, Through Claude Code on this Mac."]);
+    ).toEqual(["Your Claude plan, Through Claude Code on this Mac"]);
     expect(create(both)).not.toContain("disabled");
     // Claude signs out: its row stays chosen, Create is off, and Codex is not chosen instead.
     const out = draw({ engine: true, first: true, chosen: "claude:claude" }, [
@@ -381,7 +381,7 @@ describe("first-bot setup on the engine", () => {
       radios(out)
         .filter((each) => each.checked)
         .map((each) => each.name),
-    ).toEqual(["Your Claude plan, Through Claude Code on this Mac., Not signed in"]);
+    ).toEqual(["Your Claude plan, Through Claude Code on this Mac, Not signed in"]);
     expect(create(out)).toContain("disabled");
     expect(createLine(out)).toBe(
       "Claude Code isn't signed in on this Mac, so it can't run this bot.",
@@ -436,8 +436,8 @@ describe("first-bot setup on the engine", () => {
   it("with no account that can answer, shows why for each and offers nothing", () => {
     const html = draw({ engine: true, first: true }, [{ ...CODEX, status: "missing" }, CLAUDE]);
     expect(radios(html).map((each) => [each.name, each.disabled])).toEqual([
-      ["Your ChatGPT plan, Through Codex on this Mac., Not signed in", true],
-      ["Your Claude plan, Through Claude Code on this Mac., Not on this Mac", true],
+      ["Your ChatGPT plan, Through Codex on this Mac, Not signed in", true],
+      ["Your Claude plan, Through Claude Code on this Mac, Not on this Mac", true],
     ]);
     expect(create(html)).toContain("disabled");
     expect(createLine(html)).toBe("Neither Claude Code nor Codex is ready on this Mac yet.");

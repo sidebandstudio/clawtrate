@@ -13,8 +13,8 @@ import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts"
 
 const ROOT = join(import.meta.dirname, "..");
 // The web host doesn't tell its engine which computer it runs on.
-const CODEX = "Your ChatGPT plan, Through Codex on this computer.";
-const CLAUDE = "Your Claude plan, Through Claude Code on this computer.";
+const CODEX = "Your ChatGPT plan, Through Codex on this computer";
+const CLAUDE = "Your Claude plan, Through Claude Code on this computer";
 
 /** The ready bots the run's engine kept; null while the engine still holds its record. */
 function botsInRecord(run: string) {

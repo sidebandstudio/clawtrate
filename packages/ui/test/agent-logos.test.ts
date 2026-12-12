@@ -62,7 +62,7 @@ const row = (each: GatewayAccount, engine: boolean) => {
       bots: [],
       now: 0,
       onOpen: () => {},
-      engine,
+      computer: engine ? "this computer" : undefined,
     }),
   );
 };
