@@ -54,7 +54,8 @@ function Row({ row, onOpen, held, animate }: BotItem) {
   const { fontScale } = useWindowDimensions();
   const stack = stacked(fontScale);
   const nameText = redact(row.name);
-  const labelText = row.label ? redact(row.label) : null;
+  // One line, so the width the row measures is the whole label's.
+  const labelText = row.label ? redact(row.label).replace(/\s+/g, " ") : null;
   const name = (
     <Name
       testID={`bot-name-${redact(row.bot.id)}`}
@@ -70,7 +71,7 @@ function Row({ row, onOpen, held, animate }: BotItem) {
       testID={`bot-label-${redact(row.bot.id)}`}
       size={S["text-xs"]}
       color="text-muted"
-      numberOfLines={1}
+      numberOfLines={stack ? undefined : 1}
     >
       {labelText}
     </Txt>
@@ -128,7 +129,17 @@ function Row({ row, onOpen, held, animate }: BotItem) {
         <View style={{ flex: 1, gap: 4 }}>
           {name}
           {label && (
-            <View style={{ ...pill, alignSelf: "flex-start", paddingHorizontal: 8 }}>{label}</View>
+            // A job that wraps sits in a rounded box: a round pill would cut its first and last lines.
+            <View
+              style={{
+                ...pill,
+                alignSelf: "flex-start",
+                paddingHorizontal: 8,
+                borderRadius: S["radius-sm"],
+              }}
+            >
+              {label}
+            </View>
           )}
           <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
             {row.state && <StateMark state={row.state} />}
@@ -146,7 +157,7 @@ function Row({ row, onOpen, held, animate }: BotItem) {
             nameKey={nameText}
             time={time}
             {...(labelText && label
-              ? { tag: { text: labelText, node: label, padding: 8, style: pill } }
+              ? { tag: { text: labelText, node: label, padding: 8, style: pill, whole: true } }
               : {})}
             gap={S["space-2"]}
             alignTimeRight

@@ -81,10 +81,14 @@ type Frame = Record<string, unknown>;
  * it goes.
  */
 export interface Held {
+  /** Every frame waits, closes too, or only each message `which` picks. */
   hold(which?: (frame: Frame) => boolean): void;
-  /** Lets every waiting frame go, in order, and stops holding. */
+  /** Lets every waiting frame go, in order, each on a turn of its own, and stops holding. */
   release(): Promise<void>;
-  /** Lets waiting frames go one at a time, until `check` passes; the rest wait. */
+  /**
+   * Lets waiting frames go one at a time, until `check` passes; the rest wait. A frame not yet
+   * come is waited for, a little while, before it fails.
+   */
   releaseUntil(check: () => boolean): Promise<void>;
   /** Lets go the waiting frames `which` picks, in order; the rest wait. */
   let(which: (frame: Frame) => boolean): Promise<void>;
@@ -122,31 +126,38 @@ export interface EngineChat {
  */
 async function heldPeer(address: string): Promise<{ me: Peer; held: Held }> {
   const sockets: Peer["sockets"] = [];
-  let waiting: Array<{ frame: Frame; go: () => void }> = [];
-  let holding: ((frame: Frame) => boolean) | null = null;
-  const turn = () => new Promise((resolve) => setTimeout(resolve, 20));
+  const cut: Peer["cut"] = { after: null };
+  let waiting: Array<{ frame: Frame | null; go: () => void }> = [];
+  /** What is held: everything, or the messages `which` picks; nothing when null. */
+  let holding: { which: ((frame: Frame) => boolean) | null } | null = null;
+  const turn = () => new Promise((resolve) => setImmediate(resolve));
   const held: Held = {
-    hold: (which = () => true) => void (holding = which),
+    hold: (which) => void (holding = { which: which ?? null }),
     async release() {
-      holding = null;
-      for (const { go } of waiting.splice(0)) go();
-      await turn();
-    },
-    async releaseUntil(check) {
-      while (!check()) {
-        const next = waiting.shift();
-        if (next === undefined) throw new Error("no frame was held to let go");
+      // Frames that come while the waiting ones go wait behind them, so the order holds.
+      for (let next = waiting.shift(); next !== undefined; next = waiting.shift()) {
         next.go();
         await turn();
       }
+      holding = null;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    },
+    async releaseUntil(check) {
+      while (!check()) {
+        await until(() => waiting.length > 0, 2_000).catch(() => {
+          throw new Error("no frame came to let go");
+        });
+        waiting.shift()!.go();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
     },
     async let(which) {
-      const these = waiting.filter(({ frame }) => which(frame));
+      const these = waiting.filter(({ frame }) => frame !== null && which(frame));
       waiting = waiting.filter((each) => !these.includes(each));
       for (const { go } of these) go();
-      await turn();
+      await new Promise((resolve) => setTimeout(resolve, 20));
     },
-    waiting: () => waiting.map(({ frame }) => frame),
+    waiting: () => waiting.flatMap(({ frame }) => (frame ? [frame] : [])),
     drop: () => void (waiting = []),
     rewrite: null,
   };
@@ -165,13 +176,23 @@ async function heldPeer(address: string): Promise<{ me: Peer; held: Held }> {
         held.rewrite?.(frame);
         opened.sent.push(frame);
         send(JSON.stringify(frame));
+        if (cut.after?.(frame)) {
+          cut.after = null;
+          socket.terminate();
+        }
       }) as typeof socket.send;
+      // While everything is held, a close waits behind the messages before it, as they came.
       return handedOver(socket, (deliver, event, raw) => {
         const frame =
           event === "onmessage"
             ? (JSON.parse(String((raw as { data: unknown }).data)) as Frame)
             : null;
-        if (frame && holding?.(frame)) waiting.push({ frame, go: deliver });
+        const waits =
+          holding !== null &&
+          (holding.which === null
+            ? event === "onmessage" || event === "onclose"
+            : frame !== null && holding.which(frame));
+        if (waits) waiting.push({ frame, go: deliver });
         else setImmediate(deliver);
       });
     },
@@ -184,7 +205,7 @@ async function heldPeer(address: string): Promise<{ me: Peer; held: Held }> {
     session,
     clock,
     sockets,
-    cut: { after: null },
+    cut,
     // This client's frames are held by `held`, not by the harness's own hold.
     hold: { when: null, frames: [] },
     apply: (command) => session.apply(command),

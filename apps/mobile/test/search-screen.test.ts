@@ -2,12 +2,13 @@
 // real core client and bridge session, against the in-memory gateway core's own tests use, and a
 // task's chat opened at the message a result names. React Native's components are host elements
 // that keep their props, as in held-bots.test.ts; a control is found as VoiceOver finds it, by
-// its role and name, or by its test id as the Simulator checks do.
+// its role and name, or by its test id as the Simulator checks do. The screen's field, groups,
+// spoken counts, matched words, Bots scope and scrubbing are in engine-search.test.ts, on the
+// engine.
 
 import {
   AttachmentStore,
   createBridgeSession,
-  MAX_SEARCH_QUERY_CHARS,
   type BridgeCommand,
   type ClawtrateClient,
   type ConnectionState,
@@ -27,11 +28,10 @@ import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { countedHolds } from "../src/holds.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { createQuestionDrafts } from "../src/question-drafts.ts";
-import { KeyboardPadding } from "../src/components/KeyboardPadding.tsx";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat, RING_MS } from "../src/screens/Chat.tsx";
 import { Search, type SearchTarget } from "../src/screens/Search.tsx";
-import { FONTS, S, ThemeContext, themeFor } from "../src/theme/index.ts";
+import { S, ThemeContext, themeFor } from "../src/theme/index.ts";
 
 const native = vi.hoisted(() => ({
   window: { width: 390, height: 844, fontScale: 1, scale: 3 },
@@ -283,9 +283,6 @@ const startsWith = (renderer: ReactTestRenderer, prefix: string) =>
     (node) =>
       isHost(node) && typeof node.props.testID === "string" && node.props.testID.startsWith(prefix),
   );
-/** What VoiceOver reads for each result and action, in order. */
-const options = (renderer: ReactTestRenderer) =>
-  startsWith(renderer, "search-option-").map((node) => node.props.accessibilityLabel as string);
 const type = (renderer: ReactTestRenderer, text: string) =>
   act(async () => one(renderer, "search-field").props.onChangeText(text));
 /** A press, with the event React Native hands it. */
@@ -301,123 +298,6 @@ const hit = (over: Record<string, unknown> = {}) => ({
   timestamp: AT + 60_000,
   snippet: "Clear the transcode cache.",
   ...over,
-});
-
-describe("the search screen", () => {
-  it("opens with its field named Search, the keyboard up, and a centered hint", async () => {
-    const { client } = await phone();
-    const { renderer, cancelled } = await searchOn(client);
-    const input = one(renderer, "search-field");
-    expect(input.props).toMatchObject({
-      accessibilityLabel: "Search",
-      placeholder: "Search",
-      autoFocus: true,
-      maxLength: MAX_SEARCH_QUERY_CHARS,
-      returnKeyType: "search",
-      autoCorrect: false,
-      autoComplete: "off",
-      keyboardAppearance: "dark",
-    });
-    // The scope bar is a tab list: All, Messages, Bots, All chosen first.
-    const tabs = renderer.root.findAll(
-      (node) => isHost(node) && node.props.accessibilityRole === "tab",
-    );
-    expect(tabs.map((tab) => [tab.props.accessibilityLabel, tab.props.accessibilityState])).toEqual(
-      [
-        ["All", { selected: true }],
-        ["Messages", { selected: false }],
-        ["Bots", { selected: false }],
-      ],
-    );
-    expect(startsWith(renderer, "search-group-")).toEqual([]);
-    expect(all(renderer, "search-status")).toEqual([]);
-    const hint = one(renderer, "search-empty");
-    expect(textOf(hint)).toBe("Search bots, tasks, links and messages.");
-    expect(hint.props.style).toMatchObject({ flex: 1, justifyContent: "center" });
-    // The hint centres in the room the keyboard leaves, and moves with it (#2060).
-    const padding = renderer.root.findByType(KeyboardPadding);
-    expect(padding.findAll((node) => node === hint)).toHaveLength(1);
-    await press(one(renderer, "search-cancel"));
-    expect(cancelled).toEqual([1]);
-  });
-
-  it("filters bots and task titles at once, and asks for messages once typing pauses", async () => {
-    const { client, gateway } = await phone([hit()]);
-    const { renderer } = await searchOn(client);
-    await type(renderer, "ott");
-    expect(all(renderer, "search-empty")).toEqual([]);
-    // The phone's own groups at once, and the gateway not asked yet.
-    expect(options(renderer)).toEqual(["Bot Otto"]);
-    // With a query typed, the results keep the keyboard's room too (#2209).
-    const padding = renderer.root.findByType(KeyboardPadding);
-    expect(padding.findAll((node) => node === one(renderer, "search-results"))).toHaveLength(1);
-    expect(gateway.calls("sessions.search")).toEqual([]);
-    expect(textOf(one(renderer, "search-status"))).toBe("Searching…");
-    await act(() => sleep(PAUSE_MS + 50));
-    await settle(() => all(renderer, "search-group-messages").length === 1);
-    expect(gateway.calls("sessions.search")).toHaveLength(1);
-    expect(gateway.calls("sessions.search")[0]).toMatchObject({ query: "ott" });
-    expect(options(renderer)).toEqual([
-      "Bot Otto",
-      expect.stringMatching(
-        /^Message in Disk almost full, from Otto, .+: Clear the transcode cache\.$/,
-      ),
-    ]);
-  });
-
-  it("says how many results of which kinds once nothing is pending, and only then", async () => {
-    const answer = deferred<unknown>();
-    const { client } = await phone([], { answer: answer.promise });
-    const { renderer } = await searchOn(client);
-    await type(renderer, "disk");
-    // The task title is found at once, but the message search is still out: nothing is said.
-    await act(() => sleep(PAUSE_MS + SAY_AFTER_MS + 100));
-    expect(native.announced).toEqual([]);
-    await act(async () => answer.resolve({ results: [hit()] }));
-    await settle(() => native.announced.length > 0);
-    expect(native.announced).toEqual(["2 results: 1 task, 1 message."]);
-    expect(all(renderer, "search-status")).toEqual([]);
-  });
-
-  it("F-693: draws matched task title text heavier than the rest of the title", async () => {
-    const { client } = await phone();
-    const { renderer } = await searchOn(client);
-    await type(renderer, "full");
-
-    const row = option(renderer, `task:${DISK}`);
-    expect(row.props).toMatchObject({
-      accessibilityRole: "button",
-      accessibilityLabel: expect.stringMatching(/^Task Disk almost full, Otto(?:,|$)/),
-    });
-    const title = row.find(
-      (node) => String(node.type) === "Text" && textOf(node) === "Disk almost full",
-    );
-    const match = title.find((node) => String(node.type) === "Text" && textOf(node) === "full");
-    expect(Object.assign({}, ...title.props.style).fontFamily).toBe(FONTS.medium);
-    expect(Object.assign({}, ...match.props.style).fontFamily).toBe(FONTS.strong);
-  });
-
-  it("Bots asks the gateway nothing, and shows only bots", async () => {
-    const { client, gateway } = await phone([hit()]);
-    const { renderer } = await searchOn(client);
-    await press(one(renderer, "search-scope-bots"));
-    await type(renderer, "o");
-    await act(() => sleep(PAUSE_MS + 50));
-    expect(gateway.calls("sessions.search")).toEqual([]);
-    expect(startsWith(renderer, "search-group-").map((node) => node.props.testID)).toEqual([
-      "search-group-bots",
-    ]);
-  });
-
-  it("draws no credential the phone holds, in a snippet or anywhere else", async () => {
-    const { client } = await phone([hit({ snippet: `token ${SECRET}` })]);
-    const { renderer } = await searchOn(client);
-    await type(renderer, "token");
-    await act(() => sleep(PAUSE_MS + 50));
-    await settle(() => all(renderer, "search-group-messages").length === 1);
-    expect(JSON.stringify(renderer.toJSON())).not.toContain(SECRET);
-    expect(JSON.stringify(renderer.toJSON())).toContain(REDACTED);
-  });
 });
 
 describe("opening a message result", () => {

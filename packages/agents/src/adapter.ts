@@ -324,6 +324,8 @@ export interface WorkItemEvent {
   readonly status: WorkItemStatus;
   readonly title: string;
   readonly detail?: string;
+  /** The call as the program gave it: Claude Code's tool input, Codex's command and folder. */
+  readonly input?: unknown;
   /**
    * A `file_change` item's files. Once it is completed they are what it did; before, the files it
    * is changing, a kind not known yet given as `changed`.
