@@ -3584,6 +3584,8 @@ export class AccountsEngine {
       ...(input.onPlan ? { onPlan: true as const } : {}),
       draft,
     };
+    // What was sent: a retry while an answer is in doubt sends the first attempt's plan.
+    const sentJob = this.planned.job;
     this.creating = mark;
     this.creationGateway = mark.gatewayId;
     this.creationTarget = mark.target;
@@ -3591,7 +3593,7 @@ export class AccountsEngine {
       ...a,
       creation: {
         name,
-        ...(job ? { job } : {}),
+        ...(sentJob ? { job: sentJob } : {}),
         status: "creating",
         slow: false,
         botId: null,
