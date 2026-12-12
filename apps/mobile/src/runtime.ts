@@ -36,6 +36,7 @@ import { manageGateways, type Gateways } from "./gateways.ts";
 import { createInlinePictures } from "./inline-pictures.ts";
 import { countedHolds } from "./holds.ts";
 import { createQuestionDrafts, type QuestionDrafts } from "./question-drafts.ts";
+import { createPush } from "./push.ts";
 import { createIosHost, type IosHost } from "./host/index.ts";
 import { createGatewayStore } from "./host/gateways.ts";
 import type { DevGatewayHint } from "./host/dev-gateway.ts";
@@ -113,6 +114,11 @@ export type Runtime = {
   arrangements: Arrangements;
   /** Forgetting a gateway lets go of what this phone read on it (`reads.ts`). */
   reads: ReadsForget;
+  /**
+   * The app went to the background, or came back. On an engine its socket closes meanwhile, or the
+   * engine counts the phone as connected and notifies no one (docs/design/push.md, 2.4).
+   */
+  away?: (background: boolean) => void;
 };
 
 export async function eraseLocalGateway(
@@ -285,6 +291,16 @@ function createRuntime(
   const installed = gateway ? markInstalled : () => {};
   // From before the first connect, so every read of a task's history is stamped.
   const reads = historyStamps({ getState: client.store.get, subscribe: client.store.subscribe });
+  const push = engine && ios.push ? createPush(ios.push, engine) : null;
+  if (push) {
+    let connectedAt = client.state.connection.connectedAt;
+    client.store.subscribe(() => {
+      const { status, connectedAt: at } = client.state.connection;
+      if (status !== "connected" || at === connectedAt) return;
+      connectedAt = at;
+      push.connected();
+    });
+  }
   // A chat and Search can hold one task at once (`holds.ts`).
   const holds = countedHolds((command) => session.apply(command));
   const send: Runtime["send"] = async <C extends BridgeCommand>(
@@ -310,6 +326,7 @@ function createRuntime(
       throw new Error("Wait for the current gateway change, then try again.");
     const result = await holds.apply(command);
     if (command.type === "connect" || command.type === "retry") installed();
+    if (command.type === "sendMessage" || command.type === "createTask") push?.sent();
     return result;
   };
   const drafts = createDrafts(kept, client.store);
@@ -349,6 +366,19 @@ function createRuntime(
       inlinePictures.clear();
     previous = connection;
   });
+  // Only a socket this let go of is opened again: an engine that refused or ended the session stays.
+  let suspended = false;
+  const away = (background: boolean) => {
+    if (!background) {
+      if (suspended) engine!.retry();
+      suspended = false;
+      return;
+    }
+    const { status } = client.state.connection;
+    if (ended || status === "error" || status === "disconnected") return;
+    engine!.suspend();
+    suspended = true;
+  };
   const shown: Runtime = {
     generation: ++generation,
     threadReads: createStore<readonly string[]>([]),
@@ -360,7 +390,7 @@ function createRuntime(
     devGateway,
     ...(devGatewayLaunch && { devGatewayLaunch }),
     ...(simulator && { simulator: true as const }),
-    ...(engine && { engine: true as const }),
+    ...(engine && { engine: true as const, away }),
     ...(engine &&
       joined && {
         engineSession: {
