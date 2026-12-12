@@ -238,6 +238,34 @@ function writing(record: TaskRecord, turn: Turn): { messageId: string; text: str
 }
 
 /**
+ * The turn's reply as the run draws it: what it is writing now, which no row holds yet; else its
+ * last message, whole, only where history's row of it is known to be the reply's (`replyRow`):
+ * the engine's order shows it began after every item of its turn (`TaskRecord.begun`), and no
+ * message the conversation draws (`drawn`) stands between the turn's own message and it. Any other
+ * message is drawn from history alone, once.
+ */
+function replyOf(
+  record: TaskRecord,
+  turn: Turn,
+  drawn: ReadonlySet<string>,
+): { messageId: string; text: string; whole: boolean; first: boolean } | null {
+  const now = writing(record, turn);
+  if (now !== null) return { ...now, whole: false, first: false };
+  const last = record.messages.findLast(
+    (message) => message.turnId === turn.id && message.role === "bot",
+  );
+  if (last === undefined || !drawn.has(turn.messageId)) return null;
+  const began = record.begun?.[last.id];
+  const afterCalls =
+    began !== undefined &&
+    record.items.every((item) => item.turnId !== turn.id || item.ordinal <= began);
+  const from = record.messages.findIndex((message) => message.id === turn.messageId);
+  const at = record.messages.indexOf(last);
+  const first = record.messages.slice(from + 1, at).every((message) => !drawn.has(message.id));
+  return afterCalls && first ? { messageId: last.id, text: last.text, whole: true, first } : null;
+}
+
+/**
  * The emoji a person put on each message, by the message's id, as a gateway counts them: every one
  * on the engine is the person's own.
  */
@@ -286,12 +314,13 @@ export function transcriptOf(
     else if (message.line && drawnLine(message.line) === null) continue;
     else if (message.role !== "bot" || message.status !== "streaming") shown.push(itemOf(message));
   }
+  const drawn = new Set(shown.map((item) => item.id));
   const runs = record.turns.map((turn) => {
     const run = runOf(
       turn,
       record.items.filter((item) => item.turnId === turn.id).sort((a, b) => a.ordinal - b.ordinal),
       record.requests.filter((request) => request.turnId === turn.id),
-      writing(record, turn),
+      replyOf(record, turn, drawn),
       (item) => messagedOf(item, record.task, bots, tasks),
     );
     return turn.stopReason === "limit" && turnLimitMinutes !== undefined
@@ -299,7 +328,9 @@ export function transcriptOf(
       : run;
   });
   // The turn writing now: one that has not ended, whether or not its text came whole.
-  const active = runs.find((run) => run.text !== "" && !isTerminal(run.state));
+  const active = runs.find(
+    (run, n) => !isTerminal(run.state) && (writing(record, record.turns[n]!)?.text ?? "") !== "",
+  );
   const botId = record.task?.botId ?? null;
   const requests = (kind: string) => record.requests.filter((request) => drawnAs(request) === kind);
   return {
