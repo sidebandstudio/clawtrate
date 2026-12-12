@@ -901,6 +901,28 @@ export function engineBots(
   });
 }
 
+/** Removes the bots of these names, as `engineBots` frees a name: a check leaves none it made. */
+export function engineRemoveBots(url: string, credential: string, names: readonly string[]) {
+  return asOwner(url, credential, async (client, session) => {
+    await settled(client, "the engine's bots", (state) => state.discovery.status === "ready");
+    for (const name of names) await freeName(client, session, name);
+  });
+}
+
+/** The bot of this name as the engine keeps it, with its job: its `SOUL.md`, as the phone reads it. */
+export function engineBotNamed(url: string, credential: string, name: string) {
+  return asOwner(url, credential, async (client) => {
+    const { id } = await settled(client, `the bot named ${name}`, (state) =>
+      state.bots.find((bot) => bot.name === name),
+    );
+    const bot = client.bot(id)!;
+    const soul = (await client.read("bot.file", { botId: id, name: "SOUL.md" })) as {
+      text: string;
+    };
+    return { id, name: bot.name, agent: bot.agent, job: soul.text.replace(/\n$/, "") };
+  });
+}
+
 /** Adds a subscription of the bots' agent, at `home`, as the owner does on the computer. */
 export function engineSubscription(url: string, credential: string, name: string, home: string) {
   return asOwner(url, credential, (client) =>
