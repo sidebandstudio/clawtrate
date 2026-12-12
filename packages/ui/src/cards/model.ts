@@ -672,7 +672,9 @@ export function botMessageNote(
     case "call-started":
       return `${s} began this call. Nothing yet shows that it was made.`;
     case "sent":
-      return `${r} received it. No reply yet.`;
+      // A gateway's send that went always carries its status; the engine's carries none, and no
+      // reply tied to it, so it claims none.
+      return card.resultStatus === null ? conversationLine(r) : `${r} received it. No reply yet.`;
     case "recipient-waiting":
       return `${r} is waiting on its user in its own task: it asked a question, or it needs an approval.`;
     case "no-reply":
@@ -820,6 +822,13 @@ export function sentToTask(
   return task && title ? { ...task, title } : null;
 }
 
+/**
+ * What an opened Messaged card says when the engine gave it neither the message nor a reply: the
+ * conversation is in the recipient's task, which "Open in <bot>" opens.
+ */
+export const conversationLine = (recipient: string) =>
+  `The conversation is in ${recipient}'s task.`;
+
 /** The first line of a message, for the folded card. */
 export function firstLineOf(text: string | null): string {
   return text ? (text.split("\n").find((line) => line.trim()) ?? "").trim() : "";
@@ -866,7 +875,7 @@ function rawResult(raw: StepRaw | null): unknown {
   return result.result ?? result;
 }
 
-/** Raw for a call card: the call's tool, arguments and result as the gateway sent them. */
+/** Raw for a call card: the call's tool, arguments and result as the gateway sent them or the engine recorded them. */
 export function callRaw(
   read: StepRawState,
   step: { toolName: string | null; startedAt: number | null; endedAt: number | null },
@@ -877,11 +886,16 @@ export function callRaw(
 ): RawContent {
   if (read.state !== "available") return read.content;
   const raw = read.raw;
+  // The engine's record names its own tool (`call.tool`) and keeps no input; a gateway's names none.
+  const own = (raw?.call as Record<string, unknown> | null | undefined)?.tool;
+  const engine = typeof own === "string" ? own : null;
   return {
     state: "loaded",
     ...(read.cut ? { notes: [read.cut] } : {}),
-    tool: step.toolName,
-    args: rawArgs(raw) ?? null,
+    tool: engine ?? step.toolName,
+    ...(engine === null
+      ? { args: rawArgs(raw) ?? null }
+      : { missing: [{ label: "Arguments", text: "Arguments weren't kept." }] }),
     result: rawResult(raw),
     error,
     running,
@@ -895,14 +909,18 @@ export function callRaw(
   };
 }
 
-/** The identifiers a "Messaged <bot>" card's Raw names. */
+/**
+ * The identifiers a "Messaged <bot>" card's Raw names. On the engine (`engine`: its step carries
+ * `messaged`) the recipient is the task the call started; on the gateway it is a session.
+ */
 export function botMessageIds(
   card: BotMessageCard,
+  engine = false,
 ): Array<{ label: string; value: string | null }> {
   return [
     { label: "Tool call", value: card.toolCallId },
     { label: "Run", value: card.runId },
-    { label: "Recipient session", value: card.recipient.sessionKey },
+    { label: engine ? "Recipient task" : "Recipient session", value: card.recipient.sessionKey },
     { label: "Recipient run", value: card.recipientRunId },
     { label: "Approval", value: card.approvalId },
   ];

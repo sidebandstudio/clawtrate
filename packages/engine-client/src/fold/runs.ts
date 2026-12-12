@@ -1,11 +1,12 @@
 // A task's turns as the runs its conversation draws, and each turn's work items as its steps.
-import type {
-  CardCloseReason,
-  ClosedCard,
-  PendingCard,
-  Run,
-  RunState,
-  Step,
+import {
+  BOT_MESSAGE_TOOL,
+  type CardCloseReason,
+  type ClosedCard,
+  type PendingCard,
+  type Run,
+  type RunState,
+  type Step,
 } from "@clawtrate/core";
 import type { AgentRequest, Turn, WorkItem } from "@clawtrate/engine/wire";
 import { cardId, drawnAs } from "./cards.ts";
@@ -62,12 +63,23 @@ function callOf(item: WorkItem): { toolName: string | null; args: Record<string,
 
 const text = (value: string) => ({ text: value, totalChars: value.length });
 
-export function stepOf(item: WorkItem): Step {
+/** The bot a call messaged, by its id and its name, and the task the call started (`messagedOf`). */
+export type Messaged = { botId: string; name: string; taskId: string };
+
+/**
+ * `messaged`: the bot and task a `message_bot` call reached. The call is then the Messaged card's
+ * (`Step.messaged`), and its line names the bot (`label`). Its Raw is the engine's record alone: its
+ * tool, its result and the task it started; the engine keeps no input.
+ */
+export function stepOf(item: WorkItem, messaged: Messaged | null = null): Step {
   const reasoning = item.kind === "thinking";
   const detail = typeof item.detail === "string" && item.detail !== "" ? item.detail : null;
   const status = STEP_STATUS[item.status] ?? "unknown";
   const open = status === "running";
-  const { toolName, args } = callOf(item);
+  const { toolName, args } =
+    messaged === null
+      ? callOf(item)
+      : { toolName: BOT_MESSAGE_TOOL, args: { label: messaged.name } };
   return {
     id: `${reasoning ? "reasoning" : "tool"}:${item.id}`,
     kind: reasoning ? "reasoning" : "tool",
@@ -89,9 +101,18 @@ export function stepOf(item: WorkItem): Step {
     replaceable: false,
     correction: 0,
     continuation: null,
-    raw: null,
+    raw:
+      messaged === null
+        ? null
+        : {
+            source: "live",
+            runId: item.turnId,
+            call: { tool: item.title },
+            result: { detail: item.detail, startedTaskId: messaged.taskId },
+          },
     rawSize: null,
     ...(reasoning ? {} : { args }),
+    ...(messaged === null ? {} : { messaged: { botId: messaged.botId, taskId: messaged.taskId } }),
     ...(item.kind === "command" ? { commandBearing: true } : {}),
   };
 }
@@ -117,6 +138,7 @@ export function runOf(
   items: readonly WorkItem[],
   requests: readonly AgentRequest[],
   text: { messageId: string; text: string; whole: boolean; first: boolean } | null,
+  messaged: (item: WorkItem) => Messaged | null = () => null,
 ): Run {
   const open = requests.filter((request) => request.status === "open");
   return {
@@ -136,7 +158,7 @@ export function runOf(
     // Only a turn that finished wrote its whole reply; one stopped or failed was cut short. A
     // running turn's reply is whole once the engine holds it so.
     textComplete: turn.status === "finished" || (turn.status === "running" && text?.whole === true),
-    steps: items.map(stepOf),
+    steps: items.map((item) => stepOf(item, messaged(item))),
     pendingCards: open.map(card),
     suspendedCards: [],
     closedCards: requests
