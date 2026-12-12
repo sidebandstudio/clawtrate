@@ -32,6 +32,7 @@ import {
   draftLength,
   draftLengthWords,
   MAX_TEXT_BLOCK_CHARS,
+  NOTICE_WORDS,
   splitDrafts,
   parseSidebar,
   parseThreadLinkMarkdown,
@@ -5497,6 +5498,114 @@ describe("the iOS app", () => {
         tap({ id: "send" }),
         waitFor({ text: ".*And the roses\\?.*" }, 30_000),
         notSee(asking),
+      ]);
+    },
+  );
+
+  it(
+    "on the engine: F-207 F-405: on iPhone, a tapped notification opens its task at the waiting approval, and one from another engine or for a task that's gone opens Home",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const [linden] = await engineBots(url, credential, ["Linden"], ENGINE_APPROVER);
+      const [clover] = await engineBots(url, credential, ["Clover"]);
+      // Its stop closes the approval with the turn.
+      onTestFinished(() => engineLeave(url, credential, linden!));
+      const key = await engineTask(url, credential, linden!, "Tidy the shed", "Shed approval");
+      const engineId = await engineIdOf(url, credential);
+      // The sender, standing in, so the app asks for notifications and iOS shows them.
+      const sender = createServer((request, response) => {
+        request.resume();
+        request.on("end", () =>
+          response
+            .writeHead(200, { "content-type": "application/json" })
+            .end(JSON.stringify({ address: "address-1" })),
+        );
+      });
+      await new Promise<void>((resolve) => sender.listen(0, "127.0.0.1", resolve));
+      onTestFinished(() => new Promise<void>((resolve) => sender.close(() => resolve())));
+      const { port } = sender.address() as { port: number };
+      // What the sender hands APNs (packages/push-sender), delivered as APNs would with the app away.
+      const payloads = mkdtempSync(join(tmpdir(), "clawtrate-tap-"));
+      onTestFinished(() => rmSync(payloads, { recursive: true, force: true }));
+      let delivered = 0;
+      const deliverAway = async (
+        name: string,
+        kind: "approval" | "finished",
+        ids: { engineId: string; botId: string; taskId: string },
+      ) => {
+        const words = NOTICE_WORDS[kind];
+        const file = join(payloads, `${++delivered}.apns`);
+        writeFileSync(
+          file,
+          JSON.stringify({ aps: { alert: { title: "Linden", body: words } }, ...ids, kind }),
+        );
+        await steps(`${name}-away`, [{ pressKey: "home" }]);
+        simctlOnce(["push", env.device, env.bundle, file]);
+        const banner = { text: `.*${lit(words)}.*` };
+        await steps(`${name}-tap`, [waitFor(banner, 30_000), tap(banner)]);
+      };
+      const asking = { text: ".*Would Like to Send You Notifications.*" };
+      // iOS keeps the answer until the app is deleted: it shows a notification once allowed.
+      reinstall();
+      if (await shoot()) {
+        simctlOnce(["ui", env.device, "appearance", "dark"]);
+        onTestFinished(() => {
+          simctlOnce(["ui", env.device, "appearance", "light"]);
+        });
+      }
+      launch({ fresh: true, engine: true, push: `http://127.0.0.1:${port}` });
+      await steps("notification-tap-allow", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${clover}` }, 60_000),
+        tap({ id: `bot-${clover}` }),
+        waitFor({ id: "composer-field" }, 60_000),
+        typeInto("composer-field", "Water the beds"),
+        waitFor({ id: "send" }),
+        tap({ id: "send" }),
+        waitFor(asking, 30_000),
+        tap({ text: "Allow" }),
+        waitGone(asking, 10_000),
+        waitFor(lit(ENGINE_REPLY), 120_000),
+      ]);
+
+      await deliverAway("notification-tap-approval", "approval", {
+        engineId,
+        botId: linden!,
+        taskId: key,
+      });
+      await steps("notification-tap-approval-open", [
+        waitFor({ id: "pending-approval", text: "Waiting for approval" }, 180_000),
+        see({ id: "composer-field" }),
+      ]);
+      const form = process.env.CLAWTRATE_IOS_FORM === "duo" ? "duo-folded" : "iphone";
+      await shoot(`notification-tap-approval-${form}`, "dark");
+
+      // A task the engine no longer lists opens Home, from the task.
+      await deliverAway("notification-tap-gone", "approval", {
+        engineId,
+        botId: linden!,
+        taskId: "a-task-that-is-gone",
+      });
+      await steps("notification-tap-gone-home", [
+        waitFor({ id: "home" }, 60_000),
+        notSee({ id: "pending-approval" }),
+      ]);
+      // Another engine's notification opens Home, from another bot's chat.
+      await steps("notification-tap-other-chat", [
+        tap({ id: `bot-${clover}` }),
+        waitFor({ id: "composer-field" }, 60_000),
+      ]);
+      await deliverAway("notification-tap-other", "finished", {
+        engineId: "another-engine",
+        botId: linden!,
+        taskId: key,
+      });
+      await steps("notification-tap-other-home", [
+        waitFor({ id: "home" }, 60_000),
+        notSee({ id: "composer-field" }),
       ]);
     },
   );

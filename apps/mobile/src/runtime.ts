@@ -104,6 +104,8 @@ export type Runtime = {
   /** The system's pickers for "+" (`host/pickers.ts`). */
   pickers: Pickers;
   prepareScan: IosHost["prepareScan"];
+  /** Notifications tapped; absent where nothing can be tapped, such as a check's stand-in host. */
+  taps?: IosHost["taps"];
   /** The phone's entry to core's external setup-code flow. */
   setupCodes?: SetupCodes;
   /** Files chosen for each draft and not sent yet, kept while the app runs (`attached.ts`). */
@@ -207,6 +209,7 @@ function createRuntime(
     previews,
     pickers,
     prepareScan,
+    taps,
   } = ios;
   // A gateway saved by an earlier install of the app is kept, not reopened: the
   // welcome screen offers it as a choice.
@@ -443,6 +446,7 @@ function createRuntime(
     drafts,
     pickers,
     prepareScan,
+    taps,
     ...(gateway && {
       setupCodes: engineCodes(
         join,

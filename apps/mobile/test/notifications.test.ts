@@ -17,7 +17,8 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { createGatewayStore } from "../src/host/gateways.ts";
 import type { EngineSession } from "../src/host/engine-session.ts";
 import type { IosHost } from "../src/host/index.ts";
-import { pushSender, type Permission, type PushHost } from "../src/host/push.ts";
+import { pushSender, tapOf, type Permission, type PushHost } from "../src/host/push.ts";
+import { HOME, tappedRoute } from "../src/navigation.ts";
 import type { Runtime } from "../src/runtime.ts";
 
 /** What the app did through its host, and what iOS answers about notifications. */
@@ -436,6 +437,50 @@ describe("in the background", () => {
     runtime.away!(false);
     await connected(runtime);
     expect(host.opened).toHaveLength(opened + 1);
+  });
+});
+
+describe("F-207 F-405: a tapped notification", () => {
+  it("opens the task its ids name once this engine is back and lists it, and Home for another engine or a task that's gone", async () => {
+    host.push = { sender: sender.url, system };
+    host.permission = "granted";
+    const runtime = await pair();
+    const key = await botAndTask(runtime);
+    const botId = Object.keys(runtime.client.state.tasksByBot).find((bot) =>
+      runtime.client.state.tasksByBot[bot]!.some((task) => task.key === key),
+    );
+    await whenState(
+      runtime.client.store,
+      (state) => state.transcripts[key]?.runs[0]?.state === "completed",
+    );
+    await vi.waitFor(() =>
+      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1" }]]),
+    );
+    runtime.away!(true);
+    await vi.waitFor(() => expect(runtime.client.state.connection.status).toBe("disconnected"));
+    await vi.waitFor(async () => {
+      const listed = (await asOwner((owner) => owner.read("devices.list", {}))) as {
+        connected: boolean;
+      }[];
+      expect(listed.some((device) => device.connected)).toBe(false);
+    });
+    await asOwner((owner) => owner.command("message.send", { taskId: key, text: "And now?" }));
+    await vi.waitFor(() => expect(sender.pushed).toHaveLength(1));
+    // The sender hands APNs these ids as they came (packages/push-sender).
+    const tap = tapOf(sender.pushed[0])!;
+    expect(tap).toEqual({ engineId: engine.engineId, botId, taskId: key });
+
+    // Tapped before the engine says welcome: nothing opens yet.
+    expect(tappedRoute(tap, runtime.client.state)).toBeNull();
+    runtime.away!(false);
+    const state = await whenState(
+      runtime.client.store,
+      (now) => tappedRoute(tap, now) !== null && now,
+    );
+    expect(tappedRoute(tap, state)).toEqual({ name: "task", botId, key });
+    expect(tappedRoute({ ...tap, engineId: "another-engine" }, state)).toBe(HOME);
+    expect(tappedRoute({ ...tap, taskId: "a-task-that-is-gone" }, state)).toBe(HOME);
+    expect(tappedRoute({ ...tap, botId: "a-bot-that-is-gone" }, state)).toBe(HOME);
   });
 });
 
