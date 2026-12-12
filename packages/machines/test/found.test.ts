@@ -241,6 +241,35 @@ describe("foundMachines", () => {
     ]);
   });
 
+  it("lists a device with no MagicDNS name by its address, or under the alias whose HostName it is", async () => {
+    const bare = (address: string, Online: boolean): Device => ({
+      DNSName: "",
+      OS: "linux",
+      Online,
+      TailscaleIPs: [address, `2001:db8::${address.split(".")[3]}`],
+    });
+    const status = peers(
+      { "nodekey:s": bare("198.51.100.7", true), "nodekey:t": bare("198.51.100.8", false) },
+      TAILNET,
+    );
+    expect(await found(`Host shed\n  HostName 198.51.100.7\n`, status)).toEqual([
+      {
+        name: "shed",
+        names: ["shed", "198.51.100.7", "2001:db8::7"],
+        from: ["ssh", "tailscale"],
+        windows: false,
+        online: true,
+      },
+      {
+        name: "198.51.100.8",
+        names: ["198.51.100.8", "2001:db8::8"],
+        from: ["tailscale"],
+        windows: false,
+        online: false,
+      },
+    ]);
+  });
+
   it("keeps apart an alias that only shares a short name with a device, and gives it nothing of the device's", async () => {
     const status = peers(
       {
@@ -370,6 +399,28 @@ describe("foundMachines", () => {
     expect(
       (await found("Host macbook-pro\nHost lab\n", null, "MacBook-Pro")).map((each) => each.name),
     ).toEqual(["lab"]);
+  });
+
+  it("knows this computer with no MagicDNS name by its address; the tailnet then only from MagicDNSSuffix", async () => {
+    const unnamedSelf = (suffix?: string) => {
+      const status = JSON.parse(peers({ "nodekey:a": on("attic", "198.51.100.4") }, suffix));
+      return JSON.stringify({ ...status, Self: { ...status.Self, DNSName: "" } });
+    };
+    const settings = `Host me\n  HostName 192.0.2.1\nHost attic\n`;
+    expect(await found(settings, unnamedSelf(TAILNET))).toEqual([
+      {
+        name: "attic",
+        names: ["attic", `attic.${TAILNET}`, "198.51.100.4"],
+        from: ["ssh", "tailscale"],
+        windows: false,
+        online: true,
+      },
+    ]);
+    // Without MagicDNSSuffix, an unnamed Self gives no tailnet, so a short name stays its own row.
+    expect((await found(settings, unnamedSelf())).map(({ names }) => names)).toEqual([
+      [`attic.${TAILNET}`, "198.51.100.4"],
+      ["attic"],
+    ]);
   });
 
   it("lists the settings alone when Tailscale is not on this computer", async () => {
