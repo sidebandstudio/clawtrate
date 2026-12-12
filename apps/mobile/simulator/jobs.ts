@@ -59,12 +59,9 @@ export const JOBS: readonly (readonly string[])[] = [
     "on iPhone, long names:", // 16 (11 to 24)
     "F-535:",
     "F-040 F-042 F-242:", // with the job's read pairing
-    "F-034 F-035 F-472 F-520 F-627:",
     "F-660 F-661:",
   ],
   [
-    "F-520:", // pairs with write and checks both first runs
-    "F-035:", // pairs with write to open New bot
     "F-022 F-056 F-277 F-278:", // new, not timed yet
     "F-648:",
     "F-067 F-243 F-260 F-283:", // 25, on one slow run
@@ -143,10 +140,7 @@ export const OWN_START: readonly string[] = [
   "F-660 F-661:", // pairs, requests admin and changes the scripted computer's sign-in
   "F-037 F-038:", // pairs and requests admin from the profile
   "F-351:", // pairs and requests admin before running a routine
-  "F-035:", // pairs with write to open New bot
-  "F-520:", // pairs with write and requests admin
   "F-059:", // pairs with write at a protected address of its own
-  "F-034 F-035 F-472 F-520 F-627:", // pairs with write and requests admin
   "F-068 F-073 F-097 F-106:", // pairs with write at a protected address of its own
   "F-670 F-671:", // pairs with write to paste and send a task's link
   "F-649: task picker:", // pairs with write to choose and send a task
@@ -164,6 +158,8 @@ export const OWN_START: readonly string[] = [
   "on the engine: a bot's file and picture:", // runs on an engine, with no gateway
   "on the engine: a bot's picture:", // runs on an engine, with no gateway
   "on the engine: New bot's set-up ask:", // runs on an engine, with no gateway
+  "on the engine: F-035:", // runs on an engine, with no gateway
+  "on the engine: F-034 F-035 F-472 F-520 F-627:", // runs on an engine, with no gateway
   "on the engine: the bot profile:", // runs on an engine, with no gateway
   "on the engine: F-043: on iPhone", // runs on an engine, with no gateway
   "on the engine: skill lines and marks:", // runs on an engine, with no gateway
