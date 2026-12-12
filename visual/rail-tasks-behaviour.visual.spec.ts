@@ -71,6 +71,26 @@ test("F-012 F-054: on a writing connection a round + sits at the top right besid
   expect(await sent(page, "newTask")).toEqual([{ type: "newTask", botId: "otto", label: null }]);
 });
 
+test("F-054: Show all unfolds a bot's tasks in place, says it is open, and turns its chevron down", async ({
+  page,
+}) => {
+  await openFixture(page, `scene=main&${OTTO}`, "light");
+  const more = page.getByRole("list", { name: "Otto's tasks" }).locator(".show-all");
+  const turn = () =>
+    more.locator(".icon").evaluate((icon) => {
+      const m = new DOMMatrix(getComputedStyle(icon).transform);
+      return Math.round((Math.atan2(m.b, m.a) * 180) / Math.PI);
+    });
+  await expect(more).toHaveAccessibleName("Show all 14");
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+  await expect.poll(turn).toBe(0);
+  await more.click();
+  await expect(tasksOf(page, "Otto")).toHaveCount(14);
+  await expect(more).toHaveAccessibleName("Show fewer");
+  await expect(more).toHaveAttribute("aria-expanded", "true");
+  await expect.poll(turn).toBe(90);
+});
+
 test("F-054: New task from the bot's menu, from the last row of its tasks and with ⌥T, each selects the new task with focus in its composer", async ({
   page,
 }) => {
