@@ -521,6 +521,18 @@ describe("F-508: the code goes only to the one address the screen named", () => 
     expect(sockets.every((url) => url === "wss://a.example")).toBe(true);
   });
 
+  it("a gateway that closes before it answers the code was reached, and says so (#2027)", async () => {
+    const { setup, gateway } = harness();
+    // As a busy gateway does on its own time limit while it checks the code.
+    gateway.connectReply = () => {
+      gateway.dropAll();
+      return refusal("unused");
+    };
+    await setup.readCode(madeUp({ url: "wss://a.example" }).value);
+    expect(await setup.connectCode(last(setup))).toEqual({ kind: "ended" });
+    expect(setup.current.code?.failure).toBe("unfinished");
+  });
+
   it("the line names the port when it isn't 443, and that address is the one dialled", async () => {
     const { setup, sockets, gateway } = harness();
     gateway.connectReply = () => refusal("AUTH_BOOTSTRAP_TOKEN_INVALID");

@@ -344,8 +344,9 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
   const bar = page.getByRole("progressbar");
   expect(Number(await bar.getAttribute("value"))).toBeLessThan(body.length);
   await expect(bar).toHaveAttribute("max", String(body.length));
-  const total = await page.evaluate((size) => size.toLocaleString(), body.length);
-  await expect(line).toContainText(`of ${total} bytes`);
+  // The size is rounded up to a tenth of a MB, so a download still running never reads as whole.
+  const total = (Math.ceil((body.length * 10) / 1_048_576) / 10).toFixed(1);
+  await expect(line).toContainText(`of ${total} MB`);
   expect(feedRequests(server)).toEqual(["/stable", filePath]);
   await expect(line).not.toContainText("checksum");
   resume();

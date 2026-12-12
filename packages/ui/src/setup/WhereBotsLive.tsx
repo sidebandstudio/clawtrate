@@ -194,7 +194,7 @@ export function MachinesList({
       <ul className="fr-card">
         {away !== null && (
           <li className="fr-agent" data-machine={away} data-gateway="">
-            <div className="fr-row">
+            <div className="fr-row" data-long-name={away.length > LONG_NAME ? "" : undefined}>
               <Mark>
                 <ServerIcon />
               </Mark>
@@ -211,7 +211,7 @@ export function MachinesList({
         {hereFirst && hereRow}
         {usable.map((each) => (
           <li key={each.name} className="fr-agent" data-machine={each.name}>
-            <div className="fr-row">
+            <div className="fr-row" data-long-name={each.name.length > LONG_NAME ? "" : undefined}>
               <Mark>
                 <ServerIcon />
               </Mark>
@@ -377,6 +377,9 @@ function Step({
 }
 
 /** A result's field, when it is the package's checked text. */
+// At phone width, a name past this many characters and its "Use <name>" leave neither room on one line.
+const LONG_NAME = 12;
+
 const textOf = (result: unknown, field: string): string | null => {
   const value = (result as Record<string, unknown> | undefined)?.[field];
   return typeof value === "string" ? value : null;

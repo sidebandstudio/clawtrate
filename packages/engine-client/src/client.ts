@@ -184,8 +184,13 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const setRecord = (taskId: string, record: TaskRecord) => {
     if (records.get(taskId) === record) return;
     records.set(taskId, record);
-    const limit = store.get().turnLimitMinutes;
-    setTranscript(taskId, transcriptOf(taskId, record, clock.now(), limit));
+    const { turnLimitMinutes: limit, connection } = store.get();
+    const transcript = transcriptOf(taskId, record, clock.now(), limit);
+    // A command an agent's program ran names no host: it ran on the engine's computer.
+    setTranscript(
+      taskId,
+      connection.computer ? { ...transcript, runsOn: connection.computer } : transcript,
+    );
   };
 
   /** A frame's change, folded as news. */

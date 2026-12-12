@@ -843,6 +843,11 @@ export type Transcript = TaskActivity & {
    */
   workspaceRoot?: string | null;
   /**
+   * On the engine, the computer its bots run on (`ConnectionState.computer`): where a command that
+   * names no host ran. Absent on a gateway, where that is the gateway's host.
+   */
+  runsOn?: string;
+  /**
    * The reactions on the messages this transcript shows, by the gateway's message id
    * (`session.reactions.list`, then `session.reaction` events). Absent until read.
    */

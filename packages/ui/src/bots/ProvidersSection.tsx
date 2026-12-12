@@ -39,7 +39,7 @@ import {
   subscriptionGroups,
   subscriptionName,
 } from "./runs-on-words.ts";
-import { stateWord } from "./words.ts";
+import { stateWord, uncheckedLine } from "./words.ts";
 
 export function useProvidersSection({
   accounts,
@@ -197,6 +197,7 @@ export function useProvidersSection({
               key={each.id}
               account={each}
               bots={botsOn(each, accounts.bindings).length}
+              computer={connection.computer ?? "this computer"}
               onOpen={() => go(each.id)}
               beside={
                 each.homeChanged ? confirmButton(each) : signInButton(each, each.id === firstSignIn)
@@ -480,11 +481,14 @@ export function useProvidersSection({
 function ProviderRow({
   account,
   bots,
+  computer,
   onOpen,
   beside,
 }: {
   account: GatewayAccount;
   bots: number;
+  /** The computer its bots run on, where a program that isn't there is said to be missing. */
+  computer: string;
   onOpen: () => void;
   /** Beside the row: the owner's Confirm when its folder moved or changed, Sign in when signed out. */
   beside: ReactNode;
@@ -494,22 +498,25 @@ function ProviderRow({
   const name = subscriptionName(account);
   // Its agent's program couldn't be looked at: nothing is known of it but that, with Check again.
   const unchecked = isAgentsOwn(account) && account.status === "unchecked";
+  const missing = account.status === "not-found";
   const changed = account.homeChanged === true;
-  const out = signedOut(account) || unchecked || changed;
+  const out = signedOut(account) || unchecked || missing || changed;
   const line = unchecked
-    ? stateWord(account, 0, true).word
-    : changed
-      ? W.homeChanged
-      : out
-        ? signedOutLine(bots)
-        : // Its plan, unless that is already its name or it has none, then its bots.
-          [
-            planWord(account) !== ownName(account) ? planWord(account) : null,
-            botsWord(bots),
-            account.startsHere ? W.startsHere : null,
-          ]
-            .filter(Boolean)
-            .join(" · ");
+    ? uncheckedLine(account)
+    : missing
+      ? stateWord(account, 0, computer).word
+      : changed
+        ? W.homeChanged
+        : out
+          ? signedOutLine(bots)
+          : // Its plan, unless that is already its name or it has none, then its bots.
+            [
+              planWord(account) !== ownName(account) ? planWord(account) : null,
+              botsWord(bots),
+              account.startsHere ? W.startsHere : null,
+            ]
+              .filter(Boolean)
+              .join(" · ");
   return (
     <li>
       <button
