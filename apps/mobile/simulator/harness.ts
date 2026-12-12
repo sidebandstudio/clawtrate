@@ -41,7 +41,7 @@ import {
   openOperator,
   readDevConnection,
 } from "../../../tools/dev-gateway/src/cli.ts";
-import { IOS_STREAM_HOLD_FILE, parseJsonOutput } from "../../../tools/dev-gateway/src/env.ts";
+import { parseJsonOutput } from "../../../tools/dev-gateway/src/env.ts";
 import type { OperatorSession } from "../../../tools/dev-gateway/src/operator.ts";
 import { decodePng } from "../../../tools/brand/src/png.ts";
 import { clockTime } from "../../../packages/ui/src/format.ts";
@@ -2038,13 +2038,6 @@ export function saveDevLogs(
   } catch {
     console.warn("Could not prepare the development gateway's logs for upload.");
   }
-}
-
-/** Keep this task's scripted reply open until the check has observed the live run. */
-export function holdStreamCompletion(key: string): () => void {
-  const path = join(openInstance(env.instance).runDir, IOS_STREAM_HOLD_FILE);
-  writeFileSync(path, key, { flag: "wx", mode: 0o600 });
-  return () => rmSync(path, { force: true });
 }
 
 export type Device = {
