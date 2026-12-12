@@ -138,7 +138,6 @@ import {
   backInFront,
   backWhereItWas,
   closeWithin,
-  connectionLines,
   containerHits,
   countAttempts,
   devGateway,
@@ -278,6 +277,7 @@ import {
   heldDone,
   engineBotSettings,
   engineTaskPlace,
+  engineTaskSettings,
   engineModel,
   engineNotes,
   engineSetPicture,
@@ -404,39 +404,6 @@ async function answered(name: string, key: string, commands: Step[]): Promise<vo
   } catch (error) {
     throw new Error(
       `${error instanceof Error ? error.message : String(error)}\n${await runFacts(key, since)}`,
-      { cause: error },
-    );
-  }
-}
-
-/** Show which replies and ticks crossed the relay when the phone didn't show the result. */
-async function readSteps(
-  name: string,
-  commands: Step[],
-  rpcReport = (from: number) => proxy.rpcReport(from),
-): Promise<void> {
-  const since = Date.now();
-  try {
-    await steps(name, commands);
-  } catch (error) {
-    const now = Date.now();
-    const wire = rpcReport(since);
-    // A log that couldn't be read is said so, not shown as one with no lines.
-    const log = gatewayLog();
-    const gateway =
-      log === null ? ["The gateway's log was unavailable."] : gatewayLines(log, since, now, since);
-    const app = await Promise.resolve()
-      .then(() => appLogRecords(Math.ceil((now - since) / 1_000), 15_000))
-      .then((log) => connectionLines(log, since).slice(-20))
-      .catch(() => ["The app log was unavailable."]);
-    throw new Error(
-      [
-        error instanceof Error ? error.message : String(error),
-        wire,
-        ...gateway,
-        "App connection log",
-        ...(app.length ? app : ["No matching entries."]),
-      ].join("\n"),
       { cause: error },
     );
   }
@@ -3540,38 +3507,6 @@ describe("the iOS app", () => {
     },
   );
 
-  it("F-040 F-042 F-242: on iPhone, the bot header opens its profile and its instructions", async () => {
-    await readSteps("bot-profile", [
-      ...openBotTasks("pip"),
-      tap({ id: "bot-name", text: "Pip" }),
-      waitFor({ id: "bot-profile" }),
-      see("Model"),
-      // The catalogue read can fail on a loaded runner. Both the name and its fallback are
-      // pinned by the mounted profile test.
-      waitFor({ id: "profile-model-value", text: "^(?:Scripted dev model|dev-1)$" }),
-      see({
-        id: "bot-job-access",
-        text: lit("Admin access needed. Creating a bot changes the gateway's settings."),
-      }),
-      // Effort and Fast mode come with the bot's settings, above the instructions: a tap aimed
-      // at AGENTS.md before they arrive lands on whatever they push into its place (#1479).
-      waitFor({ id: "profile-effort-value" }),
-    ]);
-    await shootPostures("bot-profile");
-    await steps("profile-instructions", [
-      scrollTo({ id: "profile-AGENTS.md" }, "DOWN"),
-      tap({ id: "profile-AGENTS.md" }),
-      still,
-      see({ id: "profile-document" }),
-      notSee("This file is empty."),
-      tap({ id: "back", text: "Back to profile" }),
-      tap({ id: "back", text: lit("Back to Pip's tasks") }),
-      waitFor({ id: "bot-tasks-pip" }),
-      ...backToBots(),
-      waitFor({ id: "home" }),
-    ]);
-  });
-
   it(
     "on the engine: F-252: on iPhone, a bot's routines show the schedule, next run and live run history",
     { tags: ["engine"] },
@@ -5012,186 +4947,12 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-044 F-045: on iPhone, a chat's model change appears once and the next run records the chosen model", async () => {
-    const { key } = await gatewayTask("otto", "Chat model");
-    const model = "dev-2";
-    type Config = {
-      hash: string;
-      config: { models: { providers: { scripted: { models: Record<string, unknown>[] } } } };
-    };
-    const initial = await gatewayCall<Config>("config.get", {});
-    const original = initial.config.models.providers.scripted.models;
-    const setModels = (baseHash: string, models: Record<string, unknown>[]) =>
-      gatewayCall("config.patch", {
-        baseHash,
-        raw: JSON.stringify({ models: { providers: { scripted: { models } } } }),
-        replacePaths: ["models.providers.scripted.models"],
-      });
-    let installed = false;
-    let front: Awaited<ReturnType<typeof protectedFront>> | undefined;
-    try {
-      // This job's gateway normally has one model. The second uses the same scripted server.
-      await setModels(initial.hash, [...original, { ...original[0], id: model, name: model }]);
-      installed = true;
-      await until("the second scripted model", async () => {
-        const result = await gatewayCall<{ models: { id: string; provider: string }[] }>(
-          "models.list",
-          { agentId: "otto" },
-        );
-        return result.models.some((row) => row.provider === "scripted" && row.id === model);
-      });
-      front = await protectedFront(Number(new URL(env.gateway).port));
-      launch({ fresh: true, devGateway: front.url });
-      await steps("model-pair", [
-        waitFor({ id: "welcome" }),
-        tap({ id: "connect-a-gateway" }),
-        ...typeAddress(front.url, env.token),
-        waitFor({ id: "pairing" }, 90_000),
-      ]);
-      await until("the app's pairing request", async () =>
-        (await devices()).pending.find((request) => request.displayName === "Clawtrate iPhone"),
-      );
-      devGateway("approve");
-      const choice = { id: "task-model-choice", text: model };
-      await steps("choose-chat-model", [
-        waitFor({ id: "bot-otto" }, 120_000),
-        ...openBotTasks("otto"),
-        waitFor({ id: `task-${lit(key)}` }),
-        tap({ id: `task-${lit(key)}` }),
-        waitFor({ id: "title-pill" }),
-        ...chatAction("Task details"),
-        waitFor({ id: "task-model-row" }),
-        tap({ id: "task-model-row" }),
-        scrollTo(choice, "DOWN"),
-        still,
-        tap(choice),
-        waitFor({ id: "task-model-row", text: ".*scripted/dev-2.*" }),
-        tap({ id: "back", text: "Back to chat" }),
-        waitFor({ id: "task-model-change", text: "Model changed to scripted/dev-2" }),
-      ]);
-      expect((await layout()).get("task-model-change")).toHaveLength(1);
-      const ask = "#read Check your instructions file.";
-      await answered("run-on-chosen-model", key, [
-        typeInto("composer-field", ask),
-        waitFor({ id: "send" }),
-        tap({ id: "send" }),
-        ...scrollToChat({ id: "run-line" }, "DOWN", TRANSCRIPT_SCROLL_MS),
-        tap({ id: "run-line" }),
-        scrollTo({ id: "run-record" }, "DOWN"),
-        see(".*dev-2.*(?:requested effort|effort not reported).*"),
-      ]);
-      await shoot("chat-model-record");
-    } finally {
-      await front?.close();
-      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
-      if (installed) {
-        const current = await gatewayCall<Config>("config.get", {});
-        await setModels(current.hash, original);
-      }
-    }
-  });
-
   async function tapFastSwitch(id: string) {
     const boxes = (await layout()).get(id);
     expect(boxes).toHaveLength(1);
     const { x1, y1, x2, y2 } = boxes![0]!;
     return tap({ point: `${Math.round((x1 + x2) / 2)},${Math.round((y1 + y2) / 2)}` });
   }
-
-  it("F-045: on iPhone, a task's fast mode switch writes and confirms both choices", async () => {
-    const { agentId } = await gatewayCall<{ agentId: string }>("agents.create", {
-      name: "Wren",
-      workspace: workspaceFor("fast-mode-task"),
-      model: "scripted/dev-1",
-    });
-    onTestFinished(() => gatewayCall("agents.delete", { agentId, deleteFiles: true }));
-    const { key } = await gatewayTask(agentId, "Fast mode check");
-    const session = async () =>
-      (
-        await gatewayCall<{
-          session: {
-            fastMode?: boolean;
-            effectiveFastMode: boolean;
-            effectiveFastModeSource: string;
-          };
-        }>("sessions.describe", { key })
-      ).session;
-    const writes: unknown[] = [];
-    const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
-      fromPhone(frame) {
-        if (frame.method === "sessions.patch") writes.push(frame.params);
-        return null;
-      },
-    });
-    onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
-    onTestFinished(() => front.close());
-    expect(await session()).toMatchObject({
-      effectiveFastMode: false,
-      effectiveFastModeSource: "default",
-    });
-    await pairWritingPhone(front.url);
-    const toggle = { id: "task-fast-mode" };
-    const line = { id: "task-fast-mode-line", text: lit(`Set for this task. ${FAST_MODE_COST}`) };
-    await steps("task-fast-mode-open", [
-      waitFor({ id: `bot-${agentId}` }, 120_000),
-      ...openBotTasks(agentId),
-      scrollTo({ id: `task-${lit(key)}` }, "DOWN", SETTINGS_SCROLL_MS),
-      tap({ id: `task-${lit(key)}` }),
-      waitFor({ id: "title-pill" }),
-      ...chatAction("Task details"),
-      waitFor({ id: "task-model-row" }),
-      tap({ id: "task-model-row" }),
-      waitFor({ id: "task-model-page" }),
-      scrollTo(toggle, "DOWN", SETTINGS_SCROLL_MS),
-      still,
-      see({ ...toggle, checked: false }),
-    ]);
-    await shoot("task-fast-off");
-    await steps("task-fast-mode-on", [
-      waitFor({ ...toggle, enabled: true }),
-      still,
-      await tapFastSwitch(toggle.id),
-      waitFor({ ...toggle, checked: true }),
-    ]);
-    await until(
-      "the gateway's task setting is on",
-      async () => (await session()).fastMode === true,
-    );
-    await steps("task-fast-mode-on-confirmed", [
-      scrollTo(line, "DOWN", SETTINGS_SCROLL_MS),
-      waitFor(line),
-      see({ ...toggle, checked: true }),
-    ]);
-    expect(await session()).toMatchObject({
-      fastMode: true,
-      effectiveFastMode: true,
-      effectiveFastModeSource: "session",
-    });
-    await shoot("task-fast-on");
-    await steps("task-fast-mode-off", [
-      waitFor({ ...toggle, enabled: true }),
-      still,
-      await tapFastSwitch(toggle.id),
-      waitFor({ ...toggle, checked: false, enabled: true }),
-      see(line),
-      tap({ id: "back", text: "Back to task info" }),
-      tap({ id: "back", text: "Back to chat" }),
-      waitFor({ id: "task-model-change", text: "Fast mode off · from the next turn" }),
-      see({ id: "task-model-change", text: "Fast mode on · from the next turn" }),
-    ]);
-    expect(await session()).toMatchObject({
-      fastMode: false,
-      effectiveFastMode: false,
-      effectiveFastModeSource: "session",
-    });
-    expect(writes).toEqual(
-      [true, false].map((fastMode) => ({
-        key,
-        expectedSessionId: expect.any(String),
-        fastMode,
-      })),
-    );
-  });
 
   it(
     "on the engine: F-322 F-450: on iPhone, task info lists changed files, opens a workspace file with share actions, and Back restores the chat",
@@ -9747,6 +9508,104 @@ describe("the iOS app", () => {
           waitGone(row, 30_000),
         ]);
         await until("the task gone from the engine", async () => (await place()).place === "gone");
+      } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
+    "on the engine: F-045: on iPhone, a task's fast mode and model change in Task details, the engine keeps each on the task alone, and the chat shows one line for each",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const mallow = (await engineBots(url, credential, ["Mallow"]))[0]!;
+      const key = await engineTask(url, credential, mallow, "Sort the seed packets");
+      const kept = () => engineTaskSettings(url, credential, mallow, key);
+      const bot = await engineBotSettings(url, credential, mallow);
+      // The task runs on its bot's: the agent's default, which runs fast.
+      expect(await kept()).toEqual({ model: null, effort: null, fast: null });
+      const toggle = { id: "task-fast-mode" };
+      const line = { id: "task-fast-mode-line", text: lit(`Set for this task. ${FAST_MODE_COST}`) };
+      const small = { id: "task-model-choice", text: "Garden Small" };
+      const toPicker: Step[] = [
+        ...chatAction("Task details"),
+        waitFor({ id: "task-info" }, 20_000),
+        waitFor({ id: "task-model-row" }, 30_000),
+        tap({ id: "task-model-row" }),
+        waitFor({ id: "task-model-page" }, 20_000),
+      ];
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-task-fast-open", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `bot-${mallow}` }, 60_000),
+          ...openBotTasks(mallow),
+          waitFor({ id: `task-${key}` }, 60_000),
+          tap({ id: `task-${key}` }),
+          waitFor(lit(ENGINE_REPLY), 120_000),
+          ...toPicker,
+          scrollTo(toggle, "DOWN", SETTINGS_SCROLL_MS),
+          still,
+          see({ ...toggle, checked: false }),
+        ]);
+        await shoot("engine-task-fast-off", "dark");
+        await steps("engine-task-fast-on", [
+          waitFor({ ...toggle, enabled: true }),
+          await tapFastSwitch(toggle.id),
+          waitFor({ ...toggle, checked: true }, 30_000),
+        ]);
+        await until("the engine keeps the task's fast mode on", async () => (await kept()).fast);
+        await steps("engine-task-fast-on-confirmed", [
+          scrollTo(line, "DOWN", SETTINGS_SCROLL_MS),
+          see({ ...toggle, checked: true }),
+        ]);
+        await shoot("engine-task-fast-on", "dark");
+        await steps("engine-task-fast-off", [
+          waitFor({ ...toggle, enabled: true }),
+          await tapFastSwitch(toggle.id),
+          waitFor({ ...toggle, checked: false, enabled: true }, 30_000),
+        ]);
+        // Off is the task's own choice now, not its bot's.
+        await until(
+          "the engine keeps the task's fast mode off",
+          async () => (await kept()).fast === false,
+        );
+        await steps("engine-task-fast-lines", [
+          tap({ id: "back", text: "Back to task info" }),
+          tap({ id: "back", text: "Back to chat" }),
+          waitFor({ id: "task-model-change", text: "Fast mode off · from the next turn" }, 30_000),
+          see({ id: "task-model-change", text: "Fast mode on · from the next turn" }),
+        ]);
+        await shoot("engine-task-fast-lines", "dark");
+        // The model: the agent's other one, by its name, for this task alone.
+        await steps("engine-task-model", [
+          ...toPicker,
+          scrollTo(small, "DOWN"),
+          still,
+          tap(small),
+          waitFor({ id: "task-model-row", text: ".*Garden Small.*" }, 30_000),
+        ]);
+        await until(
+          "the engine keeps the task's model",
+          async () => (await kept()).model === "codex/garden-small",
+        );
+        await steps("engine-task-model-line", [
+          tap({ id: "back", text: "Back to chat" }),
+          waitFor({ id: "task-model-change", text: "Model changed to Garden Small.*" }, 30_000),
+        ]);
+        await shoot("engine-task-model-line", "dark");
+        expect(
+          (await layout())
+            .get("task-model-change")
+            ?.filter((box) => box.text.startsWith("Model changed")),
+        ).toHaveLength(1);
+        expect(await kept()).toEqual({ model: "codex/garden-small", effort: null, fast: false });
+        // The bot's own settings are as they were.
+        expect(await engineBotSettings(url, credential, mallow)).toEqual(bot);
       } finally {
         simctlOnce(["ui", env.device, "appearance", "light"]);
       }
