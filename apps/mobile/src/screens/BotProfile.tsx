@@ -663,7 +663,7 @@ export function BotProfile({
                           error ? (
                             <Problem
                               key={path}
-                              text={`Couldn't load ${rootName(path).toLowerCase()}.`}
+                              text={`Couldn't load ${rootName(path).replace("What", "what")}.`}
                               retry={retryRoots}
                             />
                           ) : (
