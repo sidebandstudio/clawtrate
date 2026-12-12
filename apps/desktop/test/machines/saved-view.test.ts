@@ -31,6 +31,7 @@ import {
   SAVED_TASK_GUARD,
   SAVED_WINDOW_BYTES,
   savedTranscript,
+  SAVED_VERSION,
   savedViews,
   visibleItems,
   type Pairing,
@@ -253,7 +254,12 @@ describe("the saved views on disk", () => {
     expect(names).toHaveLength(2);
     expect(names.some((name) => name.endsWith(".next"))).toBe(false);
     const sidebar = unsealed(join(folder(dir), "sidebar"));
-    expect(sidebar).toMatchObject({ v: 1, kind: "sidebar", engine: ENGINE, selected: "a" });
+    expect(sidebar).toMatchObject({
+      v: SAVED_VERSION,
+      kind: "sidebar",
+      engine: ENGINE,
+      selected: "a",
+    });
     // No status, unread mark, waiting, preview, session or picture from elsewhere.
     expect((sidebar.tasksByBot as Record<string, unknown[]>).otto![0]).toEqual({
       key: "a",
@@ -336,6 +342,24 @@ describe("the saved views on disk", () => {
     const view = (await savedViews(dir, testBox()).load(PAIRING))!;
     expect(view.chat!.items.map((item) => item.id)).toEqual(["u0", "a0", "u1", "a1"]);
     expect(view.place).toEqual({ item: "a0", offset: 0 });
+  });
+
+  it("F-104 never keeps a bot's message in the person's place as theirs", async () => {
+    const dir = tempDir("views-");
+    const views = savedViews(dir, testBox(), { writeMs: 5 });
+    const items: TranscriptItem[] = [
+      { ...text("b0", "user", "Otto here: the gallery is ready."), sender: "bot" },
+      { ...text("c0", "user", "Daily check-in: anything new?"), sender: "check-in" },
+      text("a0", "assistant", "Noted."),
+      text("u0", "user", "Thanks, send it over."),
+    ];
+    views.keep(PAIRING, live({ a: chat("a", items) }), "a");
+    await views.flush();
+    const kept = (await savedViews(dir, testBox()).load(PAIRING))!.chat!.items;
+    expect(kept.map((item) => [item.id, item.role])).toEqual([
+      ["a0", "assistant"],
+      ["u0", "user"],
+    ]);
   });
 
   it("F-104 keeps the mark of a text the state cut to its bound", async () => {
@@ -532,8 +556,17 @@ describe("the saved views on disk", () => {
         path,
         Buffer.from(JSON.stringify(value), "utf8").map((byte) => byte ^ 0x5a),
       );
-    reseal(join(folder(later), "sidebar"), { ...record, v: 2 });
+    reseal(join(folder(later), "sidebar"), { ...record, v: SAVED_VERSION + 1 });
     expect(await savedViews(later, testBox()).load(PAIRING)).toBeNull();
+    // One from before bots' rows in the person's place were told apart: refused, and gone.
+    const before = tempDir("views-");
+    await write(before);
+    reseal(join(folder(before), "sidebar"), {
+      ...unsealed(join(folder(before), "sidebar")),
+      v: 1,
+    });
+    expect(await savedViews(before, testBox()).load(PAIRING)).toBeNull();
+    expect(existsSync(folder(before))).toBe(false);
     // Another pairing's record, put where this pairing's would be.
     const other: Pairing = { kind: "machine", device: "device-2" };
     const swapped = tempDir("views-");

@@ -126,6 +126,12 @@ function itemOf(message: Message): TranscriptItem {
     messageId: message.id,
     ...(bot && message.turnId !== null ? { runId: message.turnId } : {}),
     ...(message.status === "steered" ? { steered: true } : {}),
+    // In the person's place, sent by a bot: said, so nothing takes it as the person's.
+    ...(role === "user" && message.fromBot !== null
+      ? { sender: "bot" as const }
+      : role === "user" && message.checkInId !== null
+        ? { sender: "check-in" as const }
+        : {}),
     ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
     ...(message.links.length > 0 ? { links: linksOf(message) } : {}),
     ...handedOf(message),

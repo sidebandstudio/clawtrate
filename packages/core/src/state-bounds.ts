@@ -909,6 +909,7 @@ const item = flagged<TranscriptItem>()({
   gatewayEvent: FLAG,
   sessionNotice: FLAG,
   sessionNoticeAfter: NUMBER,
+  sender: ENUM,
   engineLine,
 });
 const reaction = object<MessageReaction>()({

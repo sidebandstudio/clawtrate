@@ -230,6 +230,21 @@ describe("streamed text after a drop", () => {
 });
 
 describe("the transcript", () => {
+  it("says which rows in the person's place a bot sent: another bot's, a check-in's", () => {
+    const sent = (messageId: string, more: Record<string, unknown>) =>
+      event("message.sent", { messageId, role: "person", text: messageId, ordinal: 1, ...more });
+    const record = applyEvents(empty, [
+      sent("from-bot", { fromBot: "otto" }),
+      sent("check-in", { checkInId: "daily" }),
+      sent("person", {}),
+    ]);
+    expect(transcriptOf("t1", record, 1).items.map((item) => [item.id, item.sender])).toEqual([
+      ["from-bot", "bot"],
+      ["check-in", "check-in"],
+      ["person", undefined],
+    ]);
+  });
+
   it("draws an open question as a pending card and its run as waiting", () => {
     const record = applyEvents(empty, [
       event("message.sent", {

@@ -24,8 +24,11 @@ import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-/** What a record says it is: one with another version is never read. */
-export const SAVED_VERSION = 1;
+/**
+ * What a record says it is: one with another version is never read, and goes. Version 2 leaves out
+ * a bot's message in the person's place, which a version 1 record can't tell from theirs.
+ */
+export const SAVED_VERSION = 2;
 /** A chat's first window: its latest user turns with their replies, within this many encoded bytes. */
 export const SAVED_TURNS = 10;
 export const SAVED_WINDOW_BYTES = 1_048_576;
@@ -116,6 +119,8 @@ export function visibleItems(transcript: Transcript): SavedItem[] {
   for (const item of transcript.items) {
     if (item.role !== "user" && item.role !== "assistant") continue;
     if (item.gatewayEvent || item.sessionNotice || item.skillNote || item.engineLine) continue;
+    // A bot's message in the person's place (another bot's, a check-in's) is never kept as theirs.
+    if (item.sender !== undefined) continue;
     if (item.runId !== undefined && running.has(item.runId)) continue;
     const blocks: SavedBlock[] = [];
     const cut: string[] = [];

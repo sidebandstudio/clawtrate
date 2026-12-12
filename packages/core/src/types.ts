@@ -644,6 +644,11 @@ export type TranscriptItem = {
   /** Paths of fields cut to their bound; `readHistoryItem` reads the item whole, keeping nothing. */
   cut?: string[];
   /**
+   * On the engine, a row in the person's place that a bot sent: another bot's message (`bot`) or a
+   * check-in's (`check-in`). Present only then; a machine's kept view never takes it as theirs.
+   */
+  sender?: "bot" | "check-in";
+  /**
    * On the engine, a system line the screen draws from these fields, in its own words; the item
    * has no blocks. Only the engine sets it, and only for a kind this build draws.
    */
