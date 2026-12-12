@@ -83,7 +83,7 @@ function Disclosure({
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ expanded: open }}
-      onPress={onPress}
+      onPress={() => onPress()}
       style={{
         flexDirection: "row",
         alignItems: "center",
