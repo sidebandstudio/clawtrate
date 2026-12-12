@@ -958,13 +958,15 @@ export function routineMessage(item: TranscriptItem): InterSessionMessage {
 }
 
 /** The receiving card's states: the recipient's own run. */
-export type ReceivedState = "working" | "waiting" | "completed" | "failed" | "stopped" | "unknown";
+export type ReceivedState =
+  "queued" | "working" | "waiting" | "completed" | "failed" | "stopped" | "unknown";
 
 /** [mark, word, tone] for each receiving state. */
 export const RECEIVED_STATES: Record<
   ReceivedState,
   [string, string, "accent" | "warn" | "danger" | null]
 > = {
+  queued: ["queued", "Queued", null],
   working: ["working", "Working", "accent"],
   waiting: ["waiting", "Waiting for you", "warn"],
   completed: ["check", "Completed", null],
@@ -985,7 +987,9 @@ export function receivedState(run: Run | undefined): ReceivedState {
     return "unknown";
   }
   switch (run.state) {
+    // Behind a turn still running: its own has not started.
     case "queued":
+      return "queued";
     case "running":
     case "stopping":
       return "working";
@@ -1024,7 +1028,7 @@ export function receivedPending(
   return pending ? { id: pending.id, kind: "kind" in pending ? "approval" : "question" } : null;
 }
 
-/** What the open receiving card says of its run, in every state but Working. */
+/** What the open receiving card says of its run, in every state but Queued and Working. */
 export function receivedNote(
   state: ReceivedState,
   /** The recipient's own name. */

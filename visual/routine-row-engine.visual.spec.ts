@@ -1,7 +1,7 @@
 // A routine's message on the engine, against approved baselines, dark, at 1440 and at phone width:
 // Otto's task where a routine's instruction shows as the "Routine" row, and the person's follow-up
-// after it as theirs. The transcript is the engine client's fold of the task's events
-// (packages/engine-client/src/fold/transcript.ts).
+// after it as theirs; and a routine queued behind the person's turn still running. The transcript
+// is the engine client's fold of the task's events (packages/engine-client/src/fold/transcript.ts).
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState, Transcript } from "../packages/core/src/index.ts";
 import type { StoredEvent, Task } from "../packages/engine/src/wire/frames.ts";
@@ -69,14 +69,8 @@ const turn = (n: number, text: string, reply: string, from: Record<string, unkno
   event("turn.ended", { turnId: `u${n}`, status: "finished" }),
 ];
 
-/**
- * Otto's task as the engine client folds it: the routine's message and Otto's reply, then, with
- * `followUp`, the person's message and Otto's reply.
- */
-function folded(followUp: boolean): Transcript {
-  // The same times in every scene, whichever ran before it in this worker.
-  sequence = 0;
-  const empty = fromSnapshot({
+const empty = () =>
+  fromSnapshot({
     t: "task.snapshot",
     taskId: TASK,
     sequence: 0,
@@ -87,7 +81,15 @@ function folded(followUp: boolean): Transcript {
     requests: [],
     earlier: false,
   });
-  const record = applyEvents(empty, [
+
+/**
+ * Otto's task as the engine client folds it: the routine's message and Otto's reply, then, with
+ * `followUp`, the person's message and Otto's reply.
+ */
+function folded(followUp: boolean): Transcript {
+  // The same times in every scene, whichever ran before it in this worker.
+  sequence = 0;
+  const record = applyEvents(empty(), [
     ...turn(
       1,
       INSTRUCTION,
@@ -101,7 +103,31 @@ function folded(followUp: boolean): Transcript {
   return transcriptOf(TASK, record, NOW.getTime());
 }
 
-async function withRoutine(page: Page, followUp = true) {
+/** The person's message with Otto still working on it, and the routine's queued behind it. */
+function queuedBehind(): Transcript {
+  sequence = 0;
+  const record = applyEvents(empty(), [
+    event("message.sent", {
+      messageId: "m1",
+      role: "person",
+      text: FOLLOW_UP,
+      ordinal: 1,
+      startsTurn: "u1",
+    }),
+    event("turn.began", { turnId: "u1", canSteer: false }),
+    event("message.sent", {
+      messageId: "m2",
+      role: "person",
+      text: INSTRUCTION,
+      ordinal: 2,
+      startsTurn: "u2",
+      checkInId: "daily-disks",
+    }),
+  ]);
+  return transcriptOf(TASK, record, NOW.getTime());
+}
+
+async function withTranscript(page: Page, transcript: Transcript) {
   await openFixture(page, OPEN);
   await onEngine(page);
   await page.evaluate(
@@ -112,9 +138,11 @@ async function withRoutine(page: Page, followUp = true) {
         transcripts: { ...state.transcripts, [task]: transcript },
       }));
     },
-    { task: TASK, transcript: folded(followUp) },
+    { task: TASK, transcript },
   );
 }
+
+const withRoutine = (page: Page, followUp = true) => withTranscript(page, folded(followUp));
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`A routine's message on the engine at ${size.name}`, () => {
@@ -137,6 +165,22 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`engine-routine-row-dark-${size.name}.png`);
+    });
+
+    test("F-125: a routine queued behind a turn still running says Queued, with no note", async ({
+      page,
+    }) => {
+      await withTranscript(page, queuedBehind());
+      const row = page.getByTestId("received-card");
+      await expect(row).toHaveAttribute("data-state", "queued");
+      await expect(row.locator("summary")).toHaveAccessibleName(`Routine: ${INSTRUCTION} Queued.`);
+      await row.locator("summary").click();
+      await expect(row.locator(".exchange-note")).toHaveCount(0);
+      // In place in the chat, never in the person's outbox.
+      await expect(page.getByTestId("shelf-row")).toHaveCount(0);
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`engine-routine-queued-dark-${size.name}.png`);
     });
   });
 }

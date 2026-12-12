@@ -20,9 +20,11 @@ import { chatRows } from "../src/transcript.ts";
 
 type ScriptStep = Parameters<typeof engine>[0][number][number];
 type Session = ReturnType<typeof createEngineSession>;
+type AgentOptions = NonNullable<Parameters<typeof engine>[1]>["agent"];
 
 const ASK = "How much room is left?";
 const ANSWER = ["Both disks have room: ", "40 GB free on the first, 12 GB on the second."];
+const STEER = "Only the first disk.";
 const PARTIAL = ["The first disk has 40 GB free, ", "and the second"];
 const WHICH: ScriptStep = {
   type: "ask",
@@ -45,13 +47,15 @@ type Update = { transcript: Transcript; rows: ReturnType<typeof shown> };
 
 /**
  * A task on an engine whose agent plays `turn` for the message sent, and the chat at every update
- * of the task the store makes from the send on. `during` acts while the turn goes on.
+ * of the task the store makes from the send on. `during` acts while the turn goes on; `agent` gives
+ * the scripted agent more of its options.
  */
 async function sent(
   turn: ScriptStep[],
   during: (task: { me: Peer; session: Session; key: string }) => Promise<void> = noop,
+  agent?: AgentOptions,
 ) {
-  const { address } = await engine([turn]);
+  const { address } = await engine([turn], agent === undefined ? {} : { agent });
   const me = await peer(address);
   const botId = await bot(me);
   const session = createEngineSession(me.client);
@@ -100,6 +104,12 @@ function replyAt(updates: Update[], pieces: string[]) {
   }));
 }
 
+/** The text of a message in the task. */
+const said = (item: Transcript["items"][number]) =>
+  item.blocks[0]?.kind === "text" ? item.blocks[0].text : null;
+/** The steer's row, as the chat draws a message of yours. */
+const isSteer = (row: Update["rows"][number]) =>
+  (row.kind === "user" || row.kind === "outgoing") && "text" in row && row.text === STEER;
 const kinds = (update: Update) => update.rows.map((row) => row.kind);
 const ended = (updates: Update[], state: string) =>
   updates.filter((update) => update.transcript.runs[0]?.state === state);
@@ -177,5 +187,44 @@ describe("what is around a reply keeps its place as the turn ends on the engine"
       "question",
       "bot",
     ]);
+  });
+  it("a steer sent while the turn works, before its reply: the steer stays before the reply, which is drawn once in one place", async () => {
+    // The turn waits at its pause until the steer is in; the agent takes a steer into the turn.
+    let resume = () => {};
+    const held = new Promise<void>((resolve) => (resume = resolve));
+    const updates = await sent(
+      [
+        { type: "pause", ms: 1 },
+        { type: "say", pieces: ANSWER },
+      ],
+      async ({ me, session, key }) => {
+        await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "running");
+        await session.apply({
+          type: "sendMessage",
+          key,
+          text: STEER,
+          mode: "auto",
+          attachmentIds: [],
+        });
+        await until(me.client, (state) =>
+          state.transcripts[key]?.items.some(
+            (item) => item.role === "user" && said(item) === STEER,
+          ),
+        );
+        resume();
+      },
+      { clock: { sleep: () => held } as never, capabilities: { canSteer: true } },
+    );
+    // The steer joined the turn: one run, no turn of its own.
+    expect(updates.at(-1)!.transcript.runs).toHaveLength(1);
+    const seen = replyAt(updates, ANSWER);
+    expect(seen).toEqual(seen.map(() => ({ copies: 1, at: 3 })));
+    const from = updates.findIndex((update) => update.rows.some(isSteer));
+    expect(from).toBeGreaterThanOrEqual(0);
+    for (const update of updates.slice(from)) {
+      expect(update.rows.findIndex(isSteer)).toBe(2);
+      expect(update.rows.filter(isSteer)).toHaveLength(1);
+    }
+    expect(kinds(ended(updates, "completed").at(-1)!)).toEqual(["stamp", "user", "user", "bot"]);
   });
 });

@@ -404,7 +404,7 @@ export function receivedView(
     spoken: `Message from ${who.name}: ${first} ${shown}.`,
     sent: { who, verb: "sent", at: clockOf(message.timestamp), text },
     back:
-      state === "working"
+      state === "queued" || state === "working"
         ? null
         : {
             kind: "note",
