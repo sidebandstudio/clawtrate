@@ -2,7 +2,7 @@
 // using: its last view is there at once, from the copy it kept, while the machine answers. Real
 // engines in this process stand in for the machine reached over SSH and for a computer paired by a
 // setup code; a made-up sealing stands in for secure storage. Times are measured and printed.
-import type { ClawtrateState } from "@clawtrate/core";
+import { isTerminal, type ClawtrateState } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
 import { createEngineClient, engineLink, type EngineSocket } from "@clawtrate/engine-client";
 import { startEngine } from "@clawtrate/engine";
@@ -121,19 +121,25 @@ afterEach(async () => {
 });
 type Host = Awaited<ReturnType<typeof host>>;
 
-/** A window's chat in the first task of Ada: asked, answered, and open. */
+/**
+ * A window's chat in the first task of Ada: asked, answered, its run ended, and open. A reply whose
+ * run is still under way is never kept, so a quit before the run ends keeps the question alone.
+ */
 async function chatIn(runtime: Host) {
   await until(runtime.client.store, (state) => state.bots.some((bot) => bot.name === "Ada"));
   const window = runtime.session({});
   const botId = runtime.client.state.bots.find((bot) => bot.name === "Ada")!.id;
   const { key } = await window.apply({ type: "createTask", botId, text: QUESTION, label: null });
   await window.apply({ type: "openSession", key });
-  await until(
-    runtime.client.store,
-    (state) =>
-      state.transcripts[key]?.items.some((item) => item.role === "assistant") &&
-      state.tasksByBot[botId]?.some((task) => task.key === key),
-  );
+  await until(runtime.client.store, (state) => {
+    const chat = state.transcripts[key];
+    return (
+      chat?.items.some((item) => item.role === "assistant") &&
+      chat.runs.length > 0 &&
+      chat.runs.every((run) => isTerminal(run.state)) &&
+      state.tasksByBot[botId]?.some((task) => task.key === key)
+    );
+  });
   return key;
 }
 
