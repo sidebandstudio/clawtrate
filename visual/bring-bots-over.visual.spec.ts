@@ -978,6 +978,12 @@ test.describe("Bring your bots over, from a machine's page in Settings", () => {
         engineAgents: agents,
       }));
     }, AGENTS);
+    const sheet = await openFromSettings(page);
+    return { sheet, release };
+  }
+
+  /** Settings › Machines › homelab › Bring your bots over: the sheet, each time a look again. */
+  async function openFromSettings(page: Page) {
     await page.keyboard.press("ControlOrMeta+,");
     const settings = page.getByRole("dialog", { name: "Settings" });
     await settings
@@ -988,7 +994,7 @@ test.describe("Bring your bots over, from a machine's page in Settings", () => {
     await settings.locator('[data-page="bring-bots-over"]').click();
     const sheet = page.getByTestId("bring-bots-over");
     await expect(sheet.getByRole("heading", { name: "Bring your bots over" })).toBeVisible();
-    return { sheet, release };
+    return sheet;
   }
 
   test("while it looks, one row says so; then the bots, and no ring around the sheet", async ({
@@ -1013,7 +1019,7 @@ test.describe("Bring your bots over, from a machine's page in Settings", () => {
     const { sheet } = await fromMachinePage(page);
     await dropHomes(page);
     const row = sheet.getByTestId("bring-looking");
-    await expect(row).toContainText("Couldn't look on homelab. Press Try again.");
+    await expect(row.getByRole("status")).toHaveText("Couldn't check for bots on homelab.");
     await expect(row.locator(".fr-shim")).toHaveCount(0);
     const release = await holdHomes(page);
     await row.getByRole("button", { name: "Try again" }).click();
@@ -1022,6 +1028,32 @@ test.describe("Bring your bots over, from a machine's page in Settings", () => {
     await release(homes(false));
     await expect(sheet.getByTestId("bring-source")).toContainText("4 bots on homelab");
     await expect(sheet.getByTestId("bring-looking")).toHaveCount(0);
+  });
+
+  test("a look again that gets no answer after nothing was found says so, with Try again", async ({
+    page,
+  }) => {
+    const { sheet, release } = await fromMachinePage(page);
+    // OpenClaw there has no bots: nothing to show, so the sheet says none were found.
+    await answers(page, { importPreview: { [OC]: { product: "openclaw", bots: [] } } });
+    await release(homes(false));
+    const row = sheet.getByTestId("bring-looking");
+    await expect(row).toHaveText("No bots found in OpenClaw on homelab.");
+    // Opened again, the look gets no answer: that's not "nothing found".
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+    await holdHomes(page);
+    if (await page.getByRole("dialog", { name: "Settings" }).isVisible())
+      await page.keyboard.press("Escape");
+    await openFromSettings(page);
+    await expect(sheet.getByTestId("bring-looking")).toHaveText("Looking on homelab…");
+    await dropHomes(page);
+    await expect(sheet.getByTestId("bring-looking").getByRole("status")).toHaveText(
+      "Couldn't check for bots on homelab.",
+    );
+    await expect(
+      sheet.getByTestId("bring-looking").getByRole("button", { name: "Try again" }),
+    ).toBeVisible();
   });
 
   test("a look that finds nothing says so, never blank", async ({ page }) => {

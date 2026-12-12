@@ -56,7 +56,13 @@ export type FoundHome = {
   path?: string;
 };
 
-/** What was found; `failed` while idle: the last read got no answer and nothing was shown. */
+/** A home the sheet shows as a row: one that can't be read, or one with bots. */
+export const shownHome = (home: FoundHome) => home.bots === null || home.bots.length > 0;
+
+/**
+ * What was found. `failed`: the last read got no answer and no row was showing, so the sheet
+ * says it couldn't check instead of "nothing found"; `status` stays what it was for the first run.
+ */
 export type Found = {
   status: "idle" | "looking" | "ready";
   homes: FoundHome[];
@@ -188,9 +194,9 @@ export function useFound(bridge: ClawtrateBridge, enabled: boolean, engine: stri
         // Nowhere to look, or no answer: not "nothing found". What this engine showed stays.
         if (at !== reads.current || moved()) return;
         setFound((was) =>
-          was.homes.length > 0
-            ? { ...was, status: "ready" }
-            : { status: "idle", homes: [], failed: true },
+          was.homes.some(shownHome)
+            ? { status: "ready", homes: was.homes }
+            : { status: was.homes.length > 0 ? "ready" : "idle", homes: was.homes, failed: true },
         );
         return;
       }

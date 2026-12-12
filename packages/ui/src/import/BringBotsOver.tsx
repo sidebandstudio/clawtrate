@@ -31,6 +31,7 @@ import {
   type BringRun,
   type Found,
   type FoundHome,
+  shownHome,
   useFound,
   type ChosenNote,
 } from "./run.ts";
@@ -157,7 +158,7 @@ function Sources({
   /** What the last folder chosen brought instead of bots. */
   folderNote: ChosenNote | null;
 }) {
-  const shown = homes.filter((home) => home.bots === null || home.bots.length > 0);
+  const shown = homes.filter(shownHome);
   const [path, setPath] = useState("");
   const typed = resolved(path);
   // The path typed now, for an answer that arrives after an edit.
@@ -739,8 +740,8 @@ export function BringBotsOver({
         homes={found.homes}
         where={where}
         looking={found.status === "looking"}
-        ready={found.status === "ready"}
-        failed={found.status === "idle" && found.failed === true}
+        ready={found.status === "ready" && found.failed !== true}
+        failed={found.failed === true}
         removed={removed}
         onChoose={(home) => setView({ at: "choose", home: home.id })}
         onAgain={onAgain}
