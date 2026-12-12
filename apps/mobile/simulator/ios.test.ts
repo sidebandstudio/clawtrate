@@ -34,7 +34,6 @@ import {
   figureOf,
   rangeFor,
   rangeParams,
-  readModelConfig,
   INTERACTIVE_SCOPES,
   pictureWithChoice,
   plainPreview,
@@ -110,7 +109,6 @@ import {
   waitForDuoLabels,
 } from "./duo-posture.ts";
 import { issuedPath } from "../../../packages/core/src/pictures.ts";
-import { accountProviders, credentialFor } from "../../../tools/dev-gateway/src/accounts.ts";
 import {
   instanceForm,
   instancePorts,
@@ -133,7 +131,6 @@ import { LOOKED_AT_TEXT } from "../../../tools/dev-gateway/src/scenarios.ts";
 import { scriptedRoutine } from "../../../tools/dev-gateway/src/routines.ts";
 import { MAIN_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
 import { HOLD_PATH } from "../../../tools/dev-gateway/src/fake-provider.ts";
-import type { RequestRecord } from "../../../tools/dev-gateway/src/scripted-accounts.ts";
 import { NO_REPLY_WRITTEN } from "../../../tools/dev-gateway/src/scripts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { TASKS_FAILED } from "../src/lists.ts";
@@ -288,6 +285,7 @@ import {
   HELD_FIRST,
   HELD_GROWN,
   heldDone,
+  engineBotSettings,
   engineModel,
   engineNotes,
   engineSetPicture,
@@ -4169,288 +4167,6 @@ describe("the iOS app", () => {
     },
   );
 
-  it("F-043: on iPhone, only an admin changes a bot's effort and its profile reads it back", async ({
-    annotate,
-  }) => {
-    const name = "Laurel";
-    const provider = "effortcheck";
-    const modelRef = `${provider}/dev-1`;
-    const { providerPort } = instancePorts(openInstance(env.instance));
-    const admin = await operator("Clawtrate effort check", ["operator.admin"]);
-    onTestFinished(() => admin.close());
-    const config = () =>
-      admin.request<{
-        hash: string;
-        config: {
-          agents: { entries: Record<string, { model: unknown; thinkingDefault?: string }> };
-          models: { providers: Record<string, unknown> };
-        };
-      }>("config.get", {});
-    // Hooks run in reverse order. Verify the seeded provider once Laurel's account is gone.
-    onTestFinished(async () => {
-      const key = `agent:${MAIN_BOT}:ios-effort-provider-${randomBytes(4).toString("hex")}`;
-      try {
-        const { runId } = await admin.send(key, "#text");
-        if (typeof runId !== "string")
-          throw new Error("The shared provider probe returned no run ID.");
-        const end = await admin.terminal(runId, 120_000);
-        const response = await fetch(`http://127.0.0.1:${providerPort}/scripted/requests`, {
-          signal: AbortSignal.timeout(10_000),
-        });
-        expect(response.ok).toBe(true);
-        const { requests } = (await response.json()) as { requests: RequestRecord[] };
-        expect(requests.findLast((row) => row.session === key)).toMatchObject({
-          status: 200,
-          credential: "other",
-        });
-        expect(end.state).toBe("final");
-        console.log("The shared scripted provider returned HTTP 200 after cleanup.");
-      } finally {
-        await admin.request("sessions.delete", { key, deleteTranscript: true });
-      }
-    });
-    // Signing out can remove a provider's configured key. Give Laurel a provider of its own.
-    const initial = await config();
-    expect(initial.config.models.providers[provider] === undefined).toBe(true);
-    const patchProvider = (baseHash: string, entry: unknown) =>
-      admin.request("config.patch", {
-        baseHash,
-        raw: JSON.stringify({ models: { providers: { [provider]: entry } } }),
-        ...(entry === null ? { replacePaths: [`models.providers.${provider}.models`] } : {}),
-      });
-    onTestFinished(async () => {
-      const current = await config();
-      if (current.config.models.providers[provider]) await patchProvider(current.hash, null);
-    });
-    await patchProvider(initial.hash, accountProviders(providerPort).globex!);
-    onTestFinished(async () => {
-      await admin.request("models.authLogout", {
-        provider,
-        credentialType: "api_key",
-        agentId: "main",
-      });
-    });
-    const { profileId } = await admin.request<{ profileId: string }>("models.authSetApiKey", {
-      provider,
-      apiKey: credentialFor("api_key", provider, "laurel"),
-      agentId: "main",
-    });
-    expect(profileId).toMatch(/^effortcheck:.+/);
-    const boundModel = `${modelRef}@${profileId}`;
-    const { agentId } = await admin.request<{ agentId: string }>("agents.create", {
-      name,
-      workspace: workspaceFor("profile-laurel"),
-      model: boundModel,
-    });
-    onTestFinished(() =>
-      admin.request("agents.delete", { agentId, deleteFiles: true }).then(() => {}),
-    );
-    const before = (await config()).config.agents.entries[agentId]!;
-    expect(readModelConfig(before.model).primary).toBe(boundModel);
-    const catalog = await admin.request<{
-      models: {
-        provider: string;
-        id: string;
-        available?: boolean;
-        thinkingLevels?: (string | { id: string })[];
-      }[];
-    }>("models.list", { agentId, provider, includeDetails: true });
-    const model = catalog.models.find((row) => `${row.provider}/${row.id}` === modelRef);
-    await annotate(
-      `Configured model catalogue availability: ${String(model?.available)}.`,
-      "notice",
-    );
-    expect(
-      model?.thinkingLevels?.map((level) => (typeof level === "string" ? level : level.id)),
-    ).toContain("high");
-    const writes: unknown[] = [];
-    let waitingForUpgrade: string | undefined;
-    let reads = 0;
-    // The methods whose next frame is held, in order, and what lets each held frame go.
-    let hold: string[] = [];
-    const held: (() => void)[] = [];
-    let refuse = false;
-    const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
-      fromPhone(frame) {
-        if (frame.method === "config.get") reads += 1;
-        if (frame.method === "config.patch")
-          writes.push(JSON.parse((frame as { params: { raw: string } }).params.raw));
-        if (frame.method === "device.scopes.waitUpgrade")
-          waitingForUpgrade = (frame.params as { requestId: string } | undefined)?.requestId;
-        if (refuse && frame.method === "config.patch" && frame.id) {
-          refuse = false;
-          // The gateway's refusal of a patch to a config that changed since the phone read it.
-          return {
-            type: "res",
-            id: frame.id,
-            ok: false,
-            error: {
-              code: "INVALID_REQUEST",
-              message: "config changed since last load; re-run config.get and retry",
-            },
-          };
-        }
-        if (frame.method !== hold[0]) return null;
-        hold.shift();
-        // Each frame passes on within the phone's 60 s request timeout.
-        return new Promise((resolve) => {
-          const timer = setTimeout(() => resolve(null), 50_000);
-          held.push(() => {
-            clearTimeout(timer);
-            resolve(null);
-          });
-        });
-      },
-    });
-    const value = (text: string) => ({ id: "profile-effort-value", text });
-    const change = { id: "profile-change-effort" };
-    const high = { id: "profile-effort-choice", text: "High" };
-    // The model is already in the roster. Scrolling to Change while settings load can
-    // carry the model above the fixed header before the change button appears. The row shows
-    // the catalogue's name, or the model's own id, never the provider with it (#1943).
-    const showModel = {
-      scrollUntilVisible: {
-        element: { id: "profile-model-value" },
-        direction: "DOWN",
-        timeout: 30_000,
-        centerElement: true,
-      },
-    };
-    try {
-      const phone = await pairWritingPhone(front.url);
-      await steps("effort-profile", [
-        waitFor({ id: `bot-${agentId}` }, 120_000),
-        ...tapUntilShown({ id: `bot-${agentId}` }, { id: "chat-more" }, "Open Laurel"),
-        ...chatTasks(),
-        tap({ id: "bot-name", text: name }),
-        showModel,
-        waitFor(value("Low")),
-        notSee(change),
-        notSee({ id: "profile-effort-choice" }),
-        scrollTo({ id: "bot-job-access-ask" }, "UP"),
-        tap({ id: "bot-job-access-ask" }),
-      ]);
-      // Use the open admin connection so the phone's live upgrade is not waiting on CLI startup.
-      const requestId = await until(
-        "the phone waiting for approval of its admin request",
-        async () => {
-          if (!waitingForUpgrade) return undefined;
-          const { pending } = await admin.request<{ pending: Device[] }>("device.pair.list", {});
-          return pending.find(
-            (request) =>
-              request.requestId === waitingForUpgrade &&
-              request.deviceId === phone.deviceId &&
-              request.scopes?.includes("operator.admin"),
-          )?.requestId;
-        },
-      );
-      await admin.request("device.pair.approve", { requestId });
-      await steps("effort-admin", [
-        scrollTo({ id: "profile-edit" }, "UP", 120_000),
-        showModel,
-        waitFor(value("Low")),
-        waitFor(change),
-      ]);
-      await shoot("profile-effort-admin");
-      await steps("effort-choices", [
-        tap(change),
-        { scrollUntilVisible: { element: high, direction: "DOWN", centerElement: true } },
-        still,
-      ]);
-      await shootPostures("profile-effort-choices");
-      const retryRead = { id: "profile-effort-retry", text: "Try again" };
-      const recovery = "Read the effort again after the gateway did not answer";
-      const sent = writes.length;
-      // Up to the top of the profile and past it, a pull to refresh: the settings are read again.
-      const pull = { swipe: { start: "50%,20%", end: "50%,90%", duration: 600 } };
-      // The save reads the config, then patches it, each held up to 50 s: 100 s under way at least.
-      hold = ["config.get", "config.patch"];
-      let readsFrom = reads;
-      const disabledHigh = { ...high, enabled: false };
-      await steps("effort-saving", [
-        ...tapUntilShown(high, disabledHigh, "Save High effort"),
-        pull,
-        pull,
-        // Scrolling past the effort card while it reloads leaves it above the search.
-        showModel,
-        waitFor(value("Low")),
-        scrollTo({ text: "Saving effort…" }, "DOWN", 90_000),
-        see(disabledHigh),
-      ]);
-      expect(reads - readsFrom, "the save's config read and the pull's").toBeGreaterThan(1);
-      await shootPostures("profile-effort-saving");
-      hold = [];
-      for (const release of held) release();
-      const changed = await steps("effort-changed", [
-        scrollTo({ id: "profile-effort-(value|retry)", text: "High|Try again" }, "UP", 120_000),
-        {
-          runFlow: {
-            when: { visible: retryRead },
-            commands: [tap({ ...retryRead, label: recovery })],
-          },
-        },
-        waitFor(value("High"), 120_000),
-      ]).catch((error: unknown) => {
-        // Tells a change the phone never sent from one whose outcome the screen lost (#1967).
-        const patches = writes.slice(sent);
-        const effort = patches.some((patch) => JSON.stringify(patch).includes('"thinkingDefault"'));
-        const values = JSON.stringify(patches);
-        throw new Error(
-          `${error instanceof Error ? error.message : String(error)}\nSince the tap the phone sent ${patches.length} config.patch frame(s), ${effort ? "one or more" : "none"} with thinkingDefault: ${values.length > 400 ? `${values.slice(0, 400)}…` : values}`,
-          { cause: error },
-        );
-      });
-      if (changed.includes(`${recovery}... COMPLETED`))
-        await annotate("The first effort read failed. One tap on Try again read High.", "notice");
-      const after = (await config()).config.agents.entries[agentId];
-      expect(after).toEqual({ ...before, thinkingDefault: "high" });
-      expect(readModelConfig(after?.model).primary).toBe(boundModel);
-      await annotate(
-        `Gateway model before and after: ${boundModel}. Confirmed effort: high.`,
-        "notice",
-      );
-      await steps("effort-reopened", [
-        tap({ id: "back", text: lit("Back to Laurel's tasks") }),
-        waitFor({ id: `bot-tasks-${agentId}` }),
-        tap({ id: "bot-name", text: name }),
-        showModel,
-        waitFor(value("High")),
-        waitFor(change),
-      ]);
-      await shoot("profile-effort-saved");
-      const refusal = { id: "profile-effort-error", text: ".*config changed since last load.*" };
-      const low = { id: "profile-effort-choice", text: "Low" };
-      refuse = true;
-      readsFrom = reads;
-      const patched = writes.length;
-      await steps("effort-low", [
-        tap(change),
-        { scrollUntilVisible: { element: low, direction: "DOWN", centerElement: true } },
-        tap(low),
-      ]);
-      // The save reads the config before it patches, seconds on a slow runner. A scroll started
-      // before the refusal is drawn leaves it above the screen, out of a scroll down's reach (#2038).
-      await until("the phone's refused effort save", async () => writes.length > patched);
-      await steps("effort-refused", [
-        scrollTo(refusal, "DOWN"),
-        pull,
-        pull,
-        showModel,
-        waitFor(value("High")),
-        scrollTo(refusal, "DOWN", 120_000),
-        see(low),
-      ]);
-      expect(reads - readsFrom, "the save's config read and the pull's").toBeGreaterThan(1);
-      await shootPostures("profile-effort-refused");
-      const effort = (level: string) => ({
-        agents: { entries: { [agentId]: { thinkingDefault: level } } },
-      });
-      expect(writes).toEqual([effort("high"), effort("low")]);
-    } finally {
-      await front.close();
-    }
-  });
-
   it("F-040 F-042 F-242: on iPhone, the bot header opens its profile and its instructions", async () => {
     await readSteps("bot-profile", [
       ...openBotTasks("pip"),
@@ -6245,89 +5961,6 @@ describe("the iOS app", () => {
         key,
         expectedSessionId: expect.any(String),
         fastMode,
-      })),
-    );
-  });
-
-  it("F-043: on iPhone, a bot's fast mode shows below admin and saves both choices with admin", async () => {
-    const name = "Laurel";
-    const { agentId } = await gatewayCall<{ agentId: string }>("agents.create", {
-      name,
-      workspace: workspaceFor("profile-laurel"),
-      model: "scripted/dev-1",
-    });
-    onTestFinished(() => gatewayCall("agents.delete", { agentId, deleteFiles: true }));
-    const setting = async () =>
-      (
-        await gatewayCall<{
-          config: { agents: { entries: Record<string, { fastModeDefault?: boolean }> } };
-        }>("config.get", {})
-      ).config.agents.entries[agentId]?.fastModeDefault;
-    const writes: unknown[] = [];
-    const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
-      fromPhone(frame) {
-        if (frame.method === "config.patch")
-          writes.push(JSON.parse((frame.params as { raw: string }).raw));
-        return null;
-      },
-    });
-    onTestFinished(() => front.close());
-    const phone = await pairWritingPhone(front.url);
-    const toggle = { id: "bot-fast-mode" };
-    const cost = { id: "bot-fast-mode-line", text: `.*${lit(FAST_MODE_COST)}` };
-    await steps("bot-fast-mode-below-admin", [
-      waitFor({ id: `bot-${agentId}` }, 120_000),
-      ...tapUntilShown({ id: `bot-${agentId}` }, { id: "chat-more" }, "Open Laurel"),
-      ...chatTasks(),
-      tap({ id: "bot-name", text: name }),
-      waitFor({ id: "bot-profile" }),
-      scrollTo(toggle, "DOWN", SETTINGS_SCROLL_MS),
-      still,
-      see({ ...toggle, checked: false }),
-      see(cost),
-    ]);
-    // The native switch can report the enclosing view's enabled state in Maestro.
-    // Tap its exact position and check that it stays off and sends nothing.
-    await steps("bot-fast-mode-disabled-tap", [
-      await tapFastSwitch(toggle.id),
-      still,
-      see({ ...toggle, checked: false }),
-    ]);
-    expect(writes).toEqual([]);
-    expect(await setting()).toBeUndefined();
-    await shoot("bot-fast-disabled");
-    await steps("bot-fast-mode-request-admin", [
-      scrollTo({ id: "bot-job-access-ask" }, "UP", SETTINGS_SCROLL_MS),
-      tap({ id: "bot-job-access-ask" }),
-    ]);
-    const admin = await until("the phone's admin request", async () =>
-      (await devices()).pending.find(
-        (r) => r.deviceId === phone.deviceId && r.scopes?.includes("operator.admin"),
-      ),
-    );
-    await openclaw(["devices", "approve", admin.requestId!, "--json"]);
-    await steps("bot-fast-mode-admin", [
-      scrollTo({ id: "profile-edit" }, "UP", 120_000),
-      scrollTo(toggle, "DOWN", SETTINGS_SCROLL_MS),
-      still,
-      waitFor({ ...toggle, enabled: true }),
-    ]);
-    await steps("bot-fast-mode-on", [
-      await tapFastSwitch(toggle.id),
-      waitFor({ ...toggle, checked: true, enabled: true }),
-      see(cost),
-    ]);
-    await until("the gateway's bot setting is on", async () => (await setting()) === true);
-    await shoot("bot-fast-on");
-    await steps("bot-fast-mode-off", [
-      await tapFastSwitch(toggle.id),
-      waitFor({ ...toggle, checked: false, enabled: true }),
-      see(cost),
-    ]);
-    await until("the gateway's bot setting is off", async () => (await setting()) === false);
-    expect(writes).toEqual(
-      [true, false].map((fastModeDefault) => ({
-        agents: { entries: { [agentId]: { fastModeDefault } } },
       })),
     );
   });
@@ -10598,6 +10231,93 @@ describe("the iOS app", () => {
           await shoot(`engine-fast-refused-ended-${tag}`, "dark");
           await steps(`engine-fast-refused-gone-${tag}`, [notSee(refused), notSee(fast)]);
         }
+      } finally {
+        textSize("large");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
+    "on the engine: F-043: on iPhone, a bot's effort and fast mode change from its profile, the engine keeps each choice, and the profile reads them back after a relaunch",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const thyme = (await engineBots(url, credential, ["Thyme"]))[0]!;
+      // The agent's model that lists efforts and runs fast, named as the bot's own.
+      await engineModel(url, credential, thyme, "garden-large");
+      const kept = () => engineBotSettings(url, credential, thyme);
+      expect(await kept()).toEqual({ model: "garden-large", effort: null, fast: false });
+      const fast = { id: "bot-fast-mode" };
+      const cost = { id: "bot-fast-mode-line", text: lit(FAST_MODE_COST) };
+      const value = (text: string) => ({ id: "profile-effort-value", text });
+      const change = { id: "profile-change-effort" };
+      const high = { id: "profile-effort-choice", text: "High" };
+      const openProfile: Step[] = [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${thyme}` }, 60_000),
+        ...openBotTasks(thyme),
+        waitFor({ id: `bot-tasks-${thyme}` }, 20_000),
+        tap({ id: "bot-name", text: "Thyme" }),
+        waitFor({ id: "bot-profile" }, 20_000),
+        waitFor({ id: "profile-model-value", text: "Garden Large" }, 30_000),
+      ];
+      const toFast: Step[] = [scrollTo(fast, "DOWN", SETTINGS_SCROLL_MS), still];
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        // No effort of its own: the model's, Medium.
+        await steps("engine-effort-open", [
+          ...openProfile,
+          scrollTo(value("Medium"), "DOWN", SETTINGS_SCROLL_MS),
+          waitFor(change, 30_000),
+          tap(change),
+          { scrollUntilVisible: { element: high, direction: "DOWN", centerElement: true } },
+          still,
+        ]);
+        await shoot("engine-effort-choices", "dark");
+        await steps("engine-effort-high", [
+          tap(high),
+          scrollTo(value("High"), "UP", 60_000),
+          notSee({ id: "profile-effort-error" }),
+        ]);
+        await until("the engine keeps High effort", async () => (await kept()).effort === "high");
+        await shoot("engine-effort-high", "dark");
+        await steps("engine-fast-open", [...toFast, see({ ...fast, checked: false }), see(cost)]);
+        await steps("engine-fast-on", [
+          await tapFastSwitch(fast.id),
+          waitFor({ ...fast, checked: true, enabled: true }, 30_000),
+          notSee({ text: "Couldn.t change fast mode.*" }),
+        ]);
+        await until("the engine keeps fast mode on", async () => (await kept()).fast);
+        await shoot("engine-fast-on", "dark");
+        // Each change left the bot's other settings as they were.
+        expect(await kept()).toEqual({ model: "garden-large", effort: "high", fast: true });
+        const reread = async (tag: string, on: boolean) => {
+          launch({ engine: true });
+          await steps(`engine-effort-reread-${tag}`, [
+            ...openProfile,
+            scrollTo(value("High"), "DOWN", SETTINGS_SCROLL_MS),
+            ...toFast,
+            see({ ...fast, checked: on }),
+          ]);
+          await shoot(`engine-effort-reread-${tag}`, "dark");
+        };
+        // Read again from the engine after a relaunch while fast mode is on, which a new bot never shows.
+        textSize("large");
+        await reread("default", true);
+        await steps("engine-fast-off", [
+          await tapFastSwitch(fast.id),
+          waitFor({ ...fast, checked: false, enabled: true }, 30_000),
+          see(cost),
+        ]);
+        await until("the engine keeps fast mode off", async () => !(await kept()).fast);
+        expect(await kept()).toEqual({ model: "garden-large", effort: "high", fast: false });
+        // And at the largest text size.
+        textSize("accessibility-extra-extra-extra-large");
+        await reread("ax5", false);
       } finally {
         textSize("large");
         simctlOnce(["ui", env.device, "appearance", "light"]);

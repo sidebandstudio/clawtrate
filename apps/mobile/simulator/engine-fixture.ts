@@ -1188,6 +1188,16 @@ export function engineModel(url: string, credential: string, botId: string, mode
   return asOwner(url, credential, (client) => client.command("bot.update", { botId, model }));
 }
 
+/** The bot's model, effort and fast mode as the engine keeps them, read by its owner's client. */
+export function engineBotSettings(url: string, credential: string, botId: string) {
+  return asOwner(url, credential, async (client) => {
+    await settled(client, "the engine's bots", (state) => state.discovery.status === "ready");
+    const bot = client.bot(botId);
+    if (bot === undefined) throw new Error("The engine has no such bot.");
+    return { model: bot.model, effort: bot.effort, fast: bot.fast };
+  });
+}
+
 /**
  * A task of the bot's whose second reply, `ENGINE_WORKING`, goes on until it is stopped: resolves
  * with its key once the bot works on it.
