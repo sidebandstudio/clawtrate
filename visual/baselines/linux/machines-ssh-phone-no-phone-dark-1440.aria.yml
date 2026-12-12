@@ -20,7 +20,6 @@
     - text: Connect a phone
     - alert: Your phone can't reach homelab yet. Check that Tailscale is on and signed in on homelab, then press Try again.
     - button "Try again"
-    - button "Show what runs"
     - button "Details"
     - button "Remove Clawtrate from homelab…"
   - status

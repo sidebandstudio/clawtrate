@@ -6,7 +6,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { engineToolPrompt, type RequestAnswer } from "@clawtrate/agents";
+import { engineToolPrompt, STARTED_TASK_ADDRESS, type RequestAnswer } from "@clawtrate/agents";
 import { ENGINE_VERSION } from "../version.ts";
 import type { EngineRecord } from "../record.ts";
 import type { ToolGrants } from "../turns/runner.ts";
@@ -27,7 +27,7 @@ import { readTask } from "./read-task.ts";
 import { renameBot } from "./rename-bot.ts";
 import { scheduleCheckIn } from "./schedule-check-in.ts";
 import { startTask } from "./start-task.ts";
-import { ToolRefusal, type Tool, type ToolContext } from "./tool.ts";
+import { ToolRefusal, type Tool, type ToolContext, type ToolResult } from "./tool.ts";
 
 export const MCP_PATH = "/mcp";
 /** What may leave a stored file that nothing holds. */
@@ -206,9 +206,11 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
       { description: tool.description, inputSchema: tool.input },
       async (input: Record<string, unknown>) => {
         let text: string;
+        let startedTaskId: string | undefined;
         let isError = false;
         try {
-          text = await tool.run(input as never, context);
+          const result: ToolResult = await tool.run(input as never, context);
+          ({ text, startedTaskId } = typeof result === "string" ? { text: result } : result);
         } catch (error) {
           isError = true;
           if (error instanceof ToolRefusal) text = error.message;
@@ -223,7 +225,22 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         if (text.length > MAX_TOOL_RESULT_CHARS) {
           text = `${text.slice(0, MAX_TOOL_RESULT_CHARS)}\n[The rest is left out.]`;
         }
-        return { content: [{ type: "text" as const, text }], ...(isError ? { isError } : {}) };
+        // A task it started is named apart from the text, as the engine made it: the adapter puts
+        // it on this call's work item.
+        const started =
+          startedTaskId === undefined
+            ? []
+            : [
+                {
+                  type: "resource_link" as const,
+                  uri: `${STARTED_TASK_ADDRESS}${startedTaskId}`,
+                  name: "Started task",
+                },
+              ];
+        return {
+          content: [{ type: "text" as const, text }, ...started],
+          ...(isError ? { isError } : {}),
+        };
       },
     );
   };

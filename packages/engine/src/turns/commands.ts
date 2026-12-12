@@ -689,7 +689,13 @@ const RUNNER: Record<string, Decider> = {
   "turn.item"(state, command) {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "running") return NOTHING;
-    const { itemId, kind, status, title, detail } = command.payload;
+    const { itemId, kind, status, title, detail, startedTaskId } = command.payload;
+    // Only a task this turn's task started is named: the engine's own record says so.
+    const started =
+      typeof startedTaskId === "string" &&
+      state.task(startedTaskId)?.startedBy?.taskId === turn.taskId
+        ? { startedTaskId }
+        : {};
     const changes = checkedChanges(command.payload.changes);
     const total = Number(command.payload.changesTotal ?? changes?.length ?? 0);
     const carried =
@@ -707,6 +713,7 @@ const RUNNER: Record<string, Decider> = {
       title,
       detail: detail ?? null,
       ...carried,
+      ...started,
     };
     const item: NewEvent = { kind: "item.changed", taskId: turn.taskId, payload };
     // The rest of a completed item's changes go to its task's list in events of the same size.

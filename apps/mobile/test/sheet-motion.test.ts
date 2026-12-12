@@ -6,7 +6,7 @@ import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { describe, expect, it, vi } from "vitest";
 import { keepSheetMotion, useSheetAnimation } from "../src/components/motion.ts";
-import { deferred } from "../../../packages/core/test/fake-gateway.ts";
+import { deferred } from "./fixtures/waits.ts";
 
 const native = vi.hoisted(() => ({ answer: Promise.resolve(false) }));
 vi.mock("react-native", () => ({

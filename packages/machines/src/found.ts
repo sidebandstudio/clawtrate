@@ -290,9 +290,9 @@ export function settingsHosts(text: string): string[] {
 
 /** A device on the tailnet, as `tailscale status --json` says it. */
 export interface TailscalePeer {
-  /** The first label of its `DNSName`, in lower case. */
+  /** The first label of its `DNSName`, in lower case; with no `DNSName`, its first address. */
   readonly short: string;
-  /** Its `DNSName` in lower case, without the trailing dot. */
+  /** Its `DNSName` in lower case, without the trailing dot; with no `DNSName`, its first address. */
   readonly full: string;
   /** Its `TailscaleIPs`, in lower case. */
   readonly addresses: readonly string[];
@@ -305,8 +305,9 @@ export interface TailscalePeer {
 /**
  * The devices in `tailscale status --json`'s text, `Self` first and then each value of `Peer` by
  * short name, and the tailnet's `MagicDNSSuffix` (else what follows `Self`'s short name). Of each it reads `DNSName`, `TailscaleIPs`, `OS`
- * and `Online`. A phone or tablet (`OS` `iOS`, `android` or `tvOS`) and one whose short name is
- * not a host (`HOST_PATTERN`) are left out; a text that is not that shape gives null.
+ * and `Online`. A device with an empty `DNSName` is named by its first `TailscaleIPs` address. A
+ * phone or tablet (`OS` `iOS`, `android` or `tvOS`) and one whose short name is not a host
+ * (`HOST_PATTERN`) are left out; a text that is not that shape gives null.
  */
 export function tailscalePeers(
   text: string,
@@ -336,14 +337,16 @@ export function tailscalePeers(
 function device(value: unknown, self: boolean): TailscalePeer | null {
   if (!isRecord(value) || typeof value.DNSName !== "string") return null;
   if (typeof value.OS === "string" && HANDHELD.has(value.OS.toLowerCase())) return null;
-  const full = bare(value.DNSName);
-  const short = full.split(".")[0] ?? "";
-  if (!isHost(short)) return null;
   const ips: unknown[] = Array.isArray(value.TailscaleIPs) ? value.TailscaleIPs : [];
+  const addresses = ips.filter((ip) => typeof ip === "string").map((ip) => ip.toLowerCase());
+  // A device without a MagicDNS name is known by its first address.
+  const full = bare(value.DNSName) || (addresses[0] ?? "");
+  const short = value.DNSName === "" ? full : (full.split(".")[0] ?? "");
+  if (!isHost(short)) return null;
   return {
     short,
     full,
-    addresses: ips.filter((ip) => typeof ip === "string").map((ip) => ip.toLowerCase()),
+    addresses,
     windows: value.OS === "windows",
     online: typeof value.Online === "boolean" ? value.Online : null,
     self,

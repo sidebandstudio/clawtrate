@@ -42,9 +42,10 @@ import {
   RawView,
   useRawDisclosure,
 } from "../cards/parts.tsx";
-import { RAW_WORDS } from "../cards/raw-format.ts";
+import { RAW_WORDS, rawPlace } from "../cards/raw-format.ts";
 import type { StepRawState } from "../cards/useCards.ts";
 import { useStepHandover } from "../cards/context.tsx";
+import { useEngineMachine } from "../bridge.tsx";
 import { GetHelpButton } from "../GetHelp.tsx";
 import { ChevronIcon, FileIcon } from "../icons.tsx";
 import { useNow } from "../StatusLine.tsx";
@@ -72,22 +73,29 @@ export type ActionEnv = {
   effort: string | null;
   /** The effort each run asked for, as recorded when it was first seen under way (F-044). */
   runEfforts?: ReadonlyMap<string, string | null>;
-  /** The feed has been drawn once: a card or row drawn now arrived live, and rises in (7.4). */
-  arriving: () => boolean;
+  /**
+   * How a call's card or row came to be drawn: with the feed's first drawing; `new`, arrived live
+   * since, and rises in (7.4); or `again`, drawn before in this feed and only moved (a run the
+   * engine drew, now drawn from history), which doesn't arrive again.
+   */
+  arriving: (callId: string) => "first" | "new" | "again";
+  /** A call's card or row is drawn: drawn again, it is `again`. */
+  drew: (callId: string) => void;
   /** On the engine, the machine the calls ran on. */
   on?: string | undefined;
 };
 
-/** A card or row that arrived after the feed was first drawn: it rises 4 px over 200 ms. */
-function useArrived(env: ActionEnv): true | undefined {
-  const [fresh] = useState(() => env.arriving());
-  return fresh || undefined;
+/** How a card or row came to be drawn (`ActionEnv.arriving`), taken once, as it is first drawn. */
+function useArrival(env: ActionEnv, callId: string): "first" | "new" | "again" {
+  const [arrival] = useState(() => env.arriving(callId));
+  useEffect(() => env.drew(callId), [env, callId]);
+  return arrival;
 }
 
-/** A fold's row, rising in when it arrived live. */
-function FoldItem({ children }: { children: ReactNode }) {
-  const fresh = useArrived(useActionEnv());
-  return <li data-fresh={fresh}>{children}</li>;
+/** A fold's row, rising in when it arrived live: 4 px over 200 ms. */
+function FoldItem({ callId, children }: { callId: string; children: ReactNode }) {
+  const fresh = useArrival(useActionEnv(), callId) === "new";
+  return <li data-fresh={fresh || undefined}>{children}</li>;
 }
 
 export const ActionEnvContext = createContext<ActionEnv | null>(null);
@@ -292,6 +300,8 @@ function ActionDetail({ call }: { call: ActionCall }) {
   const [view, setView] = useView<string>(env.taskKey, viewKeys.view(call.id), "readable");
   const id = actionDomId(call.id);
   const raw = rawContentOf(call, env);
+  // The machine that sent it on the engine, the gateway otherwise, as Raw's own words name it.
+  const region = rawPlace(useEngineMachine()).region;
   const loaded = useRef(false);
   useEffect(() => {
     if (view === "raw" && !loaded.current) {
@@ -369,7 +379,7 @@ function ActionDetail({ call }: { call: ActionCall }) {
         hidden={view !== "raw"}
       >
         {view === "raw" && (
-          <div className="raw-panel" role="region" aria-label={RAW_WORDS.region}>
+          <div className="raw-panel" role="region" aria-label={region}>
             <RawView raw={raw.content} />
           </div>
         )}
@@ -569,13 +579,17 @@ export function ActionGroup({ members, revision }: { members: FeedMember[]; revi
     // Once, as it is drawn.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const fresh = useArrived(env);
+  const arrival = useArrival(env, first);
+  // A card that only moved, open, shows its body as it was; opened again, the body fades in.
+  const [kept, setKept] = useState(arrival === "again" && open);
   const common = {
     ref: element,
     className: "card action",
-    "data-fresh": fresh,
+    "data-fresh": arrival === "new" || undefined,
+    "data-kept": kept || undefined,
     open,
     onToggle: (event: { currentTarget: HTMLDetailsElement }) => {
+      if (event.currentTarget.open !== open) setKept(false);
       if (event.currentTarget.open !== open) setOpen(event.currentTarget.open);
       note(event.currentTarget, event.currentTarget.contains(document.activeElement));
     },
@@ -648,7 +662,7 @@ export function ActionGroup({ members, revision }: { members: FeedMember[]; revi
       <div className="action-body">
         <ol className="fold-rows" aria-label={label}>
           {members.map((member) => (
-            <FoldItem key={member.call.id}>
+            <FoldItem key={member.call.id} callId={member.call.id}>
               <FoldRow member={member} revision={revision} />
             </FoldItem>
           ))}
