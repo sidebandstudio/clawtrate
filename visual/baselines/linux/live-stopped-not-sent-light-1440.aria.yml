@@ -105,7 +105,6 @@
     - group: 2 actions · 1 unknown
     - paragraph: Can you check the backup log from last night too?
     - paragraph: The backup finished at 02:14 and wrote 41 GB. Two folders were skipped because they were
-    - text: Incomplete
     - paragraph: Stopped after 40s. Completed actions are not undone.
     - status
   - text: Not sent Then send me a summary.
