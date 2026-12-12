@@ -124,6 +124,19 @@ const BASELINES: Array<{ scene: string; rows: string; prepare?: (page: Page) => 
     },
   },
   {
+    scene: "actions-long",
+    rows: "F-293",
+    prepare: async (page) => {
+      // A fold of commands opened, its first row open: its command shows on its line, once.
+      const fold = cards(page).filter({ hasText: "Ran 5 commands" });
+      await line(fold).click();
+      const row = fold.locator(".fold-rows > li > .step").first();
+      await row.locator(":scope > summary").click();
+      await expect(row.getByRole("tabpanel")).toContainText("Runs on");
+      await atReadingLine(line(fold));
+    },
+  },
+  {
     scene: "actions-short",
     rows: "F-093",
     prepare: async (page) => {
@@ -575,8 +588,11 @@ test.describe("action cards", () => {
       "aria-selected",
       "true",
     );
-    await expect(line(command)).toContainText("tail -n 2 logs/backup-2026-11-15.log");
-    await expect(command.getByRole("tabpanel")).not.toContainText("tail -n 2");
+    await expect(line(command).locator(".action-object")).toHaveText("tail");
+    await expect(line(command).locator(".action-detail")).toHaveText(
+      "-n 2 logs/backup-2026-11-15.log",
+    );
+    await expect(command.getByRole("tabpanel")).not.toContainText("-n 2 logs");
     await expect(command.getByRole("tabpanel")).toContainText("Runs on");
     await expect(command.getByRole("tabpanel")).toContainText("Exit code");
     // The line's command can be selected to copy it: the drag that selects it doesn't close the card.
@@ -588,7 +604,7 @@ test.describe("action cards", () => {
     await page.mouse.up();
     await expect(command).toHaveAttribute("open", "");
     expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(
-      "tail -n 2 logs/backup-2026-11-15.log",
+      "-n 2 logs/backup-2026-11-15.log",
     );
     // Nothing above it moved.
     expect((await cards(page).nth(0).boundingBox())!.y).toBe(before!.y);
@@ -1172,6 +1188,46 @@ test.describe("action cards", () => {
     await expect(parts).toHaveCount(2);
     await expect(parts.nth(0)).toHaveAttribute("open", "");
     await expect(parts.nth(1).locator(".fold-rows .step").nth(1)).toHaveAttribute("open", "");
+  });
+
+  test("F-293: at phone width an opened row of a fold of commands shows its command under its title, and selecting it keeps the row open", async ({
+    browser,
+  }) => {
+    const context = await browser.newContext(
+      contextFor(
+        SIZES.find((s) => s.phone)!,
+        "dark",
+      ),
+    );
+    const page = await context.newPage();
+    await open(page, "actions-long");
+    const fold = cards(page).filter({ hasText: "Ran 5 commands" });
+    await line(fold).click();
+    const row = fold.locator(".fold-rows > li > .step").first();
+    const detail = row.locator(":scope > summary > .step-detail");
+    // Closed, a row's detail has no room at this width.
+    await expect(detail).toBeHidden();
+    await row.locator(":scope > summary").click();
+    await expect(row).toHaveAttribute("open", "");
+    // Opened, it shows, and Readable doesn't say it again.
+    await expect(detail).toBeVisible();
+    const args = (await detail.textContent())!;
+    expect(args.length).toBeGreaterThan(0);
+    await expect(row.getByRole("tabpanel")).not.toContainText(args);
+    // Below its title, whole: nothing cut off at the side.
+    const title = (await row.locator(".step-title").boundingBox())!;
+    const at = (await detail.boundingBox())!;
+    expect(at.y).toBeGreaterThanOrEqual(title.y + title.height - 1);
+    expect(await detail.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    // A drag that selects it doesn't close the row.
+    const text = (await detail.locator(".mono").boundingBox())!;
+    await page.mouse.move(text.x + 1, text.y + 6);
+    await page.mouse.down();
+    await page.mouse.move(text.x + text.width - 1, text.y + text.height - 6, { steps: 8 });
+    await page.mouse.up();
+    await expect(row).toHaveAttribute("open", "");
+    expect(await page.evaluate(() => window.getSelection()?.toString())).not.toBe("");
+    await context.close();
   });
 
   test("F-430: at phone width the sentence wraps to at most two lines, the detail is below it, and the state word is whole", async ({
