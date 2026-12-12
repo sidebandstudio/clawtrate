@@ -85,6 +85,17 @@ export interface EngineClient extends HostClient {
    */
   handlingEvent(): boolean;
   suspend(): void;
+  /**
+   * Lets go of the socket as a drop does, but dials nothing until `retry`: a command that went
+   * once is sent again once on the next welcome, under its own id, and one that never went goes
+   * then.
+   */
+  pause(): void;
+  /**
+   * Resolves once no command, read or call waits for its answer, nor a command for the shell to
+   * reach it, and none started after the last one ended.
+   */
+  idle(): Promise<void>;
   retry(): void;
   disconnect(): void;
   command(kind: string, payload: Payload): Promise<Committed>;
@@ -156,6 +167,24 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let shellRead = false;
   /** Each task's follows still to be answered: an answer holds what was, not news. */
   const unanswered = new Map<string, number>();
+
+  /** Requests still waiting for their answer, and what waits for none of them (`idle`). */
+  let waiting = 0;
+  const idleWaiters = new Set<() => void>();
+  // A step that follows an answer starts its next request in that answer's continuation: the
+  // client is idle only once a turn of the event loop has passed with none started.
+  const wake = () => {
+    if (waiting > 0) return;
+    for (const resolve of idleWaiters) resolve();
+    idleWaiters.clear();
+  };
+  const tracked = <T>(work: Promise<T>): Promise<T> => {
+    waiting += 1;
+    return work.finally(() => {
+      waiting -= 1;
+      if (waiting === 0) clock.after(0, wake);
+    });
+  };
 
   const update = (change: (state: ClawtrateState) => ClawtrateState) => store.update(change);
   const connection = (change: Partial<ClawtrateState["connection"]>) =>
@@ -464,6 +493,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       close();
       connection({ status: "disconnected", retryAt: null });
     },
+    pause() {
+      drop();
+      connection({ status: "disconnected", retryAt: null });
+    },
+    idle: () =>
+      waiting === 0 ? Promise.resolve() : new Promise((resolve) => idleWaiters.add(resolve)),
     retry() {
       if (address === null || socket !== null) return;
       cancelRetry?.();
@@ -494,9 +529,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       address = null;
     },
     command: (kind, payload) =>
-      (requests.add("command", kind, payload, sender()) as Promise<Committed>).then(reached),
-    read: (kind, payload) => requests.add("read", kind, payload, sender()),
-    call: (kind, payload) => requests.add("call", kind, payload, sender()),
+      tracked(
+        (requests.add("command", kind, payload, sender()) as Promise<Committed>).then(reached),
+      ),
+    read: (kind, payload) => tracked(requests.add("read", kind, payload, sender())),
+    call: (kind, payload) => tracked(requests.add("call", kind, payload, sender())),
     follow(taskId) {
       const openers = follows.get(taskId) ?? 0;
       follows.set(taskId, openers + 1);

@@ -1,0 +1,547 @@
+// Notifications while the app is closed (F-011, docs/design/push.md): the phone, paired with a real
+// engine by its link, asks iOS at its first message sent, registers with a stand-in sender, and
+// gives the engine the address. Going to the background closes its socket, so the engine notifies
+// the sender.
+
+import { randomBytes, randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import type { ClawtrateState, KeyValueStore, WebSocketLike } from "@clawtrate/core";
+import { createEngineClient, type EngineClient, type EngineSocket } from "@clawtrate/engine-client";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { WebSocket } from "ws";
+import { ScriptedAgent } from "../../../packages/agents/src/index.ts";
+import { startEngine, type Engine } from "../../../packages/engine/src/index.ts";
+import { pairLink } from "../../../packages/engine/src/serve.ts";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { createGatewayStore } from "../src/host/gateways.ts";
+import type { EngineSession } from "../src/host/engine-session.ts";
+import type { IosHost } from "../src/host/index.ts";
+import { pushSender, type Permission, type PushHost } from "../src/host/push.ts";
+import type { Runtime } from "../src/runtime.ts";
+
+/** What the app did through its host, and what iOS answers about notifications. */
+const host = vi.hoisted(() => ({
+  opened: [] as string[],
+  /** Each frame the app sent the engine, as it went. */
+  sent: [] as string[],
+  session: null as EngineSession | null,
+  push: null as PushHost | null,
+  permission: "undetermined" as Permission,
+  /** What the person answers the system's dialog. */
+  answer: "granted" as Permission,
+  asks: 0,
+  /** While set, what the engine sends waits here, in order, until `release`. */
+  held: null as (() => void)[] | null,
+}));
+
+/** Hands the app what the engine sent while it was held, in order. */
+const release = () => {
+  const held = host.held ?? [];
+  host.held = null;
+  for (const deliver of held) deliver();
+};
+
+vi.mock("react-native", () => ({ Settings: { get: () => undefined, set: () => {} } }));
+vi.mock("../src/host/index.ts", () => {
+  const storage: KeyValueStore = {
+    get: async () => null,
+    set: async () => {},
+    delete: async () => {},
+  };
+  const unused = () => {
+    throw new Error("not on a gateway");
+  };
+  const iosHost: Partial<IosHost> = {
+    host: {
+      client: { displayName: "Clawtrate iPhone", version: "0.1.0", platform: "ios" },
+      storage,
+      createWebSocket: (url) => {
+        host.opened.push(url);
+        const socket = new WebSocket(url);
+        const send = socket.send.bind(socket);
+        socket.send = ((data: string) => {
+          host.sent.push(data);
+          send(data);
+        }) as typeof socket.send;
+        // The app's handler gets what the engine sends late while `held` is set.
+        return new Proxy(socket, {
+          get: (target, name) => {
+            const value: unknown = Reflect.get(target, name, target);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+          set: (target, name, value: unknown) => {
+            if (name !== "onmessage" || typeof value !== "function")
+              return Reflect.set(target, name, value, target);
+            target.onmessage = (event) => {
+              if (host.held) host.held.push(() => value(event));
+              else value(event);
+            };
+            return true;
+          },
+        }) as unknown as WebSocketLike;
+      },
+      signer: { loadIdentity: unused, sign: unused },
+      randomId: randomUUID,
+    },
+    gateways: createGatewayStore(storage),
+    devGateway: null,
+    devEngine: null,
+    engineSessions: {
+      read: () => host.session,
+      save: async (session) => {
+        host.session = session;
+      },
+      forget: async () => {
+        host.session = null;
+      },
+    },
+    deviceModel: () => "iPhone18,3",
+    simulator: true,
+    secrets: {
+      redact: (text) => text,
+      excerpt: (text) => text,
+      learn: () => {},
+    } as unknown as IosHost["secrets"],
+    installedBefore: false,
+    markInstalled: () => {},
+  };
+  return {
+    createIosHost: () => ({ ...iosHost, push: host.push }),
+  };
+});
+
+(globalThis as { __DEV__?: boolean }).__DEV__ = false;
+
+/** The sender, standing in: `/register` answers an address, and the engine's pushes are kept. */
+const sender = { url: "", registered: [] as unknown[], pushed: [] as Record<string, string>[] };
+const server = createServer((request, response) => {
+  const pieces: Buffer[] = [];
+  request.on("data", (piece: Buffer) => pieces.push(piece));
+  request.on("end", () => {
+    const body = JSON.parse(Buffer.concat(pieces).toString("utf8")) as Record<string, string>;
+    if (request.url === "/register") {
+      sender.registered.push(body);
+      const address = `address-${sender.registered.length}`;
+      response.writeHead(200, { "content-type": "application/json" });
+      return void response.end(JSON.stringify({ address }));
+    }
+    sender.pushed.push(body);
+    response.writeHead(200).end();
+  });
+});
+
+const system: PushHost["system"] = {
+  permission: async () => host.permission,
+  ask: async () => {
+    host.asks += 1;
+    host.permission = host.answer;
+    return host.permission;
+  },
+  registration: async () => ({ apnsToken: "a1b2c3", environment: "development" }),
+};
+
+let engine: Engine;
+let ownerSecret: string;
+let at: string;
+const open = (url: string) => new WebSocket(url) as unknown as EngineSocket;
+const runtimes: Runtime[] = [];
+
+async function asOwner<T>(work: (owner: EngineClient) => Promise<T>): Promise<T> {
+  const owner = createEngineClient({ open, credential: ownerSecret });
+  try {
+    await owner.connect({ url: `ws://${at}/ws` });
+    await whenState(owner.store, (state) => state.connection.status === "connected");
+    return await work(owner);
+  } finally {
+    owner.stop();
+  }
+}
+
+function whenState<T>(
+  store: { get(): ClawtrateState; subscribe(listener: () => void): () => void },
+  pick: (state: ClawtrateState) => T | undefined | null | false,
+): Promise<T> {
+  return new Promise((resolve) => {
+    const check = () => {
+      const found = pick(store.get());
+      if (found === undefined || found === null || found === false) return;
+      stop();
+      resolve(found);
+    };
+    const stop = store.subscribe(check);
+    check();
+  });
+}
+
+const connected = (runtime: Runtime) =>
+  whenState(runtime.client.store, (state) => state.connection.status === "connected");
+
+/** A fresh launch of the app, with what `startRuntime` reads now. */
+async function launch(): Promise<Runtime> {
+  vi.resetModules();
+  const runtime = (await import("../src/runtime.ts")).startRuntime();
+  runtimes.push(runtime);
+  return runtime;
+}
+
+/** Pairs as the person does, with the computer's link on Welcome, and waits for the engine. */
+async function pair(): Promise<Runtime> {
+  const welcome = await launch();
+  expect(welcome.engine).toBeUndefined();
+  const link = await asOwner(async (owner) => {
+    const { code } = (await owner.call("device.code.create", { host: at })) as { code: string };
+    return pairLink(at, code);
+  });
+  const found = welcome.setupCodes!.inspect(link);
+  if (!("review" in found)) throw new Error(`not a review: ${found.problem}`);
+  expect(await found.review.redeem()).toBe("paired");
+  const { shownRuntime } = await import("../src/runtime.ts");
+  const runtime = shownRuntime.get();
+  runtimes.push(runtime);
+  expect(runtime.engine).toBe(true);
+  await connected(runtime);
+  return runtime;
+}
+
+/** What the app asked the engine about its push address, in order. */
+const pushCalls = () =>
+  host.sent
+    .map((data) => JSON.parse(data) as { t: string; kind?: string; payload?: unknown })
+    .filter((frame) => frame.t === "call" && frame.kind?.startsWith("device.push."))
+    .map((frame) => [frame.kind, frame.payload]);
+
+/** Long enough for anything the app does unasked to show. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
+
+let made = 0;
+
+async function botAndTask(runtime: Runtime) {
+  const { botId } = await runtime.send({
+    type: "createBot",
+    name: `Ada ${++made}`,
+    avatar: null,
+    account: null,
+    provider: "codex",
+    model: "",
+    effort: null,
+    job: "Looks after the garden.",
+    stamp: {
+      gatewayId: runtime.client.state.connection.gatewayId,
+      target: runtime.client.state.connection.target,
+    },
+  });
+  await whenState(runtime.client.store, (state) => state.bots.some((bot) => bot.id === botId));
+  const { key } = await runtime.send({
+    type: "createTask",
+    botId,
+    text: "Water the beds",
+    label: null,
+  });
+  return key;
+}
+
+beforeAll(async () => {
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as { port: number };
+  sender.url = `http://127.0.0.1:${port}`;
+  ownerSecret = randomBytes(32).toString("base64url");
+  const say = (text: string) => [{ type: "say" as const, pieces: [text] }];
+  engine = await startEngine({
+    home: join(tempDir("mobile-notifications-"), "home"),
+    ownerSecret,
+    agents: new Map([["codex", new ScriptedAgent({ turns: [say("Watered."), say("Done.")] })]]),
+    env: {},
+    pushUrl: `${sender.url}/notify`,
+    computer: { host: "Garden Mac", os: "macOS 27.0", arch: "arm64" },
+  });
+  at = `127.0.0.1:${engine.port}`;
+});
+
+afterEach(async () => {
+  for (const runtime of runtimes.splice(0)) runtime.client.stop();
+  // A device of an earlier test, closed with an address, would be notified too.
+  await asOwner(async (owner) => {
+    const listed = (await owner.read("devices.list", {})) as { id: string }[];
+    for (const { id } of listed) await owner.call("device.revoke", { deviceId: id });
+  });
+  Object.assign(host, {
+    opened: [],
+    sent: [],
+    session: null,
+    push: null,
+    permission: "undetermined",
+    answer: "granted",
+    asks: 0,
+    held: null,
+  });
+  sender.registered = [];
+  sender.pushed = [];
+});
+
+afterAll(async () => {
+  await engine?.close();
+  server.closeAllConnections();
+  await new Promise((resolve) => server.close(resolve));
+});
+
+describe("F-011: notifications on the engine", () => {
+  it("are asked for at the first message sent, never at pairing or launch, and the sender's address goes to device.push.set", async () => {
+    host.push = { sender: sender.url, system };
+    const paired = await pair();
+    await settle();
+    expect(host.asks).toBe(0);
+    paired.client.stop();
+    const runtime = await launch();
+    await connected(runtime);
+    await settle();
+    expect(host.asks).toBe(0);
+    expect(pushCalls()).toEqual([]);
+
+    const key = await botAndTask(runtime);
+    await vi.waitFor(() =>
+      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1" }]]),
+    );
+    expect(host.asks).toBe(1);
+    expect(sender.registered).toEqual([{ apnsToken: "a1b2c3", environment: "development" }]);
+
+    await runtime.send({
+      type: "sendMessage",
+      key,
+      text: "And the roses?",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await settle();
+    expect(host.asks).toBe(1);
+  });
+
+  it("clear the engine's address after a No, and nothing asks again", async () => {
+    host.push = { sender: sender.url, system };
+    host.answer = "denied";
+    const paired = await pair();
+    const key = await botAndTask(paired);
+    await vi.waitFor(() => expect(pushCalls()).toEqual([["device.push.clear", {}]]));
+    expect(host.asks).toBe(1);
+    expect(sender.registered).toEqual([]);
+
+    paired.client.stop();
+    const runtime = await launch();
+    await connected(runtime);
+    await runtime.send({ type: "openSession", key });
+    await runtime.send({
+      type: "sendMessage",
+      key,
+      text: "Again?",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await settle();
+    expect(host.asks).toBe(1);
+    expect(sender.registered).toEqual([]);
+  });
+
+  it("clear the engine's address once turned off in iOS, when the app comes back", async () => {
+    host.push = { sender: sender.url, system };
+    host.permission = "granted";
+    const runtime = await pair();
+    await vi.waitFor(() =>
+      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1" }]]),
+    );
+
+    host.permission = "denied";
+    runtime.away!(true);
+    await vi.waitFor(() => expect(runtime.client.state.connection.status).toBe("disconnected"));
+    runtime.away!(false);
+    await connected(runtime);
+    await vi.waitFor(() =>
+      expect(pushCalls()).toEqual([
+        ["device.push.set", { address: "address-1" }],
+        ["device.push.clear", {}],
+      ]),
+    );
+    expect(host.asks).toBe(0);
+  });
+
+  it("are never asked for in a build that names no sender", async () => {
+    const runtime = await pair();
+    const key = await botAndTask(runtime);
+    await settle();
+    expect(host.asks).toBe(0);
+    expect(pushCalls()).toEqual([]);
+    expect(sender.registered).toEqual([]);
+
+    // The same phone, in a build that names one, asks at its next message.
+    runtime.client.stop();
+    host.push = { sender: sender.url, system };
+    const named = await launch();
+    await connected(named);
+    await named.send({ type: "openSession", key });
+    await named.send({ type: "sendMessage", key, text: "Now?", mode: "auto", attachmentIds: [] });
+    await vi.waitFor(() =>
+      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1" }]]),
+    );
+    expect(host.asks).toBe(1);
+  });
+});
+
+describe("in the background", () => {
+  it("the engine socket closes, so the engine notifies the sender, and it opens again on coming back", async () => {
+    host.push = { sender: sender.url, system };
+    host.permission = "granted";
+    const runtime = await pair();
+    const key = await botAndTask(runtime);
+    await whenState(
+      runtime.client.store,
+      (state) => state.transcripts[key]?.runs[0]?.state === "completed",
+    );
+    await vi.waitFor(() =>
+      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1" }]]),
+    );
+    const opened = host.opened.length;
+    const phone = host.session!.id;
+
+    runtime.away!(true);
+    await vi.waitFor(() => expect(runtime.client.state.connection.status).toBe("disconnected"));
+    await vi.waitFor(async () => {
+      const listed = (await asOwner((owner) => owner.read("devices.list", {}))) as {
+        id: string;
+        connected: boolean;
+      }[];
+      expect(listed.find((device) => device.id === phone)?.connected).toBe(false);
+    });
+    await asOwner((owner) => owner.command("message.send", { taskId: key, text: "And now?" }));
+    await vi.waitFor(() =>
+      expect(sender.pushed).toEqual([
+        expect.objectContaining({ address: "address-1", kind: "finished" }),
+      ]),
+    );
+
+    runtime.away!(false);
+    await connected(runtime);
+    expect(host.opened).toHaveLength(opened + 1);
+  });
+});
+
+describe("a message sent just before the app goes to the background", () => {
+  /** A paired phone's task, its first run ended, and its device id. */
+  async function ready() {
+    const runtime = await pair();
+    const key = await botAndTask(runtime);
+    await whenState(
+      runtime.client.store,
+      (state) => state.transcripts[key]?.runs[0]?.state === "completed",
+    );
+    return { runtime, key, phone: host.session!.id };
+  }
+
+  /** Sends while the engine's answers are held, and returns once the message has gone. */
+  async function sendHeld(runtime: Runtime, key: string, text: string) {
+    host.held = [];
+    const went = host.sent.length;
+    const sending = runtime.send({
+      type: "sendMessage",
+      key,
+      text,
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await vi.waitFor(() =>
+      expect(host.sent.slice(went).some((data) => data.includes('"message.send"'))).toBe(true),
+    );
+    return { sending };
+  }
+
+  const connectedOnEngine = async (phone: string) => {
+    const listed = (await asOwner((owner) => owner.read("devices.list", {}))) as {
+      id: string;
+      connected: boolean;
+    }[];
+    return listed.find((device) => device.id === phone)?.connected;
+  };
+
+  /** The person's messages with `text` in the task, as the phone holds it. */
+  const sentAs = (runtime: Runtime, key: string, text: string) =>
+    (runtime.client.state.transcripts[key]?.items ?? []).filter(
+      (item) =>
+        item.role === "user" &&
+        item.blocks.some((block) => block.kind === "text" && block.text === text),
+    ).length;
+
+  it("is answered, and its send ends as sent", async () => {
+    const { runtime, key } = await ready();
+    const { sending } = await sendHeld(runtime, key, "And the roses?");
+    runtime.away!(true);
+    await settle();
+    release();
+    await expect(sending).resolves.toEqual(
+      expect.objectContaining({ messageId: expect.any(String) }),
+    );
+    await vi.waitFor(() => expect(sentAs(runtime, key, "And the roses?")).toBe(1));
+  });
+
+  it("keeps the socket open until it is answered, and then closes it", async () => {
+    const { runtime, key, phone } = await ready();
+    const { sending } = await sendHeld(runtime, key, "And the roses?");
+    runtime.away!(true);
+    await settle();
+    expect(runtime.client.state.connection.status).toBe("connected");
+    expect(await connectedOnEngine(phone)).toBe(true);
+    release();
+    await sending;
+    await vi.waitFor(() => expect(runtime.client.state.connection.status).toBe("disconnected"));
+    await vi.waitFor(async () => expect(await connectedOnEngine(phone)).toBe(false));
+  });
+
+  it("is not closed under when the app comes back before the answer", async () => {
+    const { runtime, key } = await ready();
+    const opened = host.opened.length;
+    const { sending } = await sendHeld(runtime, key, "And the roses?");
+    runtime.away!(true);
+    await settle();
+    runtime.away!(false);
+    release();
+    await sending;
+    await settle();
+    expect(runtime.client.state.connection.status).toBe("connected");
+    expect(host.opened).toHaveLength(opened);
+  });
+
+  it("still unanswered when the app has waited its time is sent once when it comes back", async () => {
+    const { AWAY_MS } = await import("../src/runtime.ts");
+    const { runtime, key } = await ready();
+    const { sending } = await sendHeld(runtime, key, "And the roses?");
+    runtime.away!(true);
+    await vi.waitFor(() => expect(runtime.client.state.connection.status).toBe("disconnected"), {
+      timeout: AWAY_MS + 2_000,
+    });
+    // The engine's answer to the socket that closed is lost with it.
+    host.held = null;
+    runtime.away!(false);
+    await expect(sending).resolves.toEqual(
+      expect.objectContaining({ messageId: expect.any(String) }),
+    );
+    await whenState(
+      runtime.client.store,
+      (state) => state.transcripts[key]?.runs[1]?.state === "completed",
+    );
+    await settle();
+    expect(sentAs(runtime, key, "And the roses?")).toBe(1);
+  }, 20_000);
+});
+
+describe("the sender a build names", () => {
+  const device = (simulator: boolean, standIn?: string) => ({
+    isSimulator: () => simulator,
+    simulatorEnvironment: () => standIn,
+  });
+
+  it("is an https address, or a Simulator check's stand-in on loopback; else there is none", () => {
+    expect(pushSender("https://push.example/v1", device(false))).toBe("https://push.example/v1");
+    expect(pushSender(undefined, device(false))).toBeNull();
+    expect(pushSender("http://push.example", device(false))).toBeNull();
+    expect(pushSender(undefined, device(false, "http://127.0.0.1:9"))).toBeNull();
+    expect(pushSender(undefined, device(true, "http://127.0.0.1:9"))).toBe("http://127.0.0.1:9");
+    expect(pushSender(undefined, device(true, "http://192.0.2.1:9"))).toBeNull();
+  });
+});
