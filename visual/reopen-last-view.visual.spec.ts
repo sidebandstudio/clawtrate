@@ -102,7 +102,8 @@ async function reopen(
             wait,
             saved: {
               at,
-              tasks: chat ? [key] : [],
+              // The open task is held until its own read, its words kept or not.
+              tasks: [key],
               url: state.connection.gatewayUrl,
               ...(place ? { place: { item: words[place.index]!.id, offset: place.offset } } : {}),
             },
@@ -127,7 +128,14 @@ async function answer(page: Page, step: "connected" | "listed" | "current") {
       const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
       const live = (window as unknown as { liveState: ClawtrateState }).liveState;
       fixture.setState((state) => {
-        const connection = { ...live.connection, saved: state.connection.saved! };
+        // Still studio's engine, as it answers.
+        const connection = {
+          ...live.connection,
+          engine: true,
+          computer: "studio",
+          otherComputer: state.connection.otherComputer!,
+          saved: state.connection.saved!,
+        };
         if (step === "connected") return { ...state, connection };
         if (step === "listed")
           return {
@@ -182,6 +190,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         const word = chat.locator(".title-pill-sync");
         await expect(word).toHaveText("Syncing…");
         await expect(word).toHaveAttribute("title", /^Last synced at /);
+        await expect(chat.locator(".title-pill")).toHaveAccessibleDescription(
+          /^Syncing… Last synced at /,
+        );
       } else {
         const foot = page.getByRole("button", { name: /^studio, syncing\. Last synced at / });
         await expect(foot).toContainText("Syncing…");
@@ -222,11 +233,18 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `reopen-still-connecting-dark-${size.name}.png`);
     });
 
-    test("F-003: a kept sidebar whose chat has no kept text waits in the empty conversation alone", async ({
+    test("F-003: a kept sidebar whose chat has no kept text says it is loading its messages, alone", async ({
       page,
     }) => {
       await reopen(page, false);
-      await expect(conversation(page).getByText("Waiting for studio")).toBeVisible();
+      const empty = conversation(page).locator(".empty");
+      await expect(empty.getByRole("heading")).toHaveText("Loading messages…");
+      await expect(empty.locator(".avatar")).toBeVisible();
+      await expect(empty.locator("p")).toHaveCount(0);
+      await expect(
+        conversation(page).getByText(/Waiting for|when the connection returns/),
+      ).toHaveCount(0);
+      await expect(page.getByTestId("composer-input")).toBeEditable();
       await expect(page.getByTestId("other-screen")).toHaveCount(0);
       if (!size.phone) await expect(page.getByTestId("bot-list")).toContainText("Otto");
       await picture(page, `reopen-no-text-dark-${size.name}.png`);
@@ -290,6 +308,78 @@ test.describe("The reader's place through the restore", () => {
 
 test.describe("The draft through the restore", () => {
   test.use(contextFor(SIZES[0]!));
+
+  test("F-287 F-003: with no kept words, nothing is sent until the chat's own history answers", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      const seen = new Set<string>();
+      (window as unknown as { flashes: Set<string> }).flashes = seen;
+      new MutationObserver(() => {
+        if (document.querySelector('[aria-label="Loading conversation"]')) seen.add("skeleton");
+        if (document.querySelector(".status-strip")) seen.add("strip");
+      }).observe(document, { subtree: true, childList: true });
+    });
+    await reopen(page, false);
+    // From the kept view on: the fixture's own start is not the app's reopening.
+    await page.evaluate(() => (window as unknown as { flashes: Set<string> }).flashes.clear());
+    const field = page.getByTestId("composer-input");
+    const send = page.getByTestId("send");
+    const sent = conversation(page).locator('.msg[data-role="user"]').filter({ hasText: DRAFT });
+    const loading = conversation(page).getByRole("heading", { name: "Loading messages…" });
+    await field.fill(DRAFT);
+    for (const step of ["connected", "listed"] as const) {
+      await answer(page, step);
+      await field.press("Enter");
+      await expect(loading).toBeVisible();
+      await expect(send).toBeDisabled();
+      await expect(field).toHaveValue(DRAFT);
+    }
+    await answer(page, "current");
+    await expect(loading).toHaveCount(0);
+    await expect(send).toBeEnabled();
+    await expect(sent).toHaveCount(0);
+    await send.click();
+    await expect(sent).toHaveCount(1);
+    expect(
+      await page.evaluate(() => [...(window as unknown as { flashes: Set<string> }).flashes]),
+    ).toEqual([]);
+  });
+
+  test("F-003: New stays in its place, dimmed, until the machine is live", async ({ page }) => {
+    await reopen(page);
+    const plus = page.getByTestId("plus");
+    const search = page.getByTestId("plus").locator("..").getByRole("button", { name: "Search" });
+    await expect(plus).toBeDisabled();
+    const [plusAt, searchAt] = [await plus.boundingBox(), await search.boundingBox()];
+    await plus.click({ force: true });
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    for (const step of ["connected", "listed", "current"] as const) await answer(page, step);
+    await expect(plus).toBeEnabled();
+    expect(await plus.boundingBox()).toEqual(plusAt);
+    expect(await search.boundingBox()).toEqual(searchAt);
+  });
+
+  test("F-104: a place not yet sent goes to the host when the reader leaves the chat", async ({
+    page,
+  }) => {
+    await reopen(page);
+    for (const step of ["connected", "listed", "current"] as const) await answer(page, step);
+    await page.getByTestId("transcript").evaluate((scroller) => {
+      scroller.scrollTop = 0;
+    });
+    // Another task at once, before the wait is over.
+    await page.getByRole("button", { name: /^Weekly backup check/ }).click();
+    const places = await page.evaluate(
+      (key) =>
+        (
+          window as unknown as { clawtrateFixture: { sent: { type: string; key?: string }[] } }
+        ).clawtrateFixture.sent.filter((each) => each.type === "keepPlace" && each.key === key),
+      KEY,
+    );
+    expect(places.at(-1)).toMatchObject({ type: "keepPlace", key: KEY });
+    expect((places.at(-1) as { item: string | null }).item).not.toBeNull();
+  });
 
   test("F-287 F-003: nothing is sent until the task is current and Send is pressed, once", async ({
     page,

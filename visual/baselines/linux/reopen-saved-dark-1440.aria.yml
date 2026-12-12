@@ -4,6 +4,7 @@
   - button "Routines"
   - 'button "Sort bots: Recent activity"'
   - button "Search"
+  - button "New" [disabled]
   - list:
     - listitem:
       - button "Otto, 14 tasks, home server operations" [expanded]: Otto home server operations

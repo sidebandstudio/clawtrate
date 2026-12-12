@@ -4,6 +4,7 @@
   - button "Routines"
   - 'button "Sort bots: Recent activity"'
   - button "Search"
+  - button "New" [disabled]
   - list:
     - listitem:
       - button "Otto, 14 tasks, home server operations" [expanded]: Otto home server operations
@@ -37,8 +38,7 @@
 - region "Conversation":
   - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
   - button "Show work panel"
-  - heading "Waiting for studio" [level=1]
-  - paragraph: This conversation loads when the connection returns.
+  - heading "Loading messages…" [level=1]
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]

@@ -3,8 +3,7 @@
   - button "Back to bots"
   - button "Otto, Disk almost full on the media box. Show details.": Otto ·Syncing…
   - button "Show work panel"
-  - heading "Waiting for studio" [level=1]
-  - paragraph: This conversation loads when the connection returns.
+  - heading "Loading messages…" [level=1]
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
