@@ -656,7 +656,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       const openers = follows.get(taskId) ?? 0;
       follows.set(taskId, openers + 1);
       if (openers > 0) return;
-      setTranscript(taskId, loadingTranscript(taskId));
+      // Loading, with what is still on its way to it shown.
+      show(taskId);
       if (ready) send(followFrame(taskId));
     },
     unfollow(taskId) {
@@ -665,7 +666,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       if (openers === 0) return;
       follows.delete(taskId);
       records.delete(taskId);
-      for (const [id, each] of sendings) if (each.taskId === taskId) sendings.delete(id);
+      // What is on its way stays on its way: a send whose answer is lost after its task is closed
+      // is still never given back, or its Try again freed, to be sent twice.
       if (ready) send({ t: "unfollow", stream: "task", taskId });
       setTranscript(taskId, undefined);
     },

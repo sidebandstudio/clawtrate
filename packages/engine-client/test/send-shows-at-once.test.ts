@@ -391,6 +391,34 @@ describe("a message on its way", () => {
     expect(me.sockets[2]!.sent.some((frame) => frame.kind === "message.send")).toBe(false);
   });
 
+  it("F-081: whose task is closed before its answer is lost stays on its way, never given back, and is one copy when the task opens again", async () => {
+    const { me, key } = await idle();
+    holdAnswers(me);
+    const sending = sendText(me, key, "Next");
+    await until(me.client, (state) => going(state.transcripts[key]).length === 1);
+    await answerHeld(me);
+
+    // The task closed while the answer is out, then that answer and its retry's are both lost.
+    me.client.unfollow(key);
+    expect(me.client.state.transcripts[key]).toBeUndefined();
+    me.hold.frames = [];
+    me.sockets.at(-1)!.socket.terminate();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    me.clock.advance(RETRY_FIRST_MS);
+    await answerHeld(me);
+    me.hold.frames = [];
+    me.sockets.at(-1)!.socket.terminate();
+    await keptBy(sending);
+
+    me.hold.when = null;
+    me.clock.advance(2 * RETRY_FIRST_MS);
+    me.client.follow(key);
+    const rows = await settled(me, key, "Next");
+    expect(rows).toHaveLength(1);
+    expect(me.sockets).toHaveLength(3);
+    expect(me.sockets[2]!.sent.some((frame) => frame.kind === "message.send")).toBe(false);
+  });
+
   it("F-081: sent and unanswered, given back when this client leaves its engine", async () => {
     const { me, key } = await idle();
     const { sending } = await sentOnce(me, key, "Next");
