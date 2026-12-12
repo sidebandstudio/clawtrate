@@ -73,7 +73,6 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-119 F-121 F-122 F-123 F-124 F-125 F-440:", // new, not timed yet, pairs read-only first, after Pip's and Marlow's first runs
   ],
   [
-    "F-070 F-071:", // new, not timed yet
     "F-071:",
     "F-235:", // new, not timed yet, pairs through a relay that answers usage.status
   ],
@@ -156,11 +155,9 @@ export const OWN_START: readonly string[] = [
   "F-034 F-035 F-472 F-520 F-627:", // pairs with write and requests admin
   "F-068 F-073 F-097 F-106:", // pairs with write at a protected address of its own
   "F-670 F-671:", // pairs with write to paste and send a task's link
-  "F-649: task picker:", // pairs with write to choose and send a task
   "F-022 F-056 F-277 F-278:", // pairs with write at a protected address of its own
   "F-648:", // pairs with write at a protected address of its own
   "F-067 F-243 F-260 F-283:", // pairs with write at a protected address of its own
-  "F-070 F-071:", // pairs with write at a protected address of its own
   "F-071:", // pairs with write to attach a library skill
   "on the engine: on iPhone, Home lists", // runs on an engine, with no gateway
   "on the engine: hidden controls:", // runs on an engine, with no gateway
@@ -173,6 +170,8 @@ export const OWN_START: readonly string[] = [
   "on the engine: New bot's set-up ask:", // runs on an engine, with no gateway
   "on the engine: the bot profile:", // runs on an engine, with no gateway
   "on the engine: F-043: on iPhone", // runs on an engine, with no gateway
+  "on the engine: F-070 F-071:", // runs on an engine, with no gateway
+  "on the engine: F-649: task picker:", // runs on an engine, with no gateway
   "on the engine: skill lines and marks:", // runs on an engine, with no gateway
   "on the engine: made and rename lines:", // runs on an engine, with no gateway
   "on the engine: F-666:", // runs on an engine, with no gateway

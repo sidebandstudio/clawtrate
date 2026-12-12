@@ -4965,223 +4965,6 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-649: task picker: on iPhone, choose a task with @, remove it, then send it as a chip", async () => {
-    const conversation = await gatewayTask("pip", "Task links");
-    const front = await protectedFront(Number(new URL(env.gateway).port));
-    const destinations = [conversation.key];
-    onTestFinished(async () => {
-      await front.close();
-      await Promise.all(
-        destinations.map((key) =>
-          gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {}),
-        ),
-      );
-    });
-    const field = { id: "composer-field" };
-    const recipient = { id: `task-${lit(conversation.key)}` };
-    const { deviceId: gatewayId } = await gatewayCall<{ deviceId: string }>(
-      "gateway.identity.get",
-      {},
-    );
-    await pairWritingPhone(front.url);
-    await steps("open-task-link-composer", [
-      waitFor({ id: "home" }, 120_000),
-      ...openBotTasks("pip"),
-      waitFor(recipient),
-      tap(recipient),
-      waitFor(field),
-    ]);
-    const cases = [
-      { posture: "folded", titles: ["Cedar", "Maple"] },
-      { posture: "upright", titles: ["Birch", "Alder"] },
-      { posture: "wide", titles: ["Aspen", "Willow"] },
-    ] as const;
-    const shootDraft = async (name: string) => {
-      if (!canUnfold) return shoot(name);
-      if (!(await shoot())) return;
-      try {
-        for (const appearance of ["light", "dark"] as const) {
-          simctlOnce(["ui", env.device, "appearance", appearance]);
-          // The Duo can still have the old frame on screen after changing appearance.
-          await until(`the draft to draw in ${appearance}`, async () => {
-            const [red] = screen(390)(12, 36);
-            return red !== undefined && red < 128 === (appearance === "dark");
-          });
-          await shoot(name, appearance);
-        }
-      } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
-      }
-    };
-    try {
-      for (const { posture, titles } of canUnfold ? cases : cases.slice(0, 1)) {
-        if (canUnfold) await duoPosture("folded");
-        for (const [size, query] of [
-          ["default", titles[0]],
-          ["ax5", titles[1]],
-        ] as const) {
-          textSize(size === "default" ? "large" : "accessibility-extra-extra-extra-large");
-          const task = await gatewayTask("marlow", query);
-          destinations.push(task.key);
-          const rowLabel = `${task.title}, Task, Marlow`;
-          const row = { id: "composer-menu-row", text: lit(rowLabel) };
-          const remove = {
-            id: "composer-task-remove",
-            text: lit(`Remove task, ${task.title}`),
-          };
-          const sent = {
-            id: "thread-link-open",
-            text: lit(task.title),
-            childOf: { id: "turn-user" },
-          };
-          const words = "Use this task";
-          const findTask = [
-            typeInto(field.id, `${words} @${query}`),
-            waitFor(row, 60_000),
-            ...(size === "ax5" ? [still] : []),
-          ];
-          const chosen = [waitFor(remove), see({ ...field, text: `${lit(words)} ?` })];
-          const name = `task-picker-${posture}-${size}`;
-          if (process.env.CLAWTRATE_IOS_FORM === "duo") {
-            const chooseTask = async (attempt: string) => {
-              // Wait for the Duo keyboard to settle before reading the picker bounds. Maestro can
-              // target an element's earlier position when the outer display's keyboard moves it.
-              await steps(`${name}-${attempt}-find`, [tap(field), still, ...findTask, still]);
-              await steps(`${name}-${attempt}-choose`, [
-                await composerMenuTap(new RegExp(`^${lit(rowLabel)}$`), row),
-                ...chosen,
-              ]);
-            };
-            await chooseTask("first");
-            await steps(`${name}-remove`, [tap(remove), waitGone(remove)]);
-            await chooseTask("again");
-          } else {
-            const chooseTask = [...findTask, tap(row), ...chosen];
-            await steps(`${name}-remove-and-add`, [
-              ...chooseTask,
-              tap(remove),
-              waitGone(remove),
-              ...chooseTask,
-            ]);
-          }
-          if (posture === "folded") {
-            await shootDraft(`${name}-draft`);
-          } else {
-            // Maestro addresses the outer display's bounds. Capture the live draft on the
-            // inner display, then fold again to verify the chip and send.
-            if (posture === "wide" && size === "ax5")
-              await steps(`${name}-dismiss-keyboard`, [
-                { swipe: { from: { id: "transcript" }, direction: "DOWN" } },
-                still,
-              ]);
-            await duoPosture(posture);
-            try {
-              await shootDraft(`${name}-draft`);
-            } finally {
-              await duoPosture("folded");
-            }
-          }
-          await steps(`${name}-send`, [
-            waitFor(remove),
-            tap({ id: "send" }),
-            waitGone(remove),
-            waitGone({ id: "outgoing" }, 90_000),
-          ]);
-          const expected = `${words}\n\n${taskLinkMarkdown(task, gatewayId)}`;
-          await until("the selected task went after the words", async () => {
-            const history = await gatewayCall<{
-              messages?: Array<{ role?: string; content: unknown }>;
-            }>("chat.history", { sessionKey: conversation.key, limit: 16 });
-            return history.messages?.some(
-              (message) => message.role === "user" && contentText(message.content) === expected,
-            );
-          });
-          // At large text sizes the bot's reply can fill the visible transcript above the
-          // keyboard. Put the keyboard away and scroll back to the user's message if needed.
-          await steps(`${name}-sent-chip`, [
-            {
-              runFlow: {
-                when: { notVisible: sent },
-                commands: [
-                  { swipe: { from: { id: "transcript" }, direction: "DOWN" } },
-                  still,
-                  { runFlow: { when: { notVisible: sent }, commands: [scrollTo(sent, "UP")] } },
-                ],
-              },
-            },
-            waitFor(sent, 90_000),
-          ]);
-        }
-      }
-    } finally {
-      textSize("large");
-      if (canUnfold) await duoPosture("folded");
-    }
-  });
-
-  it("F-070 F-071: on iPhone, paired with write, @ in a task's composer lists the bots and puts the chosen name where it was typed, and / at its start lists the gateway's commands, tagged, the chosen one a chip that stays with the draft", async () => {
-    const { key } = await gatewayTask("marlow", "Menus check");
-    let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
-    try {
-      // Paired with write at a protected address of its own, as F-002 pairs.
-      front = await protectedFront(Number(new URL(env.gateway).port));
-      launch({ fresh: true, devGateway: front.url });
-      await steps("menus-connect", [
-        waitFor({ id: "welcome" }),
-        tap({ id: "connect-a-gateway" }),
-        ...typeAddress(front.url, env.token),
-        waitFor({ id: "pairing" }, 90_000),
-      ]);
-      await until("the app's pairing request", async () =>
-        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
-      );
-      devGateway("approve");
-      await steps("menus-open", [
-        waitFor({ id: "home" }, 120_000),
-        waitFor({ id: "bot-marlow" }, 60_000),
-        ...openBotTasks("marlow"),
-        waitFor({ id: "bot-tasks-marlow" }, 20_000),
-        waitFor({ id: `task-${lit(key)}` }, 60_000),
-        tap({ id: `task-${lit(key)}` }),
-        waitFor({ id: "composer-field" }, 120_000),
-      ]);
-      // "@": the bot by name, put where it was typed.
-      const mention = { id: "composer-menu-row", text: "@Marlow, Bot" };
-      const command = { id: "composer-menu-row", text: "/status, Command.*" };
-      await steps("menus-mention", [
-        typeInto("composer-field", "Ask @Mar"),
-        waitFor(mention, 30_000),
-        ...(isDuo ? [still] : []),
-      ]);
-      await steps("menus-choose-mention", [
-        await composerMenuTap(/^@Marlow, Bot$/, mention),
-        waitGone({ id: "composer-menu" }, 10_000),
-        see({ id: "composer-field", text: "Ask @Marlow ?" }),
-      ]);
-      // "/": the gateway's commands, tagged; the chosen one a chip, kept with the draft.
-      await steps("menus-slash", [
-        typeInto("composer-field", "/stat"),
-        waitFor(command, 30_000),
-        notSee({ id: "jump-to-latest" }),
-      ]);
-      await shootPostures("composer-slash");
-      if (canUnfold) await steps("menus-slash-folded", [waitFor(command), still]);
-      await steps("menus-chip", [
-        await composerMenuTap(/^\/status, Command/, command),
-        waitFor({ id: "token-chip", text: "Command, /status" }, 10_000),
-        notSee({ id: "composer-menu" }),
-        tap({ id: "back", text: "Back to Marlow's tasks" }),
-        waitFor({ id: "bot-tasks-marlow" }, 20_000),
-        tap({ id: `task-${lit(key)}` }),
-        waitFor({ id: "token-chip", text: "Command, /status" }, 20_000),
-      ]);
-      await shoot("menus-chip");
-    } finally {
-      await front?.close();
-      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
-    }
-  });
-
   it("F-071: on iPhone, choosing a personal skill saved after the task started attaches it, Undo takes only that skill off, and its chip sends the confirmed command", async ({
     annotate,
   }) => {
@@ -10402,6 +10185,127 @@ describe("the iOS app", () => {
         await reread("ax5", false);
       } finally {
         textSize("large");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
+    "on the engine: F-070 F-071: on iPhone, @ in an empty chat's composer lists the engine's bots and puts the chosen name where it was typed, and / at its start lists the agent's commands with no Jump to latest, the chosen one a chip that stays with the draft",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const [comfrey] = await engineBots(url, credential, ["Comfrey"]);
+      // The agent offers its skills and a command in "/" once a task of the bot's has run; the
+      // bot's main chat, still empty, lists them too.
+      await engineSkills(url, credential, comfrey!);
+      const main = { id: `bot-${comfrey}` };
+      const mention = { id: "composer-menu-row", text: lit("@Comfrey, Bot") };
+      const command = { id: "composer-menu-row", text: lit("/review, Review the changes") };
+      const chip = { id: "token-chip", text: lit("Command, /review") };
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-menus-open", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor(main, 60_000),
+          tap(main),
+          waitFor({ id: "composer-field" }, 60_000),
+        ]);
+        // "@": the bot by name, put where it was typed.
+        await steps("engine-menus-mention", [
+          typeInto("composer-field", "Ask @Com"),
+          waitFor(mention, 30_000),
+        ]);
+        await shoot("engine-menus-mention", "dark");
+        await steps("engine-menus-choose-mention", [
+          await composerMenuTap(/^@Comfrey, Bot$/, mention),
+          waitGone({ id: "composer-menu" }, 10_000),
+          see({ id: "composer-field", text: "Ask @Comfrey ?" }),
+        ]);
+        // "/": the agent's command, the chosen one a chip, kept with the draft.
+        await steps("engine-menus-slash", [
+          typeInto("composer-field", "/rev"),
+          waitFor(command, 30_000),
+          notSee({ id: "jump-to-latest" }),
+        ]);
+        await shoot("engine-menus-slash", "dark");
+        await steps("engine-menus-chip", [
+          await composerMenuTap(/^\/review, Review the changes$/, command),
+          waitFor(chip, 10_000),
+          notSee({ id: "composer-menu" }),
+          tap({ id: "back", text: "Back to bots" }),
+          waitFor(main, 20_000),
+          tap(main),
+          waitFor(chip, 20_000),
+        ]);
+        await shoot("engine-menus-chip", "dark");
+      } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
+    "on the engine: F-649: task picker: on iPhone, a task chosen with @ is a chip that Remove takes off; chosen again, it goes with the words and the engine keeps the message's link to it",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const [chicory] = await engineBots(url, credential, ["Chicory"]);
+      const linked = await engineTask(url, credential, chicory!, "Dig the cedar bed", "Cedar bed");
+      const key = await engineTask(url, credential, chicory!, "Order the bulbs", "Bulb order");
+      // The message sent starts a turn that waits until it is stopped.
+      onTestFinished(() => engineLeave(url, credential, chicory!));
+      const field = { id: "composer-field" };
+      const row = { id: "composer-menu-row", text: lit("Cedar bed, Task, Chicory") };
+      const remove = { id: "composer-task-remove", text: lit("Remove task, Cedar bed") };
+      // In the message sent: the draft's chip is gone by then. Maestro's childOf takes only the
+      // first of the task's messages, so the chip is found by its id and name alone.
+      const sent = { id: "thread-link-open", text: lit("Cedar bed") };
+      const words = "Use this task";
+      const choose: Step[] = [
+        typeInto(field.id, `${words} @Cedar`),
+        waitFor(row, 60_000),
+        tap(row),
+        waitFor(remove),
+        see({ ...field, text: `${lit(words)} ?` }),
+      ];
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-task-picker-open", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `bot-${chicory}` }, 60_000),
+          ...openBotTasks(chicory!),
+          waitFor({ id: `task-${key}` }, 60_000),
+          tap({ id: `task-${key}` }),
+          waitFor(field, 60_000),
+        ]);
+        await steps("engine-task-picker-remove-and-add", [
+          ...choose,
+          tap(remove),
+          waitGone(remove),
+          ...choose,
+        ]);
+        await shoot("engine-task-picker-draft", "dark");
+        await steps("engine-task-picker-send", [
+          tap({ id: "send" }),
+          waitGone(remove),
+          waitGone({ id: "outgoing" }, 90_000),
+          waitFor(sent, 90_000),
+        ]);
+        await shoot("engine-task-picker-sent", "dark");
+        // The message as the engine keeps it: the words, and the chosen task as its one link.
+        const last = await until("the engine's stored message", async () => {
+          const messages = await engineSent(url, credential, key);
+          return messages.at(-1)?.text.includes(words) ? messages.at(-1)! : null;
+        });
+        expect(last.links).toEqual([linked]);
+      } finally {
         simctlOnce(["ui", env.device, "appearance", "light"]);
       }
     },
