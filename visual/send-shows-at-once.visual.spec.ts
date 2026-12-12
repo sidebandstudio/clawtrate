@@ -107,6 +107,25 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   });
 }
 
+/** The composer's answer to `type` is refused once with these words, marked or not. */
+async function refuse(page: Page, type: string, unanswered: boolean) {
+  await page.evaluate(
+    ({ type, unanswered }) => {
+      const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
+      const original = fixture.invoke.bind(fixture);
+      const asked = window as unknown as { asked?: string[] };
+      fixture.invoke = (command: unknown) => {
+        const kind = (command as { type: string }).type;
+        (asked.asked ??= []).push(kind);
+        if (kind !== type) return original(command);
+        const error = new Error("The engine didn't confirm it.");
+        return Promise.reject(unanswered ? Object.assign(error, { unanswered: true }) : error);
+      };
+    },
+    { type, unanswered },
+  );
+}
+
 test.describe("A send whose answer never came", () => {
   test.use(contextFor(SIZES[0]!));
 
@@ -118,20 +137,7 @@ test.describe("A send whose answer never came", () => {
       page,
     }) => {
       await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed`);
-      await page.evaluate((type) => {
-        const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
-        const original = fixture.invoke.bind(fixture);
-        const asked = window as unknown as { asked?: string[] };
-        fixture.invoke = (command: unknown) =>
-          (asked.asked ??= []).push((command as { type: string }).type) &&
-          (command as { type: string }).type === type
-            ? Promise.reject(
-                Object.assign(new Error("The engine didn't confirm it."), {
-                  name: "OutcomeUnknownError",
-                }),
-              )
-            : original(command);
-      }, type);
+      await refuse(page, type, true);
       const field = page.getByTestId("composer-input");
       await field.fill("Lost on the way");
       await page.keyboard.press(keys);
@@ -143,4 +149,18 @@ test.describe("A send whose answer never came", () => {
       await expect(page.locator(".composer-shelf [role=alert]")).toHaveCount(0);
     });
   }
+
+  test("F-081 F-073: is told by its mark, never its words: the same words unmarked are given back", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed`);
+    await refuse(page, "sendMessage", false);
+    const field = page.getByTestId("composer-input");
+    await field.fill("Refused on the way");
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".composer-shelf [role=alert]")).toContainText(
+      "Couldn't send this message.",
+    );
+    await expect(field).toHaveValue("Refused on the way");
+  });
 });

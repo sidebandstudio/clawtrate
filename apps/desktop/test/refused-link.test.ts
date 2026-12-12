@@ -1,7 +1,7 @@
 // A refusal for one task a command named, across Electron's IPC: main hands it over as a value
 // (`crossedRefusal`), as IPC keeps only an error's words, and the window's bridge throws it again
 // with that task. Any other error crosses as it is.
-import { crossedRefusal, type BridgeCommand } from "@clawtrate/core";
+import { crossedRefusal, unansweredSend, type BridgeCommand } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import type { DesktopHostApi } from "../src/preload/index.ts";
 import { createDesktopBridge } from "../src/renderer/bridge-desktop.ts";
@@ -49,6 +49,16 @@ describe("a refused command, through the desktop's IPC", () => {
     expect({ ...(refused as object) }).toEqual({ taskId: linked, linkState: "archived" });
     const own = await bridge.invoke(send).catch((error: unknown) => error);
     expect({ ...(own as object) }).toEqual({ taskId: linked });
+  });
+
+  it("reaches the window marked when it is a send whose answer never came, never by its words", async () => {
+    const lost = Object.assign(new Error("The engine didn't confirm it."), { unanswered: true });
+    const bridge = await windowBridge([lost, new Error("The engine didn't confirm it.")]);
+    const kept = await bridge.invoke(send).catch((error: unknown) => error);
+    expect(unansweredSend(kept)).toBe(true);
+    expect((kept as Error).message).toBe("The engine didn't confirm it.");
+    const plain = await bridge.invoke(send).catch((error: unknown) => error);
+    expect(unansweredSend(plain)).toBe(false);
   });
 
   it("lets every other error cross as it is", async () => {

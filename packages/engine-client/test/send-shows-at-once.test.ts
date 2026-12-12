@@ -1,13 +1,52 @@
 // A message shows in its task the moment it is sent, before the engine answers: a row on its way,
 // which the engine's own message replaces, found by the command that sent it or by the id its
 // answer made, never by its words or when it came.
+import { randomUUID } from "node:crypto";
 import type { ScriptStep } from "@clawtrate/agents";
-import { isTerminal, type ClawtrateState, type Transcript } from "@clawtrate/core";
+import {
+  AttachmentStore,
+  isTerminal,
+  unansweredSend,
+  validateAttachmentMeta,
+  type ClawtrateState,
+  type Transcript,
+} from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
 import { visibleItems } from "../../../apps/desktop/src/host/saved-view.ts";
 import { sendingLineFor } from "../../ui/src/live.ts";
-import { EngineRefusal, NOT_CONNECTED, OutcomeUnknownError, RETRY_FIRST_MS } from "../src/index.ts";
+import {
+  createEngineSession,
+  EngineRefusal,
+  NOT_CONNECTED,
+  OutcomeUnknownError,
+  RETRY_FIRST_MS,
+} from "../src/index.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
+
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+  "base64",
+);
+
+/** The host's store of a person's files, as the desktop app keeps them. */
+class HostStore extends AttachmentStore {
+  constructor() {
+    super({ newId: randomUUID, maxTotalBytes: 1024 * 1024 });
+  }
+  override check(meta: { fileName: unknown; mimeType: unknown }) {
+    return validateAttachmentMeta(meta.fileName, meta.mimeType);
+  }
+}
+
+/** Not given back: in the chat, or on its way there, by its error's own field. */
+const keptBy = async (sending: Promise<unknown>) => {
+  const error = await sending.then(
+    () => null,
+    (failed: unknown) => failed,
+  );
+  expect(error).toBeInstanceOf(OutcomeUnknownError);
+  expect(unansweredSend(error)).toBe(true);
+};
 
 /** A send held until its answer, with its command out once. */
 async function sentOnce(me: Peer, key: string, text: string) {
@@ -28,6 +67,7 @@ async function givenBack(sending: Promise<unknown>) {
   );
   expect(error).toBeInstanceOf(Error);
   expect(error).not.toBeInstanceOf(OutcomeUnknownError);
+  expect(unansweredSend(error)).toBe(false);
   expect((error as Error).message).toBe(NOT_CONNECTED);
 }
 
@@ -281,7 +321,7 @@ describe("a message on its way", () => {
     await answerHeld(me);
     me.hold.frames = [];
     me.sockets.at(-1)!.socket.terminate();
-    await expect(sending).rejects.toBeInstanceOf(OutcomeUnknownError);
+    await keptBy(sending);
     const [row] = going(me.client.state.transcripts[key]);
     expect(row).toMatchObject({ text: "Next", unanswered: true });
     expect(sendingLineFor(me.client.state.transcripts[key]!, true)).toBeNull();
@@ -348,7 +388,7 @@ describe("a message on its way", () => {
     await answerHeld(me);
     me.hold.frames = [];
     me.sockets.at(-1)!.socket.terminate();
-    await expect(creating).rejects.toBeInstanceOf(OutcomeUnknownError);
+    await keptBy(creating);
     expect(going(me.client.state.transcripts[key])).toMatchObject([
       { text: "First", unanswered: true },
     ]);
@@ -406,5 +446,79 @@ describe("a message on its way", () => {
     expect(
       me.client.record(key)!.messages.filter((message) => message.text === "More"),
     ).toHaveLength(1);
+  });
+
+  it("F-081: shows at once in a task whose record hasn't come yet", async () => {
+    const { key, server } = await idle();
+    const other = await peer(server.address);
+    await until(other.client, (state) => state.connection.status === "connected");
+    other.hold.when = (frame) => frame.t === "task.snapshot" || frame.t === "result";
+    await other.apply({ type: "openSession", key });
+    const sending = sendText(other, key, "Next");
+    const loading = await until(other.client, (state) => {
+      const transcript = state.transcripts[key];
+      return going(transcript).length === 1 && transcript;
+    });
+    expect(loading.status).toBe("loading");
+    expect(going(loading)).toMatchObject([{ text: "Next", mode: "new" }]);
+
+    other.hold.when = null;
+    for (const each of other.hold.frames.splice(0)) each.deliver();
+    const { messageId } = await sending;
+    const rows = await settled(other, key, "Next");
+    expect(rows.map((item) => item.id)).toEqual([messageId]);
+  });
+
+  it("F-081: its pictures show from where they are while it goes, a taken-back one's too", async () => {
+    let release = () => {};
+    const paused = new Promise<void>((resolve) => (release = resolve));
+    const { address } = await engine([[{ type: "pause", ms: 1 }], [], [], []], {
+      agent: { clock: { sleep: () => paused } },
+    });
+    const me = await peer(address);
+    const botId = await bot(me);
+    const store = new HostStore();
+    const session = createEngineSession(me.client, { attachments: store });
+    const { key } = await session.apply({ type: "newTask", botId, label: "Plan" });
+    await session.apply({ type: "openSession", key });
+    const withFiles = (text: string, attachmentIds: string[]) =>
+      session.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds });
+    const picture = (name: string) =>
+      store.add({ fileName: name, mimeType: "image/png" }, PNG.byteLength, () =>
+        PNG.toString("base64"),
+      ).id;
+    const read = (messageKey: string) =>
+      session.apply({ type: "readSentPicture", key, messageKey, index: 0 });
+    await withFiles("First", []);
+    // Queued behind the running turn, then taken back: its file stays on the engine.
+    const { messageId: queued } = await withFiles("Later", [picture("bed.png")]);
+    await until(me.client, () => me.client.record(key)?.messages.some((m) => m.id === queued));
+    const back = await session.apply({ type: "takeBackMessage", key, messageId: queued });
+
+    holdAnswers(me);
+    const own = withFiles("Mine", [picture("seeds.png")]);
+    const [mine] = await until(me.client, (state) => {
+      const rows = going(state.transcripts[key]);
+      return rows.length === 1 && rows;
+    });
+    expect(mine!.attachments).toEqual([
+      { fileName: "seeds.png", mimeType: "image/png", sizeBytes: PNG.byteLength },
+    ]);
+    expect(await read(mine!.id)).toMatchObject({ status: "content", mimeType: "image/png" });
+
+    const again = withFiles("Again", [back.attachments[0]!.id]);
+    const taken = await until(me.client, (state) =>
+      going(state.transcripts[key]).find((row) => row.text === "Again"),
+    );
+    expect(taken.attachments).toEqual([
+      { fileName: "bed.png", mimeType: "image/png", sizeBytes: PNG.byteLength },
+    ]);
+    expect(await read(taken.id)).toMatchObject({ status: "content", mimeType: "image/png" });
+
+    me.hold.when = null;
+    for (const each of me.hold.frames.splice(0)) each.deliver();
+    await Promise.all([own, again]);
+    await until(me.client, (state) => going(state.transcripts[key]).length === 0);
+    release();
   });
 });

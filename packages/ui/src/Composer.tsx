@@ -16,6 +16,7 @@ import {
   quotedMessage,
   refusedLinkState,
   refusedTaskId,
+  unansweredSend,
   type AttachmentInfo,
   type LinkedThread,
   type Bot,
@@ -795,15 +796,12 @@ export function Composer({
         if (view.mode === "hold") onAnnounce("Held until you answer");
         else if (how === "queue" || view.stopping) onAnnounce("Queued");
       } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
-        // No answer came: the engine may have it. It stays in the conversation, on its way, and
-        // isn't given back to be sent twice.
-        const unanswered =
-          (error instanceof Error && error.name === "OutcomeUnknownError") ||
-          /didn't confirm/.test(reason);
-        if (unanswered) return;
+        // Sent, and no answer came: it stays in the conversation, on its way, and isn't given back
+        // to be sent twice.
+        if (unansweredSend(error)) return;
         putBack();
         send.settle(false);
+        const reason = error instanceof Error ? error.message : String(error);
         // A link the engine refused says why on its own chip, as a refused file does.
         const linkKey = refusedTaskId(error);
         if (linkKey !== null && linkKeys.includes(linkKey))

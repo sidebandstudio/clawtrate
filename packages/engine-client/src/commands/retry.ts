@@ -73,7 +73,8 @@ function sendCopy(client: EngineClient, key: string, message: Message): Promise<
     mimeType: file.type,
     sizeBytes: file.size,
   }));
-  return client.sending(key, { text: message.text, attachments }, async (outgoing) => {
+  const files = message.files.map((file) => ({ fileId: file.id }));
+  return client.sending(key, { text: message.text, attachments, files }, async (outgoing) => {
     // A link the person took back stays taken back.
     const keys = message.links
       .filter((link) => link.state !== "unlinked")

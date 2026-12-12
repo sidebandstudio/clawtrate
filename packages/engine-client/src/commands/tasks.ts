@@ -41,7 +41,7 @@ function send(
   text: string,
   linkKeys?: readonly string[],
 ): Promise<string> {
-  return client.sending(taskId, { text, attachments: [] }, async (outgoing) => {
+  return client.sending(taskId, { text, attachments: [], files: [] }, async (outgoing) => {
     const links = await checkedLinks(client, botOf(client, taskId), linkKeys);
     const { made } = await client.command("message.send", { taskId, text, ...links }, outgoing);
     return made[0]!;
@@ -171,7 +171,9 @@ export const TASK_COMMANDS = {
     const message = client.record(key)?.messages.find((each) => each.id === command.messageId);
     if (message === undefined) throw new Error(NOT_WAITING);
     await client.command("queued.take-back", { messageId: message.id });
-    for (const file of message.files) taken.add(file.id);
+    for (const file of message.files) {
+      taken.set(file.id, { fileName: file.name, mimeType: file.type, sizeBytes: file.size });
+    }
     return {
       text: wordsOf(message),
       attachments: message.files.map((file) => ({
