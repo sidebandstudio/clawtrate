@@ -84,4 +84,13 @@ describe("an account's state", () => {
     expect(stateWord(token("expired", 0), DAY)).toEqual({ tone: "danger", word: "Expired" });
     expect(stateWord(token("missing", null), 0)).toEqual({ tone: "warn", word: "Needs sign-in" });
   });
+
+  it("on the engine, a program that isn't on the computer says where, not that it needs a sign-in", () => {
+    const missing = { ...account("codex:codex-cli", null), status: "not-found" as const };
+    expect(stateWord(missing, 0, "devbox1")).toEqual({ tone: "warn", word: "Not on devbox1" });
+    expect(stateWord({ ...missing, status: "missing" }, 0, "devbox1")).toEqual({
+      tone: "warn",
+      word: "Needs sign-in",
+    });
+  });
 });

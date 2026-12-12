@@ -36,6 +36,8 @@ export const BRING_WORDS = {
   bringOver: "Bring over",
   bringThemOver: "Bring them over",
   onThisComputer: (n: number, where: string) => `${many(n, "bot")} on ${where}`,
+  /** A source's line while its home is read again. */
+  lookingAgain: "Looking…",
   keysNever: "Sign-ins and keys never come over.",
   from: (product: ImportProduct) => `From ${PRODUCT_NAMES[product]}`,
   runsOn: "Runs on",
@@ -95,6 +97,8 @@ export const BRING_WORDS = {
   comeOverOn: (name: string) => `They come over on ${name}. Nothing changes where they are now.`,
   afterOneIsReady: "After one is ready.",
   noneFoundOn: (name: string) => `No bots found in OpenClaw on ${name}.`,
+  /** The look itself got no answer, and nothing was shown before. */
+  cantLook: (name: string) => `Couldn't check for bots on ${name}.`,
   /** A routine paused because it came over, on its own settings, naming where it came from. */
   routinePaused: (from: ImportProduct = "openclaw") =>
     `Paused when it came over. Turn it on once it's off in ${PRODUCT_NAMES[from]}.`,
@@ -114,6 +118,8 @@ export const BRING_WORDS = {
   folderRefusedTyped: "That folder isn't an OpenClaw or Hermes folder your user owns.",
   /** The check itself failed, a dropped link or no answer: nothing is known of the folder. */
   folderFailed: "That folder couldn't be checked. Try again.",
+  /** The app moved to another engine, or this one reconnected, before the chosen folder was read. */
+  folderInterrupted: "That folder wasn't checked because the connection changed. Choose it again.",
   folderEmpty: "No OpenClaw or Hermes bots in that folder.",
   checkForUpdates: "Check for updates",
 } as const;

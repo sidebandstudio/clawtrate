@@ -3473,6 +3473,7 @@ export class AccountsEngine {
                     : left
                       ? {
                           name: left.name,
+                          ...(a.creation.job ? { job: a.creation.job } : {}),
                           status: "partial",
                           slow: false,
                           botId: left.botId,
@@ -3583,6 +3584,8 @@ export class AccountsEngine {
       ...(input.onPlan ? { onPlan: true as const } : {}),
       draft,
     };
+    // What was sent: a retry while an answer is in doubt sends the first attempt's plan.
+    const sentJob = this.planned.job;
     this.creating = mark;
     this.creationGateway = mark.gatewayId;
     this.creationTarget = mark.target;
@@ -3590,6 +3593,7 @@ export class AccountsEngine {
       ...a,
       creation: {
         name,
+        ...(sentJob ? { job: sentJob } : {}),
         status: "creating",
         slow: false,
         botId: null,
@@ -4149,6 +4153,7 @@ export class AccountsEngine {
       ...a,
       creation: {
         name,
+        ...(a.creation?.job ? { job: a.creation.job } : {}),
         status: missing.length > 0 ? "partial" : "created",
         slow: false,
         botId,

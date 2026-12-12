@@ -67,7 +67,8 @@ export function stepOf(item: WorkItem): Step {
     status,
     startedAt: null,
     endedAt: null,
-    argsText: reasoning ? null : text(JSON.stringify(args, null, 2)),
+    // The title is enough for Readable, but the engine does not keep the call's input for Raw.
+    argsText: null,
     // While it runs, what it has written so far; once done, its output (a command's tail).
     output: detail !== null && (open || reasoning) ? text(detail) : null,
     result: open || reasoning ? null : text(detail ?? ""),

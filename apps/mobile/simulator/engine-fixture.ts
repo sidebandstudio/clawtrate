@@ -901,10 +901,44 @@ export function engineBots(
   });
 }
 
+/** Removes the bots of these names, as `engineBots` frees a name: a check leaves none it made. */
+export function engineRemoveBots(url: string, credential: string, names: readonly string[]) {
+  return asOwner(url, credential, async (client, session) => {
+    await settled(client, "the engine's bots", (state) => state.discovery.status === "ready");
+    for (const name of names) await freeName(client, session, name);
+  });
+}
+
+/** The bot of this name as the engine keeps it, with its job: its `SOUL.md`, as the phone reads it. */
+export function engineBotNamed(url: string, credential: string, name: string) {
+  return asOwner(url, credential, async (client) => {
+    const { id } = await settled(client, `the bot named ${name}`, (state) =>
+      state.bots.find((bot) => bot.name === name),
+    );
+    const bot = client.bot(id)!;
+    const soul = (await client.read("bot.file", { botId: id, name: "SOUL.md" })) as {
+      text: string;
+    };
+    return {
+      id,
+      name: bot.name,
+      subscription: bot.subscription,
+      job: soul.text.replace(/\n$/, ""),
+    };
+  });
+}
+
 /** Adds a subscription of the bots' agent, at `home`, as the owner does on the computer. */
 export function engineSubscription(url: string, credential: string, name: string, home: string) {
   return asOwner(url, credential, (client) =>
     client.command("subscription.add", { agent: "codex", name, home }),
+  );
+}
+
+/** Removes a subscription a check added, moving any bot on it to its agent's default first. */
+export function engineRemoveSubscription(url: string, credential: string, subscriptionId: string) {
+  return asOwner(url, credential, (client) =>
+    client.command("subscription.remove", { subscriptionId, moveBotsTo: "codex" }),
   );
 }
 
@@ -946,6 +980,23 @@ export function engineCommand(
   payload: Record<string, unknown>,
 ) {
   return asOwner(url, credential, (client) => client.command(name, payload));
+}
+
+/** A run of a routine as the engine records it, with the turn it started while that is kept. */
+export interface EngineRoutineRun {
+  status: string;
+  reason: string | null;
+  taskId: string | null;
+  turn: { state: "running" | "done" | "failed" | "stopped" } | null;
+}
+
+/** A routine as the engine keeps it, and its runs, newest first, as its owner reads them. */
+export function engineRoutine(url: string, credential: string, checkInId: string) {
+  return asOwner(url, credential, async (client) => {
+    const routine = (await client.read("checkin.get", { checkInId })) as { enabled: boolean };
+    const page = await client.read("checkin.runs", { checkInId, limit: 20 });
+    return { routine, runs: (page as { runs: EngineRoutineRun[] }).runs };
+  });
 }
 
 /** Writes a new file in the bot's own folder, as the owner does on the computer. */
@@ -1173,6 +1224,44 @@ export function engineBotSettings(url: string, credential: string, botId: string
     const bot = client.bot(botId);
     if (bot === undefined) throw new Error("The engine has no such bot.");
     return { model: bot.model, effort: bot.effort, fast: bot.fast };
+  });
+}
+
+/** The task's own model, effort and fast mode as the engine keeps them, each null for its bot's. */
+export function engineTaskSettings(url: string, credential: string, botId: string, key: string) {
+  return asOwner(url, credential, (client) =>
+    settled(client, "the task", (state) => {
+      const task = state.tasksByBot[botId]?.find((each) => each.key === key);
+      return (
+        task && {
+          model: task.modelOverride ?? null,
+          effort: task.effort ?? null,
+          fast: task.fast?.from === "task" ? (task.fast.own ?? null) : null,
+        }
+      );
+    }),
+  );
+}
+
+/**
+ * Where the task is as the engine keeps it: among its bot's tasks with its title, status and unread
+ * mark, archived with its title, or gone.
+ */
+export function engineTaskPlace(url: string, credential: string, botId: string, key: string) {
+  return asOwner(url, credential, async (client) => {
+    const tasks = await settled(client, "the bot's tasks", (state) => state.tasksByBot[botId]);
+    const listed = tasks.find((task) => task.key === key);
+    if (listed !== undefined) {
+      const { title, status, unread } = listed;
+      return { place: "listed" as const, title, status, unread };
+    }
+    const read = (await client.read("tasks.archived", { botId, limit: 50 })) as {
+      tasks: { id: string; title: string }[];
+    };
+    const archived = read.tasks.find((task) => task.id === key);
+    return archived === undefined
+      ? { place: "gone" as const }
+      : { place: "archived" as const, title: archived.title };
   });
 }
 

@@ -108,6 +108,7 @@ import {
   taskMenuItems,
 } from "./task-menu.ts";
 import { isUnread } from "./unread.ts";
+import { loadingWord, machineView, useWait } from "./OtherComputer.tsx";
 import { dropQuotes } from "./quotes.ts";
 import { dragThread } from "./thread-links.ts";
 
@@ -502,9 +503,11 @@ function TaskRows({
         <li>
           <button
             type="button"
-            className="task task-more"
+            className="task task-more show-all"
+            aria-expanded={all}
             onClick={() => selection.toggleShowAll(bot.id)}
           >
+            <ChevronIcon />
             <span className="task-title">{all ? "Show fewer" : `Show all ${rows.length}`}</span>
           </button>
         </li>
@@ -785,20 +788,26 @@ export function Rail({
   }, []);
   const address = gatewayLabel(connection.gatewayUrl);
   const words = presenceWords(connection, catchingUp, updating);
+  // The other machine's bots loading: the foot says the wait's stage, as its cover does.
+  const wait = useWait(connection);
+  const loading = connection.otherComputer?.current
+    ? loadingWord(machineView({ connection, discovery }, wait.now, wait.trying))
+    : null;
   // On the engine, the computer the bots run on and whether it runs, as Settings says them: no
   // address, which is only this window's way to it. A paired app is told the computer's name.
   const engineAt = connection.engine
     ? {
         computer: (connection.computer ?? "this computer").replace(/^this /, "This "),
         state:
-          connection.status === "connected"
+          loading ??
+          (connection.status === "connected"
             ? "Running"
             : // Another computer that let this one go: not connected, rather than the gateway's words.
               connection.otherComputer?.current && connection.error?.code === "DEVICE_SESSION_ENDED"
               ? "Not connected"
               : connection.status === "error" && !updating
                 ? `Can't reach ${machineName(connection)}`
-                : words,
+                : words),
       }
     : null;
   // The name given on this device, or else the address (titlebar.md, section 4).

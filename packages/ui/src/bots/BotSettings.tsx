@@ -217,6 +217,7 @@ export function BotSettings({
   const granted = useGranted(connection);
   const admin = connection.canAdmin;
   const engine = connection.engine === true;
+  const computer = engine ? (connection.computer ?? "this computer") : undefined;
   const binding = accounts.bindings.find((each) => each.botId === bot.id) ?? null;
   // "View more" for the bot's model, and for Change account's provider: each read when opened
   // and held by this screen only.
@@ -1011,7 +1012,7 @@ export function BotSettings({
           gatewayLine={gatewayLine(accounts, binding.provider, binding.model, { bot: name })}
           now={now}
           keptToo
-          engine={engine ? { computer: connection.computer ?? "this computer" } : null}
+          engine={computer !== undefined ? { computer } : null}
         />
         {/* Connecting one is the gateway's sign-in: the engine has none yet. */}
         {admin && !engine && (
@@ -1324,7 +1325,7 @@ export function BotSettings({
       changeButton("Choose an account", true),
     );
   } else if (account) {
-    const { tone, word: state } = stateWord(account, now);
+    const { tone, word: state } = stateWord(account, now, computer);
     page.push(
       <dl className="facts" key="facts">
         <div>
