@@ -39,6 +39,15 @@ export type ApprovalNotice = { kind: "approval"; id: string };
 export type ConversationRow =
   (ChatShownRow & { activityId?: string }) | ActivityRow | ApprovalNotice;
 
+/**
+ * A run's line unfolds to its actions, or to the record of what the gateway reported (`RunRecord`),
+ * with `effort` the task's when the run kept none of its own. With neither, it is its words alone.
+ */
+export const runUnfolds = (row: ActivityRow, effort: string | null) =>
+  row.details.length > 0 ||
+  (row.finished !== null &&
+    actionWords.RUN_LINE.record(row.finished.model, row.finished.effort ?? effort) !== "");
+
 const callsOf = (row: Detail) =>
   row.kind === "action"
     ? row.calls.map((call) => call.id)

@@ -252,6 +252,7 @@ import {
   ENGINE_BRIEF,
   engineNewTask,
   engineTask,
+  engineTaskEffort,
   engineTasks,
   ENGINE_HOLDER,
   HELD_FIRST,
@@ -9757,6 +9758,8 @@ describe("the iOS app", () => {
         "Read your instructions",
         "Instructions",
       );
+      // F-090: the engine reports no model, so the task's effort is what the run's record names.
+      await engineTaskEffort(url, credential, key, "high");
       // The agent's read of the bot's instructions, as a command, as the card's line starts.
       const read = ".*cat AGENTS\\.md.*";
       const readLine = async () =>
@@ -9779,6 +9782,7 @@ describe("the iOS app", () => {
         scrollTo({ id: "action-line", text: read }, "DOWN", TRANSCRIPT_SCROLL_MS),
         still,
         notSee({ id: "action-readable" }),
+        see({ id: "run-record", text: "requested effort high" }),
       ]);
       await shoot("engine-action-closed");
       const view = (await layout()).get("transcript")![0]!;
@@ -9837,6 +9841,21 @@ describe("the iOS app", () => {
         see({ id: "action-tab-raw", selected: true }),
       ]);
       expect(await rawResult()).toContain(ENGINE_INSTRUCTIONS);
+
+      // F-090: the run's id is off its record; touch and hold on the run line copies it.
+      setPasteboard("engine-run-copied", "Clawtrate action check: before Copy run id");
+      await steps("engine-run-hold", [
+        scrollTo({ id: "run-line", text: ".*actions?.*" }, "UP", TRANSCRIPT_SCROLL_MS),
+        { longPressOn: { id: "run-line", text: ".*actions?.*" } },
+        waitFor("Copy run id", 10_000),
+      ]);
+      await shoot("engine-run-hold");
+      await steps("engine-run-copied", [
+        tap("Copy run id"),
+        waitGone("Copy run id", 10_000),
+        see({ id: "transcript" }),
+      ]);
+      expect(pasteboard()).not.toBe("Clawtrate action check: before Copy run id");
     },
   );
 
