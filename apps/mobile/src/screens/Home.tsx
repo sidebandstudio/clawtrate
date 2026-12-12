@@ -54,7 +54,8 @@ function Row({ row, onOpen, held, animate }: BotItem) {
   const { fontScale } = useWindowDimensions();
   const stack = stacked(fontScale);
   const nameText = redact(row.name);
-  const labelText = row.label ? redact(row.label) : null;
+  // One line, so the width the row measures is the whole label's.
+  const labelText = row.label ? redact(row.label).replace(/\s+/g, " ") : null;
   const name = (
     <Name
       testID={`bot-name-${redact(row.bot.id)}`}

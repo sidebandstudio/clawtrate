@@ -6946,7 +6946,9 @@ describe("the iOS app", () => {
       await engineTask(url, credential, otto!, "Water the beds", "Garden");
       if (await shoot()) {
         simctlOnce(["ui", env.device, "appearance", "dark"]);
-        onTestFinished(() => simctlOnce(["ui", env.device, "appearance", "light"]));
+        onTestFinished(() => {
+          simctlOnce(["ui", env.device, "appearance", "light"]);
+        });
       }
       launch({ fresh: true, engine: true });
       await steps("engine-home-jobs", [
@@ -6958,8 +6960,19 @@ describe("the iOS app", () => {
         see({ id: `bot-name-${pip}`, text: "Pip" }),
         see({ id: `bot-label-${pip}`, text: "Trips" }),
       ]);
-      const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
-      await shoot(`engine-home-jobs-${duo ? "duo-folded" : "iphone"}`, "dark");
+      const form = process.env.CLAWTRATE_IOS_FORM === "duo" ? "duo-folded" : "iphone";
+      await shoot(`engine-home-jobs-${form}`, "dark");
+      // At the largest text size the row stacks, and the job wraps whole under the name.
+      textSize("accessibility-extra-extra-extra-large");
+      try {
+        await steps("engine-home-jobs-largest", [
+          waitFor({ id: `bot-label-${otto}`, text: "Tidies the media box and checks backups" }),
+          see({ id: `bot-preview-${otto}`, text: lit(ENGINE_REPLY) }),
+        ]);
+        await shoot(`engine-home-jobs-largest-${form}`, "dark");
+      } finally {
+        textSize("large");
+      }
     },
   );
 

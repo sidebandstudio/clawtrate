@@ -531,7 +531,7 @@ it("F-017: the bot name leads its preview and time on Home", async () => {
 });
 
 it("F-017: a bot's job shows beside its name on Home only when it fits whole", async () => {
-  const JOB = { long: "Keeps the media box tidy and its backups running", short: "Backups" };
+  const JOB = { long: "Keeps the media box tidy and its backups running", short: "Nightly\nbackups" };
   const layout = (width: number) => ({ nativeEvent: { layout: { width } } });
   /** Home at 200 points with Otto's name 36 wide, its time 34, and its job as wide as `jobWidth`. */
   const drawAt = async (job: string, jobWidth: number) => {
@@ -556,7 +556,8 @@ it("F-017: a bot's job shows beside its name on Home only when it fits whole", a
   expect(one(long, "bot-time-otto").props.style[1]).toContainEqual({ marginLeft: "auto" });
 
   const short = await drawAt(JOB.short, 40);
-  expect(one(short, "bot-label-otto").children).toEqual([JOB.short]);
+  // A line break in the job is a space, so the width measured is the whole job's.
+  expect(one(short, "bot-label-otto").children).toEqual(["Nightly backups"]);
   let pill = one(short, "bot-label-otto");
   while (String(pill.type) !== "View") pill = pill.parent!;
   expect(pill.props.style[1]).toMatchObject({ width: 56 });
