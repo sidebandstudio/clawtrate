@@ -353,7 +353,7 @@ describe("steps", () => {
     expect([line.kind, line.object, line.detail, line.mono]).toEqual([
       "command",
       "ls",
-      "ls -la src",
+      "-la src",
       true,
     ]);
     expect(line.outcome).not.toBe("failed");
