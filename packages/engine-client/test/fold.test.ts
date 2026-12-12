@@ -1,6 +1,12 @@
 // Each fold alone: the engine's frames in, the state's part out.
 import { callFromStep, cutRow, initialState, lineOf } from "@clawtrate/core";
-import type { AgentRequest, ServerFrame, StoredEvent, WorkItem } from "@clawtrate/engine/wire";
+import {
+  MAX_STARTED_TASK_ID_CHARS,
+  type AgentRequest,
+  type ServerFrame,
+  type StoredEvent,
+  type WorkItem,
+} from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
 import { approvalCard, drawnAs, optionFor } from "../src/fold/cards.ts";
 import { refusal, welcomed } from "../src/fold/connection.ts";
@@ -86,6 +92,43 @@ describe("the task record", () => {
     expect(record.items[0]?.status).toBe("interrupted");
     expect(record.requests[0]?.status).toBe("closed");
     expect(record.messages.map((message) => message.id)).toEqual(["m1"]);
+  });
+
+  it("keeps the task a call started on its item, and drops a value that is not one", () => {
+    const began = [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Hi",
+        ordinal: 1,
+        startsTurn: "u1",
+      }),
+      event("turn.began", { turnId: "u1", canSteer: false }),
+    ];
+    const call = (itemId: string, startedTaskId?: unknown) =>
+      event("item.changed", {
+        turnId: "u1",
+        itemId,
+        kind: "tool_call",
+        status: "completed",
+        title: "clawtrate: message_bot",
+        ...(startedTaskId === undefined ? {} : { startedTaskId }),
+      });
+    const record = applyEvents(empty, [
+      ...began,
+      call("i1", "t2"),
+      call("i2", 7),
+      call("i3", "t".repeat(MAX_STARTED_TASK_ID_CHARS + 1)),
+      call("i4"),
+      // A later change that says nothing of it keeps it.
+      call("i1"),
+    ]);
+    expect(record.items.map((item) => [item.id, item.startedTaskId])).toEqual([
+      ["i1", "t2"],
+      ["i2", undefined],
+      ["i3", undefined],
+      ["i4", undefined],
+    ]);
   });
 
   it("folds a queued message sent now: steered into the running turn, or its turn first", () => {

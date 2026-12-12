@@ -149,7 +149,7 @@ export class ClaudeSession implements AgentSession {
     this.#input = input;
     this.#deps = deps;
     this.#secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);
-    this.#translator = new Translator(this.#secrets);
+    this.#translator = new Translator(this.#secrets, engineServer(input)?.name);
     this.#asks = new Asks(
       (event) => this.#emit(event),
       input.permissionMode === "ask",
@@ -314,7 +314,7 @@ export class ClaudeSession implements AgentSession {
       stderr: (data) => (this.#stderr = (this.#stderr + data).slice(-STDERR_TAIL)),
     });
     this.#prompts = new AsyncQueue<SDKUserMessage>();
-    this.#translator = new Translator(this.#secrets);
+    this.#translator = new Translator(this.#secrets, engineServer(input)?.name);
     this.#answering = null;
     this.#stderr = "";
     const query = this.#deps.run({ prompt: this.#prompts, options });

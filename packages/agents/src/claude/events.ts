@@ -16,6 +16,7 @@ import type {
   WorkItemKind,
 } from "../adapter.ts";
 import { isoFromSeconds } from "../codex/failure.ts";
+import { startedTaskOf } from "../engine-tools.ts";
 import type { Secrets } from "../codex/scrub.ts";
 
 /** The tool whose call is a question to the person; it is shown as a request, not a work item. */
@@ -31,11 +32,16 @@ export class Translator {
   /** Content blocks of each model message seen whole so far. */
   readonly #blocks = new Map<string, number>();
   readonly #tools = new Map<string, WorkItemEvent>();
+  /** How the engine's own tools are named, `mcp__‹server›__`; undefined without its server. */
+  readonly #engineTools: string | undefined;
+  /** The calls in `#tools` of the engine's own tools. */
+  readonly #engineCalls = new Set<string>();
   /** The error kind of the last failed request to the model, as Claude Code reported it. */
   lastError: string | undefined;
 
-  constructor(secrets: Secrets) {
+  constructor(secrets: Secrets, engineServer?: string) {
     this.#secrets = secrets;
+    this.#engineTools = engineServer === undefined ? undefined : `mcp__${engineServer}__`;
   }
 
   events(message: SDKMessage, turnId: string): AgentEvent[] {
@@ -88,6 +94,9 @@ export class Translator {
             ...describeTool(block.name, block.input),
           };
           this.#tools.set(block.id, item);
+          if (this.#engineTools !== undefined && block.name.startsWith(this.#engineTools)) {
+            this.#engineCalls.add(block.id);
+          }
           events.push(item);
         }
       });
@@ -104,8 +113,13 @@ export class Translator {
         const item = this.#tools.get(block.tool_use_id);
         if (!item) continue;
         this.#tools.delete(block.tool_use_id);
-        if (!block.is_error) events.push(completed(item, output));
-        else {
+        const engine = this.#engineCalls.delete(block.tool_use_id);
+        if (!block.is_error) {
+          // Only the engine's own server names a task it started, on that call's own result.
+          const started = engine ? startedTaskOf(resultLinks(output)) : undefined;
+          const done = completed(item, output);
+          events.push(started === undefined ? done : { ...done, startedTaskId: started });
+        } else {
           const failed = { ...item, status: "failed", detail: resultText(block.content) } as const;
           events.push(item.changes ? { ...failed, changes: notApplied(item.changes) } : failed);
         }
@@ -132,6 +146,16 @@ function completed(item: WorkItemEvent, output: unknown): WorkItemEvent {
   if (said("staged") === true) return { ...done, changes: notApplied(item.changes) };
   if (said("type") !== "create") return done;
   return { ...done, changes: item.changes.map((change) => ({ ...change, kind: "made" })) };
+}
+
+/**
+ * The links an MCP call's result holds, as Claude Code gives its output: its `resourceLinks`, else
+ * its content blocks, whole or as `content`.
+ */
+function resultLinks(output: unknown): unknown {
+  if (Array.isArray(output) || typeof output !== "object" || output === null) return output;
+  const { resourceLinks, content } = output as Record<string, unknown>;
+  return resourceLinks ?? content;
 }
 
 function describeTool(

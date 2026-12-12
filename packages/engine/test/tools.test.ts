@@ -16,7 +16,9 @@ import {
   engineToolPrompt,
   OWN_TOOLS,
   ScriptedAgent,
+  STARTED_TASK_ADDRESS,
   type AgentAdapter,
+  type AgentEvent,
   type OpenSessionInput,
   type ScriptStep,
 } from "@clawtrate/agents";
@@ -97,6 +99,8 @@ async function engine(
   // What each session was asked to open with, before it opened, and each turn's text.
   const opening: OpenSessionInput[] = [];
   const given: string[] = [];
+  // Each session's listeners, in the order they opened, so a test can report for its program.
+  const listening: ((event: AgentEvent) => void)[][] = [];
   const adapter: AgentAdapter = {
     kind: agent.kind,
     capabilities: () => agent.capabilities(),
@@ -104,8 +108,10 @@ async function engine(
       opening.push(input);
       await options.open?.();
       const session = await agent.openSession(input);
+      const listeners: ((event: AgentEvent) => void)[] = [];
+      listening.push(listeners);
       return {
-        subscribe: (listener) => session.subscribe(listener),
+        subscribe: (listener) => (listeners.push(listener), session.subscribe(listener)),
         startTurn: (turn) => (given.push(turn.text), session.startTurn(turn)),
         steerTurn: (steer) => session.steerTurn(steer),
         interruptTurn: () => session.interruptTurn(),
@@ -214,6 +220,8 @@ async function engine(
     release,
     closed,
     sessionOf,
+    held,
+    listening,
   };
 }
 
@@ -1243,6 +1251,103 @@ describe("tools for agents", () => {
       error: true,
     });
     expect(await call("start_task", { message: "One more" })).toEqual({ text: limit, error: true });
+  });
+
+  it("names the task a call started on that call's item, live, in the snapshot and after a restart", async () => {
+    const e = await engine();
+    e.commit("bot.create", { name: "Cy", job: "", agent: "codex" });
+    await e.worker.drain();
+    e.commit("bot.update", { botId: "cy", closedTo: ["ada"] });
+    await e.worker.drain();
+    const mine = await e.working("ada");
+    const elsewhere = String(e.commit("task.create", { botId: "bo" }).events[0]?.taskId);
+    const { mcp } = await e.client(mine.token);
+    const call = async (name: string, args: Frame) => {
+      const result = await mcp.callTool({ name, arguments: args });
+      const links = (result.content as { type: string; uri?: string }[]).flatMap((block) =>
+        block.type === "resource_link" ? [String(block.uri)] : [],
+      );
+      return { error: result.isError === true, links };
+    };
+
+    const refused = await Promise.all([
+      call("message_bot", { bot: "Ada", message: "Hi" }),
+      call("message_bot", { bot: "Zed", message: "Hi" }),
+      call("message_bot", { bot: "Cy", message: "Hi" }),
+      call("start_task", { message: "   " }),
+    ]);
+    const calls = [
+      await call("message_bot", { bot: "Bo", message: "Hi" }),
+      await call("start_task", { message: "Notes" }),
+    ];
+    // Two sends that wait, the second made while the first waits; Bo's turns end, this one runs.
+    const waiting = [
+      call("message_bot", { bot: "Bo", message: "First", wait: true }),
+      call("message_bot", { bot: "Bo", message: "Second", wait: true }),
+    ];
+    const bo = () => e.record.shell().tasks.filter((task) => task.botId === "bo" && !task.isMain);
+    await vi.waitFor(() => expect(bo()).toHaveLength(4));
+    await vi.waitFor(() => expect(e.held.length).toBeGreaterThan(2));
+    for (const resolve of e.held.splice(1)) resolve();
+    calls.push(...(await Promise.all(waiting)), await call("start_task", { message: "Last" }));
+    const overLimit = await call("start_task", { message: "One too many" });
+    expect([...refused, overLimit]).toEqual(Array.from({ length: 5 }, () => ({ error: true, links: [] })));
+
+    const started = calls.map((each) => {
+      expect(each.error).toBe(false);
+      expect(each.links).toHaveLength(1);
+      return each.links[0]!.slice(STARTED_TASK_ADDRESS.length);
+    });
+    expect(new Set(started).size).toBe(5);
+    for (const taskId of started) {
+      expect(e.record.snapshot(taskId).task?.startedBy?.taskId).toBe(mine.taskId);
+    }
+
+    // The program reports each call's item; their ends come in the reverse order.
+    const turnId = String(e.record.snapshot(mine.taskId).turns[0]?.id);
+    const report = (event: AgentEvent) => {
+      for (const listener of e.listening[0] ?? []) listener(event);
+    };
+    const item = (id: string, status: "running" | "completed" | "failed") =>
+      ({
+        type: "work_item",
+        turnId,
+        id,
+        kind: "tool_call",
+        title: "clawtrate: tool",
+        status,
+      }) as const;
+    const live = new Map<string, unknown>();
+    const stop = e.record.subscribe((event) => {
+      if (event.kind === "item.changed" && event.payload.status !== "running") {
+        live.set(String(event.payload.itemId), event.payload.startedTaskId);
+      }
+    });
+    started.forEach((_, n) => report(item(`call-${n}`, "running")));
+    started.forEach((_, n, all) => {
+      const at = all.length - 1 - n;
+      report({ ...item(`call-${at}`, "completed"), startedTaskId: all[at]! });
+    });
+    report(item("refused", "failed"));
+    // A task this one did not start is named on no item.
+    report({ ...item("forged", "completed"), startedTaskId: elsewhere });
+    await vi.waitFor(() => expect(live.size).toBe(started.length + 2));
+    stop();
+    const expected = Object.fromEntries([
+      ...started.map((taskId, n) => [`call-${n}`, taskId]),
+      ["refused", undefined],
+      ["forged", undefined],
+    ]);
+    expect(Object.fromEntries(live)).toEqual(expected);
+    const kept = (record: EngineRecord) =>
+      Object.fromEntries(
+        record.snapshot(mine.taskId).items.map((each) => [each.id, each.startedTaskId]),
+      );
+    expect(kept(e.record)).toEqual(expected);
+
+    await e.runner.close();
+    e.record.close();
+    expect(kept(testRecord(e.path))).toEqual(expected);
   });
 
   it("makes a task a tool starts one deeper than its starter, and refuses past the chain's depth", async () => {

@@ -414,6 +414,9 @@ export interface Turn {
   handed: boolean;
 }
 
+/** A work item's `startedTaskId` is at most this long; a client drops a longer one. */
+export const MAX_STARTED_TASK_ID_CHARS = 128;
+
 export interface WorkItem {
   id: string;
   turnId: string;
@@ -424,6 +427,8 @@ export interface WorkItem {
   title: string;
   detail: unknown;
   ordinal: number;
+  /** On a call of `message_bot` or `start_task` that started a task: that task's id. */
+  startedTaskId?: string;
 }
 
 export interface AgentRequest {
