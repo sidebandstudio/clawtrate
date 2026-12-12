@@ -88,7 +88,11 @@ describe("the push sender", () => {
     expect(apnsStandIn.pushed.at(-1)?.token).toBe(NEW_TOKEN);
 
     // An address it doesn't know gets a new one; the same token without its address replaces it.
-    const fresh = await register({ apnsToken: NEW_TOKEN, environment: "development", address: "x" });
+    const fresh = await register({
+      apnsToken: NEW_TOKEN,
+      environment: "development",
+      address: "x",
+    });
     expect(fresh).not.toBe(address);
     expect(fresh).toMatch(ADDRESS);
     expect((await push(address)).status).toBe(410);
@@ -114,7 +118,13 @@ describe("the push sender", () => {
   it("writes each kind's sentence under the bot's name, with the ids as custom keys", async () => {
     const { apnsStandIn, register, push } = await setUp();
     const address = await register({ apnsToken: TOKEN, environment: "production" });
-    expect(Object.keys(PUSH_WORDS)).toEqual(["finished", "approval", "question", "failed", "routine"]);
+    expect(Object.keys(PUSH_WORDS)).toEqual([
+      "finished",
+      "approval",
+      "question",
+      "failed",
+      "routine",
+    ]);
     for (const kind of Object.keys(PUSH_WORDS)) {
       expect((await push(address, kind)).status).toBe(200);
       expect(apnsStandIn.pushed.at(-1)?.payload).toEqual({
@@ -140,9 +150,13 @@ describe("the push sender", () => {
 
     // A name is cleaned as the desktop cleans it; none leaves the app's.
     await push(address, "question", "  Ot\u0007to\n‮Bot ");
-    expect(apnsStandIn.pushed.at(-1)?.payload).toMatchObject({ aps: { alert: { title: "Ot to Bot" } } });
+    expect(apnsStandIn.pushed.at(-1)?.payload).toMatchObject({
+      aps: { alert: { title: "Ot to Bot" } },
+    });
     await push(address, "question", "\n");
-    expect(apnsStandIn.pushed.at(-1)?.payload).toMatchObject({ aps: { alert: { title: "Clawtrate" } } });
+    expect(apnsStandIn.pushed.at(-1)?.payload).toMatchObject({
+      aps: { alert: { title: "Clawtrate" } },
+    });
   });
 
   it("refuses an engine body it can't read, and an unknown kind", async () => {
@@ -167,7 +181,10 @@ describe("the push sender", () => {
 
   it("answers 404 and 405 beside its two routes", async () => {
     const { handler } = await setUp();
-    expect((await handler(new Request("http://sender.invalid/other", { method: "POST" }), CLIENT)).status).toBe(404);
+    expect(
+      (await handler(new Request("http://sender.invalid/other", { method: "POST" }), CLIENT))
+        .status,
+    ).toBe(404);
     expect((await handler(new Request("http://sender.invalid/register"), CLIENT)).status).toBe(405);
   });
 
@@ -339,7 +356,9 @@ describe("the push sender on Node", () => {
     expect(apnsStandIn.pushed[0]?.payload).toMatchObject({
       aps: { alert: { title: "Otto", body: "Needs your approval." } },
     });
-    expect((await fetch(base, { method: "POST", body: "x".repeat(MAX_BODY_BYTES + 1) })).status).toBe(400);
+    expect(
+      (await fetch(base, { method: "POST", body: "x".repeat(MAX_BODY_BYTES + 1) })).status,
+    ).toBe(400);
     expect(lines).toEqual([`The push sender listens on port ${sender.port}.`]);
   });
 });

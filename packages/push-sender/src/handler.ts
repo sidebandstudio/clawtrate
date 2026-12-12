@@ -77,7 +77,10 @@ async function readJson(request: Request): Promise<Record<string, unknown> | und
 }
 
 const printable = (value: unknown, max: number): value is string =>
-  typeof value === "string" && value.length >= 1 && value.length <= max && /^[\x21-\x7e]+$/.test(value);
+  typeof value === "string" &&
+  value.length >= 1 &&
+  value.length <= max &&
+  /^[\x21-\x7e]+$/.test(value);
 
 const answer = (status: number, body?: object): Response =>
   body === undefined

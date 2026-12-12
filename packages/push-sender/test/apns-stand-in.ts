@@ -30,7 +30,8 @@ function claimsOf(authorization: string | undefined, publicKey: KeyObject, keyId
     : undefined;
 }
 
-export async function standInApns() {
+/** `onPush` is told of each push as it is taken. */
+export async function standInApns(onPush: (push: Pushed) => void = () => {}) {
   const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
   const key: ApnsKey = {
     pem: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
@@ -49,15 +50,19 @@ export async function standInApns() {
         ),
       );
       const claims = claimsOf(headers.authorization, publicKey, key.keyId);
-      pushed.push({
+      const push: Pushed = {
         token: request.url.replace(/^\/3\/device\//, ""),
         headers,
         payload: JSON.parse(Buffer.concat(pieces).toString("utf8")) as Record<string, unknown>,
         ...(claims && { claims }),
-      });
-      const next = told.shift() ?? (claims ? { status: 200 } : { status: 403, reason: "InvalidProviderToken" });
+      };
+      pushed.push(push);
+      onPush(push);
+      const next =
+        told.shift() ??
+        (claims ? { status: 200 } : { status: 403, reason: "InvalidProviderToken" });
       response.writeHead(next.status, { "apns-id": "00000000-0000-0000-0000-000000000000" });
-      response.end(next.reason === undefined ? undefined : JSON.stringify({ reason: next.reason }));
+      response.end(next.reason === undefined ? "" : JSON.stringify({ reason: next.reason }));
     });
   });
   const sessions = new Set<ServerHttp2Session>();
