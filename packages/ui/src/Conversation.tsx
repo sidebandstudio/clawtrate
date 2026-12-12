@@ -87,6 +87,7 @@ import {
   lifecycleWords,
   outgoingBubbles,
   resentCopies,
+  sendingLineFor,
   statusLineFor,
   steersOutside,
   type StatusLineView,
@@ -1304,6 +1305,7 @@ export function buildLive(
 
   const statusRows = nextAt === null ? foot : liveBlock;
   let status: StatusLineView | null = null;
+  const sending = active ? null : sendingLineFor(transcript, options.connected);
   if (active) {
     status = statusLineFor(active, transcript, options);
     const running = status.callId;
@@ -1329,6 +1331,10 @@ export function buildLive(
         actions={active.steps.filter((step) => step.kind === "tool").length}
       />,
     );
+  } else if (sending) {
+    // Your message on its way where nothing runs: its run's line takes this place once it shows.
+    signature.push(sending.phrase);
+    statusRows.push(<StatusLine key="status-sending" bot={bot} view={sending} onShow={null} />);
   } else if (options.leaving) {
     statusRows.push(
       <LeavingStatusLine

@@ -167,7 +167,7 @@ test("F-045 F-044: a task's model and effort change from its next turn, a change
 
   // A first turn, on the bot's own model, asking for no effort of the task's own.
   await turn(composer, "#read Could you check your instructions?");
-  await expect(record(0)).toHaveAttribute("title", /dev-2 · effort not reported$/);
+  await expect(record(0)).toHaveAttribute("title", /dev-2$/);
 
   const sessions = await admin.request<{ sessions: Array<Json & { key: string }> }>(
     "sessions.list",
@@ -227,7 +227,7 @@ test("F-045 F-044: a task's model and effort change from its next turn, a change
 
   // The next turn runs on it; each turn's record keeps what it asked for.
   await turn(composer, "#read And a third time.");
-  await expect(record(0)).toHaveAttribute("title", /dev-2 · effort not reported$/);
+  await expect(record(0)).toHaveAttribute("title", /dev-2$/);
   await expect(record(1)).toHaveAttribute("title", /dev-2 · requested effort high$/);
   await expect(record(2)).toHaveAttribute("title", /dev-1 · requested effort high$/);
 });

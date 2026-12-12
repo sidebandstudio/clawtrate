@@ -137,12 +137,6 @@ const ALLOWED: { file: string; pattern: string; reason: string }[] = [
       "runs on a GitHub-hosted runner it updates OpenClaw on, always with a clawtrate-dev-<name> profile",
   },
   {
-    file: "apps/desktop/test/ssh/harness.ts",
-    pattern: "the default state folder",
-    reason:
-      "a stand-in openclaw run in the test sshd's session, whose HOME assertSessionHome proves is the test's own",
-  },
-  {
     file: "tools/openclaw-update-check/src/check.ts",
     pattern: "openclaw from PATH",
     reason:

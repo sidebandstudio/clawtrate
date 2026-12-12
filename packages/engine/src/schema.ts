@@ -620,6 +620,14 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   },
   {
     version: 32,
+    // A work item's call as the agent's program gave it, its secrets hidden, as JSON: JSON null
+    // when it was too long to keep, SQL null when it gave none. Read with `task.item` only.
+    sql: `
+      ALTER TABLE items ADD COLUMN input_json TEXT;
+    `,
+  },
+  {
+    version: 33,
     // What the device chose about its notifications, given with its push address: quiet hours,
     // the bots switched off and the tasks' own settings, as JSON; null when it gave none.
     sql: `
