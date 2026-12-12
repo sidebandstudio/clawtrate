@@ -948,6 +948,23 @@ export function engineCommand(
   return asOwner(url, credential, (client) => client.command(name, payload));
 }
 
+/** A run of a routine as the engine records it, with the turn it started while that is kept. */
+export interface EngineRoutineRun {
+  status: string;
+  reason: string | null;
+  taskId: string | null;
+  turn: { state: "running" | "done" | "failed" | "stopped" } | null;
+}
+
+/** A routine as the engine keeps it, and its runs, newest first, as its owner reads them. */
+export function engineRoutine(url: string, credential: string, checkInId: string) {
+  return asOwner(url, credential, async (client) => {
+    const routine = (await client.read("checkin.get", { checkInId })) as { enabled: boolean };
+    const page = await client.read("checkin.runs", { checkInId, limit: 20 });
+    return { routine, runs: (page as { runs: EngineRoutineRun[] }).runs };
+  });
+}
+
 /** Writes a new file in the bot's own folder, as the owner does on the computer. */
 export function engineFile(
   url: string,
