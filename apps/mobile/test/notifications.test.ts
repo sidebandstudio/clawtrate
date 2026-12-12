@@ -17,7 +17,18 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { createGatewayStore } from "../src/host/gateways.ts";
 import type { EngineSession } from "../src/host/engine-session.ts";
 import type { IosHost } from "../src/host/index.ts";
-import { pushSender, type Permission, type PushHost } from "../src/host/push.ts";
+import { openBrief } from "../../../packages/engine/test/open-brief.ts";
+import type { KeychainOptions, SecureStoreLike } from "../src/host/keychain.ts";
+import {
+  BOT_NAMES_ITEM,
+  BRIEF_KEY_ITEM,
+  createPushShare,
+  PUSH_GROUP,
+  pushSender,
+  SHOW_WORDS_ITEM,
+  type Permission,
+  type PushHost,
+} from "../src/host/push.ts";
 import type { Runtime } from "../src/runtime.ts";
 
 /** What the app did through its host, and what iOS answers about notifications. */
@@ -144,6 +155,27 @@ const server = createServer((request, response) => {
     response.writeHead(200).end();
   });
 });
+
+/** The keychain, standing in: what each item holds, and the options it was last written with. */
+const keychain = new Map<string, { value: string; options: KeychainOptions }>();
+const fakeKeychain: SecureStoreLike = {
+  getItemAsync: async (key) => keychain.get(key)?.value ?? null,
+  setItemAsync: async (key, value, options) => void keychain.set(key, { value, options }),
+  deleteItemAsync: async (key) => void keychain.delete(key),
+};
+/** expo-secure-store's AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY. */
+const AFTER_FIRST_UNLOCK = 2;
+const share = () =>
+  createPushShare(fakeKeychain, AFTER_FIRST_UNLOCK, (count) => randomBytes(count));
+/** The brief's words, opened with this install's private key as the extension opens them. */
+const openedBrief = (brief: string) => {
+  const { d, auth } = JSON.parse(keychain.get(BRIEF_KEY_ITEM)!.value) as Record<string, string>;
+  return openBrief(brief, Buffer.from(d!, "base64"), Buffer.from(auth!, "base64"));
+};
+const pushSet = (address: string) => [
+  "device.push.set",
+  { address, key: { p256dh: expect.stringMatching(/^B/), auth: expect.any(String) } },
+];
 
 const system: PushHost["system"] = {
   permission: async () => host.permission,
@@ -293,6 +325,7 @@ afterEach(async () => {
   });
   sender.registered = [];
   sender.pushed = [];
+  keychain.clear();
 });
 
 afterAll(async () => {
@@ -303,7 +336,7 @@ afterAll(async () => {
 
 describe("F-011: notifications on the engine", () => {
   it("are asked for at the first message sent, never at pairing or launch, and the sender's address goes to device.push.set", async () => {
-    host.push = { sender: sender.url, system };
+    host.push = { sender: sender.url, system, share: share() };
     const paired = await pair();
     await settle();
     expect(host.asks).toBe(0);
@@ -315,9 +348,7 @@ describe("F-011: notifications on the engine", () => {
     expect(pushCalls()).toEqual([]);
 
     const key = await botAndTask(runtime);
-    await vi.waitFor(() =>
-      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1" }]]),
-    );
+    await vi.waitFor(() => expect(pushCalls()).toEqual([pushSet("address-1")]));
     expect(host.asks).toBe(1);
     expect(sender.registered).toEqual([{ apnsToken: "a1b2c3", environment: "development" }]);
 
@@ -333,7 +364,7 @@ describe("F-011: notifications on the engine", () => {
   });
 
   it("clear the engine's address after a No, and nothing asks again", async () => {
-    host.push = { sender: sender.url, system };
+    host.push = { sender: sender.url, system, share: share() };
     host.answer = "denied";
     const paired = await pair();
     const key = await botAndTask(paired);
@@ -358,12 +389,10 @@ describe("F-011: notifications on the engine", () => {
   });
 
   it("clear the engine's address once turned off in iOS, when the app comes back", async () => {
-    host.push = { sender: sender.url, system };
+    host.push = { sender: sender.url, system, share: share() };
     host.permission = "granted";
     const runtime = await pair();
-    await vi.waitFor(() =>
-      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1" }]]),
-    );
+    await vi.waitFor(() => expect(pushCalls()).toEqual([pushSet("address-1")]));
 
     host.permission = "denied";
     runtime.away!(true);
@@ -371,10 +400,7 @@ describe("F-011: notifications on the engine", () => {
     runtime.away!(false);
     await connected(runtime);
     await vi.waitFor(() =>
-      expect(pushCalls()).toEqual([
-        ["device.push.set", { address: "address-1" }],
-        ["device.push.clear", {}],
-      ]),
+      expect(pushCalls()).toEqual([pushSet("address-1"), ["device.push.clear", {}]]),
     );
     expect(host.asks).toBe(0);
   });
@@ -389,21 +415,19 @@ describe("F-011: notifications on the engine", () => {
 
     // The same phone, in a build that names one, asks at its next message.
     runtime.client.stop();
-    host.push = { sender: sender.url, system };
+    host.push = { sender: sender.url, system, share: share() };
     const named = await launch();
     await connected(named);
     await named.send({ type: "openSession", key });
     await named.send({ type: "sendMessage", key, text: "Now?", mode: "auto", attachmentIds: [] });
-    await vi.waitFor(() =>
-      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1" }]]),
-    );
+    await vi.waitFor(() => expect(pushCalls()).toEqual([pushSet("address-1")]));
     expect(host.asks).toBe(1);
   });
 });
 
 describe("in the background", () => {
-  it("the engine socket closes, so the engine notifies the sender, and it opens again on coming back", async () => {
-    host.push = { sender: sender.url, system };
+  it("F-698: the engine socket closes, so the engine notifies the sender with a brief only this install opens, and it opens again on coming back", async () => {
+    host.push = { sender: sender.url, system, share: share() };
     host.permission = "granted";
     const runtime = await pair();
     const key = await botAndTask(runtime);
@@ -411,9 +435,7 @@ describe("in the background", () => {
       runtime.client.store,
       (state) => state.transcripts[key]?.runs[0]?.state === "completed",
     );
-    await vi.waitFor(() =>
-      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1" }]]),
-    );
+    await vi.waitFor(() => expect(pushCalls()).toEqual([pushSet("address-1")]));
     const opened = host.opened.length;
     const phone = host.session!.id;
 
@@ -432,6 +454,8 @@ describe("in the background", () => {
         expect.objectContaining({ address: "address-1", kind: "finished" }),
       ]),
     );
+    expect(openedBrief(sender.pushed[0]!.brief!)).toBe("Done.");
+    expect(JSON.stringify(sender.pushed[0])).not.toContain("Done");
 
     runtime.away!(false);
     await connected(runtime);
@@ -568,6 +592,54 @@ describe("a message sent just before the app goes to the background", () => {
     await settle();
     expect(sentAs(runtime, key, "And the roses?")).toBe(1);
   }, 20_000);
+});
+
+describe("F-698: what the phone leaves its notification service extension", () => {
+  it("keeps one key per install in the shared group, readable after the first unlock", async () => {
+    const first = await share().key();
+    expect(await share().key()).toEqual(first);
+    expect(keychain.get(BRIEF_KEY_ITEM)?.options).toEqual({
+      keychainService: "dev.clawtrate.mobile.push",
+      keychainAccessible: AFTER_FIRST_UNLOCK,
+      accessGroup: PUSH_GROUP,
+    });
+    expect(Buffer.from(first.p256dh, "base64url")).toHaveLength(65);
+    expect(Buffer.from(first.auth, "base64url")).toHaveLength(16);
+    keychain.clear();
+    expect((await share().key()).p256dh).not.toBe(first.p256dh);
+  });
+
+  it("starts with Show what bots say off, and keeps On and Off on this device", async () => {
+    const shared = share();
+    expect(await shared.showWords()).toBe(false);
+    await shared.setShowWords(true);
+    expect(keychain.get(SHOW_WORDS_ITEM)).toEqual({
+      value: "on",
+      options: expect.objectContaining({ accessGroup: PUSH_GROUP }),
+    });
+    expect(await share().showWords()).toBe(true);
+    await shared.setShowWords(false);
+    expect(keychain.has(SHOW_WORDS_ITEM)).toBe(false);
+    expect(await share().showWords()).toBe(false);
+  });
+
+  it("keeps each engine's bots' names, cleaned, for the extension to title a notification with", async () => {
+    host.push = { sender: sender.url, system, share: share() };
+    const runtime = await pair();
+    await botAndTask(runtime);
+    const engineId = runtime.client.state.connection.gatewayId!;
+    await vi.waitFor(() => {
+      const names = JSON.parse(keychain.get(BOT_NAMES_ITEM)?.value ?? "{}") as Record<
+        string,
+        Record<string, string>
+      >;
+      expect(Object.values(names[engineId] ?? {})).toContain(`Ada ${made}`);
+    });
+    await share().setNames("other-engine", { pip: "  Pip\n\u202eBot " });
+    const names = JSON.parse(keychain.get(BOT_NAMES_ITEM)!.value) as Record<string, unknown>;
+    expect(names["other-engine"]).toEqual({ pip: "Pip Bot" });
+    expect(Object.keys(names)).toEqual([engineId, "other-engine"]);
+  });
 });
 
 describe("the sender a build names", () => {

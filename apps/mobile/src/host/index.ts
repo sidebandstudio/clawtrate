@@ -31,7 +31,7 @@ import { createGatewayStore, type GatewayStore } from "./gateways.ts";
 import { createKeychainStore } from "./store.ts";
 import { createDocumentPreviews, type DocumentPreviews, type NativePreview } from "./preview.ts";
 import { createPickers, type CameraCheck, type Pickers } from "./pickers.ts";
-import { pushSender, type PushHost, type PushSystem } from "./push.ts";
+import { createPushShare, pushSender, type PushHost, type PushSystem } from "./push.ts";
 import { createSecrets, learningStore, type Secrets } from "./secrets.ts";
 import { createSharing, type ShareFile, type SheetEnd, type ShareSystem } from "./share.ts";
 
@@ -168,7 +168,18 @@ export function createIosHost(): IosHost {
   >("ClawtrateFetch");
   const sender = pushSender(process.env.EXPO_PUBLIC_CLAWTRATE_PUSH_URL, fetch);
   return {
-    push: sender === null ? null : { sender, system: iosPushSystem },
+    push:
+      sender === null
+        ? null
+        : {
+            sender,
+            system: iosPushSystem,
+            share: createPushShare(
+              SecureStore,
+              SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
+              getRandomBytes,
+            ),
+          },
     createSetupSocket: createSetupSocketFactory(fetch),
     devGateway,
     ...(typeof Settings.get(DEV_GATEWAY_URL_ARG) === "string" && {

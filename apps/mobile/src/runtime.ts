@@ -301,7 +301,8 @@ function createRuntime(
   if (push) {
     let connectedAt = client.state.connection.connectedAt;
     client.store.subscribe(() => {
-      const { status, connectedAt: at } = client.state.connection;
+      const { status, connectedAt: at, gatewayId } = client.state.connection;
+      if (status === "connected" && gatewayId !== null) push.bots(gatewayId, client.state.bots);
       if (status !== "connected" || at === connectedAt) return;
       connectedAt = at;
       push.connected();
