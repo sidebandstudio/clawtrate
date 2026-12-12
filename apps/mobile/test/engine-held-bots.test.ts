@@ -1,9 +1,9 @@
 // Home on iPhone on the engine (#53), rendered: Home over a real engine in this process
 // (fixtures/engine-chat.ts) whose bots Otto and Pip have a task each, Otto's answered. A bot's name
-// leads its preview and time; no bot is lifted as the Main Bot, whatever it is; New bot shows on a
+// leads its preview and time; no bot is lifted as the Main Bot, whatever its ID; New bot shows on a
 // connection that writes; and with every bot hidden on this phone, Home says Show hidden bots.
-// Pinning, hiding and swiping are in held-bots.test.ts: on the engine, Home offers none of them
-// yet. Every name and text is invented.
+// Hiding, moving and swiping on the engine, kept on this phone and with no bot pin, are in
+// engine-home-arrangement.test.ts. Every name and text is invented.
 
 import { createElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
@@ -124,9 +124,10 @@ type Drawn = { renderer: ReactTestRenderer; chat: EngineChat; arrangements: Arra
 
 /**
  * Otto with his task and Pip with hers on an engine, and Home drawn over it with the phone's own
- * arrangements; `hidden` is what this phone kept hidden for the engine before.
+ * arrangements; `hidden` is what this phone kept hidden for the engine before, and `also` names
+ * one more bot made there.
  */
-async function home(hidden: string[] = []): Promise<Drawn> {
+async function home(hidden: string[] = [], also?: string): Promise<Drawn> {
   const chat = await engineChat([[{ type: "say", pieces: ["The disk is 91% full."] }]]);
   await chat.session.apply({
     type: "sendMessage",
@@ -139,6 +140,7 @@ async function home(hidden: string[] = []): Promise<Drawn> {
   const pip = await bot(chat.me, "Pip", "Plans the week.");
   await chat.session.apply({ type: "newTask", botId: pip, label: "Plan" });
   await settle(() => (chat.me.client.state.tasksByBot[pip]?.length ?? 0) > 0);
+  if (also !== undefined) await bot(chat.me, also, "Looks after the other bots.");
   const arrangements = createArrangements(settings());
   const gatewayId = chat.me.client.state.connection.gatewayId!;
   for (const id of hidden) arrangements.change(gatewayId, { op: "hide", botId: id, hidden: true });
@@ -236,10 +238,12 @@ describe("Home on the engine", () => {
     expect(row.props.accessibilityLabel).toContain(words);
   });
 
-  it("lifts no bot as the Main Bot on the engine: each is a row", async () => {
-    const drawn = await home();
+  it("lifts no bot as the Main Bot on the engine, not even one whose ID is a gateway's Main Bot's: it is a row", async () => {
+    const drawn = await home([], "Clawtrate Main Bot");
+    // The engine names it as a gateway names its Main Bot.
+    expect(drawn.chat.me.client.state.bots.map((each) => each.id)).toContain("clawtrate-main-bot");
+    expect(has(drawn, "bot-clawtrate-main-bot")).toBe(true);
     expect(has(drawn, "main-bot-face")).toBe(false);
-    expect(where(drawn).rows).toEqual(["otto", "pip"]);
   });
 
   it("F-034: Home shows New bot on the engine, whose phone writes", async () => {
