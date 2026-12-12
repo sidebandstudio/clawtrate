@@ -98,6 +98,7 @@ import {
   duoPosture,
   duoTouchTool,
   foldTool,
+  hasDuoLabel,
   scrollDuoUntilVisible,
   stopDuoTouch,
   tapDuo,
@@ -117,6 +118,7 @@ import {
 } from "../../../tools/dev-gateway/src/scenarios.ts";
 import { scriptedPicture } from "../../../tools/dev-gateway/src/scripted-images.ts";
 import { trailMap } from "../../../tools/dev-gateway/src/seed-files.ts";
+import { LOOKED_AT_TEXT } from "../../../tools/dev-gateway/src/scenarios.ts";
 import { MAIN_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { TASKS_FAILED } from "../src/lists.ts";
@@ -3068,6 +3070,117 @@ describe("the iOS app", () => {
       ]);
     },
   );
+
+  it("F-683: on iPhone, pictures the bot looked at fold under its reply and its full-size picture", async () => {
+    const task = await gatewayTask("pip", "Pictures looked at");
+    await gatewayCall("chat.send", {
+      sessionKey: task.key,
+      message: "show what you looked at",
+      idempotencyKey: task.key,
+    });
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    onTestFinished(() => front.close());
+    await pairWritingPhone(front.url);
+
+    const entry = { id: `task-${lit(task.key)}` };
+    const line = { id: "looked-at", text: "Looked at 2 pictures" };
+    const full = { id: "bot-picture", text: "A picture the bot handed over" };
+    const latest = { id: "jump-to-latest" };
+    const follow = {
+      runFlow: { when: { visible: latest }, commands: [tap(latest), waitGone(latest)] },
+    };
+    const thumbnail = (n: number) => ({
+      id: "looked-at-thumbnail",
+      text: `Looked at picture ${n}`,
+    });
+    const openTask = [
+      waitFor(entry, 120_000),
+      tap(entry),
+      waitFor({ id: "transcript" }),
+      waitFor(line, 120_000),
+    ];
+    const posture = process.env.CLAWTRATE_IOS_FORM === "duo" ? "folded" : "iphone";
+    const pictures = await shoot();
+    const take = async (part: "closed" | "open") => {
+      if (!pictures) return;
+      await steps(`looked-at-${part}-in-view`, [follow, still]);
+      await shoot(`looked-at-${part}-${posture}`, "dark");
+    };
+    if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
+    await steps("looked-at-closed", [
+      waitFor({ id: "bot-pip" }, 120_000),
+      ...openBotTasks("pip"),
+      ...openTask,
+      waitFor(full, 120_000),
+      follow,
+      notSee(thumbnail(1)),
+      notSee(thumbnail(2)),
+    ]);
+    const before = await layout(LOOKED_AT_TEXT);
+    const made = before.get(full.id) ?? [];
+    expect(made).toHaveLength(1);
+    const count = before.get(line.id)![0]!;
+    expect(before.get(LOOKED_AT_TEXT)![0]!.y2).toBeLessThanOrEqual(made[0]!.y1);
+    expect(made[0]!.y2).toBeLessThanOrEqual(count.y1);
+    expect(made[0]!.x2 - made[0]!.x1).toBeGreaterThan(150);
+    expect(
+      front.requests.filter((request) => request.url.includes("/media/outgoing/")),
+    ).toHaveLength(1);
+    await take("closed");
+
+    await steps("looked-at-open", [
+      follow,
+      tap(line),
+      waitFor(thumbnail(1), 120_000),
+      waitFor(thumbnail(2), 120_000),
+    ]);
+    const after = await layout();
+    const thumbs = after.get(thumbnail(1).id) ?? [];
+    expect(thumbs).toHaveLength(2);
+    for (const box of thumbs) {
+      expect(box.x2 - box.x1).toBeCloseTo(96, 0);
+      expect(box.y2 - box.y1).toBeCloseTo(96, 0);
+    }
+    await take("open");
+
+    const viewer = { id: "picture-viewer-close" };
+    await steps("looked-at-viewer", [
+      follow,
+      tap(thumbnail(1)),
+      waitFor(viewer),
+      tap(viewer),
+      waitGone(viewer),
+      tap({ id: "back" }),
+      ...openTask,
+      follow,
+      notSee(thumbnail(1)),
+      notSee(thumbnail(2)),
+    ]);
+    if (pictures && canUnfold && duoTouchTool) {
+      // Finish the cover-display check before switching displays. The inner display uses a
+      // different driver for taps, so the posture changes don't interrupt the cover-display driver.
+      const followDuo = () => {
+        if (hasDuoLabel(/Jump to latest/)) tapDuo(latest);
+      };
+      try {
+        for (const inner of ["upright", "wide"] as const) {
+          await duoPosture(inner);
+          await waitForDuoLabels(/^Looked at 2 pictures$/);
+          followDuo();
+          await waitForDuoLabels(/^A picture the bot handed over$/);
+          await shoot(`looked-at-closed-${inner}`, "dark");
+          tapDuo(line);
+          await waitForDuoLabels(/^Looked at picture 1$/, /^Looked at picture 2$/);
+          followDuo();
+          await shoot(`looked-at-open-${inner}`, "dark");
+          tapDuo(line);
+        }
+      } finally {
+        await duoPosture("folded");
+        stopDuoTouch();
+      }
+    }
+  });
 
   it(
     "on the engine: F-557: on iPhone, a picture you sent from another device shows in your message, read back on this device's own connection to the engine, whose requests name no credential and carry no cookie, and the credential shows nowhere on screen or in the app's log",
@@ -10731,6 +10844,9 @@ describe("the iOS app", () => {
       const again = "Keep going with the beds";
       const key = await newTask("Composer check");
       const taskRow = { id: `task-${lit(key)}` };
+      // Another of Rowan's tasks, which the draft must not follow.
+      const other = await newTask("Seedling order");
+      const otherRow = { id: `task-${lit(other)}` };
       /** The person's messages in the task, as the engine keeps them. */
       const sent = async () => (await engineSent(url, credential, key)).map((each) => each.text);
       launch({ fresh: true, engine: true });
@@ -10774,9 +10890,17 @@ describe("the iOS app", () => {
       ]);
       await shoot("engine-composer-replied");
 
-      // A draft stays with its task: Back and in again, it is still in the field, and only there.
+      // A draft stays with its task: typed here, another task of the bot's opens without it, and
+      // back here the field has it again. Nothing was sent: the engine holds only the first message.
       await steps("engine-composer-draft", [
         typeInto("composer-field", draft),
+        tap({ id: "back" }),
+        waitFor({ id: `bot-tasks-${bot}` }, 20_000),
+        waitFor(otherRow, 60_000),
+        tap(otherRow),
+        waitFor({ id: "task-line", text: "Seedling order" }, 60_000),
+        waitFor({ id: "composer-field" }, 60_000),
+        notSee({ id: "composer-field", text: lit(draft) }),
         tap({ id: "back" }),
         waitFor({ id: `bot-tasks-${bot}` }, 20_000),
         tap(taskRow),

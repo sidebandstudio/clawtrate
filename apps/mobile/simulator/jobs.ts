@@ -124,6 +124,7 @@ export const OWN_START: readonly string[] = [
   "F-507: the unfinished setup screen", // launches with the failure fixture
   "F-507 F-509:", // pairs from a code at a protected address
   "F-535:", // pairs at a protected address of its own
+  "F-683:", // pairs at a protected address of its own
   "F-002:", // pairs with write at a protected address of its own
   "F-014:", // pairs with write to pin and unpin
   "F-660 F-661:", // pairs, requests admin and changes the scripted computer's sign-in

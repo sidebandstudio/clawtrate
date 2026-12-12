@@ -471,12 +471,14 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
 
     const form = choice.type === DUO ? "duo" : "phone";
     const titles = selectedTitles(vitestArgs, { ...env, ...CHECKS_ENV, CLAWTRATE_IOS_FORM: form });
+    const onlyLookedAt = titles.length === 1 && titles[0]!.startsWith("F-683:");
     // The desktop check serves two scripted sign-ins on the instance's reserved desktop port.
     const fixtures = [
       {
         name: "ordinary",
         filter: "!bot-profile && !bot-pictures && !host-desktop && !engine",
-        flags: [],
+        // This check pairs its own phone and uses no sample chats.
+        flags: onlyLookedAt ? ["--no-seed"] : [],
       },
       { name: "profile", filter: "bot-profile", flags: ["--with-plugin", "clawtrate-bots"] },
       { name: "pictures", filter: "bot-pictures", flags: ["--with-images", "--with-message-tool"] },

@@ -42,6 +42,10 @@ export async function waitForDuoLabels(...patterns: RegExp[]) {
   });
 }
 
+export function hasDuoLabel(pattern: RegExp) {
+  return innerDisplayUI().entries.some(({ label }) => pattern.test(label));
+}
+
 /** The external tool is supplied by the owner of this local Simulator. */
 export async function duoPosture(posture: DuoPosture) {
   const tool = foldTool;
