@@ -517,7 +517,7 @@ The runner stops a turn that has run that long, from its start, the time it wait
 
 ### An older step
 
-A task's snapshot carries the work items of its newest messages and of its turns at work. `task.item` `{ taskId, turnId, itemId }` (a read, scope `read`) answers any one of them, whatever page its turn is on: `{ item, cut }`, the item as a snapshot carries it, with its detail as it was kept (paths already taken out as the runner keeps them). A detail past `ITEM_DETAIL_MAX_BYTES` (1 MiB, as JSON writes it) is cut to it between whole characters, with `cut` true. A task, turn or item that does not exist, or a turn of another task or an item of another turn, is refused.
+A task's snapshot carries the work items of its newest messages and of its turns at work. `task.item` `{ taskId, turnId, itemId }` (a read, scope `read`) answers any one of them, whatever page its turn is on: `{ item, cut }`, the item as a snapshot carries it, with its detail as it was kept (paths already taken out as the runner keeps them). A detail past `ITEM_DETAIL_MAX_BYTES` (1 MiB, as JSON writes it) is cut to it between whole characters, with `cut` true. Only this read adds `input`, the call as the agent's program gave it with the bot's secrets hidden (Claude Code's tool input; Codex's command and folder, or a tool call's arguments); an item whose program gave none has no `input`, and one past `ITEM_DETAIL_MAX_BYTES` is left out with `cut` true. A task, turn or item that does not exist, or a turn of another task or an item of another turn, is refused.
 
 ### A task's changed files and the bot's folder
 
