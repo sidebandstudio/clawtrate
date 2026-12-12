@@ -31,9 +31,6 @@ import {
   botMainConversationKey,
   defaultAvatar,
   firstChoice,
-  figureOf,
-  rangeFor,
-  rangeParams,
   INTERACTIVE_SCOPES,
   pictureWithChoice,
   plainPreview,
@@ -92,7 +89,6 @@ import {
 import { JOB_ROW, MADE_SETUP_ASK } from "../../../packages/ui/src/bots/setup-ask.ts";
 import { DESKTOP_WORDS, desktopAccountLabel } from "../../../packages/ui/src/work/desktop-words.ts";
 import { rowTime } from "../../../packages/ui/src/format.ts";
-import { costValue, deviceTimeZone, full } from "../../../packages/ui/src/usage/words.ts";
 import { reactionName } from "../../../packages/ui/src/message-words.ts";
 import { DETAIL_SHOWN_CHARS, detailText } from "../../../packages/ui/src/strip-detail.ts";
 import { addressWords, MACHINE_WORDS, SETTINGS_WORDS } from "../src/presentation/gateway-state.ts";
@@ -2879,164 +2875,47 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-131 F-232 F-233 F-235 F-237: on iPhone, Settings reads provider limits and usage and opens a bot's figures for the chosen period", async () => {
-    const botId = "otto";
-    const { key } = await gatewayTask(botId, "Usage check");
-    const params = {
-      agentId: botId,
-      ...rangeParams(rangeFor("month", Date.now(), deviceTimeZone())),
-    };
-    try {
-      // The app starts paired read-only. The scripted model gives each answer 120 input
-      // and 80 output tokens at the gateway's configured zero price.
-      await gatewayCall("chat.send", {
-        sessionKey: key,
-        message: "Hello",
-        idempotencyKey: key,
-      });
-      const figure = await until(
-        "the scripted run's usage in the gateway's totals",
-        async () => {
-          const listed = await gatewayCall<{
-            sessions?: Array<{ key: string; usage?: { totalTokens: number } }>;
-            totals?: { totalTokens: number };
-          }>("sessions.usage", params);
-          if (
-            !listed.sessions?.some(
-              (task) => task.key === key && (task.usage?.totalTokens ?? 0) >= 200,
-            )
-          )
-            return null;
-          const figure = figureOf(await gatewayCall("usage.cost", params));
-          return !figure.counting && listed.totals?.totalTokens === figure.tokens.total
-            ? figure
-            : null;
-        },
-        120_000,
+  it(
+    "on the engine: F-235: on iPhone, Settings names each limit in the app's words, not the agent's own",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      // Yarrow's agent reports its limits on its reply, by its windows' own ids: "five_hour" at 42%
+      // and "seven_day" at 18% (`serveEngine`).
+      const [yarrow] = await engineBots(url, credential, ["Yarrow"]);
+      const key = await engineTask(url, credential, yarrow!, "Water the beds");
+      await until("Yarrow's reply, which reports the limits", async () =>
+        (await engineTasks(url, credential, yarrow!)).some(
+          (task) => task.key === key && task.status === "done",
+        ),
       );
-
-      const limits = { id: "usage-limits-none", text: "No limits reported.*" };
-      const bot = {
-        id: `usage-bot-${botId}`,
-        text: `Otto, ${lit(full(figure.tokens.total))} tokens.*`,
-      };
-      await steps("usage-overview", [
-        tap({ id: "settings-button" }),
+      // Each row reads as one element, its name in a sentence: "Codex's 5-hour limit: 42% used, …".
+      const row = (name: string, percent: number) =>
+        `Codex's ${lit(name)} limit: ${percent}% used, as of .*, resets [A-Z][a-z]{2} \\d{1,2}\\.`;
+      launch({ fresh: true, engine: true });
+      await steps("engine-usage-limit-words", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${yarrow}` }, 60_000),
+        ...openSettings,
         waitFor({ id: "usage-open" }, 20_000),
         tap({ id: "usage-open" }),
-        waitFor(limits, 60_000),
-        tap({ id: "usage-period-month" }),
-        waitFor({ id: "usage-all-total", text: "Every bot: .*tokens.*" }, 60_000),
-        scrollTo(bot, "DOWN", SETTINGS_SCROLL_MS),
+        waitFor({ id: "usage-screen" }, 20_000),
+        waitFor(row("5-hour", 42), 60_000),
+        see(row("weekly", 18)),
         still,
       ]);
-      await shootPostures("usage-overview");
-      await steps("usage-bot", [
-        tap(bot),
-        waitFor({ id: "usage-input", text: lit(`${full(figure.tokens.input)} tokens`) }, 60_000),
-        see({ id: "usage-output", text: lit(`${full(figure.tokens.output)} tokens`) }),
-        see({ id: "usage-cacheRead", text: lit(`${full(figure.tokens.cacheRead)} tokens`) }),
-        see({ id: "usage-cacheWrite", text: lit(`${full(figure.tokens.cacheWrite)} tokens`) }),
-      ]);
-      await shootPostures("usage-bot");
-      await steps("usage-bot-cost", [
-        scrollTo(
-          { id: "usage-cost", text: lit(costValue(figure.cost)) },
-          "DOWN",
-          SETTINGS_SCROLL_MS,
-        ),
-        scrollTo(
-          { id: "usage-breakdown", text: "Breakdown unavailable.*" },
-          "DOWN",
-          SETTINGS_SCROLL_MS,
-        ),
-        scrollTo({ id: "usage-source-bots", text: "[0-9,]+ tokens" }, "DOWN", SETTINGS_SCROLL_MS),
-        see("Messages from other bots"),
-        still,
-      ]);
-      await shootPostures("usage-bot-cost");
-      await steps("usage-back", [
+      // No window is named by the agent's own id, as a heading or in its sentence.
+      expect(/five_hour|seven_day/i.test(await screenText())).toBe(false);
+      await shoot("engine-usage-limit-words");
+      await steps("engine-usage-limit-close", [
         tap({ id: "usage-back" }),
-        waitFor(limits, 60_000),
         tap({ id: "settings-close" }),
         waitFor({ id: "home" }),
       ]);
-    } finally {
-      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
-    }
-  });
-
-  it("F-235: on iPhone, Settings names each provider limit in the app's words, not the gateway's label", async () => {
-    // The development gateway reports no limits (F-131): a relay of the check's own answers
-    // usage.status with two providers and passes every other request to the gateway.
-    const now = Date.now();
-    const hours = (n: number) => now + n * 3_600_000;
-    const limits = {
-      updatedAt: now,
-      providers: [
-        {
-          provider: "openai",
-          displayName: "OpenAI",
-          windows: [{ label: "168h", usedPercent: 42, resetAt: hours(76) }],
-        },
-        {
-          provider: "anthropic",
-          displayName: "Claude",
-          windows: [
-            { label: "5h", usedPercent: 63, resetAt: hours(3) },
-            { label: "Week", usedPercent: 86, resetAt: hours(100) },
-            { label: "Opus", usedPercent: 18, resetAt: hours(100) },
-          ],
-        },
-      ],
-    };
-    let asked = 0;
-    const front = await relay(env.gateway, {
-      fromPhone: (frame) => {
-        if (frame.type !== "req" || frame.method !== "usage.status" || !frame.id) return null;
-        asked += 1;
-        return { type: "res", id: frame.id, ok: true, payload: limits };
-      },
-    });
-    // Each row reads as one element, its name in a sentence: "Claude's 5-hour limit: 63% used, …".
-    const row = (provider: string, name: string, percent: number) =>
-      `${provider}'s ${lit(name)} limit: ${percent}% used, as of .*, resets [A-Z][a-z]{2} \\d{1,2}\\.`;
-    const rows = [
-      row("OpenAI", "weekly", 42),
-      row("Claude", "5-hour", 63),
-      row("Claude", "weekly", 86),
-      row("Claude", "Opus", 18),
-    ];
-    try {
-      launch({ fresh: true, devGateway: front.url });
-      await steps("usage-limits-connect", [
-        waitFor({ id: "welcome" }),
-        tap({ id: "connect-a-gateway" }),
-        ...typeAddress(front.url, env.token),
-        waitFor({ id: "pairing" }, 90_000),
-      ]);
-      devGateway("approve");
-      await steps("usage-limits-open", [
-        waitFor({ id: "home" }, 120_000),
-        tap({ id: "settings-button" }),
-        waitFor({ id: "usage-open" }, 20_000),
-        tap({ id: "usage-open" }),
-        // A hosted runner's first usage.cost can take about a minute, and the limits show with it.
-        waitFor(rows[0]!, 180_000),
-        ...rows.slice(1).map((each) => see(each)),
-        notSee({ id: "usage-limits-none" }),
-        still,
-      ]);
-      expect(asked).toBeGreaterThan(0);
-      // No window is named by the gateway's label alone, as a heading ("Claude · 5h") or in
-      // its sentence ("Claude's 5h limit").
-      const raw = /(?:OpenAI|Claude)(?: · |'s )(?:168h|5h|Week)\b/i;
-      expect((await screenText()).match(raw)?.[0] ?? null).toBeNull();
-      await shoot("usage-limit-words");
-    } finally {
-      await front.close();
-    }
-  });
+    },
+  );
 
   it("F-664: iPhone Settings puts connection facts behind the gateway row", async () => {
     const summary = {

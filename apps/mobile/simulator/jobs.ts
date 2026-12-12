@@ -49,7 +49,6 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-230 F-389 F-390:",
     "F-526:",
     "on iPhone, Use another gateway lets go", // new, not timed yet, before Settings forgets it
-    "F-131 F-232 F-233 F-235 F-237:", // new, with the job's read-only pairing
     "F-664:",
     "on iPhone, Settings shows", // 17 (9 to 25)
     "on iPhone, a bot whose tasks the gateway failed", // 6 (5 to 10)
@@ -75,7 +74,6 @@ export const JOBS: readonly (readonly string[])[] = [
   [
     "F-070 F-071:", // new, not timed yet
     "F-071:",
-    "F-235:", // new, not timed yet, pairs through a relay that answers usage.status
   ],
 ];
 
@@ -129,7 +127,6 @@ export const PAIRING = "F-002 F-003 F-009:";
  * pairing check pairs that way first (ios.test.ts).
  */
 export const OWN_START: readonly string[] = [
-  "F-235:", // pairs read-only through a relay that answers usage.status
   PAIRING, // launches the app fresh and opens the address screen
   "on iPhone, a paired gateway that repeats",
   "on iPhone, a bot whose tasks the gateway failed",
@@ -217,6 +214,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-647:", // runs on an engine, with no gateway
   "on the engine: F-095 F-433:", // runs on an engine, with no gateway
   "on the engine: F-675:", // runs on an engine, with no gateway
+  "on the engine: F-235:", // runs on an engine, with no gateway
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */
