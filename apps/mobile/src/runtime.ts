@@ -69,6 +69,8 @@ export type Runtime = {
   devGateway: DevGatewayHint | null;
   /** The app was launched with a development gateway's address (`IosHost`). */
   devGatewayLaunch?: true;
+  /** The app runs in the iOS Simulator (`IosHost`), never on a person's iPhone. */
+  simulator?: true;
   /** Which runtime this is since the app started: the screens start over on another. */
   generation: number;
   /** The app runs on an engine (`engine.ts`): what only a gateway answers isn't shown. */
@@ -185,6 +187,7 @@ function createRuntime(
     gateways: gatewayStore,
     devGateway,
     devGatewayLaunch,
+    simulator,
     secrets,
     installedBefore,
     markInstalled,
@@ -356,6 +359,7 @@ function createRuntime(
     session,
     devGateway,
     ...(devGatewayLaunch && { devGatewayLaunch }),
+    ...(simulator && { simulator: true as const }),
     ...(engine && { engine: true as const }),
     ...(engine &&
       joined && {
@@ -403,7 +407,10 @@ function createRuntime(
 
 /** Give the same screens a runtime on the engine's shape that dials nothing and keeps no draft. */
 export function sampleRuntime(base: Runtime, close: () => void): Runtime {
-  const rowProof = !!base.devGateway && Settings.get(SAMPLE_ROW_PROOF_ARG) === "1";
+  // A check's launch argument, taken on a development gateway or in the Simulator, where a check
+  // on the engine launches with no gateway: a person's iPhone ignores it.
+  const testLaunch = !!base.devGateway || base.simulator === true;
+  const rowProof = testLaunch && Settings.get(SAMPLE_ROW_PROOF_ARG) === "1";
   const { client, session, send, drafts, leave } = createSampleBots(Date.now, rowProof);
   const kept = new Map<string, string>();
   const readsStore: ReadsStore = {
