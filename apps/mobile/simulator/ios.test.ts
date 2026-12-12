@@ -8494,13 +8494,23 @@ describe("the iOS app", () => {
           ),
         );
         await shoot("engine-link-sent", "dark");
+        // The pasted chip opens the task, while it is the chat's one link a person sent.
+        await steps("engine-link-open", [
+          tap(sentChip),
+          waitFor({ id: "task-line", text: lit(destination) }, 30_000),
+        ]);
         // Links sent from the owner's other device: one to the task deleted, one on another engine,
         // and the destination's under an older title, last, so the noter's reply says it back too.
         const gone = threadLinkMarkdown({ gateway: engineId, key: removed }, "Old router setup")!;
         const elsewhere = threadLinkMarkdown({ gateway: "f".repeat(64), key }, "Trip plan")!;
         const older = threadLinkMarkdown({ gateway: engineId, key }, "Backups")!;
         await engineSend(url, credential, conversation, `${gone}\n\n${elsewhere}\n\n${older}`);
+        launch({ engine: true });
         await steps("engine-link-others", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `bot-${borage}` }, 60_000),
+          tap({ id: `bot-${borage}` }),
+          waitFor(field, 60_000),
           {
             runFlow: {
               when: { visible: { id: "jump-to-latest" } },
@@ -8526,11 +8536,6 @@ describe("the iOS app", () => {
         );
         await steps("engine-link-current-title", [notSee({ text: ".*Backups.*" })]);
         await shoot("engine-link-others", "dark");
-        await steps("engine-link-open", [
-          scrollTo(sentChip, "UP"),
-          tap(sentChip),
-          waitFor({ id: "task-line", text: lit(destination) }, 30_000),
-        ]);
       } finally {
         simctlOnce(["ui", env.device, "appearance", "light"]);
       }
