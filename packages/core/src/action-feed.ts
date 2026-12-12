@@ -183,11 +183,13 @@ export function readingContextOf(transcript: {
   mcpTools: Transcript["mcpTools"];
   builtinTools?: string[] | undefined;
   workspaceRoot?: string | null | undefined;
+  runsOn?: string | undefined;
 }): ReadingContext {
   return {
     toolServers: transcript.mcpTools,
     builtinTools: transcript.builtinTools ?? [],
     workspaceRoot: transcript.workspaceRoot ?? null,
+    ...(transcript.runsOn ? { runsOn: transcript.runsOn } : {}),
   };
 }
 
