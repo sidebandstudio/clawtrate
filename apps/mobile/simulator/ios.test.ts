@@ -7284,7 +7284,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-695: on iPhone, a left swipe on a task in a bot's Tasks list shows Archive, which archives it, and the line after offers Restore, which brings it back",
+    "on the engine: F-695: on iPhone, a left swipe on a task in a bot's Tasks list shows Archive, which archives it, the line after offers Restore, and the Archived group brings it back",
     { tags: ["engine"] },
     async () => {
       const { otto, backup } = await engineGarden();
@@ -7306,15 +7306,27 @@ describe("the iOS app", () => {
         waitFor({ ...archive, text: "Archive" }, 10_000),
       ]);
       await shoot("engine-task-swiped");
-      await steps("engine-task-archived", [
-        tap(archive),
-        waitGone(row, 20_000),
-        waitFor({ id: "task-notice-restore" }, 20_000),
-        see({ id: "task-notice-text", text: "Archived Backup check." }),
-      ]);
-      await shoot("engine-task-archived");
+      // The line goes after the desktop's eight seconds, sooner than a picture in each appearance
+      // takes: it is drawn in dark at once, and the task comes back from the Archived group.
+      const shots = await shoot();
+      if (shots) simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        await steps("engine-task-archived", [
+          tap(archive),
+          waitGone(row, 20_000),
+          waitFor({ id: "task-notice-restore" }, 20_000),
+          see({ id: "task-notice-text", text: "Archived Backup check." }),
+        ]);
+        if (shots) await shoot("engine-task-archived", "dark");
+      } finally {
+        if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
       await steps("engine-task-restored", [
-        tap({ id: "task-notice-restore" }),
+        tap({ id: "archived-toggle" }),
+        waitFor({ id: `archived-task-${backup}` }, 20_000),
+        tap({ id: `archived-task-${backup}` }),
+        waitFor("Restore", 10_000),
+        tap("Restore"),
         waitFor(row, 20_000),
         ...backToBots(),
         waitFor({ id: "home" }, 20_000),
