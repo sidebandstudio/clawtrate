@@ -273,7 +273,7 @@ describe("bots on another computer", () => {
     expect(await other.devices()).toHaveLength(1);
   });
 
-  it("waits for the other engine while it is down, counting failed tries, and reconnects by itself once it is back", async () => {
+  it("F-150: waits for the other engine while it is down, counting failed tries, and reconnects by itself once it is back", async () => {
     const local = await thisMac();
     const other = await otherComputer();
     await seedOther(other.owner);

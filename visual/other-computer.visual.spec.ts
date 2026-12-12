@@ -134,7 +134,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `other-computer-phone-code-dark-${size.name}.png`);
     });
 
-    test("5: opening it: its bots loading, with no warning and no button", async ({ page }) => {
+    test("F-003: opening it: its bots loading, with no warning and no button", async ({ page }) => {
       await open(page, { status: "connecting", wait: wait(0, 0) }, false);
       const screen = await loading(
         page,
@@ -146,7 +146,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `other-computer-loading-opening-dark-${size.name}.png`);
     });
 
-    test("slow: after 15 seconds only the line changes", async ({ page }) => {
+    test("F-003: slow: after 15 seconds only the line changes", async ({ page }) => {
       await open(page, { status: "reconnecting", wait: wait(20_000, 1) }, false);
       const screen = await loading(
         page,
@@ -158,14 +158,14 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `other-computer-loading-slow-dark-${size.name}.png`);
     });
 
-    test("connected: the dot turns mint until the first list comes", async ({ page }) => {
+    test("F-003: connected: the dot turns mint until the first list comes", async ({ page }) => {
       await open(page, { status: "connected" }, false);
       const screen = await loading(page, "Loading your bots", "Connected to studio", "Connected");
       await expect(screen.locator('.settings-card-dot[data-tone="ok"]')).toBeVisible();
       await picture(page, `other-computer-loading-connected-dark-${size.name}.png`);
     });
 
-    test("a long wait with failed tries says what to check, and Try now says it tries again", async ({
+    test("F-150: a long wait with failed tries says what to check, and Try now says it tries again", async ({
       page,
     }) => {
       await open(page, { status: "reconnecting", wait: wait(3 * 60_000, 2) }, false);
@@ -195,13 +195,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `other-computer-loading-trying-dark-${size.name}.png`);
     });
 
-    test("an open chat stays through a later reconnect: no cover over it", async ({ page }) => {
+    test("F-150: an open chat stays through a later reconnect: no cover over it", async ({
+      page,
+    }) => {
       await open(page, { status: "reconnecting", wait: wait(3 * 60_000, 2) });
       await expect(page.getByTestId("other-screen")).toHaveCount(0);
       await expect(page.getByRole("region", { name: "Transcript" })).toBeVisible();
     });
 
-    test("none read there: the first run's view, with no setup steps", async ({ page }) => {
+    test("F-003: none read there: the first run's view, with no setup steps", async ({ page }) => {
       await open(page, { status: "connected" }, false);
       await page.evaluate(() => {
         const { clawtrateFixture } = window as unknown as {

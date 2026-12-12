@@ -311,7 +311,7 @@ for (const theme of ["dark", "light"] as const) {
           });
       }
 
-      test("the SSH machine's page while it waits: the wait's words, and Try now", async ({
+      test("F-150: the SSH machine's page while it waits: the wait's words, and Try now", async ({
         page,
       }) => {
         const wait = { since: NOW.getTime() - 3 * 60_000, failed: 2 };

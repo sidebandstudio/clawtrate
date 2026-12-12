@@ -124,12 +124,16 @@ export const FAILED_TRIES = 2;
 
 /**
  * A wait for the other machine before it connects: opening, then slow at `SLOW_MS`; only after
- * `WAITING_MS` and `FAILED_TRIES` failed tries, waiting on what to check (a pending first try never
- * is); trying while a press of Try now is under way. Never from a clock alone.
+ * `WAITING_MS` and `FAILED_TRIES` failed tries, or at once when it stopped on an error, waiting on
+ * what to check (a pending first try never is); trying while a press of Try now is under way. Never
+ * from a clock alone.
  */
 export type WaitStage = "opening" | "slow" | "waiting" | "trying";
 
 export function waitStage(connection: ConnectionState, now: number, trying = false): WaitStage {
+  // A connection that stopped on an error of its own tries nothing more by itself: what to check
+  // and Try now at once, and never a try shown as under way.
+  if (connection.status === "error") return "waiting";
   if (trying) return "trying";
   const { wait } = connection;
   const waited = wait ? now - wait.since : 0;

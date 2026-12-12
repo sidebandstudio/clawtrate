@@ -95,7 +95,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440")) {
       await picture(page, `engine-connect-failed-dark-${size.name}.png`);
     });
 
-    test("another machine still connecting after a long wait: what to check, and Try now", async ({
+    test("F-150: another machine still connecting after a long wait: what to check, and Try now", async ({
       page,
     }) => {
       await onOther(page, {

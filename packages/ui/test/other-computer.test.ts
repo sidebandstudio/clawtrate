@@ -212,7 +212,12 @@ describe("Settings › Machines", () => {
     expect(there).toContain('studio<span class="mh-tag">Your bots</span>');
     expect(there).toContain(">Connected<");
     expect(there).toContain("Bots here work while this Mac is on.");
-    expect(computerSection(studio({ status: "reconnecting" }))).toContain(">Reconnecting…<");
+    // Its row says the wait's stage, as the rail's foot does.
+    expect(computerSection(studio({ status: "connecting" }))).toContain(">Connecting…<");
+    const long = { since: Date.now() - 3 * 60_000, failed: 2 };
+    expect(computerSection(studio({ status: "reconnecting", wait: long }))).toContain(
+      ">Reconnecting…<",
+    );
   });
 
   it("covers the window while its bots load, and with no way back to an empty Mac", () => {
@@ -286,7 +291,7 @@ describe("Settings › Machines", () => {
         trying,
       );
 
-    it("opens, is slow at 15 seconds, and says what to check only after 2 minutes and 2 failed tries", () => {
+    it("F-003 F-150: opens, is slow at 15 seconds, and says what to check only after 2 minutes and 2 failed tries", () => {
       expect(view({ status: "connecting" }, 0)).toBe("opening");
       expect(view({}, 14_999, 1)).toBe("opening");
       expect(view({}, 15_000)).toBe("slow");
@@ -299,7 +304,7 @@ describe("Settings › Machines", () => {
       expect(view({}, 3 * 60_000, 2, null, true)).toBe("trying");
     });
 
-    it("is connected until this target's read of this engine's bots, and opens them, none included", () => {
+    it("F-003: is connected until this target's read of this engine's bots, and opens them, none included", () => {
       expect(view({ status: "connected" }, 0)).toBe("connected");
       // A connected machine preparing its list never says what to check.
       expect(view({ status: "connected" }, 10 * 60_000, 5)).toBe("connected");
@@ -309,16 +314,24 @@ describe("Settings › Machines", () => {
       expect(view({ status: "connected" }, 0, 0, read({ gatewayId: null }))).toBe("connected");
     });
 
-    it("shows an ended session and another version at once, during a wait", () => {
+    it("F-150 F-263: shows an ended session and another version at once, during a wait", () => {
       const ended = { code: "DEVICE_SESSION_ENDED", message: "", hint: null };
       expect(view({ status: "error", error: ended }, 0)).toBe("ended");
       const mismatch = { code: "PROTOCOL_MISMATCH", message: "", hint: null };
       expect(view({ status: "error", error: mismatch }, 0)).toBe("mismatch");
     });
 
-    it("keeps an open list and chat through a later drop on the same machine", () => {
+    it("F-150: keeps an open list and chat through a later drop on the same machine", () => {
       expect(view({ status: "reconnecting" }, 10 * 60_000, 4, read())).toBe("bots");
       expect(view({ status: "connecting", connectedAt: 12 }, 0, 0, read())).toBe("bots");
+    });
+
+    it("F-150: says what to check and Try now at once when the connection stopped on an error, and never trying", () => {
+      const malformed = { code: "MALFORMED", message: "", hint: null };
+      expect(view({ status: "error", error: malformed, retryAt: null }, 0, 0)).toBe("waiting");
+      expect(view({ status: "error", error: malformed, retryAt: null }, 0, 0, null, true)).toBe(
+        "waiting",
+      );
     });
 
     it("gives the rail's foot the wait's word: connecting, then reconnecting, then connected", () => {

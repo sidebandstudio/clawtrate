@@ -1,6 +1,6 @@
 // A machine reached over SSH, over a made-up transport in front of a real engine in this process,
 // next to this Mac's engine as the app runs it.
-import type { ClawtrateState, MachineRun } from "@clawtrate/core";
+import { initialState, type ClawtrateState, type MachineRun } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -9,7 +9,12 @@ import { WebSocket } from "ws";
 import type { EngineSocket } from "@clawtrate/engine-client";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import { throughSocket } from "../../src/host/machine-socket.ts";
-import { sealedMachineStore, withMachines, type MachineStore } from "../../src/host/machines.ts";
+import {
+  sealedMachineStore,
+  withCarried,
+  withMachines,
+  type MachineStore,
+} from "../../src/host/machines.ts";
 import { withOtherComputer, sealedComputerStore } from "../../src/host/other-computer.ts";
 import { startHostRuntime } from "../../src/host/runtime.ts";
 import { answerMachineCommand } from "../../src/main/machine-commands.ts";
@@ -98,14 +103,21 @@ async function app(
 }
 
 /**
- * The machine's sockets, each frame after the welcome held until `list()`, as it is when the socket
- * opens, settles: a late bot list.
+ * The machine's sockets, as each is when it opens: every frame after the welcome but a refusal held
+ * until `list()` settles (a late bot list), its close until `close()` does, and its welcome answered as
+ * another version would while `refuse()`.
  */
-const lateList =
-  (list: () => Promise<void>) =>
+type Holds = {
+  list?: () => Promise<void>;
+  close?: () => Promise<void>;
+  refuse?: () => boolean;
+};
+const heldSockets =
+  ({ list, close, refuse }: Holds) =>
   (socketPath: string, url: string): EngineSocket => {
     const inner = throughSocket(socketPath, url);
-    const held = list();
+    const held = list?.() ?? Promise.resolve();
+    const closed = close?.();
     let later = Promise.resolve();
     const outer: EngineSocket = {
       get readyState() {
@@ -119,15 +131,60 @@ const lateList =
       onerror: null,
     };
     inner.onopen = ((event: never) => outer.onopen?.(event)) as never;
-    inner.onclose = ((event: never) => outer.onclose?.(event)) as never;
+    inner.onclose = ((event: never) =>
+      closed ? void closed.then(() => outer.onclose?.(event)) : outer.onclose?.(event)) as never;
     inner.onerror = ((event: never) => outer.onerror?.(event)) as never;
     inner.onmessage = ((event: { data: unknown }) => {
-      const welcome = (JSON.parse(String(event.data)) as { t?: string }).t === "welcome";
-      if (welcome) return outer.onmessage?.(event as never);
+      const kind = (JSON.parse(String(event.data)) as { t?: string }).t;
+      const welcome = kind === "welcome";
+      if (welcome && refuse?.())
+        return outer.onmessage?.({
+          data: JSON.stringify({ t: "refused", reason: "protocol" }),
+        } as never);
+      if (welcome || kind === "refused") return outer.onmessage?.(event as never);
       later = later.then(() => held).then(() => outer.onmessage?.(event as never));
     }) as never;
     return outer;
   };
+const lateList = (list: () => Promise<void>) => heldSockets({ list });
+
+/** A store whose saves wait for `gate` while it is set, and the next one fails while `fail` is. */
+function gatedStore() {
+  const inner = sealedMachineStore(join(tempDir("kept-"), "machine"), fakeBox());
+  const gated = {
+    gate: null as Promise<void> | null,
+    saving: Promise.withResolvers<void>(),
+    fail: false,
+    store: {
+      load: () => inner.load(),
+      async save(kept) {
+        if (gated.fail) {
+          gated.fail = false;
+          throw new Error("The disk is full.");
+        }
+        if (gated.gate) {
+          gated.saving.resolve();
+          await gated.gate;
+        }
+        return inner.save(kept);
+      },
+    } as MachineStore,
+  };
+  return gated;
+}
+
+/** This Mac, a box with Ada, and the app with `store` and `open`, in use on the box. */
+async function onBoxWith(store: MachineStore, open: Holds) {
+  const local = await thisMac();
+  const box = await engineBox();
+  await seedBox(box.owner);
+  const fake = boxTransport(box, {});
+  const runtime = await app(local, fake.transport, store, 20, heldSockets(open));
+  runtime.add("box");
+  expect((await ended(runtime)).status).toBe("done");
+  await until(runtime.client.store, (state) => botNames(state).join() === "Ada");
+  return { local, box, fake, runtime };
+}
 
 const runOf = (state: ClawtrateState) => state.connection.machine?.run ?? null;
 const ended = (runtime: Awaited<ReturnType<typeof app>>) =>
@@ -358,7 +415,7 @@ describe("a machine reached over SSH", () => {
     expect(forwardsOf(fake)).toBe(2);
   });
 
-  it("waits for a kept machine held at its start, never failing, until its bot list comes", async () => {
+  it("F-003: waits for a kept machine held at its start, never failing, until its bot list comes", async () => {
     const { local, fake, path, runtime } = await inUse();
     await runtime.close();
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -396,7 +453,7 @@ describe("a machine reached over SSH", () => {
     }
   });
 
-  it("keeps the machine's bots and their read through a reconnect until the new read, and not after a switch", async () => {
+  it("F-150: keeps the machine's bots and their read through a reconnect until the new read, and not after a switch", async () => {
     const { local, fake, path, runtime } = await inUse({}, 20);
     await runtime.close();
     let list = Promise.resolve();
@@ -444,7 +501,7 @@ describe("a machine reached over SSH", () => {
     expect(back.discovery.botsRead ?? null).toBeNull();
   });
 
-  it("counts failed tries and says when the next is due; Try now runs one, and no second meanwhile", async () => {
+  it("F-150: counts failed tries and says when the next is due; Try now runs one, and no second meanwhile", async () => {
     const { fake, runtime } = await inUse({}, 10_000);
     const session = runtime.session({});
     onTestFinished(() => session.dispose());
@@ -485,7 +542,7 @@ describe("a machine reached over SSH", () => {
     expect(forwardsOf(fake)).toBe(forwards + 1);
   });
 
-  it("starts a new wait on each switch to the machine, and a late answer for the last changes nothing", async () => {
+  it("F-150: starts a new wait on each switch to the machine, and a late answer for the last changes nothing", async () => {
     const { fake, runtime } = await inUse({}, 60_000);
     const session = runtime.session({});
     onTestFinished(() => session.dispose());
@@ -522,6 +579,157 @@ describe("a machine reached over SSH", () => {
       status: "connecting",
       wait: { since: first.since + 300_000, failed: 0 },
     });
+    next.resolve();
+    await onMachine(runtime);
+  });
+
+  it("F-150: an answer of the replaced client after the swap leaves the carried bots in place", async () => {
+    const close = Promise.withResolvers<void>();
+    let closing: () => Promise<void> = () => close.promise;
+    const gated = gatedStore();
+    const { fake, runtime } = await onBoxWith(gated.store, { close: () => closing() });
+    // Later sockets close at once; the save after the swap waits.
+    closing = () => Promise.resolve();
+    const gate = Promise.withResolvers<void>();
+    gated.gate = gate.promise;
+    gated.saving = Promise.withResolvers<void>();
+    const seen: ClawtrateState[] = [];
+    runtime.client.store.subscribe(() => seen.push(runtime.client.state));
+    await fake.drop();
+    await gated.saving.promise;
+    // The new client is in, its save waits: the replaced client's socket only closes now.
+    close.resolve();
+    await pause(100);
+    gate.resolve();
+    await until(runtime.client.store, (state) => state.connection.status === "connected");
+    expect(seen.length).toBeGreaterThan(0);
+    for (const state of seen) expect(botNames(state)).toEqual(["Ada"]);
+  });
+
+  it("F-150: carries nothing to another engine behind the same name", async () => {
+    const local = await thisMac();
+    const first = await engineBox();
+    await seedBox(first.owner);
+    const second = await engineBox();
+    const fakes = [boxTransport(first, {}), boxTransport(second, {})];
+    let at = 0;
+    // One name, the box it leads to chosen by `at`.
+    const now = () => fakes[at]!.transport;
+    const transport: (typeof fakes)[0]["transport"] = {
+      run: (...args) => now().run(...args),
+      resolve: (...args) => now().resolve(...args),
+      known: (...args) => now().known(...args),
+      forward: (...args) => now().forward(...args),
+      settingsText: (...args) => now().settingsText(...args),
+      peersText: (...args) => now().peersText(...args),
+    };
+    let list = Promise.resolve();
+    const runtime = await app(
+      local,
+      transport,
+      sealedMachineStore(join(tempDir("kept-"), "machine"), fakeBox()),
+      20,
+      lateList(() => list),
+    );
+    runtime.add("box");
+    expect((await ended(runtime)).status).toBe("done");
+    await until(runtime.client.store, (state) => botNames(state).join() === "Ada");
+    // Reinstalled there: another engine, which lets this device in only by Connect again.
+    list = new Promise(() => {});
+    at = 1;
+    await fakes[0]!.drop();
+    await until(runtime.client.store, (state) => state.connection.machine?.kept?.revoked === true);
+    const seen: ClawtrateState[] = [];
+    runtime.client.store.subscribe(() => seen.push(runtime.client.state));
+    runtime.connectAgain();
+    const { connection } = await onMachine(runtime);
+    expect(connection.gatewayId).toBe(second.engine.engineId);
+    for (const state of seen.filter((each) => each.connection.status === "connected")) {
+      expect(state.bots).toEqual([]);
+      expect(state.discovery.botsRead ?? null).toBeNull();
+    }
+  });
+
+  it("F-263: says at once that the machine runs another version, and opens once it doesn't", async () => {
+    let refuse = false;
+    const { fake, runtime } = await onBoxWith(
+      sealedMachineStore(join(tempDir("kept-"), "machine"), fakeBox()),
+      { refuse: () => refuse },
+    );
+    refuse = true;
+    await fake.drop();
+    await until(
+      runtime.client.store,
+      (state) => state.connection.error?.code === "PROTOCOL_MISMATCH",
+    );
+    const seen: ClawtrateState["connection"][] = [];
+    runtime.client.store.subscribe(() => seen.push(runtime.client.state.connection));
+    // It keeps trying by itself, and says the same each time: never loading again.
+    const tries = forwardsOf(fake);
+    while (forwardsOf(fake) < tries + 2) await pause(10);
+    for (const shown of seen) {
+      expect(shown).toMatchObject({ status: "error", error: { code: "PROTOCOL_MISMATCH" } });
+      expect(shown.wait).toBeUndefined();
+    }
+    refuse = false;
+    const { connection } = await onMachine(runtime);
+    expect(connection.error).toBeNull();
+  });
+
+  it("F-150: a carried chat gives way to the new client's, unless that one is still loading", () => {
+    const chat = (status: "loading" | "ready", text: string) =>
+      ({ sessionKey: "task-1", status, items: [text], error: null, hasMore: false }) as never;
+    const held = { ...initialState, transcripts: { "task-1": chat("ready", "before the drop") } };
+    const fresh = { ...initialState, transcripts: { "task-1": chat("ready", "after it") } };
+    const loading = { ...initialState, transcripts: { "task-1": chat("loading", "") } };
+    expect(withCarried(fresh, held).transcripts["task-1"]).toBe(fresh.transcripts["task-1"]);
+    expect(withCarried(loading, held).transcripts["task-1"]).toBe(held.transcripts["task-1"]);
+  });
+
+  it("F-150: a try that throws is counted and tried again", async () => {
+    const gated = gatedStore();
+    const { fake, runtime } = await onBoxWith(gated.store, {});
+    const forwards = forwardsOf(fake);
+    gated.fail = true;
+    await fake.drop();
+    while (forwardsOf(fake) < forwards + 2) await pause(10);
+    await onMachine(runtime);
+    await until(runtime.client.store, (state) => botNames(state).join() === "Ada");
+  });
+
+  it("F-150: a switch back after a long wait with failed tries starts a fresh wait", async () => {
+    const { fake, runtime } = await inUse({}, 10_000);
+    const session = runtime.session({});
+    onTestFinished(() => session.dispose());
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const start = Date.now();
+    fake.say.down = true;
+    await fake.drop();
+    await session.apply({ type: "retry" });
+    await until(runtime.client.store, (state) => state.connection.wait?.failed === 1);
+    await session.apply({ type: "retry" });
+    await until(runtime.client.store, (state) => state.connection.wait?.failed === 2);
+    vi.setSystemTime(start + 3 * 60_000);
+    // A try under way when the app switches to this Mac: stopped, it isn't a failed try.
+    fake.say.down = false;
+    const late = Promise.withResolvers<void>();
+    fake.say.hold = late.promise;
+    const forwards = forwardsOf(fake);
+    await session.apply({ type: "retry" });
+    while (forwardsOf(fake) === forwards) await pause(10);
+    const switching = runtime.useMachine("this");
+    late.resolve();
+    await switching;
+    vi.setSystemTime(start + 4 * 60_000);
+    const next = Promise.withResolvers<void>();
+    fake.say.hold = next.promise;
+    const seen: ClawtrateState["connection"][] = [];
+    runtime.client.store.subscribe(() => seen.push(runtime.client.state.connection));
+    await runtime.useMachine("machine");
+    const back = seen.filter((shown) => shown.otherComputer?.current);
+    expect(back.length).toBeGreaterThan(0);
+    for (const shown of back) expect(shown.wait).toEqual({ since: start + 4 * 60_000, failed: 0 });
     next.resolve();
     await onMachine(runtime);
   });

@@ -176,6 +176,28 @@ export type MachinesRuntime = OtherComputerRuntime & {
   close(): Promise<void>;
 };
 
+/**
+ * The new client's state with the bots, tasks and their read its last client had, until its own
+ * read lands. A chat it has read itself wins; one it is still loading shows the last one meanwhile.
+ */
+export function withCarried(own: ClawtrateState, held: ClawtrateState): ClawtrateState {
+  const transcripts = { ...held.transcripts };
+  for (const [taskId, transcript] of Object.entries(own.transcripts))
+    if (transcript.status !== "loading" || !(taskId in transcripts))
+      transcripts[taskId] = transcript;
+  return {
+    ...own,
+    bots: held.bots,
+    tasksByBot: held.tasksByBot,
+    transcripts,
+    discovery: {
+      ...own.discovery,
+      tasksRead: held.discovery.tasksRead,
+      botsRead: held.discovery.botsRead ?? null,
+    },
+  };
+}
+
 /** The forward a client dials through. */
 type Held = { close(): Promise<void> };
 
@@ -218,7 +240,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
    * until the new client's own read of the same machine lands, as one client keeps them across a
    * reconnect of its own. Another machine never takes them.
    */
-  let carried: { name: string; state: ClawtrateState } | null = null;
+  let carried: { name: string; engineId: string; state: ClawtrateState } | null = null;
+  /** The machine's engine speaks another version: said until a try lets this device in. */
+  let mismatch: ConnectionError | null = null;
   /** Counts each stop of the reconnect, so a try waiting for the fence knows it was stopped. */
   let retryStops = 0;
   /** The ids of the codes made here for a phone, and of the phones that joined with them. */
@@ -246,20 +270,13 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     const here = computers.client.state.connection;
     const name = kept!.name;
     const own = client!.state;
-    const held = carried?.name === name && !own.discovery.botsRead ? carried.state : null;
-    const state = held
-      ? {
-          ...own,
-          bots: held.bots,
-          tasksByBot: held.tasksByBot,
-          transcripts: { ...own.transcripts, ...held.transcripts },
-          discovery: {
-            ...own.discovery,
-            tasksRead: held.discovery.tasksRead,
-            botsRead: held.discovery.botsRead ?? null,
-          },
-        }
-      : own;
+    const held =
+      carried?.name === name &&
+      carried.engineId === own.connection.gatewayId &&
+      !own.discovery.botsRead
+        ? carried.state
+        : null;
+    const state = held ? withCarried(own, held) : own;
     // A session that engine ended reads as such on the machine's cards, whichever client says it.
     // Otherwise, until it is connected, the wait: the client before its first try is connecting.
     const { status } = state.connection;
@@ -268,11 +285,13 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         ? {}
         : revoked
           ? { status: "error" as const, error: SESSION_ENDED, retryAt: null }
-          : {
-              status: status === "idle" ? ("connecting" as const) : status,
-              retryAt,
-              wait: { since: waitSince, failed: attempt },
-            };
+          : mismatch
+            ? { status: "error" as const, error: mismatch, retryAt }
+            : {
+                status: status === "idle" ? ("connecting" as const) : status,
+                retryAt,
+                wait: { since: waitSince, failed: attempt },
+              };
     return {
       ...state,
       connection: {
@@ -302,7 +321,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     const unsubscribe =
       followed?.store.subscribe(() => {
         if (followed.state.connection.error?.code === DEVICE_SESSION_ENDED) revoked = true;
-        if (followed.state.discovery.botsRead) carried = null;
+        // Only the client in use: the one it replaced may still say something after the swap.
+        if (followed === client && followed.state.discovery.botsRead) carried = null;
         refresh();
       }) ?? (() => {});
     // A phone that joined with a code made here, as that engine says it, by the code's id.
@@ -404,8 +424,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
 
   /** Dials `url`: let in by `engineId`, refused as a session that engine ended, or anything else. */
   const joined = (next: EngineClient, url: string, engineId: string, signal: AbortSignal) =>
-    new Promise<"in" | "ended" | "failed">((resolve) => {
-      const end = (outcome: "in" | "ended" | "failed") => {
+    new Promise<"in" | "ended" | "mismatch" | "failed">((resolve) => {
+      const end = (outcome: "in" | "ended" | "mismatch" | "failed") => {
         clearTimeout(timer);
         signal.removeEventListener("abort", aborted);
         stop();
@@ -415,7 +435,14 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       const stop = next.store.subscribe(() => {
         const { status, error, gatewayId } = next.state.connection;
         if (status === "connected") end(gatewayId === engineId ? "in" : "failed");
-        else if (status === "error") end(error?.code === DEVICE_SESSION_ENDED ? "ended" : "failed");
+        else if (status === "error")
+          end(
+            error?.code === DEVICE_SESSION_ENDED
+              ? "ended"
+              : error?.code === "PROTOCOL_MISMATCH"
+                ? "mismatch"
+                : "failed",
+          );
         else if (status === "reconnecting") end("failed");
       });
       const timer = setTimeout(aborted, joinWaitMs);
@@ -473,6 +500,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       next = deviceClient(device, socketPath);
       const outcome = await joined(next, url, engineId, signal);
       if (outcome !== "in") {
+        if (outcome === "mismatch") mismatch = next.state.connection.error;
         next.stop();
         next = null;
         if (outcome === "ended") revoked = true;
@@ -488,10 +516,14 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         reconnect: false,
         fileLimits: ENGINE_SEND_LIMITS,
       });
-      if ((await joined(pairing, url, engineId, signal)) === "in" && paired !== null) {
+      const outcome = await joined(pairing, url, engineId, signal);
+      if (outcome === "in" && paired !== null) {
         next = pairing;
         device = paired;
-      } else pairing.stop();
+      } else {
+        if (outcome === "mismatch") mismatch = pairing.state.connection.error;
+        pairing.stop();
+      }
     }
     if (next === null || device === null || signal.aborted || closed) {
       next?.stop();
@@ -514,12 +546,15 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     void ended.then(dropped, dropped);
     const before = { client, forward, kept };
     // The same machine again: what its last client read stays shown until this one reads it.
+    // Never from another engine, such as one installed there afresh.
     const last = before.kept?.name === name ? before.client?.state : undefined;
-    carried = last?.discovery.botsRead
-      ? { name, state: last }
-      : carried?.name === name
-        ? carried
-        : null;
+    carried =
+      last?.discovery.botsRead && last.connection.gatewayId === engineId
+        ? { name, engineId, state: last }
+        : carried?.name === name && carried.engineId === engineId
+          ? carried
+          : null;
+    mismatch = null;
     client = next;
     forward = held;
     revoked = false;
@@ -558,13 +593,19 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       const tried = fenced((signal) => link(name, signal, "auto"));
       if (tried === null) return;
       dialing = true;
+      // A try that failed, or threw, is counted and tried again; one stopped meanwhile (a switch,
+      // a removal, a quit) is neither.
+      const settle = (inside: boolean) => {
+        dialing = false;
+        if (inside) attempt = 0;
+        else if (stops === retryStops) {
+          attempt += 1;
+          reconnect();
+        }
+      };
       void tried.then(
-        (failed) => {
-          dialing = false;
-          attempt = failed === null ? 0 : attempt + 1;
-          if (failed !== null) reconnect();
-        },
-        () => (dialing = false),
+        (failed) => settle(failed === null),
+        () => settle(false),
       );
     };
     if (now) void go();
@@ -691,6 +732,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       client = null;
       forward = null;
       carried = null;
+      mismatch = null;
+      attempt = 0;
       if (kept?.current) await keep({ ...kept, current: false });
       was?.stop();
       switched();
@@ -880,13 +923,15 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         if (kept === null || kept.current) return false;
         await computers.use("this");
         await keep({ ...kept, current: true });
+        // A wait of its own, from now, before anything shows it.
+        attempt = 0;
+        waitSince = Date.now();
+        mismatch = null;
         client = deviceClient(kept.device, "");
         switched();
         return true;
       });
       if (on !== true) return;
-      attempt = 0;
-      waitSince = Date.now();
       reconnect(true);
     },
     get closed() {
