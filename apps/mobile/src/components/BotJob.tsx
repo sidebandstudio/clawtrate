@@ -168,8 +168,8 @@ export function BotJob({
         </>
       ) : loaded ? (
         <>
-          <Txt testID="bot-job-value" color={job === null ? "text-muted" : "text"}>
-            {job === null ? NOT_SET_YET : redact(job)}
+          <Txt testID="bot-job-value" color={job?.trim() ? "text" : "text-muted"}>
+            {job?.trim() ? redact(job) : NOT_SET_YET}
           </Txt>
           {problem === JOB_CHANGED && <Txt accessibilityRole="alert">{problem}</Txt>}
           {canEdit && (

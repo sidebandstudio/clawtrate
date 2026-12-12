@@ -84,7 +84,7 @@ import {
   ATTACH_TEXT_PATH,
   reviewsDraftPdf,
 } from "../../../tools/dev-gateway/src/scripted-files.ts";
-import { JOB_ROW, MADE_SETUP_ASK } from "../../../packages/ui/src/bots/setup-ask.ts";
+import { JOB_ROW, MADE_SETUP_ASK, NOT_SET_YET } from "../../../packages/ui/src/bots/setup-ask.ts";
 import { DESKTOP_WORDS, desktopAccountLabel } from "../../../packages/ui/src/work/desktop-words.ts";
 import { rowTime } from "../../../packages/ui/src/format.ts";
 import { reactionName } from "../../../packages/ui/src/message-words.ts";
@@ -9704,7 +9704,7 @@ describe("the iOS app", () => {
       const fast = { id: "bot-fast-mode" };
       const cost = { id: "bot-fast-mode-line", text: lit(FAST_MODE_COST) };
       const value = (text: string) => ({ id: "profile-effort-value", text });
-      const change = { id: "profile-change-effort" };
+      const change = { id: "profile-effort" };
       const high = { id: "profile-effort-choice", text: "High" };
       const openProfile: Step[] = [
         waitFor({ id: "home" }, 120_000),
@@ -9771,6 +9771,87 @@ describe("the iOS app", () => {
         await reread("ax5", false);
       } finally {
         textSize("large");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
+    "on the engine: F-040 F-043 #2433: a bot's profile says an unset job in one grey line, its Effort row opens the choices, and its instructions and memory go by plain names",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Otto", "Pip"]));
+      const [otto, pip] = await engineBots(url, credential, ["Otto", "Pip"]);
+      // On the engine a bot's job is its SOUL.md: an empty one is a job not set.
+      await engineInstruction(url, credential, otto!, "SOUL.md", "");
+      await engineInstruction(url, credential, pip!, "AGENTS.md", "Water the beds at dawn.");
+      // The agent's model that lists efforts.
+      await engineModel(url, credential, pip!, "garden-large");
+      const openProfile = (id: string, name: string): Step[] => [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${id}` }, 60_000),
+        ...openBotTasks(id),
+        waitFor({ id: `bot-tasks-${id}` }, 20_000),
+        tap({ id: "bot-name", text: name }),
+        waitFor({ id: "bot-profile" }, 20_000),
+      ];
+      const effort = { id: "profile-effort" };
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("profile-tidy-no-job", [
+          ...openProfile(otto!, "Otto"),
+          waitFor({ id: "bot-job-value", text: lit(NOT_SET_YET) }, 30_000),
+          see(JOB_ROW),
+          see({ id: "profile-routines" }),
+          still,
+        ]);
+        await shoot("profile-tidy-no-job", "dark");
+        await steps("profile-tidy-no-job-lower", [
+          scrollTo({ id: "profile-SOUL.md" }, "DOWN", SETTINGS_SCROLL_MS),
+          see({ id: "profile-AGENTS.md", text: "How it works" }),
+          see({ id: "profile-SOUL.md", text: "Personality" }),
+          notSee({ text: ".*(AGENTS|SOUL|MEMORY|USER)\\.md.*" }),
+          still,
+        ]);
+        await shoot("profile-tidy-no-job-lower", "dark");
+        launch({ engine: true });
+        await steps("profile-tidy-job", [
+          ...openProfile(pip!, "Pip"),
+          waitFor({ id: "bot-job-value", text: lit("Pip looks after the garden.") }, 30_000),
+          waitFor({ id: "profile-model-value", text: "Garden Large" }, 30_000),
+          still,
+        ]);
+        await shoot("profile-tidy-job", "dark");
+        await steps("profile-tidy-effort", [
+          scrollTo(effort, "DOWN", SETTINGS_SCROLL_MS),
+          notSee({ text: "Change effort" }),
+          tap(effort),
+          waitFor({ id: "profile-effort-choice", text: "High" }, 30_000),
+          still,
+        ]);
+        await shoot("profile-tidy-effort", "dark");
+        await steps("profile-tidy-instruction", [
+          tap(effort),
+          notSee({ id: "profile-effort-choice" }),
+          scrollTo({ id: "profile-AGENTS.md" }, "DOWN", SETTINGS_SCROLL_MS),
+          still,
+          ...tapUntilShown(
+            { id: "profile-AGENTS.md" },
+            { id: "profile-document" },
+            "Open How it works",
+          ),
+          waitFor({
+            id: "profile-file-name",
+            text: lit("Kept in the bot's workspace as AGENTS.md."),
+          }),
+          see({ id: "profile-document", text: lit("Water the beds at dawn.") }),
+        ]);
+        await shoot("profile-tidy-instruction", "dark");
+      } finally {
         simctlOnce(["ui", env.device, "appearance", "light"]);
       }
     },
