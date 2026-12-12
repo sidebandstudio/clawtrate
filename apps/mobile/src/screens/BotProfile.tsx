@@ -368,7 +368,11 @@ export function BotProfile({
 
   const connection = state.connection;
   const roster = botListStamp(connection, state.discovery);
-  const jobScope = roster && scopeSatisfied(connection.scopes, READ_SCOPE) ? scope : null;
+  // The engine's scopes are its own, not the gateway's: every device it lets in reads.
+  const jobScope =
+    roster && (connection.engine === true || scopeSatisfied(connection.scopes, READ_SCOPE))
+      ? scope
+      : null;
   // The unsent picture belongs to this profile visit. A new socket must still confirm
   // admin access and read the bot list before the editor can send anything.
   const keepEditor =
