@@ -31,7 +31,16 @@ const host = vi.hoisted(() => ({
   /** What the person answers the system's dialog. */
   answer: "granted" as Permission,
   asks: 0,
+  /** While set, what the engine sends waits here, in order, until `release`. */
+  held: null as (() => void)[] | null,
 }));
+
+/** Hands the app what the engine sent while it was held, in order. */
+const release = () => {
+  const held = host.held ?? [];
+  host.held = null;
+  for (const deliver of held) deliver();
+};
 
 vi.mock("react-native", () => ({ Settings: { get: () => undefined, set: () => {} } }));
 vi.mock("../src/host/index.ts", () => {
@@ -55,7 +64,22 @@ vi.mock("../src/host/index.ts", () => {
           host.sent.push(data);
           send(data);
         }) as typeof socket.send;
-        return socket as unknown as WebSocketLike;
+        // The app's handler gets what the engine sends late while `held` is set.
+        return new Proxy(socket, {
+          get: (target, name) => {
+            const value: unknown = Reflect.get(target, name, target);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+          set: (target, name, value: unknown) => {
+            if (name !== "onmessage" || typeof value !== "function")
+              return Reflect.set(target, name, value, target);
+            target.onmessage = (event) => {
+              if (host.held) host.held.push(() => value(event));
+              else value(event);
+            };
+            return true;
+          },
+        }) as unknown as WebSocketLike;
       },
       signer: { loadIdentity: unused, sign: unused },
       randomId: randomUUID,
@@ -190,12 +214,12 @@ const pushCalls = () =>
 /** Long enough for anything the app does unasked to show. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
 
-const NAMES = ["Ada", "Otto", "Pip", "Marlow", "Sorrel"];
+let made = 0;
 
 async function botAndTask(runtime: Runtime) {
   const { botId } = await runtime.send({
     type: "createBot",
-    name: NAMES.shift()!,
+    name: `Ada ${++made}`,
     avatar: null,
     account: null,
     provider: "codex",
@@ -249,6 +273,7 @@ afterEach(async () => {
     permission: "undetermined",
     answer: "granted",
     asks: 0,
+    held: null,
   });
   sender.registered = [];
   sender.pushed = [];
@@ -326,6 +351,7 @@ describe("F-011: notifications on the engine", () => {
 
     host.permission = "denied";
     runtime.away!(true);
+    await vi.waitFor(() => expect(runtime.client.state.connection.status).toBe("disconnected"));
     runtime.away!(false);
     await connected(runtime);
     await vi.waitFor(() =>
@@ -376,7 +402,7 @@ describe("in the background", () => {
     const phone = host.session!.id;
 
     runtime.away!(true);
-    expect(runtime.client.state.connection.status).toBe("disconnected");
+    await vi.waitFor(() => expect(runtime.client.state.connection.status).toBe("disconnected"));
     await vi.waitFor(async () => {
       const listed = (await asOwner((owner) => owner.read("devices.list", {}))) as {
         id: string;
@@ -395,6 +421,113 @@ describe("in the background", () => {
     await connected(runtime);
     expect(host.opened).toHaveLength(opened + 1);
   });
+});
+
+describe("a message sent just before the app goes to the background", () => {
+  /** A paired phone's task, its first run ended, and its device id. */
+  async function ready() {
+    const runtime = await pair();
+    const key = await botAndTask(runtime);
+    await whenState(
+      runtime.client.store,
+      (state) => state.transcripts[key]?.runs[0]?.state === "completed",
+    );
+    return { runtime, key, phone: host.session!.id };
+  }
+
+  /** Sends while the engine's answers are held, and returns once the message has gone. */
+  async function sendHeld(runtime: Runtime, key: string, text: string) {
+    host.held = [];
+    const went = host.sent.length;
+    const sending = runtime.send({
+      type: "sendMessage",
+      key,
+      text,
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await vi.waitFor(() =>
+      expect(host.sent.slice(went).some((data) => data.includes('"message.send"'))).toBe(true),
+    );
+    return { sending };
+  }
+
+  const connectedOnEngine = async (phone: string) => {
+    const listed = (await asOwner((owner) => owner.read("devices.list", {}))) as {
+      id: string;
+      connected: boolean;
+    }[];
+    return listed.find((device) => device.id === phone)?.connected;
+  };
+
+  /** The person's messages with `text` in the task, as the phone holds it. */
+  const sentAs = (runtime: Runtime, key: string, text: string) =>
+    (runtime.client.state.transcripts[key]?.items ?? []).filter(
+      (item) =>
+        item.role === "user" &&
+        item.blocks.some((block) => block.kind === "text" && block.text === text),
+    ).length;
+
+  it("is answered, and its send ends as sent", async () => {
+    const { runtime, key } = await ready();
+    const { sending } = await sendHeld(runtime, key, "And the roses?");
+    runtime.away!(true);
+    await settle();
+    release();
+    await expect(sending).resolves.toEqual(
+      expect.objectContaining({ messageId: expect.any(String) }),
+    );
+    await vi.waitFor(() => expect(sentAs(runtime, key, "And the roses?")).toBe(1));
+  });
+
+  it("keeps the socket open until it is answered, and then closes it", async () => {
+    const { runtime, key, phone } = await ready();
+    const { sending } = await sendHeld(runtime, key, "And the roses?");
+    runtime.away!(true);
+    await settle();
+    expect(runtime.client.state.connection.status).toBe("connected");
+    expect(await connectedOnEngine(phone)).toBe(true);
+    release();
+    await sending;
+    await vi.waitFor(() => expect(runtime.client.state.connection.status).toBe("disconnected"));
+    await vi.waitFor(async () => expect(await connectedOnEngine(phone)).toBe(false));
+  });
+
+  it("is not closed under when the app comes back before the answer", async () => {
+    const { runtime, key } = await ready();
+    const opened = host.opened.length;
+    const { sending } = await sendHeld(runtime, key, "And the roses?");
+    runtime.away!(true);
+    await settle();
+    runtime.away!(false);
+    release();
+    await sending;
+    await settle();
+    expect(runtime.client.state.connection.status).toBe("connected");
+    expect(host.opened).toHaveLength(opened);
+  });
+
+  it("still unanswered when the app has waited its time is sent once when it comes back", async () => {
+    const { AWAY_MS } = await import("../src/runtime.ts");
+    const { runtime, key } = await ready();
+    const { sending } = await sendHeld(runtime, key, "And the roses?");
+    runtime.away!(true);
+    await vi.waitFor(() => expect(runtime.client.state.connection.status).toBe("disconnected"), {
+      timeout: AWAY_MS + 2_000,
+    });
+    // The engine's answer to the socket that closed is lost with it.
+    host.held = null;
+    runtime.away!(false);
+    await expect(sending).resolves.toEqual(
+      expect.objectContaining({ messageId: expect.any(String) }),
+    );
+    await whenState(
+      runtime.client.store,
+      (state) => state.transcripts[key]?.runs[1]?.state === "completed",
+    );
+    await settle();
+    expect(sentAs(runtime, key, "And the roses?")).toBe(1);
+  }, 20_000);
 });
 
 describe("the sender a build names", () => {

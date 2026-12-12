@@ -140,6 +140,12 @@ export async function eraseLocalGateway(
   local.profilePictures.update((saves) => saves.filter((save) => save.gatewayId !== id));
 }
 
+/**
+ * How long the app waits for the engine's answers before it lets go of its socket in the
+ * background: the five seconds Apple's `applicationDidEnterBackground(_:)` has, at most.
+ */
+export const AWAY_MS = 5_000;
+
 let runtime: Runtime | null = null;
 let generation = 0;
 const shownListeners = new Set<() => void>();
@@ -368,16 +374,35 @@ function createRuntime(
   });
   // Only a socket this let go of is opened again: an engine that refused or ended the session stays.
   let suspended = false;
+  /** Stops a close still waiting for what was sent to be answered. */
+  let leaving: (() => void) | null = null;
   const away = (background: boolean) => {
     if (!background) {
+      leaving?.();
       if (suspended) engine!.retry();
       suspended = false;
       return;
     }
-    const { status } = client.state.connection;
-    if (ended || status === "error" || status === "disconnected") return;
-    engine!.suspend();
-    suspended = true;
+    if (leaving || suspended) return;
+    let waits = true;
+    const stop = () => {
+      waits = false;
+      clearTimeout(timer);
+      leaving = null;
+    };
+    const close = () => {
+      if (!waits) return;
+      stop();
+      const { status } = client.state.connection;
+      if (ended || status === "error" || status === "disconnected") return;
+      engine!.pause();
+      suspended = true;
+    };
+    // A message sent just before leaving is answered first. iOS suspends the app shortly after
+    // it goes to the background; what still waits then goes again once when it comes back.
+    const timer = setTimeout(close, AWAY_MS);
+    leaving = stop;
+    void engine!.idle().then(close);
   };
   const shown: Runtime = {
     generation: ++generation,
