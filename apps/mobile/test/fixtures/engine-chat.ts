@@ -79,9 +79,12 @@ class PhoneFiles extends AttachmentStore {
  */
 export interface Held {
   hold(): void;
-  /** Lets every waiting frame go, in order, and stops holding. */
+  /** Lets every waiting frame go, in order, each on a turn of its own, and stops holding. */
   release(): Promise<void>;
-  /** Lets waiting frames go one at a time, until `check` passes; the rest wait. */
+  /**
+   * Lets waiting frames go one at a time, until `check` passes; the rest wait. A frame not yet
+   * come is waited for, a little while, before it fails.
+   */
   releaseUntil(check: () => boolean): Promise<void>;
   rewrite: ((frame: Record<string, unknown>) => void) | null;
 }
@@ -113,20 +116,27 @@ export interface EngineChat {
  */
 async function heldPeer(address: string): Promise<{ me: Peer; held: Held }> {
   const sockets: Peer["sockets"] = [];
+  const cut: Peer["cut"] = { after: null };
   const waiting: Array<() => void> = [];
   let holding = false;
+  const turn = () => new Promise((resolve) => setImmediate(resolve));
   const held: Held = {
     hold: () => void (holding = true),
     async release() {
+      // Frames that come while the waiting ones go wait behind them, so the order holds.
+      for (let go = waiting.shift(); go !== undefined; go = waiting.shift()) {
+        go();
+        await turn();
+      }
       holding = false;
-      for (const go of waiting.splice(0)) go();
       await new Promise((resolve) => setTimeout(resolve, 20));
     },
     async releaseUntil(check) {
       while (!check()) {
-        const go = waiting.shift();
-        if (go === undefined) throw new Error("no frame was held to let go");
-        go();
+        await until(() => waiting.length > 0, 2_000).catch(() => {
+          throw new Error("no frame came to let go");
+        });
+        waiting.shift()!();
         await new Promise((resolve) => setTimeout(resolve, 20));
       }
     },
@@ -147,9 +157,14 @@ async function heldPeer(address: string): Promise<{ me: Peer; held: Held }> {
         held.rewrite?.(frame);
         opened.sent.push(frame);
         send(JSON.stringify(frame));
+        if (cut.after?.(frame)) {
+          cut.after = null;
+          socket.terminate();
+        }
       }) as typeof socket.send;
+      // While held, a close waits behind the messages before it, as they came.
       return handedOver(socket, (deliver, event) => {
-        if (holding && event === "onmessage") waiting.push(deliver);
+        if (holding && (event === "onmessage" || event === "onclose")) waiting.push(deliver);
         else setImmediate(deliver);
       });
     },
@@ -162,7 +177,7 @@ async function heldPeer(address: string): Promise<{ me: Peer; held: Held }> {
     session,
     clock,
     sockets,
-    cut: { after: null },
+    cut,
     apply: (command) => session.apply(command),
   };
   return { me, held };

@@ -881,6 +881,26 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     client.stop();
   });
 
+  it("F-423: a run that only thought draws one Thought line", async () => {
+    const rows = [
+      { role: "user", content: "Read the forecast.", ...meta("u1", 1) },
+      assistant("a1", 2, [
+        { type: "thinking", thinking: "Check the date first." },
+        { type: "text", text: "Rain on Monday." },
+      ]),
+    ];
+    const { client, task } = await opened({ rows: () => rows });
+    try {
+      const drawn = await draw(client, { task });
+      const lines = drawn.renderer.root.findAll(
+        (node) => (node.type as string) === "Text" && textOf(node).startsWith("Thought"),
+      );
+      expect(lines).toHaveLength(1);
+    } finally {
+      client.stop();
+    }
+  });
+
   it("F-423 F-090: the live Thought keeps its gateway duration and exact Raw through history, inside run activity", async () => {
     const text = "Check the forecast date.";
     const reply = "Rain on Monday.";
@@ -941,9 +961,10 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
       expect(isOpen(line())).toBe(true);
       expect(JSON.parse(textOf(one(drawn, "action-raw-block-text")))).toEqual(thought);
       expect(all(drawn, "action-line")).toHaveLength(0);
-      expect(one(drawn, "run-line").props.accessibilityLabel).toBe("Thought for 4s");
-      await press(one(drawn, "run-line"));
-      expect(all(drawn, "thought-line")).toHaveLength(0);
+      // Ended, the run has no line of its own: its Thought line is the only one.
+      expect(all(drawn, "run-line")).toHaveLength(0);
+      await press(line());
+      expect(all(drawn, "thought-text")).toHaveLength(0);
       expect(shownWords(drawn)).not.toContain(text);
     } finally {
       client.stop();
@@ -1029,7 +1050,7 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
       client.openSession(other);
       await settle(() => client.state.transcripts[other]?.status === "ready");
       await drawn.update({ ...both, task: { ...task, key: other, botId: "fern" } });
-      expect(all(drawn, "thought-line")).toHaveLength(0);
+      expect(isOpen(line())).toBe(false);
       expect(shownWords(drawn)).not.toContain(text);
       await drawn.update(both);
       expect(isOpen(line())).toBe(true);

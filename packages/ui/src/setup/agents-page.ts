@@ -1,12 +1,12 @@
 // Opening the engine's first-run page from elsewhere: Settings' row, and a chat's card for a turn
 // its agent couldn't run, which opens it with that agent's row open. The shell takes it. Opened
 // from Providers' Sign in, it goes back to Providers when it closes, and closes by itself once the
-// record shows that agent turn signed in while it is open. Another engine, or none, forgets the way
-// back.
+// record shows that agent turn signed in while it is open. Opened from New bot's Set up, it goes
+// back to New bot when it closes. Another engine, or none, forgets the way back.
 import type { EngineAgent, EngineAgentKind } from "@clawtrate/core";
 
 /** Where it was opened from, when closing it leads back there. */
-export type AgentsPageFrom = "providers";
+export type AgentsPageFrom = "providers" | "new-bot";
 
 /**
  * The page as the shell holds it: its agent's row open, `first` from the welcome. Opened from

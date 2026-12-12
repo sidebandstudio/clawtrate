@@ -2,9 +2,14 @@
 // output, against a real engine in this process with its scripted agent.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { callArgs, CHANGED_WHILE_CHOOSING } from "@clawtrate/core";
 import type { ScriptStep } from "@clawtrate/agents";
-import { BOT_LABEL_MAX_CHARS, REACTION_NOT_ONE } from "@clawtrate/engine/wire";
+import {
+  BOT_LABEL_MAX_CHARS,
+  ITEM_INPUT_MAX_BYTES,
+  REACTION_NOT_ONE,
+} from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
@@ -187,4 +192,91 @@ describe("a step's raw output, on the engine", () => {
         expect(callArgs(read.raw) ?? {}).toEqual(step.args);
     },
   );
+
+  it("F-093: shows the call's input and folder as the agent gave them, sent once (#2420)", async () => {
+    const input = { command: "ls -la", cwd: "/work/otto" };
+    const step = { type: "work", id: "w1", kind: "command", title: "ls -la", input } as const;
+    const work: ScriptStep[] = [
+      { ...step, status: "running" },
+      { ...step, detail: "a.txt", status: "completed" },
+      ...SAY,
+    ];
+    const { e, me, key } = await task(work);
+    const item = await until(me.client, () =>
+      me.client.record(key)?.items.find((each) => each.status === "completed"),
+    );
+    const read = await me.apply({ type: "readStepRaw", key, stepId: `tool:${item.id}` });
+    expect(read).toEqual({
+      status: "available",
+      raw: {
+        source: "history",
+        runId: item.turnId,
+        call: { kind: "command", title: "ls -la", input },
+        result: "a.txt",
+      },
+    });
+    // The program gave it twice; the record and every follower get it once.
+    await e.close();
+    const db = new DatabaseSync(join(e.home, "record.sqlite"));
+    const events = db
+      .prepare("SELECT payload_json FROM events WHERE kind = 'item.changed'")
+      .all()
+      .map((row) => JSON.parse(String(row.payload_json)) as Record<string, unknown>);
+    db.close();
+    expect(events.map((event) => [event.status, event.input])).toEqual([
+      ["running", input],
+      ["completed", undefined],
+    ]);
+  });
+
+  it("F-093: keeps no input for a file change: its paths and contents stay out (#2420)", async () => {
+    const work: ScriptStep[] = [
+      {
+        type: "work",
+        id: "w1",
+        kind: "file_change",
+        title: "a.ts",
+        input: { file_path: "/work/otto/a.ts", content: "export {};" },
+        changes: [{ path: "a.ts", kind: "made" }],
+        status: "completed",
+      },
+      ...SAY,
+    ];
+    const { me, key } = await task(work);
+    const item = await until(me.client, () => me.client.record(key)?.items[0]);
+    const read = await me.apply({ type: "readStepRaw", key, stepId: `tool:${item.id}` });
+    expect(read).toMatchObject({ status: "available", raw: { call: { kind: "file_change" } } });
+    expect(JSON.stringify(read)).not.toContain("/work/otto");
+    expect(JSON.stringify(read)).not.toContain("export {}");
+  });
+
+  it("F-093: says an input too long to keep was cut, and shows the command line (#2420)", async () => {
+    const command = `echo ${"x".repeat(ITEM_INPUT_MAX_BYTES)}`;
+    const work: ScriptStep[] = [
+      {
+        type: "work",
+        id: "w1",
+        kind: "command",
+        title: command,
+        input: { command },
+        status: "completed",
+      },
+      ...SAY,
+    ];
+    const { me, key } = await task(work);
+    const item = await until(me.client, () => me.client.record(key)?.items[0]);
+    const read = await me.apply({ type: "readStepRaw", key, stepId: `tool:${item.id}` });
+    expect(read).toEqual({
+      status: "cut-by-gateway",
+      raw: {
+        source: "history",
+        runId: item.turnId,
+        call: { kind: "command", title: command, arguments: { command } },
+        result: null,
+      },
+      receivedChars: 0,
+      reason:
+        "The engine keeps a call's input up to 64 KB. This call's input was longer, so it isn't here.",
+    });
+  });
 });

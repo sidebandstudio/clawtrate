@@ -180,7 +180,7 @@ pnpm dev-gateway start --instance pictures --with-images --with-message-tool
 
 A development gateway denies the `message` tool. `--with-message-tool` (named instances only) offers it to every bot. No channel is configured, so a `send` that names no channel or target is the gateway's reply in the bot's own task: it stages the media and writes the message as a row of its own in the run, with the picture. Send `#send-picture` to Pip: it sends the trail map from its workspace this way, then says one more line. `pnpm e2e` starts its main instance with it, and `pnpm scenarios` runs its check on the image instance.
 
-A development gateway also denies the `computer` tool. `--with-computer` (named instances only) offers it to every bot and lets the scripted model take images, which the gateway requires before it offers that tool. A bot drives a paired node that declares `computer.act` and `screen.snapshot`. `e2e-packaged/computer/check.ts` pairs this computer's node with a node-only setup code and sends `#computer` to Marlow. With `--hands double` nothing is captured, clicked or typed. On a GitHub-hosted Mac, `computer.yml` runs the same check with the native helper and a test window.
+A development gateway also denies the `computer` tool. `--with-computer` (named instances only) offers it to every bot and lets the scripted model take images, which the gateway requires before it offers that tool. A bot drives a paired node that declares `computer.act` and `screen.snapshot`. `e2e-packaged/computer/check.ts` pairs this computer's node with a node-only setup code and sends `#computer` to Marlow. With `--hands double` nothing is captured, clicked or typed.
 
 ## The T3 Code stand-in
 
