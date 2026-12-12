@@ -1,6 +1,6 @@
 // What touching and holding a message offers on iPhone (F-067's reply, F-243, F-260, F-283), and
 // what each choice shows: Reply and React where the connection writes and the gateway has them,
-// Copy and Select Text always. A reply names one message of the task it is written in; a
+// Reply never on an engine, which keeps no reply's reference, Copy and Select Text always. A reply names one message of the task it is written in; a
 // reaction you chose shows at once and goes back if the gateway refuses it; a line of your
 // message that starts with ">" reads as a block quote, and Add to Chat writes the words it is
 // given that way. The words, the reactions offered and the text a Copy takes are the desktop's
@@ -34,18 +34,20 @@ export const MESSAGE_ACTION_WORDS = {
 export type MessageAction = "reply" | "react" | "copy" | "select";
 
 /**
- * A message's menu, in its order: Reply and React only where the connection writes, React only
- * where the gateway has reactions; Copy and Select Text always, on a connection that only reads
- * too.
+ * A message's menu, in its order: Reply and React only where the connection writes, Reply only
+ * where a reply keeps what it answers, React only where the gateway has reactions; Copy and
+ * Select Text always, on a connection that only reads too.
  */
 export function messageActions(can: {
   writes: boolean;
   reacts: boolean;
+  /** A reply keeps the message it answers: not on an engine, whose messages carry no reference. */
+  replies?: boolean;
   /** It has words to take: a message of files alone has none to copy or select. */
   words?: boolean;
 }): MessageAction[] {
   const actions: MessageAction[] = [];
-  if (can.writes) actions.push("reply");
+  if (can.writes && can.replies !== false) actions.push("reply");
   if (can.writes && can.reacts) actions.push("react");
   if (can.words !== false) actions.push("copy", "select");
   return actions;
