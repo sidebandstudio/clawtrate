@@ -20,7 +20,7 @@ import {
   type ClawtrateState,
   type TaskNameOutcome,
 } from "@clawtrate/core";
-import { createElement, Fragment, useSyncExternalStore } from "react";
+import { createElement, Fragment, useState, useSyncExternalStore } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { grantingGateway, openTask } from "../../../packages/core/test/client-harness.ts";
@@ -323,6 +323,8 @@ type Drawn = {
   drafts: Drafts;
   /** Tasks whose open chat went back to the list. */
   gone: string[];
+  /** Tasks the list beside a chat opened. */
+  opened: string[];
 };
 
 /** Otto's task list, drawn from the client's state; `openKey`'s chat beside it reads its task. */
@@ -339,6 +341,8 @@ async function draw(
     redact?: (text: string) => string;
     /** The list beside a chat, with `openKey` the chat's task, in place of Otto's list. */
     list?: boolean;
+    /** As the open Duo does: the open task gone, its chat closes and Otto's list takes the pane. */
+    closesToTasks?: boolean;
   } = {},
   drafts: Drafts = createDrafts(memoryStorage(), client.store),
 ): Promise<Drawn> {
@@ -366,6 +370,7 @@ async function draw(
     arrangements: createArrangements({ get: () => null, set: () => {} }),
   } as unknown as Runtime;
   const gone: string[] = [];
+  const opened: string[] = [];
   function ChatReads({ state, taskKey }: { state: ClawtrateState; taskKey: string }) {
     const task = state.tasksByBot.otto?.find((each) => each.key === taskKey);
     if (!task) return null;
@@ -382,23 +387,27 @@ async function draw(
     return null;
   }
   function Live() {
+    const [list, setList] = useState(screen.list === true);
     const state = useSyncExternalStore(client.store.subscribe, client.store.get);
     const bot = state.bots.find((each) => each.id === "otto")!;
     return createElement(
       Fragment,
       null,
-      screen.list
+      list
         ? createElement(ConversationList, {
             state,
             seen: {},
             now: Date.now(),
             kept: null,
             selectedKey: screen.openKey ?? null,
-            onOpen: () => {},
+            onOpen: (target: { key: string }) => void opened.push(target.key),
             onSearch: () => {},
             onNewTask: () => {},
             onProfile: () => {},
-            onTaskGone: (key: string) => void gone.push(key),
+            onTaskGone: (key: string) => {
+              gone.push(key);
+              if (screen.closesToTasks && key === screen.openKey) setList(false);
+            },
           })
         : createElement(BotTasks, {
             state,
@@ -430,7 +439,7 @@ async function draw(
     );
   });
   shown.push(renderer);
-  return { renderer, prefix: screen.list ? "pane-task-" : "task-", commands, drafts, gone };
+  return { renderer, prefix: screen.list ? "pane-task-" : "task-", commands, drafts, gone, opened };
 }
 
 function textOf(node: ReactTestInstance | string): string {
@@ -1111,6 +1120,36 @@ describe("swiping a task, and holding one beside a chat (F-696)", () => {
     expect(drawn.gone).toEqual([DISK]);
     await settle(() => all(drawn, "task-notice-restore").length === 1);
     expect(notice(drawn)).toBe("Archived Disk space.");
+  });
+
+  it("F-696: beside a chat, a tap on the open task's swiped row closes the swipe and opens nothing", async () => {
+    const { client } = await phone();
+    const drawn = await draw(client, { list: true, openKey: DISK });
+    await swipeLeft(drawn, DISK);
+    expect(all(drawn, `swipe-archive-${DISK}`)).toHaveLength(1);
+    await press(row(drawn, DISK));
+    expect(all(drawn, `swipe-archive-${DISK}`)).toHaveLength(0);
+    expect(drawn.opened).toEqual([]);
+  });
+
+  it("F-696: on the open Duo, Stop and archive on the open task closes its chat, and the bot's list shown in its place keeps the line, whose Restore brings the task back", async () => {
+    const { client, gateway } = await phone([{ ...DISK_ROW, hasActiveRun: true }, BACKUPS_ROW]);
+    const drawn = await draw(client, { list: true, openKey: DISK, closesToTasks: true });
+    await swipeLeft(drawn, DISK);
+    await press(one(drawn, `swipe-archive-${DISK}`));
+    await answer("Stop and archive");
+    // The list beside the chat went with the chat: Otto's own list is drawn now.
+    await settle(() => all(drawn, `task-${BACKUPS}`).length === 1);
+    expect(all(drawn, "conversation-list")).toHaveLength(0);
+    expect(drawn.gone).toEqual([DISK]);
+    await settle(() => all(drawn, "task-notice-restore").length === 1);
+    await press(one(drawn, "task-notice-restore"));
+    await settle(() => all(drawn, `task-${DISK}`).length === 1);
+    expect(gateway.calls("sessions.patch").at(-1)).toEqual({
+      key: DISK,
+      archived: false,
+      expectedSessionId: "s-disk",
+    });
   });
 });
 

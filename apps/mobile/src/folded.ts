@@ -37,3 +37,11 @@ export function toggleFolded(
   store.set(FOLDED_KEY, JSON.stringify(after));
   return after;
 }
+
+/** Lets go of what is kept for a gateway this phone forgets. */
+export function forgetFolded(store: ReadsStore, gatewayId: string): void {
+  const all = loadFolded(store);
+  if (!(gatewayId in all)) return;
+  const { [gatewayId]: _, ...rest } = all;
+  store.set(FOLDED_KEY, JSON.stringify(rest));
+}

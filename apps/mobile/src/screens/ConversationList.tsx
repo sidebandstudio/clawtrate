@@ -7,6 +7,8 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ReactElement,
+  type Ref,
 } from "react";
 import {
   FlatList,
@@ -15,7 +17,7 @@ import {
   useWindowDimensions,
   View,
   type FlatListProps,
-  type ListRenderItem,
+  type ListRenderItemInfo,
 } from "react-native";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
@@ -72,7 +74,8 @@ const ConversationCell = memo(function ConversationCell({
   /** A bot's row after another bot's group: a hairline sets the groups apart. */
   divided: boolean;
   onOpen: OpenConversation;
-  onFold?: (botId: string) => void;
+  /** Absent until the gateway names itself: no chevron. */
+  onFold?: ((botId: string) => void) | undefined;
   /** A task's row: its touch and hold, and VoiceOver's actions. */
   held?: HeldRow;
   swipe?: Swipe | null;
@@ -109,11 +112,9 @@ const ConversationCell = memo(function ConversationCell({
       accessibilityLabel={redact(item.nested ? `${item.spoken}, ${item.bot.name}` : item.spoken)}
       accessibilityState={{ selected: item.selected }}
       {...held}
-      onPress={() => {
-        if (!item.selected) onOpen({ botId: item.bot.id, key: item.key });
-      }}
+      onPress={() => onOpen({ botId: item.bot.id, key: item.key })}
       style={({ pressed }) => ({
-        flex: item.nested || item.fold ? 1 : undefined,
+        flex: item.nested || (item.fold && onFold) ? 1 : undefined,
         minHeight: item.nested ? TOUCH.taskRow : TOUCH.row,
         flexDirection: "row",
         alignItems: stack ? "flex-start" : "center",
@@ -181,32 +182,33 @@ const ConversationCell = memo(function ConversationCell({
         )}
       </View>
     );
-  const bot = item.fold ? (
-    <View style={{ flexDirection: "row", alignItems: "center" }}>
-      {row}
-      <Pressable
-        testID={`pane-fold-${redact(item.bot.id)}`}
-        accessibilityRole="button"
-        accessibilityLabel={redact(`${item.bot.name}'s tasks`)}
-        accessibilityState={{ expanded: item.fold === "open" }}
-        onPress={() => onFold?.(item.bot.id)}
-        style={({ pressed }) => ({
-          width: TOUCH.taskRow,
-          minHeight: TOUCH.row,
-          alignItems: "center",
-          justifyContent: "center",
-          borderRadius: S["radius-sm"],
-          backgroundColor: pressed ? c["bg-hover"] : "transparent",
-        })}
-      >
-        <View style={{ transform: [{ rotate: item.fold === "open" ? "90deg" : "0deg" }] }}>
-          <ChevronIcon size={12} color={c["text-faint"]} />
-        </View>
-      </Pressable>
-    </View>
-  ) : (
-    row
-  );
+  const bot =
+    item.fold && onFold ? (
+      <View style={{ flexDirection: "row", alignItems: "center" }}>
+        {row}
+        <Pressable
+          testID={`pane-fold-${redact(item.bot.id)}`}
+          accessibilityRole="button"
+          accessibilityLabel={redact(`${item.bot.name}'s tasks`)}
+          accessibilityState={{ expanded: item.fold === "open" }}
+          onPress={() => onFold(item.bot.id)}
+          style={({ pressed }) => ({
+            width: TOUCH.taskRow,
+            minHeight: TOUCH.row,
+            alignItems: "center",
+            justifyContent: "center",
+            borderRadius: S["radius-sm"],
+            backgroundColor: pressed ? c["bg-hover"] : "transparent",
+          })}
+        >
+          <View style={{ transform: [{ rotate: item.fold === "open" ? "90deg" : "0deg" }] }}>
+            <ChevronIcon size={12} color={c["text-faint"]} />
+          </View>
+        </Pressable>
+      </View>
+    ) : (
+      row
+    );
   return divided ? (
     <View
       style={{
@@ -228,7 +230,7 @@ function TaskCell({
   item,
   task,
   stack,
-  hosts,
+  actions,
   swiped,
   onSwiped,
   onOpen,
@@ -236,12 +238,11 @@ function TaskCell({
   item: ConversationRow;
   task: Task | undefined;
   stack: boolean;
-  hosts: Store<ReadonlyMap<string, TaskActions>>;
+  actions: TaskActions | undefined;
   swiped: boolean;
   onSwiped: (key: string | null) => void;
   onOpen: OpenConversation;
 }) {
-  const actions = useSyncExternalStore(hosts.subscribe, () => hosts.get().get(item.bot.id));
   return (
     <ConversationCell
       item={item}
@@ -287,6 +288,28 @@ function BotTaskHost({
       {actions.notice}
       {actions.sheet}
     </>
+  );
+}
+
+/**
+ * The list, drawn again when a bot's task actions change. It holds the one subscription for every
+ * row, whatever the number of rows, and its drawing never draws the hosts that change them.
+ */
+function HostedList({
+  hosts,
+  renderRow,
+  ...props
+}: Omit<FlatListProps<ListRow>, "renderItem"> & {
+  ref?: Ref<FlatList<ListRow>>;
+  hosts: Store<ReadonlyMap<string, TaskActions>>;
+  renderRow: (
+    info: ListRenderItemInfo<ListRow>,
+    actions: ReadonlyMap<string, TaskActions>,
+  ) => ReactElement;
+}) {
+  const actions = useSyncExternalStore(hosts.subscribe, hosts.get);
+  return (
+    <FlatList {...props} extraData={actions} renderItem={(info) => renderRow(info, actions)} />
   );
 }
 
@@ -363,12 +386,18 @@ export function ConversationList({
   const actions = useBotActions({ state, kept, onNewTask, onProfile });
   const model = homeArrangement(state, kept, actions.arrangement);
   // Folded by hand, kept on this phone for the gateway's bots.
+  // Until the gateway names itself there is nothing to keep them under: nothing folds.
   const settings = sample?.readsStore ?? READS_STORE;
-  const gatewayId = state.connection.gatewayId ?? "";
+  const gatewayId = state.connection.gatewayId;
   const [folds, setFolds] = useState(() => loadFolded(settings));
-  const folded = useMemo(() => new Set(folds[gatewayId]), [folds, gatewayId]);
+  const folded = useMemo(
+    () => new Set(gatewayId === null ? [] : folds[gatewayId]),
+    [folds, gatewayId],
+  );
   const toggleFold = useCallback(
-    (botId: string) => setFolds(toggleFolded(settings, folds, gatewayId, botId)),
+    (botId: string) => {
+      if (gatewayId !== null) setFolds(toggleFolded(settings, folds, gatewayId, botId));
+    },
     [settings, folds, gatewayId],
   );
   const [rowsFor] = useState(createConversationRows);
@@ -383,9 +412,13 @@ export function ConversationList({
   // The task row swiped open: one at a time, closed by a scroll or a tap on any row.
   const [swiped, setSwiped] = useState<string | null>(null);
   if (swiped !== null && !rows.some((row) => row.key === swiped)) setSwiped(null);
+  // A tap closes a row swiped open, and opens nothing; the open chat's row opens nothing either.
   const open = useCallback<OpenConversation>(
-    (target) => (swiped !== null ? setSwiped(null) : onOpen(target)),
-    [swiped, onOpen, setSwiped],
+    (target) => {
+      if (swiped !== null) setSwiped(null);
+      else if (target.key !== selectedKey) onOpen(target);
+    },
+    [swiped, onOpen, setSwiped, selectedKey],
   );
   // Show fewer takes away the rows between the bot and the press. A bot scrolled out of view comes
   // back to the top, so the person isn't left among another bot's tasks.
@@ -408,8 +441,8 @@ export function ConversationList({
     },
     [rows, showAll],
   );
-  const renderItem = useCallback<ListRenderItem<ListRow>>(
-    ({ item, index }) =>
+  const renderRow = useCallback(
+    ({ item, index }: ListRenderItemInfo<ListRow>, actions: ReadonlyMap<string, TaskActions>) =>
       "count" in item ? (
         <MoreCell item={item} onToggle={toggleShowAll} />
       ) : item.nested ? (
@@ -417,7 +450,7 @@ export function ConversationList({
           item={item}
           task={state.tasksByBot[item.bot.id]?.find((task) => task.key === item.key)}
           stack={stack}
-          hosts={hosts}
+          actions={actions.get(item.bot.id)}
           swiped={swiped === item.key}
           onSwiped={setSwiped}
           onOpen={open}
@@ -428,10 +461,10 @@ export function ConversationList({
           stack={stack}
           divided={index > 0}
           onOpen={open}
-          onFold={toggleFold}
+          onFold={gatewayId === null ? undefined : toggleFold}
         />
       ),
-    [open, stack, toggleShowAll, toggleFold, state.tasksByBot, hosts, swiped, setSwiped],
+    [open, stack, toggleShowAll, toggleFold, gatewayId, state.tasksByBot, swiped, setSwiped],
   );
   return (
     <ScreenFrame rail pane="list" style={{ flex: 1, backgroundColor: c.bg }}>
@@ -453,14 +486,15 @@ export function ConversationList({
           </RoundButton>
         )}
       </View>
-      <FlatList
+      <HostedList
         ref={list}
+        hosts={hosts}
         testID="conversation-list"
         accessibilityLabel="Conversations"
         data={rows}
         keyExtractor={(row) => row.key}
         contentContainerStyle={{ paddingHorizontal: S["space-2"], paddingBottom: S["space-3"] }}
-        renderItem={renderItem}
+        renderRow={renderRow}
         onViewableItemsChanged={onViewableItemsChanged}
         onScroll={() => hosts.get().forEach((actions) => actions.scrolled())}
         scrollEventThrottle={100}

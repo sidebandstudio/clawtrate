@@ -120,6 +120,12 @@ type NameRequests = ReadonlyMap<string, NameRequest>;
 // A list can close before an answer. Its result stays here until that list shows it.
 const namingByClient = new WeakMap<PhoneClient, Store<NameRequests>>();
 
+/** A line with Restore that a list left behind, for the next list of the bot's tasks. */
+type Handed = { botId: string; at: GatewayStamp; notice: Notice; until: number };
+// The open task archived from the list beside a chat closes its chat, and that list with it: its
+// line goes to the bot's task list shown next on the same gateway, until the line's time is up.
+const handedByClient = new WeakMap<PhoneClient, readonly Handed[]>();
+
 function taskNameRequests(client: PhoneClient): Store<NameRequests> {
   const existing = namingByClient.get(client);
   if (existing) return existing;
@@ -200,6 +206,30 @@ export function useTaskActions({
   const scrolls = useRef(0);
   const heldAt = useRef<number | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
+  // The line with Restore this list shows, left to the next list if this one goes first.
+  const handing = useRef<Handed | null>(null);
+  // A line another list of this bot's tasks left on this gateway shows here; this list's own goes
+  // to the next one when this list goes first. React ends a list that goes before it starts the
+  // one that takes its place.
+  useEffect(() => {
+    const handed = (handedByClient.get(client) ?? []).filter((each) => each.until > Date.now());
+    const mine = handed.find((each) => each.botId === bot.id && sameStamp(each.at, opened));
+    handedByClient.set(
+      client,
+      handed.filter((each) => each !== mine),
+    );
+    if (mine) {
+      handing.current = mine;
+      // Only once the list it came from has ended can the line be taken: an effect's work.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setNotice(mine.notice);
+    }
+    return () => {
+      const left = handing.current;
+      if (left && left.until > Date.now())
+        handedByClient.set(client, [...(handedByClient.get(client) ?? []), left]);
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [renames, setRenames] = useState<Renaming[]>([]);
   const [renaming, setRenaming] = useState<{
     task: Task;
@@ -438,7 +468,7 @@ export function useTaskActions({
       if (stoppedRun) say(TASK_SAID.archived(task.title));
       // The line offers the way back. The gateway's archive ends anything running in the task: a
       // run that had just started is said there.
-      tell({
+      const line: Notice = {
         text: stoppedRun ? TASK_SAID.stoppedByArchive : TASK_SAID.archived(task.title),
         tone: "info",
         restore: {
@@ -446,7 +476,14 @@ export function useTaskActions({
           held: { ...held, archived: true },
           at,
         },
-      });
+      };
+      tell(line);
+      handing.current = {
+        botId: bot.id,
+        at,
+        notice: { ...line, text: redact(line.text) },
+        until: Date.now() + NOTICE_MS,
+      };
       await afterRemoval(held, at, null);
     };
     // The question says the task is working: its answer acts only while the list says so too.
@@ -496,6 +533,7 @@ export function useTaskActions({
     void run(TASK_FAILED.restore(task.title), async () => {
       await send({ type: "restoreTask", key: task.key, stamp: at });
       goneFromArchive(task);
+      if (handing.current?.notice.restore?.task.key === task.key) handing.current = null;
       if (mounted.current) setNotice((was) => (was?.restore?.task.key === task.key ? null : was));
       say(TASK_SAID.restored(task.title));
     });
@@ -672,7 +710,10 @@ export function useTaskActions({
       <TaskNotice
         notice={notice}
         onRestore={({ task, held, at }) => restore(task, held, at, true)}
-        onDismiss={() => setNotice(null)}
+        onDismiss={() => {
+          handing.current = null;
+          setNotice(null);
+        }}
       />
     ),
     sheet: renaming && (

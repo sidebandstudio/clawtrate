@@ -13,6 +13,7 @@ import { useCallback, useEffect, useState } from "react";
 import { markSeen, type SeenMap } from "../../../packages/ui/src/unread.ts";
 import { unreadSeenOnPhone } from "./lists.ts";
 import { gatewayOwnsUnread } from "./presentation/access.ts";
+import { forgetFolded } from "./folded.ts";
 
 /** Where the reads are kept on this device. */
 export const READS_KEY = "clawtrate.reads";
@@ -122,6 +123,8 @@ export function createReadsForget(store: ReadsStore): ReadsForget {
   return {
     forget: (gatewayId) => {
       store.set(READS_KEY, JSON.stringify(withoutGateway(loadReads(store, true), gatewayId)));
+      // The bots folded in the list beside a chat are kept in the same settings, by gateway.
+      forgetFolded(store, gatewayId);
       for (const listener of listeners) listener(gatewayId);
     },
     subscribe: (listener) => {

@@ -6,15 +6,7 @@
 // Each title starts with the parity rows it proves on iOS.
 
 import { randomBytes } from "node:crypto";
-import {
-  copyFileSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -5434,7 +5426,7 @@ describe("the iOS app", () => {
       // The line goes after the desktop's eight seconds, sooner than a picture in each appearance
       // or the end of a flow takes: it is drawn in dark from within the flow, and the task comes
       // back from the Archived group.
-      const shots = process.env.CLAWTRATE_IOS_SHOTS;
+      const shots = await shoot();
       if (shots) simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
         await steps("engine-task-archived", [
@@ -5451,7 +5443,7 @@ describe("the iOS app", () => {
             file.endsWith("archived-line.png"),
           );
           if (!taken) throw new Error(`No picture of the archive's line in ${flow}.`);
-          copyFileSync(join(flow, taken), join(shots, "engine-task-archived-dark.png"));
+          await shoot("engine-task-archived", "dark", join(flow, taken));
         }
       } finally {
         if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);

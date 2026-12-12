@@ -339,6 +339,8 @@ async function draw(
   engine = false,
   list = false,
   selectedKey: string | null = null,
+  /** Drawn while the gateway has yet to say which it is. */
+  unnamed = false,
 ): Promise<Drawn> {
   const session = createBridgeSession(client);
   const commands: BridgeCommand[] = [];
@@ -359,9 +361,17 @@ async function draw(
   const profiles: string[] = [];
   function Live() {
     const live = useSyncExternalStore(client.store.subscribe, client.store.get);
-    const state = engine
-      ? { ...live, connection: { ...live.connection, engine: true as const } }
-      : live;
+    const state =
+      engine || unnamed
+        ? {
+            ...live,
+            connection: {
+              ...live.connection,
+              ...(engine ? { engine: true as const } : {}),
+              ...(unnamed ? { gatewayId: null } : {}),
+            },
+          }
+        : live;
     if (list)
       return createElement(ConversationList, {
         state,
@@ -854,6 +864,20 @@ describe("folding a bot's tasks in the list beside a chat (F-695)", () => {
     expect(has(drawn, `pane-task-${OTTO_TASK}`)).toBe(false);
     expect(has(drawn, "pane-task-agent:otto:more-0")).toBe(false);
     expect(has(drawn, "pane-more-otto")).toBe(false);
+  });
+
+  it("F-695: until the gateway says which it is, no bot offers a chevron, so no fold is kept under no gateway", async () => {
+    const { client } = await phone({ ottoTasks: 4 });
+    const drawn = await draw(client, undefined, null, false, true, null, true);
+    expect(has(drawn, "pane-fold-otto")).toBe(false);
+    expect(has(drawn, `pane-task-${OTTO_TASK}`)).toBe(true);
+  });
+
+  it("F-695: Show all on a bot with more tasks than a store holds listeners draws every one", async () => {
+    const { client } = await phone({ ottoTasks: 40 });
+    const drawn = await draw(client, undefined, null, false, true);
+    await press(one(drawn, "pane-more-otto"));
+    expect(has(drawn, "pane-task-agent:otto:more-39")).toBe(true);
   });
 });
 
