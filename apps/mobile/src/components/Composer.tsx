@@ -208,7 +208,8 @@ export function Composer({
   outside,
   replyPreview,
   fieldLines,
-  notice: keptNotice,
+  notice: kept = null,
+  onNotice,
   onSent,
   onCreated,
   onStarted,
@@ -251,10 +252,11 @@ export function Composer({
   /** How many draft lines can fit before the field itself should scroll. */
   fieldLines?: number | undefined;
   /**
-   * The notice, held by the screen: it outlives the composer while the connection is down, when a
-   * lost answer ends.
+   * The notice as the screen keeps it (`onNotice`): it outlives the composer while the connection
+   * is down, when a lost answer ends.
    */
-  notice?: [ComposerNotice | null, (notice: ComposerNotice | null) => void];
+  notice?: ComposerNotice | null;
+  onNotice?: (notice: ComposerNotice | null) => void;
 }) {
   const { client, send, redact, readOn, drafts, attached, sample } = useRuntime();
   const links = useContext(ThreadLinksContext);
@@ -276,8 +278,8 @@ export function Composer({
   const chipShown = visibleChip && scrubbedRow(visibleChip, redact);
   const setText = (next: string) => drafts.set(draftKey, next);
   const [focused, setFocused] = useState(false);
-  const ownNotice = useState<ComposerNotice | null>(null);
-  const [notice, setNotice] = keptNotice ?? ownNotice;
+  const [notice, setNotice] = useState(kept);
+  useEffect(() => onNotice?.(notice), [onNotice, notice]);
   // One send at a time: while one is handed over, another press does nothing.
   const sending = useRef(false);
   // A Send pressed while it waits (`wait`): where, and the words and files it was pressed for.
@@ -785,7 +787,10 @@ export function Composer({
       // Sent, and no answer came: the new task may hold it, so it isn't given back to go twice.
       if (unansweredSend(error)) {
         held.release();
-        setNotice(unconfirmedNewTask(error, bot.name));
+        const unconfirmed = unconfirmedNewTask(error, bot.name);
+        // It ends while the connection is down, and this composer with it.
+        onNotice?.(unconfirmed);
+        setNotice(unconfirmed);
       }
       // Not asked of the gateway: back first in the field. Refused, they already are.
       else if (!held.tracked()) {
@@ -837,7 +842,7 @@ export function Composer({
     };
     settle();
     return client.store.subscribe(settle);
-  }, [checking, client, send, redact, onStarted, setNotice]);
+  }, [checking, client, send, redact, onStarted]);
 
   // The send menu (conversation.md, section 15): a task's alone, since a new task's first message
   // is what makes it. Its sheet is this composer's own, and goes with it.

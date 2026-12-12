@@ -912,7 +912,7 @@ export function Chat({
   const writes = canWrite(state.connection);
   const hasComposer = writes || runtime.sample !== undefined;
   // The composer's notice, kept while it is gone with the connection.
-  const composerNotice = useState<ComposerNotice | null>(null);
+  const [composerNotice, keepComposerNotice] = useState<ComposerNotice | null>(null);
   // A touch on the chat above the composer closes its "/" or "@" menu.
   const outside = useOutside();
   const [startAtEnd] = useState(() => opensAtLatest(at, arrive));
@@ -2150,6 +2150,7 @@ export function Chat({
             }
             fieldLines={tightChat ? 1 : undefined}
             notice={composerNotice}
+            onNotice={keepComposerNotice}
             onStarted={(replied) => replied && actions.clearReply(replied)}
             onSent={(replied, messageId, chosen) => {
               toEnd();
