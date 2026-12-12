@@ -1,0 +1,96 @@
+// Export and import on the engine (docs/parity.md F-049, F-265): a bot exported from its settings
+// as the browser's download, the file read back; then that file imported on a second engine of
+// this check's own, after its review, each setting read back from that engine's `bot.json` and
+// the bot's own files there.
+
+import { readFileSync } from "node:fs";
+import { expect, test } from "@playwright/test";
+import { botFile, botNamed, keptBot } from "./bot-folder.ts";
+import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
+import { PNG, seedFullBot } from "./seed.ts";
+
+const URL = process.env.CLAWTRATE_E2E_URL!;
+const AGENTS = "# Vetch\n\nKeep the garden notes short.\n";
+const JOB = "Keeps the garden notes and says when to water.";
+
+test("F-049 F-265: a bot exported to a file holding exactly what it showed is imported on another engine", async ({
+  page,
+}) => {
+  const botId = await seedFullBot(URL, "Vetch", { label: "Garden", job: JOB, agents: AGENTS });
+  await page.goto(URL);
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: /^Vetch\b/ })
+    .click();
+  const pane = page.getByTestId("work-panel");
+  if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
+  await pane.getByRole("tab", { name: "Settings" }).click();
+  await pane.getByRole("button", { name: "Export…", exact: true }).click();
+  const dialog = page.getByTestId("export-bot");
+  await expect(dialog.getByTestId("export-facts")).toContainText("codex/gpt-5");
+  await dialog.getByRole("checkbox", { name: /How it works/ }).check();
+  await dialog.getByRole("checkbox", { name: /Personality/ }).check();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    dialog.getByTestId("export-save").click(),
+  ]);
+  expect(download.suggestedFilename()).toBe("vetch.clawtrate-bot.json");
+  const file = readFileSync(await download.path(), "utf8");
+  const exported = JSON.parse(file);
+  expect(exported.format).toBe("clawtrate.bot");
+  expect(exported.bot).toEqual({
+    name: "Vetch",
+    label: "Garden",
+    picture: PNG,
+    model: "codex/gpt-5",
+    effort: "high",
+    job: JOB,
+    instructions: { "AGENTS.md": AGENTS, "SOUL.md": `${JOB}\n` },
+  });
+  expect(botFile(botId, "AGENTS.md")).toBe(AGENTS);
+
+  // A second engine, of this check's own, takes the file.
+  const record = engineRecord();
+  try {
+    const host = await startEngineHost(record, process.env.CLAWTRATE_E2E_STATIC!);
+    await page.goto(host.url);
+    await expect(page.getByTestId("plus")).toBeVisible();
+    await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
+    await page
+      .getByRole("menu", { name: "New" })
+      .getByRole("menuitem", { name: "Import a bot file…" })
+      .click();
+    const review = page.getByTestId("import-bot");
+    await review.getByTestId("import-input").setInputFiles({
+      name: "vetch.clawtrate-bot.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(file),
+    });
+    await expect(review.getByRole("heading", { name: "Add Vetch?" })).toBeVisible();
+    // Nothing was made by reading it.
+    expect(botNamed("Vetch", record.run)).toBeNull();
+    await expect(review.getByTestId("import-add")).toBeEnabled();
+    await review.getByTestId("import-add").click();
+    await expect(
+      page.getByTestId("bot-list").getByRole("button", { name: /^Vetch\b/ }),
+    ).toBeVisible();
+
+    const madeId = botNamed("Vetch", record.run);
+    expect(madeId).not.toBeNull();
+    // The engine takes a file's model and effort only as its own agents list them: the web
+    // host's scripted agents list none, so the bot runs on the agent's default, with no effort.
+    const made = keptBot(madeId!, record.run)!;
+    expect(made).toMatchObject({
+      name: "Vetch",
+      label: "Garden",
+      agent: "codex",
+      model: null,
+      effort: null,
+    });
+    expect(made.picture).toEqual(keptBot(botId)!.picture);
+    expect(botFile(madeId!, "AGENTS.md", record.run)).toBe(AGENTS);
+    expect(botFile(madeId!, "SOUL.md", record.run)).toBe(`${JOB}\n`);
+  } finally {
+    cleanUpEngine(record);
+  }
+});
