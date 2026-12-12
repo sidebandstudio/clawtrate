@@ -82,6 +82,13 @@ const said = (transcript: Transcript | undefined, text: string) =>
       item.role === "user" && item.blocks[0]?.kind === "text" && item.blocks[0].text === text,
   ) ?? [];
 
+/** Every copy of these words a person can see in the task: in the chat, or in its outbox. */
+const copies = (me: Peer, key: string, text: string) => {
+  const transcript = me.client.state.transcripts[key];
+  const rows = transcript?.outbox.filter((message) => message.text === text) ?? [];
+  return said(transcript, text).length + rows.length;
+};
+
 /** The engine's answers to commands and its task events wait until let through. */
 const holdAnswers = (me: Peer) => {
   me.hold.when = (frame) => frame.t === "result" || frame.t === "task.events";
@@ -187,7 +194,7 @@ describe("a message on its way", () => {
     expect(rows.map((item) => item.id)).toEqual([messageId]);
   });
 
-  it("F-081: across a reconnect whose snapshot holds it, is replaced once its answer names it", async () => {
+  it("F-081: across a reconnect whose snapshot holds it, is that message at once, one copy", async () => {
     let snapshot = false;
     const { me, key } = await idle({
       // Read again whole, as the engine may answer a follow after a long drop.
@@ -208,16 +215,17 @@ describe("a message on its way", () => {
     me.sockets.at(-1)!.socket.terminate();
     await until(me.client, (state) => state.connection.status === "reconnecting");
     me.clock.advance(RETRY_FIRST_MS);
+    // The snapshot's message names the command that sent it: one copy, its answer still due.
     await until(me.client, (state) => said(state.transcripts[key], "Next").length === 1);
     await answerHeld(me);
-    // Its words alone never match it: it waits for its answer.
-    expect(going(me.client.state.transcripts[key])).toHaveLength(1);
+    expect(copies(me, key, "Next")).toBe(1);
 
     me.hold.when = null;
     deliver(me, "result");
     const { messageId } = await sending;
     const rows = await settled(me, key, "Next");
     expect(rows.map((item) => item.id)).toEqual([messageId]);
+    expect(copies(me, key, "Next")).toBe(1);
     const again = me.sockets.at(-1)!.sent;
     expect(
       again.find((frame) => frame.t === "follow" && frame.stream === "task"),
@@ -226,6 +234,55 @@ describe("a message on its way", () => {
     expect(again.filter((frame) => frame.kind === "message.send").map((frame) => frame.id)).toEqual(
       [sentId],
     );
+  });
+
+  it("F-081: read whole after its retry's answer is lost too, is one copy on every connection, sent no third time", async () => {
+    let whole = false;
+    const { me, key } = await idle({
+      rewrite: (frame) => {
+        if (whole && frame.t === "follow" && frame.stream === "task") delete frame.after;
+      },
+    });
+    holdAnswers(me);
+    const sending = sendText(me, key, "Next");
+    const lost = sending.then(
+      () => null,
+      (error: unknown) => error,
+    );
+    await until(me.client, (state) => going(state.transcripts[key]).length === 1);
+    await answerHeld(me);
+    expect(copies(me, key, "Next")).toBe(1);
+
+    // Second connection: the task read whole, and the same id's answer lost again.
+    me.hold.frames = [];
+    me.hold.when = (frame) => frame.t === "result";
+    whole = true;
+    me.sockets.at(-1)!.socket.terminate();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    me.clock.advance(RETRY_FIRST_MS);
+    await until(me.client, (state) => said(state.transcripts[key], "Next").length === 1);
+    await answerHeld(me);
+    expect(copies(me, key, "Next")).toBe(1);
+    me.hold.frames = [];
+    me.sockets.at(-1)!.socket.terminate();
+    const error = await lost;
+    expect(error).toBeInstanceOf(OutcomeUnknownError);
+    expect(unansweredSend(error)).toBe(true);
+    expect(copies(me, key, "Next")).toBe(1);
+
+    // Third connection: read whole again, held, then let through.
+    me.hold.when = (frame) => frame.t === "task.snapshot" && frame.taskId === key;
+    me.clock.advance(2 * RETRY_FIRST_MS);
+    await vi.waitFor(() =>
+      expect(me.hold.frames.some((each) => each.frame.t === "task.snapshot")).toBe(true),
+    );
+    me.hold.when = null;
+    deliver(me, "task.snapshot");
+    await until(me.client, (state) => state.transcripts[key]?.status === "ready");
+    expect(copies(me, key, "Next")).toBe(1);
+    expect(going(me.client.state.transcripts[key])).toEqual([]);
+    expect(me.sockets).toHaveLength(3);
+    expect(me.sockets[2]!.sent.some((frame) => frame.kind === "message.send")).toBe(false);
   });
 
   it("F-081: the same words sent twice are two rows, each replaced by its own command's message", async () => {

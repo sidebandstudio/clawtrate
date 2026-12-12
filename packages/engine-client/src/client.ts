@@ -250,24 +250,29 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       ...(connection.computer && { runsOn: connection.computer }),
     });
   };
-  /** Messages on their way that the record now holds, gone; whether there were any. */
-  const arrived = (taskId: string, record: TaskRecord, commands?: ReadonlySet<string>) => {
+  /**
+   * Messages on their way that the record now holds, gone; whether there were any. The record's
+   * message is theirs by the command that sent it, however it came (an event, a snapshot, a
+   * page read), or by the id their answer made.
+   */
+  const arrived = (taskId: string, record: TaskRecord) => {
     let any = false;
     for (const [id, each] of sendings) {
       if (each.taskId !== taskId) continue;
       const { went, messageId } = each;
-      const made =
-        messageId !== null && record.messages.some((message) => message.id === messageId);
-      if (!made && (went.id === null || commands?.has(went.id) !== true)) continue;
+      const made = record.messages.some(
+        (message) =>
+          message.id === messageId || (went.id !== null && message.commandId === went.id),
+      );
+      if (!made) continue;
       sendings.delete(id);
       each.arrived = true;
       any = true;
     }
     return any;
   };
-  /** `commands`: those whose `message.sent` the record now holds. */
-  const setRecord = (taskId: string, record: TaskRecord, commands?: ReadonlySet<string>) => {
-    if (!arrived(taskId, record, commands) && records.get(taskId) === record) return;
+  const setRecord = (taskId: string, record: TaskRecord) => {
+    if (!arrived(taskId, record) && records.get(taskId) === record) return;
     records.set(taskId, record);
     show(taskId);
   };
@@ -362,9 +367,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         const held = records.get(frame.taskId);
         if (held === undefined || !follows.has(frame.taskId)) return;
         const fold = () =>
-          frame.t === "task.live"
-            ? setRecord(frame.taskId, applyLive(held, frame))
-            : setRecord(frame.taskId, applyEvents(held, frame.events), sentBy(frame.events));
+          setRecord(
+            frame.taskId,
+            frame.t === "task.live" ? applyLive(held, frame) : applyEvents(held, frame.events),
+          );
         if (catchUp) fold();
         else asNews(fold);
         return;
@@ -382,13 +388,6 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       }
     }
   };
-
-  /** The commands whose message each `message.sent` of these events is. */
-  function sentBy(events: readonly { kind: string; commandId: string }[]): Set<string> {
-    return new Set(
-      events.filter((each) => each.kind === "message.sent").map((each) => each.commandId),
-    );
-  }
 
   /** One follow of the task answered; false when none was waiting. */
   function answered(taskId: string): boolean {
