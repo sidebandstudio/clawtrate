@@ -289,18 +289,49 @@ function reactionsOf(record: TaskRecord): Record<string, MessageReaction[]> {
 }
 
 /**
+ * The record with its messages in the order the conversation draws them (#2485): the record's,
+ * except that a turn's own message (its reply, or a steer into it) that the record holds after the
+ * message starting a later turn, such as a routine's queued behind it, moves up to just before that
+ * message, so each turn's rows stay with it, in their order. A message no turn owns, or whose turn's
+ * own message the record doesn't hold, stays where the record puts it.
+ */
+function inTurnOrder(record: TaskRecord): TaskRecord {
+  const ordinal = new Map(record.messages.map((message) => [message.id, message.ordinal]));
+  const startOf = new Map(record.turns.map((turn) => [turn.id, ordinal.get(turn.messageId)]));
+  const starts = new Set(record.turns.map((turn) => turn.messageId));
+  const ordered: Message[] = [];
+  let lastStart = Number.NEGATIVE_INFINITY;
+  let moved = false;
+  for (const message of record.messages) {
+    const start = message.turnId === null ? undefined : startOf.get(message.turnId);
+    const at =
+      start === undefined || start >= lastStart
+        ? -1
+        : ordered.findIndex((each) => starts.has(each.id) && each.ordinal > start);
+    if (at < 0) ordered.push(message);
+    else {
+      ordered.splice(at, 0, message);
+      moved = true;
+    }
+    if (starts.has(message.id)) lastStart = Math.max(lastStart, message.ordinal);
+  }
+  return moved ? { ...record, messages: ordered } : record;
+}
+
+/**
  * `turnLimitMinutes` is the engine's turn limit now: a turn the engine stopped at its limit
  * (`stopReason` `limit`, nothing else) is drawn as one the limit stopped. `bots` name the bots
  * that sent a message here; with `tasks`, they name the bot each of this bot's messages went to.
  */
 export function transcriptOf(
   key: string,
-  record: TaskRecord,
+  held: TaskRecord,
   loadedAt: number | null,
   turnLimitMinutes?: number,
   bots: readonly Named[] = [],
   tasks: Listed = {},
 ): Transcript {
+  const record = inTurnOrder(held);
   const waiting = new Map<string, Turn>();
   for (const turn of record.turns) {
     if (turn.status === "queued") waiting.set(turn.messageId, turn);
