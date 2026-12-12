@@ -3,7 +3,6 @@ export * from "./checks.ts";
 export * from "./found.ts";
 export * from "./reach.ts";
 export * from "./look.ts";
-export * from "./shown.ts";
 export * from "./package.ts";
 export * from "./scripts.ts";
 export * from "./install.ts";

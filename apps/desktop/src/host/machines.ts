@@ -41,9 +41,7 @@ import {
   phoneCode,
   reach,
   remove,
-  shownCommands,
   type ConnectResult,
-  type Looked,
   type PhoneAddress,
   type StepId,
   type Transport,
@@ -156,8 +154,6 @@ export type MachinesRuntime = OtherComputerRuntime & {
   found(): ReturnType<typeof foundMachines>;
   /** Adds the machine named `name`; its progress is on `connection.machine.run`. */
   add(name: string): void;
-  /** What a step runs on the run's machine, else the kept one's ("Show what runs"). */
-  shown(step: string): string[];
   /** Connects the machine in use again over SSH, pairing again when that engine ended this device. */
   connectAgain(): void;
   /**
@@ -209,8 +205,6 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   const retryFirstMs = options.retryFirstMs ?? RETRY_FIRST_MS;
   let kept = await kept$.load();
   let run: MachineRun | null = null;
-  /** The run's look, for what its install runs. */
-  let looked: Looked | null = null;
   /** The machine's client and the forward it dials through, while the app uses or removes it. */
   let client: EngineClient | null = null;
   let forward: Held | null = null;
@@ -632,7 +626,6 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   ) => {
     if (closed || removing !== null || run?.status === "running") return;
     stopRetry();
-    looked = null;
     run = { name, step, status: "running", results: {} };
     refresh();
     const { signal } = stopRun;
@@ -653,7 +646,6 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       const seen = await look(transport, name, { signal });
       note("look", seen);
       if (seen.state !== "ready-to-install" && seen.state !== "installed") return false;
-      looked = seen;
       moveTo("installing");
       const installed = await install(transport, name, seen, pkg, { signal });
       note("install", installed);
@@ -893,13 +885,6 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     add(name) {
       refuseClosed();
       add(name);
-    },
-    shown(step) {
-      refuseClosed();
-      const name = run?.name ?? kept?.name;
-      if (name === undefined) return [];
-      const given = looked === null ? { pkg } : { looked, pkg };
-      return shownCommands(step as StepId, name, given) ?? [];
     },
     connectAgain() {
       refuseClosed();
