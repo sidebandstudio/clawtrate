@@ -6,8 +6,30 @@ import { isTerminal, type ClawtrateState, type Transcript } from "@clawtrate/cor
 import { describe, expect, it, vi } from "vitest";
 import { visibleItems } from "../../../apps/desktop/src/host/saved-view.ts";
 import { sendingLineFor } from "../../ui/src/live.ts";
-import { EngineRefusal, OutcomeUnknownError, RETRY_FIRST_MS } from "../src/index.ts";
+import { EngineRefusal, NOT_CONNECTED, OutcomeUnknownError, RETRY_FIRST_MS } from "../src/index.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
+
+/** A send held until its answer, with its command out once. */
+async function sentOnce(me: Peer, key: string, text: string) {
+  holdAnswers(me);
+  const sending = sendText(me, key, text);
+  sending.catch(() => {});
+  await until(me.client, (state) => going(state.transcripts[key]).length === 1);
+  await answerHeld(me);
+  me.hold.frames = [];
+  return { sending };
+}
+
+/** Given back to the composer: a definite failure, never a lost answer. */
+async function givenBack(sending: Promise<unknown>) {
+  const error = await sending.then(
+    () => null,
+    (failed: unknown) => failed,
+  );
+  expect(error).toBeInstanceOf(Error);
+  expect(error).not.toBeInstanceOf(OutcomeUnknownError);
+  expect((error as Error).message).toBe(NOT_CONNECTED);
+}
 
 /** The rows on their way in the task's outbox. */
 const going = (transcript: Transcript | undefined) =>
@@ -51,12 +73,12 @@ const settled = (me: Peer, key: string, text: string, count = 1) =>
 
 /** A task whose first turn has finished, open in a client of its own. */
 async function idle(options: Parameters<typeof peer>[1] = {}, turns: ScriptStep[][] = []) {
-  const { address } = await engine([[{ type: "say", pieces: ["Hello."] }], ...turns, [], [], []]);
-  const me = await peer(address, options);
+  const server = await engine([[{ type: "say", pieces: ["Hello."] }], ...turns, [], [], []]);
+  const me = await peer(server.address, options);
   const botId = await bot(me);
   const { key } = await me.apply({ type: "createTask", botId, text: "Hi", label: null });
   await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "completed");
-  return { me, key };
+  return { me, key, server, botId };
 }
 
 describe("a message on its way", () => {
@@ -270,5 +292,119 @@ describe("a message on its way", () => {
     expect(rows).toHaveLength(1);
     expect(me.sockets).toHaveLength(3);
     expect(me.sockets[2]!.sent.some((frame) => frame.kind === "message.send")).toBe(false);
+  });
+
+  it("F-081: sent and unanswered, given back when this client leaves its engine", async () => {
+    const { me, key } = await idle();
+    const { sending } = await sentOnce(me, key, "Next");
+    me.client.disconnect();
+    await givenBack(sending);
+  });
+
+  it("F-081: sent and unanswered, given back when this client goes to another engine", async () => {
+    const { me, key } = await idle();
+    const other = await engine([]);
+    const { sending } = await sentOnce(me, key, "Next");
+    void me.client.connect({ url: other.address });
+    await givenBack(sending);
+  });
+
+  it("F-081: sent and unanswered, given back when another engine answers at its address", async () => {
+    const { me, key, server } = await idle();
+    const { sending } = await sentOnce(me, key, "Next");
+    await server.close();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    await engine([], { port: server.port });
+    me.hold.when = null;
+    me.clock.advance(RETRY_FIRST_MS);
+    await givenBack(sending);
+    expect(going(me.client.state.transcripts[key])).toEqual([]);
+  });
+
+  it("F-081: a new task's first message whose answer is lost stays, as any send does", async () => {
+    const { address } = await engine([[], []]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    // Only the message's answer and the events wait: the task itself is made.
+    const sends = () =>
+      new Set(
+        me.sockets
+          .flatMap(({ sent }) => sent)
+          .filter((frame) => frame.kind === "message.send")
+          .map((frame) => frame.id),
+      );
+    me.hold.when = (frame) =>
+      frame.t === "task.events" || (frame.t === "result" && sends().has(frame.id));
+    const creating = me.apply({ type: "createTask", botId, text: "First", label: null });
+    creating.catch(() => {});
+    const key = await until(me.client, (state) =>
+      Object.keys(state.transcripts).find((each) => going(state.transcripts[each]).length === 1),
+    );
+    await answerHeld(me);
+    me.hold.frames = [];
+    me.sockets.at(-1)!.socket.terminate();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    me.clock.advance(RETRY_FIRST_MS);
+    await answerHeld(me);
+    me.hold.frames = [];
+    me.sockets.at(-1)!.socket.terminate();
+    await expect(creating).rejects.toBeInstanceOf(OutcomeUnknownError);
+    expect(going(me.client.state.transcripts[key])).toMatchObject([
+      { text: "First", unanswered: true },
+    ]);
+
+    me.hold.when = null;
+    me.clock.advance(2 * RETRY_FIRST_MS);
+    await settled(me, key, "First");
+    expect(me.sockets[2]!.sent.some((frame) => frame.kind === "message.send")).toBe(false);
+  });
+
+  it("F-081: a new task whose own answer is lost shows nothing on its way, so it is given back", async () => {
+    const { address } = await engine([[]]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    me.hold.when = (frame) => frame.t === "result";
+    const creating = me.apply({ type: "createTask", botId, text: "First", label: null });
+    creating.catch(() => {});
+    await answerHeld(me);
+    me.hold.frames = [];
+    me.sockets.at(-1)!.socket.terminate();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    me.clock.advance(RETRY_FIRST_MS);
+    await answerHeld(me);
+    me.hold.frames = [];
+    me.sockets.at(-1)!.socket.terminate();
+    await givenBack(creating);
+  });
+
+  it("F-081: held while a question waits, in the held place, with no Sending line", async () => {
+    const { address } = await engine([
+      [{ type: "ask", id: "q", kind: "question", prompt: "Which bed?" }],
+      [],
+    ]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, text: "Hi", label: null });
+    await until(me.client, (state) => state.transcripts[key]?.questions[0]?.status === "pending");
+
+    holdAnswers(me);
+    const sending = sendText(me, key, "More");
+    const held = await until(me.client, (state) =>
+      state.transcripts[key]?.outbox.find((message) => message.status === "held"),
+    );
+    expect(held).toMatchObject({ text: "More" });
+    expect(going(me.client.state.transcripts[key])).toEqual([]);
+    expect(sendingLineFor(me.client.state.transcripts[key]!, true)).toBeNull();
+
+    me.hold.when = null;
+    for (const each of me.hold.frames.splice(0)) each.deliver();
+    await sending;
+    await until(
+      me.client,
+      (state) => !state.transcripts[key]!.outbox.some((message) => message.id === held.id),
+    );
+    expect(
+      me.client.record(key)!.messages.filter((message) => message.text === "More"),
+    ).toHaveLength(1);
   });
 });

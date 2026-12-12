@@ -1,7 +1,7 @@
 // The connection: catching up after a drop, a command sent again with its id, and refusals.
 import type { ClawtrateState } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { OutcomeUnknownError, RETRY_FIRST_MS, RETRY_MAX_MS } from "../src/index.ts";
+import { NOT_CONNECTED, OutcomeUnknownError, RETRY_FIRST_MS, RETRY_MAX_MS } from "../src/index.ts";
 import { bot, connected, engine, peer, until, type Peer } from "./engine.ts";
 
 const texts = (me: Peer, key: string) =>
@@ -79,7 +79,9 @@ describe("the connection to the engine", () => {
     });
     const fresh = await engine([], { port: old.port });
     me.clock.advance(RETRY_FIRST_MS);
-    await expect(sending).rejects.toBeInstanceOf(OutcomeUnknownError);
+    // It never went: not sent, so the composer gives it back.
+    await expect(sending).rejects.toThrow(NOT_CONNECTED);
+    await expect(sending).rejects.not.toBeInstanceOf(OutcomeUnknownError);
     const gone = await until(
       me.client,
       (state) => state.transcripts[key]?.status === "error" && state.transcripts[key],

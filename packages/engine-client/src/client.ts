@@ -2,9 +2,11 @@
 // tasks, folds what comes into the state, and after a drop reconnects and follows again from the
 // sequences it holds. Every command carries an id, so one whose answer was lost is sent again once.
 import {
+  activeRun,
   createStore,
   initialState,
   MAX_HISTORY_ITEMS,
+  questionPending,
   randomId,
   type ClawtrateState,
   type ConnectionSettings,
@@ -43,7 +45,7 @@ import type { HostClient } from "./host.ts";
 import { OutcomeUnknownError } from "./errors.ts";
 import { createBotPictures, type PictureRead } from "./pictures.ts";
 import { keepRoutines } from "./commands/routines.ts";
-import { createRequests, NOT_CONNECTED, type Committed } from "./requests.ts";
+import { createRequests, NOT_CONNECTED, type Committed, type Went } from "./requests.ts";
 import { decodeServerFrame, OPEN, type EngineSocket } from "./socket.ts";
 
 /** A message on its way, as it shows until the engine's own is in its task: words and files. */
@@ -52,12 +54,16 @@ export type Shown = { text: string; attachments: OutgoingAttachmentInfo[] };
 /** The row a message on its way shows in, which the command that sends it names (`command`). */
 export type Outgoing = { readonly id: string };
 
-/** A message on its way, in this client only: its row, and what names the engine's message. */
+/**
+ * A message on its way, in this client only: its row; its command's id and how many times it went
+ * out; the message its answer made; and whether the record holds that message now.
+ */
 type Going = {
   taskId: string;
   row: OutgoingMessage;
-  commandId: string | null;
+  went: Went;
   messageId: string | null;
+  arrived: boolean;
 };
 
 /** A device session's id and the token it says hello with: the app keeps them in its own safe store. */
@@ -231,11 +237,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     let any = false;
     for (const [id, each] of sendings) {
       if (each.taskId !== taskId) continue;
-      const { commandId, messageId } = each;
+      const { went, messageId } = each;
       const made =
         messageId !== null && record.messages.some((message) => message.id === messageId);
-      if (!made && (commandId === null || commands?.has(commandId) !== true)) continue;
+      if (!made && (went.id === null || commands?.has(went.id) !== true)) continue;
       sendings.delete(id);
+      each.arrived = true;
       any = true;
     }
     return any;
@@ -494,7 +501,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       const fresh = url !== store.get().connection.gatewayUrl;
       if (fresh) {
         records.clear();
-        sendings.clear();
+        // What waits for its answer keeps its row while it may still go to the same engine.
+        if (reconnect) sendings.clear();
         bots = [];
         pictures.forget();
         subscriptions = null;
@@ -558,8 +566,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     },
     command(kind, payload, outgoing) {
       const going = outgoing === undefined ? undefined : sendings.get(outgoing.id);
-      const named = going && ((id: string) => void (going.commandId = id));
-      const asked = requests.add("command", kind, payload, sender(), named) as Promise<Committed>;
+      const went = going?.went;
+      const asked = requests.add("command", kind, payload, sender(), went) as Promise<Committed>;
       // Its answer names the message it made: the row goes once the record holds that one.
       if (going !== undefined) {
         asked.then(
@@ -581,11 +589,14 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       const running = turns.find((turn) => turn.status === "running");
       const steer = running?.canSteer === true && !running.stopRequested ? running : undefined;
       const busy = turns.some((turn) => turn.status === "running" || turn.status === "queued");
+      // A question waiting for its answer holds it, in the place held messages wait.
+      const drawn = store.get().transcripts[taskId];
+      const held = drawn !== undefined && questionPending(drawn, activeRun(drawn));
       const row: OutgoingMessage = {
         id,
         text: shown.text,
         mode: steer ? "steer" : busy ? "queue" : "new",
-        status: "sending",
+        status: held ? "held" : "sending",
         runId: steer?.id ?? null,
         messageSeq: null,
         leftAt: null,
@@ -593,18 +604,27 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         error: null,
         attachments: shown.attachments,
       };
-      const going: Going = { taskId, row, commandId: null, messageId: null };
+      const went: Went = { id: null, sends: 0 };
+      const going: Going = { taskId, row, went, messageId: null, arrived: false };
       sendings.set(id, going);
       show(taskId);
       return send({ id }).catch((error: unknown) => {
-        if (sendings.get(id) !== going) throw error;
-        const unknown = error instanceof OutcomeUnknownError;
-        // Its answer was lost: it stays, and the engine's own message replaces it if it has one.
-        if (unknown && going.commandId !== null) going.row = { ...row, unanswered: true };
-        else sendings.delete(id);
-        show(taskId);
-        // What never went was not sent: the composer gives it back.
-        throw unknown && going.commandId === null ? new Error(NOT_CONNECTED) : error;
+        // The engine's own message is in the chat: nothing is given back.
+        if (going.arrived) throw error;
+        const kept = sendings.get(id) === going;
+        // It went, and its answer was lost: it stays, and the engine's own message replaces it.
+        if (kept && went.sends > 0 && error instanceof OutcomeUnknownError) {
+          going.row = { ...row, unanswered: true };
+          show(taskId);
+          throw error;
+        }
+        if (kept) {
+          sendings.delete(id);
+          show(taskId);
+        }
+        // It never went, or its engine was forgotten, left or changed with it: the composer gives
+        // it back, and the person sends it again or not.
+        throw error instanceof OutcomeUnknownError ? new Error(NOT_CONNECTED) : error;
       });
     },
     read: (kind, payload) => requests.add("read", kind, payload, sender()),

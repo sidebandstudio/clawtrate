@@ -3,6 +3,7 @@ import type { QuestionAnswer } from "@clawtrate/core";
 import type { AgentRequest } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { OutcomeUnknownError } from "../errors.ts";
+import { NOT_CONNECTED } from "../requests.ts";
 import { ANSWER, cardId, drawnAs, optionFor } from "../fold/cards.ts";
 import { wordsOf } from "../fold/transcript.ts";
 import type { Handlers } from "../session.ts";
@@ -52,6 +53,15 @@ const MAX_SETUPS = 32;
 /** A set-up ask by its id, per client: a second press with that id is the first one's message. */
 const setups = new WeakMap<EngineClient, Map<string, Promise<{ messageId: string }>>>();
 
+/**
+ * A new task whose answer was lost: no message of it shows on its way, so it is not sent as far as
+ * the person can see, and the composer gives it back.
+ */
+const givenBack = <T>(making: Promise<T>) =>
+  making.catch((error: unknown) => {
+    throw error instanceof OutcomeUnknownError ? new Error(NOT_CONNECTED) : error;
+  });
+
 async function newTask(client: EngineClient, botId: string, label: string | null) {
   const { made } = await client.command("task.create", { botId, title: label ?? "" });
   return made[0]!;
@@ -93,12 +103,14 @@ export const TASK_COMMANDS = {
     const { botId, text, label } = command;
     const links = await checkedLinks(client, botId, command.linkKeys);
     if (text !== "" && links.links !== undefined) {
-      return created(async () => {
-        const payload = { botId, title: label ?? "", text, ...links };
-        return (await client.command("task.create", payload)).made[0]!;
-      });
+      return givenBack(
+        created(async () => {
+          const payload = { botId, title: label ?? "", text, ...links };
+          return (await client.command("task.create", payload)).made[0]!;
+        }),
+      );
     }
-    const task = await created(() => newTask(client, botId, label));
+    const task = await givenBack(created(() => newTask(client, botId, label)));
     if (text !== "") await send(client, task.key, text);
     return task;
   },

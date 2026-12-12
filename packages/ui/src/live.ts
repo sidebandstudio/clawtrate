@@ -114,6 +114,8 @@ export type StatusLineView = {
   badge: "waiting" | "blocked" | null;
   /** The phrase. Never empty. */
   phrase: string;
+  /** Its accessible name, where it says nothing of the bot (a send on its way); else the bot's. */
+  name?: string;
   /** The phrase's colour family: shimmering, warning or plain. */
   tone: "live" | "warn" | "muted";
   /** The run's reported start, for the elapsed time; null when it is hidden. */
@@ -280,7 +282,15 @@ export function sendingLineFor(transcript: Transcript, connected: boolean): Stat
   );
   if (!connected || !going) return null;
   const phrase = actionWords.VERBS.send[0];
-  return { state: "thinking", badge: null, phrase, tone: "live", startedAt: null, callId: null };
+  return {
+    state: "thinking",
+    badge: null,
+    phrase,
+    name: phrase,
+    tone: "live",
+    startedAt: null,
+    callId: null,
+  };
 }
 
 /**

@@ -93,12 +93,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const line = chat.getByTestId("status-line");
       await expect(line).toHaveCount(1);
       await expect(line.getByTestId("status-phrase")).toHaveText("Sending");
+      // It says what the app knows, nothing of what the bot is doing.
+      await expect(line).toHaveAccessibleName("Sending");
       await picture(page, `send-held-dark-${size.name}.png`);
 
       await sent(page, false);
       await expect(chat.getByTestId("outgoing")).toHaveCount(0);
       await expect(line).toHaveCount(1);
       await expect(line.getByTestId("status-phrase")).toHaveText("Thinking");
+      await expect(line).toHaveAccessibleName("Otto, thinking.");
       await picture(page, `send-confirmed-dark-${size.name}.png`);
     });
   });
@@ -107,28 +110,37 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 test.describe("A send whose answer never came", () => {
   test.use(contextFor(SIZES[0]!));
 
-  test("F-081 F-073: is not given back to the composer, and says nothing went wrong", async ({
-    page,
-  }) => {
-    await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed`);
-    await page.evaluate(() => {
-      const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
-      const original = fixture.invoke.bind(fixture);
-      fixture.invoke = (command: unknown) =>
-        (command as { type: string }).type === "sendMessage"
-          ? Promise.reject(
-              Object.assign(new Error("The engine didn't confirm it."), {
-                name: "OutcomeUnknownError",
-              }),
-            )
-          : original(command);
+  for (const { type, how, keys } of [
+    { type: "sendMessage", how: "a message", keys: "Enter" },
+    { type: "createTask", how: "a new task's first message", keys: "ControlOrMeta+Shift+Enter" },
+  ]) {
+    test(`F-081 F-073: ${how} is not given back to the composer, and says nothing went wrong`, async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed`);
+      await page.evaluate((type) => {
+        const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
+        const original = fixture.invoke.bind(fixture);
+        const asked = window as unknown as { asked?: string[] };
+        fixture.invoke = (command: unknown) =>
+          (asked.asked ??= []).push((command as { type: string }).type) &&
+          (command as { type: string }).type === type
+            ? Promise.reject(
+                Object.assign(new Error("The engine didn't confirm it."), {
+                  name: "OutcomeUnknownError",
+                }),
+              )
+            : original(command);
+      }, type);
+      const field = page.getByTestId("composer-input");
+      await field.fill("Lost on the way");
+      await page.keyboard.press(keys);
+      await expect(field).toHaveValue("");
+      const asked = await page.evaluate(() => (window as unknown as { asked: string[] }).asked);
+      expect(asked).toContain(type);
+      await page.keyboard.type("typed meanwhile");
+      await expect(field).toHaveValue("typed meanwhile");
+      await expect(page.locator(".composer-shelf [role=alert]")).toHaveCount(0);
     });
-    const field = page.getByTestId("composer-input");
-    await field.fill("Lost on the way");
-    await page.keyboard.press("Enter");
-    await expect(field).toHaveValue("");
-    await page.keyboard.type("typed meanwhile");
-    await expect(field).toHaveValue("typed meanwhile");
-    await expect(page.locator(".composer-shelf [role=alert]")).toHaveCount(0);
-  });
+  }
 });

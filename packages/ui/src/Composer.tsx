@@ -799,9 +799,8 @@ export function Composer({
         // No answer came: the engine may have it. It stays in the conversation, on its way, and
         // isn't given back to be sent twice.
         const unanswered =
-          how !== "new-task" &&
-          ((error instanceof Error && error.name === "OutcomeUnknownError") ||
-            /didn't confirm/.test(reason));
+          (error instanceof Error && error.name === "OutcomeUnknownError") ||
+          /didn't confirm/.test(reason);
         if (unanswered) return;
         putBack();
         send.settle(false);
