@@ -3,7 +3,7 @@
 // setting, so the sender sits behind TLS on loopback, as it would behind a proxy, with a
 // certificate made for this run that Node is told to trust; fetch refuses it before that.
 import { execFileSync } from "node:child_process";
-import { createDecipheriv, createECDH, hkdfSync, randomBytes } from "node:crypto";
+import { createECDH, randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
@@ -23,6 +23,7 @@ import {
   type Frame,
   type Peer,
 } from "../../engine/test/socket.ts";
+import { openBrief } from "../../engine/test/open-brief.ts";
 import { startSender } from "../src/main.ts";
 import { standInApns } from "./apns-stand-in.ts";
 
@@ -181,17 +182,8 @@ describe("the engine through the push sender", () => {
         kind: "finished",
       },
     });
-    // RFC 8291's receiving side, as the phone's extension opens it.
-    const body = Buffer.from(String(apnsStandIn.pushed[0]!.payload.brief), "base64url");
-    const [salt, theirs, record] = [body.subarray(0, 16), body.subarray(21, 86), body.subarray(86)];
-    const info = Buffer.concat([Buffer.from("WebPush: info\0"), own.getPublicKey(), theirs]);
-    const ikm = Buffer.from(hkdfSync("sha256", own.computeSecret(theirs), auth, info, 32));
-    const derive = (label: string, length: number) =>
-      Buffer.from(hkdfSync("sha256", ikm, salt, `Content-Encoding: ${label}\0`, length));
-    const decipher = createDecipheriv("aes-128-gcm", derive("aes128gcm", 16), derive("nonce", 12));
-    decipher.setAuthTag(record.subarray(-16));
-    const opened = Buffer.concat([decipher.update(record.subarray(0, -16)), decipher.final()]);
-    expect(opened.toString("utf8")).toBe("Done\u0002");
+    const brief = String(apnsStandIn.pushed[0]!.payload.brief);
+    expect(openBrief(brief, own.getPrivateKey(), auth)).toBe("Done");
     expect(JSON.stringify(apnsStandIn.pushed[0])).not.toContain("Ada");
   });
 });

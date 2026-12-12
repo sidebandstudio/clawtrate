@@ -1,12 +1,6 @@
 // Notifications to a closed phone: the push address a device keeps with its choices, the five kinds
 // sent to a stand-in sender, and the ping that ends a socket that stopped answering.
-import {
-  createDecipheriv,
-  createECDH,
-  hkdfSync,
-  randomBytes,
-  type ECDH as Ecdh,
-} from "node:crypto";
+import { createECDH, randomBytes } from "node:crypto";
 import { createServer as createTcpServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -44,6 +38,7 @@ import {
 } from "../src/devices/brief.ts";
 import type { StateView, StoredEvent } from "../src/types.ts";
 import { recordPath, testRecord } from "./helpers.ts";
+import { openBrief } from "./open-brief.ts";
 import { standInSender, type StandInSender } from "./push-sender.ts";
 import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
@@ -60,25 +55,8 @@ function phoneKey(): { key: PushKey; open(sealed: string): string } {
   const auth = randomBytes(16);
   return {
     key: { p256dh: own.getPublicKey().toString("base64url"), auth: auth.toString("base64url") },
-    open: (sealed) => openBrief(sealed, own, auth),
+    open: (sealed) => openBrief(sealed, own.getPrivateKey(), auth),
   };
-}
-
-/** RFC 8291's receiving side, written apart from the engine's: the brief's words, or a throw. */
-function openBrief(sealed: string, own: Ecdh, auth: Buffer): string {
-  const body = Buffer.from(sealed, "base64url");
-  const salt = body.subarray(0, 16);
-  const idLength = body.readUInt8(20);
-  const theirs = body.subarray(21, 21 + idLength);
-  const record = body.subarray(21 + idLength);
-  const info = Buffer.concat([Buffer.from("WebPush: info\0"), own.getPublicKey(), theirs]);
-  const ikm = Buffer.from(hkdfSync("sha256", own.computeSecret(theirs), auth, info, 32));
-  const derive = (label: string, length: number) =>
-    Buffer.from(hkdfSync("sha256", ikm, salt, `Content-Encoding: ${label}\0`, length));
-  const decipher = createDecipheriv("aes-128-gcm", derive("aes128gcm", 16), derive("nonce", 12));
-  decipher.setAuthTag(record.subarray(-16));
-  const padded = Buffer.concat([decipher.update(record.subarray(0, -16)), decipher.final()]);
-  return padded.subarray(0, padded.lastIndexOf(2)).toString("utf8");
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
