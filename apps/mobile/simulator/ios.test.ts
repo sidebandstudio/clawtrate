@@ -1362,10 +1362,8 @@ describe("the iOS app", () => {
         waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),
         waitFor({ id: `task-${lit(long.key)}` }, 60_000),
         tap({ id: `task-${lit(long.key)}` }),
-        // A bubble this tall is mostly off screen. Jump to the last visible lines.
-        waitFor({ id: "jump-to-latest" }, 60_000),
-        tap({ id: "jump-to-latest" }),
-        waitFor({ id: "reply-ellipsis" }, 20_000),
+        // A bubble this tall is mostly off screen; the task opens at its last visible lines.
+        waitFor({ id: "reply-ellipsis" }, 60_000),
         see({ id: "reply-show-all", text: "Show all" }),
         notSee({ id: "shortened-note" }),
         ...openMenu,
