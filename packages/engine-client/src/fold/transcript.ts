@@ -3,6 +3,7 @@ import {
   cleanFileName,
   emptyActivity,
   type EngineLine,
+  type InterSessionMessage,
   isShownPictureType,
   isTerminal,
   type MessageReaction,
@@ -14,7 +15,7 @@ import {
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
-import type { Message, TaskFile, Turn } from "@clawtrate/engine/wire";
+import type { Message, Task, TaskFile, Turn } from "@clawtrate/engine/wire";
 import { approvalCard, drawnAs, questionCard } from "./cards.ts";
 import type { TaskRecord } from "./record.ts";
 import { runOf } from "./runs.ts";
@@ -136,6 +137,26 @@ function itemOf(message: Message): TranscriptItem {
   return item;
 }
 
+/**
+ * A message another bot sent this task's bot (`message_bot`), as the cards draw a message from
+ * another bot: who sent it is the message's own `fromBot`, never the task's `startedBy` or where the
+ * message sits. A bot's own check-in names its own bot and is not one. The task it came from is
+ * `startedBy`'s only when that names the same bot.
+ */
+function incomingOf(message: Message, task: Task | null): InterSessionMessage | null {
+  if (message.fromBot === null || task === null || message.fromBot === task.botId) return null;
+  const from = task.startedBy?.botId === message.fromBot ? task.startedBy.taskId : null;
+  return {
+    itemId: message.id,
+    text: message.text,
+    sourceSessionKey: from,
+    sourceTool: null,
+    senderLabel: null,
+    senderAgentId: message.fromBot,
+    timestamp: message.createdAt,
+  };
+}
+
 /** A link written as `threadLinkMarkdown` writes it, and a run of them, as `withThreadLinks` does. */
 const LINK = String.raw`\[[^[\]\\\r\n]*\]\([^()\s]+\)`;
 const LINKS_AFTER = new RegExp(String.raw`(?:^|\n\n)(${LINK}(?: ${LINK})*)$`);
@@ -211,13 +232,17 @@ export function transcriptOf(
   }
   const outbox: OutgoingMessage[] = [];
   const shown: TranscriptItem[] = [];
+  const incoming: InterSessionMessage[] = [];
   for (const message of record.messages) {
     const turn = waiting.get(message.id);
+    const from = incomingOf(message, record.task);
     // The person's own queued message waits in the outbox, also while nothing runs in its task
-    // (the engine's lanes are all busy), so Send now and Cancel stay within reach. Any other
-    // (a check-in's) waits there only while a turn runs.
-    const own = message.role === "person" && message.checkInId === null;
-    if (turn !== undefined && (running || own)) outbox.push(outgoing(message, turn));
+    // (the engine's lanes are all busy), so Send now and Cancel stay within reach. A check-in's
+    // waits there only while a turn runs. Another bot's never does: it is that bot's, in place.
+    const own = message.role === "person" && message.checkInId === null && message.fromBot === null;
+    if (from !== null) incoming.push(from);
+    if (turn !== undefined && from === null && (running || own))
+      outbox.push(outgoing(message, turn));
     // A system line is drawn from its fields, in place: one of a kind this build does not draw
     // is left out (`drawnLine`).
     else if (message.line && drawnLine(message.line) === null) continue;
@@ -257,7 +282,7 @@ export function transcriptOf(
       : {}),
     live: active === undefined ? null : { runId: active.id, text: active.text },
     linkedRuns: {},
-    interSession: [],
+    interSession: incoming,
     mcpTools: {},
     reactions: reactionsOf(record),
     loadedAt,

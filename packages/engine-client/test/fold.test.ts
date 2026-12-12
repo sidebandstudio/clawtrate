@@ -551,3 +551,124 @@ describe("a turn's reply", () => {
     expect(transcript.live).toEqual({ runId: "u2", text: "Two folders" });
   });
 });
+
+describe("who wrote a message", () => {
+  // Otto's task t1 that Pip started with message_bot from its task p1.
+  const started = fromSnapshot({
+    t: "task.snapshot",
+    taskId: "t1",
+    sequence: 0,
+    task: { ...task, startedBy: { botId: "pip", taskId: "p1", depth: 1 } },
+    messages: [],
+    turns: [],
+    items: [],
+    requests: [],
+    earlier: false,
+  });
+  const sent = (id: string, turnId: string, ordinal: number, from: Record<string, unknown> = {}) =>
+    event("message.sent", {
+      messageId: id,
+      role: "person",
+      text: id,
+      ordinal,
+      startsTurn: turnId,
+      ...from,
+    });
+  const fromPip = (record: TaskRecord) =>
+    transcriptOf("t1", record, 5).interSession.map((message) => [
+      message.itemId,
+      message.senderAgentId,
+      message.sourceSessionKey,
+    ]);
+
+  it("F-125: another bot's message is that bot's, live; the person's after it stays theirs", () => {
+    const record = applyEvents(started, [
+      sent("m1", "u1", 1, { fromBot: "pip" }),
+      event("turn.began", { turnId: "u1", canSteer: false }),
+      event("turn.ended", { turnId: "u1", status: "finished" }),
+      sent("m2", "u2", 2),
+    ]);
+    expect(fromPip(record)).toEqual([["m1", "pip", "p1"]]);
+    expect(transcriptOf("t1", record, 5).outbox.map((message) => message.id)).toEqual(["m2"]);
+  });
+
+  it("F-125: the same, read back from the record after a restart", () => {
+    const message = (id: string, fromBot: string | null) => ({
+      id,
+      taskId: "t1",
+      role: "person",
+      text: id,
+      status: "sent",
+      turnId: null,
+      fromBot,
+      file: null,
+      files: [],
+      links: [],
+      checkInId: null,
+      line: null,
+      reactions: [],
+      createdAt: 1,
+      ordinal: id === "m1" ? 1 : 2,
+    });
+    const record = fromSnapshot({
+      t: "task.snapshot",
+      taskId: "t1",
+      sequence: 4,
+      task: { ...task, startedBy: { botId: "pip", taskId: "p1", depth: 1 } },
+      messages: [message("m1", "pip"), message("m2", null)],
+      turns: [],
+      items: [],
+      requests: [],
+      earlier: false,
+    });
+    expect(fromPip(record)).toEqual([["m1", "pip", "p1"]]);
+    expect(transcriptOf("t1", record, 5).items.map((item) => [item.id, item.role])).toEqual([
+      ["m1", "user"],
+      ["m2", "user"],
+    ]);
+  });
+
+  it("F-437: names the task it came from only when the task says that bot started it", () => {
+    const record = applyEvents(empty, [sent("m1", "u1", 1, { fromBot: "pip" })]);
+    expect(fromPip(record)).toEqual([["m1", "pip", null]]);
+  });
+
+  it("F-125: a bot's own check-in is never another bot's message", () => {
+    const record = applyEvents(started, [sent("m1", "u1", 1, { checkInId: "c1", fromBot: "ada" })]);
+    expect(fromPip(record)).toEqual([]);
+  });
+
+  it("F-125: another bot's queued message never waits in the person's outbox; theirs does", () => {
+    const record = applyEvents(started, [
+      sent("m1", "u1", 1),
+      event("turn.began", { turnId: "u1", canSteer: false }),
+      sent("m2", "u2", 2, { fromBot: "marlow" }),
+      sent("m3", "u3", 3),
+    ]);
+    const transcript = transcriptOf("t1", record, 5);
+    expect(transcript.outbox.map((message) => message.id)).toEqual(["m3"]);
+    expect(transcript.items.map((item) => item.id)).toEqual(["m1", "m2"]);
+    expect(fromPip(record)).toEqual([["m2", "marlow", null]]);
+  });
+
+  it("F-125: in a task the bot started itself, the person's messages are theirs", () => {
+    const own = fromSnapshot({
+      t: "task.snapshot",
+      taskId: "t1",
+      sequence: 0,
+      task: { ...task, startedBy: { botId: "ada", taskId: "a1", depth: 1 } },
+      messages: [],
+      turns: [],
+      items: [],
+      requests: [],
+      earlier: false,
+    });
+    const record = applyEvents(own, [
+      sent("m1", "u1", 1),
+      event("turn.began", { turnId: "u1", canSteer: false }),
+      event("turn.ended", { turnId: "u1", status: "finished" }),
+      sent("m2", "u2", 2),
+    ]);
+    expect(fromPip(record)).toEqual([]);
+  });
+});
