@@ -28,6 +28,7 @@ import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../wor
 import { checkInText, fromBotText } from "../tools/record.ts";
 import { shownName, type LeftSkill } from "../bots/index.ts";
 import {
+  ITEM_INPUT_MAX_BYTES,
   LINE_TOOL_SERVER_CHARS,
   LINE_WARNING_CHARS,
   SKILL_LINES_A_TURN,
@@ -244,6 +245,22 @@ function withoutPaths(
 }
 
 /**
+ * A work item's call's input the first time it is reported, and nothing after. One past
+ * `ITEM_INPUT_MAX_BYTES` is not kept, only that it was too long. A file change keeps none: its
+ * input names the files' full paths and holds their whole contents.
+ */
+function inputOf(
+  turn: Pick<Running, "inputs">,
+  itemId: string,
+  input: unknown,
+): { input: unknown } | { inputCut: true } | Record<string, never> {
+  if (input === undefined || input === null || turn.inputs.has(itemId)) return {};
+  turn.inputs.add(itemId);
+  const fits = Buffer.byteLength(JSON.stringify(input)) <= ITEM_INPUT_MAX_BYTES;
+  return fits ? { input } : { inputCut: true };
+}
+
+/**
  * The linked tasks as the agent is given them: each one's id and name, not what the app shows of
  * it; one the person unlinked is left out.
  */
@@ -315,6 +332,8 @@ interface Running {
   warnings: { said: number; more: number; agent?: string };
   /** When each streaming message was last written to the record. */
   readonly written: Map<string, number>;
+  /** The items whose call's input has been reported: it goes once, in the first report. */
+  readonly inputs: Set<string>;
   /** Messages stored whole: final, so later pieces for them are dropped. */
   readonly whole: Set<string>;
   /** When it began, by the runner's clock: its time limit counts from then. */
@@ -345,6 +364,7 @@ function newRunning(id: string, taskId: string): Running {
     warnings: { said: 0, more: 0 },
     written: new Map(),
     whole: new Set(),
+    inputs: new Set(),
   };
 }
 
@@ -744,8 +764,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           status,
           title,
           detail: detail ?? null,
-          ...(event.input === undefined ? {} : { input: event.input }),
+          ...inputOf(turn, itemId, files ? undefined : event.input),
           ...changed,
+          ...(event.startedTaskId === undefined ? {} : { startedTaskId: event.startedTaskId }),
         });
         return;
       }

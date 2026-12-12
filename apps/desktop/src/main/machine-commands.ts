@@ -11,7 +11,6 @@ export type MachineCommand = Extract<
     type:
       | "machinesFound"
       | "machineAdd"
-      | "machineShown"
       | "machineConnectAgain"
       | "machineRemove"
       | "machineForget"
@@ -25,7 +24,6 @@ export function isMachineCommand(command: BridgeCommand): command is MachineComm
   switch (command.type) {
     case "machinesFound":
     case "machineAdd":
-    case "machineShown":
     case "machineConnectAgain":
     case "machineRemove":
     case "machineForget":
@@ -49,7 +47,7 @@ export async function answerMachineCommand<C extends MachineCommand>(
   type Answer = BridgeResultFor<C>;
   // Refused, as a value of the command's own kind.
   const refused = () =>
-    (command.type === "machinesFound" || command.type === "machineShown"
+    (command.type === "machinesFound"
       ? []
       : command.type === "machineRemove"
         ? { state: "remove-failed", at: "no-answer" }
@@ -66,8 +64,6 @@ export async function answerMachineCommand<C extends MachineCommand>(
         })) as Answer;
       case "machineAdd":
         return machines.add(command.name) as Answer;
-      case "machineShown":
-        return machines.shown(command.step) as Answer;
       case "machineConnectAgain":
         return machines.connectAgain() as Answer;
       case "machineRemove":

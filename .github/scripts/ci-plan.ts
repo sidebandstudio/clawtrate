@@ -108,6 +108,7 @@ export const MACOS_PATHS = [
   "apps/desktop/src/host/engine-runtime.ts",
   "apps/desktop/src/host/other-computer.ts",
   "apps/desktop/src/host/machines.ts",
+  "apps/desktop/src/host/saved-view.ts",
   "apps/desktop/src/host/machine-socket.ts",
   "apps/desktop/src/host/phone-wifi.ts",
   "apps/desktop/src/host/gateway-before.ts",

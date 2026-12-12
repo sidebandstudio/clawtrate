@@ -591,8 +591,16 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   },
   {
     version: 30,
-    // A work item's call as the agent's program gave it, its secrets hidden, as JSON; null when it
-    // gave none. Read with `task.item` only, so a snapshot stays its size.
+    // The task a bot's call of `message_bot` or `start_task` started, on that call's item; null
+    // for every other item.
+    sql: `
+      ALTER TABLE items ADD COLUMN started_task_id TEXT;
+    `,
+  },
+  {
+    version: 31,
+    // A work item's call as the agent's program gave it, its secrets hidden, as JSON: JSON null
+    // when it was too long to keep, SQL null when it gave none. Read with `task.item` only.
     sql: `
       ALTER TABLE items ADD COLUMN input_json TEXT;
     `,

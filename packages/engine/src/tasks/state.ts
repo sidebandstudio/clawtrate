@@ -337,8 +337,8 @@ export const TASK_READERS: Record<string, Reader> = {
 
   /**
    * One work item of a task's turn, as a snapshot carries it, whatever page its turn is on: its
-   * detail as it was kept, cut when past `ITEM_DETAIL_MAX_BYTES`, and its call's input when one
-   * was kept, left out (and `cut`) when past it.
+   * detail as it was kept, cut when past `ITEM_DETAIL_MAX_BYTES`; and its call's input when one
+   * was kept, or `inputCut` when the program gave one too long to keep.
    */
   "task.item"(db, payload) {
     const taskId = optionalText(payload, "taskId");
@@ -358,9 +358,8 @@ export const TASK_READERS: Record<string, Reader> = {
     if (row === undefined) return { refused: "That step is not in the turn." };
     const answer = itemForWire(toItem(row));
     if (row.input_json == null) return { value: answer };
-    const input = String(row.input_json);
-    if (Buffer.byteLength(input) > ITEM_DETAIL_MAX_BYTES)
-      return { value: { ...answer, cut: true } };
-    return { value: { ...answer, item: { ...answer.item, input: JSON.parse(input) as unknown } } };
+    const input = JSON.parse(String(row.input_json)) as unknown;
+    if (input === null) return { value: { ...answer, inputCut: true } };
+    return { value: { ...answer, item: { ...answer.item, input } } };
   },
 };

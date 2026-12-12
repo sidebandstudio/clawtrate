@@ -18,6 +18,7 @@ import type {
   StartedTaskState,
   StepRaw,
   Task,
+  TranscriptItem,
 } from "@clawtrate/core";
 import { cleanLine, MAX_TITLE_CHARS, startedTaskOf } from "@clawtrate/core";
 import type { RawContent } from "./raw.ts";
@@ -671,7 +672,9 @@ export function botMessageNote(
     case "call-started":
       return `${s} began this call. Nothing yet shows that it was made.`;
     case "sent":
-      return `${r} received it. No reply yet.`;
+      // A gateway's send that went always carries its status; the engine's carries none, and no
+      // reply tied to it, so it claims none.
+      return card.resultStatus === null ? conversationLine(r) : `${r} received it. No reply yet.`;
     case "recipient-waiting":
       return `${r} is waiting on its user in its own task: it asked a question, or it needs an approval.`;
     case "no-reply":
@@ -819,6 +822,13 @@ export function sentToTask(
   return task && title ? { ...task, title } : null;
 }
 
+/**
+ * What an opened Messaged card says when the engine gave it neither the message nor a reply: the
+ * conversation is in the recipient's task, which "Open in <bot>" opens.
+ */
+export const conversationLine = (recipient: string) =>
+  `The conversation is in ${recipient}'s task.`;
+
 /** The first line of a message, for the folded card. */
 export function firstLineOf(text: string | null): string {
   return text ? (text.split("\n").find((line) => line.trim()) ?? "").trim() : "";
@@ -865,7 +875,7 @@ function rawResult(raw: StepRaw | null): unknown {
   return result.result ?? result;
 }
 
-/** Raw for a call card: the call's tool, arguments and result as the gateway sent them. */
+/** Raw for a call card: the call's tool, arguments and result as the gateway sent them or the engine recorded them. */
 export function callRaw(
   read: StepRawState,
   step: { toolName: string | null; startedAt: number | null; endedAt: number | null },
@@ -876,11 +886,16 @@ export function callRaw(
 ): RawContent {
   if (read.state !== "available") return read.content;
   const raw = read.raw;
+  // The engine's record names its own tool (`call.tool`) and keeps no input; a gateway's names none.
+  const own = (raw?.call as Record<string, unknown> | null | undefined)?.tool;
+  const engine = typeof own === "string" ? own : null;
   return {
     state: "loaded",
     ...(read.cut ? { notes: [read.cut] } : {}),
-    tool: step.toolName,
-    args: rawArgs(raw) ?? null,
+    tool: engine ?? step.toolName,
+    ...(engine === null
+      ? { args: rawArgs(raw) ?? null }
+      : { missing: [{ label: "Arguments", text: "Arguments weren't kept." }] }),
     result: rawResult(raw),
     error,
     running,
@@ -894,14 +909,18 @@ export function callRaw(
   };
 }
 
-/** The identifiers a "Messaged <bot>" card's Raw names. */
+/**
+ * The identifiers a "Messaged <bot>" card's Raw names. On the engine (`engine`: its step carries
+ * `messaged`) the recipient is the task the call started; on the gateway it is a session.
+ */
 export function botMessageIds(
   card: BotMessageCard,
+  engine = false,
 ): Array<{ label: string; value: string | null }> {
   return [
     { label: "Tool call", value: card.toolCallId },
     { label: "Run", value: card.runId },
-    { label: "Recipient session", value: card.recipient.sessionKey },
+    { label: engine ? "Recipient task" : "Recipient session", value: card.recipient.sessionKey },
     { label: "Recipient run", value: card.recipientRunId },
     { label: "Approval", value: card.approvalId },
   ];
@@ -937,14 +956,35 @@ export const NOT_LISTED_LINE =
 
 // "Message from <bot>" ------------------------------------------------------------------
 
+/** What the received row says in the place of "Message from <bot>" for a routine's message. */
+export const ROUTINE = "Routine";
+
+/**
+ * A routine's message on the engine (`sender` `check-in`), as the received row reads a message:
+ * its own words, from no other session or bot.
+ */
+export function routineMessage(item: TranscriptItem): InterSessionMessage {
+  return {
+    itemId: item.id,
+    text: item.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join("\n"),
+    sourceSessionKey: null,
+    sourceTool: null,
+    senderLabel: null,
+    senderAgentId: null,
+    timestamp: item.timestamp,
+  };
+}
+
 /** The receiving card's states: the recipient's own run. */
-export type ReceivedState = "working" | "waiting" | "completed" | "failed" | "stopped" | "unknown";
+export type ReceivedState =
+  "queued" | "working" | "waiting" | "completed" | "failed" | "stopped" | "unknown";
 
 /** [mark, word, tone] for each receiving state. */
 export const RECEIVED_STATES: Record<
   ReceivedState,
   [string, string, "accent" | "warn" | "danger" | null]
 > = {
+  queued: ["queued", "Queued", null],
   working: ["working", "Working", "accent"],
   waiting: ["waiting", "Waiting for you", "warn"],
   completed: ["check", "Completed", null],
@@ -965,7 +1005,9 @@ export function receivedState(run: Run | undefined): ReceivedState {
     return "unknown";
   }
   switch (run.state) {
+    // Behind a turn still running: its own has not started.
     case "queued":
+      return "queued";
     case "running":
     case "stopping":
       return "working";
@@ -1004,7 +1046,7 @@ export function receivedPending(
   return pending ? { id: pending.id, kind: "kind" in pending ? "approval" : "question" } : null;
 }
 
-/** What the open receiving card says of its run, in every state but Working. */
+/** What the open receiving card says of its run, in every state but Queued and Working. */
 export function receivedNote(
   state: ReceivedState,
   /** The recipient's own name. */

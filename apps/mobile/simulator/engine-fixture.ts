@@ -149,6 +149,11 @@ export const ENGINE_MADE = {
 };
 /** The name a bot takes in that turn. */
 export const ENGINE_RENAMED = "Sorrel";
+/** A turn asked this and a bot's name sends that bot `ENGINE_PASSED` with the engine's `message_bot`. */
+export const ENGINE_PASS_ON = "Pass the watering on to";
+/** What a bot sends another bot, on two lines: the folded row shows the first. */
+export const ENGINE_PASSED =
+  "Could you water the beans before noon?\nThe forecast says it turns hot by one.";
 /** A 1×1 PNG and a short Markdown file, by their paths in the turn's folder. */
 export const HANDED = {
   "out/chart.png": Buffer.from(
@@ -488,7 +493,8 @@ function askingLate(session: AgentSession, server: ToolServer): AgentSession {
  * the talker's job runs the talker's script instead, and one with the drafter's job the drafter's:
  * its own job, not another bot's the engine names to it, and an asker's that asker's. One with a
  * job in `SCRIPTS` runs that job's. A turn asked for `ENGINE_HAND_OVER` hands its files over while
- * its pause holds it, then goes on to its end. One asked for
+ * its pause holds it, then goes on to its end, and one asked for `ENGINE_PASS_ON` messages the bot
+ * it names that way. One asked for
  * `ENGINE_SET_UP_SKILLS` leaves the bot its skills (`leaveSkills`) and offers `OFFERED`. A session of
  * a bot with the holder's or the brief job holds each turn's reply (`holding`).
  */
@@ -610,6 +616,12 @@ class LookedAgent extends ScriptedAgent {
         void makeAndRename(server)
           .catch((error: unknown) => console.error(`Making and renaming failed: ${String(error)}`))
           .finally(wake);
+      else if (turn.text.includes(ENGINE_PASS_ON)) {
+        const bot = turn.text.split(ENGINE_PASS_ON)[1]?.trim().split(/\s/)[0] ?? "";
+        void callTool(server, "message_bot", { bot, message: ENGINE_PASSED })
+          .catch((error: unknown) => console.error(`Messaging ${bot} failed: ${String(error)}`))
+          .finally(wake);
+      }
     };
     return session;
   }
@@ -912,10 +924,36 @@ export function engineRemoveBots(url: string, credential: string, names: readonl
   });
 }
 
+/** The bot of this name as the engine keeps it, with its job: its `SOUL.md`, as the phone reads it. */
+export function engineBotNamed(url: string, credential: string, name: string) {
+  return asOwner(url, credential, async (client) => {
+    const { id } = await settled(client, `the bot named ${name}`, (state) =>
+      state.bots.find((bot) => bot.name === name),
+    );
+    const bot = client.bot(id)!;
+    const soul = (await client.read("bot.file", { botId: id, name: "SOUL.md" })) as {
+      text: string;
+    };
+    return {
+      id,
+      name: bot.name,
+      subscription: bot.subscription,
+      job: soul.text.replace(/\n$/, ""),
+    };
+  });
+}
+
 /** Adds a subscription of the bots' agent, at `home`, as the owner does on the computer. */
 export function engineSubscription(url: string, credential: string, name: string, home: string) {
   return asOwner(url, credential, (client) =>
     client.command("subscription.add", { agent: "codex", name, home }),
+  );
+}
+
+/** Removes a subscription a check added, moving any bot on it to its agent's default first. */
+export function engineRemoveSubscription(url: string, credential: string, subscriptionId: string) {
+  return asOwner(url, credential, (client) =>
+    client.command("subscription.remove", { subscriptionId, moveBotsTo: "codex" }),
   );
 }
 
@@ -1204,6 +1242,52 @@ export function engineBotSettings(url: string, credential: string, botId: string
   });
 }
 
+/** The bot's name as the engine keeps it, or null once the bot is removed. */
+export function engineBotName(url: string, credential: string, botId: string) {
+  return asOwner(url, credential, async (client) => {
+    await settled(client, "the engine's bots", (state) => state.discovery.status === "ready");
+    return client.state.bots.find((bot) => bot.id === botId)?.name ?? null;
+  });
+}
+
+/** The task's own model, effort and fast mode as the engine keeps them, each null for its bot's. */
+export function engineTaskSettings(url: string, credential: string, botId: string, key: string) {
+  return asOwner(url, credential, (client) =>
+    settled(client, "the task", (state) => {
+      const task = state.tasksByBot[botId]?.find((each) => each.key === key);
+      return (
+        task && {
+          model: task.modelOverride ?? null,
+          effort: task.effort ?? null,
+          fast: task.fast?.from === "task" ? (task.fast.own ?? null) : null,
+        }
+      );
+    }),
+  );
+}
+
+/**
+ * Where the task is as the engine keeps it: among its bot's tasks with its title, status and unread
+ * mark, archived with its title, or gone.
+ */
+export function engineTaskPlace(url: string, credential: string, botId: string, key: string) {
+  return asOwner(url, credential, async (client) => {
+    const tasks = await settled(client, "the bot's tasks", (state) => state.tasksByBot[botId]);
+    const listed = tasks.find((task) => task.key === key);
+    if (listed !== undefined) {
+      const { title, status, unread } = listed;
+      return { place: "listed" as const, title, status, unread };
+    }
+    const read = (await client.read("tasks.archived", { botId, limit: 50 })) as {
+      tasks: { id: string; title: string }[];
+    };
+    const archived = read.tasks.find((task) => task.id === key);
+    return archived === undefined
+      ? { place: "gone" as const }
+      : { place: "archived" as const, title: archived.title };
+  });
+}
+
 /**
  * A task of the bot's whose second reply, `ENGINE_WORKING`, goes on until it is stopped: resolves
  * with its key once the bot works on it.
@@ -1320,6 +1404,54 @@ export function engineMadeLines(url: string, credential: string, botId: string) 
       );
     });
     return key;
+  });
+}
+
+/**
+ * A task of `fromId`'s whose second message had its agent send `ENGINE_PASSED` to the bot named
+ * `to` with `message_bot`, and the task of `to`'s that it started, once that task's first reply
+ * has ended. Who sent the message is read from the engine's record of it, as the owner's client
+ * folds it: its sender, and the task it says it came from.
+ */
+export function engineMessagedBot(url: string, credential: string, fromId: string, to: string) {
+  return asOwner(url, credential, async (client, session) => {
+    const { key } = await session.apply({
+      type: "createTask",
+      botId: fromId,
+      text: "Plan the beds",
+      label: null,
+    });
+    await session.apply({ type: "openSession", key });
+    const runs = (state: ClawtrateState, at: string) => state.transcripts[at]?.runs ?? [];
+    await settled(client, "the first reply", (state) => runs(state, key)[0]?.state === "completed");
+    await session.apply({
+      type: "sendMessage",
+      key,
+      text: `${ENGINE_PASS_ON} ${to}`,
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await settled(client, "the passing on", (state) => runs(state, key)[1]?.state === "completed");
+    const { id: toId } = await settled(client, `the bot named ${to}`, (state) =>
+      state.bots.find((bot) => bot.name === to),
+    );
+    const { key: there } = await settled(client, `${to}'s new task`, (state) =>
+      state.tasksByBot[toId]?.find((task) => !task.isMain),
+    );
+    await session.apply({ type: "openSession", key: there });
+    const transcript = await settled(
+      client,
+      `${to}'s first reply`,
+      (state) => runs(state, there)[0]?.state === "completed" && state.transcripts[there],
+    );
+    const received = transcript.interSession.map((each) => ({
+      text: each.text,
+      senderId: each.senderAgentId,
+      fromTask: each.sourceSessionKey,
+      // The item the message is drawn from: another bot's, never the person's.
+      sender: transcript.items.find((item) => item.id === each.itemId)?.sender ?? null,
+    }));
+    return { key, there, received };
   });
 }
 

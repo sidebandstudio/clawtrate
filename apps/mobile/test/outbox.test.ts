@@ -16,7 +16,7 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { deferred, memoryStorage, sleep } from "../../../packages/core/test/fake-gateway.ts";
+import { deferred, memoryStorage, sleep } from "./fixtures/waits.ts";
 import { createDrafts, DRAFTS_KEY, draftKey, MAX_DRAFTS } from "../src/drafts.ts";
 import {
   back,

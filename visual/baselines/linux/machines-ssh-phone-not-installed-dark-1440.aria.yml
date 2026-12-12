@@ -20,7 +20,6 @@
     - text: Connect a phone
     - alert: Clawtrate isn't installed on homelab any more.
     - button "Install again"
-    - button "Show what runs"
     - button "Details"
     - button "Remove Clawtrate from homelab…"
   - status
