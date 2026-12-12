@@ -397,6 +397,19 @@
   .fr-foot > .button[data-variant="primary"] {
     flex: 1 1 100%;
   }
+
+  /* A long machine name puts its Use button under it, left-aligned with the name. */
+  .fr-row[data-long-name] {
+    flex-wrap: wrap;
+  }
+
+  .fr-row[data-long-name] > .fr-grow {
+    flex-basis: calc(100% - 48px);
+  }
+
+  .fr-row[data-long-name] > .button {
+    margin-left: 48px;
+  }
 }
 
 /* Where your bots live: the machines' rows, setup a step at a time, and what stopped it. */
