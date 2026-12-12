@@ -178,8 +178,14 @@ test.describe("The engine's first run at 1440", () => {
       for (let index = 0; index < 5; index += 1) list.append(list.children[0]!.cloneNode(true));
     });
     await expect(shown.locator("ul.fr-card > .fr-agent")).toHaveCount(7);
-    await shown.evaluate((page) => page.scrollBy(0, 160));
-    expect(await shown.evaluate((page) => page.scrollTop)).toBe(160);
+    // Halfway down: more of the page is below, so the row is held at the window's bottom.
+    const scrolled = await shown.evaluate((page) => {
+      const below = page.scrollHeight - page.clientHeight;
+      page.scrollTop = Math.round(below / 2);
+      return [page.scrollTop, below];
+    });
+    expect(scrolled[0]).toBeGreaterThan(0);
+    expect(scrolled[0]).toBeLessThan(scrolled[1]!);
     // Scrolled, Start's row is at the bottom of the window, on the page with a hairline above it.
     const box = (await foot.boundingBox())!;
     expect(Math.round(box.y + box.height)).toBe(900);

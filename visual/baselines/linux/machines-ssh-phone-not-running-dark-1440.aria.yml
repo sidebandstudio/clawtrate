@@ -20,7 +20,6 @@
     - text: Connect a phone
     - alert: Clawtrate isn't running on homelab. Press Try again to start it there.
     - button "Try again"
-    - button "Show what runs"
     - button "Details"
     - button "Remove Clawtrate from homelab…"
   - status
