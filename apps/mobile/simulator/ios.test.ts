@@ -1144,19 +1144,50 @@ describe("the iOS app", () => {
 
   const searchOnDuo = process.env.CLAWTRATE_IOS_FORM === "duo";
   const searchCheck = searchOnDuo
-    ? "F-622 F-693: Search opens on iPhone Duo"
-    : "on iPhone, Search opens from Home's top right with its field ready, asks the gateway once typing pauses, opens a message's chat, and Back returns to the same results; Cancel empties it";
-  it(searchCheck, async ({ annotate }) => {
+    ? "on the engine: F-622 F-693: Search opens on iPhone Duo"
+    : "on the engine: on iPhone, Search opens from Home's top right with its field ready, asks the engine once typing pauses, opens a message's chat, and Back returns to the same results; Cancel empties it";
+  it(searchCheck, { tags: ["engine"] }, async () => {
+    const engine = env.engine;
+    if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+    const { url, credential } = engine;
+    const [marram] = await engineBots(url, credential, ["Marram"]);
+    await engineTask(
+      url,
+      credential,
+      marram!,
+      "Yes, clear the transcode cache.",
+      "Disk almost full on the media box",
+    );
+    // More tasks, each with its reply, for a long list of results.
+    for (const title of ["Backups of the media box", "Certificates to renew", "Weekly report"])
+      await engineTask(
+        url,
+        credential,
+        marram!,
+        `Please see to the ${title.toLowerCase()}.`,
+        title,
+      );
+    launch({ fresh: true, engine: true });
+    await steps("engine-search-home", [
+      waitFor({ id: "home" }, 120_000),
+      waitFor({ id: `bot-${marram}` }, 60_000),
+    ]);
     if (await shoot()) {
       const task = {
         id: "search-option-task:.*",
         text: "Task Disk almost full on the media box,.*",
       };
       await steps("search-task-title", [
-        waitFor({ id: "home" }),
         tap({ id: "search-button", text: "Search" }),
         waitFor({ id: "search-field" }),
         typeInto("search-field", "full"),
+        // A fresh device's keyboard first shows its tip about sliding to type, over the results.
+        {
+          runFlow: {
+            when: { visible: { text: "Continue" } },
+            commands: [tap({ text: "Continue" })],
+          },
+        },
         waitFor(task),
       ]);
       const postures = canUnfold ? (["folded", "upright", "wide"] as const) : (["folded"] as const);
@@ -1196,57 +1227,18 @@ describe("the iOS app", () => {
         waitFor({ id: "home" }),
       ]);
     }
-    // The person's message in the seeded disk task, as VoiceOver reads its row.
+    // The person's message in the disk task, as VoiceOver reads its row.
     const message = {
       id: "search-option-message:.*",
       text: "Message in Disk almost full on the media box, from a user, .*: Yes, clear the transcode cache\\.",
     };
-    // The gateway's first message search can take long on a slow runner: asked here first, so one
-    // that never finds the message fails with its own words. Its time, beside another request's,
-    // says how near a search is to the app's 8 seconds.
-    const started = Date.now();
-    await gatewayCall("agents.list", {});
-    const listed = Date.now();
-    await until(
-      "the gateway's own search to find the message",
-      async () => {
-        const found = await gatewayCall("sessions.search", {
-          query: "transcode",
-          scope: { excludeCron: true, excludeSubagents: true },
-          limit: 25,
-        }).catch(() => null);
-        return JSON.stringify(found).includes("agent:otto:disk-space") || null;
-      },
-      180_000,
-    );
-    await annotate(
-      `The gateway's own search took ${((Date.now() - listed) / 1000).toFixed(1)} s through the command, agents.list ${((listed - started) / 1000).toFixed(1)} s.`,
-    );
     await steps("search-find", [
-      waitFor({ id: "home" }),
       tap({ id: "search-button", text: "Search" }),
       waitFor({ id: "search-field" }, 20_000),
       see({ id: "search-scope-all", text: "All" }),
       typeInto("search-field", "transcode"),
-      // A search the gateway doesn't answer in 8 seconds says so, with Try again: pressed, each
-      // time the row or the failure has come, as a person would.
-      {
-        repeat: {
-          while: { notVisible: message },
-          times: 4,
-          commands: [
-            waitFor({ id: "search-option-message.*" }, 30_000),
-            {
-              runFlow: {
-                when: { visible: { id: "search-option-messages:retry" } },
-                commands: [tap({ id: "search-option-messages:retry" })],
-              },
-            },
-          ],
-        },
-      },
       waitFor(message, 30_000),
-      // Bots asks the gateway nothing and shows no message; All shows it again.
+      // Bots asks the engine nothing and shows no message; All shows it again.
       tap({ id: "search-scope-bots" }),
       notSee(message),
       tap({ id: "search-scope-all" }),
@@ -1256,7 +1248,7 @@ describe("the iOS app", () => {
     await steps("search-open-and-back", [
       tap(message),
       waitFor({ id: "transcript" }, 30_000),
-      see({ id: "title-pill", text: "Otto" }),
+      see({ id: "title-pill", text: "Marram" }),
       tap({ id: "back", text: "Back to Search" }),
       waitFor(message, 20_000),
       see({ id: "search-field", text: "transcode" }),
