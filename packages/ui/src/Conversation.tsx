@@ -3,6 +3,7 @@ import type {
   Bot,
   ConnectionState,
   DiscoveryState,
+  GatewayStamp,
   HostInfo,
   Run,
   Task,
@@ -22,6 +23,7 @@ import {
   LIVE_UPDATES_NOT_STARTED,
   noReplyWords,
   saidErrorRows,
+  starterAsk,
   unansweredMessage,
   updateNoticeLine,
   updateNoticeScope,
@@ -54,9 +56,17 @@ import { AccessBar } from "./AccessBar.tsx";
 import { onReadingSent, useReadingAsk } from "./work/reading-ask.ts";
 import { NameLine } from "./bots/NameLine.tsx";
 import { JobLine } from "./bots/JobLine.tsx";
+import { offerScope } from "./bots/setup-offers.ts";
 import { NewBotLines } from "./bots/NewBotLine.tsx";
-import { askWords, JOB_ROW, notAskedWords, type SetupAsk } from "./bots/setup-ask.ts";
-import { useClawtrateState, useCommand } from "./bridge.tsx";
+import {
+  askWords,
+  JOB_ROW,
+  notAskedWords,
+  readBotJob,
+  useSavedJob,
+  type SetupAsk,
+} from "./bots/setup-ask.ts";
+import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
 import { Avatar, Presence } from "./Avatar.tsx";
 import {
   CardScope,
@@ -859,6 +869,42 @@ function TranscriptView({
         )
       )}
     </div>
+  );
+}
+
+/**
+ * A main conversation with nothing in it. A starter's (F-676) says what to ask it for, while its
+ * job is still the starter's own; any other bot's, or one whose job isn't read yet, says what all do.
+ * The job is the one `JobLine` takes: read on each connection, or saved since in Settings.
+ */
+function MainEmpty({ bot, connection }: { bot: Bot; connection: ConnectionState }) {
+  const bridge = useBridge();
+  const online = connection.status === "connected";
+  const at = connection.connectedAt;
+  const [read, setRead] = useState<{
+    botId: string;
+    at: number | null;
+    job: string | null;
+    stamp: GatewayStamp;
+    since: number;
+  }>();
+  useEffect(() => {
+    if (!online) return;
+    return readBotJob(bridge, bot.id, ({ job, stamp, since }) =>
+      setRead({ botId: bot.id, at, job, stamp, since }),
+    );
+  }, [bridge, bot.id, at, online]);
+  const shown = read?.botId === bot.id && read.at === at ? read : undefined;
+  const savedJob = useSavedJob(bot.id, offerScope(shown?.stamp), shown?.since ?? 0);
+  const job = savedJob ?? shown?.job;
+  return (
+    <EmptyState
+      bot={bot}
+      title="Nothing here yet"
+      body={
+        (job && starterAsk(job, bot.name)) ?? `Ask ${bot.name} anything, or to put work in a task.`
+      }
+    />
   );
 }
 
@@ -1670,6 +1716,8 @@ export function Conversation({
         </button>
       </EmptyState>
     );
+  } else if (itemCount === 0 && !hasLive && task.isMain === true && !firstConversation) {
+    body = <MainEmpty bot={bot} connection={connection} />;
   } else if (itemCount === 0 && !hasLive) {
     body = (
       <EmptyState
@@ -1678,9 +1726,7 @@ export function Conversation({
         body={
           firstConversation
             ? null
-            : task.isMain === true
-              ? `Ask ${bot.name} anything, or to put work in a task.`
-              : `Messages between you and ${bot.name} in this task will appear here.`
+            : `Messages between you and ${bot.name} in this task will appear here.`
         }
       />
     );

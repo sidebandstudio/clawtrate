@@ -21,6 +21,7 @@
   - button "Connect"
   - status
 - dialog "Clawtrate can't run bots on homelab's system yet. About Clawtrate can't run bots on homelab's system yet.":
+  - button "Back"
   - list:
     - listitem:
       - heading "Clawtrate can't run bots on homelab's system yet. About Clawtrate can't run bots on homelab's system yet." [level=2]:

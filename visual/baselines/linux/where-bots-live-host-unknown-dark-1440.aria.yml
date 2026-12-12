@@ -21,6 +21,7 @@
   - button "Connect"
   - status
 - dialog "homelab isn't one of your known SSH hosts yet.":
+  - button "Back"
   - list:
     - listitem:
       - heading "homelab isn't one of your known SSH hosts yet." [level=2]
