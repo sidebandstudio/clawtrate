@@ -207,7 +207,16 @@ export type ConnectionState = {
 export type MachineWait = { since: number; failed: number };
 
 /** A kept view of another machine's engine, shown until its live one (`ConnectionState.saved`). */
-export type SavedMark = { at: number; tasks: string[]; url: string | null };
+export type SavedMark = {
+  at: number;
+  tasks: string[];
+  url: string | null;
+  /** In the kept chat, where the reader was: the message at the reading line and its offset. */
+  place?: ReadingPlace;
+};
+
+/** A reader's place in a chat: the message at the reading line, its top `offset` px from it. */
+export type ReadingPlace = { item: string; offset: number };
 
 /**
  * Where a screen's values were read: the gateway's identity and the host's target then. A write

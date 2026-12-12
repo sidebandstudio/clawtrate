@@ -236,6 +236,34 @@ describe("the saved views on disk", () => {
     expect(record.includes(Buffer.from("Question 1"))).toBe(false);
   });
 
+  it("F-104 keeps where the reader was, an older place with its chat, else the window's start", async () => {
+    const dir = tempDir("views-");
+    const views = savedViews(dir, testBox(), { writeMs: 5 });
+    const at = (item: string, offset = -40) => new Map([["a", { item, offset }]]);
+    views.keep(PAIRING, live({ a: chat("a", turns(14)) }), "a", at("a10"));
+    await views.flush();
+    let view = await savedViews(dir, testBox()).load(PAIRING);
+    expect(view!.place).toEqual({ item: "a10", offset: -40 });
+    // Read up past the window: the place, older, is kept with what follows it.
+    views.keep(PAIRING, live({ a: chat("a", turns(14)) }), "a", at("u1"));
+    await views.flush();
+    view = await savedViews(dir, testBox()).load(PAIRING);
+    expect(view!.chat!.items[0]!.id).toBe("u1");
+    expect(view!.place).toEqual({ item: "u1", offset: -40 });
+    // At the end: no place.
+    views.keep(PAIRING, live({ a: chat("a", turns(14)) }), "a", new Map([["a", null]]));
+    await views.flush();
+    expect((await savedViews(dir, testBox()).load(PAIRING))!.place).toBeNull();
+    // A place too far back for the guard: the window's start.
+    const large = savedViews(tempDir("views-"), testBox(), { writeMs: 5 });
+    const big = live({ a: chat("a", turns(30, 200_000)) });
+    large.keep(PAIRING, big, "a", at("u0"));
+    await large.flush();
+    view = await large.load(PAIRING);
+    expect(view!.place).toEqual({ item: view!.chat!.items[0]!.id, offset: 0 });
+    expect(view!.chat!.items[0]!.id).not.toBe("u0");
+  });
+
   it("F-104 reads only the sidebar and the chat it had open at launch", async () => {
     const dir = tempDir("views-");
     const box = testBox();
@@ -396,6 +424,7 @@ describe("the kept view over the live state", () => {
     tasksByBot: { otto: [{ ...task("a"), status: "idle" as const, unread: false }] },
     selected: "a",
     chat: savedTranscript("a", visibleItems(chat("a", turns(2)))),
+    place: { item: "a0", offset: -12 },
   };
   const opening: ClawtrateState = {
     ...initialState,
@@ -410,7 +439,7 @@ describe("the kept view over the live state", () => {
     expect(shown.transcripts.a).toBe(view.chat);
     expect(shown.connection).toEqual({
       ...opening.connection,
-      saved: { at: view.at, tasks: ["a"], url: view.url },
+      saved: { at: view.at, tasks: ["a"], url: view.url, place: view.place },
     });
     expect(shown.discovery).toEqual(opening.discovery);
     expect(shown.transcripts.a!.approvals).toEqual(emptyActivity.approvals);

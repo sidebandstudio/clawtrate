@@ -13,6 +13,7 @@ import {
   MAX_PICTURE_CHARS,
   type Bot,
   type ClawtrateState,
+  type ReadingPlace,
   type Task,
   type Transcript,
   type TranscriptItem,
@@ -59,13 +60,23 @@ export type SavedView = {
   /** The task open when it was kept, and its text, when that was kept too. */
   selected: string | null;
   chat: Transcript | null;
+  /**
+   * Where the reader was in that chat, or null at its end. One whose message the kept window lost
+   * is the window's start.
+   */
+  place: ReadingPlace | null;
 };
 
 export interface SavedViews {
   /** The pairing's sidebar and the one chat it had open: nothing else is read. */
   load(pairing: Pairing): Promise<SavedView | null>;
   /** Keeps the live state of the pairing, a while later and with the changes after it. */
-  keep(pairing: Pairing, state: ClawtrateState, selected: string | null): void;
+  keep(
+    pairing: Pairing,
+    state: ClawtrateState,
+    selected: string | null,
+    places?: ReadonlyMap<string, ReadingPlace | null>,
+  ): void;
   /** Removes what is kept of the pairing now, and any write of it still to come. */
   clear(pairing: Pairing): Promise<void>;
   /** As `clear`, and nothing of the pairing is written again while the app runs. */
@@ -265,6 +276,15 @@ function readItem(value: unknown): SavedItem | null {
   return { id: value.id, role: value.role, timestamp: value.timestamp, blocks };
 }
 
+/** A reader's place as a record keeps it; null at the end, or when it isn't one. */
+const readPlace = (value: unknown): ReadingPlace | null =>
+  isObject(value) &&
+  isText(value.item) &&
+  typeof value.offset === "number" &&
+  Number.isFinite(value.offset)
+    ? { item: value.item, offset: value.offset }
+    : null;
+
 /** Every one of `values` read, or null when any is not. */
 function all<T>(values: unknown, read: (value: unknown) => T | null): T[] | null {
   if (!Array.isArray(values)) return null;
@@ -303,7 +323,12 @@ export function savedViews(
   /** Each pairing's state to keep next, a write for it pending; and its count of removals. */
   const pending = new Map<
     string,
-    { state: ClawtrateState; selected: string | null; removed: number }
+    {
+      state: ClawtrateState;
+      selected: string | null;
+      places: ReadonlyMap<string, ReadingPlace | null>;
+      removed: number;
+    }
   >();
   const removals = new Map<string, number>();
   const gone = new Set<string>();
@@ -351,6 +376,7 @@ export function savedViews(
     id: string,
     state: ClawtrateState,
     selected: string | null,
+    places: ReadonlyMap<string, ReadingPlace | null>,
     removed: number,
   ) => {
     const stale = () => gone.has(id) || (removals.get(id) ?? 0) !== removed;
@@ -369,14 +395,22 @@ export function savedViews(
     for (const [key, transcript] of Object.entries(state.transcripts)) {
       if (!listed.has(key) || transcript.status !== "ready") continue;
       const visible = visibleItems(transcript);
-      const items = chatItems(visible, from.get(`${id}\n${key}`));
+      // Where the reader is: a place older than where the chat's record begins is kept with it,
+      // while that stays within the guard.
+      const place = places.get(key) ?? null;
+      const begun = from.get(`${id}\n${key}`);
+      const at = (item: string | undefined) => visible.findIndex((each) => each.id === item);
+      const placeAt = place === null ? -1 : at(place.item);
+      const start =
+        placeAt >= 0 && (begun === undefined || placeAt < at(begun)) ? place!.item : begun;
+      const items = chatItems(visible, start);
       if (items.length === 0) continue;
       from.set(`${id}\n${key}`, items[0]!.id);
       const name = taskFile(key);
-      const content = JSON.stringify({ engine, items });
+      const content = JSON.stringify({ engine, items, place });
       const path = join(folder, name);
       if (written.get(path) === content || stale()) continue;
-      await seal(path, { ...base, kind: "chat", task: key, items });
+      await seal(path, { ...base, kind: "chat", task: key, items, place });
       written.set(path, content);
     }
     // The sidebar, its tasks bounded, then each bot's fewer while it would pass the guard.
@@ -445,8 +479,8 @@ export function savedViews(
     const batch = [...pending.entries()];
     pending.clear();
     void queue(async () => {
-      for (const [id, { state, selected, removed }] of batch)
-        await write(id, state, selected, removed).catch(() => {});
+      for (const [id, { state, selected, places, removed }] of batch)
+        await write(id, state, selected, places, removed).catch(() => {});
       await evict().catch(() => {});
     });
   };
@@ -492,6 +526,7 @@ export function savedViews(
       }
       const engineId = kept.engine as string;
       let chat: Transcript | null = null;
+      let place: ReadingPlace | null = null;
       if (selected !== null) {
         const path = join(folder, taskFile(selected));
         const record = await unseal(path, id, "chat");
@@ -504,6 +539,12 @@ export function savedViews(
             : null;
         if (items !== null && items.length > 0) {
           chat = savedTranscript(selected, items);
+          // A place whose message the window no longer holds opens at the window's start.
+          const kept = isObject(record) ? readPlace(record.place) : null;
+          place =
+            kept === null || items.some((item) => item.id === kept.item)
+              ? kept
+              : { item: items[0]!.id, offset: 0 };
           // Opened: the last chat to go when room is needed.
           const at = new Date(now());
           await utimes(path, at, at).catch(() => {});
@@ -517,13 +558,14 @@ export function savedViews(
         tasksByBot,
         selected,
         chat,
+        place,
       };
     },
-    keep(pairing, state, selected) {
+    keep(pairing, state, selected, places = new Map()) {
       const id = pairingId(pairing);
       const { status, gatewayId } = state.connection;
       if (gone.has(id) || status !== "connected" || !gatewayId || !state.discovery.botsRead) return;
-      pending.set(id, { state, selected, removed: removals.get(id) ?? 0 });
+      pending.set(id, { state, selected, places, removed: removals.get(id) ?? 0 });
       timer ??= setTimeout(writePending, writeMs);
     },
     clear: (pairing) => remove(pairing, false),

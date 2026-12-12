@@ -250,6 +250,7 @@ import type {
   ListedRow,
   MachineWait,
   QuietEnd,
+  ReadingPlace,
   SavedMark,
   QuietTail,
   ReadStamp,
@@ -1067,6 +1068,7 @@ const connection = object<ConnectionState>()({
     at: NUMBER,
     tasks: list(1, ID),
     url: text(MAX_GATEWAY_URL_CHARS),
+    place: object<ReadingPlace>()({ item: ID, offset: NUMBER }),
   }),
 });
 const discovery = object<DiscoveryState>()({

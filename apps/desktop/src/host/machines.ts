@@ -15,6 +15,7 @@ import {
   type OtherComputerPhoneCode,
   type PhoneJoined,
   type PhoneRemoval,
+  type ReadingPlace,
   type Store,
   type Transcript,
 } from "@clawtrate/core";
@@ -231,7 +232,12 @@ export function withSaved(own: ClawtrateState, view: SavedView): ClawtrateState 
         transcripts,
         discovery: own.discovery,
       });
-  const saved = { at: view.at, tasks: carry ? [chat.sessionKey] : [], url: view.url };
+  const saved = {
+    at: view.at,
+    tasks: carry ? [chat.sessionKey] : [],
+    url: view.url,
+    ...(carry && view.place !== null ? { place: view.place } : {}),
+  };
   return { ...state, connection: { ...state.connection, saved } };
 }
 
@@ -294,6 +300,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
    */
   let saved: { id: string; view: SavedView } | null = null;
   let selected: string | null = null;
+  /** Where the reader is in each task a window opened, as the windows said. */
+  const places = new Map<string, ReadingPlace | null>();
   let pairedMachine: string | null = null;
   let pairedComputer: string | null = null;
 
@@ -405,7 +413,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     pairedComputer = otherEnded ? null : computerNow;
     const pairing = pairingNow();
     if (pairing === null || (using() && revoked)) return;
-    views.keep(pairing, using() ? client!.state : computers.client.state, selected);
+    views.keep(pairing, using() ? client!.state : computers.client.state, selected, places);
   };
   const store: Store<ClawtrateState> = createStore(shown());
   const refresh = () => {
@@ -923,6 +931,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     if (view !== null && now !== null && pairingId(now) === pairingId(launch)) {
       saved = { id: pairingId(launch), view };
       selected = view.selected;
+      if (view.selected !== null) places.set(view.selected, view.place);
     }
     refresh();
   }
@@ -950,6 +959,13 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       sessions.add(held);
       return {
         apply: (command) => {
+          // Where the reader is, kept with the task's view: nothing for an engine to answer.
+          if (command.type === "keepPlace") {
+            const { key, item, offset } = command;
+            places.set(key, item === null ? null : { item, offset });
+            keepViews();
+            return Promise.resolve(undefined as never);
+          }
           // The task opened last is the one the view keeps as open.
           if (command.type === "openSession") {
             selected = command.key;

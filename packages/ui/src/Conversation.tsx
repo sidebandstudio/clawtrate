@@ -348,6 +348,16 @@ function caretTop(caret: Caret): number | null {
   return rect.height > 0 ? rect.top : null;
 }
 
+/** How long after the reader stops scrolling their place goes to the host. */
+const PLACE_WAIT_MS = 400;
+
+/** Where a transcript's reading line is drawn: just under the band at its top. */
+function readingLine(element: HTMLElement): number {
+  const inner = element.firstElementChild;
+  const band = inner ? Number.parseFloat(getComputedStyle(inner).paddingTop) || 0 : 0;
+  return element.getBoundingClientRect().top + band;
+}
+
 /**
  * The reader's place survives a change of width: opening, closing, docking or
  * undocking Work, or resizing the window, late reflows such as fonts
@@ -532,7 +542,11 @@ function TranscriptView({
   const contentSize = `${items.length}:${itemIdentity(items.at(-1)?.id)}:${live.signature}`;
   // A skill note, folded or not, and a failed run's hidden error row are not new activity (F-560, #1277).
   const activity = `${activitySignature(items, live.echoes, live.signature)}`;
-  const [atEnd, setAtEnd] = useState(true);
+  // The kept view of this chat opens where its reader was (`ConnectionState.saved`), not at the end.
+  const [opensAt] = useState(() =>
+    connection.saved?.tasks.includes(task.key) ? (connection.saved.place ?? null) : null,
+  );
+  const [atEnd, setAtEnd] = useState(opensAt === null);
   const [seenActivity, setSeenActivity] = useState(activity);
   const [now] = useState(() => Date.now());
   const newActivity = !atEnd && activity !== seenActivity;
@@ -540,7 +554,7 @@ function TranscriptView({
   // Whether the view follows the end, and where it last put the end. A scroll
   // the reader did not make (the content grew under a followed end) keeps
   // following; only the reader moving up stops it.
-  const following = useRef(true);
+  const following = useRef(opensAt === null);
   const followTop = useRef<number | null>(null);
   // The transcript's floor (its ::after) keeps the scrollable area at least one
   // view below where the end was put, so the browser never clamps the scroll
@@ -653,9 +667,38 @@ function TranscriptView({
     if (!loadingEarlier) askEarlier(true);
   }, [askEarlier, loadingEarlier]);
 
+  // On another machine's engine, where the reader is goes to the host once they stop scrolling: the
+  // message at the reading line and how far its top is from it, or the end.
+  const otherMachine = connection.otherComputer?.current === true;
+  const placeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const placeSent = useRef("");
+  const keepPlace = useCallback(() => {
+    clearTimeout(placeTimer.current);
+    if (!otherMachine) return;
+    placeTimer.current = setTimeout(() => {
+      const element = scroller.current;
+      if (!element) return;
+      const line = readingLine(element);
+      const turn = following.current
+        ? undefined
+        : [...element.querySelectorAll<HTMLElement>("[data-item]")].find(
+            (node) => node.getBoundingClientRect().bottom > line + 1,
+          );
+      const place = turn
+        ? { item: turn.dataset.item!, offset: Math.round(turn.getBoundingClientRect().top - line) }
+        : { item: null, offset: 0 };
+      const said = JSON.stringify(place);
+      if (said === placeSent.current) return;
+      placeSent.current = said;
+      void send({ type: "keepPlace", key: task.key, ...place }).catch(() => {});
+    }, PLACE_WAIT_MS);
+  }, [otherMachine, send, task.key]);
+  useEffect(() => () => clearTimeout(placeTimer.current), []);
+
   const onScroll = useCallback(() => {
     const element = scroller.current;
     if (!element) return;
+    keepPlace();
     fromEnd.current = element.scrollHeight - element.scrollTop;
     askEarlier(false);
     const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
@@ -667,7 +710,7 @@ function TranscriptView({
     following.current = near;
     setAtEnd(near);
     if (near) setSeenActivity(activity);
-  }, [activity, toEnd, pinAt, askEarlier]);
+  }, [activity, toEnd, pinAt, askEarlier, keepPlace]);
 
   // Show all draws a message's rest below where the reader is: their place stays (#1257).
   const holdPlace = useCallback(() => {
@@ -698,6 +741,17 @@ function TranscriptView({
     if (atEnd) follow();
   }, [contentSize, atEnd, follow]);
 
+  // Opened where the reader of the kept view was: that message at the reading line, as far from it as
+  // it was; the window's start when the kept window no longer holds it. The place is held from here.
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (!element || opensAt === null) return;
+    const turn = element.querySelector(`[data-item="${CSS.escape(opensAt.item)}"]`);
+    if (turn === null) element.scrollTop = 0;
+    else
+      element.scrollTop += turn.getBoundingClientRect().top - readingLine(element) - opensAt.offset;
+    pinAt(null);
+  }, [opensAt, pinAt]);
   useHoldPlace(scroller, following, follow);
 
   // A centred stamp before the first message, and wherever more than ten

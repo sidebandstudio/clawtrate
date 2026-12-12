@@ -19,17 +19,33 @@ type Fixture = {
  * The fixture on studio's engine as a fresh start shows it from the view it kept: the bots and
  * tasks with nothing live, the chat's words only (`chat`), no list read and no connection yet,
  * waiting `waited` ms with `failed` tries failed. The live state is put aside for `live` below.
+ * With `place`, the reader was at that kept message (by its index), `offset` px from the line.
  */
-async function reopen(page: Page, chat = true, waited = 0, failed = 0, query = "") {
+async function reopen(
+  page: Page,
+  chat = true,
+  waited = 0,
+  failed = 0,
+  query = "",
+  place: { index: number; offset: number } | null = null,
+) {
   await openFixture(
     page,
     `scene=main&${OTTO_DISK}&access=admin&panel=closed&other=connected${query}`,
   );
+  // The chat drawn afresh from the kept view, as a new window draws it.
+  await page.evaluate(() =>
+    (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.setState((state) => {
+      (window as unknown as { liveState: ClawtrateState }).liveState = state;
+      return { ...state, transcripts: {} };
+    }),
+  );
+  await expect(page.getByTestId("transcript-turn")).toHaveCount(0);
   await page.evaluate(
-    ({ key, chat, wait, at }) => {
+    ({ key, chat, wait, at, place }) => {
       const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
-      fixture.setState((state) => {
-        (window as unknown as { liveState: ClawtrateState }).liveState = state;
+      fixture.setState((drawn) => {
+        const state = (window as unknown as { liveState: ClawtrateState }).liveState;
         const kept = state.transcripts[key]!;
         const words = kept.items
           .filter((item) => item.role === "user" || item.role === "assistant")
@@ -44,7 +60,7 @@ async function reopen(page: Page, chat = true, waited = 0, failed = 0, query = "
           }))
           .filter((item) => item.blocks.length > 0);
         return {
-          ...state,
+          ...drawn,
           tasksByBot: Object.fromEntries(
             Object.entries(state.tasksByBot).map(([bot, tasks]) => [
               bot,
@@ -84,7 +100,12 @@ async function reopen(page: Page, chat = true, waited = 0, failed = 0, query = "
               here: "this Mac",
             },
             wait,
-            saved: { at, tasks: chat ? [key] : [], url: state.connection.gatewayUrl },
+            saved: {
+              at,
+              tasks: chat ? [key] : [],
+              url: state.connection.gatewayUrl,
+              ...(place ? { place: { item: words[place.index]!.id, offset: place.offset } } : {}),
+            },
           },
         };
       });
@@ -94,6 +115,7 @@ async function reopen(page: Page, chat = true, waited = 0, failed = 0, query = "
       chat,
       wait: { since: NOW.getTime() - waited, failed },
       at: NOW.getTime() - 5 * 60_000,
+      place,
     },
   );
 }
@@ -116,9 +138,18 @@ async function answer(page: Page, step: "connected" | "listed" | "current") {
             connection,
           };
         const { saved: _, ...current } = connection;
+        // A message more than the kept chat had, at its end.
+        const own = live.transcripts[key]!;
+        const more = {
+          id: "fresh-reply",
+          role: "assistant" as const,
+          timestamp: own.items.at(-1)!.timestamp,
+          model: null,
+          blocks: [{ kind: "text" as const, text: "All four are ready for review." }],
+        };
         return {
           ...state,
-          transcripts: { ...state.transcripts, [key]: live.transcripts[key]! },
+          transcripts: { ...state.transcripts, [key]: { ...own, items: [...own.items, more] } },
           connection: current,
         };
       });
@@ -202,6 +233,60 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
   });
 }
+
+test.describe("The reader's place through the restore", () => {
+  test.use(contextFor(SIZES[0]!));
+
+  /** Where the turn `item` is drawn from the transcript's top, and whether it is in view. */
+  const where = (page: Page, item: string) =>
+    page.evaluate((item) => {
+      const scroller = document.querySelector<HTMLElement>('[data-testid="transcript"]')!;
+      const turn = scroller.querySelector(`[data-item="${CSS.escape(item)}"]`)!;
+      const box = scroller.getBoundingClientRect();
+      const top = turn.getBoundingClientRect().top - box.top;
+      return { top: Math.round(top), inView: top >= 0 && top < box.height };
+    }, item);
+  const keptId = (page: Page, index: number) =>
+    page.evaluate(
+      ({ key, index }) => {
+        const fixture = window as unknown as { liveState: ClawtrateState };
+        const words = fixture.liveState.transcripts[key]!.items.filter(
+          (item) =>
+            (item.role === "user" || item.role === "assistant") &&
+            item.blocks.some((block) => block.kind === "text"),
+        );
+        return words[index]!.id;
+      },
+      { key: KEY, index },
+    );
+
+  test("F-104: a chat read part way opens at that message, which stays as the live chat comes", async ({
+    page,
+  }) => {
+    await reopen(page, true, 0, 0, "", { index: 1, offset: -20 });
+    const item = await keptId(page, 1);
+    const kept = await where(page, item);
+    expect(kept.inView).toBe(true);
+    // Not at the end: the latest kept message is out of view.
+    await expect(page.getByText("All four are ready for review.")).toHaveCount(0);
+    for (const step of ["connected", "listed", "current"] as const) await answer(page, step);
+    await expect(page.getByText("All four are ready for review.")).toBeAttached();
+    const live = await where(page, item);
+    expect(live.inView).toBe(true);
+    expect(Math.abs(live.top - kept.top)).toBeLessThanOrEqual(2);
+    await expect(page.getByText("All four are ready for review.")).not.toBeInViewport();
+  });
+
+  test("F-104: a chat read at its end opens there, and follows what comes live", async ({
+    page,
+  }) => {
+    await reopen(page);
+    await answer(page, "connected");
+    await answer(page, "listed");
+    await answer(page, "current");
+    await expect(page.getByText("All four are ready for review.")).toBeInViewport();
+  });
+});
 
 test.describe("The draft through the restore", () => {
   test.use(contextFor(SIZES[0]!));
