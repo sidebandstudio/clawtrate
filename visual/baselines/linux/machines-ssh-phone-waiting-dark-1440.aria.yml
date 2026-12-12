@@ -19,7 +19,6 @@
     - heading "Phones and other apps" [level=4]
     - text: Connect a phone Makes a setup code for homelab.
     - button "Making a code…" [disabled]
-    - button "Show what runs"
     - button "Details"
     - button "Remove Clawtrate from homelab…"
   - status
