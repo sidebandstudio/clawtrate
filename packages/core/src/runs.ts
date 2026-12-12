@@ -4859,12 +4859,21 @@ export function cutRow(
         item.runless !== true &&
         item.blocks.some((block) => block.kind === "text" && block.text.trim()),
     );
-  if (!last) return null;
+  if (!last || stopNoteSaysCut(run)) return null;
   if (run.state === "failed" && echoesError(last, run))
     return last.blocks.every((block) => block.kind === "text")
       ? { kind: "echo", itemId: last.id }
       : null;
   return run.textComplete ? null : { kind: "incomplete", itemId: last.id };
+}
+
+/**
+ * A confirmed stop draws its note, "Stopped after …", under the reply, so the reply needs no
+ * "Incomplete" caption saying so again (#2430). A turn limit's card and an unconfirmed stop don't
+ * say it.
+ */
+export function stopNoteSaysCut(run: Pick<Run, "state" | "outcomeKnown" | "turnLimit">): boolean {
+  return run.state === "stopped" && run.outcomeKnown && (run.turnLimit ?? 0) === 0;
 }
 
 const saidRows = new WeakMap<object, ReadonlySet<string>>();

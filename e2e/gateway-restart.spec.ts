@@ -572,13 +572,15 @@ test("#592: the gateway restarted with the app connected: the app recovers by it
           hasText: prompt,
         }),
       ).toBeVisible({ timeout: left() });
-      // The scripted model quotes an unscripted prompt in its reply. A reply cut off by a stop or
-      // a failure keeps its text, captioned "Incomplete", and does not count.
+      // The scripted model quotes an unscripted prompt in its reply. A reply cut off by a failure
+      // keeps its text, captioned "Incomplete", and one a stop cut off ends in the stop's note:
+      // neither counts.
       const incomplete = page.getByTestId("incomplete");
       const reply = transcript.locator('[data-testid="transcript-turn"][data-role="assistant"]', {
         hasText: prompt,
       });
       await expect(reply.filter({ hasNot: incomplete })).toBeVisible({ timeout: left() });
+      await expect(page.getByTestId("stop-note")).toHaveCount(0, { timeout: left() });
       await expect(
         page.getByRole("button", { name: `Otto, ${task.title}. Show details.` }),
       ).toBeVisible({ timeout: left() });

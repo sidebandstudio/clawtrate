@@ -723,7 +723,8 @@ describe("#912: a reply stays on screen from the run's end until history's row o
     ].map(keyed);
     expect(states.map((each) => each.runs[0]!.state)).toEqual(["running", "stopped", "stopped"]);
     expect(states.map((each) => count(shown(each), partial))).toEqual([1, 1, 1]);
-    expect(shown(states[1]!)).toContain('data-testid="incomplete"');
+    // Its stop's note says it was cut off, so the reply has no "Incomplete" caption (#2430).
+    expect(shown(states[1]!)).not.toContain('data-testid="incomplete"');
     expect(shown(states[2]!)).not.toContain('data-testid="live-turn"');
   });
 
