@@ -2,7 +2,7 @@ import type { ChatFile, ConnectionState } from "@clawtrate/core";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { deferred } from "../../../packages/core/test/fake-gateway.ts";
+import { deferred } from "./fixtures/waits.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   createDocumentPreviews,

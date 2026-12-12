@@ -37,10 +37,12 @@ export function refreshNoteWords(transcript: Transcript | undefined): string {
 
 export function useSyncPhase(state: ClawtrateState, taskKey: string | null): SyncPhase {
   const connected = state.connection.status === "connected";
-  const [phase, setPhase] = useState<SyncPhase>(connected ? "none" : "dropped");
+  // The wait under a machine's kept view is no drop: its end says nothing, no "Synced".
+  const kept = state.connection.saved !== undefined;
+  const [phase, setPhase] = useState<SyncPhase>(connected || kept ? "none" : "dropped");
   // Adjusted while rendering, so the strip never shows a stale state for a frame.
   // "Synced" waits for bots, tasks and the open task's reload to succeed.
-  if (!connected && phase !== "dropped") setPhase("dropped");
+  if (!connected && !kept && phase !== "dropped") setPhase("dropped");
   else if (
     connected &&
     phase === "dropped" &&

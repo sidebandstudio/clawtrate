@@ -41,6 +41,8 @@ test("New bot makes a bot on an account the engine lists, in its words, and the 
   try {
     const host = await startEngineHost(record, process.env.CLAWTRATE_E2E_STATIC!);
     await page.goto(host.url);
+    // ⌘N is the shell's once it can write, as the rail's New button is: pressed before, it's lost.
+    await expect(page.getByTestId("plus")).toBeVisible();
     await page.keyboard.press("ControlOrMeta+n");
     const dialog = page.getByTestId("new-bot");
     await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible();

@@ -260,6 +260,8 @@ type Screen = {
   task?: Task;
   dark?: boolean;
   covered?: boolean;
+  /** The app runs on an engine (`Runtime.engine`); only the first screen drawn sets it. */
+  engine?: true;
   state?: (state: ClawtrateState) => ClawtrateState;
   /** Run in the commit that draws this screen, before its passive effects. */
   during?: () => void;
@@ -303,6 +305,7 @@ async function draw(client: ClawtrateClient, screen: Screen = {}): Promise<Drawn
       },
       remove: () => {},
     }),
+    ...(screen.engine ? { engine: true } : {}),
   } as unknown as Runtime;
   function Live({ task, covered = false, state: shape }: Screen) {
     const live = useSyncExternalStore(client.store.subscribe, client.store.get);
@@ -870,6 +873,21 @@ describe("touching and holding a message on iPhone (#54)", () => {
     await hold(drawn, theirs(drawn));
     expect(sheet().choices).toEqual(["Reply", "Copy", "Select Text"]);
     plain.client.stop();
+  });
+
+  it("F-243: on an engine, whose messages keep no reply's reference, the sheet has no Reply; a gateway's still has it", async () => {
+    const gateway = await opened();
+    let drawn = await draw(gateway.client);
+    await hold(drawn, theirs(drawn));
+    expect(sheet().choices).toEqual(["Reply", "React", "Copy", "Select Text"]);
+    drawn.renderer.unmount();
+    gateway.client.stop();
+
+    const engine = await opened();
+    drawn = await draw(engine.client, { engine: true });
+    await hold(drawn, theirs(drawn));
+    expect(sheet().choices).toEqual(["React", "Copy", "Select Text"]);
+    engine.client.stop();
   });
 
   it("opens nothing when the conversation scrolled under the finger, and a hold never moves the conversation", async () => {

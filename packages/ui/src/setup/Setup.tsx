@@ -1581,7 +1581,7 @@ function FirstScreen({
       <Hint>
         {offer.platform === "win32"
           ? "New to OpenClaw? Clawtrate doesn't set it up on Windows. Use Advanced with a gateway on a Mac or a Linux computer."
-          : "New to OpenClaw? Choose where it should run, and Clawtrate says what it finds there."}
+          : "New to OpenClaw? Choose This computer, and Clawtrate says what it finds there."}
       </Hint>
     </>
   );
