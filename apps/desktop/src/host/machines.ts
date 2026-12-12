@@ -213,6 +213,12 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   let dialing = false;
   /** When the wait for the machine in use began: it was chosen, the app started, or it dropped. */
   let waitSince = Date.now();
+  /**
+   * The machine's bots, tasks, chats and their read from the client a reconnect replaced, shown
+   * until the new client's own read of the same machine lands, as one client keeps them across a
+   * reconnect of its own. Another machine never takes them.
+   */
+  let carried: { name: string; state: ClawtrateState } | null = null;
   /** Counts each stop of the reconnect, so a try waiting for the fence knows it was stopped. */
   let retryStops = 0;
   /** The ids of the codes made here for a phone, and of the phones that joined with them. */
@@ -237,9 +243,23 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       const state = computers.client.state;
       return machine === null ? state : { ...state, connection: { ...state.connection, machine } };
     }
-    const state = client!.state;
     const here = computers.client.state.connection;
     const name = kept!.name;
+    const own = client!.state;
+    const held = carried?.name === name && !own.discovery.botsRead ? carried.state : null;
+    const state = held
+      ? {
+          ...own,
+          bots: held.bots,
+          tasksByBot: held.tasksByBot,
+          transcripts: { ...own.transcripts, ...held.transcripts },
+          discovery: {
+            ...own.discovery,
+            tasksRead: held.discovery.tasksRead,
+            botsRead: held.discovery.botsRead,
+          },
+        }
+      : own;
     // A session that engine ended reads as such on the machine's cards, whichever client says it.
     // Otherwise, until it is connected, the wait: the client before its first try is connecting.
     const { status } = state.connection;
@@ -282,6 +302,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     const unsubscribe =
       followed?.store.subscribe(() => {
         if (followed.state.connection.error?.code === DEVICE_SESSION_ENDED) revoked = true;
+        if (followed.state.discovery.botsRead) carried = null;
         refresh();
       }) ?? (() => {});
     // A phone that joined with a code made here, as that engine says it, by the code's id.
@@ -492,6 +513,13 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     };
     void ended.then(dropped, dropped);
     const before = { client, forward, kept };
+    // The same machine again: what its last client read stays shown until this one reads it.
+    const last = before.kept?.name === name ? before.client?.state : undefined;
+    carried = last?.discovery.botsRead
+      ? { name, state: last }
+      : carried?.name === name
+        ? carried
+        : null;
     client = next;
     forward = held;
     revoked = false;
@@ -662,6 +690,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       const [was, held] = [client, forward];
       client = null;
       forward = null;
+      carried = null;
       if (kept?.current) await keep({ ...kept, current: false });
       was?.stop();
       switched();
@@ -677,6 +706,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       const [was, held, device] = [client, forward, kept?.device];
       client = null;
       forward = null;
+      carried = null;
       revoked = false;
       removal = null;
       run = null;
@@ -703,6 +733,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       const [was, held, device] = [client, forward, kept!.device];
       client = null;
       forward = null;
+      carried = null;
       switched();
       if (was !== null && (await letGo(was, device.id, held))) revoked = true;
       else await held?.close();

@@ -276,6 +276,7 @@ describe("bots on another computer", () => {
   it("waits for the other engine while it is down, counting failed tries, and reconnects by itself once it is back", async () => {
     const local = await thisMac();
     const other = await otherComputer();
+    await seedOther(other.owner);
     let clock = 1_000_000;
     const { runtime } = await app(
       local,
@@ -284,6 +285,10 @@ describe("bots on another computer", () => {
     );
     expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
     await connectedTo(runtime, "studio");
+    const listed = await until(
+      runtime.client.store,
+      (state) => state.bots.length === 1 && state.discovery.botsRead,
+    );
     expect(runtime.client.state.connection.wait).toBeUndefined();
     clock += 60_000;
     await other.owner.stop();
@@ -300,6 +305,9 @@ describe("bots on another computer", () => {
     expect(dropped.wait).toEqual({ since: clock, failed: 0 });
     await until(runtime.client.store, (state) => state.connection.wait?.failed === 2);
     expect(runtime.client.state.connection.wait?.since).toBe(clock);
+    // Its bots and their read stay through the drop.
+    expect(runtime.client.state.bots.map((bot) => bot.name)).toEqual(["Ada"]);
+    expect(runtime.client.state.discovery.botsRead).toEqual(listed);
     const back = await otherComputer(other.home, other.engine.port);
     expect(back.host).toBe(other.host);
     await connectedTo(runtime, "studio");

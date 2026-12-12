@@ -97,11 +97,15 @@ async function app(
   return runtime;
 }
 
-/** The machine's sockets, each frame after the welcome held until `list` settles: a late bot list. */
+/**
+ * The machine's sockets, each frame after the welcome held until `list()`, as it is when the socket
+ * opens, settles: a late bot list.
+ */
 const lateList =
-  (list: Promise<void>) =>
+  (list: () => Promise<void>) =>
   (socketPath: string, url: string): EngineSocket => {
     const inner = throughSocket(socketPath, url);
+    const held = list();
     let later = Promise.resolve();
     const outer: EngineSocket = {
       get readyState() {
@@ -120,7 +124,7 @@ const lateList =
     inner.onmessage = ((event: { data: unknown }) => {
       const welcome = (JSON.parse(String(event.data)) as { t?: string }).t === "welcome";
       if (welcome) return outer.onmessage?.(event as never);
-      later = later.then(() => list).then(() => outer.onmessage?.(event as never));
+      later = later.then(() => held).then(() => outer.onmessage?.(event as never));
     }) as never;
     return outer;
   };
@@ -368,7 +372,7 @@ describe("a machine reached over SSH", () => {
       fake.transport,
       sealedMachineStore(path, fakeBox()),
       60_000,
-      lateList(list.promise),
+      lateList(() => list.promise),
     );
     const seen = [again.client.state.connection];
     again.client.store.subscribe(() => seen.push(again.client.state.connection));
@@ -390,6 +394,54 @@ describe("a machine reached over SSH", () => {
       expect(["connecting", "connected"]).toContain(shown.status);
       if (shown.status !== "connected") expect(shown.wait).toEqual({ since, failed: 0 });
     }
+  });
+
+  it("keeps the machine's bots and their read through a reconnect until the new read, and not after a switch", async () => {
+    const { local, fake, path, runtime } = await inUse({}, 20);
+    await runtime.close();
+    let list = Promise.resolve();
+    const again = await app(
+      local,
+      fake.transport,
+      sealedMachineStore(path, fakeBox()),
+      20,
+      lateList(() => list),
+    );
+    const first = await until(
+      again.client.store,
+      (state) =>
+        state.connection.status === "connected" && botNames(state).join() === "Ada" && state,
+    );
+    const read = first.discovery.botsRead!;
+    // The forward drops; the new client's list comes late.
+    const late = Promise.withResolvers<void>();
+    list = late.promise;
+    const seen: ClawtrateState[] = [];
+    again.client.store.subscribe(() => seen.push(again.client.state));
+    await fake.drop();
+    while (forwardsOf(fake) < 3) await pause(10);
+    await until(again.client.store, (state) => state.connection.status === "connected");
+    await pause(100);
+    for (const state of seen) {
+      expect(botNames(state)).toEqual(["Ada"]);
+      expect(state.discovery.botsRead).toBe(read);
+    }
+    // Its own read replaces them.
+    late.resolve();
+    const reread = await until(
+      again.client.store,
+      (state) => state.discovery.botsRead !== read && state.discovery.botsRead,
+    );
+    expect(reread).toMatchObject({ gatewayId: read.gatewayId, target: read.target });
+    expect(botNames(again.client.state)).toEqual(["Ada"]);
+    // To this Mac and back: nothing of the machine's last read is shown before its own.
+    await again.useMachine("this");
+    expect(botNames(again.client.state)).toEqual(["Mia"]);
+    list = new Promise(() => {});
+    await again.useMachine("machine");
+    const back = await onMachine(again);
+    expect(back.bots).toEqual([]);
+    expect(back.discovery.botsRead ?? null).toBeNull();
   });
 
   it("counts failed tries and says when the next is due; Try now runs one, and no second meanwhile", async () => {
