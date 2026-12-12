@@ -88,6 +88,22 @@ describe("the commands a session answers", () => {
     expect(refused.length + Object.keys(ANSWERED).length).toBe(Object.keys(EVERY).length);
   });
 
+  it("takes a reader's place and does nothing with it", async () => {
+    const client = createEngineClient({
+      credential: "unused",
+      open: () => {
+        throw new Error("nothing is opened");
+      },
+    });
+    const session = createEngineSession(client);
+    const before = client.state;
+    await expect(
+      session.apply({ type: "keepPlace", key: "task-1", item: "m-1", offset: -12 }),
+    ).resolves.toBeUndefined();
+    expect(client.state).toBe(before);
+    expect([...session.openTasks()]).toEqual([]);
+  });
+
   it("offers a host what it uses of core's client", () => {
     expectTypeOf<ClawtrateClient>().toExtend<HostClient>();
     expectTypeOf<ReturnType<typeof createEngineClient>>().toExtend<HostClient>();

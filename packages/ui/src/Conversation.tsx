@@ -672,28 +672,47 @@ function TranscriptView({
   const otherMachine = connection.otherComputer?.current === true;
   const placeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const placeSent = useRef("");
+  const report = useCallback(() => {
+    const element = scroller.current;
+    if (!element) return;
+    const line = readingLine(element);
+    const turn = following.current
+      ? undefined
+      : [...element.querySelectorAll<HTMLElement>("[data-item]")].find(
+          (node) => node.getBoundingClientRect().bottom > line + 1,
+        );
+    const place = turn
+      ? { item: turn.dataset.item!, offset: Math.round(turn.getBoundingClientRect().top - line) }
+      : { item: null, offset: 0 };
+    const said = JSON.stringify(place);
+    if (said === placeSent.current) return;
+    placeSent.current = said;
+    void send({ type: "keepPlace", key: task.key, ...place }).catch(() => {});
+  }, [send, task.key]);
   const keepPlace = useCallback(() => {
     clearTimeout(placeTimer.current);
+    placeTimer.current = undefined;
     if (!otherMachine) return;
     placeTimer.current = setTimeout(() => {
-      const element = scroller.current;
-      if (!element) return;
-      const line = readingLine(element);
-      const turn = following.current
-        ? undefined
-        : [...element.querySelectorAll<HTMLElement>("[data-item]")].find(
-            (node) => node.getBoundingClientRect().bottom > line + 1,
-          );
-      const place = turn
-        ? { item: turn.dataset.item!, offset: Math.round(turn.getBoundingClientRect().top - line) }
-        : { item: null, offset: 0 };
-      const said = JSON.stringify(place);
-      if (said === placeSent.current) return;
-      placeSent.current = said;
-      void send({ type: "keepPlace", key: task.key, ...place }).catch(() => {});
+      placeTimer.current = undefined;
+      report();
     }, PLACE_WAIT_MS);
-  }, [otherMachine, send, task.key]);
-  useEffect(() => () => clearTimeout(placeTimer.current), []);
+  }, [otherMachine, report]);
+  // Leaving the task before the wait is over: the place goes now, measured before the chat is
+  // taken down.
+  const reportNow = useRef(report);
+  useLayoutEffect(() => {
+    reportNow.current = report;
+  }, [report]);
+  useLayoutEffect(
+    () => () => {
+      if (placeTimer.current === undefined) return;
+      clearTimeout(placeTimer.current);
+      placeTimer.current = undefined;
+      reportNow.current();
+    },
+    [],
+  );
 
   const onScroll = useCallback(() => {
     const element = scroller.current;
@@ -1706,6 +1725,14 @@ export function Conversation({
         </button>
       </EmptyState>
     );
+  } else if (
+    held !== null &&
+    (!transcript || (transcript.status === "loading" && itemCount === 0)) &&
+    !hasLive
+  ) {
+    // The view kept of a machine, with no words kept for this chat: its bot, and one line, until
+    // the chat's own answer.
+    body = <EmptyState bot={bot} title={OTHER_WORDS.loadingMessages} body={null} />;
   } else if (!online && (!transcript || itemCount === 0) && !hasLive) {
     // Nothing was saved for this task, and nothing can load until the gateway is back.
     body = (
@@ -1852,6 +1879,9 @@ export function Conversation({
             type="button"
             className="title-pill"
             aria-label={pillName}
+            aria-description={
+              saved ? `${OTHER_WORDS.syncing} ${OTHER_WORDS.lastSynced(saved.at)}` : undefined
+            }
             title={task && !firstRun ? (task.isMain !== true ? task.title : bot.name) : undefined}
             onClick={onOpenPanel}
           >

@@ -2476,8 +2476,9 @@ export function Rail({
             >
               <SearchIcon />
             </button>
-            {/* One "+" for both: New task for the open bot, and New bot. */}
-            {((interactive && selection.bot) || onNewBot) && (
+            {/* One "+" for both: New task for the open bot, and New bot. While the kept view of a
+                machine syncs it stays in its place, dimmed: the controls beside it don't move. */}
+            {((interactive && selection.bot) || onNewBot || saved) && (
               <button
                 type="button"
                 className="icon-button rail-plus"
@@ -2486,6 +2487,7 @@ export function Rail({
                 aria-expanded={menu?.kind === "plus"}
                 aria-label="New"
                 title="New"
+                disabled={!((interactive && selection.bot) || onNewBot)}
                 onClick={(event) => {
                   const trigger = event.currentTarget;
                   setTip(null);

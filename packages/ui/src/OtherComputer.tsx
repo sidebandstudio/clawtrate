@@ -88,6 +88,8 @@ export const OTHER_WORDS = {
   failed: (name: string) => `Couldn't connect to ${name}.`,
   /** The view kept of it, shown at once while it answers; and why Send waits meanwhile. */
   syncing: "Syncing…",
+  /** In the chat of a kept view whose words weren't kept, until they come. */
+  loadingMessages: "Loading messages…",
   holding: "You can send when this chat finishes syncing.",
   lastSynced: (at: number) =>
     daysAgo(at) <= 0 ? `Last synced at ${clockTime(at)}` : `Last synced ${fullDate(at)}`,
@@ -95,7 +97,8 @@ export const OTHER_WORDS = {
 
 /**
  * Why Send waits on the task `key` while the window shows the view kept of the machine: until that
- * task's own read is the one shown, on a live connection. Null once it is, or with nothing kept shown.
+ * task's own read has answered (its words, an empty chat or an error), on a live connection. Null
+ * once it has, or with nothing kept shown.
  */
 export function syncHold(
   connection: Pick<ConnectionState, "saved" | "status">,
@@ -106,7 +109,8 @@ export function syncHold(
   if (saved === undefined) return null;
   return saved.tasks.includes(key) ||
     connection.status !== "connected" ||
-    transcript?.status !== "ready"
+    transcript === undefined ||
+    transcript.status === "loading"
     ? OTHER_WORDS.holding
     : null;
 }

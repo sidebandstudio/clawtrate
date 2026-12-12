@@ -76,8 +76,10 @@ export interface SavedViews {
     state: ClawtrateState,
     selected: string | null,
     places?: ReadonlyMap<string, ReadingPlace | null>,
+    /** A chat a window opened again just now, to be the last to go when room is needed. */
+    opened?: string | null,
   ): void;
-  /** Removes what is kept of the pairing now, and any write of it still to come. */
+  /** Removes what is kept of the pairing now, and any write of it still to come; rejects when the disk refused. */
   clear(pairing: Pairing): Promise<void>;
   /** As `clear`, and nothing of the pairing is written again while the app runs. */
   forget(pairing: Pairing): Promise<void>;
@@ -128,15 +130,23 @@ export function visibleItems(transcript: Transcript): SavedItem[] {
 
 const encoded = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
 
-/** Cuts the longest text to half, on a character, and marks it as the start of the message. */
-function halveLongest(items: SavedItem[]): SavedItem[] {
-  let [i, j, longest] = [-1, -1, -1];
+/** A text's words without the mark of a cut. */
+const bodyOf = (block: SavedBlock) =>
+  block.clipped ? block.text.slice(0, -GATEWAY_CUT_NOTE.length) : block.text;
+
+/**
+ * Cuts the longest text, when longer than `above` characters, to half, on a character, and marks it
+ * as the start of the message. The same items when none is.
+ */
+function halveLongest(items: SavedItem[], above: number): SavedItem[] {
+  let [i, j, longest] = [-1, -1, above];
   for (const [itemAt, item] of items.entries())
-    for (const [blockAt, block] of item.blocks.entries())
-      if (block.text.length > longest) [i, j, longest] = [itemAt, blockAt, block.text.length];
+    for (const [blockAt, block] of item.blocks.entries()) {
+      const length = bodyOf(block).length;
+      if (length > longest) [i, j, longest] = [itemAt, blockAt, length];
+    }
   if (i < 0) return items;
-  const block = items[i]!.blocks[j]!;
-  const body = block.clipped ? block.text.slice(0, -GATEWAY_CUT_NOTE.length) : block.text;
+  const body = bodyOf(items[i]!.blocks[j]!);
   let cut = body.slice(0, Math.floor(body.length / 2));
   if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);
   const next = items.map((item) => ({ ...item, blocks: [...item.blocks] }));
@@ -146,8 +156,10 @@ function halveLongest(items: SavedItem[]): SavedItem[] {
 
 /**
  * A chat's first window: its latest `SAVED_TURNS` user turns with their replies, the oldest whole
- * turns left out while they pass `SAVED_WINDOW_BYTES`; a last turn larger than that alone keeps
- * the start of its longest messages, each marked as such. Never a message cut without its mark.
+ * turns left out while they pass `SAVED_WINDOW_BYTES`. A last turn larger than that alone keeps the
+ * start of its long messages, each marked as such; then, still over, its oldest messages are left
+ * out, whole; a last message larger than the window alone keeps its start. Never a message cut
+ * without its mark, and every step ends.
  */
 export function recentWindow(items: SavedItem[]): SavedItem[] {
   const starts = items.flatMap((item, at) => (item.role === "user" ? [at] : []));
@@ -157,11 +169,24 @@ export function recentWindow(items: SavedItem[]): SavedItem[] {
     turn += 1;
     kept = items.slice(starts[turn]!);
   }
-  while (encoded(kept) > SAVED_WINDOW_BYTES) {
-    const next = halveLongest(kept);
-    if (next === kept) break;
-    kept = next;
+  const trim = (above: number) => {
+    while (encoded(kept) > SAVED_WINDOW_BYTES) {
+      const next = halveLongest(kept, above);
+      if (next === kept) return;
+      kept = next;
+    }
+  };
+  // A message that is a large share of the window keeps its start.
+  trim(SAVED_WINDOW_BYTES / 4);
+  if (encoded(kept) > SAVED_WINDOW_BYTES) {
+    const sizes = kept.map(encoded);
+    let total = encoded(kept);
+    let first = 0;
+    for (; total > SAVED_WINDOW_BYTES && first < kept.length - 1; first++)
+      total -= sizes[first]! + 1;
+    kept = kept.slice(first);
   }
+  trim(0);
   return kept;
 }
 
@@ -315,10 +340,11 @@ export function savedViews(
   const sealed = async () => box !== null && (await box.available().catch(() => false));
   /** Writes, removals and eviction, one at a time in the order asked. */
   let chain: Promise<void> = Promise.resolve();
+  /** The job's own outcome; the queue goes on after a failure. */
   const queue = (job: () => Promise<void>) => {
     const done = chain.then(job);
     chain = done.catch(() => {});
-    return chain;
+    return done;
   };
   /** Each pairing's state to keep next, a write for it pending; and its count of removals. */
   const pending = new Map<
@@ -327,6 +353,7 @@ export function savedViews(
       state: ClawtrateState;
       selected: string | null;
       places: ReadonlyMap<string, ReadingPlace | null>;
+      opened: string | null;
       removed: number;
     }
   >();
@@ -377,6 +404,7 @@ export function savedViews(
     state: ClawtrateState,
     selected: string | null,
     places: ReadonlyMap<string, ReadingPlace | null>,
+    opened: string | null,
     removed: number,
   ) => {
     const stale = () => gone.has(id) || (removals.get(id) ?? 0) !== removed;
@@ -404,24 +432,37 @@ export function savedViews(
       const start =
         placeAt >= 0 && (begun === undefined || placeAt < at(begun)) ? place!.item : begun;
       const items = chatItems(visible, start);
-      if (items.length === 0) continue;
-      from.set(`${id}\n${key}`, items[0]!.id);
+      if (items.length === 0 || stale()) continue;
       const name = taskFile(key);
       const content = JSON.stringify({ engine, items, place });
       const path = join(folder, name);
-      if (written.get(path) === content || stale()) continue;
+      if (written.get(path) === content) {
+        // Opened again as it was: the last chat to go when room is needed.
+        if (key === opened) await utimes(path, new Date(now()), new Date(now())).catch(() => {});
+        continue;
+      }
       await seal(path, { ...base, kind: "chat", task: key, items, place });
+      // Where the record begins, once it does.
+      from.set(`${id}\n${key}`, items[0]!.id);
       written.set(path, content);
     }
     // The sidebar, its tasks bounded, then each bot's fewer while it would pass the guard.
+    // The task open last, and its bot, are kept within the bounds: in place of the last row.
     let perBot = SAVED_TASKS_PER_BOT;
-    const bots = state.bots.slice(0, SAVED_BOTS).map(savedBot);
+    const open = Object.values(state.tasksByBot)
+      .flat()
+      .find((task) => task.key === selected);
+    const kept = state.bots.slice(0, SAVED_BOTS);
+    const openBot = open && state.bots.find((bot) => bot.id === open.botId);
+    if (openBot && !kept.includes(openBot)) kept[kept.length - 1] = openBot;
+    const bots = kept.map(savedBot);
     const tasksOf = (count: number) =>
       Object.fromEntries(
-        bots.map((bot) => [
-          bot.id,
-          (state.tasksByBot[bot.id] ?? []).slice(0, count).map(savedTask),
-        ]),
+        bots.map((bot) => {
+          const rows = (state.tasksByBot[bot.id] ?? []).slice(0, count);
+          if (open?.botId === bot.id && !rows.includes(open)) rows[rows.length - 1] = open;
+          return [bot.id, rows.map(savedTask)];
+        }),
       );
     let tasksByBot = tasksOf(perBot);
     const sidebar = () => ({ engine, url: connection.gatewayUrl, bots, tasksByBot, selected });
@@ -438,8 +479,15 @@ export function savedViews(
       sidebarAt.set(path, now());
     }
     // A task no longer listed there was deleted there: its chat goes.
-    for (const name of await readdir(folder).catch(() => [] as string[]))
-      if (!files.has(name)) await rm(join(folder, name), { force: true });
+    for (const name of await readdir(folder).catch(() => [] as string[])) {
+      if (files.has(name)) continue;
+      await rm(join(folder, name), { force: true });
+      // Gone, so written afresh if it is listed and opened again.
+      written.delete(join(folder, name));
+      for (const key of [...from.keys()])
+        if (key.startsWith(`${id}\n`) && taskFile(key.slice(id.length + 1)) === name)
+          from.delete(key);
+    }
     // Something removed it meanwhile: nothing written stays.
     if (stale()) await rm(folder, { recursive: true, force: true });
   };
@@ -479,10 +527,10 @@ export function savedViews(
     const batch = [...pending.entries()];
     pending.clear();
     void queue(async () => {
-      for (const [id, { state, selected, places, removed }] of batch)
-        await write(id, state, selected, places, removed).catch(() => {});
+      for (const [id, { state, selected, places, opened, removed }] of batch)
+        await write(id, state, selected, places, opened, removed).catch(() => {});
       await evict().catch(() => {});
-    });
+    }).catch(() => {});
   };
 
   const remove = (pairing: Pairing, final: boolean) => {
@@ -507,21 +555,23 @@ export function savedViews(
       const bots = kept && all(kept.bots, readBot);
       const tasks = kept && isObject(kept.tasksByBot) ? kept.tasksByBot : null;
       const tasksByBot: Record<string, Task[]> = {};
+      let rows = true;
       for (const bot of bots ?? []) {
         const listed = all(tasks?.[bot.id] ?? [], (value) => readTask(value, bot.id));
-        if (listed === null) return null;
-        tasksByBot[bot.id] = listed;
+        if (listed === null) rows = false;
+        else tasksByBot[bot.id] = listed;
       }
       const selected = kept?.selected;
       if (
         kept === null ||
         bots === null ||
         tasks === null ||
+        !rows ||
         !(selected === null || isText(selected)) ||
         !(kept.url === null || isText(kept.url))
       ) {
         // Damaged, another profile's or pairing's, or another version's: never shown, and gone.
-        await remove(pairing, false);
+        await remove(pairing, false).catch(() => {});
         return null;
       }
       const engineId = kept.engine as string;
@@ -561,11 +611,19 @@ export function savedViews(
         place,
       };
     },
-    keep(pairing, state, selected, places = new Map()) {
+    keep(pairing, state, selected, places = new Map(), opened = null) {
       const id = pairingId(pairing);
       const { status, gatewayId } = state.connection;
       if (gone.has(id) || status !== "connected" || !gatewayId || !state.discovery.botsRead) return;
-      pending.set(id, { state, selected, places, removed: removals.get(id) ?? 0 });
+      // A chat opened again is touched with the next write, whatever comes before it.
+      const before = pending.get(id)?.opened ?? null;
+      pending.set(id, {
+        state,
+        selected,
+        places,
+        opened: opened ?? before,
+        removed: removals.get(id) ?? 0,
+      });
       timer ??= setTimeout(writePending, writeMs);
     },
     clear: (pairing) => remove(pairing, false),

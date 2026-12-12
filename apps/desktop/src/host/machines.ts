@@ -210,19 +210,26 @@ const listed = (state: ClawtrateState, key: string) =>
 /**
  * The live state with the saved view of the same pairing and engine where its own reads haven't
  * come, carried as a reconnect's are (`withCarried`): its bots and tasks until the bot list lands,
- * and its chat until that task's own read does, while the task is still listed. Marked as saved
+ * and the task it had open, while a window still has it open (`selected`) and it is still listed,
+ * until that task's own read does: with its kept chat, or held with none kept. Marked as saved
  * while any of it shows; null once none does. Never the discovery, connection or access it had.
  */
-export function withSaved(own: ClawtrateState, view: SavedView): ClawtrateState | null {
+export function withSaved(
+  own: ClawtrateState,
+  view: SavedView,
+  selected: string | null = view.selected,
+): ClawtrateState | null {
   const sidebarLive = Boolean(own.discovery.botsRead);
-  const chat = view.chat;
-  const mine = chat === null ? undefined : own.transcripts[chat.sessionKey];
-  const carry =
-    chat !== null &&
+  const key = view.selected;
+  const mine = key === null ? undefined : own.transcripts[key];
+  const waiting =
+    key !== null &&
+    key === selected &&
     (mine === undefined || mine.status === "loading") &&
-    (!sidebarLive || listed(own, chat.sessionKey));
-  if (sidebarLive && !carry) return null;
-  const transcripts: Record<string, Transcript> = carry ? { [chat.sessionKey]: chat } : {};
+    (!sidebarLive || listed(own, key));
+  if (sidebarLive && !waiting) return null;
+  const chat = waiting ? view.chat : null;
+  const transcripts: Record<string, Transcript> = chat === null ? {} : { [key!]: chat };
   const state = sidebarLive
     ? { ...own, transcripts: { ...own.transcripts, ...transcripts } }
     : withCarried(own, {
@@ -234,9 +241,9 @@ export function withSaved(own: ClawtrateState, view: SavedView): ClawtrateState 
       });
   const saved = {
     at: view.at,
-    tasks: carry ? [chat.sessionKey] : [],
+    tasks: waiting ? [key!] : [],
     url: view.url,
-    ...(carry && view.place !== null ? { place: view.place } : {}),
+    ...(chat !== null && view.place !== null ? { place: view.place } : {}),
   };
   return { ...state, connection: { ...state.connection, saved } };
 }
@@ -385,9 +392,11 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     const over =
       pairing === null || pairingId(pairing) !== saved.id || ended || replaced
         ? null
-        : withSaved(state, saved.view);
+        : withSaved(state, saved.view, selected);
     if (over !== null) return over;
-    if (replaced && pairing !== null && pairingId(pairing) === saved.id) void views?.clear(pairing);
+    // A folder the disk wouldn't let go is never read: no pairing in use names it again.
+    if (replaced && pairing !== null && pairingId(pairing) === saved.id)
+      void views?.clear(pairing).catch(() => {});
     saved = null;
     return state;
   }
@@ -395,12 +404,12 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
    * A session no longer of use here (forgotten, removed, replaced, or ended by that engine) takes
    * what was kept of its view with it; the live view of the one in use is kept, now and then.
    */
-  const keepViews = () => {
+  const keepViews = (opened: string | null = null) => {
     // After a quit, nothing more is kept.
     if (views === null || closed) return;
     const machineNow = kept?.device.id ?? null;
     if (pairedMachine !== null && (machineNow !== pairedMachine || revoked))
-      void views.forget({ kind: "machine", device: pairedMachine });
+      void views.forget({ kind: "machine", device: pairedMachine }).catch(() => {});
     pairedMachine = revoked ? null : machineNow;
     const other = computers.paired();
     const otherEnded =
@@ -409,11 +418,11 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       computers.client.state.connection.error?.code === DEVICE_SESSION_ENDED;
     const computerNow = other?.device ?? null;
     if (pairedComputer !== null && (computerNow !== pairedComputer || otherEnded))
-      void views.forget({ kind: "computer", device: pairedComputer });
+      void views.forget({ kind: "computer", device: pairedComputer }).catch(() => {});
     pairedComputer = otherEnded ? null : computerNow;
     const pairing = pairingNow();
     if (pairing === null || (using() && revoked)) return;
-    views.keep(pairing, using() ? client!.state : computers.client.state, selected, places);
+    views.keep(pairing, using() ? client!.state : computers.client.state, selected, places, opened);
   };
   const store: Store<ClawtrateState> = createStore(shown());
   const refresh = () => {
@@ -969,7 +978,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           // The task opened last is the one the view keeps as open.
           if (command.type === "openSession") {
             selected = command.key;
-            keepViews();
+            keepViews(command.key);
+            // Another task open now: the one the view kept no longer holds the window.
+            store.set(shown());
           }
           return held.inner.apply(command);
         },
@@ -1081,13 +1092,16 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     paired: () => computers.paired(),
     async close() {
       closed = true;
-      await views?.flush();
+      // The last view is written beside the machine's own ending, never before it: a slow disk
+      // keeps neither the forward open nor the quit waiting for it.
+      const written = views?.flush().catch(() => {});
       await endRun();
       client?.stop();
       client = null;
       const held = forward;
       forward = null;
       await held?.close();
+      await written;
     },
   };
   return runtime;
