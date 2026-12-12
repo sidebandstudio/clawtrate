@@ -7222,164 +7222,170 @@ describe("the iOS app", () => {
     swipe: { from: { id: "transcript" }, direction: "UP", duration: 400 },
   };
 
-  it("F-675: try sample bots, send one message offline and return to the welcome screen", async () => {
-    const entry = { id: "try-sample-bots", text: "Try sample bots" };
-    const hint = lit(SETUP_CODE_WORDS.sampleNote);
-    const sent = "Could you check the fan?";
-    const errandSent = "Add the post office.";
-    const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
-    const pictures = await shoot();
-    const take = async (name: string, both = false) => {
-      if (!pictures) return;
-      try {
-        for (const appearance of both ? (["dark", "light"] as const) : (["dark"] as const)) {
+  it(
+    "on the engine: F-675: try sample bots, send one message offline and return to the welcome screen",
+    { tags: ["engine"] },
+    async () => {
+      const entry = { id: "try-sample-bots", text: "Try sample bots" };
+      const hint = lit(SETUP_CODE_WORDS.sampleNote);
+      const sent = "Could you check the fan?";
+      const errandSent = "Add the post office.";
+      const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
+      const pictures = await shoot();
+      const take = async (name: string, both = false) => {
+        if (!pictures) return;
+        try {
+          for (const appearance of both ? (["dark", "light"] as const) : (["dark"] as const)) {
+            if (canUnfold) await duoPosture("folded");
+            if (both) {
+              simctlOnce(["ui", env.device, "appearance", appearance]);
+              await pause(1200);
+            }
+            await shoot(`sample-${name}-${duo ? "folded" : "iphone"}`, appearance);
+            if (!canUnfold) continue;
+            for (const posture of ["upright", "wide"] as const) {
+              await duoPosture(posture);
+              await pause(1200);
+              await shoot(`sample-${name}-${posture}`, appearance);
+            }
+          }
+        } finally {
           if (canUnfold) await duoPosture("folded");
-          if (both) {
-            simctlOnce(["ui", env.device, "appearance", appearance]);
-            await pause(1200);
-          }
-          await shoot(`sample-${name}-${duo ? "folded" : "iphone"}`, appearance);
-          if (!canUnfold) continue;
-          for (const posture of ["upright", "wide"] as const) {
-            await duoPosture(posture);
-            await pause(1200);
-            await shoot(`sample-${name}-${posture}`, appearance);
-          }
+          if (both) simctlOnce(["ui", env.device, "appearance", "dark"]);
         }
-      } finally {
+      };
+      try {
         if (canUnfold) await duoPosture("folded");
-        if (both) simctlOnce(["ui", env.device, "appearance", "dark"]);
-      }
-    };
-    try {
-      if (canUnfold) await duoPosture("folded");
-      if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
-      quit();
-      const connections = proxy.connections;
-      launch({ fresh: true, devGateway: gateway, args: [`-${SAMPLE_ROW_PROOF_ARG}`, "1"] });
-      await steps("sample-welcome", [waitFor({ id: "welcome" }), see(entry), see(hint)]);
-      await take("welcome");
-      if (pictures && !duo) {
-        textSize("accessibility-extra-extra-extra-large");
-        await steps("sample-welcome-ax5", [still, scrollTo({ text: hint }, "DOWN"), see(entry)]);
-        await shoot("sample-welcome-iphone-ax5", "dark");
+        if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
+        quit();
+        // No engine session is saved, so the app opens on the welcome and dials nothing.
+        launch({ fresh: true, engine: "joined", args: [`-${SAMPLE_ROW_PROOF_ARG}`, "1"] });
+        await steps("sample-welcome", [waitFor({ id: "welcome" }), see(entry), see(hint)]);
+        await take("welcome");
+        if (pictures && !duo) {
+          textSize("accessibility-extra-extra-extra-large");
+          await steps("sample-welcome-ax5", [still, scrollTo({ text: hint }, "DOWN"), see(entry)]);
+          await shoot("sample-welcome-iphone-ax5", "dark");
+          textSize("large");
+        }
+        await steps("sample-home", [
+          tap(entry),
+          waitFor({ id: "home" }),
+          see(lit("Sample bots. Nothing here is real.")),
+          see({ id: "leave-sample-bots", text: "Connect to your computer" }),
+          see({ id: "bot-otto" }),
+          see({ id: "bot-marlow" }),
+          see({ id: "bot-pip" }),
+          see({ id: "bot-otto", text: "Otto, .*Home server maintenance and backups, 10:27.PM" }),
+          notSee(lit("No chat open")),
+          notSee({ id: "new-bot-open" }),
+        ]);
+        await take("home", true);
+        await steps("sample-send", [
+          tap({ id: "bot-otto" }),
+          waitFor({ id: "composer-field" }),
+          typeInto("composer-field", sent),
+          // Dragging the transcript also closes the system's text editing menu.
+          dismissKeyboard,
+          still,
+          tap({ id: "send" }),
+          waitGone({ id: "send" }),
+          dismissKeyboard,
+          still,
+          waitFor(lit(SAMPLE_REPLY)),
+          see(lit(sent)),
+        ]);
+        // Maestro can report the same text on both the bubble and its child.
+        // The chat started with one bot bubble and a send should add just one.
+        expect((await layout()).get("turn-bot")).toHaveLength(2);
+        await take("chat");
+        if (pictures && !duo) {
+          textSize("accessibility-extra-extra-extra-large");
+          // The reply is taller than the screen at this size: the chat opens on its end.
+          await steps("sample-chat-ax5", [still]);
+          await shoot("sample-chat-iphone-ax5", "dark");
+          textSize("large");
+          await steps("sample-chat-large", [still]);
+        }
+        await steps("sample-task-send", [
+          tap({ id: "back", text: "Back to bots" }),
+          waitFor({ id: "home" }),
+          ...openBotTasks("pip"),
+          waitFor({ id: "bot-tasks-pip" }),
+          tap({ id: "task-agent:pip:sample-\\d+-errands" }),
+          waitFor({ id: "composer-field" }),
+          typeInto("composer-field", errandSent),
+          dismissKeyboard,
+          still,
+          tap({ id: "send" }),
+          waitGone({ id: "send" }),
+          dismissKeyboard,
+          still,
+          waitFor(lit(SAMPLE_REPLY)),
+          see(lit(errandSent)),
+          tap({ id: "back", text: "Back to Pip's tasks" }),
+          waitFor({ id: "bot-tasks-pip" }),
+        ]);
+        const pipTasks = await layout();
+        const errandRow = [...pipTasks.entries()].find(([id]) =>
+          /^task-agent:pip:sample-\d+-errands$/.test(id),
+        )?.[1][0];
+        const picnicRow = [...pipTasks.entries()].find(([id]) =>
+          /^task-agent:pip:sample-\d+-picnic$/.test(id),
+        )?.[1][0];
+        expect(errandRow).toBeDefined();
+        expect(picnicRow).toBeDefined();
+        expect(errandRow!.y1).toBeLessThan(picnicRow!.y1);
+        await take("tasks-after-send");
+        await steps("sample-home-after-send", [
+          ...backToBots(),
+          waitFor({ id: "home" }),
+          see({ id: "bot-preview-pip", text: lit(SAMPLE_REPLY) }),
+          see({ id: "bot-preview-otto", text: lit(SAMPLE_REPLY) }),
+        ]);
+        const homeAfter = await layout();
+        expect(homeAfter.get("bot-pip")?.[0]?.y1).toBeLessThan(homeAfter.get("bot-otto")![0]!.y1);
+        expect(homeAfter.get("bot-otto")?.[0]?.y1).toBeLessThan(
+          homeAfter.get("bot-marlow")![0]!.y1,
+        );
+        await take("home-after-send", true);
+        await steps("sample-settings", [
+          ...openSettings,
+          see({ id: "gateway-details-open", text: "Sample bots" }),
+          see({ id: "settings-leave-sample-bots", text: "Connect to your computer" }),
+          notSee({ id: "disconnect" }),
+        ]);
+        await take("settings");
+        // As on the engine, Usage reads only the limits, which the sample doesn't have.
+        await steps("sample-usage", [
+          tap({ id: "usage-open" }),
+          waitFor(lit("No limits reported on your machine.")),
+          notSee(lit("This gateway doesn't report usage.")),
+        ]);
+        launch({ engine: "joined" });
+        await steps("sample-relaunch-and-leave", [
+          waitFor(entry),
+          notSee({ id: "home" }),
+          notSee({ id: "connect-gateways" }),
+          tap(entry),
+          waitFor({ id: "home" }),
+          tap({ id: "bot-otto" }),
+          waitFor({ id: "composer-field" }),
+          notSee(lit(sent)),
+          notSee(lit(SAMPLE_REPLY)),
+          tap({ id: "back", text: "Back to bots" }),
+          waitFor({ id: "home" }),
+          tap({ id: "leave-sample-bots" }),
+          waitFor(entry),
+          notSee({ id: "connect-gateways" }),
+        ]);
+        expect(containerHits([sent, errandSent])).toEqual([0, 0]);
+      } finally {
         textSize("large");
+        if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
       }
-      await steps("sample-home", [
-        tap(entry),
-        waitFor({ id: "home" }),
-        see(lit("Sample bots. Nothing here is real.")),
-        see({ id: "leave-sample-bots", text: "Connect to your computer" }),
-        see({ id: "bot-otto" }),
-        see({ id: "bot-marlow" }),
-        see({ id: "bot-pip" }),
-        see({ id: "bot-otto", text: "Otto, .*Home server maintenance and backups, 10:27.PM" }),
-        notSee(lit("No chat open")),
-        notSee({ id: "new-bot-open" }),
-      ]);
-      await take("home", true);
-      await steps("sample-send", [
-        tap({ id: "bot-otto" }),
-        waitFor({ id: "composer-field" }),
-        typeInto("composer-field", sent),
-        // Dragging the transcript also closes the system's text editing menu.
-        dismissKeyboard,
-        still,
-        tap({ id: "send" }),
-        waitGone({ id: "send" }),
-        dismissKeyboard,
-        still,
-        waitFor(lit(SAMPLE_REPLY)),
-        see(lit(sent)),
-      ]);
-      // Maestro can report the same text on both the bubble and its child.
-      // The chat started with one bot bubble and a send should add just one.
-      expect((await layout()).get("turn-bot")).toHaveLength(2);
-      await take("chat");
-      if (pictures && !duo) {
-        textSize("accessibility-extra-extra-extra-large");
-        // The reply is taller than the screen at this size: the chat opens on its end.
-        await steps("sample-chat-ax5", [still]);
-        await shoot("sample-chat-iphone-ax5", "dark");
-        textSize("large");
-        await steps("sample-chat-large", [still]);
-      }
-      await steps("sample-task-send", [
-        tap({ id: "back", text: "Back to bots" }),
-        waitFor({ id: "home" }),
-        ...openBotTasks("pip"),
-        waitFor({ id: "bot-tasks-pip" }),
-        tap({ id: "task-agent:pip:sample-\\d+-errands" }),
-        waitFor({ id: "composer-field" }),
-        typeInto("composer-field", errandSent),
-        dismissKeyboard,
-        still,
-        tap({ id: "send" }),
-        waitGone({ id: "send" }),
-        dismissKeyboard,
-        still,
-        waitFor(lit(SAMPLE_REPLY)),
-        see(lit(errandSent)),
-        tap({ id: "back", text: "Back to Pip's tasks" }),
-        waitFor({ id: "bot-tasks-pip" }),
-      ]);
-      const pipTasks = await layout();
-      const errandRow = [...pipTasks.entries()].find(([id]) =>
-        /^task-agent:pip:sample-\d+-errands$/.test(id),
-      )?.[1][0];
-      const picnicRow = [...pipTasks.entries()].find(([id]) =>
-        /^task-agent:pip:sample-\d+-picnic$/.test(id),
-      )?.[1][0];
-      expect(errandRow).toBeDefined();
-      expect(picnicRow).toBeDefined();
-      expect(errandRow!.y1).toBeLessThan(picnicRow!.y1);
-      await take("tasks-after-send");
-      await steps("sample-home-after-send", [
-        ...backToBots(),
-        waitFor({ id: "home" }),
-        see({ id: "bot-preview-pip", text: lit(SAMPLE_REPLY) }),
-        see({ id: "bot-preview-otto", text: lit(SAMPLE_REPLY) }),
-      ]);
-      const homeAfter = await layout();
-      expect(homeAfter.get("bot-pip")?.[0]?.y1).toBeLessThan(homeAfter.get("bot-otto")![0]!.y1);
-      expect(homeAfter.get("bot-otto")?.[0]?.y1).toBeLessThan(homeAfter.get("bot-marlow")![0]!.y1);
-      await take("home-after-send", true);
-      await steps("sample-settings", [
-        ...openSettings,
-        see({ id: "gateway-details-open", text: "Sample bots" }),
-        notSee({ id: "disconnect" }),
-      ]);
-      await take("settings");
-      // As on the engine, Usage reads only the limits, which the sample doesn't have.
-      await steps("sample-usage", [
-        tap({ id: "usage-open" }),
-        waitFor(lit("No limits reported on your machine.")),
-        notSee(lit("This gateway doesn't report usage.")),
-      ]);
-      launch({ devGateway: gateway });
-      await steps("sample-relaunch-and-leave", [
-        waitFor(entry),
-        notSee({ id: "home" }),
-        notSee({ id: "connect-gateways" }),
-        tap(entry),
-        waitFor({ id: "home" }),
-        tap({ id: "bot-otto" }),
-        waitFor({ id: "composer-field" }),
-        notSee(lit(sent)),
-        notSee(lit(SAMPLE_REPLY)),
-        tap({ id: "back", text: "Back to bots" }),
-        waitFor({ id: "home" }),
-        tap({ id: "leave-sample-bots" }),
-        waitFor(entry),
-        notSee({ id: "connect-gateways" }),
-      ]);
-      expect(proxy.connections).toBe(connections);
-      expect(containerHits([sent, errandSent])).toEqual([0, 0]);
-    } finally {
-      textSize("large");
-      if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
-    }
-  });
+    },
+  );
 
   it(
     "on the engine: F-684: iPhone first-run choices and empty panes make it clear what to do next",
