@@ -718,6 +718,31 @@ test.describe("Where your bots live, after an OpenClaw gateway", () => {
         ).toBeVisible();
         await picture(page, `where-bots-live-no-tailnet-dark-${size.name}.png`);
       });
+
+      test("a Tailscale device with no MagicDNS name: under the alias that names its address, else by its address", async ({
+        page,
+      }) => {
+        const unnamed = (address: string) => ({
+          ...device("", address, "linux", true),
+          DNSName: "",
+        });
+        const status = JSON.stringify({
+          MagicDNSSuffix: "tailnet-example.ts.net",
+          Self: device("this-mac", "198.51.100.1", "macOS", true),
+          Peer: { "nodekey:7": unnamed("198.51.100.7"), "nodekey:8": unnamed("198.51.100.8") },
+        });
+        const shown = await open(
+          page,
+          await grouped("Host shed\n  HostName 198.51.100.7\n", status),
+          "dark",
+        );
+        await expect(shown.locator('[data-machine="shed"]')).toBeVisible();
+        await expect(shown.getByRole("button", { name: "Use shed", exact: true })).toBeVisible();
+        await expect(
+          shown.getByRole("button", { name: "Use 198.51.100.8", exact: true }),
+        ).toBeVisible();
+        await picture(page, `where-bots-live-no-dns-name-dark-${size.name}.png`);
+      });
     });
   }
 

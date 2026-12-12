@@ -241,6 +241,35 @@ describe("foundMachines", () => {
     ]);
   });
 
+  it("lists a device with no MagicDNS name by its address, or under the alias whose HostName it is", async () => {
+    const bare = (address: string, Online: boolean): Device => ({
+      DNSName: "",
+      OS: "linux",
+      Online,
+      TailscaleIPs: [address, `2001:db8::${address.split(".")[3]}`],
+    });
+    const status = peers(
+      { "nodekey:s": bare("198.51.100.7", true), "nodekey:t": bare("198.51.100.8", false) },
+      TAILNET,
+    );
+    expect(await found(`Host shed\n  HostName 198.51.100.7\n`, status)).toEqual([
+      {
+        name: "shed",
+        names: ["shed", "198.51.100.7", "2001:db8::7"],
+        from: ["ssh", "tailscale"],
+        windows: false,
+        online: true,
+      },
+      {
+        name: "198.51.100.8",
+        names: ["198.51.100.8", "2001:db8::8"],
+        from: ["tailscale"],
+        windows: false,
+        online: false,
+      },
+    ]);
+  });
+
   it("keeps apart an alias that only shares a short name with a device, and gives it nothing of the device's", async () => {
     const status = peers(
       {
