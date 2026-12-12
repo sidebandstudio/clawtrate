@@ -1875,7 +1875,8 @@ export function Conversation({
               gatewayId={connection.gatewayId}
               taskKey={task.key}
               transcript={transcript}
-              connected={online}
+              // A held Send says why itself: the field isn't told it is offline.
+              connected={online || held !== null}
               limits={connection.sendLimits}
               notices={[
                 ...stopNotices.map((notice) => ({

@@ -1,0 +1,12 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto ·Syncing…
+  - button "Show work panel"
+  - heading "Waiting for studio" [level=1]
+  - paragraph: This conversation loads when the connection returns.
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status
+- status

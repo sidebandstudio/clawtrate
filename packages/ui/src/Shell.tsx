@@ -1437,7 +1437,8 @@ export function Shell({
   const { connected: online, current } = liveFlags(state, phase, taskKey);
   // Access arriving reconnects with the new grant: "Access granted" is the
   // news then, unless something failed.
-  const connectionStrip = stripFor(state, phase, taskKey);
+  // The view kept of a machine says it syncs in the rail, with no warning over it.
+  const connectionStrip = state.connection.saved ? null : stripFor(state, phase, taskKey);
   // OpenClaw updating on this gateway, as the update engine knows it: the strip, the footer and
   // the conversation's announcement say so (#590).
   const updating = state.connection.engine ? null : updatingHere(state);

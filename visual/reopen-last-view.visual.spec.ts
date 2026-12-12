@@ -1,0 +1,254 @@
+// The app reopened on a machine it kept the last view of, dark, at 1440 and at phone width: the kept
+// sidebar and chat with Syncing…, Send held with a draft typed, a long wait's Still connecting and
+// Try now in line, and a kept sidebar whose chat has no kept text. Then the draft through the
+// restore: nothing sent until the task is current and Send is pressed, once. The host is the
+// desktop app on another machine's engine (`?other=`); every name and address is made up.
+import { test, type Page } from "@playwright/test";
+import type { ClawtrateState } from "../packages/core/src/index.ts";
+import { contextFor, expect, NOW, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
+
+const KEY = "agent:otto:disk-space";
+const HOLD = "You can send when this chat finishes syncing.";
+const DRAFT = "Can you draft those four?";
+
+type Fixture = {
+  setState(change: (state: ClawtrateState) => ClawtrateState): void;
+};
+
+/**
+ * The fixture on studio's engine as a fresh start shows it from the view it kept: the bots and
+ * tasks with nothing live, the chat's words only (`chat`), no list read and no connection yet,
+ * waiting `waited` ms with `failed` tries failed. The live state is put aside for `live` below.
+ */
+async function reopen(page: Page, chat = true, waited = 0, failed = 0, query = "") {
+  await openFixture(
+    page,
+    `scene=main&${OTTO_DISK}&access=admin&panel=closed&other=connected${query}`,
+  );
+  await page.evaluate(
+    ({ key, chat, wait, at }) => {
+      const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
+      fixture.setState((state) => {
+        (window as unknown as { liveState: ClawtrateState }).liveState = state;
+        const kept = state.transcripts[key]!;
+        const words = kept.items
+          .filter((item) => item.role === "user" || item.role === "assistant")
+          .map((item) => ({
+            id: item.id,
+            role: item.role,
+            timestamp: item.timestamp,
+            model: null,
+            blocks: item.blocks.flatMap((block) =>
+              block.kind === "text" ? [{ kind: "text" as const, text: block.text }] : [],
+            ),
+          }))
+          .filter((item) => item.blocks.length > 0);
+        return {
+          ...state,
+          tasksByBot: Object.fromEntries(
+            Object.entries(state.tasksByBot).map(([bot, tasks]) => [
+              bot,
+              tasks.map(({ waitingFor: _, ...task }) => ({
+                ...task,
+                status: "idle" as const,
+                unread: false,
+                preview: null,
+              })),
+            ]),
+          ),
+          transcripts: chat
+            ? {
+                [key]: {
+                  ...kept,
+                  items: words,
+                  runs: [],
+                  outbox: [],
+                  questions: [],
+                  approvals: [],
+                  live: null,
+                  status: "ready" as const,
+                },
+              }
+            : {},
+          discovery: { ...state.discovery, tasksRead: null, botsRead: null },
+          connection: {
+            ...state.connection,
+            status: "connecting" as const,
+            canWrite: false,
+            engine: true,
+            computer: "studio",
+            otherComputer: {
+              name: "studio",
+              host: "studio.example.net",
+              current: true,
+              here: "this Mac",
+            },
+            wait,
+            saved: { at, tasks: chat ? [key] : [], url: state.connection.gatewayUrl },
+          },
+        };
+      });
+    },
+    {
+      key: KEY,
+      chat,
+      wait: { since: NOW.getTime() - waited, failed },
+      at: NOW.getTime() - 5 * 60_000,
+    },
+  );
+}
+
+/** The machine answers: connected, then its bot list, then this task's own read. */
+async function answer(page: Page, step: "connected" | "listed" | "current") {
+  await page.evaluate(
+    ({ key, step }) => {
+      const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
+      const live = (window as unknown as { liveState: ClawtrateState }).liveState;
+      fixture.setState((state) => {
+        const connection = { ...live.connection, saved: state.connection.saved! };
+        if (step === "connected") return { ...state, connection };
+        if (step === "listed")
+          return {
+            ...state,
+            bots: live.bots,
+            tasksByBot: live.tasksByBot,
+            discovery: live.discovery,
+            connection,
+          };
+        const { saved: _, ...current } = connection;
+        return {
+          ...state,
+          transcripts: { ...state.transcripts, [key]: live.transcripts[key]! },
+          connection: current,
+        };
+      });
+    },
+    { key: KEY, step },
+  );
+}
+
+/** The conversation at phone width, which shows one pane at a time. */
+const conversation = (page: Page) => page.getByRole("region", { name: "Conversation" });
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`Reopen the last view at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("F-003 F-104: the kept chat at once, syncing, with no cover, warning or empty list", async ({
+      page,
+    }) => {
+      await reopen(page);
+      const chat = conversation(page);
+      await expect(chat).toBeVisible();
+      await expect(chat.locator(".msg").first()).toBeVisible();
+      await expect(page.getByTestId("other-screen")).toHaveCount(0);
+      await expect(page.locator(".status-strip")).toHaveCount(0);
+      await expect(
+        page.getByText(/Reconnecting|Can't reach|No bots|Loading your bots/),
+      ).toHaveCount(0);
+      if (size.phone) {
+        // Beside the chat's title where there is no rail.
+        const word = chat.locator(".title-pill-sync");
+        await expect(word).toHaveText("Syncing…");
+        await expect(word).toHaveAttribute("title", /^Last synced at /);
+      } else {
+        const foot = page.getByRole("button", { name: /^studio, syncing\. Last synced at / });
+        await expect(foot).toContainText("Syncing…");
+        await expect(foot).toHaveAttribute("title", /^Last synced at /);
+        await expect(foot.locator(".status-dot")).toHaveAttribute("data-status", "busy");
+      }
+      await picture(page, `reopen-saved-dark-${size.name}.png`);
+    });
+
+    test("F-287: Send is held with its reason while the chat syncs, the draft kept", async ({
+      page,
+    }) => {
+      await reopen(page);
+      const field = page.getByTestId("composer-input");
+      await field.fill(DRAFT);
+      await field.press("Enter");
+      await expect(field).toHaveValue(DRAFT);
+      const send = page.getByTestId("send");
+      await expect(send).toBeDisabled();
+      await expect(send).toHaveAttribute("title", HOLD);
+      await expect(send).toHaveAccessibleDescription(HOLD);
+      await expect(field).toHaveAccessibleDescription(HOLD);
+      // No line of its own in the chat.
+      await expect(conversation(page).getByText(HOLD).filter({ visible: true })).toHaveCount(0);
+      await picture(page, `reopen-send-held-dark-${size.name}.png`);
+    });
+
+    test("F-150: a long wait says Still connecting with Try now, in line, over no part of the chat", async ({
+      page,
+    }) => {
+      await reopen(page, true, 3 * 60_000, 2);
+      const line = page.getByTestId("saved-wait");
+      await expect(line).toContainText("Still connecting to studio…");
+      await expect(line.getByRole("button")).toHaveText(["Try now"]);
+      await expect(conversation(page).locator(".msg").first()).toBeVisible();
+      // Settings stays there, in the rail beside it (on a phone, in the list a step back).
+      if (!size.phone) await expect(page.getByRole("button", { name: /^Settings/ })).toBeVisible();
+      await picture(page, `reopen-still-connecting-dark-${size.name}.png`);
+    });
+
+    test("F-003: a kept sidebar whose chat has no kept text waits in the empty conversation alone", async ({
+      page,
+    }) => {
+      await reopen(page, false);
+      await expect(conversation(page).getByText("Waiting for studio")).toBeVisible();
+      await expect(page.getByTestId("other-screen")).toHaveCount(0);
+      if (!size.phone) await expect(page.getByTestId("bot-list")).toContainText("Otto");
+      await picture(page, `reopen-no-text-dark-${size.name}.png`);
+    });
+  });
+}
+
+test.describe("The draft through the restore", () => {
+  test.use(contextFor(SIZES[0]!));
+
+  test("F-287 F-003: nothing is sent until the task is current and Send is pressed, once", async ({
+    page,
+  }) => {
+    await reopen(page);
+    const field = page.getByTestId("composer-input");
+    const send = page.getByTestId("send");
+    const sent = conversation(page).locator('.msg[data-role="user"]').filter({ hasText: DRAFT });
+    await field.fill(DRAFT);
+    await field.press("Enter");
+    await expect(field).toHaveValue(DRAFT);
+    // The connection, then the bot list: still nothing sent, and Send still says why.
+    for (const step of ["connected", "listed"] as const) {
+      await answer(page, step);
+      await expect(send).toBeDisabled();
+      await expect(send).toHaveAccessibleDescription(HOLD);
+      await expect(field).toHaveValue(DRAFT);
+      await expect(field).toBeFocused();
+    }
+    // The task's own read: Send as usual, and still nothing sent by itself.
+    await answer(page, "current");
+    await expect(send).toBeEnabled();
+    await expect(field).not.toHaveAccessibleDescription(HOLD);
+    await expect(field).toHaveValue(DRAFT);
+    await expect(sent).toHaveCount(0);
+    await send.click();
+    await expect(sent).toHaveCount(1);
+    await expect(field).toHaveValue("");
+    // A later drop of the established chat is the usual one: its strip, and nothing sent again.
+    await page.evaluate(() =>
+      (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, status: "reconnecting", retryAt: null },
+      })),
+    );
+    await expect(page.locator(".status-strip")).toContainText("Reconnecting");
+    await expect(sent).toHaveCount(1);
+  });
+
+  test("F-231: restarting for an update over a kept view, the updater stays in front", async ({
+    page,
+  }) => {
+    await reopen(page, true, 0, 0, "&updates=handing-off");
+    await expect(page.getByTestId("restarting")).toBeVisible();
+    await expect(conversation(page).locator(".msg").first()).toBeAttached();
+  });
+});
