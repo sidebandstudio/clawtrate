@@ -1016,8 +1016,23 @@ describe("the run markers and the step behind a file", () => {
       ]),
     ];
     expect(commandsSince({ runs }, 400)).toBe(true);
-    expect(commandsSince({ runs }, 500)).toBe(false);
+    expect(commandsSince({ runs }, 501)).toBe(false);
     expect(finishedChanges({ runs })).toBe(1);
+  });
+
+  it("F-448: a command that started before the check and ended after it, or still runs, counts as since", () => {
+    const ended = [run("r1", "completed", [step("a", "exec", [], "done", 500, { endedAt: 700 })])];
+    expect(commandsSince({ runs: ended }, 600)).toBe(true);
+    expect(commandsSince({ runs: ended }, 700)).toBe(false);
+    const running = [run("r1", "running", [step("a", "exec", [], "running", 500)])];
+    expect(commandsSince({ runs: running }, 600)).toBe(true);
+  });
+
+  it("F-448: a command with no time can't be placed against the check (#2504)", () => {
+    const untimed = step("a", "exec", [], "done", 0, { startedAt: null, endedAt: null });
+    expect(commandsSince({ runs: [run("r1", "completed", [untimed])] }, 600)).toBeNull();
+    const later = step("b", "exec", [], "done", 700);
+    expect(commandsSince({ runs: [run("r1", "completed", [untimed, later])] }, 600)).toBe(true);
   });
 
   it("F-447: the source is the last change of exactly this path, else its read; never a name match", () => {
