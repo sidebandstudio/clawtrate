@@ -1,10 +1,11 @@
-// Touching and holding a task in a bot's task list (F-022, F-056, F-277, F-278, F-424): the
-// system's own sheet, headed by the task's whole title, with Rename, Regenerate name, Mark as
-// unread or read, Archive and Delete (packages/ui/src/task-menu.ts), and
-// VoiceOver's custom actions for the same. Rename opens a sheet with the title in a field; the new
-// name shows at once, and goes back with the gateway's words if it is refused. Archiving a task
-// whose run is going asks first, as Delete always does, in the desktop's words; the bot's
-// "Archived" group opens under its tasks, and Restore brings a task back. A hold opens the sheet
+// Touching and holding a task in a bot's task list, or in the list beside a chat (F-022, F-056,
+// F-277, F-278, F-424): the system's own sheet, headed by the task's whole title, with Rename,
+// Regenerate name, Mark as unread or read, Archive and Delete (packages/ui/src/task-menu.ts), and
+// VoiceOver's custom actions for the same. A swipe left on a row offers Archive alone (F-695).
+// Rename opens a sheet with the title in a field; the new name shows at once, and goes back with
+// the gateway's words if it is refused. Archiving a task whose run is going asks first, as Delete
+// always does, in the desktop's words; the bot's "Archived" group opens under its tasks, and
+// Restore brings a task back, also from the line after an archive. A hold opens the sheet
 // only when the list stayed still under the finger. As a message's sheet, a task's acts only where
 // it was opened: on the gateway the list was opened on (`useOpenedOn`), once the list shown comes
 // from it (`sendWait`), with the list still there, in front and writing; and only on the session
@@ -49,6 +50,7 @@ import {
   NOTICE_MS,
   stopAndArchiveQuestion,
   TASK_FAILED,
+  TASK_MENU_WORDS,
   TASK_SAID,
   type ArchivedMenuItem,
   type TaskQuestion,
@@ -87,6 +89,7 @@ import { dismissSheet, showSheet as showSystemSheet } from "../system-sheet.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { useSheetAnimation } from "./motion.ts";
 import { ChevronIcon } from "./icons.tsx";
+import type { SwipeAction } from "./SwipeRow.tsx";
 import { Button, Name, Txt } from "./ui.tsx";
 
 /** How long a finger holds a task before its sheet opens, as iOS's own long press. */
@@ -432,20 +435,19 @@ export function useTaskActions({
   const archive = (task: Task, at: GatewayStamp) => {
     const act = async (stop: boolean, held: HeldTask) => {
       const { stoppedRun } = await send({ type: "archiveTask", key: task.key, stop, stamp: at });
-      say(TASK_SAID.archived(task.title));
-      // The gateway's archive ends anything running in the task: a run that had just started is
-      // said, with the way back.
-      if (stoppedRun)
-        tell({
-          text: TASK_SAID.stoppedByArchive,
-          tone: "info",
-          restore: {
-            task: { key: task.key, title: task.title },
-            held: { ...held, archived: true },
-            at,
-          },
-        });
-      await afterRemoval(held, at, stoppedRun ? null : TASK_SAID.archived(task.title));
+      if (stoppedRun) say(TASK_SAID.archived(task.title));
+      // The line offers the way back. The gateway's archive ends anything running in the task: a
+      // run that had just started is said there.
+      tell({
+        text: stoppedRun ? TASK_SAID.stoppedByArchive : TASK_SAID.archived(task.title),
+        tone: "info",
+        restore: {
+          task: { key: task.key, title: task.title },
+          held: { ...held, archived: true },
+          at,
+        },
+      });
+      await afterRemoval(held, at, null);
     };
     // The question says the task is working: its answer acts only while the list says so too.
     const askStop = () => {
@@ -628,6 +630,24 @@ export function useTaskActions({
     };
   };
 
+  /** A listed task's swipe: Archive, which asks first while its run is going, as the sheet's does. */
+  const swipe = (task: Task, done: () => void): SwipeAction[] =>
+    here &&
+    !busy.has(task.key) &&
+    heldTaskActions(task, writes, liveWrite, tasks).includes("archive")
+      ? [
+          {
+            testID: `swipe-archive-${redact(task.key)}`,
+            label: TASK_MENU_WORDS.archive,
+            tone: "accent",
+            onPress: () => {
+              done();
+              choose("archive", heldListed(task), false, opened);
+            },
+          },
+        ]
+      : [];
+
   /** An archived task: Restore, or Delete asked first, from the read it came from. */
   const archivedChoice = (task: ArchivedTask, action: ArchivedMenuItem, at: GatewayStamp) => {
     const held = heldArchived(task);
@@ -639,6 +659,7 @@ export function useTaskActions({
 
   return {
     row,
+    swipe,
     /** The list scrolled. */
     scrolled: () => {
       scrolls.current += 1;

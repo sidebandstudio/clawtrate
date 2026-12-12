@@ -593,6 +593,11 @@ function Screens({
       gatewayId: state.connection.gatewayId,
     });
   };
+  // Archived or deleted here, its chat closes for good: a Restore doesn't reopen it.
+  const taskGone = (key: string) => {
+    setRoute((now) => (now.name === "task" && now.key === key ? afterGone(now, under) : now));
+    setArrive((now) => (now?.key === key ? null : now));
+  };
   const botTasks = (
     listedBot: NonNullable<typeof bot>,
     openKey: string | null,
@@ -636,11 +641,7 @@ function Screens({
           gatewayId: state.connection.gatewayId,
         })
       }
-      // Archived or deleted here, its chat closes for good: a Restore doesn't reopen it.
-      onTaskGone={(key) => {
-        setRoute((now) => (now.name === "task" && now.key === key ? afterGone(now, under) : now));
-        setArrive((now) => (now?.key === key ? null : now));
-      }}
+      onTaskGone={taskGone}
       onNewTask={
         canWrite(state.connection) ? () => setRoute((now) => newTask(now, listedBot.id)) : undefined
       }
@@ -692,6 +693,7 @@ function Screens({
           onNew={bot && canWrite(state.connection) ? () => newForBot(bot.id) : undefined}
           onNewTask={newForBot}
           onProfile={(botId) => openProfile(botId)}
+          onTaskGone={taskGone}
         />
       </View>
       {paneSearching && (
