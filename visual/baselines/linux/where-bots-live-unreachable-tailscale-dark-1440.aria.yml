@@ -21,6 +21,7 @@
   - button "Connect"
   - status
 - dialog "Can't reach studio.":
+  - button "Back"
   - list:
     - listitem:
       - heading "Can't reach studio." [level=2]

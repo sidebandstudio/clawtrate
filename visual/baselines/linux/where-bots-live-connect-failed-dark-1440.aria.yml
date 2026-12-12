@@ -21,6 +21,7 @@
   - button "Connect"
   - status
 - dialog "Couldn't connect this Mac to homelab.":
+  - button "Back"
   - list:
     - listitem:
       - heading "Couldn't connect this Mac to homelab." [level=2]
