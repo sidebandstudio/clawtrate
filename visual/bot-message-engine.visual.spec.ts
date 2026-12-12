@@ -1,7 +1,8 @@
 // A message another bot sent on the engine, against approved baselines, dark, at 1440 and at phone
 // width: Otto's task that Marlow started with `message_bot` shows "Message from Marlow", and the
 // person's follow-up after it as theirs. The transcript is the engine client's fold of the task's
-// events (packages/engine-client/src/fold/transcript.ts).
+// events (packages/engine-client/src/fold/transcript.ts). On the gateway, Up in the empty field
+// leaves another session's message alone too.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState, Transcript } from "../packages/core/src/index.ts";
 import type { StoredEvent, Task } from "../packages/engine/src/wire/frames.ts";
@@ -153,5 +154,53 @@ test.describe("Up in the empty field on the engine", () => {
     await field.click();
     await page.keyboard.press("ArrowUp");
     await expect(field).toHaveValue("Clear the old build caches first, then run the backup again.");
+  });
+});
+
+test.describe("Up in the empty field on the gateway", () => {
+  test.use(contextFor(SIZES[0]!));
+
+  test("F-125: never brings another session's message back as the person's", async ({ page }) => {
+    await openFixture(page, OPEN);
+    // As the gateway's history maps it: a row in the person's place, with no mark of its own,
+    // which only its incoming entry says came from Marlow.
+    const said = "The nightly backup on the build server failed twice this week.";
+    await page.evaluate(
+      ({ task, said }) => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state: ClawtrateState) => {
+          const transcript = state.transcripts[task]!;
+          const at = transcript.items.at(-1)?.timestamp ?? 0;
+          const item = {
+            id: "m1:0",
+            role: "user" as const,
+            timestamp: at,
+            blocks: [{ kind: "text" as const, text: said }],
+            model: null,
+          };
+          const from = {
+            itemId: item.id,
+            text: said,
+            sourceSessionKey: "agent:marlow:main",
+            sourceTool: "sessions_send",
+            senderLabel: null,
+            senderAgentId: "marlow",
+            timestamp: at,
+          };
+          return {
+            ...state,
+            transcripts: {
+              ...state.transcripts,
+              [task]: { ...transcript, items: [item], outbox: [], interSession: [from] },
+            },
+          };
+        });
+      },
+      { task: TASK, said },
+    );
+    const field = page.getByRole("textbox", { name: "Message Otto" });
+    await field.click();
+    await page.keyboard.press("ArrowUp");
+    await expect(field).toHaveValue("");
   });
 });
