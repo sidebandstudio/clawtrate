@@ -1,5 +1,5 @@
 // Each fold alone: the engine's frames in, the state's part out.
-import { callFromStep, cutRow, initialState, lineOf } from "@clawtrate/core";
+import { callFromStep, cutRow, initialState, lineOf, replyRow } from "@clawtrate/core";
 import type { AgentRequest, ServerFrame, StoredEvent, WorkItem } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
 import { approvalCard, drawnAs, optionFor } from "../src/fold/cards.ts";
@@ -549,5 +549,63 @@ describe("a turn's reply", () => {
     const transcript = transcriptOf("t1", writing, 5);
     expect(transcript.runs[0]?.textComplete).toBe(false);
     expect(transcript.live).toEqual({ runId: "u2", text: "Two folders" });
+  });
+});
+
+describe("a turn's reply's place", () => {
+  /** A turn that ran `cat AGENTS.md`, then wrote `replies` whole, each a message of its own. */
+  const replied = (replies: string[], ended: boolean) =>
+    transcriptOf(
+      "t1",
+      applyEvents(empty, [
+        event("message.sent", {
+          messageId: "m1",
+          role: "person",
+          text: "Read your instructions",
+          ordinal: 1,
+          startsTurn: "u1",
+        }),
+        event("turn.began", { turnId: "u1", canSteer: false }),
+        event("item.changed", {
+          turnId: "u1",
+          itemId: "i1",
+          kind: "command",
+          status: "completed",
+          title: "cat AGENTS.md",
+          detail: "# Ada",
+        }),
+        ...replies.map((text, n) =>
+          event("bot.message", {
+            messageId: `b${n + 1}`,
+            turnId: "u1",
+            text,
+            status: "whole",
+            ordinal: n + 2,
+          }),
+        ),
+        ...(ended ? [event("turn.ended", { turnId: "u1", status: "finished" })] : []),
+      ]),
+      5,
+    );
+
+  it("is the reply's row, after the turn's message, while the turn runs and after it ends", () => {
+    for (const ended of [false, true]) {
+      const transcript = replied(["The beds want water."], ended);
+      const run = transcript.runs[0]!;
+      expect(transcript.items.map((item) => item.id)).toEqual(["m1", "b1"]);
+      expect(run.text).toBe("The beds want water.");
+      expect(run.textComplete).toBe(true);
+      expect(replyRow(run, transcript.items)).toEqual({ itemId: "b1", block: 0 });
+      // Nothing is being written, so nothing is drawn as still coming.
+      expect(transcript.live).toBeNull();
+    }
+  });
+
+  it("is not known when another message of the turn stands before the reply", () => {
+    const transcript = replied(["Reading them.", "The beds want water."], true);
+    const run = transcript.runs[0]!;
+    expect(run.textItemId).toBe("b2");
+    expect(run.textAfter).toBeUndefined();
+    expect(replyRow(run, transcript.items)).toBeNull();
   });
 });

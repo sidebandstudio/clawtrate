@@ -182,6 +182,31 @@ function writing(record: TaskRecord, turn: Turn): { messageId: string; text: str
 }
 
 /**
+ * The turn's reply: what it is writing now, else its last message, whole; and whether no message
+ * the conversation draws (`drawn`) stands between the turn's own message and it, in the record's
+ * order.
+ */
+function replyOf(
+  record: TaskRecord,
+  turn: Turn,
+  drawn: ReadonlySet<string>,
+): { messageId: string; text: string; whole: boolean; first: boolean } | null {
+  const last = record.messages.findLast(
+    (message) => message.turnId === turn.id && message.role === "bot",
+  );
+  const now = writing(record, turn);
+  const reply = now ?? (last === undefined ? null : { messageId: last.id, text: last.text });
+  if (reply === null) return null;
+  const { messageId, text } = reply;
+  const whole = now === null;
+  const from = record.messages.findIndex((message) => message.id === turn.messageId);
+  const at = record.messages.findIndex((message) => message.id === messageId);
+  const between = record.messages.slice(from + 1, at === -1 ? undefined : at);
+  const first = from !== -1 && between.every((message) => !drawn.has(message.id));
+  return { messageId, text, whole, first };
+}
+
+/**
  * The emoji a person put on each message, by the message's id, as a gateway counts them: every one
  * on the engine is the person's own.
  */
@@ -223,19 +248,22 @@ export function transcriptOf(
     else if (message.line && drawnLine(message.line) === null) continue;
     else if (message.role !== "bot" || message.status !== "streaming") shown.push(itemOf(message));
   }
+  const drawn = new Set(shown.map((item) => item.id));
   const runs = record.turns.map((turn) => {
     const run = runOf(
       turn,
       record.items.filter((item) => item.turnId === turn.id).sort((a, b) => a.ordinal - b.ordinal),
       record.requests.filter((request) => request.turnId === turn.id),
-      writing(record, turn),
+      replyOf(record, turn, drawn),
     );
     return turn.stopReason === "limit" && turnLimitMinutes !== undefined
       ? { ...run, turnLimit: turnLimitMinutes }
       : run;
   });
   // The turn writing now: one that has not ended, whether or not its text came whole.
-  const active = runs.find((run) => run.text !== "" && !isTerminal(run.state));
+  const active = runs.find(
+    (run, n) => !isTerminal(run.state) && (writing(record, record.turns[n]!)?.text ?? "") !== "",
+  );
   const botId = record.task?.botId ?? null;
   const requests = (kind: string) => record.requests.filter((request) => drawnAs(request) === kind);
   return {

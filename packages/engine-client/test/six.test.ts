@@ -2,7 +2,7 @@
 // output, against a real engine in this process with its scripted agent.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { CHANGED_WHILE_CHOOSING } from "@clawtrate/core";
+import { callArgs, CHANGED_WHILE_CHOOSING } from "@clawtrate/core";
 import type { ScriptStep } from "@clawtrate/agents";
 import { BOT_LABEL_MAX_CHARS, REACTION_NOT_ONE } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
@@ -134,7 +134,7 @@ describe("a command's place, on the engine", () => {
 
 describe("a step's raw output, on the engine", () => {
   it.each([
-    { kind: "command", title: "ls -la", detail: "a.txt\nb.txt" },
+    { kind: "command", title: "cat AGENTS.md", detail: "# Ada\nKeep the beds watered." },
     { kind: "file_change", title: "a.ts, b.ts, c.ts and 2 more", detail: null },
     { kind: "search", title: "TODO", detail: null },
   ] as const)(
@@ -168,7 +168,9 @@ describe("a step's raw output, on the engine", () => {
         raw: {
           source: "history",
           runId: item.turnId,
-          call: { kind, title },
+          // A command's arguments are its recorded command line; no other kind's are kept.
+          call:
+            kind === "command" ? { kind, title, arguments: { command: title } } : { kind, title },
           result: detail,
         },
       });
@@ -176,6 +178,9 @@ describe("a step's raw output, on the engine", () => {
         state.transcripts[key]?.runs.flatMap((run) => run.steps).find((step) => step.id === stepId),
       );
       expect(step.argsText).toBeNull();
+      // Raw names what Readable reads the command from.
+      if (kind === "command" && read?.status === "available")
+        expect(callArgs(read.raw)).toEqual(step.args);
     },
   );
 });
