@@ -10,7 +10,7 @@ import type {
 } from "../packages/core/src/index.ts";
 
 /** One command over the bridge of the host at `url` (its startup link), with the host's state. */
-function command<T>(url: string, make: (state: ClawtrateState) => object): Promise<T> {
+export function command<T>(url: string, make: (state: ClawtrateState) => object): Promise<T> {
   const { host, search } = new URL(url);
   const socket = new WebSocket(`ws://${host}/bridge${search}`);
   let sent = false;
@@ -112,4 +112,55 @@ export async function seedRoutine(
   }));
   if (made.routine === undefined) throw new Error(`the engine did not make ${input.name}`);
   return made.routine;
+}
+
+/** A 1×1 PNG, as a picture's data URL. */
+export const PNG =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+/**
+ * A bot named `name` with every setting a copy or a file carries: a picture, a label, an effort,
+ * its job (its SOUL.md) and its own AGENTS.md, each written as its screens write them.
+ */
+export async function seedFullBot(
+  url: string,
+  name: string,
+  { label, job, agents }: { label: string; job: string; agents: string },
+): Promise<string> {
+  const stamp = ({ connection }: ClawtrateState) => ({
+    gatewayId: connection.gatewayId,
+    target: connection.target,
+  });
+  const { botId } = await command<{ botId: string }>(url, (state) => ({
+    type: "createBot",
+    name,
+    avatar: PNG,
+    account: null,
+    provider: "codex",
+    model: "gpt-5",
+    effort: "high",
+    job,
+    stamp: stamp(state),
+  }));
+  await command(url, (state) => ({
+    type: "setBotLabel",
+    botId,
+    label,
+    seen: null,
+    stamp: stamp(state),
+  }));
+  const [read] = await command<{ hash: string | null }[]>(url, (state) => ({
+    type: "readBotInstructions",
+    botId,
+    stamp: stamp(state),
+  }));
+  await command(url, (state) => ({
+    type: "writeBotInstruction",
+    botId,
+    name: "AGENTS.md",
+    content: agents,
+    expectedHash: read!.hash,
+    stamp: stamp(state),
+  }));
+  return botId;
 }

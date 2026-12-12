@@ -65,16 +65,11 @@ describe("the desktop main bundle", () => {
     expect(bundled.has("ws")).toBe(true);
   });
 
-  it("builds the settings reader's parse worker as an entry of its own, with `json5` in it", () => {
+  it("builds the app and its engine as its only entries", () => {
     expect(build?.rolldownOptions?.input).toEqual({
       index: "src/main/index.ts",
-      "settings-parse": "src/setup/settings-parse.ts",
       engine: "src/engine/utility.ts",
     });
-    const packages = packagesOf(resolve(DESKTOP, "src/setup/settings-parse.ts"));
-    expect(required(packages)).toEqual([]);
-    expect(packages.get("json5")).toMatch(/settings-extract\.ts$/);
-    expect(bundled.has("json5")).toBe(true);
   });
 
   // electron-vite's shim puts `const require`, `__filename` and `__dirname` at the top of a

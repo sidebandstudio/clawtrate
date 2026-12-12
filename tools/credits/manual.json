@@ -21,11 +21,6 @@
           "shipsIn": ["desktop"]
         },
         {
-          "repoPath": "apps/desktop/packaging/mac/computer.swift",
-          "upstream": "ScreenSnapshotService.swift, MacDesktopAvailabilityPlatform.swift, ComputerScreenActionExecutor.swift (v2026.10.6)",
-          "shipsIn": ["desktop"]
-        },
-        {
           "repoPath": "packages/core/test/task-actions.test.ts",
           "upstream": "dist/session-method-scopes-base-CuhU2F_D.mjs write-scope rules (v2026.10.6)",
           "shipsIn": []
