@@ -171,6 +171,8 @@ export const OFFERED: readonly AgentCommand[] = [
   { name: "review", kind: "command", description: "Review the changes" },
 ];
 
+/** The folder the scripted agent says each command ran in. */
+export const ENGINE_FOLDER = "/srv/garden";
 /** A command the bot's agent ran, and what it printed. */
 const ran = (id: string, command: string, output: string): ScriptStep => ({
   type: "work",
@@ -178,6 +180,7 @@ const ran = (id: string, command: string, output: string): ScriptStep => ({
   kind: "command",
   title: command,
   detail: output,
+  input: { command, cwd: ENGINE_FOLDER },
   status: "completed",
 });
 const say = (text: string): ScriptStep => ({ type: "say", pieces: [text] });
