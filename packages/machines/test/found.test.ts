@@ -401,6 +401,28 @@ describe("foundMachines", () => {
     ).toEqual(["lab"]);
   });
 
+  it("knows this computer with no MagicDNS name by its address; the tailnet then only from MagicDNSSuffix", async () => {
+    const unnamedSelf = (suffix?: string) => {
+      const status = JSON.parse(peers({ "nodekey:a": on("attic", "198.51.100.4") }, suffix));
+      return JSON.stringify({ ...status, Self: { ...status.Self, DNSName: "" } });
+    };
+    const settings = `Host me\n  HostName 192.0.2.1\nHost attic\n`;
+    expect(await found(settings, unnamedSelf(TAILNET))).toEqual([
+      {
+        name: "attic",
+        names: ["attic", `attic.${TAILNET}`, "198.51.100.4"],
+        from: ["ssh", "tailscale"],
+        windows: false,
+        online: true,
+      },
+    ]);
+    // Without MagicDNSSuffix, an unnamed Self gives no tailnet, so a short name stays its own row.
+    expect((await found(settings, unnamedSelf())).map(({ names }) => names)).toEqual([
+      [`attic.${TAILNET}`, "198.51.100.4"],
+      ["attic"],
+    ]);
+  });
+
   it("lists the settings alone when Tailscale is not on this computer", async () => {
     expect((await found("Host one two\n")).map((machine) => machine.name)).toEqual(["one", "two"]);
   });

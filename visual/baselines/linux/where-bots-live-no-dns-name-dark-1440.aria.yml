@@ -31,9 +31,9 @@
       - paragraph: Found on your Tailscale and in your SSH settings
       - button "Use shed"
     - listitem:
-      - paragraph: 198.51.100.8
+      - paragraph: 198.51.100.254
       - paragraph: Found on your Tailscale
-      - button "Use 198.51.100.8"
+      - button "Use 198.51.100.254"
     - listitem:
       - paragraph: This Mac
       - paragraph: Ready now. Bots work while this Mac is on.
