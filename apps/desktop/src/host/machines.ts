@@ -789,7 +789,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
 
     found() {
       refuseClosed();
-      return foundMachines(transport);
+      // This computer, by its host name, is This Mac's own row.
+      return foundMachines(transport, { here: deviceName });
     },
     add(name) {
       refuseClosed();
