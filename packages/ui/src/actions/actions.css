@@ -649,8 +649,9 @@
     display: none;
   }
 
-  /* Opened, a row's detail shows under its title: Readable leaves out a command it shows. */
-  .step[open] > summary > .step-detail {
+  /* Opened, a row's command shows under its title, since Readable leaves it out. Any other
+     detail, such as a failure's reason, Readable already says. */
+  .step[open][data-command] > summary > .step-detail {
     display: block;
     grid-column: 2 / -1;
     grid-row: 2;

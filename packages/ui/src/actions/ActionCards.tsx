@@ -451,6 +451,7 @@ function FoldRow({ member, revision }: { member: FeedMember; revision: number })
       data-call={call.id}
       id={actionDomId(call.id)}
       data-status={ROW_STATUS[line.outcome] ?? "done"}
+      data-command={line.command !== undefined ? "" : undefined}
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >

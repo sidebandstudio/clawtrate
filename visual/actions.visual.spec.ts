@@ -1226,6 +1226,26 @@ test.describe("action cards", () => {
     await context.close();
   });
 
+  test("F-293: at phone width an opened failed row doesn't repeat its reason, which Readable says", async ({
+    browser,
+  }) => {
+    const context = await browser.newContext(
+      contextFor(
+        SIZES.find((s) => s.phone)!,
+        "dark",
+      ),
+    );
+    const page = await context.newPage();
+    await open(page, "actions-failed");
+    const fold = cards(page).first();
+    await line(fold).click();
+    const row = fold.locator(".fold-rows > li > .step").nth(1);
+    await row.locator(":scope > summary").click();
+    await expect(row.getByRole("tabpanel")).toContainText("ENOENT: no such file or directory");
+    await expect(row.locator(":scope > summary > .step-detail")).toBeHidden();
+    await context.close();
+  });
+
   test("F-430: at phone width the sentence wraps to at most two lines, the detail is below it, and the state word is whole", async ({
     browser,
   }) => {
