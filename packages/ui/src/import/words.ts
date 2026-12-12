@@ -97,6 +97,8 @@ export const BRING_WORDS = {
   comeOverOn: (name: string) => `They come over on ${name}. Nothing changes where they are now.`,
   afterOneIsReady: "After one is ready.",
   noneFoundOn: (name: string) => `No bots found in OpenClaw on ${name}.`,
+  /** The look itself got no answer, and nothing was shown before. */
+  cantLook: (name: string) => `Couldn't look on ${name}. Press Try again.`,
   /** A routine paused because it came over, on its own settings, naming where it came from. */
   routinePaused: (from: ImportProduct = "openclaw") =>
     `Paused when it came over. Turn it on once it's off in ${PRODUCT_NAMES[from]}.`,

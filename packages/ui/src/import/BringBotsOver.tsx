@@ -128,6 +128,7 @@ function Sources({
   where,
   looking,
   ready,
+  failed,
   removed,
   onChoose,
   onAgain,
@@ -142,6 +143,8 @@ function Sources({
   looking: boolean;
   /** The engine answered: what it found is all there is. */
   ready: boolean;
+  /** The look got no answer and nothing was shown: Try again looks again. */
+  failed: boolean;
   removed: string | undefined;
   onChoose: (home: FoundHome) => void;
   onAgain: () => void;
@@ -176,11 +179,18 @@ function Sources({
               <p className="fr-name" role="status">
                 {ready ? (
                   W.noneFoundOn(where)
+                ) : failed ? (
+                  W.cantLook(where)
                 ) : (
                   <span className="fr-shim">{FIRST_RUN_WORDS.looking(where)}</span>
                 )}
               </p>
             </div>
+            {failed && (
+              <button type="button" className="button" data-size="sm" onClick={onAgain}>
+                {W.tryAgain}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -730,6 +740,7 @@ export function BringBotsOver({
         where={where}
         looking={found.status === "looking"}
         ready={found.status === "ready"}
+        failed={found.status === "idle" && found.failed === true}
         removed={removed}
         onChoose={(home) => setView({ at: "choose", home: home.id })}
         onAgain={onAgain}

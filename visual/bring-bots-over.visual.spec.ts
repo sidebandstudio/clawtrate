@@ -926,9 +926,13 @@ async function holdHomes(page: Page) {
     const host = window as unknown as {
       clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
       releaseHomes?: (homes: unknown) => void;
+      dropHomes?: () => void;
     };
     const invoke = host.clawtrateFixture.invoke.bind(host.clawtrateFixture);
-    const held = new Promise((resolve) => (host.releaseHomes = resolve));
+    const held = new Promise((resolve, reject) => {
+      host.releaseHomes = resolve;
+      host.dropHomes = () => reject(new Error("The connection to the engine dropped."));
+    });
     host.clawtrateFixture.invoke = (command) =>
       command.type === "importHomes" ? held : invoke(command);
   });
@@ -937,6 +941,10 @@ async function holdHomes(page: Page) {
       (window as unknown as { releaseHomes(homes: unknown): void }).releaseHomes(homes);
     }, homes);
 }
+
+/** The look held by the last `holdHomes` gets no answer: it fails as a dropped link does. */
+const dropHomes = (page: Page) =>
+  page.evaluate(() => (window as unknown as { dropHomes(): void }).dropHomes());
 
 test.describe("Bring your bots over, from a machine's page in Settings", () => {
   test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
@@ -999,6 +1007,21 @@ test.describe("Bring your bots over, from a machine's page in Settings", () => {
     expect(await sheet.evaluate((dialog) => dialog.contains(document.activeElement))).toBe(true);
     expect(await sheet.evaluate((dialog) => getComputedStyle(dialog).outlineStyle)).toBe("none");
     await picture(page, "bring-bots-over-rows-dark-1440.png");
+  });
+
+  test("a look that gets no answer says so, and Try again looks again", async ({ page }) => {
+    const { sheet } = await fromMachinePage(page);
+    await dropHomes(page);
+    const row = sheet.getByTestId("bring-looking");
+    await expect(row).toContainText("Couldn't look on homelab. Press Try again.");
+    await expect(row.locator(".fr-shim")).toHaveCount(0);
+    const release = await holdHomes(page);
+    await row.getByRole("button", { name: "Try again" }).click();
+    await expect(row).toHaveText("Looking on homelab…");
+    await expect(row.getByRole("button", { name: "Try again" })).toHaveCount(0);
+    await release(homes(false));
+    await expect(sheet.getByTestId("bring-source")).toContainText("4 bots on homelab");
+    await expect(sheet.getByTestId("bring-looking")).toHaveCount(0);
   });
 
   test("a look that finds nothing says so, never blank", async ({ page }) => {

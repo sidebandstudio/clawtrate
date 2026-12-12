@@ -56,7 +56,12 @@ export type FoundHome = {
   path?: string;
 };
 
-export type Found = { status: "idle" | "looking" | "ready"; homes: FoundHome[] };
+/** What was found; `failed` while idle: the last read got no answer and nothing was shown. */
+export type Found = {
+  status: "idle" | "looking" | "ready";
+  homes: FoundHome[];
+  failed?: boolean;
+};
 
 /** The agents' order, as the screens list them. */
 const ORDER: readonly EngineAgentKind[] = ["claude", "codex"];
@@ -183,7 +188,9 @@ export function useFound(bridge: ClawtrateBridge, enabled: boolean, engine: stri
         // Nowhere to look, or no answer: not "nothing found". What this engine showed stays.
         if (at !== reads.current || moved()) return;
         setFound((was) =>
-          was.homes.length > 0 ? { ...was, status: "ready" } : { status: "idle", homes: [] },
+          was.homes.length > 0
+            ? { ...was, status: "ready" }
+            : { status: "idle", homes: [], failed: true },
         );
         return;
       }
@@ -247,7 +254,7 @@ export function useFound(bridge: ClawtrateBridge, enabled: boolean, engine: stri
   );
   const again = useCallback(() => {
     if (engine === null || connectedEngine(bridge.getState().connection) !== engine) return;
-    setFound((was) => ({ ...was, status: "looking" }));
+    setFound((was) => ({ status: "looking", homes: was.homes }));
     void read(engine);
   }, [bridge, read, engine]);
   useEffect(() => {
