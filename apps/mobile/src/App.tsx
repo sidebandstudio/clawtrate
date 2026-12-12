@@ -1105,6 +1105,12 @@ export function App() {
   // A sheet takes its motion as it appears: Reduce Motion is known by then.
   useEffect(keepSheetMotion, []);
   const runtime = useSyncExternalStore(shownRuntime.subscribe, shownRuntime.get);
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (status) => {
+      if (status === "background" || status === "active") runtime.away?.(status === "background");
+    });
+    return () => subscription.remove();
+  }, [runtime]);
   const [sample, setSample] = useState<Runtime | null>(null);
   const openSample = () => {
     if (runtime.gateways.status().busy || runtime.gateways.store.entries().length > 0) return;

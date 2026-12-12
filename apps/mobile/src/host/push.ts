@@ -1,0 +1,34 @@
+// Notifications while the app is closed (docs/design/push.md): the sender this phone registers
+// with, and what iOS answers about them. A build names the sender in
+// `EXPO_PUBLIC_CLAWTRATE_PUSH_URL`, which Expo's bundler writes into the app. In the Simulator, a
+// check names a stand-in on loopback in the app's environment instead, as `dev-engine.ts` does. A
+// build with neither asks for nothing and registers nothing.
+
+import type { SimulatorCheck } from "./dev-engine.ts";
+
+export const DEV_PUSH_URL = "CLAWTRATE_PUSH_URL";
+
+export type Permission = "undetermined" | "granted" | "denied";
+
+/** What the sender's `/register` takes: this install's APNs token and the environment it is for. */
+export type ApnsRegistration = { apnsToken: string; environment: "development" | "production" };
+
+export type PushSystem = {
+  permission(): Promise<Permission>;
+  /** The system's dialog, for alerts, sounds and the badge, and its answer. */
+  ask(): Promise<Permission>;
+  /** Null where the app can't tell which APNs environment its token is for. */
+  registration(): Promise<ApnsRegistration | null>;
+};
+
+export type PushHost = { sender: string; system: PushSystem };
+
+const LOOPBACK_URL = /^http:\/\/127\.0\.0\.1:\d{1,5}$/;
+
+/** The sender the build names, an https address, else the Simulator's stand-in; else none. */
+export function pushSender(built: string | undefined, device: SimulatorCheck): string | null {
+  if (built?.startsWith("https://")) return built;
+  if (!device.isSimulator()) return null;
+  const standIn = device.simulatorEnvironment(DEV_PUSH_URL);
+  return typeof standIn === "string" && LOOPBACK_URL.test(standIn) ? standIn : null;
+}

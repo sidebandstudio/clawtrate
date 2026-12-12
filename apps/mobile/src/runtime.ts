@@ -36,6 +36,7 @@ import { manageGateways, type Gateways } from "./gateways.ts";
 import { createInlinePictures } from "./inline-pictures.ts";
 import { countedHolds } from "./holds.ts";
 import { createQuestionDrafts, type QuestionDrafts } from "./question-drafts.ts";
+import { createPush } from "./push.ts";
 import { createIosHost, type IosHost } from "./host/index.ts";
 import { createGatewayStore } from "./host/gateways.ts";
 import type { DevGatewayHint } from "./host/dev-gateway.ts";
@@ -113,6 +114,11 @@ export type Runtime = {
   arrangements: Arrangements;
   /** Forgetting a gateway lets go of what this phone read on it (`reads.ts`). */
   reads: ReadsForget;
+  /**
+   * The app went to the background, or came back. On an engine its socket closes meanwhile, or the
+   * engine counts the phone as connected and notifies no one (docs/design/push.md, 2.4).
+   */
+  away?: (background: boolean) => void;
 };
 
 export async function eraseLocalGateway(
@@ -133,6 +139,12 @@ export async function eraseLocalGateway(
   local.reads.forget(id);
   local.profilePictures.update((saves) => saves.filter((save) => save.gatewayId !== id));
 }
+
+/**
+ * How long the app waits for the engine's answers before it lets go of its socket in the
+ * background: the five seconds Apple's `applicationDidEnterBackground(_:)` has, at most.
+ */
+export const AWAY_MS = 5_000;
 
 let runtime: Runtime | null = null;
 let generation = 0;
@@ -285,6 +297,16 @@ function createRuntime(
   const installed = gateway ? markInstalled : () => {};
   // From before the first connect, so every read of a task's history is stamped.
   const reads = historyStamps({ getState: client.store.get, subscribe: client.store.subscribe });
+  const push = engine && ios.push ? createPush(ios.push, engine) : null;
+  if (push) {
+    let connectedAt = client.state.connection.connectedAt;
+    client.store.subscribe(() => {
+      const { status, connectedAt: at } = client.state.connection;
+      if (status !== "connected" || at === connectedAt) return;
+      connectedAt = at;
+      push.connected();
+    });
+  }
   // A chat and Search can hold one task at once (`holds.ts`).
   const holds = countedHolds((command) => session.apply(command));
   const send: Runtime["send"] = async <C extends BridgeCommand>(
@@ -310,6 +332,7 @@ function createRuntime(
       throw new Error("Wait for the current gateway change, then try again.");
     const result = await holds.apply(command);
     if (command.type === "connect" || command.type === "retry") installed();
+    if (command.type === "sendMessage" || command.type === "createTask") push?.sent();
     return result;
   };
   const drafts = createDrafts(kept, client.store);
@@ -349,6 +372,38 @@ function createRuntime(
       inlinePictures.clear();
     previous = connection;
   });
+  // Only a socket this let go of is opened again: an engine that refused or ended the session stays.
+  let suspended = false;
+  /** Stops a close still waiting for what was sent to be answered. */
+  let leaving: (() => void) | null = null;
+  const away = (background: boolean) => {
+    if (!background) {
+      leaving?.();
+      if (suspended) engine!.retry();
+      suspended = false;
+      return;
+    }
+    if (leaving || suspended) return;
+    let waits = true;
+    const stop = () => {
+      waits = false;
+      clearTimeout(timer);
+      leaving = null;
+    };
+    const close = () => {
+      if (!waits) return;
+      stop();
+      const { status } = client.state.connection;
+      if (ended || status === "error" || status === "disconnected") return;
+      engine!.pause();
+      suspended = true;
+    };
+    // A message sent just before leaving is answered first. iOS suspends the app shortly after
+    // it goes to the background; what still waits then goes again once when it comes back.
+    const timer = setTimeout(close, AWAY_MS);
+    leaving = stop;
+    void engine!.idle().then(close);
+  };
   const shown: Runtime = {
     generation: ++generation,
     threadReads: createStore<readonly string[]>([]),
@@ -360,7 +415,7 @@ function createRuntime(
     devGateway,
     ...(devGatewayLaunch && { devGatewayLaunch }),
     ...(simulator && { simulator: true as const }),
-    ...(engine && { engine: true as const }),
+    ...(engine && { engine: true as const, away }),
     ...(engine &&
       joined && {
         engineSession: {

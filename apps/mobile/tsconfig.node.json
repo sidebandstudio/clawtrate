@@ -45,6 +45,7 @@
     "test/sheet-motion.test.ts",
     "test/engine.test.ts",
     "test/engine-join.test.ts",
+    "test/notifications.test.ts",
     "test/engine-join-screens.test.ts",
     "test/task-info.test.ts",
     "test/engine-models.test.ts",
