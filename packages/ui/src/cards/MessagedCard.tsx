@@ -294,7 +294,7 @@ export function BotMessageCardView({
               startedAt: card.requestedAt,
               endedAt: card.endedAt,
             },
-            botMessageIds(card),
+            botMessageIds(card, step?.messaged !== undefined),
             step?.status === "failed" ? card.error : null,
             step ? step.status === "running" || step.status === "waiting" : false,
             step?.truncated ?? false,

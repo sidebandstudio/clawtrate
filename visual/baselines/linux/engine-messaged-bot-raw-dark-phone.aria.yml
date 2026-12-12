@@ -29,7 +29,7 @@
     - definition:
       - text: u1
       - button "Copy run id"
-    - term: Recipient session
+    - term: Recipient task
     - definition:
       - text: 3c9e8a1f-5b2d-4e7a-9f61-0d4c8b2a7e15
-      - button "Copy recipient session id"
+      - button "Copy recipient task id"

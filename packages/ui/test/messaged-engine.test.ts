@@ -5,7 +5,13 @@ import type { StoredEvent, Task } from "../../engine/src/wire/frames.ts";
 import { describe, expect, it } from "vitest";
 import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
-import { botMessageKey, botMessageNote, callRaw, MESSAGED_STATES } from "../src/cards/model.ts";
+import {
+  botMessageIds,
+  botMessageKey,
+  botMessageNote,
+  callRaw,
+  MESSAGED_STATES,
+} from "../src/cards/model.ts";
 import { stepRawState } from "../src/cards/raw-reads.ts";
 
 const task: Task = {
@@ -134,6 +140,15 @@ describe("the engine's message to another bot", () => {
       })),
     );
     expect(JSON.stringify(steps.map((step) => step.raw))).not.toMatch(/sessions_send|status/);
+  });
+
+  it("F-119: Raw names the started task Recipient task on the engine, a session on the gateway", () => {
+    for (const card of cards) {
+      const engine = botMessageIds(card, true).find((id) => id.value === card.recipient.sessionKey);
+      expect(engine?.label).toBe("Recipient task");
+      const gateway = botMessageIds(card).find((id) => id.value === card.recipient.sessionKey);
+      expect(gateway?.label).toBe("Recipient session");
+    }
   });
 
   it("F-119: its action line names the bot", () => {

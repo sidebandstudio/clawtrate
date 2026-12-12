@@ -909,14 +909,18 @@ export function callRaw(
   };
 }
 
-/** The identifiers a "Messaged <bot>" card's Raw names. */
+/**
+ * The identifiers a "Messaged <bot>" card's Raw names. On the engine (`engine`: its step carries
+ * `messaged`) the recipient is the task the call started; on the gateway it is a session.
+ */
 export function botMessageIds(
   card: BotMessageCard,
+  engine = false,
 ): Array<{ label: string; value: string | null }> {
   return [
     { label: "Tool call", value: card.toolCallId },
     { label: "Run", value: card.runId },
-    { label: "Recipient session", value: card.recipient.sessionKey },
+    { label: engine ? "Recipient task" : "Recipient session", value: card.recipient.sessionKey },
     { label: "Recipient run", value: card.recipientRunId },
     { label: "Approval", value: card.approvalId },
   ];
