@@ -2188,8 +2188,14 @@ export function lineOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): Acti
     mono = false;
     exit = "";
   }
+  // A command line that starts with its program names it once: "Ran cat AGENTS.md", not
+  // "Ran cat cat AGENTS.md". A path, a wrapper or anything else before it keeps the whole line.
+  const head = mono && info.kind === "command" ? /^\s*(\S+)\s*([\s\S]*)$/.exec(detail) : null;
+  const once = head !== null && object !== "" && head[1] === object;
+  if (once) detail = head[2]!;
   const mark = stateMark(call, info, o);
   const words = [verb, object].filter(Boolean).join(" ");
+  const said = (gap: string) => `${words}${detail ? `${once ? " " : gap}${detail}` : ""}`;
   const running = (
     ctx.quiet && info.kind === "command" && call.name !== "code_execution"
       ? [runningPair[0], OBJECTS.aCommand]
@@ -2213,8 +2219,8 @@ export function lineOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): Acti
     running,
     problem: problemOf(o.outcome),
     short: shortOf(o.outcome),
-    spoken: `${words}${detail ? `, ${detail}` : ""}${exit ? `, ${exit}` : ""}, ${spokenState(call, mark, o)}`,
-    title: `${words}${detail ? ` · ${detail}` : ""}${exit ? ` · ${exit}` : ""}`,
+    spoken: `${said(", ")}${exit ? `, ${exit}` : ""}, ${spokenState(call, mark, o)}`,
+    title: `${said(" · ")}${exit ? ` · ${exit}` : ""}`,
     ...(uncut !== null ? { uncut } : {}),
   };
 }
