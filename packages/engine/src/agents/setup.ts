@@ -664,6 +664,37 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     void signIn.child?.end();
     changed();
   };
+  /** A named target whose folder the record no longer holds as the one it was checked on. */
+  const replaced = (target: Target): boolean =>
+    target.home !== undefined && currentFolder(target.id)?.identity !== (target.identity ?? null);
+  /**
+   * The sign-in under way for subscription `id`, of the folder it is on now: one of a folder
+   * replaced since is retired here, once, and is no sign-in of the one now there.
+   */
+  const activeOf = (id: string): SignIn | undefined => {
+    const going = signIns.get(id);
+    if (going === undefined || going.over) return undefined;
+    if (!replaced(going.target)) return going;
+    dropStale(going.target, going);
+    return undefined;
+  };
+  /** How subscription `id`'s last sign-in ended, only while it was of the folder it is on now. */
+  const lastOf = (id: string): SignInEnd | null => {
+    const kept = lastSignIns.get(id);
+    if (kept === undefined) return null;
+    if (kept.identity === null) return kept.end;
+    return currentFolder(id)?.identity === kept.identity ? kept.end : null;
+  };
+  // A folder found replaced or another confirmed: a sign-in under way on the one before is retired
+  // then, once; it is never anyone's Stop, and nothing of it is said or looked at after.
+  const unwatchFolders = record.subscribe((event) => {
+    if (event.kind !== "subscription.home.changed" && event.kind !== "subscription.home.confirmed")
+      return;
+    const going = signIns.get(String(event.payload.subscriptionId));
+    if (going !== undefined && !going.over && replaced(going.target)) {
+      dropStale(going.target, going);
+    }
+  });
   const looks = new Map<string, Promise<LookResult>>();
   /** Defaults with a look under way that a client asked for: they show `looking`. */
   const showing = new Set<BotAgent>();
@@ -671,7 +702,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   /** Installs whose installer has started: only they show `installing`. */
   const installersRunning = new Set<BotAgent>();
   const signIns = new Map<string, SignIn>();
-  const lastSignIns = new Map<string, SignInEnd>();
+  /** How each subscription's last sign-in ended, with the folder it was of (null for a default). */
+  const lastSignIns = new Map<string, { end: SignInEnd; identity: string | null }>();
   const listeners = new Set<() => void>();
   const closing = new AbortController();
   let closed = false;
@@ -731,7 +763,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         installing: installersRunning.has(agent),
         installUnfinished: seen?.installUnfinished ?? false,
         signingIn: signIns.get(agent)?.child !== undefined,
-        lastSignIn: lastSignIns.get(agent) ?? null,
+        lastSignIn: lastSignIns.get(agent)?.end ?? null,
         ...(looking || seen.checkFailed === undefined ? {} : { checkFailed: seen.checkFailed }),
       };
     });
@@ -755,8 +787,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       state,
       ...(seen?.plan === undefined ? {} : { plan: seen.plan }),
       ...(seen?.signedOutBecause === undefined ? {} : { signedOutBecause: seen.signedOutBecause }),
-      signingIn: signIns.get(key)?.child !== undefined,
-      lastSignIn: lastSignIns.get(key) ?? null,
+      signingIn: activeOf(key)?.child !== undefined,
+      lastSignIn: lastOf(key),
     };
   };
 
@@ -777,8 +809,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
           namedSeen(id)?.signedOutBecause,
           // The folder it is of: another folder's answer is news even when it reads the same.
           namedSeen(id)?.identity,
-          signIns.get(id)?.child !== undefined,
-          lastSignIns.get(id),
+          activeOf(id)?.child !== undefined,
+          lastOf(id),
         ]),
     ]);
   let lastShown = shown();
@@ -1105,10 +1137,13 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     signIn.cancel = [];
     if (signIns.get(target.id) === signIn) signIns.delete(target.id);
     // How a sign-in of a folder since replaced ended is not said of the one now there.
-    if (signIn.child !== undefined && !stale(target)) lastSignIns.set(target.id, end);
+    if (signIn.child !== undefined && !stale(target)) {
+      lastSignIns.set(target.id, { end, identity: target.identity ?? null });
+    }
     changed();
     void signIn.child?.end().then(() => {
-      if (!looked && !closed) void look(target);
+      // Never a look of a folder other than the one it signed in.
+      if (!looked && !closed && !replaced(target)) void look(target);
     });
   };
 
@@ -1152,6 +1187,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     // Once more after its program has ended (the device way: its login completed), then no more.
     void child.exited.then(async (how) => {
       if (signIn.over) return;
+      // Its folder replaced: retired, with no look of the one now there.
+      if (stale(target)) return dropStale(target, signIn);
       const looked = await look(target);
       if (signIn.over) return;
       const ready = looked.finished && looked.state === "ready";
@@ -1199,6 +1236,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
    * to the owner) from the start.
    */
   const signIn = async (target: Target, by?: string | null): Promise<SignInAnswer> => {
+    // One of a folder replaced since is retired first: it holds nothing of the folder now there.
+    const held = signIns.get(target.id);
+    if (held !== undefined && stale(held.target)) dropStale(held.target, held);
     if (signIns.has(target.id)) return { result: "failed", reason: "signing-in" };
     // Held from now, before any wait: a second call finds it. It shows once its program starts.
     const going: SignIn = { target, child: undefined, over: false, cancel: [], stop: () => {} };
@@ -1252,6 +1292,11 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     try {
       await checkSignIn(target, launch);
       if (going.over || closed) return { result: "failed", reason: "could-not-start" };
+      // Checked again after the wait: never started on a folder other than the one checked.
+      if (stale(target)) {
+        release();
+        return { result: "failed", reason: "could-not-start" };
+      }
       going.child = setUp!.start(launch);
     } catch {
       release();
@@ -1354,8 +1399,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     agent: target.agent,
     ...looked,
     ...storedModels(target.id),
-    signingIn: signIns.get(target.id)?.child !== undefined,
-    lastSignIn: lastSignIns.get(target.id) ?? null,
+    signingIn: activeOf(target.id)?.child !== undefined,
+    lastSignIn: lastOf(target.id),
   });
 
   /**
@@ -1477,7 +1522,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         if (setUp === undefined) return notAvailable;
         const target = signInTarget(payload);
         if (typeof target === "string") return { refused: target };
-        const going = signIns.get(target.id);
+        const going = activeOf(target.id);
         if (going === undefined) return { value: { result: "none" } };
         endSignIn(target, going, "not-finished", false);
         return { value: { result: "stopped" } };
@@ -1505,7 +1550,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         const code = typeof payload.code === "string" ? payload.code.trim() : "";
         if (code === "" || code.length > SIGN_IN_CODE_MAX_CHARS || /[\s\p{Cc}]/u.test(code))
           return NOT_A_CODE;
-        const away = signIns.get(target.id)?.away;
+        const away = activeOf(target.id)?.away;
         if (away?.write === undefined || away.codeSent || away.by !== starterOf(caller))
           return NO_CODE_WAITED;
         if (!away.write(`${code}\n`)) return NO_CODE_WAITED;
@@ -1518,7 +1563,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         if (setUp === undefined) return notAvailable;
         const target = signInTarget(payload);
         if (typeof target === "string") return { refused: target };
-        const going = signIns.get(target.id);
+        const going = activeOf(target.id);
         if (going === undefined) return { value: { result: "none" } };
         const by = starterOf(caller);
         if (going.away === undefined || (by !== null && going.away.by !== by)) return NOT_YOURS;
@@ -1530,6 +1575,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       // First and at once: every call from here is refused, and every wait of this module ends.
       closed = true;
       closing.abort();
+      unwatchFolders();
       const ending = [...signIns.values()].map((going) => {
         going.over = true;
         going.stop();

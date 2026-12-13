@@ -2,6 +2,7 @@
 // sign-in is a shell script written here, in a temporary folder, that prints what a sign-in prints
 // and reads its standard input; Codex's app-server is a stand-in transport that answers its
 // requests. The address and the codes are made up.
+import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import {
   chmodSync,
@@ -17,6 +18,7 @@ import { DatabaseSync } from "node:sqlite";
 import { PassThrough } from "node:stream";
 import {
   ClaudeAdapter,
+  SIGN_IN_BROWSER,
   claudeSignInAddress,
   CodexAdapter,
   type AgentAdapter,
@@ -29,6 +31,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import {
   awayStarter,
   createAgentWork,
+  SIGN_INS,
   spawnAwayProgram,
   type AwayChild,
 } from "../src/agents/setup.ts";
@@ -1413,5 +1416,228 @@ describe("a named subscription's sign-in is of its own folder", () => {
       expect(e.told(), `step ${index}`).toBe(before + 1);
       expect(e.signIn()?.signedOutBecause).toBe(answer.signedOutBecause);
     }
+  });
+});
+
+describe("a sign-in under way belongs to the folder it began on", () => {
+  /**
+   * A named subscription with stand-in programs only: Claude Code's sign-in, local or from another
+   * computer, as a child that records its starts, stops and the code written to it; and Codex's
+   * device way, as a start that hands back a child the test ends.
+   */
+  function underWay(agent: "claude" | "codex") {
+    const cwd = realpathSync(tempDir("under-way-"));
+    const home = join(realpathSync(tempDir("under-way-folder-")), "work");
+    mkdirSync(home);
+    writeFileSync(join(cwd, "claude"), "", { mode: 0o700 });
+    const record = testRecord(recordPath(), {
+      deciders: subscriptionDeciders({ engineHome: cwd }),
+    });
+    const clock = manualClock();
+    const state = { signed: false, starts: 0, stops: 0, writes: [] as string[], looks: 0 };
+    /** Each child's own end, in the order they started. */
+    const exits: ((how: string) => void)[] = [];
+    const child = () => {
+      state.starts += 1;
+      let exited = (_how: string) => {};
+      const ended = new Promise<string>((resolve) => (exited = resolve));
+      exits.push(exited);
+      return {
+        exited: ended,
+        end: async () => {
+          state.stops += 1;
+          exited("stopped");
+        },
+        address: Promise.resolve("https://example.invalid/sign-in"),
+        write: (text: string) => (state.writes.push(text), true),
+      };
+    };
+    /** Set to swap the folder while the launch is being made, before its program would start. */
+    const during = { launch: () => {} };
+    const adapter = {
+      kind: agent,
+      look: async () => {
+        state.looks += 1;
+        return { found: true, signedIn: state.signed };
+      },
+      signInLaunch: async ({ away }: { away?: boolean }) => {
+        during.launch();
+        return {
+          cwd,
+          command: join(cwd, "claude"),
+          env: {
+            PATH: cwd,
+            CLAUDE_CONFIG_DIR: home,
+            ...(away ? { BROWSER: SIGN_IN_BROWSER } : {}),
+          },
+          args: away ? SIGN_INS.claude.away : SIGN_INS.claude.args,
+        };
+      },
+      ...(agent === "codex" && {
+        deviceSignIn: async () => {
+          const started = child();
+          return {
+            started: {
+              url: "https://example.invalid/device",
+              code: "MADE-UP",
+              ended: started.exited,
+              stop: started.end,
+            },
+          };
+        },
+      }),
+    } as unknown as AgentAdapter;
+    const work = createAgentWork({
+      record,
+      agents: new Map([[agent, adapter]]),
+      env: { PATH: cwd },
+      cwd,
+      clock,
+      setUp: {
+        home: cwd,
+        platform: "darwin",
+        start: child,
+        startAway: child,
+        canRun: () => true,
+      } as never,
+    });
+    onTestFinished(() => work.close());
+    const id = String(
+      record.commit({
+        id: "add-work",
+        kind: "subscription.add",
+        payload: { agent, name: "Work", home },
+        at: 1,
+      }).receipt.made[0],
+    );
+    const call = (kind: string, payload: Record<string, unknown> = {}) =>
+      work.callers[kind]!({ subscription: id, ...payload }, new AbortController().signal);
+    const row = () => record.shell(clock.now()).subscriptions.find((each) => each.id === id)!;
+    const signIn = () => work.signInOf(row());
+    const replace = () => {
+      renameSync(home, `${home}-prior-${state.starts}`);
+      mkdirSync(home);
+    };
+    const confirm = () =>
+      record.commit({
+        id: `confirm-${randomUUID()}`,
+        kind: "subscription.home.confirm",
+        payload: { subscriptionId: id },
+        at: 2,
+      });
+    /** The latest child ends; `which` names an earlier one by its place. */
+    const exit = (how = "finished", which = exits.length - 1) => exits[which]?.(how);
+    return { record, state, during, call, row, signIn, replace, confirm, exit };
+  }
+  const turn = () => new Promise((resolve) => setImmediate(resolve));
+
+  for (const kind of ["agent.sign-in", "agent.sign-in.away"]) {
+    it(`${kind} on a folder replaced while its program is checked starts nothing, and the change is recorded`, async () => {
+      const e = underWay("claude");
+      // Swapped once the launch is made, while its program is still being checked.
+      e.during.launch = () => process.nextTick(e.replace);
+      expect(await e.call(kind)).toEqual({
+        value: { result: "failed", reason: "could-not-start" },
+      });
+      expect(e.state.starts).toBe(0);
+      expect(e.row().homeChanged).toBe(true);
+      expect(e.signIn()).toMatchObject({ signingIn: false, lastSignIn: null });
+    });
+
+    it(`${kind} on a folder that did not change starts as before`, async () => {
+      const e = underWay("claude");
+      expect(await e.call(kind)).toMatchObject({ value: { result: "started" } });
+      expect(e.state.starts).toBe(1);
+      expect(e.signIn()).toMatchObject({ signingIn: true });
+    });
+  }
+
+  it("a sign-in from another computer under way when its folder is replaced is retired once: no code reaches it, nothing is said of the new folder", async () => {
+    const e = underWay("claude");
+    expect(await e.call("agent.sign-in.away")).toMatchObject({ value: { result: "started" } });
+    e.replace();
+    e.confirm();
+    expect(e.state.stops).toBe(1);
+    expect(e.signIn()).toMatchObject({ signingIn: false, lastSignIn: null });
+    expect(await e.call("agent.sign-in.code", { code: "made-up-code" })).toEqual({
+      refused: "No sign-in of yours is waiting for a code.",
+    });
+    expect(e.state.writes).toEqual([]);
+    expect(await e.call("agents.look")).toMatchObject({
+      value: { signingIn: false, lastSignIn: null },
+    });
+  });
+
+  it("a code for a sign-in under way on a folder that did not change is written once", async () => {
+    const e = underWay("claude");
+    await e.call("agent.sign-in.away");
+    expect(await e.call("agent.sign-in.code", { code: "made-up-code" })).toEqual({
+      value: { result: "sent" },
+    });
+    expect(e.state.writes).toEqual(["made-up-code\n"]);
+  });
+
+  it("how a sign-in on the folder before ended is not said of the one confirmed in its place", async () => {
+    const e = underWay("claude");
+    await e.call("agent.sign-in.away");
+    e.state.signed = true;
+    e.exit();
+    await vi.waitFor(() => expect(e.signIn()?.lastSignIn).toBe("finished"));
+    e.replace();
+    e.confirm();
+    e.state.signed = false;
+    expect(e.signIn()).toMatchObject({ lastSignIn: null });
+    expect(await e.call("agents.look")).toMatchObject({ value: { lastSignIn: null } });
+  });
+
+  for (const after of ["agent.sign-in.stop", "agent.sign-in.away.stop", "its program ending"]) {
+    it(`a device sign-in retired with its folder: after it, ${after} says nothing of the new folder and looks at nothing`, async () => {
+      const e = underWay("codex");
+      expect(await e.call("agent.sign-in.away")).toMatchObject({ value: { result: "started" } });
+      e.replace();
+      e.confirm();
+      expect(e.state.stops).toBe(1);
+      const looks = e.state.looks;
+      if (after === "its program ending") e.exit("stopped");
+      else expect(await e.call(after)).toEqual({ value: { result: "none" } });
+      await turn();
+      expect(e.state.looks).toBe(looks);
+      expect(e.signIn()).toMatchObject({ signingIn: false, lastSignIn: null });
+    });
+  }
+
+  it("a device sign-in whose folder is replaced with nothing noticing: when its program ends, it is retired with no look", async () => {
+    const e = underWay("codex");
+    await e.call("agent.sign-in.away");
+    e.replace();
+    const looks = e.state.looks;
+    e.exit("finished");
+    await vi.waitFor(() => expect(e.row().homeChanged).toBe(true));
+    await turn();
+    expect(e.state.looks).toBe(looks);
+    expect(e.signIn()).toMatchObject({ signingIn: false, lastSignIn: null });
+  });
+
+  it("a new sign-in on the folder confirmed in place of the one under way starts, and the old one's end can't take its place", async () => {
+    const e = underWay("codex");
+    await e.call("agent.sign-in.away");
+    e.replace();
+    e.confirm();
+    expect(await e.call("agent.sign-in.away")).toMatchObject({ value: { result: "started" } });
+    expect(e.state.starts).toBe(2);
+    // The first one's program ends late.
+    e.exit("stopped", 0);
+    await turn();
+    expect(e.signIn()).toMatchObject({ signingIn: true });
+  });
+
+  it("on a folder that did not change, Stop ends the sign-in and a second start is refused", async () => {
+    const e = underWay("codex");
+    await e.call("agent.sign-in.away");
+    expect(await e.call("agent.sign-in.away")).toEqual({
+      value: { result: "failed", reason: "signing-in" },
+    });
+    expect(await e.call("agent.sign-in.away.stop")).toEqual({ value: { result: "stopped" } });
+    expect(e.signIn()).toMatchObject({ signingIn: false, lastSignIn: "not-finished" });
   });
 });
