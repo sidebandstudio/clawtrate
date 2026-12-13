@@ -337,7 +337,7 @@ function WorkItem({
         .filter(Boolean)
         .join(", ")}
       {...held}
-      onPress={onOpen}
+      onPress={() => onOpen()}
       style={({ pressed }) => ({
         minHeight: TOUCH.taskRow,
         justifyContent: "center",
@@ -761,7 +761,7 @@ export function Home({
                   accessibilityRole="button"
                   accessibilityLabel="New task"
                   testID="home-new-task"
-                  onPress={start}
+                  onPress={() => start()}
                   hitSlop={2}
                   style={({ pressed }) => ({
                     minHeight: TOUCH.roundButton,
@@ -864,7 +864,7 @@ export function Home({
                     <Pressable
                       accessibilityRole="button"
                       testID="home-all"
-                      onPress={work.toggle}
+                      onPress={() => work.toggle()}
                       style={({ pressed }) => ({
                         minHeight: TOUCH.taskRow,
                         justifyContent: "center",
