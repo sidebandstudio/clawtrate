@@ -16,6 +16,7 @@ import {
   GENERIC_CONNECT_REFUSAL,
   NAMED_CONNECT_CODES,
   plainRemoteGatewayUrl,
+  protocolMessage,
   protectedGatewayUrl,
   spokenCode,
 } from "@clawtrate/core";
@@ -60,6 +61,8 @@ export const PLAIN_ASKS_WHY =
 export const TAILSCALE_FULL_LINE =
   "For full control, turn on Tailscale Serve for OpenClaw on the gateway's computer, then connect with its wss:// address:";
 export const SLOGAN = "Your agents, orchestrated.";
+/** After a protocol mismatch's two versions: what to do. */
+export const PROTOCOL_NEXT = "Update the one that is older, then try again.";
 
 /**
  * The longer explanation behind the "i" of an asks-read line (`NEW_ASKS_READ_LINE`): what read access
@@ -287,7 +290,8 @@ export type ConnectErrorView = {
  * hint; any gateway refusal gets a fixed Clawtrate sentence (`connectRefusalLine`) with the
  * gateway's code and scrubbed words behind the info button (#1738); a local stop (`STOPPED`, from
  * `onReconnectStopped`) gets a fixed sentence with its scrubbed local detail behind an info button
- * labelled as from this device, never the gateway.
+ * labelled as from this device, never the gateway. A gateway on another protocol gets both versions
+ * and what to do, in Clawtrate's words, with no code on the first level.
  */
 export function connectErrorView(
   error: ConnectionError,
@@ -310,11 +314,19 @@ export function connectErrorView(
       detail: message ? { source: "local", message } : null,
     };
   }
+  if (error.code === "PROTOCOL_MISMATCH") {
+    const versions = error.protocol ? protocolMessage(error.protocol) : error.message;
+    return {
+      title,
+      line: `${versions} ${PROTOCOL_NEXT}`,
+      code: error.code,
+      firstLevelCode: false,
+      detail: null,
+    };
+  }
   // Only a refusal (a code the pinned protocol names, or core's own for any other) carries the
-  // gateway's words; every other code is Clawtrate's, a protocol mismatch with both versions included.
-  const gatewayRefusal =
-    error.code === CONNECT_REFUSED ||
-    (NAMED_CONNECT_CODES.has(error.code) && error.code !== "PROTOCOL_MISMATCH");
+  // gateway's words; every other code is Clawtrate's.
+  const gatewayRefusal = error.code === CONNECT_REFUSED || NAMED_CONNECT_CODES.has(error.code);
   if (!gatewayRefusal) {
     return {
       title,

@@ -137,6 +137,12 @@ export const RAIL_TASK_SCENES: Scene[] = [
       await taskMenu(page, "Certificate renewal");
       await page.getByRole("menuitem", { name: "Mark as unread" }).click();
       await expect(taskRow(page, "Certificate renewal").locator(".unread-dot")).toHaveCount(1);
+      // The pointer leaves the row the menu closed over, and that row's tooltip goes with it. On a
+      // wide window the marked row keeps focus, and its own tooltip.
+      await page.mouse.move(0, 0);
+      await expect(
+        page.getByTestId("rail-tooltip").filter({ hasNotText: "Certificate renewal warning" }),
+      ).toHaveCount(0);
     },
   },
   {
