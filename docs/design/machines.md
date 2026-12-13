@@ -23,7 +23,7 @@ _Settings › Machines, layout A: the home first, then each machine bots work on
 - **How the home reaches a working machine.** The working machine dials out to the home over a route that exists today: the SSH forward, Tailscale or the local network. It joins with a work code, good once, and only with consent on both machines. SSH access or a paired phone never grants it. The machine keeps a switch and a permission ceiling of its own, and enforces both itself.
 - **A working machine that is away.** A message the home has accepted waits, takes no running slot and can be cancelled. A routine that comes due is skipped and says the machine wasn't connected. A turn cut off before its outcome is known says so, and never restarts by itself.
 - **Where a bot's files live.** Its identity, memory and skills stay at home. Its working folder is on the machine it works on.
-- **The interface.** Machines keeps today's list and pages, and keeps the machines that run bots apart from paired devices. "Works on" is a new row beside "Runs on", which stays the subscription. A bot's row in the sidebar doesn't change. The chat and Machines name the machine and when the home last heard from it.
+- **The interface.** Machines keeps today's list and pages, and keeps the machines that run bots apart from paired devices. "Works on" is a new row beside "Runs on", which stays the subscription. A move shows the machine and what the bot runs on there before it commits, and Remove and Leave never choose a subscription. A bot's row in the sidebar doesn't change. The chat and Machines name the machine and when the home last heard from it.
 
 ## Contents
 
@@ -111,7 +111,13 @@ Either side can end it at any time:
 - **On the working machine:** the switch "Let Mac mini run bots here" turns off at once, there first. The machine refuses new turns itself and stops any running one, and keeps its session for turning on again. "Leave Mac mini…" forgets the session and closes the link.
 - **On the home:** "Remove MacBook Air from Mac mini…" revokes the session (`device.revoke`). `sharing.off` revokes it too, with every other session.
 
-When a machine leaves or is removed, the bots that worked there work on the home from their next task. Their working folders stay on the machine they left. Sign-ins stay on each machine throughout: joining, leaving and removing never move one.
+When a machine leaves or is removed, the bots that worked there work on the home from their next task. Remove and Leave take effect at once, even while the machine is away, and neither chooses a subscription:
+
+- A bot with a subscription on the home that the person chose for it before keeps it, as long as it is still signed in there.
+- Any other bot starts no new work until the person chooses one. Its chat shows "Juniper needs a subscription on Mac mini before it can work there", with Choose…, and sending stays off. A routine that comes due is skipped, with the run status `skipped-no-subscription` and the line "Skipped: Juniper needs a subscription on Mac mini".
+- A message that was waiting stays bound to the machine and subscription it was sent for. It never moves to the home on its own, and the person can cancel it.
+
+Their working folders stay on the machine they left. Sign-ins stay on each machine throughout: joining, leaving and removing never move one.
 
 Considered: SSH access alone; the joining machine making the code; this Mac joining in one press; a separate kind of member with its own key and table; the home dialling the machine.
 
@@ -269,11 +275,15 @@ _Add a machine: make a code here, paste it on the machine that joins._
 
 _This Mac's page: its own switch, its own sign-ins, and Leave._
 
-**A machine that is away** leads its page with "Not connected", "Messages to its bots wait until it's back" and "Last seen 5:31 PM". Remove names the bots, says where they go and what they run on there, and says their working folders stay on the machine.
+**A machine that is away** leads its page with "Not connected", "Messages to its bots wait until it's back" and "Last seen 5:31 PM". Remove works at once, while the machine is away too, and chooses no subscription (section 3.2). Its sheet reads "Juniper and Yarrow need a subscription on Mac mini before they can work there. Their working folders stay on MacBook Air." Each bot's row reads "No subscription chosen", or shows the subscription the person chose for it on Mac mini before, if that is still signed in there. Leave, on the working machine, says the same for its bots.
 
-![MacBook Air's page at 1440 with the sheet "Remove MacBook Air from Mac mini?", naming Juniper and Yarrow and what each runs on.](machines/machines-a-remove-dark-1440.png)
+![MacBook Air's page at 1440 with the sheet "Remove MacBook Air from Mac mini?": Juniper and Yarrow need a subscription on Mac mini before they can work there, their working folders stay on MacBook Air, and each bot's row reads "No subscription chosen".](machines/machines-a-remove-dark-1440.png)
 
-_Remove: the sheet names the bots and where they go._
+_Remove: it chooses no subscription, so Juniper and Yarrow need one on Mac mini._
+
+![The same Remove sheet at phone width.](machines/machines-a-remove-dark-phone.png)
+
+_Remove at phone width._
 
 ### 6.2 Works on, separate from Runs on
 
@@ -306,11 +316,28 @@ _Layout B at phone width._
 - In the common case every bot works on one or two machines, and the row costs one glance. B spends half the New bot sheet on machines the person rarely changes.
 - B's strength is showing each machine's subscriptions before the choice. A shows them as soon as the machine changes, in Runs on below.
 
-**A move takes effect from the bot's next task.** A task that's running finishes where it started, today's rule for Runs on. After a move, the note reads "Pip works on Mac mini from its next task", and Runs on follows to the new machine. When the old subscription has no match there, Runs on takes the first one signed in there, and the note names it. When nothing there is signed in, the move is refused with today's words for that machine ("Claude Code isn't signed in on Mac mini, so it can't run this bot").
+**A move shows where the bot goes and what it runs on there, before it commits.** Choosing another machine in Works on doesn't move the bot. It opens the sheet "Move Pip to Mac mini?", which reads "From its next task, Pip works on Mac mini, and its working files stay on MacBook Pro. Choose what it runs on there." and lists the subscriptions signed in on Mac mini.
+
+- **One subscription there** is chosen already.
+- **A subscription the person chose for Pip on Mac mini before** is chosen already, if it is still signed in there.
+- **Several there, and none chosen before:** none is chosen, and "Move to Mac mini" stays off until the person picks one.
+- **A name is not an account.** A subscription on another machine is its own sign-in and may spend another account's allowance, even when both say "Max". The sheet never chooses by a matching name.
+- **A choice that is no longer available** leaves the move uncommitted. If the chosen subscription signs out there, or the machine stops being connected, before the move is made, Pip stays where it was and the sheet says why. A machine that isn't connected can't confirm its sign-ins, so a move to it stays off.
+- **Nothing signed in there:** the sheet says today's words for that machine ("Claude Code isn't signed in on Mac mini, so it can't run this bot"), and Move stays off.
+
+![Pip's settings at 1440 with the sheet "Move Pip to Mac mini?": Claude Code · Max and Codex · Pro, both signed in on Mac mini, neither chosen, and "Move to Mac mini" turned off.](machines/works-on-a-move-dark-1440.png)
+
+_Moving Pip: Mac mini has two subscriptions, so the person chooses before Move turns on._
+
+![The same move sheet at phone width.](machines/works-on-a-move-dark-phone.png)
+
+_The move sheet at phone width._
+
+The move takes effect from Pip's next task. A task that's running finishes where it started, today's rule for Runs on, and a waiting message stays bound to the machine and subscription it was sent for. After the move, the note reads "Pip works on Mac mini from its next task". In New bot, Runs on follows the same rule each time Works on changes: a subscription is chosen already only when that machine has just one.
 
 ![Pip's settings at 1440 after a move: the note "Pip works on Mac mini from its next task", Works on Mac mini, and Runs on Claude Code · Max, signed in on Mac mini.](machines/works-on-a-settings-dark-1440.png)
 
-_A bot's settings after a move: Runs on has followed to Mac mini's own subscription._
+_A bot's settings after a move: Runs on is the subscription chosen in the sheet._
 
 ### 6.3 The header and the sidebar
 
@@ -367,7 +394,7 @@ The iPhone joins the home as a paired device, so it sees every bot through it, w
 
 - Home's Recent row shows "Waiting" in neutral text. The Bots rows don't change.
 - The chat uses the same strip and lines. A routine's runs show the same line.
-- A bot's profile gains "Where it works", with Works on as the same native menu as layout A (#2536).
+- A bot's profile gains "Where it works", with Works on as the same native menu as layout A, and the same move sheet before a move commits (#2536).
 - The iPhone can't be a machine bots work on, and its pairing never grants that.
 
 ![iPhone chat: the strip "MacBook Air isn't connected · last seen 5:31 PM", the line "MacBook Air disconnected. We couldn't confirm how this run ended.", and "Waiting for MacBook Air".](machines/away-chat-iphone-dark.png)
@@ -392,35 +419,36 @@ Each is named here so the build can fix it or keep it on purpose.
 - **Conflict copies pile up.** Each conflicting batch leaves a second version of a file at home. Nothing cleans them up yet.
 - **Conversation continuity.** Changing Works on starts a fresh agent conversation, because the program's own store is on the old machine.
 - **Subscriptions belong to each machine.** A subscription's program home is a folder on one machine, checked there before a turn. With working machines, subscriptions, their sign-in checks and their limits belong to each machine. That reaches into Usage and Providers.
-- **Schema.** A new failure kind and a new run status each make a table again.
+- **Schema.** A new failure kind and two new run statuses each make a table again.
+- **A bot left without a subscription.** After Remove or Leave, a bot with no subscription chosen on the home does nothing until the person chooses one. Only its chat and its routine runs say so.
 - **A Mac home must stay logged in.** The engine's service on a Mac runs only while someone is logged in at its screen.
 - **No engine-to-engine move exists** for #2535. Moving bots is new work.
 - **`control.sock`.** Any program of the engine's user on the home can make a device code there, a bot's agent included. Work codes must never come from it.
-- **How long a message waits.** No expiry is set: a message waits until the machine is back or the person cancels it.
+- **How long a message waits.** No expiry is set: a message waits until the machine is back or the person cancels it, one for a machine that was removed included.
 
 ## 8. What changes in the sub-issues
 
 Each sub-issue is rewritten to match these decisions. None is built before the separate decision to allow running bots on another machine.
 
-**#2530, a machine joins your always-on engine.** Add the `work` scope and a work code that grants it alone, made only from a `manage` connection, never from `control.sock`, and never redeemable as a device pairing. Joining needs the code and the switch turned on there. Add the home-to-machine frame family on the existing socket, and `clawtrate-engine work` with reconnect. The working machine enforces its switch, its folder rule and its permission ceiling itself. The home lists machines from the `work` sessions, with each one's state and last seen time, apart from paired devices. Engine tests cover joining, a code without consent, SSH access alone, the switch, and ending from either side, with two engines on one computer.
+**#2530, a machine joins your always-on engine.** Add the `work` scope and a work code that grants it alone, made only from a `manage` connection, never from `control.sock`, and never redeemable as a device pairing. Joining needs the code and the switch turned on there. Add the home-to-machine frame family on the existing socket, and `clawtrate-engine work` with reconnect. The working machine enforces its switch, its folder rule and its permission ceiling itself. The home lists machines from the `work` sessions, with each one's state and last seen time, apart from paired devices. Remove and Leave take effect at once and choose no subscription. A bot without a confirmed one on its new machine starts no new work: a message to it is refused, and a routine is skipped with `skipped-no-subscription`. Messages that were waiting stay bound to their machine and subscription. Engine tests cover joining, a code without consent, SSH access alone, the switch, and ending from either side, with two engines on one computer.
 
 **#2531, a bot's turn runs on the machine it works on.** Add the remote adapter at `AgentAdapter`/`AgentSession`, the loopback tool proxy on the working machine, the copy of a turn's files before it starts, and `engineToolCard` as a name table. Keep identity, memory and skills at home and send them for each turn. Bring the bot's changes home as one batch per turn, applied once, kept on the machine until confirmed, with a conflict copy when the home's file changed meanwhile. Files and the changed-files list read the working folder through the machine. Tests run the scripted agent on a second engine: a turn's events land at home, Stop ends it, an approval waits for the person, and a batch survives a dropped link.
 
 **#2532, a bot whose machine is away.** Add the hold-and-wake path, so a message the home accepted waits without a running slot, can be cancelled, and runs on its own machine and subscription when the machine is back. Add the run status `skipped-away` for routines, and the failure kind `machine-away` for a turn whose end couldn't be confirmed, each with its table made again, and the notification sentence "Disconnected. We couldn't confirm how this run ended." "Stopped" stays for a confirmed stop. The working machine ends its own sessions when it loses the home. A question left open stays answerable, and an approval left open can't be granted once its turn has ended. Tests drop a working machine mid-turn, send to one that is away, cancel a waiting message, and let a routine come due.
 
-**#2533, Machines shows where bots live and where they work.** Build layout A: the home first with "Your bots live here", each working machine with its bots and last seen time, Switch and "Not in use" removed, and the list kept apart from Paired devices. Add a machine becomes a page with the work code and "Set up over SSH", which joins only with a code confirmed there. This Mac's page gets the switch, its sign-ins, the permission ceiling and Leave. Remove names the bots and where they go. UI tests and visual records for each state, with pictures dark first at 1440 and phone width.
+**#2533, Machines shows where bots live and where they work.** Build layout A: the home first with "Your bots live here", each working machine with its bots and last seen time, Switch and "Not in use" removed, and the list kept apart from Paired devices. Add a machine becomes a page with the work code and "Set up over SSH", which joins only with a code confirmed there. This Mac's page gets the switch, its sign-ins, the permission ceiling and Leave. Remove works at once, while the machine is away too, and chooses no subscription: its sheet names the bots that need one on the home and says their working folders stay, and it shows a subscription chosen before only if it is still signed in. Leave says the same on the working machine. UI tests and visual records for each state, with pictures dark first at 1440 and phone width.
 
-**#2534, choose where a bot works.** Add Works on to New bot and a bot's settings as a row with the system's menu, under "Where it works", with Runs on reading the chosen machine's subscriptions. While a machine is away, add the chat strip with its name and last seen time, "Waiting" on the task row and under the message, and the line for a turn whose end couldn't be confirmed. The sidebar's bot row doesn't change. A move takes effect from the next task. UI tests and an engine check, with F-046 in their titles.
+**#2534, choose where a bot works.** Add Works on to New bot and a bot's settings as a row with the system's menu, under "Where it works", with Runs on reading the chosen machine's subscriptions. While a machine is away, add the chat strip with its name and last seen time, "Waiting" on the task row and under the message, and the line for a turn whose end couldn't be confirmed. The sidebar's bot row doesn't change. A move opens a sheet that shows the machine and its Runs on choice before it commits: one subscription there is chosen already, with several the person chooses, a matching name never chooses, and a choice that stops being available leaves the move uncommitted. A bot without a confirmed subscription shows the strip with Choose…, and sending stays off. A move takes effect from the next task. UI tests and an engine check, with F-046 in their titles.
 
 **#2535, move this computer's bots to your always-on machine.** Add "From Clawtrate on this Mac" as a Bring bots over source, whose reader runs on the working machine's side of the link, once this Mac has joined with a work code. Each bot's identity, memory and skills move to the home. It keeps working on the laptop, in the same folder, with its routines on. The laptop's engine drops the bots only once the home confirms the move. Engine tests cover a move with tasks, memory and a routine, and one interrupted part way.
 
-**#2536, see and change the machine a bot works on, on the iPhone.** Add "Where it works" to a bot's profile with Works on as a native menu, "Waiting" on Recent, and the same chat strip and lines. The Bots rows don't change. Mobile tests and a Simulator check, with pictures on the iPhone and Duo folded, dark.
+**#2536, see and change the machine a bot works on, on the iPhone.** Add "Where it works" to a bot's profile with Works on as a native menu and the same move sheet and rule as the desktop, "Waiting" on Recent, and the same chat strip and lines. The Bots rows don't change. Mobile tests and a Simulator check, with pictures on the iPhone and Duo folded, dark.
 
 ## 9. The parity rows
 
 `docs/parity.md` says how each row is met on the engine. Every row stays `todo` until a check whose title begins with its id passes.
 
-- **F-046** (each bot works on a machine the person chooses): Works on, in New bot, a bot's settings and the iPhone's bot profile, with the machine in the chat's strip while it is away. #2534, #2536.
+- **F-046** (each bot works on a machine the person chooses): Works on, in New bot, a bot's settings and the iPhone's bot profile, a move that shows its machine and subscription before it commits, and the machine in the chat's strip while it is away. #2534, #2536.
 - **F-156** (approvals per machine): the permission limit on the machine's own page, enforced there. #2530, #2533.
 - **F-272** (shared machine or folder): "Bots that work here" on a machine's page. The folder part reads that a bot's folder is its own. #2533.
 - **F-274** (a folder per bot): the working folder on the machine the bot works on, and Files while that machine is away. #2531.
