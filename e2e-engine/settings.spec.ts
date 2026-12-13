@@ -1,6 +1,6 @@
 // Settings on the engine: General's Show thinking and Show commands, this device's own, bring a
 // running turn's reasoning and its actions into the conversation at once and stay on after a
-// reload; the
+// reload, and the turn keeps them in place once it has ended; the
 // Turn time limit is the engine's, read back by another page and kept across a restart; and the
 // theme chosen in the rail's menu is kept on this device from before the page draws.
 
@@ -25,7 +25,7 @@ async function general(page: Page) {
   return settings;
 }
 
-test("F-551: by default a running turn shows no thinking and no action card; Show thinking and Show commands in General bring them in at once, and stay on after a reload", async ({
+test("F-551: by default a running turn shows no thinking and no action card; Show thinking and Show commands in General bring them in at once, stay on after a reload, and an ended turn keeps them in place", async ({
   page,
 }) => {
   // An engine of this check's own, whose agent reasons and runs a command, then waits.
@@ -98,10 +98,16 @@ test("F-551: by default a running turn shows no thinking and no action card; Sho
     );
     await page.keyboard.press("Escape");
 
-    // The turn goes on to its reply.
+    // The turn goes on to its reply, and its reasoning stays inside the action it led to, also
+    // after a reload, when the page has only the engine's record of the ended turn.
     engine.release();
     await expect(transcript.getByText(THOUGHT_REPLY, { exact: true })).toHaveCount(1);
     await expect(page.getByTestId("status-line")).toHaveCount(0);
+    await withThought();
+    await page.reload();
+    await open();
+    await expect(transcript.getByText(THOUGHT_REPLY, { exact: true })).toHaveCount(1);
+    await withThought();
   } finally {
     await engine.close();
   }
