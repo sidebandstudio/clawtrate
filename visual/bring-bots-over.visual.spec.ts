@@ -665,6 +665,33 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("left"));
       });
 
+      test("6: bots on an agent this version can't run, a row of their own", async ({ page }) => {
+        // Marlow and Pip ran on an agent this version can't run: not brought over, ids none.
+        const notRun: ImportResult = {
+          ...DONE,
+          bots: DONE.bots.map((bot, at) =>
+            at < 2 ? bot : { ...bot, botId: null, came: {}, left: { botNotOffered: 1 }, paused: 0 },
+          ),
+        };
+        const opened = await bringing(page, theme);
+        await answers(page, { importResult: notRun });
+        await running(page, null);
+        await expect(opened.getByRole("heading", { name: "2 bots are here" })).toBeVisible();
+        await opened.getByRole("button", { name: "170 things stayed behind" }).click();
+        await expect(opened.getByRole("heading", { name: "What stayed behind" })).toBeVisible();
+        await expect(
+          opened
+            .getByTestId("bring-left")
+            .filter({ hasText: "Bots that use an unsupported agent" }),
+        ).toContainText(
+          "This version of Clawtrate can't run their agent. Nothing changed for these bots.2",
+        );
+        await expect(
+          opened.getByTestId("bring-left").filter({ hasText: "Couldn't be read" }),
+        ).toHaveCount(0);
+        await picture(page, name("left-unsupported"));
+      });
+
       test("two homes of one product, named apart", async ({ page }) => {
         const opened = await sheet(page, theme, { hermes: false, two: true });
         await expect(opened.getByTestId("bring-source")).toHaveText([
