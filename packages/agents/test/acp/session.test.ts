@@ -3,10 +3,10 @@
 // Scripted only: no program and no model runs here.
 
 import { describe, expect, it } from "vitest";
-import type { MessageEvent, OpenSessionInput, TurnEndedEvent } from "../../src/index.ts";
+import type { MessageEvent, OpenSessionInput, TurnEndedEvent, TurnInput } from "../../src/index.ts";
 import { AcpAdapter } from "../../src/acp/adapter.ts";
 import { OPENCODE } from "../../src/acp/opencode.ts";
-import { CANCEL_WAIT_MS } from "../../src/acp/session.ts";
+import { AcpSession, CANCEL_WAIT_MS } from "../../src/acp/session.ts";
 import {
   CONFIG,
   flush,
@@ -18,6 +18,18 @@ import {
 } from "./scripted.ts";
 
 const BASE: OpenSessionInput = { cwd: "/work", instructions: "", env: {} };
+
+/** A turn's input that chooses `model`, and `effort` when given. */
+const choose = (model: string, effort?: string): Pick<TurnInput, "files" | "choice"> => ({
+  files: [],
+  choice: { model, ...(effort === undefined ? {} : { effort }), fast: false },
+});
+
+/** The config options with each named setting's value changed. */
+const withValues = (values: Record<string, string>, options: typeof CONFIG = CONFIG) =>
+  options.map((option) =>
+    option.id in values ? { ...option, currentValue: values[option.id]! } : option,
+  );
 
 async function open(acp = new ScriptedAcp(), input: Partial<OpenSessionInput> = {}) {
   const clock = new ManualClock();
@@ -97,7 +109,6 @@ describe("a turn's words", () => {
 });
 
 describe("Stop", () => {
-  // T3 Code's "waits for native cancellation and drains final updates before another prompt".
   it("drains the stopped turn's last updates into it before another prompt, and drops later ones", async () => {
     const { session, heard, acp } = await open();
     await session.startTurn({ turnId: "t1", text: "first", files: [] });
@@ -132,7 +143,7 @@ describe("Stop", () => {
     second.answer({ stopReason: "end_turn" });
     await heard.ended("t2");
 
-    // The tool call between them makes the last words a message of their own, as T3 Code's do.
+    // The tool call between them makes the last words a message of their own.
     const finals = words(heard, "t1").filter((event) => !event.streaming);
     expect(finals.map((event) => event.text)).toEqual(["Working", " (cancelled)"]);
     expect(
@@ -188,37 +199,35 @@ describe("Stop", () => {
 });
 
 describe("a resumed conversation", () => {
+  /** On load the agent replays the conversation on its own id, then answers, as OpenCode does. */
   const replay = (acp: ScriptedAcp) =>
     acp.on("session/load", (call) => {
-      // The history, as the agent replays it before it answers.
-      acp.update({
-        sessionUpdate: "user_message_chunk",
-        content: { type: "text", text: "old question" },
-      });
-      acp.say("old answer");
-      acp.update({
-        sessionUpdate: "tool_call",
-        toolCallId: "old",
-        title: "Old call",
-        status: "completed",
-      });
+      acp.update(
+        { sessionUpdate: "user_message_chunk", content: { type: "text", text: "old question" } },
+        "ses_old",
+      );
+      acp.say("old answer", "ses_old");
+      acp.update(
+        { sessionUpdate: "tool_call", toolCallId: "old", title: "Old call", status: "completed" },
+        "ses_old",
+      );
       call.answer({ configOptions: CONFIG });
     });
 
   it("is loaded without its replay showing, and the next turn has only its own words", async () => {
-    const { session, heard, acp } = await open(replay(new ScriptedAcp()), {
-      resumeSessionId: "ses_old",
-    });
+    const acp = replay(new ScriptedAcp());
+    // Listening from before the load, so anything the replay made would be heard.
+    const session = new AcpSession(OPENCODE, acp.process, { ...BASE, resumeSessionId: "ses_old" });
+    const heard = new Heard(session);
+    await session.open("1.2.3");
     expect(acp.sentOf("session/load")[0]).toMatchObject({
       params: { sessionId: "ses_old", cwd: "/work", mcpServers: [] },
     });
     expect(acp.sentOf("session/new")).toEqual([]);
-    expect(heard.events[0]).toEqual({
-      type: "session",
-      status: "ready",
-      agentSessionId: "ses_old",
-      model: "local/small",
-    });
+    expect(heard.events).toEqual([
+      { type: "session", status: "starting" },
+      { type: "session", status: "ready", agentSessionId: "ses_old", model: "local/small" },
+    ]);
     await session.startTurn({ turnId: "t1", text: "new", files: [] });
     const prompt = await acp.next("session/prompt");
     acp.say("new answer", "ses_old");
@@ -260,7 +269,6 @@ describe("a resumed conversation", () => {
     });
   });
 
-  // T3 Code's "fails session startup when session/load returns an error".
   it("fails to open when loading fails otherwise", async () => {
     const acp = new ScriptedAcp().on("session/load", (call) => call.fail(-32603, "disk on fire"));
     await expect(open(acp, { resumeSessionId: "ses_old" })).rejects.toThrow("disk on fire");
@@ -332,27 +340,27 @@ describe("the session's settings", () => {
     });
   });
 
-  it("set the model through an older agent's model list when it sends one instead", async () => {
-    const acp = new ScriptedAcp()
-      .on("session/new", (call) =>
-        call.answer({
-          sessionId: SESSION,
-          models: { currentModelId: "a", availableModels: [{ modelId: "a" }, { modelId: "b" }] },
-        }),
-      )
-      .on("session/set_model", (call) => call.answer({}));
+  it("refuse a model chosen through an older agent's model list, which confirms nothing", async () => {
+    const acp = new ScriptedAcp().on("session/new", (call) =>
+      call.answer({
+        sessionId: SESSION,
+        models: { currentModelId: "a", availableModels: [{ modelId: "a" }, { modelId: "b" }] },
+      }),
+    );
     const { session, heard } = await open(acp);
     expect(heard.events[0]).toMatchObject({ model: "a" });
-    await session.startTurn({
-      turnId: "t1",
-      text: "hi",
-      files: [],
-      choice: { model: "b", fast: false },
+    await session.startTurn({ turnId: "t1", text: "hi", ...choose("b") });
+    expect(await heard.ended("t1")).toMatchObject({
+      failure: {
+        kind: "model_refused",
+        message: "OpenCode cannot confirm a model chosen through its model list",
+      },
     });
-    expect(acp.sentOf("session/set_model")[0]).toMatchObject({
-      params: { sessionId: SESSION, modelId: "b" },
-    });
-    expect(acp.sentOf("session/set_config_option")).toEqual([]);
+    expect(acp.sentOf("session/set_model")).toEqual([]);
+    expect(acp.sentOf("session/prompt")).toEqual([]);
+    // The model it says it runs on needs no setting.
+    await session.startTurn({ turnId: "t2", text: "hi", ...choose("a") });
+    await acp.next("session/prompt");
   });
 
   it("fail a turn whose model the agent offers no way to set, sending nothing", async () => {
@@ -375,20 +383,194 @@ describe("the session's settings", () => {
 
   it("fail a turn whose model the agent refuses, in its words", async () => {
     const acp = new ScriptedAcp().on("session/set_config_option", (call) =>
-      call.fail(-32602, "unknown model x"),
+      call.fail(-32602, "model local/large is unavailable"),
     );
     const { session, heard } = await open(acp);
-    await session.startTurn({
-      turnId: "t1",
-      text: "hi",
-      files: [],
-      choice: { model: "x", fast: false },
-    });
+    await session.startTurn({ turnId: "t1", text: "hi", ...choose("local/large") });
     expect(heard.of("turn_ended")[0]).toMatchObject({
       outcome: "failed",
-      failure: { kind: "model_refused", message: "unknown model x" },
+      failure: { kind: "model_refused", message: "model local/large is unavailable" },
     });
     expect(acp.sentOf("session/prompt")).toEqual([]);
+  });
+});
+
+const EFFORT = {
+  id: "effort",
+  name: "Effort",
+  category: "thought_level",
+  type: "select",
+  currentValue: "low",
+  options: [
+    { value: "low", name: "Low" },
+    { value: "high", name: "High" },
+  ],
+};
+
+const { loadSession: _load, ...NO_LOAD } = OPENCODE_CAPABILITIES;
+
+describe("a setting taken only when the agent confirms it", () => {
+  /** The failure of a first turn on `acp`, after checking that no prompt went out. */
+  async function refused(
+    acp: ScriptedAcp,
+    turn: Pick<TurnInput, "files" | "choice">,
+    input: Partial<OpenSessionInput> = {},
+  ) {
+    const { session, heard } = await open(acp, input);
+    await session.startTurn({ turnId: "t1", text: "hi", ...turn });
+    const ended = await heard.ended("t1");
+    expect(acp.sentOf("session/prompt")).toEqual([]);
+    return (ended as TurnEndedEvent & { failure: { kind: string; message: string } }).failure;
+  }
+
+  it("is refused when the agent's answer confirms nothing", async () => {
+    const acp = new ScriptedAcp().on("session/set_config_option", (call) => call.answer({}));
+    expect(await refused(acp, choose("local/large"))).toEqual({
+      kind: "model_refused",
+      message: 'OpenCode did not confirm the model "local/large"; it says "local/small"',
+    });
+  });
+
+  it("is refused when the agent's answer says another value", async () => {
+    const acp = new ScriptedAcp().on("session/set_config_option", (call) =>
+      call.answer({ configOptions: CONFIG }),
+    );
+    expect(await refused(acp, choose("local/large"))).toEqual({
+      kind: "model_refused",
+      message: 'OpenCode did not confirm the model "local/large"; it says "local/small"',
+    });
+  });
+
+  it("is refused, and not sent, when the agent does not list it", async () => {
+    const acp = new ScriptedAcp();
+    expect(await refused(acp, choose("local/huge"))).toEqual({
+      kind: "model_refused",
+      message: 'OpenCode does not list the model "local/huge"',
+    });
+    expect(acp.sentOf("session/set_config_option")).toEqual([]);
+  });
+
+  it("takes an update that overtook the answer over the answer", async () => {
+    const acp = new ScriptedAcp();
+    acp.on("session/set_config_option", (call) => {
+      acp.update({
+        sessionUpdate: "config_option_update",
+        configOptions: withValues({ model: "local/large" }),
+      });
+      // Older than the update: it is not read.
+      call.answer({ configOptions: CONFIG });
+    });
+    const { session } = await open(acp);
+    await session.startTurn({ turnId: "t1", text: "hi", ...choose("local/large") });
+    await acp.next("session/prompt");
+  });
+
+  it("is refused when an update that overtook the answer says another value", async () => {
+    const acp = new ScriptedAcp();
+    acp.on("session/set_config_option", (call) => {
+      acp.update({ sessionUpdate: "config_option_update", configOptions: CONFIG });
+      call.answer({ configOptions: withValues({ model: "local/large" }) });
+    });
+    expect(await refused(acp, choose("local/large"))).toMatchObject({ kind: "model_refused" });
+  });
+
+  it("keeps an update that came after the answer, so the next turn sets the model again", async () => {
+    const acp = new ScriptedAcp();
+    const { session, heard } = await open(acp);
+    await session.startTurn({ turnId: "t1", text: "hi", ...choose("local/large") });
+    const first = await acp.next("session/prompt");
+    acp.update({ sessionUpdate: "config_option_update", configOptions: CONFIG });
+    first.answer({ stopReason: "end_turn" });
+    await heard.ended("t1");
+    await session.startTurn({ turnId: "t2", text: "hi", ...choose("local/large") });
+    await acp.next("session/prompt");
+    expect(acp.sentOf("session/set_config_option")).toHaveLength(2);
+  });
+
+  it("is refused when a later setting changes it back, as an effort that resets the model", async () => {
+    const options = [...CONFIG, EFFORT];
+    const acp = new ScriptedAcp()
+      .on("session/new", (call) => call.answer({ sessionId: SESSION, configOptions: options }))
+      .on("session/set_config_option", (call) => {
+        const { configId, value } = call.params as { configId: string; value: string };
+        // Choosing an effort puts this agent back on its default model.
+        const reset = configId === "effort" ? { model: "local/small" } : {};
+        call.answer({ configOptions: withValues({ [configId]: value, ...reset }, options) });
+      });
+    expect(await refused(acp, choose("local/large", "high"))).toEqual({
+      kind: "model_refused",
+      message: 'OpenCode did not confirm the model "local/large"; it says "local/small"',
+    });
+    expect(acp.sentOf("session/set_config_option")).toHaveLength(2);
+  });
+
+  const RESTORED = { resumeSessionId: "ses_old", model: "local/large", mode: "plan" };
+
+  it.each(["session/load", "session/resume"])(
+    "sets the saved mode and model again, confirmed, before the first prompt after %s",
+    async (method) => {
+      const acp = new ScriptedAcp(method === "session/load" ? OPENCODE_CAPABILITIES : NO_LOAD);
+      // The agent forgot both and is back on its defaults.
+      acp.on(method, (call) => call.answer({ configOptions: CONFIG }));
+      const { session, heard } = await open(acp, RESTORED);
+      expect(heard.events[0]).toMatchObject({ model: "local/small" });
+      await session.startTurn({ turnId: "t1", text: "hi", files: [] });
+      await acp.next("session/prompt");
+      expect(acp.sentOf("session/set_config_option")).toMatchObject([
+        { params: { configId: "mode", value: "plan" } },
+        { params: { configId: "model", value: "local/large" } },
+      ]);
+    },
+  );
+
+  it.each([
+    ["session/load", "mode"],
+    ["session/load", "model"],
+    ["session/resume", "mode"],
+    ["session/resume", "model"],
+  ])(
+    "refuses the turn, with no prompt, when after %s the %s is not confirmed",
+    async (method, unconfirmed) => {
+      const acp = new ScriptedAcp(method === "session/load" ? OPENCODE_CAPABILITIES : NO_LOAD)
+        .on(method, (call) => call.answer({ configOptions: CONFIG }))
+        .on("session/set_config_option", (call) => {
+          const { configId, value } = call.params as { configId: string; value: string };
+          call.answer(
+            configId === unconfirmed ? {} : { configOptions: withValues({ [configId]: value }) },
+          );
+        });
+      const failure = await refused(acp, { files: [] }, RESTORED);
+      expect(failure).toMatchObject({ kind: "model_refused" });
+      expect(failure.message).toContain(`did not confirm the ${unconfirmed}`);
+    },
+  );
+
+  it("is a turn's failure to answer, not a refusal, when the agent does not answer in time", async () => {
+    const acp = new ScriptedAcp().on("session/set_config_option", undefined);
+    const { session, heard, clock } = await open(acp);
+    const starting = session.startTurn({ turnId: "t1", text: "hi", ...choose("local/large") });
+    await acp.next("session/set_config_option");
+    clock.pass(30_000);
+    await starting;
+    expect(await heard.ended("t1")).toMatchObject({
+      outcome: "failed",
+      failure: { kind: "no_answer", step: "session/set_config_option" },
+    });
+    expect(acp.sentOf("session/prompt")).toEqual([]);
+  });
+
+  it("keeps an older agent's model list through an update of its other settings", async () => {
+    const acp = new ScriptedAcp().on("session/new", (call) =>
+      call.answer({
+        sessionId: SESSION,
+        models: { currentModelId: "a", availableModels: [{ modelId: "a" }] },
+        configOptions: [CONFIG[1]],
+      }),
+    );
+    const { session } = await open(acp);
+    acp.update({ sessionUpdate: "config_option_update", configOptions: [CONFIG[1]] });
+    await session.startTurn({ turnId: "t1", text: "hi", ...choose("a") });
+    await acp.next("session/prompt");
   });
 });
 

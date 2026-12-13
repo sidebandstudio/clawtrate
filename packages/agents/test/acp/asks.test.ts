@@ -165,7 +165,7 @@ const form = (properties: Record<string, unknown>) => ({
   requestedSchema: { type: "object", properties },
 });
 
-// T3 Code's "OpenCode ACP question form" cases, carried over.
+// The question form's cases, carried over with the form's reading (see the credits).
 describe("OpenCode's question form", () => {
   it("folds the custom-answer companion into its question", () => {
     const read = openCodeQuestions(
@@ -236,6 +236,20 @@ describe("a question through the adapter", () => {
     ]);
     await session.respond({ requestId: "acp:12", answer: { text: "green" } });
     expect((await answered).result).toEqual({ action: "accept", content: { q0_custom: "green" } });
+  });
+
+  it("tells the agent a form it could not read was cancelled when the turn ends first", async () => {
+    const { acp, heard, prompt } = await turn();
+    const answered = acp.ask(
+      "elicitation/create",
+      form({ name: { type: "string", title: "Name" } }),
+      15,
+    );
+    await flush();
+    prompt.answer({ stopReason: "end_turn" });
+    await heard.ended("t1");
+    expect((await answered).result).toEqual({ action: "cancel" });
+    expect(heard.of("request").at(-1)).toMatchObject({ id: "acp:15", status: "dismissed" });
   });
 
   it("asks a form of two questions as two, and answers once both are answered", async () => {

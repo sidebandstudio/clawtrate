@@ -6,7 +6,10 @@ import { isRecord, text, type SessionSetup } from "./protocol.ts";
 
 /** One of the session's settings that takes a value from a list. */
 export interface Setting {
-  /** How it is set: a config option by its id, or the older model list. */
+  /**
+   * How it is set: a config option by its id, or the older model list, which the adapter reads
+   * but never sets, as nothing confirms what a set through it took.
+   */
   readonly route: { readonly configId: string } | "model-list";
   readonly current?: string;
   /** What the agent lists; a value it does not list may still be sent, and it may refuse it. */
@@ -74,16 +77,11 @@ export function readSettings(setup: SessionSetup | undefined): SessionSettings {
   return { ...(model ? { model } : {}), ...(mode ? { mode } : {}), ...(effort ? { effort } : {}) };
 }
 
-/** The request that sets `setting` to `value` in session `sessionId`. */
+/** The request that sets the config option `configId` to `value` in session `sessionId`. */
 export function settingRequest(
   sessionId: string,
-  setting: Setting,
+  configId: string,
   value: string,
 ): { readonly method: string; readonly params: unknown } {
-  if (setting.route === "model-list")
-    return { method: "session/set_model", params: { sessionId, modelId: value } };
-  return {
-    method: "session/set_config_option",
-    params: { sessionId, configId: setting.route.configId, value },
-  };
+  return { method: "session/set_config_option", params: { sessionId, configId, value } };
 }

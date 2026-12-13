@@ -51,8 +51,16 @@ const shown = (value: unknown, max: number, fallback: string): string => {
   return cleaned === "" ? fallback : cleaned;
 };
 
-/** A request the adapter cannot read: it says what the agent said, and offers Decline. */
-function unreadable(prompt: unknown, fallback: string, cancelled: unknown): AcpAsk {
+/**
+ * A request the adapter cannot read: it says what the agent said, and offers Decline, which sends
+ * `declined`; a turn that ends first sends `cancelled`.
+ */
+function unreadable(
+  prompt: unknown,
+  fallback: string,
+  declined: unknown,
+  cancelled: unknown,
+): AcpAsk {
   return {
     parts: [
       {
@@ -62,7 +70,7 @@ function unreadable(prompt: unknown, fallback: string, cancelled: unknown): AcpA
         freeText: false,
       },
     ],
-    reply: () => cancelled,
+    reply: () => declined,
     cancelled,
   };
 }
@@ -80,7 +88,8 @@ export function permissionAsk(params: unknown, agentName: string): AcpAsk {
     if (optionId === undefined || optionId === "") return [];
     return [{ optionId, name: shown(option.name, ASK_LABEL_MAX_CHARS, optionId) }];
   });
-  if (options.length === 0) return unreadable(call.title, fallback, PERMISSION_CANCELLED);
+  if (options.length === 0)
+    return unreadable(call.title, fallback, PERMISSION_CANCELLED, PERMISSION_CANCELLED);
   return {
     parts: [
       {
@@ -109,7 +118,12 @@ export function elicitationAsk(
   const message = isRecord(params) ? params.message : undefined;
   const form = isRecord(params) && params.mode === "form" ? read?.(params) : undefined;
   if (form === undefined || form.questions.length === 0)
-    return unreadable(message, `${agentName} asks a question`, { action: "decline" });
+    return unreadable(
+      message,
+      `${agentName} asks a question`,
+      { action: "decline" },
+      ELICITATION_CANCELLED,
+    );
   return {
     parts: form.questions.map((question) => ({
       kind: "question",

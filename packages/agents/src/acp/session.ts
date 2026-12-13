@@ -96,12 +96,17 @@ export class AcpSession implements AgentSession {
   #instructions: string | undefined;
   #turn: Turn | null = null;
   #unheard: AgentEvent[] = [];
+  /** How many `config_option_update`s arrived: an answer to a set they overtook is older. */
+  #configUpdates = 0;
+  /** The session's mode as the person chose it, set again before each prompt. */
+  #mode: string | undefined;
 
   constructor(agent: AcpAgent, process: AgentProcess, input: OpenSessionInput, clock?: Clock) {
     this.#agent = agent;
     this.#process = process;
     this.#input = input;
     this.#clock = clock ?? SYSTEM_CLOCK;
+    this.#mode = input.mode;
     this.#secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);
     this.#rpc = new AcpRpc(
       agent.name,
@@ -159,6 +164,7 @@ export class AcpSession implements AgentSession {
   async setMode(value: string): Promise<void> {
     if (!this.#settings.mode) throw new Error(`${this.#agent.name} offers no mode to set`);
     await this.#set("mode", value);
+    this.#mode = value;
   }
 
   subscribe(listener: (event: AgentEvent) => void): () => void {
@@ -176,8 +182,9 @@ export class AcpSession implements AgentSession {
     this.#turn = turn;
     this.#emit({ type: "turn_started", turnId: turn.id });
     const refused = await this.#applyChoice(input);
-    if (refused !== undefined) return this.#end(turn, { failure: refused });
+    // The person's Stop while the turn was being set up wins over what the setting came to.
     if (turn.stopWanted) return this.#end(turn, { outcome: "stopped" });
+    if (refused !== undefined) return this.#end(turn, { failure: refused });
     if (this.#turn !== turn) return;
     const prompt: TextBlock[] = [];
     const instructions = this.#instructions;
@@ -310,38 +317,69 @@ export class AcpSession implements AgentSession {
     return { systemPrompt: { mode: "append", content: [{ type: "text", text: instructions }] } };
   }
 
-  /** Sets what the turn runs on; the refusal when the agent has no way to set it or says no. */
+  /**
+   * Sets what the turn runs on, then checks that the agent says it is in force: the refusal when
+   * the agent has no way to set it, does not list it, says no, or does not confirm it. Nothing is
+   * prompted on a refusal.
+   */
   async #applyChoice(input: TurnInput): Promise<TurnFailure | undefined> {
     const { model, effort, fast } = input.choice ?? this.#input;
     if (fast === true)
       return { kind: "model_refused", message: `${this.#agent.name} has no faster mode` };
+    // The mode first: a mode, like an effort, can change the model.
     const wanted: [SettingName, string | undefined][] = [
+      ["mode", this.#mode],
       ["model", model],
       ["effort", effort],
     ];
-    for (const [name, value] of wanted) {
-      const setting = this.#settings[name];
-      if (value === undefined || value === setting?.current) continue;
-      if (!setting)
-        return { kind: "model_refused", message: `${this.#agent.name} offers no ${name} to set` };
-      try {
-        await this.#set(name, value);
-      } catch (error) {
-        return { kind: "model_refused", message: this.#error(error).message };
+    try {
+      for (const [name, value] of wanted) {
+        if (value !== undefined && value !== this.#settings[name]?.current)
+          await this.#set(name, value);
       }
+    } catch (error) {
+      const { message } = this.#error(error);
+      if (error instanceof AcpNoAnswerError)
+        return { kind: "no_answer", step: error.step, message };
+      return { kind: "model_refused", message };
+    }
+    // A later setting can change an earlier one, as an effort can reset the model.
+    for (const [name, value] of wanted) {
+      const current = this.#settings[name]?.current;
+      if (value !== undefined && current !== value)
+        return { kind: "model_refused", message: this.#unconfirmed(name, value, current) };
     }
     return undefined;
   }
 
-  /** Sets one setting; the agent's answer says them all again, or the one set is taken as set. */
+  /**
+   * Sets one setting, and takes it as set only when the agent says so: in its answer, or in a
+   * `config_option_update`. An answer that an update overtook is older than it and is not read.
+   */
   async #set(name: SettingName, value: string): Promise<void> {
-    const setting = this.#settings[name]!;
-    const { method, params } = settingRequest(this.#sessionId!, setting, value);
+    const setting = this.#settings[name];
+    const agent = this.#agent.name;
+    if (!setting) throw new Error(`${agent} offers no ${name} to set`);
+    if (setting.route === "model-list")
+      throw new Error(`${agent} cannot confirm a ${name} chosen through its model list`);
+    if (!setting.values.includes(value))
+      throw new Error(`${agent} does not list the ${name} "${value}"`);
+    const { method, params } = settingRequest(this.#sessionId!, setting.route.configId, value);
+    const updatesBefore = this.#configUpdates;
     const answer = await this.#rpc.request<SessionSetup | null>(method, params);
-    this.#settings =
-      isRecord(answer) && Array.isArray(answer.configOptions)
-        ? readSettings(answer)
-        : { ...this.#settings, [name]: { ...setting, current: value } };
+    if (
+      this.#configUpdates === updatesBefore &&
+      isRecord(answer) &&
+      Array.isArray(answer.configOptions)
+    )
+      this.#settings = readSettings(answer);
+    const current = this.#settings[name]?.current;
+    if (current !== value) throw new Error(this.#unconfirmed(name, value, current));
+  }
+
+  #unconfirmed(name: SettingName, value: string, current: string | undefined): string {
+    const says = current === undefined ? "none" : `"${current}"`;
+    return `${this.#agent.name} did not confirm the ${name} "${value}"; it says ${says}`;
   }
 
   #ending(answer: unknown): Ending {
@@ -370,7 +408,14 @@ export class AcpSession implements AgentSession {
     if (params.sessionId !== this.#sessionId) return;
     const update = params.update;
     if (!isRecord(update)) return;
-    if (update.sessionUpdate === "config_option_update") this.#settings = readSettings(update);
+    if (update.sessionUpdate === "config_option_update") {
+      this.#configUpdates += 1;
+      const told = readSettings(update);
+      // An update of config options says nothing of an older agent's model list: it is kept.
+      const listed =
+        this.#settings.model?.route === "model-list" ? this.#settings.model : undefined;
+      this.#settings = listed && !told.model ? { ...told, model: listed } : told;
+    }
     // What the agent replays while it loads is the conversation's history.
     if (this.#loading) return;
     const turn = this.#turn;

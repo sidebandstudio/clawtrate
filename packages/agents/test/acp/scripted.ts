@@ -92,13 +92,14 @@ export class ScriptedAcp {
     );
     this.on("session/new", (call) => call.answer({ sessionId: SESSION, configOptions: CONFIG }));
     this.on("session/load", (call) => call.answer({ configOptions: CONFIG }));
+    // It keeps what it was set to, and says all its settings in each answer.
+    let settings: Record<string, unknown>[] = CONFIG;
     this.on("session/set_config_option", (call) => {
       const { configId, value } = call.params;
-      call.answer({
-        configOptions: CONFIG.map((option) =>
-          option.id === configId ? { ...option, currentValue: value } : option,
-        ),
-      });
+      settings = settings.map((option) =>
+        option.id === configId ? { ...option, currentValue: value } : option,
+      );
+      call.answer({ configOptions: settings });
     });
     this.process = {
       transport: {
