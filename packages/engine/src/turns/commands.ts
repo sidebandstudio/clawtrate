@@ -30,6 +30,7 @@ import type {
   AgentRequest,
   Command,
   Decider,
+  Handoff,
   HandoffStop,
   LinkState,
   NewEffect,
@@ -417,15 +418,16 @@ function stopHandoffs(state: StateView, source: Turn): Decided {
       effects.push(...asked.effects);
       stop = "pending";
     } else stop = "finished";
-    events.push(handoffStop(source.taskId, handoff.taskId, stop));
+    events.push(handoffStop(handoff, stop));
   }
   return { events, effects };
 }
 
-const handoffStop = (sourceTaskId: string, taskId: string, stop: HandoffStop): NewEvent => ({
+/** On the source turn's task: that turn, the task, the bot it went to and what became of it. */
+const handoffStop = (handoff: Handoff, stop: HandoffStop): NewEvent => ({
   kind: "handoff.stop",
-  taskId: sourceTaskId,
-  payload: { taskId, stop },
+  taskId: handoff.sourceTaskId,
+  payload: { turnId: handoff.sourceTurnId, taskId: handoff.taskId, botId: handoff.botId, stop },
 });
 
 /**
@@ -438,7 +440,7 @@ function settledHandoff(state: StateView, turn: Turn, status: string): NewEvent[
   if (handoff?.stop !== "pending" || handoff.taskId !== turn.taskId) return [];
   const stop: HandoffStop =
     status === "stopped" ? "stopped" : status === "finished" ? "refused" : "uncertain";
-  return [handoffStop(handoff.sourceTaskId, handoff.taskId, stop)];
+  return [handoffStop(handoff, stop)];
 }
 
 /** Why a message the agent's program has been given, or is being given, is not deleted. */

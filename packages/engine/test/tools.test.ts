@@ -1850,6 +1850,14 @@ describe("a person's Stop of a turn and the runs its message_bot calls started (
       ["turn.stopping", waited],
       ["handoff.stop", ada.taskId],
     ]);
+    // Each names the turn it is about, the task and the bot, so a follower of Ada's task needs no
+    // other read.
+    expect(stop.events.filter((event) => event.kind === "handoff.stop")[0]?.payload).toEqual({
+      turnId: ada.turnId,
+      taskId: noWait,
+      botId: "bo",
+      stop: "pending",
+    });
     expect(reached(e, ada.taskId, ada.turnId)).toEqual([
       { taskId: noWait, botId: "bo", stop: "pending" },
       { taskId: waited, botId: "bo", stop: "pending" },
