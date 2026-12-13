@@ -154,7 +154,8 @@ async function openNewTask(page: Page, bot: string, title: string): Promise<void
     .filter({ hasText: title })
     .first()
     .click();
-  // A task with no message yet has no title heading ("Nothing here yet"); its title pill names it.
+  // A task with no message yet says "Nothing here yet" under its title heading, which is hidden;
+  // its title pill names it.
   await expect(page.getByRole("button", { name: `${bot}, ${title}. Show details.` })).toBeVisible();
 }
 

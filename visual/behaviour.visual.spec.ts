@@ -148,7 +148,7 @@ test.describe("the rail", () => {
     await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
     await bot(page, "Juniper").click();
     await expect(page.locator(".title-pill")).toHaveAccessibleName("Juniper. Show details.");
-    await expect(page.getByRole("heading", { level: 1, name: "Nothing here yet" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: "Nothing here yet" })).toBeVisible();
     await expect(page.getByText("Ask Juniper anything, or to put work in a task.")).toBeVisible();
     // No session is made for it, and its tasks are as they were.
     await expect(
@@ -169,7 +169,7 @@ test.describe("the rail", () => {
       "light",
     );
     await bot(page, "Juniper").click();
-    await expect(page.getByRole("heading", { level: 1, name: "Nothing here yet" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: "Nothing here yet" })).toBeVisible();
     await expect(
       page.getByText("Ask Juniper to research a question and cite its sources.", { exact: true }),
     ).toBeVisible();
@@ -671,7 +671,7 @@ test.describe("the status strip", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openFixture(page, `scene=reconnecting-unloaded&${OTTO_DISK}`, "light");
     await expect(page.getByTestId("status-strip")).toContainText(/Reconnecting/);
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Waiting for the gateway");
+    await expect(page.getByRole("heading", { level: 2 })).toHaveText("Waiting for the gateway");
     await expect(page.locator(".skeleton")).toHaveCount(0);
   });
 
