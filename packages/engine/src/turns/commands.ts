@@ -39,7 +39,13 @@ import type {
   TaskLink,
   Turn,
 } from "../types.ts";
-import type { StopReason } from "../wire/frames.ts";
+import {
+  CHOICE_NEEDED_LINE,
+  CHOICE_REQUIRED,
+  isOffered,
+  NOT_OFFERED_LINE,
+  type StopReason,
+} from "../wire/frames.ts";
 
 type SkillLine = Extract<TaskLine, { kind: "skill-left" | "skills-left" }>;
 const SKILL_REASONS = new Set<unknown>(["in-the-way", "place"]);
@@ -406,6 +412,9 @@ const PERSON: Record<string, Decider> = {
     const task = taskId === undefined ? undefined : state.task(taskId);
     if (taskId === undefined || task === undefined) return { refused: "That task does not exist." };
     if (task.archivedAt !== null) return { refused: ARCHIVED };
+    // Refused before anything is kept, so the person's words stay where they wrote them.
+    const unsendable = whyNotRunnable(state, task);
+    if (unsendable !== undefined) return { refused: unsendable };
     const checked = checkedMessage(state, taskId, command.payload, true);
     if ("refused" in checked) return checked;
     const { body } = checked;
@@ -538,6 +547,8 @@ const PERSON: Record<string, Decider> = {
     if (message.role !== "person" || message.checkInId !== null) {
       return { refused: "Only a message you wrote can be sent now." };
     }
+    const unrunnable = whyTaskNotRunnable(state, turn);
+    if (unrunnable !== undefined) return { refused: unrunnable };
     const { taskId } = turn;
     const running = state.runningTurn(taskId);
     if (running !== undefined) {
@@ -583,6 +594,10 @@ const PERSON: Record<string, Decider> = {
     if (state.turn(request.turnId)?.status === "running") {
       return { events: [answered], effects: [respond(request, answer)] };
     }
+    // A question's answer would start a turn: refused as `message.send` refuses one, the question
+    // left open. An approval only closes.
+    const unrunnable = request.kind === "question" ? whyTaskNotRunnable(state, request) : undefined;
+    if (unrunnable !== undefined) return { refused: unrunnable };
     const after = afterTurnEnded(state, request, answer, newId);
     return { events: [answered, ...after.events], effects: after.effects };
   },
@@ -602,6 +617,29 @@ const PERSON: Record<string, Decider> = {
       effects: running ? [respond(request, { optionId: DECLINE })] : [],
     };
   },
+};
+
+/**
+ * Why a task's bot can't run a turn now, or undefined when it can: its agent isn't one this engine
+ * offers (a record a newer build wrote), or it needs a chosen model and has none for the
+ * subscription it runs on, the task's own aside.
+ */
+export function whyNotRunnable(
+  state: StateView,
+  task: Pick<Task, "botId" | "model">,
+): string | undefined {
+  const bot = state.bot(task.botId);
+  if (bot === undefined) return undefined;
+  if (!isOffered(bot.agent)) return NOT_OFFERED_LINE;
+  if (!CHOICE_REQUIRED[bot.agent] || task.model !== null) return undefined;
+  const chosen = bot.model !== null && bot.modelSubscription === bot.subscription;
+  return chosen ? undefined : CHOICE_NEEDED_LINE;
+}
+
+/** `whyNotRunnable` for the task something is in, with that task's own model. */
+const whyTaskNotRunnable = (state: StateView, of: { taskId: string }): string | undefined => {
+  const task = state.task(of.taskId);
+  return task === undefined ? undefined : whyNotRunnable(state, task);
 };
 
 /** The subscription a turn ran on, as its end repeats it: nothing when that is not known. */
@@ -653,13 +691,20 @@ const RUNNER: Record<string, Decider> = {
     if (turn === undefined || (turn.status !== "queued" && turn.status !== "running")) {
       return NOTHING;
     }
-    const { status, failureKind, failureMessage, failureDetail, resetsAt } = command.payload;
+    const { status, failureKind, failureMessage, failureDetail, failureChoice, resetsAt } =
+      command.payload;
     if (status !== "finished" && status !== "stopped" && status !== "failed") {
       return { refused: "A turn ends finished, stopped or failed." };
     }
     const detail =
       failureKind === "model-refused" && typeof failureDetail === "string" ? { failureDetail } : {};
-    const failure = status === "failed" ? { failureKind, failureMessage, ...detail, resetsAt } : {};
+    // The choice an authentication was asked for, on that failure alone.
+    const choice =
+      failureKind === "auth-required" && typeof failureChoice === "string" && failureChoice !== ""
+        ? { failureChoice }
+        : {};
+    const failure =
+      status === "failed" ? { failureKind, failureMessage, ...detail, ...choice, resetsAt } : {};
     // A stop the engine asked for says why on the turn's end.
     const why =
       status === "stopped" && turn.stopReason !== null ? { stopReason: turn.stopReason } : {};
@@ -838,7 +883,24 @@ const RUNNER: Record<string, Decider> = {
   "message.requeue"(state, command, newId) {
     const message = state.message(text(command, "messageId") ?? "");
     if (message?.status !== "steered") return NOTHING;
-    return queueTurn(message.taskId, message.id, newId, state.given(message.id));
+    // For a bot that can't run now, its turn is written ended, with why, and nothing starts: the
+    // message shows as not run rather than staying steered.
+    const unrunnable = whyTaskNotRunnable(state, message);
+    const queued = queueTurn(message.taskId, message.id, newId, state.given(message.id));
+    if (unrunnable === undefined) return queued;
+    const turnId = queued.events[0]?.payload.turnId;
+    const ended = {
+      kind: "turn.ended",
+      taskId: message.taskId,
+      payload: {
+        turnId,
+        status: "failed",
+        failureKind: unrunnable === CHOICE_NEEDED_LINE ? "choice-needed" : "other",
+        failureMessage: unrunnable,
+        handed: state.given(message.id),
+      },
+    };
+    return { events: [...queued.events, ended], effects: [] };
   },
 
   /** An answer the turn was no longer there to take. */
@@ -846,6 +908,11 @@ const RUNNER: Record<string, Decider> = {
     const request = requestOf(state, command);
     const answer = request?.answer as Answer | null | undefined;
     if (request?.status !== "answered" || answer == null) return NOTHING;
+    // The answer stays as it was taken; a bot that can't run now is given no turn for it, and
+    // nothing is sent again.
+    if (request.kind === "question" && whyTaskNotRunnable(state, request) !== undefined) {
+      return NOTHING;
+    }
     return afterTurnEnded(state, request, answer, newId);
   },
 

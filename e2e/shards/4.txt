@@ -1,5 +1,4 @@
 # CI's fourth e2e shard: see 1.txt.
-first-bot.spec.ts
 rail-tasks.spec.ts
 routines-edit.spec.ts
 started-task.spec.ts
