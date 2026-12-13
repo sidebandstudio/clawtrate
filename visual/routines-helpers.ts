@@ -4,8 +4,9 @@
 // folds its check-ins and runs (packages/engine-client/src/commands/routines.ts): every routine an
 // instruction that runs in a task of its own or in one task, delivered nowhere else, never gated
 // or running on the routine itself, a cron in a zone and a one-time run at an instant; every run
-// when it fired, how it went and why, with no summary, model, tokens or duration. The fixture's
-// routines are made up (apps/desktop/src/fixture/routines.ts).
+// when it fired, how it went and why, with no summary, model, tokens or duration, and a run that
+// sent its message done once its reply came. The fixture's routines are made up
+// (apps/desktop/src/fixture/routines.ts).
 import type { Page } from "@playwright/test";
 import type { ClawtrateBridge, ClawtrateState } from "../packages/core/src/index.ts";
 
@@ -22,6 +23,11 @@ export async function onEngine(page: Page): Promise<void> {
     // The engine's own words where the fixture says the gateway didn't answer.
     const words = (text: unknown) =>
       text === "The gateway didn't answer in time." ? "The engine didn't confirm it." : text;
+    // The engine's refusal of a schedule it can't read, where the fixture gives the gateway's.
+    const refusal = (text: unknown) =>
+      typeof text === "string" && /^invalid cron\.(add|update) params/u.test(text)
+        ? "That cron schedule cannot be read."
+        : text;
     const routine = (each: Any): Any => {
       const { sharedSessionKey, ...rest } = each as Any & { sharedSessionKey?: string };
       const own = each.target === "isolated";
@@ -38,6 +44,8 @@ export async function onEngine(page: Page): Promise<void> {
         deliveryChannel: null,
         gated: false,
         runningAt: null,
+        // A run that sent its message got its reply: its turn is done.
+        ...(each.lastStatus === "ok" ? { lastTurn: "done" } : {}),
         schedule:
           schedule.kind === "cron"
             ? { ...schedule, tz: schedule.tz ?? HERE }
@@ -59,6 +67,7 @@ export async function onEngine(page: Page): Promise<void> {
       outputTokens: null,
       totalTokens: null,
       manual: false,
+      ...(each.status === "ok" ? { turn: "done" } : {}),
     });
     const folded = new WeakMap<object, ClawtrateState>();
     const fold = (state: ClawtrateState): ClawtrateState => {
@@ -124,7 +133,7 @@ export async function onEngine(page: Page): Promise<void> {
       }
       return {
         ...each,
-        ...("error" in each ? { error: words(each.error) } : {}),
+        ...("error" in each ? { error: refusal(words(each.error)) } : {}),
         ...(each.routine && typeof each.routine === "object"
           ? { routine: routine(each.routine as Any) }
           : {}),

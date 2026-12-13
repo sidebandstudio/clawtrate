@@ -21,11 +21,11 @@
     - heading "Runs" [level=3]
     - list "Runs":
       - listitem:
-        - button "Oct 29 6:40 PM, Started": Oct 29 6:40 PM Started
+        - button "Oct 29 6:40 PM, Done": Oct 29 6:40 PM Done
       - listitem:
-        - button "Oct 28 6:40 PM, Started": Oct 28 6:40 PM Started
+        - button "Oct 28 6:40 PM, Done": Oct 28 6:40 PM Done
       - listitem:
-        - button "Oct 27 6:40 PM, Started": Oct 27 6:40 PM Started
+        - button "Oct 27 6:40 PM, Done": Oct 27 6:40 PM Done
   - status
   - dialog "Edit routine":
     - heading "Edit routine" [level=2]

@@ -117,6 +117,12 @@ function scriptOf(turn: TurnInput): ScriptStep[] | undefined {
     ];
   if (/\bstuck call\b/i.test(text))
     return [work("stuck", "tool_call", "coder: slow task"), { type: "pause", ms: 3_600_000 }];
+  if (/\bsteer me, then stay quiet\b/i.test(text))
+    return [
+      { type: "say", pieces: [STEER_ME] },
+      { type: "pause", ms: 1 },
+      work("look", "command", "ls photos", { status: "completed", detail: "2026" }),
+    ];
   if (/\bsteer me thrice\b/i.test(text))
     return [
       { type: "say", pieces: [STEER_ME] },

@@ -572,15 +572,20 @@ describe("whether the engine goes on when Clawtrate is closed (B76)", () => {
   }
 });
 
-describe("migration 38", () => {
+describe("migration 39", () => {
   it("adds the retries' table, empty: no turn that stopped before is ever tried again", () => {
     const e = retries();
     const f = e.failed();
     e.record().close();
+    // The record as migration 38 left it: its work items' times kept, no retries or turn folders.
     for (const step of BEFORE_RETRIES.split(";").filter((each) => each.trim() !== "")) e.raw(step);
-    e.raw("UPDATE meta SET value = '37' WHERE key = 'schema_version'");
+    e.raw("UPDATE meta SET value = '38' WHERE key = 'schema_version'");
     e.restart();
     expect(e.count("SELECT count(*) AS n FROM retries")).toBe(0);
+    expect(e.count("SELECT count(*) AS n FROM turn_homes")).toBe(0);
+    expect(
+      e.count("SELECT count(*) AS n FROM pragma_table_info('items') WHERE name = 'started_at'"),
+    ).toBe(1);
     expect(e.retryOf(f.taskId, f.turnId)).toBeUndefined();
     expect(() =>
       e.raw(
