@@ -147,20 +147,21 @@ export function PairedDevices({
   const heading = useRef<HTMLHeadingElement>(null);
   // Each row's Rename, by its device's id: never by position or name, which two devices can share.
   const renameButtons = useRef(new Map<string, HTMLButtonElement>());
-  // The device whose name field just closed, however it closed: the keyboard goes back to its
-  // Rename, or to the heading once its row, or the whole list, is gone. Set only together with the
-  // field's closing, and taken in the effect of that same render, the only one that runs it: a later
-  // render for anything else never moves the keyboard.
-  const returnTo = useRef<string | null>(null);
+  // The device whose name field just closed, however it closed, and the connection and grant it
+  // closed on (`boundTo`): the keyboard goes back to its Rename, or to the heading once its row, or
+  // the whole list, is gone on that same connection and grant. Set only together with the field's
+  // closing and taken once, in the effect of that render, the only one that runs it: a later render
+  // for anything else never moves the keyboard, and on another connection or grant nothing does.
+  const returnTo = useRef<{ id: string; on: string } | null>(null);
   useEffect(() => {
-    const id = returnTo.current;
+    const pending = returnTo.current;
     returnTo.current = null;
-    if (editing !== null || id === null) return;
+    if (editing !== null || pending === null || pending.on !== boundTo) return;
     // Only from where the closed field left it: focus the person put anywhere else stays there.
     const active = document.activeElement;
     if (active !== null && active !== document.body) return;
-    (renameButtons.current.get(id) ?? heading.current)?.focus();
-  }, [editing]);
+    (renameButtons.current.get(pending.id) ?? heading.current)?.focus();
+  }, [editing, boundTo]);
   // Another connection or grant: nothing open on the last one stays.
   const [shownFor, setShownFor] = useState(boundTo);
   if (shownFor !== boundTo) {
@@ -228,7 +229,7 @@ export function PairedDevices({
     // Once the list is in: a refused name keeps the field open to change it; anything else closes
     // it, so what was sent stays on screen until then.
     if (!(answer.kind === "failed" && answer.reason === "name")) {
-      if (action === "rename") returnTo.current = pressed.device.id;
+      if (action === "rename") returnTo.current = { id: pressed.device.id, on: boundTo };
       setEditing(null);
     }
     setNote(outcomeNote(answer, action, pressed.device.name, machine, again));
@@ -268,7 +269,7 @@ export function PairedDevices({
   /** The name field closed with nothing sent: the keyboard goes back to that device's Rename. */
   const cancelRename = () => {
     if (editing === null) return;
-    returnTo.current = editing.device.id;
+    returnTo.current = { id: editing.device.id, on: boundTo };
     setEditing(null);
   };
 

@@ -92,9 +92,17 @@ function engine() {
   const gone = new Set<string>();
   let hold = false;
   let release: () => void = () => {};
+  let holdRead = false;
+  let releaseRead: () => void = () => {};
   const client = {
     state: { connection },
-    read: async () => devices.filter((device) => !gone.has(device.id)).map((d) => ({ ...d })),
+    read: async () => {
+      if (holdRead) {
+        holdRead = false;
+        await new Promise<void>((resolve) => (releaseRead = resolve));
+      }
+      return devices.filter((device) => !gone.has(device.id)).map((d) => ({ ...d }));
+    },
     call: async (kind: string, payload: { deviceId: string; name?: string }) => {
       if (hold) await new Promise<void>((resolve) => (release = resolve));
       const device = devices.find((each) => each.id === payload.deviceId)!;
@@ -116,6 +124,8 @@ function engine() {
     gone,
     holdWrites: () => (hold = true),
     release: () => release(),
+    holdNextRead: () => (holdRead = true),
+    releaseRead: () => releaseRead(),
   };
 }
 
@@ -131,7 +141,7 @@ type Engine = ReturnType<typeof engine>;
 const view = (at: Engine) =>
   createElement(PairedDevices, {
     machine: "homelab",
-    canManage: true,
+    canManage: at.connection.canAdmin,
     connectedOn: `${at.connection.gatewayId} ${at.connection.target} ${at.connection.hello}`,
     announce: (text: string) => at.said.push(text),
   });
@@ -375,4 +385,32 @@ describe("Paired devices: where the keyboard goes after a name field closes (#27
     expect(page.activeElement).toBe(page.body);
     expect(focusables.some((node) => node.focused > 0)).toBe(false);
   });
+
+  // The list read after the Save answers, and the field's close is set; before it is drawn, the
+  // connection changes or the grant to manage devices is lost: nothing on the new one takes focus.
+  for (const change of ["the same connection", "another connection", "the grant lost"] as const)
+    it(`#2700: the list read after a Save answers, then ${change} before the close is drawn: ${change === "the same connection" ? "back to that device's Rename" : "nothing takes focus, not even the heading"}`, async () => {
+      const at = engine();
+      await mount(at);
+      await typeName("ipad-2", "Hall iPad");
+      page.activeElement = page.body;
+      at.holdNextRead();
+      await save("ipad-2");
+      expect(within(row("ipad-2")!, "device-rename-input")).toHaveLength(1);
+      await act(async () => {
+        at.releaseRead();
+        // Let the answer reach the page's own handling, all inside one drawing.
+        for (let n = 0; n < 30; n += 1) await Promise.resolve();
+        if (change === "another connection") at.connection.hello += 1;
+        if (change === "the grant lost") at.connection.canAdmin = false;
+        tree!.update(view(at));
+      });
+      expect(at.said).toEqual(["Renamed to Hall iPad"]);
+      if (change === "the same connection") {
+        renameFocused("ipad-2");
+      } else {
+        expect(page.activeElement).toBe(page.body);
+        expect(focusables.some((node) => node.focused > 0)).toBe(false);
+      }
+    });
 });
