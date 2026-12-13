@@ -151,7 +151,7 @@ async function previewed(
 }
 
 /** What a chosen folder that brought nothing says under Choose folder. */
-export type ChosenNote = "refused" | "empty" | "failed" | "interrupted";
+export type ChosenNote = "refused" | "link" | "missing" | "empty" | "failed" | "interrupted";
 
 /**
  * The engine's refusal of a chosen folder, its `CHOSEN_REFUSED` (held equal by a test), found
@@ -159,6 +159,17 @@ export type ChosenNote = "refused" | "empty" | "failed" | "interrupted";
  * rejection is the check failing, not the folder.
  */
 export const ENGINE_CHOSEN_REFUSED = "That folder isn't an OpenClaw or Hermes home of yours.";
+/** Its `CHOSEN_LINK` and `CHOSEN_MISSING`; an older engine says neither. */
+export const ENGINE_CHOSEN_LINK = `${ENGINE_CHOSEN_REFUSED} A folder on its path is a link.`;
+export const ENGINE_CHOSEN_MISSING = `${ENGINE_CHOSEN_REFUSED} Nothing is at that path.`;
+
+/** The note for a chosen folder's rejection, by the engine's sentence in it. */
+function refusalNote(error: unknown): Exclude<ChosenNote, "empty" | "interrupted"> {
+  const said = error instanceof Error ? error.message : "";
+  if (said.includes(ENGINE_CHOSEN_LINK)) return "link";
+  if (said.includes(ENGINE_CHOSEN_MISSING)) return "missing";
+  return said.includes(ENGINE_CHOSEN_REFUSED) ? "refused" : "failed";
+}
 
 export const connectedEngine = (connection: ConnectionState): string | null =>
   connection.engine && connection.status === "connected"
@@ -237,9 +248,10 @@ export function useFound(bridge: ClawtrateBridge, enabled: boolean, engine: stri
     [bridge],
   );
   /**
-   * The home in a folder the person chose, read with the rest, by its id; "refused" when the
-   * engine refuses the folder, "empty" when it has no bots, "failed" when it couldn't be asked,
-   * and null when the app moved to another engine. None of these folders is kept.
+   * The home in a folder the person chose, read with the rest, by its id; "refused", "link" or
+   * "missing" when the engine refuses the folder, "empty" when it has no bots, "failed" when it
+   * couldn't be asked, and null when the app moved to another engine. None of these folders is
+   * kept.
    */
   const choose = useCallback(
     async (path: string): Promise<{ home: string } | Exclude<ChosenNote, "interrupted"> | null> => {
@@ -252,9 +264,7 @@ export function useFound(bridge: ClawtrateBridge, enabled: boolean, engine: stri
         home = (await bridge.invoke({ type: "importHomes", path }))[0];
       } catch (error) {
         if (moved()) return null;
-        return error instanceof Error && error.message.includes(ENGINE_CHOSEN_REFUSED)
-          ? "refused"
-          : "failed";
+        return refusalNote(error);
       }
       if (moved()) return null;
       if (home === undefined) return "refused";

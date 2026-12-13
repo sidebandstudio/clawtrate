@@ -20,10 +20,17 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { EngineLine } from "../src/EngineLine.tsx";
 import { engineLineWords } from "../src/engine-lines.ts";
-import { CHOSEN_REFUSED } from "../../engine/src/import/record.ts";
-import { BringBotsOver, BringNotice, BringOverRow } from "../src/import/BringBotsOver.tsx";
+import { CHOSEN_LINK, CHOSEN_MISSING, CHOSEN_REFUSED } from "../../engine/src/import/record.ts";
+import {
+  BringBotsOver,
+  BringNotice,
+  BringOverRow,
+  FolderNote,
+} from "../src/import/BringBotsOver.tsx";
 import {
   creatureOf,
+  ENGINE_CHOSEN_LINK,
+  ENGINE_CHOSEN_MISSING,
   ENGINE_CHOSEN_REFUSED,
   noticeOf,
   runsOn,
@@ -218,6 +225,8 @@ describe("the sources found", () => {
 
   it("knows a chosen folder's refusal by the engine's own sentence, so any other error is a failed check", () => {
     expect(ENGINE_CHOSEN_REFUSED).toBe(CHOSEN_REFUSED);
+    expect(ENGINE_CHOSEN_LINK).toBe(CHOSEN_LINK);
+    expect(ENGINE_CHOSEN_MISSING).toBe(CHOSEN_MISSING);
   });
 });
 
@@ -971,6 +980,16 @@ describe("the desk's round 3", () => {
       "That folder can't be used. Choose an OpenClaw or Hermes folder your user owns.",
     );
     expect(text(html)).toContain("\nChoose folder\n");
+  });
+
+  it("a folder through a link says a linked folder can't be used, and to give the one it points to", () => {
+    const note = (note: "link" | "missing", typed: boolean) =>
+      text(renderToStaticMarkup(createElement(FolderNote, { note, typed }))).trim();
+    expect(note("link", true)).toBe("A linked folder can't be used. Type the folder it points to.");
+    expect(note("link", false)).toBe(
+      "A linked folder can't be used. Choose the folder it points to.",
+    );
+    expect(note("missing", true)).toBe("There's no folder at that path.");
   });
 
   it("a folder with no bots says so in grey, and Choose folder stays", () => {
