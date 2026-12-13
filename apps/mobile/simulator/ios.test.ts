@@ -104,7 +104,6 @@ import { scriptedPicture } from "../../../tools/dev-gateway/src/scripted-images.
 import { trailMap } from "../../../tools/dev-gateway/src/seed-files.ts";
 import { LOOKED_AT_TEXT } from "../../../tools/dev-gateway/src/scenarios.ts";
 import { MAIN_BOT, SHELL_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
-import { sealBrief, type PushKey } from "../../../packages/engine/src/devices/brief.ts";
 import { apnsPayload } from "../../../packages/push-sender/src/handler.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { TASKS_FAILED } from "../src/lists.ts";
@@ -5613,111 +5612,30 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-698: on iPhone, a push through the notification service extension is titled with the bot's name and says the fixed words while Show what bots say is off, and the bot's words once it is on",
+    "on the engine: F-698: on iPhone, Show what bots say sits under Notifications, On, off until turned on, and a push with no brief through the notification service extension is titled with the bot's name over the fixed words",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
       const [juniper] = await engineBots(engine.url, engine.credential, ["Juniper"]);
-      // What the phone asked the stand-in sender, for when its key never reaches the engine.
-      const asked: string[] = [];
-      const sender = createServer((request, response) => {
-        asked.push(`${request.method} ${request.url}`);
-        request.resume();
-        request.on("end", () =>
-          response
-            .writeHead(200, { "content-type": "application/json" })
-            .end(JSON.stringify({ address: "address-1" })),
-        );
-      });
-      await new Promise<void>((resolve) => sender.listen(0, "127.0.0.1", resolve));
-      onTestFinished(() => new Promise<void>((resolve) => sender.close(() => resolve())));
-      const { port } = sender.address() as { port: number };
+      // The hosted Simulator gives no push token, so the phone never registers and never gives the
+      // engine its key: the opened brief is checked by the engine, extension and mobile tests.
       reinstall();
-      launch({ fresh: true, engine: true, push: `http://127.0.0.1:${port}` });
+      launch({ fresh: true, engine: true, push: await standInSender() });
       await steps("brief-allowed", [
         waitFor({ id: "home" }, 120_000),
         waitFor({ id: `bot-${juniper}` }, 60_000),
-        tap({ id: `bot-${juniper}` }),
-        waitFor({ id: "composer-field" }, 60_000),
-        typeInto("composer-field", "Water the beds"),
-        waitFor({ id: "send" }),
-        tap({ id: "send" }),
-        // A run once showed no dialog here: it is answered when it shows, and the key's wait says
-        // whether the phone registered at all.
-        { extendedWaitUntil: { visible: ASKING, timeout: 30_000, optional: true } },
-        {
-          runFlow: {
-            when: { visible: ASKING },
-            commands: [tap({ text: "Allow" }), waitGone(ASKING, 10_000)],
-          },
-        },
-        waitFor(lit(ENGINE_REPLY), 120_000),
-      ]);
-      // The key this install gave the engine with its address, as the engine keeps it.
-      // The engine writes the record meanwhile: a busy read waits, and one still busy is "not yet".
-      const record = new DatabaseSync(join(engine.home, "record.sqlite"), {
-        readOnly: true,
-        timeout: 5_000,
-      });
-      onTestFinished(() => record.close());
-      const busy = (error: unknown) => (error as { errcode?: number }).errcode === 5;
-      const read = (sql: string) => {
-        try {
-          return record.prepare(sql).get();
-        } catch (error) {
-          if (busy(error)) return undefined;
-          throw error;
-        }
-      };
-      const kept = await until(
-        () =>
-          `the phone's brief key on the engine (the sender was asked: ${asked.join(", ") || "nothing"})`,
-        async () =>
-          read(
-            "SELECT push_key_json AS key FROM devices WHERE push_key_json IS NOT NULL ORDER BY created_at DESC",
-          )?.key,
-        30_000,
-      );
-      const engineId = await until(
-        "the engine's id in its record",
-        async () => read("SELECT value FROM meta WHERE key = 'engine_id'")?.value,
-        30_000,
-      );
-      const dir = mkdtempSync(join(tmpdir(), "brief-push-"));
-      /** A finished push as the sender sends it, its brief sealed afresh, sent from Home. */
-      const pushFromHome = async (name: string) => {
-        const payload = apnsPayload({
-          kind: "finished",
-          engineId: String(engineId),
-          botId: juniper!,
-          taskId: "task-1",
-          brief: sealBrief(JSON.parse(String(kept)) as PushKey, "Watered the beds by the gate."),
-        });
-        const file = join(dir, `${name}.json`);
-        writeFileSync(file, JSON.stringify(payload));
-        await steps(`${name}-away`, [{ pressKey: "home" }, notSee({ id: "composer-field" })]);
-        simctlOnce(["push", env.device, env.bundle, file]);
-      };
-      // Its banner is gone before Maestro starts looking; Notification Center keeps it.
-      const notificationCenter = { swipe: { start: "15%,1%", end: "15%,70%", duration: 600 } };
-      const words = { text: ".*Watered the beds by the gate.*" };
-      await pushFromHome("brief-off");
-      await steps("brief-off", [
-        notificationCenter,
-        waitFor({ text: ".*Juniper.*" }, 30_000),
-        waitFor({ text: ".*Finished\\..*" }, 10_000),
-        notSee(words),
-      ]);
-      await shoot("brief-off-banner");
-
-      await steps("brief-closed", [{ pressKey: "home" }]);
-      launch({ engine: true, push: `http://127.0.0.1:${port}` });
-      await steps("brief-settings-off", [
-        waitFor({ id: "home" }, 120_000),
         ...openSettings,
+        scrollTo({ id: "notifications" }, "DOWN", SETTINGS_SCROLL_MS),
+        notSee({ id: "notifications-show-words" }),
+        tap({ id: "notifications" }),
+        waitFor(ASKING, 30_000),
+        tap({ text: "Allow" }),
+        waitGone(ASKING, 10_000),
+        waitFor(lit("Notifications, On"), 20_000),
+      ]);
+      await steps("brief-settings-off", [
         scrollTo({ id: "notifications-show-words" }, "DOWN", SETTINGS_SCROLL_MS),
-        see(lit("Notifications, On")),
         see({ id: "notifications-show-words", checked: false }),
         still,
       ]);
@@ -5728,9 +5646,42 @@ describe("the iOS app", () => {
         still,
       ]);
       await shoot("brief-settings-on");
-      await pushFromHome("brief-on");
-      await steps("brief-on", [notificationCenter, waitFor(words, 30_000)]);
-      await shoot("brief-on-banner");
+
+      const record = new DatabaseSync(join(engine.home, "record.sqlite"), {
+        readOnly: true,
+        timeout: 5_000,
+      });
+      onTestFinished(() => record.close());
+      const engineId = await until(
+        "the engine's id in its record",
+        async () => {
+          try {
+            return record.prepare("SELECT value FROM meta WHERE key = 'engine_id'").get()?.value;
+          } catch (error) {
+            // The engine writes the record meanwhile: one still busy is "not yet".
+            if ((error as { errcode?: number }).errcode === 5) return undefined;
+            throw error;
+          }
+        },
+        30_000,
+      );
+      const file = join(mkdtempSync(join(tmpdir(), "brief-push-")), "push.json");
+      const payload = apnsPayload({
+        kind: "finished",
+        engineId: String(engineId),
+        botId: juniper!,
+        taskId: "task-1",
+      });
+      writeFileSync(file, JSON.stringify(payload));
+      await steps("brief-away", [{ pressKey: "home" }, notSee({ id: "settings" })]);
+      simctlOnce(["push", env.device, env.bundle, file]);
+      // Its banner is gone before Maestro starts looking; Notification Center keeps it.
+      await steps("brief-pushed", [
+        { swipe: { start: "15%,1%", end: "15%,70%", duration: 600 } },
+        waitFor({ text: ".*Juniper.*" }, 30_000),
+        waitFor({ text: ".*Finished\\..*" }, 10_000),
+      ]);
+      await shoot("brief-banner");
     },
   );
 
