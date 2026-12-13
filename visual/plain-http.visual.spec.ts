@@ -2,7 +2,7 @@
 // browser leaves out `crypto.randomUUID` (#1007). The fixture runs on loopback, which is one,
 // so these checks take it away before the page loads. A panel that throws anyway shows its
 // own message, and the rail and the rest of the app stay.
-import type { CheckInsState, ClawtrateState } from "../packages/core/src/index.ts";
+import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { expect, test, type Page } from "@playwright/test";
 import { contextFor, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
 
@@ -41,18 +41,23 @@ test("F-189: without crypto.randomUUID, as over plain HTTP, New routine opens an
   await expect(page.getByTestId("b-announcer")).toHaveText("Routine created");
 });
 
-const breakJobs = (page: Page, broken: boolean) =>
+/** The routines' schedules, which only the Routines view reads, made unreadable as a bug would. */
+const breakRoutines = (page: Page, broken: boolean) =>
   page.evaluate((broken) => {
     const fixture = (
       window as unknown as {
         clawtrateFixture: { setState: (f: (s: ClawtrateState) => ClawtrateState) => void };
       }
     ).clawtrateFixture;
-    const kept = window as unknown as { keptJobs?: unknown };
+    const kept = window as unknown as { keptRoutines?: unknown };
     fixture.setState((state) => {
-      if (broken) kept.keptJobs = state.checkIns!.jobs;
-      const jobs = (broken ? null : kept.keptJobs) as CheckInsState["jobs"];
-      return { ...state, checkIns: { ...state.checkIns!, jobs } };
+      if (broken) kept.keptRoutines = state.routines.routines;
+      const routines = (
+        broken
+          ? state.routines.routines.map((each) => ({ ...each, schedule: null }))
+          : kept.keptRoutines
+      ) as ClawtrateState["routines"]["routines"];
+      return { ...state, routines: { ...state.routines, routines } };
     });
   }, broken);
 
@@ -61,28 +66,29 @@ test("a panel that fails shows its own message, the rail stays, and Try again dr
 }) => {
   await routines(page, "scene=main&routines=on&access=admin");
   const view = page.getByTestId("routines-view");
-  await expect(view.getByTestId("check-in-summary").first()).toBeVisible();
+  await expect(view.getByTestId("routine-row").first()).toBeVisible();
   // A list only the Routines view reads, made unreadable as a bug would.
-  await breakJobs(page, true);
+  await breakRoutines(page, true);
   const failed = page.getByTestId("panel-failed");
   await expect(failed).toContainText("Couldn't show this part");
   await expect(failed).toContainText("The rest of Clawtrate still works.");
   await expect(view).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Routines", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /^Otto/ }).first()).toBeVisible();
-  await breakJobs(page, false);
+  await breakRoutines(page, false);
   await failed.getByRole("button", { name: "Try again" }).click();
   await expect(failed).toHaveCount(0);
-  await expect(view.getByTestId("check-in-summary").first()).toBeVisible();
+  await expect(view.getByTestId("routine-row").first()).toBeVisible();
 });
 
 test("a failure in Routines stays there: the conversation opened next draws as usual", async ({
   page,
 }) => {
   await routines(page, "scene=main&routines=on&access=admin");
-  await breakJobs(page, true);
+  await expect(page.getByTestId("routine-row").first()).toBeVisible();
+  await breakRoutines(page, true);
   await expect(page.getByTestId("panel-failed")).toBeVisible();
-  await breakJobs(page, false);
+  await breakRoutines(page, false);
   await page
     .getByRole("button", { name: /^Disk almost full/ })
     .first()
@@ -168,8 +174,8 @@ test("on a phone, a failed panel keeps a way back", async ({ page }) => {
   await openFixture(page, "scene=main&routines=on&access=admin", "light");
   await page.getByRole("button", { name: "Back to bots" }).click();
   await page.getByRole("button", { name: "Routines", exact: true }).click();
-  await expect(page.getByTestId("routines-view")).toBeVisible();
-  await breakJobs(page, true);
+  await expect(page.getByTestId("routine-row").first()).toBeVisible();
+  await breakRoutines(page, true);
   const failed = page.getByTestId("panel-failed");
   await failed.getByRole("button", { name: "Close Routines" }).click();
   await expect(failed).toHaveCount(0);

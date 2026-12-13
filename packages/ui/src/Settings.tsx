@@ -41,6 +41,7 @@ import {
 import { failureTitle } from "./ConnectScreen.tsx";
 import { gatewayRowName, machineName } from "./format.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
+import { DeviceRequestsList } from "./DeviceApproval.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
 import { CreditsPane } from "./CreditsPane.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "./icons.tsx";
@@ -752,7 +753,7 @@ export function Settings({
     </button>
   );
   // The Gateway's first level: this gateway (its state, Details, and its one action), and a failed
-  // connection under the card.
+  // connection and the devices asking under the card.
   const gatewayName = gatewayRowName(connection);
   const gatewayPane = (
     <div className="settings-cards">
@@ -808,6 +809,8 @@ export function Settings({
           {problem.message}
         </div>
       )}
+      {/* Devices waiting for approval (setup-effortless.md §5). */}
+      <DeviceRequestsList />
     </div>
   );
 

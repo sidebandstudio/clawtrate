@@ -1,0 +1,20 @@
+- dialog "Settings":
+  - region "Gateway":
+    - button "Close settings"
+    - button "Back to settings"
+    - heading "Gateway" [level=3]
+    - heading "This gateway" [level=4]
+    - text: This computer Connected
+    - button "Details"
+    - text: Disconnect Stop using this gateway on this device.
+    - button "Disconnect"
+    - region "Devices asking":
+      - heading "Devices asking" [level=4]
+      - list:
+        - listitem:
+          - button "Pixel 9 (reported) Address not reported"
+        - listitem:
+          - button "Work laptop (reported) From 198.51.100.24"
+        - listitem:
+          - button "Clawtrate Desktop (reported) From 203.0.113.7"
+  - status
