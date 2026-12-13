@@ -46,7 +46,7 @@ In **Settings** → **Updates**, choose **Check for Updates**, **Download** and 
 - Read and edit a bot's memory.
 - View, create, edit, pause, run and delete routines, with run history in a list and a calendar.
 - See each subscription's limits in **Settings** → **Usage**.
-- Search bots, tasks, messages, files and routines with `⌘ K`, and get desktop notifications with **Quiet hours**.
+- Search bots, tasks, messages and files with `⌘ K`, and get desktop notifications with **Quiet hours**.
 - Join the iPhone app, still in development, to a machine with a code from **Settings** → **Machines**.
 - Run the same interface from a checkout on macOS, or in a browser through the web preview host.
 
