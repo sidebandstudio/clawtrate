@@ -58,7 +58,7 @@ import {
   KNOWN_AGENTS,
   NOT_OFFERED_LINE,
 } from "../src/wire/frames.ts";
-import { recordPath, testRecord } from "./helpers.ts";
+import { BEFORE_MADE_HOME, recordPath, testRecord } from "./helpers.ts";
 import { manualClock } from "./socket.ts";
 
 const commit = (record: EngineRecord, kind: string, payload: Payload) =>
@@ -479,6 +479,7 @@ describe("migration 35", () => {
         VALUES ('u2', 'w', 't1', 'action', 'running', 'Read', '{}', 1);
       INSERT INTO requests (turn_id, id, task_id, kind, prompt, options_json, status, created_at)
         VALUES ('u2', 'q', 't1', 'question', 'Which?', '[]', 'open', 1);
+      ${BEFORE_MADE_HOME}
       UPDATE meta SET value = '34' WHERE key = 'schema_version';
     `);
     const before = db.prepare("SELECT * FROM turns ORDER BY id").all();
