@@ -768,6 +768,10 @@ export interface SubscriptionLimits {
 /** The longest name a subscription takes, one line. */
 export const SUBSCRIPTION_NAME_MAX_CHARS = 60;
 
+/** Why `subscription.rename` with `was` is refused: its name is no longer the one the screen read. */
+export const renamedMeanwhile = (name: string): string =>
+  `It was renamed to ${name} in the meantime.`;
+
 /**
  * A subscription's own sign-in, as its program's last finished look of it found it: a default
  * one's from its agent's looks, a named one's from looks on its own home, never another's. `state`

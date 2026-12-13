@@ -114,9 +114,6 @@ export function menuAt(before: string, chosen: boolean): MenuAt | null {
   return { trigger, query: found[3]!, start };
 }
 
-/** The most rows a menu shows at once. */
-export const MAX_SHOWN = 50;
-
 /**
  * Whether a row matches what was typed after the trigger: by what it shows or inserts. A thread
  * only by its title: its link holds a session key no one sees. A file only by its name.

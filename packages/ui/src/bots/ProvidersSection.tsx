@@ -70,6 +70,8 @@ export function useProvidersSection({
   const [shown, setShown] = useState<string | null>(initialShown);
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState("");
+  // The name the edit box opened on: a rename is refused once it isn't the name any more.
+  const [was, setWas] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
@@ -305,11 +307,17 @@ export function useProvidersSection({
     const rename = async () => {
       if (problem !== null) return;
       setBusy(true);
+      setError(null);
       try {
-        await bridge.invoke({ type: "setAccountLabel", profileId: account.id, label: name.trim() });
+        const stamp = await screenStamp(bridge, accounts.readOn ?? shownStamp(connection));
+        const label = name.trim();
+        await bridge.invoke({ type: "setAccountLabel", profileId: account.id, label, stamp, was });
         setEditing(false);
-      } catch {
-        // The engine's sentence is not shown: the field stays open with what was typed.
+      } catch (failure) {
+        // The field stays open with what was typed; Done again renames over the name it has now.
+        const now = bridge.getState().accounts.accounts.find((each) => each.id === account.id);
+        setWas(now?.label ?? was);
+        failed(failure);
       } finally {
         setBusy(false);
       }
@@ -412,6 +420,7 @@ export function useProvidersSection({
             disabled={!admin}
             onClick={() => {
               setName(account.label ?? "");
+              setWas(account.label ?? "");
               setError(null);
               setEditing(true);
             }}
@@ -450,7 +459,7 @@ export function useProvidersSection({
           </dl>
         )}
         {(error ?? refused[account.id]) && (
-          // Only a race reaches here: the engine's sentence, grey.
+          // Only a race or a refused name reaches here: the engine's sentence, grey.
           <p className="b-hint" id="b-subscription-error" role="alert">
             {error ?? refused[account.id]}
           </p>

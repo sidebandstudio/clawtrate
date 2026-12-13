@@ -944,7 +944,52 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page8.getByRole("button", { name: "Done" }).click();
       await expect(page8.getByRole("textbox", { name: "Name" })).toHaveCount(0);
       expect(await commands(page)).toEqual([
-        { type: "setAccountLabel", profileId: "claude:work", label: "Studio" },
+        {
+          type: "setAccountLabel",
+          profileId: "claude:work",
+          label: "Studio",
+          stamp: expect.objectContaining({ target: expect.any(Number) }),
+          was: "Work",
+        },
+      ]);
+    });
+
+    test("a rename from before another device's is refused, and Done again keeps it", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page);
+      await settings.locator('[data-account="claude:work"]').click();
+      const page8 = settings.getByTestId("subscription");
+      await page8.locator('[data-bs="rename"]').click();
+      const field = page8.getByRole("textbox", { name: "Name" });
+      await field.fill("Attic");
+      // Another device renames it while the box is open.
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.map((each) =>
+              each.id === "claude:work" ? { ...each, label: "Garden" } : each,
+            ),
+          },
+        }));
+      });
+      const refusal = "It was renamed to Garden in the meantime.";
+      await refuseCommands(page, refusal);
+      await page8.getByRole("button", { name: "Done" }).click();
+      await expectGreyRefusal(page8, refusal);
+      await expect(field).toHaveValue("Attic");
+      await picture(page, `providers-rename-refused-dark-${size.name}.png`);
+
+      await keepCommands(page);
+      await page8.getByRole("button", { name: "Done" }).click();
+      await expect(field).toHaveCount(0);
+      expect(await commands(page)).toEqual([
+        expect.objectContaining({ label: "Attic", was: "Garden" }),
       ]);
     });
 
