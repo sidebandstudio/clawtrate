@@ -343,11 +343,15 @@ export class AcpSession implements AgentSession {
         return { kind: "no_answer", step: error.step, message };
       return { kind: "model_refused", message };
     }
-    // A later setting can change an earlier one, as an effort can reset the model.
+    // A later setting can change an earlier one, as an effort can reset the model; and a value
+    // in force can stop being offered. Each must be in force and still listed.
     for (const [name, value] of wanted) {
-      const current = this.#settings[name]?.current;
-      if (value !== undefined && current !== value)
-        return { kind: "model_refused", message: this.#unconfirmed(name, value, current) };
+      if (value === undefined) continue;
+      const setting = this.#settings[name];
+      if (setting?.current !== value)
+        return { kind: "model_refused", message: this.#unconfirmed(name, value, setting?.current) };
+      if (!setting.values.includes(value))
+        return { kind: "model_refused", message: this.#unlisted(name, value) };
     }
     return undefined;
   }
@@ -362,8 +366,7 @@ export class AcpSession implements AgentSession {
     if (!setting) throw new Error(`${agent} offers no ${name} to set`);
     if (setting.route === "model-list")
       throw new Error(`${agent} cannot confirm a ${name} chosen through its model list`);
-    if (!setting.values.includes(value))
-      throw new Error(`${agent} does not list the ${name} "${value}"`);
+    if (!setting.values.includes(value)) throw new Error(this.#unlisted(name, value));
     const { method, params } = settingRequest(this.#sessionId!, setting.route.configId, value);
     const updatesBefore = this.#configUpdates;
     const answer = await this.#rpc.request<SessionSetup | null>(method, params);
@@ -375,6 +378,10 @@ export class AcpSession implements AgentSession {
       this.#settings = readSettings(answer);
     const current = this.#settings[name]?.current;
     if (current !== value) throw new Error(this.#unconfirmed(name, value, current));
+  }
+
+  #unlisted(name: SettingName, value: string): string {
+    return `${this.#agent.name} does not list the ${name} "${value}"`;
   }
 
   #unconfirmed(name: SettingName, value: string, current: string | undefined): string {

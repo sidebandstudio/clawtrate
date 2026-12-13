@@ -450,6 +450,22 @@ describe("a setting taken only when the agent confirms it", () => {
     expect(acp.sentOf("session/set_config_option")).toEqual([]);
   });
 
+  it("is refused when the model in force is no longer one the agent lists", async () => {
+    const listsOnlyLarge = CONFIG.map((option) =>
+      option.id === "model"
+        ? { ...option, options: [{ value: "local/large", name: "Large" }] }
+        : option,
+    );
+    const acp = new ScriptedAcp().on("session/new", (call) =>
+      call.answer({ sessionId: SESSION, configOptions: listsOnlyLarge }),
+    );
+    expect(await refused(acp, choose("local/small"))).toEqual({
+      kind: "model_refused",
+      message: 'OpenCode does not list the model "local/small"',
+    });
+    expect(acp.sentOf("session/set_config_option")).toEqual([]);
+  });
+
   it("takes an update that overtook the answer over the answer", async () => {
     const acp = new ScriptedAcp();
     acp.on("session/set_config_option", (call) => {
@@ -656,6 +672,22 @@ describe("a turn that cannot finish", () => {
       outcome: "failed",
       failure: { kind: "not_signed_in" },
     });
+  });
+
+  it("fails with the provider's own words when the agent refuses untyped, and tries nothing else", async () => {
+    const { session, heard, acp } = await open();
+    await session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    (await acp.next("session/prompt")).fail(-32603, "Provider said 403: this model is not enabled");
+    expect(await heard.ended("t1")).toEqual({
+      type: "turn_ended",
+      turnId: "t1",
+      outcome: "failed",
+      failure: { kind: "other", message: "Provider said 403: this model is not enabled" },
+    });
+    await flush();
+    expect(acp.sentOf("session/prompt")).toHaveLength(1);
+    expect(acp.sent.filter((frame) => String(frame.method).startsWith("session/set"))).toEqual([]);
+    expect(heard.of("limits")).toEqual([]);
   });
 
   it("fails when the agent refuses to go on", async () => {
