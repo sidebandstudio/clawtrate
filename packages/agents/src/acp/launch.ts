@@ -40,6 +40,12 @@ export interface AcpAgent {
     env: Readonly<Record<string, string>>,
     host: LaunchHost,
   ) => string | undefined;
+  /**
+   * The program's major versions this adapter was proven on, as the program reports its version
+   * in its handshake; a program reporting another, or none it can read, is not run. Not given:
+   * any version runs.
+   */
+  readonly majors?: readonly number[];
   /** The agent's own form of a question, read into questions; undefined for any other form. */
   readonly questionForm?: (request: unknown) => QuestionForm | undefined;
 }

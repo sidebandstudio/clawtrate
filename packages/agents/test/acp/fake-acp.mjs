@@ -20,7 +20,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (method === "initialize") {
     send({
       id,
-      result: { protocolVersion: 1, agentCapabilities: { loadSession: true }, authMethods: [] },
+      result: {
+        protocolVersion: 1,
+        agentCapabilities: { loadSession: true },
+        agentInfo: { name: "fake", version: "1.0.0" },
+        authMethods: [],
+      },
     });
   } else if (method === "session/new") {
     // Its one model, as a setting, and whether the binding of every model call reached it.

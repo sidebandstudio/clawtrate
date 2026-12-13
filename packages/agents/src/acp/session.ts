@@ -36,7 +36,9 @@ import {
   ACP_ERRORS,
   ACP_VERSIONS,
   isRecord,
+  majorOf,
   negotiatedVersion,
+  UnsupportedVersionError,
   text,
   type AgentCapabilitiesV1,
   type InitializeResult,
@@ -195,6 +197,22 @@ export class AcpSession implements AgentSession {
       );
     }
     this.#capabilities = isRecord(init.agentCapabilities) ? init.agentCapabilities : {};
+    this.#checkVersion(init);
+  }
+
+  /** Refuses a program whose reported version this adapter was not proven on, before any context. */
+  #checkVersion(init: InitializeResult) {
+    const { majors, name } = this.#agent;
+    if (majors === undefined) return;
+    const version = isRecord(init.agentInfo) ? text(init.agentInfo.version) : undefined;
+    const major = version === undefined ? undefined : majorOf(version);
+    if (major !== undefined && majors.includes(major)) return;
+    const proven = majors.map((each) => `${each}.x`).join(" or ");
+    const said = version === undefined ? "no version it can be read by" : `version ${version}`;
+    throw new UnsupportedVersionError(
+      `${name} reports ${said}; only ${name} ${proven} is supported here, so nothing was sent to it`,
+      version,
+    );
   }
 
   /**
@@ -703,7 +721,7 @@ export class AcpSession implements AgentSession {
 
   /** An error for the caller, without a secret. A missed deadline keeps its kind and step. */
   #error(error: unknown): Error {
-    if (error instanceof AcpNoAnswerError) return error;
+    if (error instanceof AcpNoAnswerError || error instanceof UnsupportedVersionError) return error;
     const message = error instanceof Error ? error.message : String(error);
     return new Error(this.#secrets.text(message));
   }

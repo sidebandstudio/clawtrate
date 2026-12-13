@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import type { OpenSessionInput, ProgramLaunch, TurnEndedEvent } from "../../src/index.ts";
 import { AcpAdapter } from "../../src/acp/adapter.ts";
+import { UnsupportedVersionError } from "../../src/acp/protocol.ts";
 import {
   OPENCODE,
   OPENCODE_AGENTS,
@@ -320,5 +321,48 @@ describe("the model a process is held to", () => {
     await heard.ended("t2");
     expect(acp.sentOf(SET_OPTION)).toEqual([]);
     expect(acp.sentOf("session/prompt")).toHaveLength(1);
+  });
+});
+
+describe("the program's reported version", () => {
+  const reporting = (version: unknown) =>
+    new ScriptedAcp().on("initialize", (call) =>
+      call.answer({
+        protocolVersion: 1,
+        agentCapabilities: OPENCODE_CAPABILITIES,
+        ...(version === undefined ? {} : { agentInfo: { name: "OpenCode", version } }),
+      }),
+    );
+
+  it("lets OpenCode 1.x run", async () => {
+    const { session, heard, acp } = await open({}, reporting("1.19.6"));
+    acp.on("session/prompt", (call) => call.answer({ stopReason: "end_turn" }));
+    await session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
+  });
+
+  it.each([
+    ["2.0.1", "OpenCode reports version 2.0.1; only OpenCode 1.x is supported here"],
+    ["v2.1.0", "OpenCode reports version v2.1.0; only OpenCode 1.x is supported here"],
+    ["dev", "OpenCode reports version dev; only OpenCode 1.x is supported here"],
+    [undefined, "OpenCode reports no version it can be read by; only OpenCode 1.x is supported"],
+  ])("keeps out one reporting %s, before any conversation, tool or word", async (version, said) => {
+    const acp = reporting(version);
+    const refused = await open(
+      { toolServer: { url: "http://127.0.0.1:1/mcp", bearerToken: "tok" }, instructions: "Hi" },
+      acp,
+    ).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(UnsupportedVersionError);
+    expect((refused as Error).message).toContain(said);
+    expect(acp.sent.map((frame) => frame.method)).toEqual(["initialize"]);
+    expect(acp.stops).toBe(1);
+  });
+
+  it("tells a check that could not be made from a refused version", async () => {
+    const acp = new ScriptedAcp().on("initialize", (call) => call.fail(-32603, "crashed"));
+    const failed = await open({}, acp).catch((error: unknown) => error);
+    expect(failed).not.toBeInstanceOf(UnsupportedVersionError);
+    expect((failed as Error).message).toContain("crashed");
+    expect(acp.sent.map((frame) => frame.method)).toEqual(["initialize"]);
   });
 });

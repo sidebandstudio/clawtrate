@@ -179,6 +179,8 @@ export const OPENCODE: AcpAgent = {
   program: "opencode",
   args: ["acp"],
   canResumeAfterRestart: true,
+  // The binding and everything else here were proven on OpenCode 1.x; 2.x shares its name.
+  majors: [1],
   bind: openCodeBinding,
   bindingOverride: openCodeOverride,
   questionForm: openCodeQuestions,

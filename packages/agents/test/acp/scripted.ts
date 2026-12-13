@@ -86,7 +86,7 @@ export class ScriptedAcp {
       call.answer({
         protocolVersion: 1,
         agentCapabilities: capabilities,
-        agentInfo: { name: "Scripted", version: "0" },
+        agentInfo: { name: "Scripted", version: "1.19.6" },
         authMethods: [],
       }),
     );
