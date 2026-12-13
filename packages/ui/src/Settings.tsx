@@ -62,6 +62,12 @@ function useNarrow(): boolean {
   return useSyncExternalStore(onNarrowChange, isNarrow, () => false);
 }
 
+/** The Close on screen: Settings has two, one of them hidden at each width. */
+const visibleClose = (dialog: HTMLElement | null | undefined) =>
+  [...(dialog?.querySelectorAll<HTMLElement>(".settings-close") ?? [])].find(
+    (each) => each.getClientRects().length > 0,
+  );
+
 /** The connection's state, as the Gateway pane names it. */
 export function gatewayState(connection: ConnectionState): string {
   switch (connection.status) {
@@ -465,9 +471,12 @@ export function Settings({
   // update that swaps a subscription's page and the list (the subscription removed, or read in late)
   // takes that heading away and leaves the keyboard nowhere: it goes to the new heading, once.
   const headingHeld = useRef<HTMLElement | null>(null);
+  // Whatever last took the keyboard in Settings, for the fallback below.
+  const heldLast = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const dialog = dialogRef.current;
     const took = (target: EventTarget | null) => {
+      heldLast.current = target instanceof HTMLElement ? target : null;
       headingHeld.current =
         target instanceof HTMLElement && target.id === "b-section-title" ? target : null;
     };
@@ -495,22 +504,24 @@ export function Settings({
         ? dialog?.querySelector<HTMLElement>("#b-section-title")
         : null;
     if (opened) return void opened.focus();
-    const close = [...(dialog?.querySelectorAll<HTMLElement>(".settings-close") ?? [])].find(
-      (each) => each.getClientRects().length > 0,
-    );
-    close?.focus();
+    visibleClose(dialog)?.focus();
     // On open only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // An action that replaces its own button drops focus out of the dialog. Put it on the action that took
-  // its place, or on Close, so focus and Escape stay in the dialog.
+  // An action that replaces its own button, or a row removed while it had the keyboard, leaves the
+  // keyboard on the page. Put it on the action that took its place, or on the Close on screen, so
+  // focus and Escape stay in the dialog. Only then: a control still there, another dialog or an
+  // overlay keeps the keyboard, and so does the page when the person put it there.
   useEffect(() => {
     const dialog = dialogRef.current;
-    if (!dialog || dialog.contains(document.activeElement)) return;
+    const was = heldLast.current;
+    const at = document.activeElement;
+    if (!dialog || !was || (at !== null && at !== document.body)) return;
+    if (was.isConnected && was.getClientRects().length > 0) return;
+    heldLast.current = null;
     (
-      dialog.querySelector<HTMLElement>(".settings-actions .button") ??
-      dialog.querySelector<HTMLElement>(".settings-close")
+      dialog.querySelector<HTMLElement>(".settings-actions .button") ?? visibleClose(dialog)
     )?.focus();
   });
 
