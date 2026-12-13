@@ -72,12 +72,17 @@ function mount(away: boolean, first: EngineAgent, strict = false) {
   let hello = 1;
   const answers: ((answer: AgentSignInStart) => void)[] = [];
   const calls: string[] = [];
+  /** Stops held until the test lets each go, while `holding`. */
+  let holding = false;
+  const stops: (() => void)[] = [];
   bridge = {
     getState: () => ({ engineAgents: [latest] }),
     invoke: (command: { type: string }) => {
       calls.push(command.type);
       if (command.type === "signInAgent")
         return new Promise<AgentSignInStart>((resolve) => answers.push(resolve));
+      if (command.type === "stopAgentSignIn" && holding)
+        return new Promise<undefined>((resolve) => stops.push(() => resolve(undefined)));
       return Promise.resolve(undefined);
     },
   } as unknown as ClawtrateBridge;
@@ -109,6 +114,23 @@ function mount(away: boolean, first: EngineAgent, strict = false) {
     /** A row the host has, before the page is given it (snapshots coalesced). */
     hold(next: EngineAgent) {
       latest = next;
+    },
+    /** From now, each stop is held until `releaseStop`. */
+    holdStops() {
+      holding = true;
+    },
+    async releaseStop(index: number) {
+      await act(async () => stops[index]!());
+    },
+    /** The code shown, if any. */
+    codeShown() {
+      // The code as the step gives it to be drawn (`CommandText` stands in empty here).
+      const [code] = (
+        tree!.root as unknown as {
+          findAll(test: (node: Instance) => boolean): Instance[];
+        }
+      ).findAll((node) => typeof node.props.command === "string");
+      return code === undefined ? null : String(code.props.command);
     },
     async reconnect() {
       hello += 1;
@@ -157,14 +179,14 @@ afterEach(async () => {
 });
 
 /** A start's answer: on another computer, a device code; here, started. */
-const started = (away: boolean, id?: string): AgentSignInStart =>
+const started = (away: boolean, id?: string, code = "SYNTHETIC-CODE"): AgentSignInStart =>
   away
     ? {
         result: "started",
         ...(id === undefined ? {} : { id }),
         way: "device",
         url: "https://example.invalid/device",
-        code: "SYNTHETIC-CODE",
+        code,
         expiresAt: Date.now() + 120_000,
       }
     : { result: "started", ...(id === undefined ? {} : { id }) };
@@ -468,5 +490,82 @@ describe("a sign-in here, cancelled and started again (a constructed order)", ()
     expect(page.seen()).toEqual({ code: false, waiting: true, failed: false, retry: false });
     await page.give(row({ lastSignIn: "not-finished", lastSignInId: "attempt-2" }));
     expect(page.seen()).toEqual({ code: false, waiting: false, failed: true, retry: true });
+  });
+});
+
+describe("a new connection replaces the sign-in once, while the step is still here", () => {
+  const S = "signInAgent";
+  const X = "stopAgentSignIn";
+
+  for (const held of [false, true]) {
+    const original = held ? "a code already held" : "a start not yet answered";
+    it(`leaving before the stop is answered starts nothing more (${original})`, async () => {
+      const page = mount(true, row());
+      await page.open();
+      await page.press(W.signIn);
+      if (held) await page.answer(0, started(true, "attempt-1", "FIRST"));
+      page.holdStops();
+      await page.reconnect();
+      await page.leave();
+      await act(async () => {});
+      await page.releaseStop(0);
+      await act(async () => {});
+      expect(page.calls).toEqual([S, X]);
+    });
+
+    for (const first of [0, 1]) {
+      it(`two new connections, both stops held, stop ${first + 1} answered first: one replacement, for the latest (${original})`, async () => {
+        const page = mount(true, row());
+        pages.push(page);
+        await page.open();
+        await page.press(W.signIn);
+        if (held) await page.answer(0, started(true, "attempt-1", "FIRST"));
+        page.holdStops();
+        await page.reconnect();
+        await page.reconnect();
+        expect(page.codeShown()).toBe(null);
+        await page.releaseStop(first);
+        await page.releaseStop(1 - first);
+        await act(async () => {});
+        expect(page.calls).toEqual([S, X, X, S]);
+        // An unanswered original's answer, when it comes, does nothing.
+        if (!held) await page.answer(0, started(true, "attempt-1", "FIRST"));
+        await page.answer(1, started(true, "attempt-2", "LATEST"));
+        expect(page.codeShown()).toBe("LATEST");
+        expect(page.calls).toEqual([S, X, X, S]);
+      });
+    }
+  }
+
+  it("a press while the stop is held is the only start; the replacement sends nothing", async () => {
+    const page = mount(true, row());
+    pages.push(page);
+    await page.open();
+    await page.press(W.signIn);
+    await page.answer(0, started(true, "attempt-1", "FIRST"));
+    page.holdStops();
+    await page.reconnect();
+    // The old code is gone and Sign in works again.
+    expect(page.codeShown()).toBe(null);
+    expect(page.disabled(W.signIn)).toBe(false);
+    await page.press(W.signIn);
+    await page.releaseStop(0);
+    await act(async () => {});
+    expect(page.calls).toEqual([S, X, S]);
+    await page.answer(1, started(true, "attempt-2", "PRESSED"));
+    expect(page.codeShown()).toBe("PRESSED");
+  });
+
+  it("the ordinary replacement on a connection that is still the current one: a stop, then one start", async () => {
+    const page = mount(true, row());
+    pages.push(page);
+    await page.open();
+    await page.press(W.signIn);
+    await page.answer(0, started(true, "attempt-1", "FIRST"));
+    await page.reconnect();
+    await act(async () => {});
+    expect(page.calls).toEqual([S, X, S]);
+    await page.answer(1, started(true, "attempt-2", "SECOND"));
+    expect(page.codeShown()).toBe("SECOND");
   });
 });

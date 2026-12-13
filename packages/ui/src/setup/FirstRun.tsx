@@ -197,6 +197,8 @@ function AwaySignIn({
    * until it is, a second press in the same frame included.
    */
   const pending = useRef<number | null>(null);
+  /** A sign-in being replaced after a new connection: the hello it is replaced for, until it is. */
+  const replacing = useRef<number | null>(null);
   const [starting, setStarting] = useState(false);
   /** This step's sign-in has ended there: leaving stops nothing. */
   const [over, setOver] = useState(false);
@@ -216,6 +218,7 @@ function AwaySignIn({
   };
   const start = (open: boolean) => {
     if (pending.current !== null) return;
+    replacing.current = null;
     pending.current = hello;
     setStarting(true);
     setOver(false);
@@ -279,15 +282,23 @@ function AwaySignIn({
     start(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- on a press only
   }, [pressed]);
-  // A reconnect: the sign-in held, or asked and not answered, on the connection before is stopped
-  // and another started, whose page opens on a press; the answer of the one before, when it
-  // comes, does nothing.
+  // A reconnect: the sign-in held, asked and not answered, or being replaced, on the connection
+  // before is stopped and, once that is done, another started, whose page opens on a press. The
+  // answer of the one before does nothing; its code goes at once. The new one is started only while
+  // the step is still here and nothing since (leaving, another welcome, a press) has taken its place.
   useEffect(() => {
-    const before = held?.hello ?? pending.current;
+    const before = held?.hello ?? pending.current ?? replacing.current;
     if (before === null || before === hello) return;
-    tries.current += 1;
+    const mine = ++tries.current;
     pending.current = null;
-    void stop().then(() => start(false));
+    replacing.current = hello;
+    setStarting(false);
+    drop();
+    void stop().then(() => {
+      if (!shown.current || tries.current !== mine) return;
+      replacing.current = null;
+      start(false);
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- on a new connection only
   }, [hello]);
   // Past its time the code is gone: the engine ends its sign-in too.
