@@ -1049,15 +1049,6 @@ export function Chat({
     if (ready && !obscured) onRead(task);
   }, [ready, task, onRead, obscured]);
   useGatewayRead(state.connection, task, ready && !obscured, send);
-  const actions = useMessageActions({
-    taskKey: task.key,
-    transcript,
-    botName: bot.name,
-    writes,
-    connection: state.connection,
-    opened,
-    covered,
-  });
   const cards = useActionCards(
     task.key,
     transcript,
@@ -1144,6 +1135,18 @@ export function Chat({
       : null;
   const answering = answerMode?.active && !extras && !filesAttached ? answerMode.card : null;
   const previewId = answering?.id ?? draft;
+  // The answer bar or Answer takes the reply bar's place: a reply would go unseen, or as the answer.
+  const replies = !previewId && !(answerMode && !extras && !filesAttached);
+  const actions = useMessageActions({
+    taskKey: task.key,
+    transcript,
+    botName: bot.name,
+    writes,
+    connection: state.connection,
+    opened,
+    covered,
+    replies,
+  });
   const targetId = previewId ?? answerMode?.card.id;
   const sendingAnswer = useSyncExternalStore(
     targetId ? questions.subscribe : drafts.subscribe,
@@ -1169,6 +1172,7 @@ export function Chat({
     connection: state.connection,
     opened,
     replying: actions.replying,
+    replies,
     onEdited: (quote) => {
       if (quote) actions.env?.reply(quote);
       setFocusAt((count) => count + 1);

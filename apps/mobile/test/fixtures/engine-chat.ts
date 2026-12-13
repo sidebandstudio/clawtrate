@@ -8,6 +8,7 @@
 import { randomUUID } from "node:crypto";
 import {
   AttachmentStore,
+  createStore,
   validateAttachmentMeta,
   type Bot,
   type BridgeCommand,
@@ -295,6 +296,7 @@ export async function engineChat(
         drafts: createDrafts(memoryStorage(), me.client.store),
         questions: createQuestionDrafts(me.client.store),
         attached: createAttached(files, { read: async () => "", remove: () => {} }),
+        threadReads: createStore<readonly string[]>([]),
         ...extra,
       }) as unknown as Runtime,
     sent: (kind) =>

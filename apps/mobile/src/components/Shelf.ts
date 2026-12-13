@@ -37,6 +37,8 @@ export const SHELF_WORDS = {
   notEmpty: "The field already has something in it. Send or clear it, then Edit.",
   /** Edit couldn't copy the message's files to the app's own: it stays as it was. */
   notCopied: "Its files couldn't be copied here to edit, so the message stays as it was.",
+  /** Edit of a reply while a question holds the field, which would hide what it answers. */
+  questionOpen: "A question is open. Answer it, then Edit this reply.",
 } as const;
 
 export type Shelf = {
@@ -55,6 +57,8 @@ export function useShelf(chat: {
   opened: GatewayStamp;
   /** The reply chosen in the composer: with one, the field isn't empty. */
   replying: ReplyTarget | null;
+  /** The composer can show a reply's parent: Edit puts a reply back only then. */
+  replies: boolean;
   /** Edit put a message back: its reply, if it had one; the focus goes to the field. */
   onEdited: (quote: ReplyTarget | null) => void;
 }): Shelf {
@@ -103,6 +107,8 @@ export function useShelf(chat: {
     if (!empty) return note(messageId, SHELF_WORDS.notEmpty);
     const replyToId = now.transcript?.outbox.find((each) => each.id === messageId)?.replyToId;
     const pressed = drafts.pressed(messageId);
+    if ((replyToId || pressed?.quote) && !now.replies)
+      return note(messageId, SHELF_WORDS.questionOpen);
     // Ready before the message is taken back: its files, copied to the app's own, so a copy that
     // fails leaves the message with them.
     // On the engine only a message without files offers Edit (outbox.ts).

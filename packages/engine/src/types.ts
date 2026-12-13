@@ -105,6 +105,11 @@ export interface StateView
   /** The receipt kept for the command `commandId`, if one came. */
   receipt(commandId: string): Pick<Receipt, "kind" | "status" | "made"> | undefined;
   /**
+   * The ids an accepted `task.start` made, `[task, message, first turn]`, for the message it sent:
+   * the one record of a started task's brief from before handoffs were kept.
+   */
+  startOf(messageId: string): readonly string[] | undefined;
+  /**
    * Whether a client sent the message with `message.send`: what the person wrote, never a
    * bot's, a check-in's, an import's or the first message of a task a bot started.
    */
