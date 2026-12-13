@@ -5,7 +5,7 @@
 // open, and its pin only inside its link.
 
 import type { ConnectionState, HostInfo, PhoneWifiCode } from "@clawtrate/core";
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "./bridge.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
 import { ChevronIcon } from "./icons.tsx";
@@ -122,45 +122,44 @@ export const joinedWith = (
     : null;
 
 /**
- * Whose a sheet's code is: the engine that made it, the connection, the grant, and the machine
- * named for it. Another of any of them is another owner.
+ * Whose a phone's code sheet is (F-506): the engine verified, the address and the connection to it,
+ * the manage grant, and the machine. The part of the page that makes codes is keyed on it, so a
+ * change of any of them closes the whole sheet, its question and any code still being made; a
+ * fresh press makes a fresh one.
  */
-export const sheetOwner = (connection: ConnectionState, machine: string) =>
-  JSON.stringify([connection.gatewayId, connection.hello, connection.canAdmin, machine]);
+export const phoneSheetKey = (connection: ConnectionState, machine: string) =>
+  JSON.stringify([
+    connection.gatewayId,
+    connection.target,
+    connection.hello,
+    connection.canAdmin,
+    machine,
+  ]);
 
 /**
  * The phone that joined with the code on a sheet (F-506): named by the engine's notice for that
  * code, then kept by the phone's id through notices for other codes, which name only the newest
- * phone. Only a notice that came after the code was on the sheet counts: the one already there when
- * the sheet, its code or its owner began (a phone that joined before, or with this code before
- * another connection) never claims it. Held while the sheet is open, and only the code's id, the
- * phone's id and name, and which notice was already there: never the code. Another code, another
- * owner or a closed sheet (it unmounts) let it go.
+ * phone. Held while the sheet is open, and only the code's id with the phone's id and name: never
+ * the code. Another code, or a closed sheet (it unmounts), lets it go.
  */
 export function useJoinedPhone(
   joined: ConnectionState["joined"],
   codeId: string | undefined,
-  owner: string,
 ): JoinedPhone | null {
-  const notice = joined === undefined ? null : JSON.stringify(joined);
-  const [kept, setKept] = useState<{
-    codeId: string | undefined;
-    owner: string;
-    /** The notice there when this code and owner began. */
-    before: string | null;
-    phone: JoinedPhone | null;
-  }>(() => ({ codeId, owner, before: notice, phone: null }));
-  let next = kept;
-  if (kept.codeId !== codeId || kept.owner !== owner)
-    next = { codeId, owner, before: notice, phone: null };
-  const fresh = notice === next.before ? null : joinedWith(joined, codeId);
+  const [kept, setKept] = useState<{ codeId: string; phone: JoinedPhone } | null>(null);
+  const now = joinedWith(joined, codeId);
+  const held = kept !== null && kept.codeId === codeId ? kept.phone : null;
+  const phone = now ?? held;
   if (
-    fresh !== null &&
-    (fresh.deviceId !== next.phone?.deviceId || fresh.name !== next.phone?.name)
+    codeId !== undefined &&
+    (phone === null
+      ? kept !== null
+      : kept?.codeId !== codeId ||
+        kept.phone.deviceId !== phone.deviceId ||
+        kept.phone.name !== phone.name)
   )
-    next = { ...next, phone: fresh };
-  if (next !== kept) setKept(next);
-  return next.phone;
+    setKept(phone === null ? null : { codeId, phone });
+  return phone;
 }
 
 /** Asks the host for a code for the Wi-Fi: the sheet's screen for its answer, never a rejection. */
@@ -331,6 +330,14 @@ export function ThisMacPhoneSheet({
       setScreen(next);
     });
   };
+  // Whether this sheet is still the one open, for an answer that comes after it closed.
+  const open = useRef(true);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
   const [address, setAddress] = useState<"busy" | "failed" | null>(null);
   /** A code for the secure address the person typed; the sheet stays on the Wi-Fi while it is made. */
   const askAddress = (text: string) => {
@@ -363,7 +370,6 @@ export function ThisMacPhoneSheet({
   const joined = useJoinedPhone(
     connection.joined,
     screen.kind === "made" ? screen.code.codeId : undefined,
-    sheetOwner(connection, machineName(connection)),
   );
   return (
     <Dialog
@@ -388,7 +394,8 @@ export function ThisMacPhoneSheet({
           onRemove={(phone) =>
             bridge.invoke({ type: "phoneRemove", deviceId: phone.deviceId }).then(
               (answer) => {
-                if (answer.kind === "removed") onClose();
+                // Only this sheet, while it is open: never one opened since.
+                if (answer.kind === "removed" && open.current) onClose();
                 return answer.kind;
               },
               () => "failed" as const,

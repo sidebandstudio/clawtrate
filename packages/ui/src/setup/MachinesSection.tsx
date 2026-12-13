@@ -16,7 +16,7 @@ import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { PhoneCodeSheet, PHONE_SHEET_WORDS, type ShownPhoneCode } from "../PhoneCodeSheet.tsx";
 import {
-  sheetOwner,
+  phoneSheetKey,
   ThisMacPhoneCards,
   ThisMacSharing,
   useJoinedPhone,
@@ -413,7 +413,7 @@ function MachinePhone({ name }: { name: string }) {
     setAsking(false);
     setCode(null);
   };
-  const joined = useJoinedPhone(connection.joined, code?.codeId, sheetOwner(connection, name));
+  const joined = useJoinedPhone(connection.joined, code?.codeId);
   return (
     <MachinePhoneRow name={name} stop={stop} asking={asking} busy={busy} onPress={press}>
       {code && (
@@ -430,15 +430,17 @@ function MachinePhone({ name }: { name: string }) {
             making={asking}
             // The code stays on screen while the new one is made.
             onNewCode={() => make(false)}
-            onRemove={(phone) =>
-              bridge.invoke({ type: "machinePhoneRemove", deviceId: phone.deviceId }).then(
+            onRemove={(phone) => {
+              // Its answer closes only the sheet it was pressed on: not one opened since.
+              const sheet = asked.current;
+              return bridge.invoke({ type: "machinePhoneRemove", deviceId: phone.deviceId }).then(
                 (answer) => {
-                  if (answer.kind === "removed") close();
+                  if (answer.kind === "removed" && sheet === asked.current) close();
                   return answer.kind;
                 },
                 () => "failed" as const,
-              )
-            }
+              );
+            }}
             onClose={close}
           />
         </Dialog>
@@ -521,11 +523,14 @@ export function MachinePage({
           ) : machine.kind === "here" && wifiOffered(bridge.info, connection) ? (
             // This Mac's own engine: a code for the same Wi-Fi, then Sharing under it.
             <>
-              <ThisMacPhoneCards connection={connection} />
+              <ThisMacPhoneCards
+                key={phoneSheetKey(connection, machine.name)}
+                connection={connection}
+              />
               <ThisMacSharing connection={connection} />
             </>
           ) : machine.kind === "ssh" ? (
-            <MachinePhone name={machine.name} />
+            <MachinePhone key={phoneSheetKey(connection, machine.name)} name={machine.name} />
           ) : (
             <div className="facts settings-card">
               <NotYetRow />

@@ -3,8 +3,11 @@
 // sheet's code, another phone B joining with its own code, even with the same name, leaves the
 // sheet on A, with Remove and none of the spent code's QR, Copy or Make a new code; Cancel in
 // Remove's question sends nothing, and Remove removes A alone, once. A phone that joined with an
-// earlier code never claims the sheet, and a closed sheet or another connection lets A go. Every
-// name, id and code is made up.
+// earlier code never claims the sheet, and a closed sheet lets A go. A new hello, another engine,
+// address, manage grant or machine closes the whole sheet and Remove's question, sends nothing, and
+// a code or a Remove answered after it touches nothing; a fresh press works as ever. On the same
+// connection, a Remove that failed or was answered after its sheet closed never reaches the next
+// sheet. Every name, id and code is made up.
 import { test, type Locator, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
@@ -38,35 +41,59 @@ const USES = [
 type Use = (typeof USES)[number];
 
 /**
- * The app with each code the use's engine makes numbered `code-1`, `code-2`…, and its phone
- * removals answered here and kept, by device id. Settings opens on the machine's page.
+ * The app with each code the use's engine makes numbered `code-1`, `code-2`…, counted in `asked`,
+ * the next one's answer held while `holdCode` is set until `releaseCode()`; its phone removals
+ * answered here (`removeAnswer`, else removed) and kept, by device id, the next one's answer held
+ * while `holdRemove` is set until `releaseRemove()`. Settings opens on the machine's page.
  */
 async function open(page: Page, use: Use) {
   await openFixture(page, use.query);
   await page.evaluate(
     ({ make, remove, machine }) => {
-      const w = window as unknown as { clawtrateFixture: Fixture; removed: string[] };
+      const w = window as unknown as {
+        clawtrateFixture: Fixture;
+        removed: string[];
+        asked: number;
+        holdCode?: boolean;
+        releaseCode?: () => void;
+        holdRemove?: boolean;
+        releaseRemove?: () => void;
+        removeAnswer?: string;
+      };
       const fixture = w.clawtrateFixture;
       w.removed = [];
+      w.asked = 0;
       let codes = 0;
       const invoke = fixture.invoke.bind(fixture);
       fixture.invoke = (command) => {
         if (command.type === remove) {
           w.removed.push(command.deviceId!);
-          return Promise.resolve({ kind: "removed" });
+          const answer = { kind: w.removeAnswer ?? "removed" };
+          if (!w.holdRemove) return Promise.resolve(answer);
+          w.holdRemove = false;
+          return new Promise((resolve) => {
+            w.releaseRemove = () => resolve(answer);
+          });
         }
         if (command.type === "machinesFound") return Promise.resolve([]);
         if (command.type !== make) return invoke(command);
+        w.asked++;
         const codeId = `code-${++codes}`;
-        if (make === "otherComputerPhoneCode")
-          return Promise.resolve({
-            kind: "made",
-            link: "clawtrate://pair?host=homelab.example.com&code=PICTURESONLYABCDEFGH",
-            expiresAtMs: Date.now() + 5 * 60_000,
-            host: "homelab.example.com",
-            codeId,
-          });
-        return invoke(command).then((answer) => ({ ...(answer as object), codeId }));
+        const answer =
+          make === "otherComputerPhoneCode"
+            ? Promise.resolve({
+                kind: "made",
+                link: "clawtrate://pair?host=homelab.example.com&code=PICTURESONLYABCDEFGH",
+                expiresAtMs: Date.now() + 5 * 60_000,
+                host: "homelab.example.com",
+                codeId,
+              })
+            : invoke(command).then((made) => ({ ...(made as object), codeId }));
+        if (!w.holdCode) return answer;
+        w.holdCode = false;
+        return new Promise((resolve) => {
+          w.releaseCode = () => void answer.then(resolve);
+        });
       };
       // A machine added over SSH, the app on it.
       if (machine === "ssh")
@@ -118,6 +145,84 @@ const joins = (page: Page, codeId: string, deviceId: string, name = "iPhone") =>
       })),
     { codeId, deviceId, name },
   );
+
+/**
+ * Each change after which the sheet's owner is another: a new hello from the same engine, another
+ * engine, another address, the manage grant taken away, another machine.
+ */
+const CHANGES = [
+  "new hello",
+  "another engine",
+  "another address",
+  "no manage grant",
+  "another machine",
+] as const;
+type Change = (typeof CHANGES)[number];
+
+/** The connection changed as `change` says; `back` undoes another engine or address. */
+const change = (page: Page, which: Change | "back", machine: Use["machine"]) =>
+  page.evaluate(
+    ({ which, machine }) => {
+      const w = window as unknown as {
+        clawtrateFixture: Fixture;
+        before?: ClawtrateState["connection"];
+      };
+      w.clawtrateFixture.setState((state) => {
+        const now = state.connection;
+        w.before ??= now;
+        const next: Partial<ClawtrateState["connection"]> =
+          which === "back"
+            ? { gatewayId: w.before.gatewayId, target: w.before.target }
+            : which === "new hello"
+              ? { hello: now.hello + 1 }
+              : which === "another engine"
+                ? { gatewayId: "engine-orchard" }
+                : which === "another address"
+                  ? { target: now.target + 1 }
+                  : which === "no manage grant"
+                    ? { canAdmin: false }
+                    : machine === "ssh"
+                      ? {
+                          machine: {
+                            ...now.machine!,
+                            kept: { ...now.machine!.kept!, name: "homelab-2" },
+                          },
+                        }
+                      : { computer: "studio" };
+        return { ...state, connection: { ...now, ...next } };
+      });
+    },
+    { which, machine },
+  );
+
+const asked = (page: Page) => page.evaluate(() => (window as unknown as { asked: number }).asked);
+
+/** Nothing of a code sheet on the page: no sheet, no question, no QR, Copy or Make a new code. */
+async function noSheet(page: Page, use: Use) {
+  await expect(page.getByTestId(use.sheet)).toHaveCount(0);
+  await expect(page.getByTestId("phone-remove")).toHaveCount(0);
+  await expect(page.getByRole("img", { name: "QR code of the setup code" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Copy code" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Make a new code" })).toHaveCount(0);
+  await expect(page.getByText("is connected")).toHaveCount(0);
+}
+
+/** The page's settings for the next removal's answer. */
+const removals = (page: Page, set: { holdRemove?: boolean; removeAnswer?: string }) =>
+  page.evaluate((set) => Object.assign(window, set), set);
+const releaseRemove = (page: Page) =>
+  page.evaluate(() => (window as unknown as { releaseRemove: () => void }).releaseRemove());
+/** What has focus, by its tag and its words. */
+const focused = (page: Page) =>
+  page.evaluate(() => {
+    const at = document.activeElement;
+    return at ? `${at.tagName}:${(at.textContent ?? "").trim().slice(0, 40)}` : null;
+  });
+/** Remove on the sheet, then Remove in its question. */
+async function removeConfirmed(page: Page, sheet: Locator) {
+  await sheet.getByRole("button", { name: "Remove" }).click();
+  await page.getByTestId("phone-remove").getByRole("button", { name: "Remove" }).click();
+}
 
 const removed = (page: Page) =>
   page.evaluate(() => (window as unknown as { removed: string[] }).removed);
@@ -194,21 +299,187 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(again.getByText("is connected")).toHaveCount(0);
       });
 
-      test("another connection lets the phone go, and it is not taken back", async ({ page }) => {
+      for (const which of CHANGES) {
+        test(`${which}: the whole sheet closes, and nothing is sent`, async ({ page }) => {
+          await open(page, use);
+          const sheet = await makeCode(page, use);
+          await joins(page, "code-1", "device-a");
+          await onPhone(sheet);
+          const codes = await asked(page);
+          await change(page, which, use.machine);
+          await noSheet(page, use);
+          expect(await removed(page)).toEqual([]);
+          expect(await asked(page)).toBe(codes);
+        });
+
+        test(`${which} with Remove's question open: it goes with the sheet, and nothing reaches the first phone`, async ({
+          page,
+        }) => {
+          await open(page, use);
+          const sheet = await makeCode(page, use);
+          await joins(page, "code-1", "device-a");
+          await onPhone(sheet);
+          await sheet.getByRole("button", { name: "Remove" }).click();
+          await expect(page.getByTestId("phone-remove")).toBeVisible();
+          await change(page, which, use.machine);
+          await noSheet(page, use);
+          expect(await removed(page)).toEqual([]);
+        });
+      }
+
+      test("a code asked for before a new hello opens nothing when its answer comes after", async ({
+        page,
+      }) => {
+        await open(page, use);
+        await page.evaluate(() => {
+          (window as unknown as { holdCode: boolean }).holdCode = true;
+        });
+        await page
+          .getByTestId(use.card)
+          .getByRole("button", { name: "Make a code", exact: true })
+          .click();
+        await expect.poll(() => asked(page)).toBe(1);
+        await change(page, "new hello", use.machine);
+        await page.evaluate(() => (window as unknown as { releaseCode: () => void }).releaseCode());
+        await page.waitForTimeout(200);
+        await noSheet(page, use);
+      });
+
+      test("after a new hello, a fresh press makes a fresh sheet, whose phone needs its own question", async ({
+        page,
+      }) => {
         await open(page, use);
         const sheet = await makeCode(page, use);
         await joins(page, "code-1", "device-a");
         await onPhone(sheet);
-        // A new hello: another connection to the engine. The notice for this code is still there.
-        await page.evaluate(() =>
-          (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.setState(
-            (state) => ({
-              ...state,
-              connection: { ...state.connection, hello: state.connection.hello + 1 },
-            }),
-          ),
-        );
-        await expect(sheet.getByText("is connected")).toHaveCount(0);
+        await change(page, "new hello", use.machine);
+        await noSheet(page, use);
+        const fresh = await makeCode(page, use);
+        await joins(page, "code-2", "device-c", "iPad");
+        await onPhone(fresh, "iPad");
+        await fresh.getByRole("button", { name: "Remove" }).click();
+        const ask = page.getByTestId("phone-remove");
+        await expect(ask.getByRole("heading", { name: "Remove iPad?" })).toBeVisible();
+        await ask.getByRole("button", { name: "Remove" }).click();
+        await expect(fresh).toHaveCount(0);
+        expect(await removed(page)).toEqual(["device-c"]);
+      });
+
+      test("a Remove answered after a new hello touches nothing on the new sheet", async ({
+        page,
+      }) => {
+        await open(page, use);
+        const sheet = await makeCode(page, use);
+        await joins(page, "code-1", "device-a");
+        await onPhone(sheet);
+        await removals(page, { holdRemove: true });
+        await removeConfirmed(page, sheet);
+        await expect.poll(() => removed(page)).toEqual(["device-a"]);
+        await change(page, "new hello", use.machine);
+        await noSheet(page, use);
+        const fresh = await makeCode(page, use);
+        const codes = await asked(page);
+        const at = await focused(page);
+        await releaseRemove(page);
+        await page.waitForTimeout(200);
+        // The new sheet as it was: open on its own code, with nothing of the old Remove.
+        await expect(fresh.getByRole("button", { name: "Copy code" })).toBeVisible();
+        await expect(fresh.getByTestId("phone-remove-failed")).toHaveCount(0);
+        expect(await focused(page)).toBe(at);
+        expect(await removed(page)).toEqual(["device-a"]);
+        expect(await asked(page)).toBe(codes);
+      });
+
+      test("on the same connection, a Remove that failed on a closed sheet does not carry into the next", async ({
+        page,
+      }) => {
+        await open(page, use);
+        const sheet = await makeCode(page, use);
+        await joins(page, "code-1", "device-a");
+        await onPhone(sheet);
+        await removals(page, { removeAnswer: "failed" });
+        await removeConfirmed(page, sheet);
+        await expect(sheet.getByTestId("phone-remove-failed")).toBeVisible();
+        await sheet.getByRole("button", { name: "Done" }).click();
+        await expect(sheet).toHaveCount(0);
+        await removals(page, { removeAnswer: "removed" });
+        const fresh = await makeCode(page, use);
+        await expect(fresh.getByTestId("phone-remove-failed")).toHaveCount(0);
+        await joins(page, "code-2", "device-c", "iPad");
+        await onPhone(fresh, "iPad");
+        await expect(fresh.getByTestId("phone-remove-failed")).toHaveCount(0);
+        await expect(page.getByTestId("phone-remove")).toHaveCount(0);
+      });
+
+      for (const late of ["answered", "failing"] as const)
+        test(`on the same connection, a Remove ${late} after its sheet closed acts on nothing new`, async ({
+          page,
+        }) => {
+          await open(page, use);
+          const sheet = await makeCode(page, use);
+          await joins(page, "code-1", "device-a");
+          await onPhone(sheet);
+          await removals(page, {
+            holdRemove: true,
+            removeAnswer: late === "failing" ? "failed" : "removed",
+          });
+          await removeConfirmed(page, sheet);
+          await expect.poll(() => removed(page)).toEqual(["device-a"]);
+          await sheet.getByRole("button", { name: "Done" }).click();
+          await expect(sheet).toHaveCount(0);
+          const fresh = await makeCode(page, use);
+          await joins(page, "code-2", "device-c", "iPad");
+          await onPhone(fresh, "iPad");
+          const at = await focused(page);
+          await releaseRemove(page);
+          await page.waitForTimeout(200);
+          await onPhone(fresh, "iPad");
+          await expect(fresh.getByTestId("phone-remove-failed")).toHaveCount(0);
+          expect(await focused(page)).toBe(at);
+          expect(await removed(page)).toEqual(["device-a"]);
+        });
+
+      test("on the same connection, a Remove answered while the next code is still being made leaves that code's request alone", async ({
+        page,
+      }) => {
+        await open(page, use);
+        const sheet = await makeCode(page, use);
+        await joins(page, "code-1", "device-a");
+        await onPhone(sheet);
+        await removals(page, { holdRemove: true });
+        await removeConfirmed(page, sheet);
+        await expect.poll(() => removed(page)).toEqual(["device-a"]);
+        await sheet.getByRole("button", { name: "Done" }).click();
+        await expect(sheet).toHaveCount(0);
+        // The next code asked for, its answer not yet come, when A's success comes.
+        await page.evaluate(() => {
+          (window as unknown as { holdCode: boolean }).holdCode = true;
+        });
+        await page
+          .getByTestId(use.card)
+          .getByRole("button", { name: "Make a code", exact: true })
+          .click();
+        await expect.poll(() => asked(page)).toBe(2);
+        await releaseRemove(page);
+        await page.waitForTimeout(200);
+        await page.evaluate(() => (window as unknown as { releaseCode: () => void }).releaseCode());
+        const fresh = page.getByTestId(use.sheet);
+        await expect(fresh.getByRole("button", { name: "Copy code" })).toBeVisible();
+        await joins(page, "code-2", "device-c", "iPad");
+        await onPhone(fresh, "iPad");
+        expect(await removed(page)).toEqual(["device-a"]);
+        expect(await asked(page)).toBe(2);
+      });
+
+      test("returning to the earlier engine and address restores nothing", async ({ page }) => {
+        await open(page, use);
+        const sheet = await makeCode(page, use);
+        await joins(page, "code-1", "device-a");
+        await onPhone(sheet);
+        await change(page, "another engine", use.machine);
+        await change(page, "another address", use.machine);
+        await change(page, "back", use.machine);
+        await noSheet(page, use);
         expect(await removed(page)).toEqual([]);
       });
     });
