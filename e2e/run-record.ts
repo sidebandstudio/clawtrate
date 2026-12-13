@@ -77,7 +77,8 @@ const isProc = (p: unknown): p is Proc =>
 
 /**
  * What follows `e2e-<run>` in the name of each instance a run starts: the run's own and the
- * sentinel (e2e/global-setup.ts), and each spec's own instance, named in that spec.
+ * sentinel (e2e/global-setup.ts), and each spec's own instance, named in that spec. The suffixes
+ * of specs since removed stay, so a run of theirs that was cut short is still recovered.
  */
 export const INSTANCE_SUFFIXES = [
   "",

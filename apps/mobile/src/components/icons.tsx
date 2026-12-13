@@ -36,6 +36,15 @@ export const MoreIcon = ({ color, size = 16 }: IconProps) => (
   </Svg>
 );
 export const HandleIcon = (props: IconProps) => <Line d="M2 4.5h12M2 8h12M2 11.5h12" {...props} />;
+export const ComposeIcon = (props: IconProps) => (
+  <Line
+    d="M8 3H3a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V8M6 10l.5-2.5L12 2a1.4 1.4 0 0 1 2 2L8.5 9.5Z"
+    {...props}
+  />
+);
+export const PinIcon = (props: IconProps) => (
+  <Line d="M5.75 2.75h4.5M6.75 2.75v3.5L4.5 9.25h7l-2.25-3v-3.5M8 9.25v4" {...props} />
+);
 export const PlusIcon = (props: IconProps) => <Line d={ICON_PATHS.plus} {...props} />;
 export const LinkIcon = (props: IconProps) => <Line d={ICON_PATHS.link} {...props} />;
 export const KeyboardIcon = (props: IconProps) => (

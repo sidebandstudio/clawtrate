@@ -1298,7 +1298,7 @@ test("F-649: a task dragged into another bot's chat is given to that bot as a li
   await expect(next.locator(".thread-link")).toHaveCount(0);
 });
 
-test("a task a bot started with the engine's start_task opens under the bot with its name, ran the bot's brief as its first turn, and takes the person's message", async ({
+test("F-566: a task a bot started with the engine's start_task opens under the bot with its name, ran the bot's brief as its first turn, and takes the person's message", async ({
   page,
 }) => {
   const { botId } = await botWithTask(page, "Scaup", "Garden plans");

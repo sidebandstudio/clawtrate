@@ -15,6 +15,7 @@ import { useRuntime } from "../runtime.ts";
 import { S, useTheme } from "../theme/index.ts";
 import { Avatar } from "./Avatar.tsx";
 import { AvatarMotion } from "./AvatarMotion.tsx";
+import type { MenuActions } from "../presentation/chat-menu.ts";
 import { ChatMenuButton } from "./ChatMenuButton.tsx";
 import { BackIcon, SidebarIcon } from "./icons.tsx";
 import { useInFront, useReduceMotion } from "./motion.ts";
@@ -81,6 +82,7 @@ export function ChatHeader({
   compact = false,
   back,
   onBack,
+  backMenu,
   onProfile,
   more,
   sidebar,
@@ -97,6 +99,7 @@ export function ChatHeader({
   compact?: boolean;
   back: string;
   onBack: () => void;
+  backMenu?: MenuActions | undefined;
   onProfile?: (() => void) | undefined;
   more?: Omit<ComponentProps<typeof ChatMenuButton>, "style" | "tint">;
   sidebar?: { hidden: boolean; toggle: (after: () => void) => void } | undefined;
@@ -159,7 +162,26 @@ export function ChatHeader({
         paddingBottom: S["space-2"],
       }}
     >
-      {!vertical && (
+      {!vertical && backMenu && (
+        <ChatMenuButton
+          back
+          buttonLabel={back}
+          tint={c.text}
+          focus={false}
+          menu={backMenu.menu}
+          onChoose={({ nativeEvent }) =>
+            nativeEvent.id === "back" ? onBack() : backMenu.choose(nativeEvent)
+          }
+          style={{
+            position: "absolute",
+            top: edge,
+            ...(duo ? { right: edge + CONTROL_SIZE } : { left: edge }),
+            width: CONTROL_SIZE,
+            height: CONTROL_SIZE,
+          }}
+        />
+      )}
+      {!vertical && !backMenu && (
         <Control
           id="back"
           label={back}
