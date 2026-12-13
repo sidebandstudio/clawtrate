@@ -324,6 +324,9 @@ export const PROJECT: Record<string, Projector> = {
       failureKind: orNull(payload.failureKind),
       failureMessage: orNull(payload.failureMessage),
       resetsAt: orNull(payload.resetsAt),
+      ...(typeof payload.failureChoice === "string" && payload.failureChoice !== ""
+        ? { failureChoice: payload.failureChoice }
+        : {}),
       ...ranOn(payload, turn),
       handed: handedBy(payload, turn),
       stopReason: payload.stopReason === "limit" ? "limit" : null,

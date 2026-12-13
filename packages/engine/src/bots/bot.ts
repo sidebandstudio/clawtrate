@@ -214,11 +214,15 @@ export function folderFor(name: string): string {
 }
 
 /**
- * The bot a `bot.json` describes, or undefined when it is not one or names another folder.
- * A missing picture, model, effort, fast, permissions or closedTo takes its default; a wrong one is
- * not a bot.
+ * The bot a `bot.json` describes, or undefined when it is not one or names another folder, or its
+ * agent is not one of `kinds` (the offered agents unless a reader asks for more). A missing
+ * picture, model, effort, fast, permissions or closedTo takes its default; a wrong one is not a bot.
  */
-export function parseBot(text: string, folder: string): Bot | undefined {
+export function parseBot(
+  text: string,
+  folder: string,
+  kinds: readonly string[] = AGENTS,
+): Bot | undefined {
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -237,7 +241,7 @@ export function parseBot(text: string, folder: string): Bot | undefined {
   if (
     !isText(name, NAME_MAX_CHARS) ||
     (label !== null && !isLabel(label)) ||
-    !isOneOf(AGENTS, agent) ||
+    !isOneOf(kinds, agent) ||
     !Number.isSafeInteger(createdAt) ||
     (picture !== null && !isPicture(picture)) ||
     (model !== null && !isText(model, TEXT_MAX_CHARS)) ||
@@ -253,7 +257,9 @@ export function parseBot(text: string, folder: string): Bot | undefined {
     name,
     ...withLabel(label as string | null),
     picture,
-    agent,
+    // One of `kinds`: a reader that asks for every known kind may get one this engine doesn't offer,
+    // as the record keeps it; nothing writes such a bot.
+    agent: agent as BotAgent,
     model,
     effort,
     fast,

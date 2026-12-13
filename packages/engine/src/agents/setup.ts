@@ -33,8 +33,12 @@ import type { TurnClock } from "../turns/runner.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import {
   AGENTS,
+  isKnown,
+  NOT_OFFERED_LINE,
   type AgentState,
   type BotAgent,
+  type CheckFailure,
+  type KnownAgent,
   type ShellAgent,
   type SignInEnd,
 } from "../wire/frames.ts";
@@ -66,7 +70,7 @@ import {
   type InstallerGet,
   type Reservation,
 } from "./install.ts";
-import { installLine, signInCommand } from "./installers.ts";
+import { installedBy, installLine, signInCommand } from "./installers.ts";
 
 /** How long a look's checks have; a look cut short finds nothing and nothing acts on it. */
 export const LOOK_DEADLINE_MS = 20_000;
@@ -367,6 +371,8 @@ export interface SubscriptionLook extends Pick<ShellAgent, "models" | "modelsLis
   signedOutBecause?: "unreachable";
   signingIn: boolean;
   lastSignIn: SignInEnd | null;
+  /** As on the agent's row: why this look did not finish. */
+  checkFailed?: CheckFailure;
 }
 
 export interface AgentWorkOptions {
@@ -418,6 +424,8 @@ interface Looked {
   signedOutBecause?: "unreachable";
   /** The program's version, cleaned, when the look learned it. */
   version?: string;
+  /** Why the look did not finish; never on a finished one. */
+  checkFailed?: CheckFailure;
 }
 
 /**
@@ -468,17 +476,23 @@ interface SignIn {
   stop: () => void;
 }
 
+/**
+ * A finished look's state. Only the program's own yes or no on its sign-in decides `ready` or
+ * `not-signed-in`; a look that found the program and gave neither is `unknown`.
+ */
 const stateOf = (look: Exclude<AgentLook, { couldNotLook: true }>): Looked =>
   !look.found
     ? { state: "not-found" }
-    : look.signedIn
+    : look.signedIn === true
       ? { state: "ready", ...(look.plan === undefined ? {} : { plan: look.plan }) }
-      : {
-          state: "not-signed-in",
-          ...(look.signedOutBecause === undefined
-            ? {}
-            : { signedOutBecause: look.signedOutBecause }),
-        };
+      : look.signedIn === false
+        ? {
+            state: "not-signed-in",
+            ...(look.signedOutBecause === undefined
+              ? {}
+              : { signedOutBecause: look.signedOutBecause }),
+          }
+        : { state: "unknown" };
 
 /** Runs a cleanup step; a step that fails leaves its thing as it is and stops nothing else. */
 const quietly = (step: () => void): void => {
@@ -492,15 +506,25 @@ const quietly = (step: () => void): void => {
 const isAgent = (value: unknown): value is BotAgent =>
   typeof value === "string" && (AGENTS as readonly string[]).includes(value);
 
+/** Why a call names no agent here: one known and not offered says so, never falling to another. */
+const agentRefusal = (value: unknown): string =>
+  isKnown(value) && !isAgent(value) ? NOT_OFFERED_LINE : "Name an agent.";
+
 /**
- * Each agent's own sign-in as a session's program is started for it, and the way its away sign-in
- * goes: Claude Code's prints an address and takes a pasted code (`away` its arguments); Codex's is
- * the device way, in its own app-server.
+ * Each agent kind's own sign-in as a session's program is started for it, and the way its away
+ * sign-in goes: Claude Code's prints an address and takes a pasted code (`away` its arguments);
+ * Codex's is the device way, in its own app-server. Every known kind has its own, so no kind's
+ * sign-in can start another's program. `homeVariable` is null for a kind with one subscription.
  */
-const SIGN_INS: Readonly<
+export const SIGN_INS: Readonly<
   Record<
-    BotAgent,
-    { program: string; args: readonly string[]; homeVariable: string; away?: readonly string[] }
+    KnownAgent,
+    {
+      program: string;
+      args: readonly string[];
+      homeVariable: string | null;
+      away?: readonly string[];
+    }
   >
 > = {
   claude: {
@@ -510,6 +534,7 @@ const SIGN_INS: Readonly<
     away: CLAUDE_SIGN_IN_AWAY,
   },
   codex: { program: "codex", args: CODEX_SIGN_IN, homeVariable: CODEX_HOME_VARIABLE },
+  opencode: { program: "opencode", args: ["auth", "login"], homeVariable: null },
 };
 
 const sameList = (a: readonly string[], b: readonly string[]): boolean =>
@@ -602,7 +627,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         ...(looking || seen.version === undefined ? {} : { version: seen.version }),
         ...storedModels(agent),
         lookedAt: seen?.lookedAt ?? null,
-        canInstall: canInstallHere && known,
+        // Only a kind whose line the engine runs; a person-run line is shown, never run here.
+        canInstall: canInstallHere && known && installedBy(agent) === "engine",
         canSignIn: canSignInHere && canSignIn && known,
         installCommand: line,
         signInCommand: canSignIn ? signInCommand(agent) : null,
@@ -610,6 +636,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         installUnfinished: seen?.installUnfinished ?? false,
         signingIn: signIns.get(agent)?.child !== undefined,
         lastSignIn: lastSignIns.get(agent) ?? null,
+        ...(looking || seen.checkFailed === undefined ? {} : { checkFailed: seen.checkFailed }),
       };
     });
 
@@ -651,20 +678,21 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     const running = looks.get(target.id);
     if (running !== undefined) return running;
     /** What a look that did not finish answers: the state the last finished one gave, if any. */
-    const unfinished = (): LookResult => {
+    const unfinished = (checkFailed: CheckFailure): LookResult => {
       const kept = isDefault ? defaults.get(target.agent) : named.get(target.id);
-      if (kept === undefined) return { state: "unchecked", finished: false };
+      if (kept === undefined) return { state: "unchecked", checkFailed, finished: false };
       return {
         state: kept.state,
         ...(kept.plan === undefined ? {} : { plan: kept.plan }),
         ...(kept.signedOutBecause === undefined ? {} : { signedOutBecause: kept.signedOutBecause }),
         ...(kept.version === undefined ? {} : { version: kept.version }),
+        checkFailed,
         finished: false,
       };
     };
     const looking = (async (): Promise<LookResult> => {
       const adapter = agents.get(target.agent);
-      if (adapter?.look === undefined || closed) return unfinished();
+      if (adapter?.look === undefined || closed) return unfinished("could-not-look");
       // A look that finds the program clears the start records listed before it began.
       const records = isDefault ? startRecordOf(target.agent) : undefined;
       let before: readonly string[] = [];
@@ -698,12 +726,15 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         const answer = await Promise.race([seen, cutShort]);
         // Cut short, by its deadline or the close, failed, or the program could not be looked at:
         // it says nothing of the sign-in.
-        if (answer === "cut" || answer === "failed" || cut.signal.aborted) return unfinished();
-        if ("couldNotLook" in answer) return unfinished();
+        if (answer === "failed") return unfinished("failed");
+        if (answer === "cut" || cut.signal.aborted) return unfinished("timed-out");
+        if ("couldNotLook" in answer) return unfinished("could-not-look");
         const looked = stateOf(answer);
         if (records !== undefined && looked.state !== "not-found")
           quietly(() => records.remove(before));
-        const models = answer.found && answer.signedIn ? shellModels(answer.models) : null;
+        // A list is kept unless the program said it is signed out; it never says it is signed in.
+        const models =
+          answer.found && answer.signedIn !== false ? shellModels(answer.models) : null;
         const facts = seenThen ?? seenOf(answer.found ? answer : { signedIn: false });
         const chosen = seenThen !== undefined;
         // The version is what the program told the look before its models were read, if it did.
@@ -763,8 +794,12 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const targetOf = (id: unknown): Target | string => {
     if (typeof id !== "string") return "Name a subscription.";
     const subscription = record.view((state) => state.subscription(id));
-    if (subscription === undefined || !kinds.includes(subscription.agent))
-      return "That subscription does not exist.";
+    if (subscription === undefined) return "That subscription does not exist.";
+    // One a newer build made for an agent this engine doesn't offer is never looked at or run.
+    if (!kinds.includes(subscription.agent))
+      return isKnown(subscription.agent) && !isAgent(subscription.agent)
+        ? NOT_OFFERED_LINE
+        : "That subscription does not exist.";
     if (subscription.home === null) return defaultTarget(subscription.agent);
     // The program never starts on a home that is no longer the folder that was added.
     const report = (payload: Record<string, unknown>) => {
@@ -786,7 +821,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   /** The target of a sign-in's payload: `{ agent }` for its default, or `{ subscription }`. */
   const signInTarget = (payload: Record<string, unknown>): Target | string => {
     if (payload.subscription !== undefined) return targetOf(payload.subscription);
-    if (!isAgent(payload.agent) || !kinds.includes(payload.agent)) return "Name an agent.";
+    if (!isAgent(payload.agent) || !kinds.includes(payload.agent))
+      return agentRefusal(payload.agent);
     return defaultTarget(payload.agent);
   };
 
@@ -993,8 +1029,13 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   ): Promise<void> => {
     const sign = SIGN_INS[target.agent];
     const program = await programOnPath(sign.program, env);
+    // A home for a kind with no home of its own is never started.
+    if (target.home !== undefined && sign.homeVariable === null)
+      throw new Error("refusing a sign-in the engine doesn't start");
     const session =
-      target.home === undefined ? { ...env } : { ...env, [sign.homeVariable]: target.home };
+      target.home === undefined || sign.homeVariable === null
+        ? { ...env }
+        : { ...env, [sign.homeVariable]: target.home };
     // Away, its arguments are its away sign-in's, and nothing opens a browser here.
     const expected = away ? { ...session, BROWSER: SIGN_IN_BROWSER } : session;
     const args = away ? sign.away : sign.args;
@@ -1028,11 +1069,13 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       going.over = true;
       if (signIns.get(target.id) === going) signIns.delete(target.id);
     };
-    // Started only when a look just before, that finished, says the program is there and not signed in.
+    // Started only when a look just before, that finished, says the program is there and not
+    // signed in, or there with nothing said of its sign-in.
     const looked = await Promise.race([look(target), stopped]);
     if (looked === "stopped" || going.over || closed)
       return { result: "failed", reason: "could-not-start" };
-    if (!looked.finished || looked.state !== "not-signed-in") {
+    const startable = looked.state === "not-signed-in" || looked.state === "unknown";
+    if (!looked.finished || !startable) {
       release();
       if (!looked.finished) return { result: "failed", reason: "could-not-start" };
       return looked.state === "ready"
@@ -1218,8 +1261,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         if (closed) return CLOSING;
         if (setUp === undefined) return notAvailable;
         const { agent } = payload;
-        if (!isAgent(agent) || !kinds.includes(agent)) return { refused: "Name an agent." };
-        if (!canInstallHere) return { value: { result: "failed", reason: "not-supported" } };
+        if (!isAgent(agent) || !kinds.includes(agent)) return { refused: agentRefusal(agent) };
+        if (!canInstallHere || installedBy(agent) !== "engine") {
+          return { value: { result: "failed", reason: "not-supported" } };
+        }
         // Before anything is fetched: the installer's PATH is made of this home.
         const homeRefused = installHomeRefused(setUp.home);
         if (homeRefused !== undefined) return { refused: homeRefused };

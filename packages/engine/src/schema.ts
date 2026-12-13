@@ -673,6 +673,49 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE INDEX turns_by_task ON turns (task_id, status);
     `,
   },
+  {
+    version: 35,
+    // A turn can fail because the model choice it tried needs signing in, which it names, or
+    // because its bot's agent needs a chosen model and had none; the turns' table is made again
+    // with both kinds allowed, as in 34. A bot keeps the subscription its model was chosen under:
+    // null for one chosen before.
+    sql: `
+      PRAGMA defer_foreign_keys = ON;
+      CREATE TABLE turns_old AS SELECT * FROM turns;
+      DROP TABLE turns;
+      CREATE TABLE turns (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        message_id TEXT NOT NULL,
+        status TEXT NOT NULL
+          CHECK (status IN ('queued', 'running', 'finished', 'stopped', 'failed')),
+        can_steer INTEGER NOT NULL DEFAULT 0,
+        stop_requested INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        started_at INTEGER,
+        ended_at INTEGER,
+        failure_kind TEXT CHECK (failure_kind IN ('usage-limit', 'not-found', 'not-signed-in',
+          'process-ended', 'engine-restarted', 'model-refused', 'home-changed', 'auth-required',
+          'choice-needed', 'other')),
+        failure_message TEXT,
+        resets_at INTEGER,
+        stop_reason TEXT CHECK (stop_reason IN ('limit')),
+        failure_detail TEXT,
+        subscription_id TEXT,
+        failure_choice TEXT
+      );
+      INSERT INTO turns (id, task_id, message_id, status, can_steer, stop_requested, created_at,
+          started_at, ended_at, failure_kind, failure_message, resets_at, stop_reason,
+          failure_detail, subscription_id)
+        SELECT id, task_id, message_id, status, can_steer, stop_requested, created_at,
+          started_at, ended_at, failure_kind, failure_message, resets_at, stop_reason,
+          failure_detail, subscription_id
+        FROM turns_old;
+      DROP TABLE turns_old;
+      CREATE INDEX turns_by_task ON turns (task_id, status);
+      ALTER TABLE bots ADD COLUMN model_subscription TEXT;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

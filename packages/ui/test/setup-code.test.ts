@@ -1,6 +1,5 @@
-// F-508: a pasted setup code on the desktop (docs/design/setup.md §13): "Have a setup code?" on
-// the first screen, its only change, and nothing on Another computer; the field, the line for what
-// the host found, and how a connect ended, each a fixed sentence. While the gateway's owner
+// F-508: a pasted setup code on the desktop (docs/design/setup.md §13): the field, the line for
+// what the host found, and how a connect ended, each a fixed sentence. While the gateway's owner
 // approves, the pairing screen shows; nothing here ever says a device was approved.
 import {
   initialSetupState,
@@ -9,7 +8,6 @@ import {
   type ConnectionState,
   type HostInfo,
   type SetupCodeUse,
-  type SetupState,
 } from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -17,6 +15,7 @@ import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { ConnectScreen } from "../src/ConnectScreen.tsx";
 import {
+  CodeProgress,
   connectFor,
   failureLine,
   FULL_ACCESS_LINE,
@@ -26,7 +25,6 @@ import {
   shownReading,
   UNREAD_LINE,
 } from "../src/setup/CodeScreens.tsx";
-import { SetupFlow, type SetupView } from "../src/setup/Setup.tsx";
 
 const info: HostInfo = {
   kind: "desktop",
@@ -41,69 +39,29 @@ const clean = (html: string) =>
     .replace(/&quot;/g, '"')
     .replace(/&amp;/g, "&");
 
-function flow(
-  view: SetupView,
-  setup: SetupState = initialSetupState,
-  host: HostInfo = info,
-  connection: ConnectionState = initialState.connection,
-) {
+/** The code's screen: the field, or the connect with a code under way or ended. */
+function code(use?: SetupCodeUse) {
   return clean(
     renderToStaticMarkup(
       createElement(BridgeProvider, {
-        bridge: { info: host } as ClawtrateBridge,
-        children: createElement(SetupFlow, {
-          view,
-          onView: () => {},
-          setup,
-          connection,
-          info: host,
-        }),
+        bridge: { info } as ClawtrateBridge,
+        children: use
+          ? createElement(CodeProgress, { code: use, onBack: () => {}, onAnother: () => {} })
+          : createElement(PasteCode, { onBack: () => {} }),
       }),
     ),
   );
 }
 
-const withCode = (code: SetupCodeUse): SetupState => ({ ...initialSetupState, code });
-
-describe("F-508: where a setup code is offered", () => {
-  it("the first screen offers Have a setup code? beside Advanced, on a host that takes codes", () => {
-    const html = flow("first");
-    expect(html).toContain("Have a setup code?");
-    expect(html.indexOf("Have a setup code?")).toBeLessThan(html.indexOf(">Advanced<"));
-    expect(
-      flow("first", initialSetupState, { ...info, setup: { ...info.setup!, code: false } }),
-    ).not.toContain("Have a setup code?");
-  });
-
-  it("the link is the first screen's only change, and the form Another computer opens doesn't change at all", () => {
-    const without = { ...info, setup: { ...info.setup!, code: false } };
-    const link = /<button[^>]*>Have a setup code\?<\/button>/;
-    const first = flow("first");
-    expect(link.test(first)).toBe(true);
-    expect(first.replace(link, "")).toBe(flow("first", initialSetupState, without));
-    expect(flow("advanced")).toBe(flow("advanced", initialSetupState, without));
-    expect(flow("advanced")).not.toContain("setup code");
-  });
-});
-
 describe("F-508: the field", () => {
   it("has its title, its label and placeholder, and Connect waits for a code the host can use", () => {
-    const html = flow("code");
+    const html = code();
     expect(html).toContain("Use a setup code");
     expect(html).toContain('<label for="setup-code">Setup code</label>');
     expect(html).toContain('placeholder="Paste a setup code"');
     expect(html).toContain('rows="3"');
     expect(html).toMatch(/<button type="submit"[^>]*aria-disabled="true"[^>]*>Connect<\/button>/);
-    expect(
-      clean(
-        renderToStaticMarkup(
-          createElement(BridgeProvider, {
-            bridge: { info } as ClawtrateBridge,
-            children: createElement(PasteCode, { onBack: () => {} }),
-          }),
-        ),
-      ),
-    ).not.toContain("encrypted connection");
+    expect(html).not.toContain("encrypted connection");
   });
 
   it("says what the host found, in the design's words", () => {
@@ -169,10 +127,7 @@ describe("F-508: the field", () => {
 
 describe("F-508: a connect with the code", () => {
   it("while it goes, names where it goes", () => {
-    const html = flow(
-      "code",
-      withCode({ phase: "connecting", host: "gateway.example", failure: null }),
-    );
+    const html = code({ phase: "connecting", host: "gateway.example", failure: null });
     expect(html).toContain("Connecting to gateway.example");
     expect(html).toContain("Sending the code to the gateway.");
   });
@@ -191,14 +146,11 @@ describe("F-508: a connect with the code", () => {
     } as const;
     for (const [failure, line] of Object.entries(lines)) {
       expect(failureLine(failure as keyof typeof lines, "gateway.example")).toBe(line);
-      const html = flow(
-        "code",
-        withCode({
-          phase: "failed",
-          host: "gateway.example",
-          failure: failure as keyof typeof lines,
-        }),
-      );
+      const html = code({
+        phase: "failed",
+        host: "gateway.example",
+        failure: failure as keyof typeof lines,
+      });
       expect(html).toContain(line);
       expect(html).toContain("Use another code");
       expect(html.toLowerCase()).not.toContain("approved");
@@ -227,7 +179,10 @@ describe("F-508: a connect with the code", () => {
           bridge: { info } as ClawtrateBridge,
           children: createElement(ConnectScreen, {
             info,
-            setup: withCode({ phase: "waiting", host: "gateway.example", failure: null }),
+            setup: {
+              ...initialSetupState,
+              code: { phase: "waiting", host: "gateway.example", failure: null },
+            },
             connection: pairing,
             discovery: initialState.discovery,
           }),

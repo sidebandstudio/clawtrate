@@ -9,7 +9,9 @@ import { describe, expect, it } from "vitest";
 import { mustSandbox } from "../src/setup/world.ts";
 import {
   keychainCheckName,
+  KEYCHAIN_CHECK_SIGNALS,
   MOCK_KEYCHAIN_SWITCH,
+  observedForKeychainCheck,
   safeStorageBox,
   usesSecureStorage,
   type SafeStorageLike,
@@ -65,6 +67,49 @@ describe("the Keychain through safeStorage", () => {
     expect(keychainCheckName(sandbox, true, "win32", hex)).toBe(null);
     for (const value of ["", "0123456789ABCDEF", `${hex}0`, "Clawtrate", "../x"])
       expect(keychainCheckName(sandbox, true, "darwin", value), value).toBe(null);
+  });
+
+  it("a packaged launch check writes one constant line at each availability ask, and changes no answer", async () => {
+    const lines: string[] = [];
+    const real = fakeSafeStorage(true);
+    const observed = observedForKeychainCheck(real, (line) => lines.push(line));
+    const box = safeStorageBox(observed, "darwin");
+    expect(lines).toEqual([]);
+    expect(await box.available()).toBe(true);
+    expect(lines).toEqual([KEYCHAIN_CHECK_SIGNALS.asked]);
+    // Sealing, opening and the backend go straight through, and write nothing.
+    const sealed = await box.encrypt("record");
+    expect(sealed).toEqual(await real.encryptStringAsync("record"));
+    expect(await box.decrypt(sealed)).toBe("record");
+    expect(observed.getSelectedStorageBackend()).toBe("unknown");
+    expect(
+      await safeStorageBox(
+        observedForKeychainCheck(fakeSafeStorage(false), (line) => lines.push(line)),
+        "darwin",
+      ).available(),
+    ).toBe(false);
+    expect(lines).toEqual([KEYCHAIN_CHECK_SIGNALS.asked, KEYCHAIN_CHECK_SIGNALS.asked]);
+    // Constants only: no value, path or name in either line.
+    for (const line of Object.values(KEYCHAIN_CHECK_SIGNALS))
+      expect(line).toMatch(/^clawtrate keychain check: [a-z ]+$/);
+  });
+
+  it("only the main process writes those lines, and only under a packaged launch check's name", () => {
+    const users = sources(join(ROOT, "apps/desktop/src"))
+      .filter((file) => !file.endsWith(join("main", "secret-box.ts")))
+      .filter((file) =>
+        /observedForKeychainCheck|KEYCHAIN_CHECK_SIGNALS/.test(readFileSync(file, "utf8")),
+      )
+      .map((file) => relative(ROOT, file).split(sep).join("/"));
+    expect(users).toEqual(["apps/desktop/src/main/index.ts"]);
+    const main = readFileSync(join(ROOT, "apps/desktop/src/main/index.ts"), "utf8");
+    const uses = main
+      .split("\n")
+      .filter((line) => /observedForKeychainCheck\(|KEYCHAIN_CHECK_SIGNALS\./.test(line));
+    expect(uses.map((line) => line.trim())).toEqual([
+      "KEYCHAIN_CHECK ? observedForKeychainCheck(safeStorage, console.log) : safeStorage,",
+      "if (box !== null && KEYCHAIN_CHECK) console.log(KEYCHAIN_CHECK_SIGNALS.box);",
+    ]);
   });
 
   it("Chromium's mock Keychain is never used: such a launch is sandboxed, and keeps no credentials there", () => {
@@ -200,7 +245,7 @@ describe("the Keychain through safeStorage", () => {
     // The main process makes the Keychain box only in the branch that uses it.
     const main = readFileSync(join(ROOT, "apps/desktop/src/main/index.ts"), "utf8");
     expect(main).toMatch(
-      /hasSwitch\(MOCK_KEYCHAIN_SWITCH\),\s*\)\s*\?\s*safeStorageBox\(safeStorage, process\.platform\)\s*:\s*null;/,
+      /hasSwitch\(MOCK_KEYCHAIN_SWITCH\),\s*\)\s*\?\s*safeStorageBox\(\s*(\/\/[^\n]*\s*)?KEYCHAIN_CHECK \? observedForKeychainCheck\(safeStorage, console\.log\) : safeStorage,\s*process\.platform,\s*\)\s*:\s*null;/,
     );
     // The runtime says so to the interface only with a box, and never on a read-only host.
     const runtime = readFileSync(join(ROOT, "apps/desktop/src/host/runtime.ts"), "utf8");
