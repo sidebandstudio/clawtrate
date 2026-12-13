@@ -260,7 +260,7 @@ export function createBotResolver(options: {
   record: EngineRecord;
   botsRoot: string;
   rules: string;
-}): BotResolver {
+}): BotResolver & Required<Pick<BotResolver, "current">> {
   const { record, botsRoot, rules } = options;
   const current = (botId: string) => record.view((state) => botSettingsOf(state, botId));
   const resolve = async (botId: string): Promise<BotSetup | undefined> => {
