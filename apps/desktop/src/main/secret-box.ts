@@ -72,5 +72,34 @@ export function usesSecureStorage(
   return platform === "darwin" && (launch.kind === "production" || keychainCheck !== null);
 }
 
+/**
+ * The only lines a packaged launch check's app adds to its output: that the real secure-storage
+ * box is in use, and that its availability was asked. Constants: nothing asked or answered,
+ * and no path, name or value, is ever in them.
+ */
+export const KEYCHAIN_CHECK_SIGNALS = {
+  box: "clawtrate keychain check: the secure storage box is in use",
+  asked: "clawtrate keychain check: secure storage availability asked",
+} as const;
+
+/**
+ * safeStorage as it is, for a packaged launch check only (`keychainCheckName`): each call goes
+ * straight to it, and each availability ask first writes its constant line with `say`.
+ */
+export function observedForKeychainCheck(
+  safeStorage: SafeStorageLike,
+  say: (line: string) => void,
+): SafeStorageLike {
+  return {
+    isAsyncEncryptionAvailable: () => {
+      say(KEYCHAIN_CHECK_SIGNALS.asked);
+      return safeStorage.isAsyncEncryptionAvailable();
+    },
+    encryptStringAsync: (text) => safeStorage.encryptStringAsync(text),
+    decryptStringAsync: (data) => safeStorage.decryptStringAsync(data),
+    getSelectedStorageBackend: () => safeStorage.getSelectedStorageBackend(),
+  };
+}
+
 /** The switch that gives Chromium an in-memory stand-in for the Keychain. */
 export const MOCK_KEYCHAIN_SWITCH = "use-mock-keychain";

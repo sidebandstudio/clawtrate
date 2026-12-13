@@ -2,12 +2,10 @@ name: E2E gateway
 
 # The end-to-end suite against the development gateway. The app runs on its engine
 # (apps/desktop/src/engine/mode.ts), whose own suite ci.yml runs on every pull request, so this one
-# runs after a change lands, by hand, and on a pull request that changes the suite, the
-# development gateway it drives or its configuration. It is no part of ci.yml's result.
+# runs by hand and on a pull request that changes the suite, the development gateway it drives or
+# its configuration. It is no part of ci.yml's result.
 
 on:
-  push:
-    branches: [main, clawtrate-engine-v2]
   pull_request:
     paths:
       - ".github/workflows/e2e-gateway.yml"

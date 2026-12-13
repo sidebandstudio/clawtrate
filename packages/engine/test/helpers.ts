@@ -4,8 +4,26 @@ import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
+/** Takes the started tasks' bindings back out, for a test that stands in for a record from before them. */
+export const BEFORE_HANDOFFS = "DROP TABLE handoffs;";
+
+/** Takes the made homes' migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_MADE_HOME = `${BEFORE_HANDOFFS} ALTER TABLE subscriptions DROP COLUMN home_made; ALTER TABLE subscriptions DROP COLUMN made_identity; DROP TABLE subscription_removals;`;
+
+/**
+ * Takes the model choice's migration back out, for a test that stands in for a record from before
+ * it. The turns' table keeps the failure kinds it allows: nothing before it wrote one.
+ */
+export const BEFORE_MODEL_CHOICE = `${BEFORE_MADE_HOME} ALTER TABLE turns DROP COLUMN failure_choice; ALTER TABLE bots DROP COLUMN model_subscription;`;
+
+/**
+ * Takes the turn's subscription's migration back out, for a test that stands in for a record from
+ * before it. The turns' table keeps the failure kind it allows: nothing before it wrote one.
+ */
+export const BEFORE_TURN_SUBSCRIPTION = `${BEFORE_MODEL_CHOICE} ALTER TABLE turns DROP COLUMN subscription_id;`;
+
 /** Takes the push choices' migration back out, for a test that stands in for a record from before it. */
-export const BEFORE_PUSH_CHOICES = "ALTER TABLE devices DROP COLUMN push_choices_json;";
+export const BEFORE_PUSH_CHOICES = `${BEFORE_TURN_SUBSCRIPTION} ALTER TABLE devices DROP COLUMN push_choices_json;`;
 
 /** Takes the item input's migration back out, for a test that stands in for a record from before it. */
 export const BEFORE_ITEM_INPUT = `${BEFORE_PUSH_CHOICES} ALTER TABLE items DROP COLUMN input_json;`;

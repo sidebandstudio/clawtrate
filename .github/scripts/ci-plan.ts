@@ -167,9 +167,7 @@ export const SCENARIOS_PATHS = [
   "e2e/ports.ts",
   "e2e/run-record.ts",
   "plugins/clawtrate-bots/**",
-  "plugins/clawtrate-computer/**",
   "plugins/clawtrate-dev-signin/**",
-  "plugins/clawtrate-tool-rules/**",
   "packages/core/package.json",
 ];
 
@@ -186,7 +184,6 @@ export const ENGINE_PATHS = [
   "pnpm-workspace.yaml",
   "apps/desktop/packaging/**",
   "apps/desktop/src/main/identity.ts",
-  "apps/desktop/src/main/carried-plugins.ts",
   "apps/desktop/src/main/engine-package.ts",
   "apps/desktop/src/main/update/**",
   "site/install.sh",

@@ -24,6 +24,10 @@ export const RUNS_ON_WORDS = {
   usedUp: (subscription: string, until: string) => `${subscription} is used up until ${until}.`,
   /** "Claude Code · Max is used up for now.": the agent gave no time it resets. */
   usedUpForNow: (subscription: string) => `${subscription} is used up for now.`,
+  /** A usage-limited turn the used-up card doesn't take: the reason, which no account is named by. */
+  turnUsageLimit: "This turn hit a usage limit.",
+  /** "The reported reset time is 4:20 PM.": the time that turn reported, while still ahead. */
+  reportedReset: (time: string) => `The reported reset time is ${time}.`,
   /** "Move to Codex · Plus" */
   moveTo: (subscription: string) => `Move to ${subscription}`,
   /** "Otto now runs on Codex · Plus." */
@@ -134,26 +138,36 @@ export function movesTo(
 }
 
 /**
- * A run its subscription's usage limit stopped, as the record says: the one subscription of the
- * bot's agent that is out until the very time the run's failure gives (none given, both none),
- * which the engine sets in the same commit; still found after the bot moves off it. Null for any
- * other run, when not exactly one matches, or once that reset is at or before `now`.
+ * The subscription a run ran on, as the record kept it when the run began: never the bot's
+ * current one. Undefined when the run doesn't name one, or that one is gone.
+ */
+export const ranOn = (
+  run: { error: { subscription?: string } | null },
+  accounts: readonly GatewayAccount[],
+): GatewayAccount | undefined => {
+  const named = run.error?.subscription;
+  return named === undefined ? undefined : accounts.find((each) => each.subscription === named);
+};
+
+/**
+ * A run its subscription's usage limit stopped, as the record says: the subscription the run ran
+ * on, while it is still used up, until the time the run's failure gives (none given, for now);
+ * still found after the bot moves off it. Null for any other run, one that names no subscription,
+ * or once that reset, or the subscription's own mark's, is at or before `now`.
  */
 export function usedUpOf(
-  run: { error: { kind: string | null; resetsAt?: number } | null },
-  binding: Pick<BotBinding, "provider"> | undefined,
+  run: { error: { kind: string | null; resetsAt?: number; subscription?: string } | null },
   accounts: readonly GatewayAccount[],
   now: number,
 ): { account: GatewayAccount; until: number | null } | null {
-  if (run.error?.kind !== "usage-limit" || binding === undefined) return null;
+  if (run.error?.kind !== "usage-limit") return null;
+  const account = ranOn(run, accounts);
+  if (account?.out === undefined) return null;
+  // Its mark's own reset passed, though the record held here hasn't been read since: not used up.
+  if (account.out.until !== null && account.out.until <= now) return null;
   const until = run.error.resetsAt ?? null;
   if (until !== null && until <= now) return null;
-  // The turn doesn't name its subscription yet: the agent's one out until the turn's own reset.
-  const out = accounts.filter(
-    (each) =>
-      each.provider === binding.provider && each.out !== undefined && each.out.until === until,
-  );
-  return out.length === 1 ? { account: out[0]!, until } : null;
+  return { account, until };
 }
 
 /**

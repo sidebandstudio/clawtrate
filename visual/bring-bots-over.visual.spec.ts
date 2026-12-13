@@ -11,10 +11,11 @@ import type {
   ImportBotPreview,
   ImportResult,
 } from "../packages/core/src/index.ts";
-import { ENGINE_CHOSEN_REFUSED } from "../packages/ui/src/import/run.ts";
+import { ENGINE_CHOSEN_REFUSED, LOOK_WAIT_MS } from "../packages/ui/src/import/run.ts";
 import {
   contextFor,
   expect,
+  NOW,
   openFixture,
   OTTO_DISK,
   picture,
@@ -1051,10 +1052,10 @@ test.describe("Bring your bots over, from a machine's page in Settings", () => {
     await release(homes(false));
     await expect(sheet.getByTestId("bring-source")).toContainText("4 bots on homelab");
     await expect(sheet.getByTestId("bring-looking")).toHaveCount(0);
-    // The sheet never holds focus, nor draws a ring: given it, it hands focus to its controls.
-    await sheet.evaluate((dialog) => (dialog as HTMLElement).focus());
-    await expect(sheet).not.toBeFocused();
-    expect(await sheet.evaluate((dialog) => dialog.contains(document.activeElement))).toBe(true);
+    // A click on a row's words focuses the sheet itself: focus stays there, never jumping back to
+    // the title (which would scroll a long list to its top), and the sheet draws no ring.
+    await sheet.getByTestId("bring-source").locator(".fr-line").click();
+    await expect(sheet).toBeFocused();
     expect(await sheet.evaluate((dialog) => getComputedStyle(dialog).outlineStyle)).toBe("none");
     await picture(page, "bring-bots-over-rows-dark-1440.png");
   });
@@ -1100,14 +1101,32 @@ test.describe("Bring your bots over, from a machine's page in Settings", () => {
     ).toBeVisible();
   });
 
-  test("a look that finds nothing says so, never blank", async ({ page }) => {
-    const { sheet, release } = await fromMachinePage(page);
-    await release([]);
-    await expect(sheet.getByTestId("bring-looking")).toHaveText(
-      "No bots found in OpenClaw on homelab.",
-    );
-    await expect(sheet.locator(".fr-shim")).toHaveCount(0);
-  });
+  for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+    test.describe(`at ${size.name}`, () => {
+      test.use(contextFor(size));
+
+      test("a look that finds no home says so, never blank, and names no product", async ({
+        page,
+      }) => {
+        const { sheet, release } = await fromMachinePage(page);
+        await release([]);
+        await expect(sheet.getByTestId("bring-looking")).toHaveText("No bots found on homelab.");
+        await expect(sheet.locator(".fr-shim")).toHaveCount(0);
+        await picture(page, `bring-bots-over-none-found-dark-${size.name}.png`);
+      });
+
+      test("a look with no answer in its time says so, with Try again", async ({ page }) => {
+        await page.clock.install({ time: NOW });
+        const { sheet } = await fromMachinePage(page);
+        const row = sheet.getByTestId("bring-looking");
+        await expect(row).toHaveText("Looking on homelab…");
+        await page.clock.runFor(LOOK_WAIT_MS);
+        await expect(row.getByRole("status")).toHaveText("Couldn't check for bots on homelab.");
+        await expect(row.getByRole("button", { name: "Try again" })).toBeVisible();
+        await picture(page, `bring-bots-over-no-answer-dark-${size.name}.png`);
+      });
+    });
+  }
 });
 
 test.describe("Bring your bots over, read again as the sheet opens", () => {

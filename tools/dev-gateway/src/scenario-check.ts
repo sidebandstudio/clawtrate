@@ -86,8 +86,6 @@ import {
 import { DENIED_TOOLS, GATEWAY_TOOLS, logSection, logTail } from "./cli.ts";
 import { shape, toolJson } from "./versions.ts";
 import { OFFERED_TOOLS_PATH, QUIET_TURNS_PATH } from "./fake-provider.ts";
-import { COMPUTER_CHECKS } from "./computer-checks.ts";
-import { RULES_CHECKS } from "./rules-checks.ts";
 import { BOTS_CHECKS } from "./bots-checks.ts";
 
 type JsonRecord = Record<string, unknown>;
@@ -5271,16 +5269,16 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
 
 /** Directives of the scripted model that no scenario check claims to send. */
 export function uncoveredDirectives(): string[] {
-  // The browser directives are sent by the computer checks, #message-read
-  // by the rules checks, the bots plugin's by the bots checks, and #computer and
+  // The bots plugin's directives are sent by the bots checks, #computer and
   // #computer-hold by the computer node's check (e2e-packaged/computer/check.ts),
-  // each on an instance of their own.
+  // each on an instance of their own, and #browse and #browse-slow by the
+  // Computer tab's spec on the gateway's own browser (e2e/work-computer-native.spec.ts).
   const covered = new Set([
-    ...[...SCENARIO_CHECKS, ...COMPUTER_CHECKS, ...RULES_CHECKS, ...BOTS_CHECKS].flatMap(
-      (check) => check.covers,
-    ),
+    ...[...SCENARIO_CHECKS, ...BOTS_CHECKS].flatMap((check) => check.covers),
     "#computer",
     "#computer-hold",
+    "#browse",
+    "#browse-slow",
   ]);
   return SCENARIOS.map((s) => `#${s.name}`).filter((directive) => !covered.has(directive));
 }

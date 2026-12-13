@@ -1,6 +1,6 @@
 // Mount the same attachment group as the transcript. Its image source must be the
 // bounded transfer, and a late transfer must be released when its row has left.
-import { mapHistory, fromBase64, type BridgeCommand } from "@clawtrate/core";
+import { fromBase64, type BridgeCommand, type ChatPicture } from "@clawtrate/core";
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
@@ -8,6 +8,7 @@ import { BotFiles } from "../src/components/BotFiles.tsx";
 import { createInlinePictures } from "../src/inline-pictures.ts";
 import { handedOverFiles, splitBotFiles } from "../src/transcript.ts";
 import { creaturePng } from "./fixtures/creature-png.ts";
+import { said } from "./fixtures/run-model.ts";
 
 const { runtime } = vi.hoisted(() => ({ runtime: vi.fn() }));
 vi.mock("../src/runtime.ts", () => ({ useRuntime: runtime }));
@@ -40,28 +41,32 @@ const content = {
   mimeType: "image/png",
   transfer: { chunks: 1, id: null, data },
 };
-const image = {
-  type: "image",
+const image: ChatPicture = {
   artifactId,
-  url: "https://unused.example/map.png",
-  mimeType: "image/png",
   alt: "trail.png",
+  prompt: null,
+  mimeType: "image/png",
+  width: null,
+  height: null,
+  sizeBytes: null,
 };
-const [turn] = mapHistory([
-  { role: "assistant", content: [image, image], __openclaw: { id: "carrier" } },
-]);
-const files = handedOverFiles(turn!);
+// A bot's message with nothing but its picture.
+const turn = said("assistant", "carrier:0", [], {
+  pictures: [{ ...image, messageId: "carrier" }],
+});
+const files = handedOverFiles(turn);
 
-it("F-683: splits the pictures by the gateway's label and keeps the order of each group", () => {
-  const looked = (id: string | number) => ({
+it("F-683: splits the pictures the bot only looked at from the rest and keeps the order of each group", () => {
+  const looked = (id: string | number): ChatPicture => ({
     ...image,
     artifactId: `looked-${id}`,
     alt: `codex-tool-output-image-${id}.png`,
+    lookedAt: true,
   });
   const sent = { ...image, artifactId: "sent-picture" };
   const made = { ...image, artifactId: "made-picture", alt: "codex-image-generation-1.png" };
-  const [reply] = mapHistory([{ role: "assistant", content: [looked(1), made, looked(2), sent] }]);
-  const mixed = handedOverFiles(reply!);
+  const reply = said("assistant", "row-0:0", [], { pictures: [looked(1), made, looked(2), sent] });
+  const mixed = handedOverFiles(reply);
   const document = { artifactId: "doc", name: "Notes.txt", mimeType: null, sizeBytes: null };
   const { shown, lookedAt } = splitBotFiles([document, ...mixed]);
   expect(shown.map(({ artifactId }) => artifactId)).toEqual([

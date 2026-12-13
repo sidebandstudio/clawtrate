@@ -36,6 +36,7 @@ import { MACHINES_WORDS } from "../setup/machine-words.ts";
 import { findIn, indexLinks } from "./match.ts";
 import {
   announcement,
+  asksRoutines,
   botRowName,
   Deadline,
   FIRST_ROWS,
@@ -233,6 +234,7 @@ export function SearchPalette({
   const gatewayName = gatewayLabel(state.connection.gatewayUrl);
   // On the engine, the machine searched, as its lines name it.
   const where = state.connection.engine ? machineName(state.connection) : undefined;
+  const routinesAsked = asksRoutines(state.connection);
   const botsById = useMemo(() => new Map(state.bots.map((bot) => [bot.id, bot])), [state.bots]);
   const taskByKey = useMemo(
     () => new Map(Object.values(state.tasksByBot).flatMap((list) => list.map((t) => [t.key, t]))),
@@ -264,23 +266,39 @@ export function SearchPalette({
   /** The result last asked for: a late answer about any other opens and closes nothing. */
   const asked = useRef<Opening | null>(null);
 
-  /** Run `job` in the Files pool, at most four at once; queued work of an old generation is dropped. */
-  const pooled = useCallback(<T,>(gen: number, job: () => Promise<T>): Promise<T | null> => {
-    return new Promise((resolve) => {
-      const start = () => {
-        if (gen !== generation.current) return resolve(null);
-        pool.current.busy += 1;
-        job()
-          .then(resolve, () => resolve(null))
-          .finally(() => {
-            pool.current.busy -= 1;
-            pool.current.queue.shift()?.();
-          });
-      };
-      if (pool.current.busy < POOL) start();
-      else pool.current.queue.push(start);
-    });
-  }, []);
+  /**
+   * Run `job` in the Files pool, at most `size` at once; queued work of an old generation is
+   * dropped and starts nothing. A job frees the pool it started in: another machine's pool is new.
+   */
+  const pooled = useCallback(
+    <T,>(gen: number, size: number, job: () => Promise<T>): Promise<T | null> => {
+      return new Promise((resolve) => {
+        const lane = pool.current;
+        const start = () => {
+          if (gen !== generation.current) return resolve(null);
+          lane.busy += 1;
+          job()
+            .then(resolve, () => resolve(null))
+            .finally(() => {
+              lane.busy -= 1;
+              lane.queue.shift()?.();
+            });
+        };
+        if (lane.busy < size) start();
+        else lane.queue.push(start);
+      });
+    },
+    [],
+  );
+
+  // A closed palette asks for nothing more: work still queued is dropped.
+  useEffect(
+    () => () => {
+      generation.current += 1;
+      pool.current.queue = [];
+    },
+    [],
+  );
 
   const searchMessages = useCallback(
     async (gen: number, q: string) => {
@@ -370,14 +388,16 @@ export function SearchPalette({
             : listedBots(latest.current.state, latest.current.kept).map((bot) => bot.id);
         return { status: "run", bots, roster };
       });
+      // The engine reads one folder at a time a connection: its searches go one at a time from
+      // here, each once the one before it has answered, so a search's deadline counts from when it
+      // goes, and a new query drops the old one's searches that haven't gone yet.
+      const engine = latest.current.state.connection.engine === true;
       for (const botId of botIds) {
-        void pooled(gen, async () => {
+        void pooled(gen, engine ? 1 : POOL, async () => {
+          const asked = bridge.invoke({ type: "searchFiles", query: q, botId });
           let settled: FileBot;
           try {
-            const result = await withDeadline(
-              bridge.invoke({ type: "searchFiles", query: q, botId }),
-              where,
-            );
+            const result = await withDeadline(asked, where);
             settled = { botId, state: "done", result };
           } catch (error) {
             settled = {
@@ -387,12 +407,14 @@ export function SearchPalette({
               timedOut: error instanceof Deadline,
             };
           }
-          if (gen !== generation.current) return;
-          setFiles((now) =>
-            now.status === "run"
-              ? { ...now, bots: now.bots.map((each) => (each.botId === botId ? settled : each)) }
-              : now,
-          );
+          if (gen === generation.current)
+            setFiles((now) =>
+              now.status === "run"
+                ? { ...now, bots: now.bots.map((each) => (each.botId === botId ? settled : each)) }
+                : now,
+            );
+          // Past its deadline, it still holds the engine's one read until it answers.
+          if (engine) await asked.catch(() => {});
         });
       }
     },
@@ -411,7 +433,7 @@ export function SearchPalette({
         return;
       }
       void searchMessages(gen, q);
-      void routinePage(gen, q, 0);
+      if (asksRoutines(now.connection)) void routinePage(gen, q, 0);
       // Files only of the bots the sidebar lists (F-562).
       const fileBots = listedBots(now, latest.current.kept);
       if (q.length < 2) setFiles({ status: "short" });
@@ -427,9 +449,11 @@ export function SearchPalette({
   );
 
   /** A new generation: the gateway's groups lose the previous answer at once. */
-  const restart = useCallback((q: string, online: boolean) => {
+  const restart = useCallback((q: string, online: boolean, moved = false) => {
     generation.current += 1;
-    pool.current.queue = [];
+    // Another connection reads on its own: a search still out on the old one holds nothing here.
+    if (moved) pool.current = { busy: 0, queue: [] };
+    else pool.current.queue = [];
     setShown(new Set());
     setActiveKey(null);
     setOpening(null);
@@ -464,7 +488,7 @@ export function SearchPalette({
   useEffect(() => {
     if (lastConnection.current === connectionKey) return;
     lastConnection.current = connectionKey;
-    const gen = restart(latest.current.query, latest.current.connected);
+    const gen = restart(latest.current.query, latest.current.connected, true);
     if (latest.current.connected) ask(gen);
   }, [connectionKey, ask, restart]);
 
@@ -807,7 +831,7 @@ export function SearchPalette({
       searching: false,
     });
 
-    out.push(routinesGroup());
+    if (routinesAsked) out.push(routinesGroup());
 
     const settingRows: Row[] = settingEntries(state.connection.engine === true)
       .filter(
@@ -1087,6 +1111,7 @@ export function SearchPalette({
     state.discovery,
     state.connection.engine,
     where,
+    routinesAsked,
     tasks,
     taskByKey,
     botsById,
@@ -1327,7 +1352,9 @@ export function SearchPalette({
             aria-controls="s-results"
             aria-autocomplete="list"
             aria-activedescendant={query ? activeId : undefined}
-            placeholder="Search bots, tasks, messages, files, links, routines and settings"
+            placeholder={
+              routinesAsked ? SEARCH_WORDS.placeholder : SEARCH_WORDS.placeholderOnEngine
+            }
             maxLength={MAX_SEARCH_QUERY_CHARS}
             autoComplete="off"
             spellCheck={false}

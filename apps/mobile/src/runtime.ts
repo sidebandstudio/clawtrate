@@ -28,7 +28,11 @@ import { PHONE_CLIENT } from "./client-options.ts";
 import { createDrafts, type Drafts } from "./drafts.ts";
 import { engineClient, type PhoneClient } from "./engine.ts";
 import { engineCodes, forgetEngine, type EngineJoin } from "./engine-join.ts";
-import { DEVICE_SESSION_ENDED, ENGINE_ATTACHMENTS } from "@clawtrate/engine-client";
+import {
+  DEVICE_SESSION_ENDED,
+  ENGINE_ATTACHMENTS,
+  type EngineClient,
+} from "@clawtrate/engine-client";
 import { ENGINE_CODE } from "./host/secrets.ts";
 import { engineUrl, machineOf, savedEngineUrl } from "./engine-link.ts";
 import type { EngineSession } from "./host/engine-session.ts";
@@ -36,7 +40,7 @@ import { manageGateways, type Gateways } from "./gateways.ts";
 import { createInlinePictures } from "./inline-pictures.ts";
 import { countedHolds } from "./holds.ts";
 import { createQuestionDrafts, type QuestionDrafts } from "./question-drafts.ts";
-import { createPush } from "./push.ts";
+import { createPush, type Push } from "./push.ts";
 import { createIosHost, type IosHost } from "./host/index.ts";
 import { createGatewayStore } from "./host/gateways.ts";
 import type { DevGatewayHint } from "./host/dev-gateway.ts";
@@ -76,6 +80,7 @@ export type Runtime = {
   generation: number;
   /** The app runs on an engine (`engine.ts`): what only a gateway answers isn't shown. */
   engine?: true;
+  work?: Pick<EngineClient, "follow" | "unfollow">;
   /**
    * The session this phone joined the engine by, with a code (`engine-join.ts`), and what the
    * computer is called until the engine says its name: its host.
@@ -121,6 +126,8 @@ export type Runtime = {
    * engine counts the phone as connected and notifies no one (docs/design/push.md, 2.4).
    */
   away?: (background: boolean) => void;
+  /** Notifications while the app is closed, on an engine in a build that names their sender. */
+  push?: Push;
 };
 
 export async function eraseLocalGateway(
@@ -241,25 +248,30 @@ function createRuntime(
           : { device: { id: joined!.id, token: joined!.token } },
         attachments,
       );
+  const drafts = createDrafts(devEngine ? NOTHING_KEPT : host.storage, client.store, joined?.id);
   // Once the session ended, or is being let go of here, nothing more of it is dialled or kept.
   let ended = false;
   /** This runtime's client goes, after `drop`; a session it joined is revoked where it can be. */
   const letGo = async (drop: () => Promise<void>) => {
     ended = true;
     if (engine && dials && joined)
-      return forgetEngine(engine, joined.id, drop, dials).catch(async (error: unknown) => {
-        // One that failed let go of nothing: the session's own end still clears it then.
-        if (client.state.connection.error?.code !== DEVICE_SESSION_ENDED) {
-          ended = false;
-          throw error;
-        }
-        // The engine ended it while `drop` was pending, a change the store's listener skipped: no
-        // revoke is owed and nothing more is dialled, and `drop` once more says what was let go
-        // of (#2242).
-        dials(0);
-        await drop();
-        engine.stop();
-      });
+      return forgetEngine(engine, joined.id, drop, dials)
+        .catch(async (error: unknown) => {
+          // One that failed let go of nothing: the session's own end still clears it then.
+          if (client.state.connection.error?.code !== DEVICE_SESSION_ENDED) {
+            ended = false;
+            throw error;
+          }
+          // The engine ended it while `drop` was pending, a change the store's listener skipped: no
+          // revoke is owed and nothing more is dialled, and `drop` once more says what was let go
+          // of (#2242).
+          dials(0);
+          await drop();
+          engine.stop();
+        })
+        .then(() => {
+          void drafts.forget().catch(() => {});
+        });
     await drop();
     client.stop();
   };
@@ -271,6 +283,7 @@ function createRuntime(
       dials(0);
       keepMachine(READS_STORE, joined.id, null);
       void ios.engineSessions.forget().catch(() => {});
+      void drafts.forget().catch(() => {});
     });
   // The name the machine gives in each hello is kept for the next launch (`kept-machine.ts`).
   let keptName = joined && keptMachine(READS_STORE, joined.id);
@@ -295,8 +308,6 @@ function createRuntime(
       show(createRuntime(ios, { joined: next }));
     },
   };
-  // On an engine, nothing is kept in the Keychain or marks the install.
-  const kept = gateway ? host.storage : NOTHING_KEPT;
   const installed = gateway ? markInstalled : () => {};
   // From before the first connect, so every read of a task's history is stamped.
   const reads = historyStamps({ getState: client.store.get, subscribe: client.store.subscribe });
@@ -333,12 +344,14 @@ function createRuntime(
         command.type === "retryNotRun")
     )
       throw new Error("Wait for the current gateway change, then try again.");
+    const engineId = engine?.state.connection.gatewayId;
     const result = await holds.apply(command);
+    if (command.type === "createTask" && engineId && !ended)
+      drafts.started(engineId, command.botId);
     if (command.type === "connect" || command.type === "retry") installed();
     if (command.type === "sendMessage" || command.type === "createTask") push?.sent();
     return result;
   };
-  const drafts = createDrafts(kept, client.store);
   const attached = createAttached(attachments, pickers);
   const questions = createQuestionDrafts(client.store);
   const arrangements = createArrangements(READS_STORE);
@@ -382,6 +395,8 @@ function createRuntime(
   const away = (background: boolean) => {
     if (!background) {
       leaving?.();
+      // A socket opened again tells the engine on its own (`push.connected`).
+      push?.foreground(!suspended);
       if (suspended) engine!.retry();
       suspended = false;
       return;
@@ -418,7 +433,8 @@ function createRuntime(
     devGateway,
     ...(devGatewayLaunch && { devGatewayLaunch }),
     ...(simulator && { simulator: true as const }),
-    ...(engine && { engine: true as const, away }),
+    ...(engine && { engine: true as const, work: engine, away }),
+    ...(push && { push }),
     ...(engine &&
       joined && {
         engineSession: {

@@ -186,6 +186,7 @@ export const DESKTOP_NOTICES: readonly ShippedNotice[] = [
       "packages/ui/src/Composer.tsx (apps/web/src/components/chat/threadContextDrag.ts, threadContextDrop.logic.ts (a task dropped on the composer, commit e82da03f))",
       "packages/core/src/composer-menus.ts (apps/web/src/components/ThreadLinkPicker.tsx (tasks in the mention list, commit e82da03f))",
       "packages/agents/src/claude/launch.ts (apps/server/src/provider/ClaudeAuth.ts (claudeSignInUrl, the sign-in address a sign-in prints, commit c1c461d0))",
+      "packages/agents/src/acp/opencode.ts (packages/provider-acp-registry/src/server/opencodeAcp.ts (OpenCode's question form and the content its answer sends, commit c1c461d0))",
       "packages/agents/src/codex/account.ts (apps/server/src/provider/CodexCliAuth.ts (Codex's words when device code sign-in is off, commit c1c461d0))",
       "packages/engine/src/agents/installers.ts (packages/shared/src/vendorCliInstall.ts, packages/provider-core/src/server/instanceEnvironment.ts (the installers' lines and folders, commit c1c461d0))",
     ],

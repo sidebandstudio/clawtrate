@@ -555,6 +555,8 @@ const runError = object<RunError>()({
   quiet: FLAG,
   reason: ENUM,
   resetsAt: NUMBER,
+  subscription: ID,
+  choice: ID,
 });
 const runEnding = object<RunEnding>()({
   stopReason: NAME,
@@ -1608,6 +1610,7 @@ const account = object<GatewayAccount>()({
   startsHere: FLAG,
   homeChanged: FLAG,
   out: object<NonNullable<GatewayAccount["out"]>>()({ until: NUMBER }),
+  subscription: ID,
 });
 const signInMethod = object<SignInMethod>()({
   id: ID,
@@ -2102,6 +2105,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       version: text(100),
       signingIn: FLAG,
       lastSignIn: ENUM,
+      checkFailed: ENUM,
     }),
   ),
   engineImport: object<EngineImport>()({

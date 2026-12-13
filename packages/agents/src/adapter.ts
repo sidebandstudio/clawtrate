@@ -36,6 +36,11 @@ export interface OpenSessionInput {
   /** What the first turn runs on; each turn's `choice` then says its own. */
   readonly model?: string;
   readonly effort?: string;
+  /**
+   * The session's mode, by the value the agent lists for it, for an agent with modes; set again
+   * and confirmed before each prompt, so a restored conversation runs in it too.
+   */
+  readonly mode?: string;
   /** Only true runs the program in its faster, costlier mode; otherwise it is told standard. */
   readonly fast?: boolean;
   readonly permissionMode?: PermissionMode;

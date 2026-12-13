@@ -50,6 +50,16 @@ export const commandIdOf = (value: unknown): string | null =>
     ? value
     : null;
 
+/**
+ * The subscription a turn ran on, as its begin or end names it, else as already held: an event
+ * from an engine that keeps none leaves it unknown.
+ */
+const ranOn = (payload: Payload, turn: Turn): Pick<Turn, "subscriptionId"> => {
+  const named = payload.subscriptionId;
+  if (typeof named === "string" && named !== "") return { subscriptionId: named };
+  return turn.subscriptionId === undefined ? {} : { subscriptionId: turn.subscriptionId };
+};
+
 function queuedTurn(event: StoredEvent, id: string, messageId: string): Turn {
   // A steered message queued again may already have been given to the program.
   return {
@@ -290,6 +300,7 @@ export const PROJECT: Record<string, Projector> = {
       status: "running",
       startedAt: event.occurredAt,
       canSteer: event.payload.canSteer === true,
+      ...ranOn(event.payload, turn),
       handed: handedBy(event.payload, turn),
     })),
   // The turn's message was given to the agent's program: from here it can't be removed.
@@ -313,6 +324,10 @@ export const PROJECT: Record<string, Projector> = {
       failureKind: orNull(payload.failureKind),
       failureMessage: orNull(payload.failureMessage),
       resetsAt: orNull(payload.resetsAt),
+      ...(typeof payload.failureChoice === "string" && payload.failureChoice !== ""
+        ? { failureChoice: payload.failureChoice }
+        : {}),
+      ...ranOn(payload, turn),
       handed: handedBy(payload, turn),
       stopReason: payload.stopReason === "limit" ? "limit" : null,
     }));

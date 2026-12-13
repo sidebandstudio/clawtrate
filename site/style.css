@@ -251,9 +251,9 @@ html:not(.js) :is([data-theme-toggle], [data-copy]) {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-weight: 600;
-  font-size: var(--t-b);
-  letter-spacing: -0.01em;
+  font-weight: 650;
+  font-size: 21px;
+  letter-spacing: -0.04em;
   text-decoration: none;
 }
 .brand img {
@@ -261,8 +261,9 @@ html:not(.js) :is([data-theme-toggle], [data-copy]) {
 }
 .bar nav {
   display: flex;
-  gap: 28px;
-  font-size: var(--t-s);
+  font-weight: 500;
+  font-size: 15px;
+  gap: clamp(18px, 2vw, 32px);
 }
 .bar nav a {
   text-decoration: none;
@@ -309,104 +310,6 @@ html:not(.js) :is([data-theme-toggle], [data-copy]) {
   display: block;
 }
 
-/* The first screen, centred: the name made of the slogan's two halves, one line, the
-   download and the commands, and the film playing below. */
-.hero {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  max-width: calc(var(--max) + 2 * var(--edge));
-  margin: 0 auto;
-  padding: clamp(36px, 6vh, 64px) var(--edge) 0;
-}
-.hero-title {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: clamp(12px, 1.5vw, 20px);
-  font-weight: 600;
-}
-.name {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.16em;
-  font-size: clamp(60px, 10.4vw, 152px);
-  line-height: 0.92;
-  letter-spacing: -0.045em;
-}
-.name-replay {
-  flex: none;
-  display: block;
-  padding: 0;
-  border: 0;
-  border-radius: 0.21em;
-  background: none;
-}
-.name-logo {
-  display: block;
-  width: 0.78em;
-  height: 0.78em;
-  border-radius: 0.21em;
-}
-.hero-title {
-  position: relative;
-}
-.slogan {
-  font-size: clamp(24px, 2.8vw, 40px);
-  font-weight: 500;
-  line-height: 1.15;
-  letter-spacing: -0.02em;
-}
-/* Claw and trate: the two halves of the name, in the accent, on a soft mark. */
-.frag {
-  position: relative;
-  isolation: isolate;
-  color: var(--accent);
-}
-.frag::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  left: -0.05em;
-  right: -0.05em;
-  bottom: 0.02em;
-  height: 0.42em;
-  border-radius: 0.12em;
-  background: var(--accent-soft);
-  transform-origin: 0 50%;
-}
-.lede {
-  margin-top: clamp(18px, 2vw, 26px);
-  max-width: 36em;
-  font-size: clamp(17px, 1.35vw, 20px);
-  color: var(--text-muted);
-}
-.get {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: center;
-  gap: 12px;
-  margin-top: clamp(24px, 2.6vw, 32px);
-}
-.get-setup {
-  margin-top: 16px;
-  font-weight: 500;
-}
-.get-note {
-  margin-top: 2px;
-  font-size: var(--t-s);
-  color: var(--text-muted);
-}
-.get-note a {
-  color: var(--text);
-  white-space: nowrap;
-}
-.film {
-  width: min(100%, 1080px);
-  margin-top: clamp(68px, 7vw, 92px);
-}
 .cmd {
   margin-top: 24px;
   max-width: 30em;
@@ -466,9 +369,6 @@ html:not(.js) :is([data-theme-toggle], [data-copy]) {
   color: var(--text);
   text-decoration: underline 2px;
   text-underline-offset: 0.22em;
-  box-shadow: var(
-    --shadow-raised
-  ); /* taste-skill-ignore: the chosen tab, raised like the app's pills */
 }
 .cmd-box {
   display: flex;
@@ -526,72 +426,6 @@ html:not(.js) .cmd-box + .cmd-box {
 .copy:active {
   transform: scale(0.95);
 }
-/* In dark, the raised surface is darker than the track it sits on: lift the
-   chosen tab and Copy with a light veil instead. */
-:root:not([data-theme="light"]) .hero .cmd-tabs button[aria-selected="true"] {
-  background: rgba(255, 255, 255, 0.12);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
-}
-:root:not([data-theme="light"]) .hero .copy:not(:hover) {
-  background: rgba(255, 255, 255, 0.1);
-}
-
-/* The film in its window: a poster and a play button until it is pressed. */
-.win {
-  border-radius: 24px;
-  background: var(--bg-rail);
-  box-shadow: var(--shadow-pop); /* taste-skill-ignore: the app's own floating window */
-  overflow: hidden;
-}
-.film-video {
-  display: block;
-  width: 100%;
-  height: auto;
-  aspect-ratio: 16 / 9;
-}
-.film-play {
-  position: absolute;
-  z-index: 2;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  width: 88px;
-  height: 88px;
-  margin: auto;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: var(--bg-inverse);
-  color: var(--text-inverse);
-  cursor: pointer;
-  transition:
-    transform 160ms var(--ease),
-    background-color 160ms var(--ease),
-    color 160ms var(--ease);
-}
-.film-play[hidden] {
-  display: none;
-}
-.film-play:hover {
-  background: var(--accent);
-  color: var(--accent-ink);
-}
-.film-play:active {
-  transform: scale(0.97);
-}
-.film-play svg {
-  width: 34px;
-  height: 34px;
-  margin-left: 4px;
-  fill: currentColor;
-}
-@keyframes arrive {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-}
-
 /* Sections. */
 section {
   max-width: calc(var(--max) + 2 * var(--edge));
@@ -688,37 +522,6 @@ h3 {
   }
 }
 
-/* The app at work: six looping clips in a grid of four columns, a wide clip twice a small
-   one's width plus the gap. Each tile is a dark window on a raised card. */
-.tour {
-  padding-top: var(--gap-section);
-}
-.tiles {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px;
-  margin-top: 32px;
-}
-.tile {
-  position: relative;
-  isolation: isolate;
-  display: flex;
-  flex-direction: column;
-  padding: 8px;
-  transition: transform 320ms var(--ease);
-}
-/* The card is drawn behind the tile, so a Claw can hide behind its edge. */
-.tile::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  border-radius: 24px;
-  background: var(--bg-bubble);
-}
-.tile-wide {
-  grid-column: span 2;
-}
 .tile-media {
   position: relative;
   flex: 1 0 auto;
@@ -726,9 +529,6 @@ h3 {
   overflow: hidden;
   border-radius: 16px;
   background: #101112;
-}
-.tile-wide .tile-media {
-  aspect-ratio: 16 / 10;
 }
 .tile-media img,
 .tile-media video {
@@ -749,75 +549,12 @@ h3 {
 .tile-media video[data-ready] {
   opacity: 1;
 }
-.tile figcaption {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  padding: 14px 8px 6px;
-}
-.pill {
-  flex: none;
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.5;
-}
 .tile-title {
   min-width: 0;
   font-size: var(--t-b);
   font-weight: 600;
   letter-spacing: -0.01em;
   line-height: 1.3;
-}
-@media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  .tile:hover {
-    transform: translateY(-4px);
-  }
-  .tile:hover .tile-media :is(img, video) {
-    transform: scale(1.025);
-  }
-}
-
-/* A Claw peeks over a tile's top edge, its body behind the card. It comes up when a tile is
-   hovered or focused (live.js), and watches the pointer. */
-.peek {
-  position: absolute;
-  z-index: -2;
-  top: 0;
-  right: 32px;
-  width: 64px;
-  transform: translateY(-58%);
-  transition: transform 460ms cubic-bezier(0.3, 1.5, 0.5, 1);
-  -webkit-tap-highlight-color: transparent;
-}
-.peek[data-up] {
-  transform: translateY(-82%);
-}
-.peek .claw-art {
-  display: block;
-}
-/* The eyes of the Claws that watch the pointer, moved by live.js in grid units. */
-:is(.peek, .claw-perch) [data-part="pupil"] {
-  translate: var(--look-x, 0px) var(--look-y, 0px);
-  transition: translate 260ms cubic-bezier(0.2, 0.7, 0.3, 1);
-}
-:is(.peek, .claw-perch) .claw-art:not([data-state="idle"]) [data-part="pupil"] {
-  translate: none;
-}
-/* Off screen, a Claw holds still. */
-[data-offscreen] *,
-[data-offscreen] {
-  animation-play-state: paused !important;
-}
-
-/* Getting started: one band on a wash of the accent, the four steps beside the setup clip,
-   and the two other situations as one quiet line each. */
-.start {
-  padding-top: var(--gap-section);
 }
 .start-band {
   display: grid;
@@ -859,190 +596,6 @@ h3 {
   background: var(--accent);
   color: var(--accent-ink);
 }
-.paths {
-  list-style: none;
-  padding: 0;
-  display: grid;
-  gap: 6px;
-  margin-top: 20px;
-  font-size: var(--t-s);
-  color: var(--text-muted);
-}
-.paths strong {
-  color: var(--text);
-  font-weight: 600;
-}
-.start-tile {
-  grid-column: auto;
-  padding: 0;
-}
-.start-tile::before {
-  display: none;
-}
-.start-tile .tile-media {
-  border-radius: 18px;
-}
-
-/* What is in the beta and the questions, side by side. */
-.pair {
-  display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-  gap: clamp(32px, 5vw, 80px);
-  align-items: start;
-  max-width: calc(var(--max) + 2 * var(--edge));
-  margin: 0 auto;
-  padding: var(--gap-section) var(--edge) 0;
-}
-.pair > section {
-  max-width: none;
-  margin: 0;
-  padding: 0;
-}
-.index {
-  margin-top: 28px;
-  padding: clamp(24px, 3vw, 36px);
-  border-radius: 28px;
-  background: color-mix(in srgb, var(--stage-green) var(--wash), var(--bg-rail));
-}
-.index h3 {
-  font-size: var(--t-s);
-  font-weight: 500;
-  letter-spacing: 0;
-  color: var(--text-muted);
-}
-.index ul {
-  list-style: none;
-  padding: 0;
-}
-.index-now,
-.index-next {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: 24px;
-  margin-top: 6px;
-}
-.index-now li,
-.index-next a {
-  position: relative;
-  padding: 7px 0 7px 20px;
-  line-height: 1.3;
-}
-.index-now li::before,
-.index-next a::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 13px;
-  width: 8px;
-  height: 8px;
-  border-radius: 999px;
-  background: var(--accent);
-}
-.index-more {
-  margin-top: 12px;
-  font-size: var(--t-s);
-  color: var(--text-muted);
-}
-.index-more a:hover {
-  color: var(--accent);
-}
-.index-next-title {
-  margin-top: 24px;
-}
-/* What is being built: open dots, and each row a link to its work. */
-.index-next a {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 12px;
-  text-decoration: none;
-}
-.index-next a::before {
-  background: none;
-  box-shadow: inset 0 0 0 1.5px var(--text-faint); /* taste-skill-ignore: an open dot for what is coming */
-}
-.index-ref {
-  flex: none;
-  font-size: var(--t-s);
-  font-variant-numeric: tabular-nums;
-  color: var(--text-muted);
-}
-.index-next a:hover,
-.index-next a:hover .index-ref {
-  color: var(--accent);
-}
-
-/* Before you install: the questions, one answer open at a time, under its question. */
-.faq-grid {
-  margin-top: 28px;
-}
-.faq-q {
-  list-style: none;
-  padding: 0;
-  display: grid;
-  gap: 2px;
-}
-.faq-q li {
-  border-radius: 18px;
-  transition: background-color 160ms var(--ease);
-}
-.faq-q li:has(> button[aria-expanded="true"]) {
-  background: var(--bg-bubble);
-}
-.faq-q button {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  width: 100%;
-  min-height: 50px;
-  padding: 0 18px;
-  border: 0;
-  border-radius: 18px;
-  background: none;
-  text-align: left;
-  font-size: var(--t-b);
-  color: var(--text-muted);
-  cursor: pointer;
-  transition: color 150ms var(--ease);
-}
-.faq-q button::before {
-  content: "";
-  flex: none;
-  width: 9px;
-  height: 9px;
-  border-radius: 999px;
-  background: var(--text-faint);
-  transition:
-    background-color 150ms var(--ease),
-    transform 150ms var(--ease);
-}
-.faq-q button:hover,
-.faq-q button[aria-expanded="true"] {
-  color: var(--text);
-}
-.faq-q button[aria-expanded="true"]::before {
-  background: var(--accent);
-  transform: scale(1.3);
-}
-.faq-a {
-  padding: 0 22px 18px 41px;
-}
-.faq-a p {
-  max-width: 34em;
-}
-[data-interactive] .faq-a:not([hidden]) p {
-  animation: arrive 260ms var(--ease) both;
-}
-/* The static FAQ shows each answer under its heading. */
-.faq-q h3 {
-  margin: 12px 0 6px;
-  padding: 0 18px;
-  font-size: var(--t-b);
-}
-[data-faq]:not([data-interactive]) .faq-a {
-  padding-left: 18px;
-}
-
 /* The close: the brand's deep green. */
 .close {
   max-width: none;
@@ -1172,7 +725,7 @@ h3 {
 .pc-press:focus-visible {
   outline-offset: 6px;
 }
-/* .pc-go carries the arrival, .pc-hop the wave and the hop that notices the pointer. */
+/* .pc-go handles jumps while .pc-hop keeps time. */
 .pc-go,
 .pc-hop {
   position: relative;
@@ -1224,62 +777,18 @@ h3 {
   transition: none;
 }
 
-/* The Claws beside two headings: a Lantern in glasses by the questions and a Shellfolk in a
-   party hat by the download. Each comes up when its section scrolls in (claws.js). */
-.faq-head,
-.close-head {
-  display: flex;
-  align-items: flex-end;
-  gap: clamp(10px, 1.4vw, 18px);
-}
-.claw-side {
-  flex: none;
-  width: clamp(52px, 5vw, 72px);
-  margin-bottom: -0.1em;
-}
-.claw-side .claw-art {
-  display: block;
-}
-.close-head .claw-side {
-  width: clamp(60px, 6vw, 88px);
-}
-/* Hidden only once claws.js has found it out of sight, so a late script never hides one
-   already on screen. */
-.js .claw-side[data-wake][data-asleep] {
-  opacity: 0;
-  transform: translateY(40%) scale(0.7);
-  transform-origin: 50% 100%;
-}
-.js .claw-side[data-wake][data-woke] {
-  opacity: 1;
-  transform: none;
-  transition:
-    opacity 300ms var(--ease),
-    transform 620ms cubic-bezier(0.3, 1.5, 0.5, 1);
-}
-:is(.claw-side, .claw-perch) [data-part="pupil"] {
-  translate: var(--look-x, 0px) var(--look-y, 0px);
-  transition: translate 260ms cubic-bezier(0.2, 0.7, 0.3, 1);
-}
-:is(.claw-side, .claw-perch) .claw-art:not([data-state="idle"]) [data-part="pupil"] {
-  translate: none;
-}
-
 /* The footer: one quiet line. */
 .foot {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  gap: 24px;
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 20px 40px;
   align-items: baseline;
   max-width: calc(var(--max) + 2 * var(--edge));
   margin: 0 auto;
   padding: 36px var(--edge) 32px;
   font-size: var(--t-s);
   color: var(--text-muted);
-}
-.foot nav {
-  display: flex;
-  gap: 24px;
 }
 .foot nav a {
   color: var(--text-muted);
@@ -1288,9 +797,6 @@ h3 {
 .foot nav a:hover {
   color: var(--text);
   text-decoration: underline;
-}
-.foot p:last-child {
-  text-align: right;
 }
 
 /* Entrances: the parts that arrive together rise in turn. Content shows without script. */
@@ -1320,97 +826,12 @@ h3 {
   *::before,
   *::after {
     animation-duration: 1ms !important;
-    transition-duration: 1ms !important;
+    transition: none !important;
   }
 }
 
-/* The hero's command sits in one pill beside the download button: the tabs, the command and
-   Copy. Its label stays for screen readers. */
-.js .hero .cmd {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  margin: 0;
-  padding: 4px;
-  border-radius: 999px;
-  background: var(--bg-bubble);
-}
-.js .hero .cmd-label {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-.js .hero .cmd-tabs {
-  flex: none;
-  margin: 0;
-  background: transparent;
-}
-.js .hero .cmd-box {
-  min-width: 0;
-  padding: 0 0 0 8px;
-  background: transparent;
-}
-html:not(.js) .hero .cmd {
-  width: min(100%, 30em);
-  text-align: left;
-}
-
-/* The name's entrance (live.js). Until it starts, what it brings in is not shown; without
-   live.js everything shows after a moment. The logo shows from the first frame. */
-.intro .name-word,
-.intro .slogan {
-  opacity: 0;
-  animation: intro-show 1ms 1800ms forwards;
-}
-/* The letters it moves: copies laid over the real text at the real text's places, removed
-   when it ends. */
-.intro-layer {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-.intro-layer > span {
-  position: absolute;
-  inset: 0;
-}
-.intro-layer .g {
-  position: absolute;
-  inset: auto;
-  left: 0;
-  top: 0;
-  white-space: pre;
-  letter-spacing: 0;
-}
-.intro-layer .lit {
-  color: var(--accent);
-}
-.intro-plain .frag {
-  color: inherit;
-}
-.name-replay {
-  -webkit-tap-highlight-color: transparent;
-}
-@keyframes intro-show {
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-/* Narrower windows. */
 @media (max-width: 1040px) {
-  .bar nav {
-    display: none;
-  }
-  .tiles {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .start-band,
-  .pair {
+  .start-band {
     grid-template-columns: minmax(0, 1fr);
   }
 }
@@ -1418,735 +839,21 @@ html:not(.js) .hero .cmd {
   :root {
     --t-b: 16px;
   }
-  .close-inner,
-  .index-now,
-  .index-next {
+  .close-inner {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .film-play {
-    width: 64px;
-    height: 64px;
-  }
-  .film-play svg {
-    width: 26px;
-    height: 26px;
-    margin-left: 3px;
   }
   .cast {
     grid-template-columns: repeat(4, minmax(0, 1fr));
     row-gap: 28px;
   }
-  /* A phone shows the clips in a row to swipe, the next one showing at the edge. The row's
-     top padding is room for the peeking Claw. */
-  .tiles {
-    display: flex;
-    gap: 12px;
-    margin: 0 calc(-1 * var(--edge));
-    padding: 52px var(--edge) 8px;
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-    scroll-snap-type: x mandatory;
-    scroll-padding: 0 var(--edge);
-    scrollbar-width: none;
-  }
-  .tiles::-webkit-scrollbar {
-    display: none;
-  }
-  .tile {
-    flex: 0 0 min(76vw, 300px);
-    scroll-snap-align: start;
-  }
-  .tiles .tile-media {
-    flex: none;
-    aspect-ratio: auto;
-    height: 340px;
-  }
-  /* A wide clip takes more of the row, and its crop keeps the part that shows the point:
-     the action cards from their left edge, and the calendar from its hours. */
-  .tiles .tile-wide {
-    flex-basis: min(88vw, 400px);
-  }
-  .tiles .tile-wide .tile-media :is(img, video) {
-    object-position: 50% 50%;
-  }
-  .tiles [data-loop="work"] .tile-media :is(img, video) {
-    object-position: 12% 50%;
-  }
-  .tiles [data-loop="routines"] .tile-media :is(img, video) {
-    object-position: 0 50%;
-  }
-  /* The setup clip keeps its middle, where the setup screen sits, so its words stay readable. */
-  .start-tile .tile-media {
-    aspect-ratio: 4 / 5;
-  }
-  .start-tile .tile-media :is(img, video) {
-    object-position: 50% 50%;
-  }
-  .tile-title {
-    font-size: 15px;
-  }
   .close-actions .btn {
     flex: 1 1 100%;
-    justify-content: center;
-  }
-  .foot {
-    grid-template-columns: 1fr;
-    gap: 8px;
-  }
-  .foot nav {
-    flex-wrap: wrap;
-    gap: 8px 20px;
-  }
-  .foot p:last-child {
-    text-align: left;
-  }
-  .faq-q button {
-    padding: 0 14px;
-  }
-  .faq-a {
-    padding: 0 18px 16px 37px;
-  }
-}
-@media (max-width: 640px) {
-  /* The command wraps under its tabs on a phone. */
-  .js .hero .cmd {
-    flex-wrap: wrap;
-    justify-content: center;
-    width: 100%;
-    border-radius: 22px;
-  }
-  .js .hero .cmd-box {
-    flex: 1 1 100%;
-    padding: 0 0 0 12px;
-    text-align: left;
-  }
-  .get .btn-primary {
-    width: 100%;
     justify-content: center;
   }
 }
 @media (max-width: 520px) {
   .bar .btn-small {
     padding: 0 14px;
-  }
-  /* A phone shows the whole command, wrapped at its spaces. */
-  .cmd-box pre {
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
-}
-
-/* The download page. The first screen is the deep sea, in both themes a field of its own: the
-   Lantern, the page's name, both builds, the Terminal install and the facts. Then what happens
-   after the download beside the setup clip, "What's new", and one quiet line on the Clawling's
-   hill. download.js leads with this Mac's build when the browser reports its chip. */
-.dl-hero {
-  --text: #eef5f8;
-  --text-muted: #b6c7d1;
-  --bg-inverse: #f3f3f2;
-  --text-inverse: #111213;
-  --bg-bubble: rgba(255, 255, 255, 0.08);
-  --bg-raised: rgba(255, 255, 255, 0.14);
-  --accent: #3ee6c1;
-  --accent-line: #3ee6c1;
-  --accent-ink: #04261f;
-  --accent-soft: rgba(62, 230, 193, 0.14);
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  width: min(var(--max), 100% - 2 * var(--edge));
-  max-width: none;
-  margin: 8px auto 0;
-  padding: clamp(28px, 3.4vw, 44px) clamp(16px, 4vw, 48px) clamp(36px, 4.4vw, 56px);
-  border-radius: 32px;
-  text-align: center;
-  color: var(--text);
-  background:
-    radial-gradient(42% 46% at 50% 12%, rgba(69, 189, 245, 0.2), transparent 72%), #081723;
-}
-/* In light, the sea is shallow water: pale, with the same glow, and dark ink. */
-:root[data-theme="light"] .dl-hero {
-  --text: #111213;
-  --text-muted: #45525c;
-  --bg-inverse: #111213;
-  --text-inverse: #ffffff;
-  --bg-bubble: rgba(8, 23, 35, 0.07);
-  --bg-raised: #ffffff;
-  --accent: #0a6e5c;
-  --accent-line: #0d8f77;
-  --accent-ink: #ffffff;
-  --accent-soft: rgba(10, 110, 92, 0.1);
-  background:
-    radial-gradient(42% 46% at 50% 12%, rgba(69, 189, 245, 0.26), transparent 72%), #e6f0f6;
-}
-/* The Lantern rises out of the deep once, on load, then drifts. */
-.dl-lantern-zone {
-  position: relative;
-  animation: dl-surface 1100ms var(--ease) 120ms both;
-}
-@keyframes dl-surface {
-  from {
-    opacity: 0;
-    transform: translateY(48px);
-  }
-}
-.claw-lantern.dl-lantern {
-  width: clamp(104px, 9.4vw, 140px);
-  margin: 0;
-}
-.dl-title {
-  margin-top: clamp(6px, 1vw, 14px);
-  font-size: clamp(40px, 5.6vw, 84px);
-  font-weight: 600;
-  line-height: 1;
-  letter-spacing: -0.04em;
-}
-.dl-lede {
-  margin-top: clamp(14px, 1.4vw, 20px);
-  max-width: 34em;
-  font-size: clamp(17px, 1.35vw, 20px);
-  color: var(--text-muted);
-  text-wrap: balance;
-}
-.dl-get {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: center;
-  gap: 12px;
-  margin-top: clamp(24px, 2.6vw, 34px);
-}
-/* When one build leads, the other is a quiet link beside it. */
-.dl-get[data-lead] {
-  gap: 12px 24px;
-}
-.dl-other {
-  font-size: var(--t-s);
-  color: var(--text-muted);
-}
-.dl-other svg {
-  display: none;
-}
-.dl-chip {
-  margin-top: 14px;
-  max-width: 40em;
-  font-size: var(--t-s);
-  color: var(--text-muted);
-}
-/* The Terminal install: the home page's control, one pill of tabs, command and Copy. */
-.dl-cmd {
-  margin-top: clamp(22px, 2.4vw, 30px);
-}
-.js .dl-hero .cmd {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  padding: 4px;
-  border-radius: 999px;
-  background: var(--bg-bubble);
-}
-.js .dl-hero .cmd-label {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-.js .dl-hero .cmd-tabs {
-  flex: none;
-  margin: 0;
-  background: transparent;
-}
-.js .dl-hero .cmd-box {
-  min-width: 0;
-  padding: 0 0 0 8px;
-  background: transparent;
-}
-html:not(.js) .dl-cmd {
-  width: min(100%, 30em);
-  text-align: left;
-}
-:root:not([data-theme="light"]) .dl-hero .cmd-tabs button[aria-selected="true"] {
-  background: rgba(255, 255, 255, 0.14);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
-}
-:root:not([data-theme="light"]) .dl-hero .copy:not(:hover) {
-  background: rgba(255, 255, 255, 0.12);
-}
-/* The facts: one row, each after a check in the accent. */
-.dl-facts {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px 26px;
-  margin-top: clamp(24px, 2.6vw, 32px);
-  padding: 0;
-  list-style: none;
-  font-size: var(--t-s);
-  color: var(--text-muted);
-}
-.dl-facts li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-variant-numeric: tabular-nums;
-}
-.dl-facts li::before {
-  content: "";
-  flex: none;
-  width: 14px;
-  height: 14px;
-  background: var(--accent);
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5 6.5 11.5 12.5 4.5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
-    center / contain no-repeat;
-}
-.dl-facts a {
-  color: var(--text);
-}
-/* Marine snow rises through the whole first screen. */
-.dl-hero .snow i {
-  z-index: -1;
-  animation-name: dl-snow;
-}
-.dl-hero .snow i:nth-child(7) {
-  left: 6%;
-  animation-delay: -6s;
-  animation-duration: 17s;
-}
-.dl-hero .snow i:nth-child(8) {
-  left: 95%;
-  animation-delay: -13s;
-  width: 2px;
-  height: 2px;
-}
-:root[data-theme="light"] .dl-hero .snow i {
-  background: rgba(8, 60, 90, 0.22);
-}
-/* While the first screen is out of view, its snow and the Lantern wait (download.js). This
-   outranks every rule that starts a motion there. */
-.dl-hero.dl-away * {
-  animation-play-state: paused !important;
-}
-@keyframes dl-snow {
-  from {
-    transform: translate(0, 0);
-    opacity: 0;
-  }
-  15%,
-  80% {
-    opacity: 1;
-  }
-  to {
-    transform: translate(18px, -640px);
-    opacity: 0;
-  }
-}
-
-/* After the download: one band on a wash of the accent, the steps beside the setup clip. */
-.dl-next {
-  padding-top: clamp(40px, 4.4vw, 64px);
-}
-.dl-band {
-  display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
-  gap: clamp(28px, 4vw, 56px);
-  align-items: center;
-  padding: clamp(24px, 3vw, 40px);
-  border-radius: 28px;
-  background: color-mix(in srgb, var(--accent) var(--wash), var(--bg-rail));
-}
-.dl-steps {
-  margin-top: 24px;
-}
-.dl-paths {
-  max-width: 60ch;
-  margin-top: 18px;
-  font-size: var(--t-s);
-  color: var(--text-muted);
-}
-.dl-clip .tile-media {
-  aspect-ratio: 16 / 10;
-  border-radius: 18px;
-}
-.dl-clip .tile-media :is(img, video) {
-  object-position: 50% 50%;
-}
-
-/* What each beta added: the release pages' own lists, filled in at deploy. Each beta is one
-   row, its version beside its changes; the newest is on the accent's wash. */
-.dl-news {
-  max-width: calc(var(--max) + 2 * var(--edge));
-  margin: 0 auto;
-  padding: clamp(64px, 7vw, 104px) var(--edge) 0;
-}
-/* With no beta's list, the deploy fills in nothing and the section takes no room. */
-.dl-news:empty {
-  display: none;
-}
-.whats-new summary {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  width: fit-content;
-  list-style: none;
-  cursor: pointer;
-  border-radius: 10px;
-}
-.whats-new summary::-webkit-details-marker {
-  display: none;
-}
-/* The chevron turns when the list opens. */
-.whats-new summary::after {
-  content: "";
-  width: 12px;
-  height: 12px;
-  margin-top: 6px;
-  border-right: 2.5px solid var(--text-muted);
-  border-bottom: 2.5px solid var(--text-muted);
-  transform: translateY(-4px) rotate(45deg);
-  transition: transform 220ms var(--ease);
-}
-.whats-new[open] summary::after {
-  transform: translateY(2px) rotate(-135deg);
-}
-.whats-new h2 {
-  display: inline;
-}
-.whats-new-note {
-  margin-top: 10px;
-  color: var(--text-muted);
-}
-.whats-new-build {
-  display: grid;
-  grid-template-columns: minmax(0, 16em) minmax(0, 1fr);
-  gap: 6px 24px;
-  align-items: baseline;
-  margin-top: 8px;
-  padding: 16px clamp(18px, 2vw, 24px);
-  border-radius: 18px;
-  background: var(--bg-bubble);
-}
-.whats-new-note + .whats-new-build {
-  margin-top: 24px;
-}
-.whats-new-build:has(.whats-new-current) {
-  background: color-mix(in srgb, var(--accent) var(--wash), var(--bg-rail));
-}
-.whats-new-build h3 {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  font-size: var(--t-s);
-  font-weight: 500;
-  letter-spacing: 0;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-.whats-new-current {
-  padding: 2px 10px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 600;
-}
-.whats-new-build ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.whats-new-build li {
-  overflow-wrap: anywhere;
-}
-.whats-new-build li + li {
-  margin-top: 6px;
-}
-.whats-new-build a {
-  color: var(--text-muted);
-}
-
-/* Not yet: Stable, Windows and iPhone in one line, beside the Clawling on its hill at
-   daybreak, the sun not quite up. */
-.dl-later {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  display: grid;
-  grid-template-columns: clamp(180px, 22%, 280px) minmax(0, 1fr);
-  align-items: center;
-  width: min(var(--max), 100% - 2 * var(--edge));
-  margin: clamp(56px, 6vw, 88px) auto 0;
-  min-height: 168px;
-  border-radius: 28px;
-  background:
-    radial-gradient(40% 70% at 14% 100%, rgba(246, 189, 59, 0.26), transparent 72%),
-    linear-gradient(180deg, #101924 0%, #1c2630 56%, #392e24 100%);
-  color: #eef5f8;
-}
-:root[data-theme="light"] .dl-later {
-  background:
-    radial-gradient(40% 70% at 14% 100%, rgba(246, 189, 59, 0.3), transparent 72%),
-    linear-gradient(180deg, #dcecf7 0%, #f3efe4 68%, #fae3be 100%);
-  color: var(--text);
-}
-.dl-later .shore {
-  position: absolute;
-  z-index: -1;
-  left: -6%;
-  width: clamp(260px, 32%, 420px);
-  bottom: -58%;
-  height: 100%;
-  border-radius: 50%;
-  background: #2b333b;
-}
-:root[data-theme="light"] .dl-later .shore {
-  background: #d6d4ce;
-}
-.claw-clawling.dl-clawling {
-  justify-self: center;
-  width: clamp(104px, 9vw, 128px);
-  margin: 18px 0 0;
-}
-/* The white ball, on the hill and raised against the sky, keeps a darker rim here. */
-.dl-later .ball,
-.dl-later [data-part="ball"] {
-  stroke: #8c9199;
-  stroke-width: 1;
-}
-.dl-later-text {
-  padding: 24px clamp(20px, 4vw, 56px) 24px 0;
-  font-size: clamp(17px, 1.35vw, 20px);
-  font-weight: 500;
-  line-height: 1.45;
-}
-.dl-later-text a {
-  color: inherit;
-  white-space: nowrap;
-}
-
-/* Entrances: below the first screen, the parts rise in turn, once. Content shows without
-   download.js. */
-.dl-entrances .dl-rise {
-  opacity: 0;
-  transform: translateY(22px);
-  transition:
-    opacity 700ms var(--ease),
-    transform 700ms var(--ease);
-  transition-delay: calc(var(--i, 0) * 80ms);
-}
-.dl-entrances .dl-rise.in {
-  opacity: 1;
-  transform: none;
-}
-/* Anything that takes focus shows at once, risen or not. The Lantern's rise is over once it
-   has ended or taken focus (download.js marks it), so it never plays a second time. */
-.dl-lantern-zone:focus-within,
-.dl-lantern-zone.dl-surfaced {
-  animation: none;
-}
-.dl-entrances .dl-rise:focus-within {
-  opacity: 1;
-  transform: none;
-  transition: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  .dl-lantern-zone {
-    animation: none;
-  }
-  .dl-entrances .dl-rise {
-    opacity: 1;
-    transform: none;
-    transition: none;
-  }
-}
-
-/* The Lantern drifts inside its button, which stays put for the pointer. */
-.js .claw-lantern > .claw-art {
-  animation: drift 7s ease-in-out infinite;
-  pointer-events: none;
-}
-@keyframes drift {
-  0%,
-  100% {
-    translate: 0 0;
-  }
-  50% {
-    translate: 0 -8px;
-  }
-}
-/* Marine snow, falling up past the Lantern. */
-.snow i,
-.fizz i {
-  position: absolute;
-  border-radius: 999px;
-  pointer-events: none;
-}
-.snow i {
-  bottom: -8px;
-  width: 3px;
-  height: 3px;
-  background: rgba(214, 238, 250, 0.4);
-  animation: snow 12s linear infinite;
-}
-.snow i:nth-child(1) {
-  left: 12%;
-}
-.snow i:nth-child(2) {
-  left: 27%;
-  animation-delay: -4s;
-  animation-duration: 15s;
-}
-.snow i:nth-child(3) {
-  left: 41%;
-  animation-delay: -9s;
-  width: 2px;
-  height: 2px;
-}
-.snow i:nth-child(4) {
-  left: 63%;
-  animation-delay: -2s;
-  animation-duration: 14s;
-}
-.snow i:nth-child(5) {
-  left: 78%;
-  animation-delay: -7s;
-  width: 2px;
-  height: 2px;
-}
-.snow i:nth-child(6) {
-  left: 90%;
-  animation-delay: -11s;
-  animation-duration: 16s;
-}
-@keyframes snow {
-  from {
-    transform: translate(0, 0);
-    opacity: 0;
-  }
-  15%,
-  80% {
-    opacity: 1;
-  }
-  to {
-    transform: translate(14px, -320px);
-    opacity: 0;
-  }
-}
-/* A press sends up a few bubbles. */
-.fizz i {
-  left: calc(50% + var(--x));
-  top: 46%;
-  width: var(--d);
-  height: var(--d);
-  border: 1.5px solid rgba(191, 233, 255, 0.75);
-  background: rgba(191, 233, 255, 0.16);
-  opacity: 0;
-}
-:root[data-theme="light"] .dl-hero .fizz i {
-  border-color: rgba(20, 110, 160, 0.6);
-  background: rgba(69, 189, 245, 0.16);
-}
-.fizz i:nth-child(1) {
-  --x: -38px;
-  --d: 12px;
-}
-.fizz i:nth-child(2) {
-  --x: 30px;
-  --d: 9px;
-  --fizz-delay: 120ms;
-}
-.fizz i:nth-child(3) {
-  --x: -12px;
-  --d: 8px;
-  --fizz-delay: 240ms;
-}
-.fizz i:nth-child(4) {
-  --x: 46px;
-  --d: 15px;
-  --fizz-delay: 360ms;
-}
-.fizz i:nth-child(5) {
-  --x: -56px;
-  --d: 8px;
-  --fizz-delay: 480ms;
-}
-[data-burst] .fizz i {
-  animation: fizz 1.6s cubic-bezier(0.2, 0.6, 0.3, 1) var(--fizz-delay, 0ms) both;
-}
-@keyframes fizz {
-  from {
-    transform: translateY(0) scale(0.6);
-    opacity: 0;
-  }
-  20% {
-    opacity: 1;
-  }
-  to {
-    transform: translateY(-150px) scale(1);
-    opacity: 0;
-  }
-}
-.claw-clawling {
-  position: relative;
-}
-
-/* The download page on narrower windows. */
-@media (max-width: 1040px) {
-  .dl-band {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-@media (max-width: 760px) {
-  .dl-hero,
-  .dl-later {
-    border-radius: 24px;
-  }
-  .dl-clip .tile-media {
-    aspect-ratio: 4 / 5;
-  }
-  .whats-new-build {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .dl-later {
-    grid-template-columns: minmax(0, 1fr);
-    text-align: center;
-  }
-  /* The Clawling first, as in the page, on a hill wide enough to hold the line below it. */
-  .dl-later .shore {
-    left: 50%;
-    width: 560px;
-    bottom: auto;
-    top: 116px;
-    height: 560px;
-    translate: -50% 0;
-  }
-  .dl-later-text {
-    padding: 14px 24px 30px;
-  }
-  .claw-clawling.dl-clawling {
-    margin-top: 22px;
-  }
-}
-@media (max-width: 640px) {
-  .js .dl-hero .cmd {
-    flex-wrap: wrap;
-    justify-content: center;
-    width: 100%;
-    border-radius: 22px;
-  }
-  .js .dl-hero .cmd-box {
-    flex: 1 1 100%;
-    padding: 0 0 0 12px;
-    text-align: left;
-  }
-  .dl-get .btn {
-    flex: 1 1 100%;
-    justify-content: center;
   }
 }
 
@@ -2422,201 +1129,110 @@ html:not(.js) .dl-cmd {
   }
 }
 
-/* The home page's Clawling sits on the film window's ledge. The window's top
-   edge cuts it off: the button shows only the part above, in front of the
-   window's shadow. The window lines up with the headline. */
-.film {
-  position: relative;
-}
-.film .win {
-  position: relative;
-  z-index: 1;
-}
-.claw-perch {
-  position: absolute;
-  z-index: 2;
-  right: clamp(24px, 8%, 64px);
-  top: -58px;
-  width: 80px;
-  height: 58px;
-  overflow: hidden;
-  border-radius: 20px 20px 0 0;
-}
-.claw-perch .claw-art {
-  width: 80px;
-  height: 80px;
-}
-
 /* Under reduced motion every Claw holds a still pose; a press still changes it. */
 @media (prefers-reduced-motion: reduce) {
   .claw-art,
-  .claw-art *,
-  .snow i,
-  .fizz i {
+  .claw-art * {
     animation: none !important;
   }
   /* A part whose motion is the point holds a still pose, such as a claw raised to wave. */
   .claw-art .av-still {
     rotate: var(--av-still) !important;
   }
-  .pc [data-part="pupil"],
-  .claw-side [data-part="pupil"] {
+  .pc [data-part="pupil"] {
     translate: none !important;
   }
-  .js .claw-side[data-wake][data-asleep] {
-    opacity: 1;
-    transform: none;
-  }
-  .lantern [data-part="ping"],
-  .snow {
+  .lantern [data-part="ping"] {
     display: none !important;
   }
 }
 
-/* Built by engineers from: the logos in one colour, each at its own height. */
-.pedigree {
-  --s: 1;
-  padding-top: clamp(48px, 6vw, 72px);
-}
-.pedigree-title {
-  color: var(--text-muted);
-  font-size: var(--t-s);
-  font-weight: 500;
-  letter-spacing: -0.01em;
-}
-.pedigree-logos {
-  list-style: none;
-  padding: 0;
-  margin-top: clamp(28px, 3vw, 40px);
+.foot nav {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 32px;
+  flex-wrap: wrap;
+  gap: 12px 22px;
+  justify-content: start;
 }
-.pedigree-logos li {
-  display: flex;
-  justify-content: center;
+.cmd-box pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
-.pedigree-logos img {
-  display: block;
-  width: auto;
-  height: calc(var(--h) * var(--s));
-  filter: brightness(0) invert(1);
-  opacity: 0.55;
+.bar .menu {
+  display: none;
 }
-:root[data-theme="light"] .pedigree-logos img {
-  filter: brightness(0);
-  opacity: 0.58;
+@media (max-width: 1040px) {
+  .bar-inner {
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .bar nav {
+    display: flex;
+    order: 3;
+    width: 100%;
+    flex-wrap: wrap;
+  }
+  .js .bar .menu {
+    display: grid;
+    place-items: center;
+    margin-left: auto;
+  }
+  .js .bar nav {
+    display: none;
+  }
+  .js .bar nav[data-open] {
+    display: grid;
+    position: absolute;
+    inset: 100% 0 auto;
+    background: var(--bg);
+    padding: 16px var(--edge) 28px;
+    gap: 0;
+    max-height: 70svh;
+    overflow: auto;
+  }
+  .bar nav a {
+    padding: 10px 0;
+  }
 }
-/* Heights and nudges by eye: the AWS and Amazon smiles sit below their words. */
-.logo-aws {
-  --h: 40px;
-  transform: translateY(3px);
-}
-.logo-amazon {
-  --h: 35px;
-  transform: translateY(4px);
-}
-.logo-sonos {
-  --h: 21px;
-}
-.logo-mit-lincoln-laboratory {
-  --h: 28px;
-}
-.logo-summit-partners {
-  --h: 28px;
-}
-.logo-philips {
-  --h: 23px;
-}
-/* The logos come in one after another, once. */
-.js .pedigree[data-reveal] li {
-  opacity: 0;
-  transform: translateY(12px);
-  transition:
-    opacity 600ms var(--ease),
-    transform 700ms var(--ease);
-}
-.js .pedigree.in li {
-  opacity: 1;
-  transform: none;
-}
-.pedigree li:nth-child(2) {
-  transition-delay: 70ms;
-}
-.pedigree li:nth-child(3) {
-  transition-delay: 140ms;
-}
-.pedigree li:nth-child(4) {
-  transition-delay: 210ms;
-}
-.pedigree li:nth-child(5) {
-  transition-delay: 280ms;
-}
-.pedigree li:nth-child(6) {
-  transition-delay: 350ms;
-}
-@media (prefers-reduced-motion: reduce) {
-  .js .pedigree[data-reveal] li {
-    opacity: 1;
-    transform: none;
+@media (max-width: 480px) {
+  .bar .brand {
+    font-size: 18px;
+    gap: 6px;
+  }
+  .bar .brand img {
+    width: 28px;
+    height: 28px;
+  }
+  .bar .bar-end {
+    gap: 0;
+  }
+  .bar .theme {
+    width: 36px;
+  }
+  .bar .btn-small {
+    padding: 0 12px;
+    min-height: 38px;
+  }
+  .bar-inner {
+    gap: 2px;
   }
 }
 
-/* Below 1160px the row no longer fits: two rows, AWS, Amazon and Sonos, then
-   MIT Lincoln Laboratory, Summit Partners and Philips. The ::before is the
-   line break (flex has none), its height the gap between rows. */
-@media (max-width: 1160px) {
-  .pedigree {
-    --s: 0.9;
-  }
-  .pedigree-logos {
-    flex-wrap: wrap;
-    gap: 0 24px;
-  }
-  .pedigree-logos::before {
-    content: "";
-    order: 1;
-    flex: 0 0 100%;
-    height: 40px;
-  }
-  .pedigree-logos li:nth-child(n + 4) {
-    order: 2;
-  }
+.engine-shot {
+  min-width: 0;
 }
-/* Phones and small tablets: three rows. AWS, Amazon and Sonos; MIT Lincoln
-   Laboratory alone; Summit Partners and Philips. The ::before and ::after are
-   the two line breaks. The logos keep their own heights at a smaller scale. */
-@media (max-width: 720px) {
-  .pedigree {
-    --s: 0.72;
-  }
-  .pedigree-logos {
-    gap: 0 16px;
-  }
-  .pedigree-logos::before,
-  .pedigree-logos::after {
-    content: "";
-    flex: 0 0 100%;
-    height: 32px;
-  }
-  .pedigree-logos::after {
-    order: 3;
-  }
-  .pedigree-logos li:nth-child(n + 5) {
-    order: 4;
-  }
-  .pedigree-logos li:nth-child(4) {
-    flex: 0 0 100%;
-    justify-content: flex-start;
-  }
-  .pedigree-logos .logo-mit-lincoln-laboratory {
-    width: min(100%, 340px);
-    height: auto;
-  }
+.engine-shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 20px;
 }
-@media (max-width: 360px) {
-  .pedigree {
-    --s: 0.72;
-  }
+.screen-light,
+.engine-shot .screen-light,
+[data-theme="light"] .screen-dark,
+[data-theme="light"] .engine-shot .screen-dark {
+  display: none;
+}
+[data-theme="light"] .screen-light,
+[data-theme="light"] .engine-shot .screen-light {
+  display: block;
 }

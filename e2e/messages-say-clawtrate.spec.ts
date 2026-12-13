@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { instancePorts, openInstance, openOperator } from "../tools/dev-gateway/src/cli.ts";
 import { parseJsonOutput } from "../tools/dev-gateway/src/env.ts";
 import { SYSTEM_PROMPT_PATH } from "../tools/dev-gateway/src/fake-provider.ts";
-import { plainPreview } from "../packages/core/src/mapping.ts";
+import { plainPreview } from "../packages/core/src/plain-preview.ts";
 import type { OperatorSession } from "../tools/dev-gateway/src/operator.ts";
 import { WORK_CONTEXT_LINE } from "../tools/dev-gateway/src/scripts.ts";
 import { devGateway, startHost, stopChild } from "./global-setup.ts";

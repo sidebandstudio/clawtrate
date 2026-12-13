@@ -7,7 +7,7 @@
 import { test, type Locator, type Page } from "@playwright/test";
 import type { BotBinding, ClawtrateState, GatewayAccount } from "../packages/core/src/index.ts";
 import { SUBSCRIPTION_NAME_MAX_CHARS } from "../packages/engine/src/wire/frames.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
+import { contextFor, expect, NOW, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
 
 const PANE = `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings`;
 const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
@@ -37,6 +37,7 @@ async function providers(page: Page, signedOut = false, none = false, changed = 
       made: null,
       keptBy: null,
       logoutSupported: false,
+      subscription: id.split(":")[1]!,
       ...more,
     });
     const accounts = none
@@ -287,6 +288,8 @@ async function usedUp(
                       message: "Usage limit reached.",
                       kind: "usage-limit",
                       ...(until === null ? {} : { resetsAt: until }),
+                      // The one it ran on, as the record kept it.
+                      subscription: out[0]!.split(":")[1]!,
                     },
                   }
                 : run,
@@ -690,6 +693,83 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `used-up-for-now-dark-${size.name}.png`);
     });
 
+    test("a usage-limited turn from before the update: its two facts, then nothing sent as its reset passes", async ({
+      page,
+    }) => {
+      // The page's clock, run by the test: the card stays on screen while its reset passes.
+      await page.clock.install({ time: NOW });
+      await openFixture(page, `scene=not-run-no-account&access=admin&${OTTO_DISK}`);
+      await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
+      // The fixture's fixed time let go of, so the time moves as the clock runs.
+      await page.clock.setSystemTime(new Date(NOW.getTime() + 60_000));
+      await expect(page.getByTestId("turn-error")).toBeVisible();
+      await providers(page);
+      // Recorded before the update: no subscription on the turn, and Max and Work both used up
+      // until the reset it reported, ten minutes after the clock stops.
+      const until = NOW.getTime() + 11 * 60_000;
+      await page.evaluate((until) => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: {
+            setState(change: (state: ClawtrateState) => ClawtrateState): void;
+            invoke(command: { type: string }): Promise<unknown>;
+            send(command: { type: string }): Promise<unknown>;
+          };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.map((each) =>
+              each.id === "claude:claude" || each.id === "claude:work"
+                ? { ...each, out: { until } }
+                : each,
+            ),
+          },
+          transcripts: Object.fromEntries(
+            Object.entries(state.transcripts).map(([key, transcript]) => [
+              key,
+              {
+                ...transcript,
+                runs: transcript.runs.map((run) =>
+                  run.error
+                    ? {
+                        ...run,
+                        error: {
+                          message: "Usage limit reached.",
+                          kind: "usage-limit",
+                          resetsAt: until,
+                        },
+                      }
+                    : run,
+                ),
+              },
+            ]),
+          ),
+        }));
+        // From here on, every command either path sends is kept, and none is answered.
+        const kept = window as unknown as { commands: { type: string }[] };
+        kept.commands = [];
+        const keep = (command: { type: string }) => {
+          kept.commands.push(command);
+          return new Promise(() => {});
+        };
+        clawtrateFixture.invoke = keep;
+        clawtrateFixture.send = keep;
+      }, until);
+      const card = page.getByTestId("turn-error");
+      await expect(card.getByText("This turn hit a usage limit.", { exact: true })).toHaveCount(1);
+      const reset = card.getByText(/^The reported reset time is /);
+      await expect(reset).toHaveText("The reported reset time is 5:51 PM.");
+      await expect(page.getByTestId("used-up")).toHaveCount(0);
+      await expect(card.getByText(/Work|Max|Move to/)).toHaveCount(0);
+
+      // The reset passes with the card on screen, its clock ticking through it.
+      await page.clock.runFor(12 * 60_000);
+      await expect(reset).toHaveCount(0);
+      await expect(card.getByText("This turn hit a usage limit.", { exact: true })).toHaveCount(1);
+      expect(await commands(page)).toEqual([]);
+    });
+
     test("used up with no other of the agent's: the chat says so, with no button", async ({
       page,
     }) => {
@@ -849,6 +929,53 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await refuseCommands(page, "That path leads to another folder now.");
       await top.getByRole("button", { name: "Confirm" }).click();
       await expectGreyRefusal(page8, "That path leads to another folder now.");
+    });
+
+    test("a chat's moved-folder line opens Providers on the subscription the turn was to run on", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=not-run-no-account&access=admin&${OTTO_DISK}`);
+      await expect(page.getByTestId("turn-error")).toBeVisible();
+      await providers(page, false, false, true);
+      const line =
+        "Work's folder has moved or changed, so this didn't run. Confirm it under Providers.";
+      // Otto runs on Claude Code's own now; the turn names Work, which it was to run on.
+      const fail = (kind: string) =>
+        page.evaluate(
+          ([line, kind]) => {
+            const { clawtrateFixture } = window as unknown as {
+              clawtrateFixture: {
+                setState(change: (state: ClawtrateState) => ClawtrateState): void;
+              };
+            };
+            clawtrateFixture.setState((state) => ({
+              ...state,
+              transcripts: Object.fromEntries(
+                Object.entries(state.transcripts).map(([key, transcript]) => [
+                  key,
+                  {
+                    ...transcript,
+                    runs: transcript.runs.map((run) =>
+                      run.error
+                        ? { ...run, error: { message: line, kind, subscription: "work" } }
+                        : run,
+                    ),
+                  },
+                ]),
+              ),
+            }));
+          },
+          [line, kind] as const,
+        );
+      // Any other failure keeps the card as it is, whatever subscription it names.
+      await fail("other");
+      await expect(page.getByTestId("turn-error")).toBeVisible();
+      await expect(page.getByTestId("home-changed-line")).toHaveCount(0);
+      await fail("home-changed");
+      await page.getByTestId("home-changed-line").click();
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await expect(settings.locator("#b-section-title")).toHaveText("Claude Code · Work");
+      await expect(settings.getByTestId("home-changed")).toBeVisible();
     });
 
     test("two Confirms pending: each stays off until its own answer", async ({ page }) => {

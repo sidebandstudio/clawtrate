@@ -57,7 +57,9 @@ test('"@" on the engine lists a task, and the message sent with it links that th
   await page.goto(URL);
   await openBot(page, "Fern");
   await expect(field(page)).toBeVisible();
-  await field(page).fill("@");
+  // "@" and the start of the title: on a shared engine with many bots, the bare list is capped
+  // (MAX_SHOWN) before this bot's task.
+  await field(page).fill("@Bed");
   const row = page.getByRole("option", { name: /Bed notes/ });
   await expect(row).toBeVisible();
   await row.click();

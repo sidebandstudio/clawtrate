@@ -23,17 +23,28 @@ import { entryFor, type KeptModel } from "../agents/models.ts";
 import type { EngineRecord } from "../record.ts";
 import { checkHome as homeChecked, homeChangedLine } from "../subscriptions/record.ts";
 import { guardMark, type Situation, type Told } from "../situation.ts";
-import type { CommitResult, FailureKind, Message, Payload, Task, TaskLink } from "../types.ts";
+import type {
+  CommitResult,
+  FailureKind,
+  Message,
+  Payload,
+  StateView,
+  Task,
+  TaskLink,
+} from "../types.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
 import { checkInText, fromBotText } from "../tools/record.ts";
 import { shownName, type LeftSkill } from "../bots/index.ts";
 import {
+  CHOICE_NEEDED_LINE,
   ITEM_INPUT_MAX_BYTES,
   LINE_TOOL_SERVER_CHARS,
   LINE_WARNING_CHARS,
+  MODEL_TEXT_MAX_CHARS,
   SKILL_LINES_A_TURN,
   WARNING_LINES_A_TURN,
 } from "../wire/frames.ts";
+import { whyNotRunnable } from "./commands.ts";
 import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
 import { fileChangeTitle, ITEM_CHANGES_MAX, namedChange } from "./changes.ts";
 import type { TaskFiles } from "./files.ts";
@@ -77,6 +88,58 @@ function failureText(
 export const MODEL_REFUSED_LINE =
   "The agent would not run this model or effort. Pick another one and send again.";
 
+/** How many times a turn resolves its bot while the record keeps changing under it. */
+export const RESOLVE_TRIES = 3;
+
+/** Why a turn did not start: its bot's settings kept changing as it was about to. */
+export const SETTINGS_CHANGED_LINE =
+  "This bot's settings changed before it could start. Try again.";
+
+/**
+ * What a turn runs on as the record has it now, for a task: its bot's agent, subscription (its
+ * agent's default when the one it names is not of its agent, as `resolveBot` takes it), model,
+ * effort, speed, permissions and model choice, and the task's own model. Compared before and
+ * after a bot is resolved, to tell whether any of them changed meanwhile.
+ */
+function settingsOf(state: StateView, taskId: string, botId: string): string {
+  const row = state.bot(botId);
+  const task = state.task(taskId);
+  if (row === undefined || task === undefined) return "";
+  const named = state.subscription(row.subscription);
+  const subscription = named?.agent === row.agent ? row.subscription : row.agent;
+  const { agent, model, effort, fast, permissions, modelSubscription } = row;
+  return JSON.stringify([
+    agent,
+    subscription,
+    model,
+    effort,
+    fast,
+    permissions,
+    modelSubscription,
+    task.model,
+  ]);
+}
+
+/** The settings of a bot as the record has them now, as the engine's resolver answers them. */
+export type BotSettingsNow = Pick<
+  BotSetup,
+  "agent" | "subscription" | "home" | "model" | "effort" | "fast" | "permissions"
+>;
+
+/** Whether a resolved setup runs on exactly the settings the record has now. */
+function sameSettings(resolved: BotSetup, now: BotSettingsNow | undefined): boolean {
+  return (
+    now !== undefined &&
+    resolved.agent === now.agent &&
+    (resolved.subscription ?? resolved.agent) === (now.subscription ?? now.agent) &&
+    resolved.home === now.home &&
+    resolved.model === now.model &&
+    resolved.effort === now.effort &&
+    (resolved.fast ?? false) === (now.fast ?? false) &&
+    resolved.permissions === now.permissions
+  );
+}
+
 /** How a bot runs: what `resolveBot` answers. */
 export interface BotSetup {
   readonly folder: string;
@@ -111,8 +174,13 @@ export interface TurnClock {
 export interface TurnRunnerOptions {
   record: EngineRecord;
   agents: ReadonlyMap<string, AgentAdapter>;
-  /** Undefined when the bot is gone. */
-  resolveBot(botId: string): Promise<BotSetup | undefined>;
+  /**
+   * Undefined when the bot is gone. With `current`, the engine's own (`createBotResolver`): a
+   * setup it resolved is held to the record's settings for the bot now before a turn begins.
+   */
+  resolveBot: ((botId: string) => Promise<BotSetup | undefined>) & {
+    current?(botId: string): BotSettingsNow | undefined;
+  };
   live: Live;
   clock: TurnClock;
   /** The environment an agent's program runs with. */
@@ -165,7 +233,20 @@ export interface TurnRunner {
   closeBot(botId: string): Promise<void>;
 }
 
-const FAILURE_KINDS: Record<TurnFailure["kind"], FailureKind> = {
+/**
+ * How a turn ended badly: as its agent's program said, or the engine's own reason. `auth_required`
+ * is the agent's typed answer that the model choice it tried (`choice`) needs signing in: about that
+ * choice alone, never the subscription's sign-in.
+ */
+type Failure =
+  | TurnFailure
+  | { readonly kind: "home_changed" | "choice_needed"; readonly message?: string }
+  | { readonly kind: "auth_required"; readonly choice?: string; readonly message?: string };
+
+const FAILURE_KINDS: Record<Failure["kind"], FailureKind> = {
+  home_changed: "home-changed",
+  choice_needed: "choice-needed",
+  auth_required: "auth-required",
   usage_limit: "usage-limit",
   not_found: "not-found",
   not_signed_in: "not-signed-in",
@@ -272,11 +353,19 @@ const reason = (error: unknown): string => (error instanceof Error ? error.messa
 /** A turn that could not start, in the engine's own line for the person, which is kept as it is. */
 class LineError extends Error {}
 
-/** A turn that could not run: its agent's program is not on this computer, or the error's words. */
-const failureOf = (error: unknown): TurnFailure =>
+/** A turn that did not start because its subscription's folder moved or changed. */
+class HomeChangedError extends LineError {}
+
+/**
+ * A turn that could not run: its agent's program is not on this computer, its subscription's folder
+ * changed, or the error's words.
+ */
+const failureOf = (error: unknown): Failure =>
   error instanceof ProgramNotFoundError
     ? { kind: "not_found", message: error.message }
-    : { kind: "other", message: reason(error) };
+    : error instanceof HomeChangedError
+      ? { kind: "home_changed" }
+      : { kind: "other", message: reason(error) };
 
 /** A task's open agent session, kept for its later turns. */
 interface Held {
@@ -492,7 +581,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const finish = (
     turn: Running,
     status: "finished" | "stopped" | "failed",
-    failure?: TurnFailure,
+    failure?: Failure,
     line?: string,
   ): void => {
     if (turn.ended) return;
@@ -501,12 +590,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const resetsAt = failure?.kind === "usage_limit" ? zonedTime(failure.resetsAt) : NaN;
     // A refused model's own words, beside the engine's line, so a wrong reading of them shows.
     const detail = failure?.kind === "model_refused" ? failureText(failure.message) : null;
+    // The model choice an authentication is asked for, one line.
+    const choice =
+      failure?.kind === "auth_required" ? failureText(failure.choice, MODEL_TEXT_MAX_CHARS) : null;
     const failed = failure && {
       failureKind: FAILURE_KINDS[failure.kind],
       failureMessage:
         line ??
         (failure.kind === "model_refused" ? MODEL_REFUSED_LINE : failureText(failure.message)),
       ...(detail === null ? {} : { failureDetail: detail }),
+      ...(choice === null ? {} : { failureChoice: choice }),
       resetsAt: Number.isFinite(resetsAt) ? resetsAt : null,
     };
     if (turn.warnings.more > 0) {
@@ -567,7 +660,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const report = (payload: Payload) =>
       commitAs(turn.taskId, `${turn.id}:home`, "subscription.home", payload);
     if (subscription === undefined || !homeChecked(subscription, report)) {
-      throw new LineError(homeChangedLine(subscription?.name ?? bot.agent, true));
+      throw new HomeChangedError(homeChangedLine(subscription?.name ?? bot.agent, true));
     }
   };
 
@@ -869,15 +962,47 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   };
 
   const run = async (turn: Running): Promise<void> => {
-    const { task, messages, turns } = record.snapshot(turn.taskId);
+    const { task: queuedTask, messages, turns } = record.snapshot(turn.taskId);
     const queued = turns.find((each) => each.id === turn.id && each.status === "queued");
     const message = messages.find((each) => each.id === queued?.messageId);
     // Stopped or cancelled while it waited.
-    if (task === undefined || message === undefined) return;
-    const bot = await resolveBot(task.botId);
-    if (bot === undefined) {
-      return finish(turn, "failed", { kind: "other", message: "This bot no longer exists." });
+    if (queuedTask === undefined || message === undefined) return;
+    // The bot as resolved, and the record as it was when resolving began: when any setting it runs
+    // on changed meanwhile, it is resolved again, at most `RESOLVE_TRIES` times, then the turn fails
+    // and nothing starts. From here to its begin nothing waits, so the turn runs on one set of
+    // values: the record's as they are now, the task's included.
+    let task: Task = queuedTask;
+    let bot: BotSetup | undefined;
+    for (let tries = 1; ; tries++) {
+      const botId = task.botId;
+      const before = record.view((state) => settingsOf(state, task.id, botId));
+      bot = await resolveBot(botId);
+      if (bot === undefined) {
+        return finish(turn, "failed", { kind: "other", message: "This bot no longer exists." });
+      }
+      const resolved = bot;
+      const fresh = record.view((state) => ({
+        task: state.task(task.id),
+        same: settingsOf(state, task.id, botId) === before,
+      }));
+      // The engine's own resolver's setup, held to the record's settings now as well: one that
+      // answered settings the record doesn't hold is never run on.
+      const now = resolveBot.current?.(botId);
+      if (resolveBot.current !== undefined) fresh.same &&= sameSettings(resolved, now);
+      if (fresh.task === undefined) return;
+      task = fresh.task;
+      if (fresh.same) break;
+      if (tries >= RESOLVE_TRIES) {
+        return finish(turn, "failed", { kind: "other" }, SETTINGS_CHANGED_LINE);
+      }
     }
+    // An agent this engine doesn't offer, or one that needs a chosen model and has none for this
+    // subscription: never started, and never on another agent's program.
+    const unrunnable = record.view((state) => whyNotRunnable(state, task));
+    if (unrunnable === CHOICE_NEEDED_LINE) {
+      return finish(turn, "failed", { kind: "choice_needed" }, CHOICE_NEEDED_LINE);
+    }
+    if (unrunnable !== undefined) return finish(turn, "failed", { kind: "other" }, unrunnable);
     const adapter = agents.get(bot.agent);
     if (adapter === undefined) {
       return finish(turn, "failed", {
@@ -895,10 +1020,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return stored === null ? null : (JSON.parse(stored) as KeptModel[]);
     });
     const { choice, fastUnavailable } = choiceFor(task, bot, models);
+    // The subscription is kept on the turn as it begins: what it reports, and how it ends, are
+    // that subscription's, whatever the bot runs on later.
     const begun = mustCommit(turn.taskId, `${turn.id}:${++turn.count}`, "turn.begin", {
       turnId: turn.id,
       canSteer,
       fastUnavailable,
+      subscriptionId: subscription,
     });
     if (!begun?.events.length) return;
     active.set(turn.taskId, turn);

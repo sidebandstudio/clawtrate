@@ -29,18 +29,28 @@ export type RoutinesRoute = {
   profile?: ProfileRoute;
 };
 
-type MainChatRoute = { name: "task"; botId: string; key: string; main: true; from?: "search" };
+export type WorkList = "home" | "all";
+
+type MainChatRoute = {
+  name: "task";
+  botId: string;
+  key: string;
+  main: true;
+  from?: "search" | WorkList;
+};
 type TaskConversationRoute = {
   name: "task";
   botId: string;
   key: string;
-  from?: "search" | "message";
+  from?: "search" | "message" | WorkList;
+  question?: string | null;
   main?: true;
   listMain?: MainChatRoute;
 };
 
 export type Route =
   | { name: "home" }
+  | { name: "all" }
   | { name: "bot"; botId: string; returnTo?: Extract<Route, { name: "task" }> }
   | ProfileRoute
   | RoutinesRoute
@@ -51,7 +61,7 @@ export type Route =
    */
   | TaskConversationRoute
   /** A new task under a bot: `key` once its first message created it. */
-  | { name: "new"; botId: string; key: string | null };
+  | { name: "new"; botId: string; key: string | null; from?: WorkList };
 
 export const HOME: Route = { name: "home" };
 
@@ -72,7 +82,7 @@ export function mainRoute(state: ConversationLists, botId: string, from?: "searc
 export function conversationRoute(
   state: ConversationLists,
   target: { botId: string; key: string },
-  from?: "search" | "message",
+  from?: "search" | "message" | WorkList,
 ): TaskConversationRoute {
   const { botId, key } = target;
   const main = key === botMainConversationKey(botId, state.tasksByBot[botId]);
@@ -156,6 +166,7 @@ export function back(route: Route): Route {
   switch (route.name) {
     case "task":
       if (route.from === "routines") return route.routine;
+      if (route.from === "all" || route.from === "home") return { name: route.from };
       if (route.from === "search" || route.main) return HOME;
       return {
         name: "bot",
@@ -170,6 +181,7 @@ export function back(route: Route): Route {
         ? (route.profile ?? { name: "bot", botId: route.botId })
         : { ...route, id: null };
     case "new":
+      if (route.from) return { name: route.from };
       return { name: "bot", botId: route.botId };
     default:
       return HOME;
@@ -226,6 +238,7 @@ export function backFrom(route: Route, under: Route | null): Route {
  */
 export function afterGone(route: Route, under: Route | null): Route {
   if (route.name !== "task") return route;
+  if (route.from === "all" || route.from === "home") return back(route);
   return route.from === "message" && under
     ? under
     : route.from === "routines"
@@ -257,7 +270,7 @@ export function sameRoutineGateway(route: GatewayStamp, connection: ClawtrateSta
 
 /** A route whose bot or task the gateway no longer lists falls back to what still exists. */
 export function current(route: Route, state: ClawtrateState): Route {
-  if (route.name === "home") return route;
+  if (route.name === "home" || route.name === "all") return route;
   const botListed = state.bots.some((bot) => bot.id === route.botId);
   if (
     route.name === "task" &&
@@ -277,7 +290,7 @@ export function current(route: Route, state: ClawtrateState): Route {
   // A new task is its task once the list has it.
   if (route.name === "new")
     return route.key && state.tasksByBot[route.botId]?.some((t) => t.key === route.key)
-      ? { name: "task", botId: route.botId, key: route.key }
+      ? { ...route, name: "task", key: route.key }
       : route;
   if (route.name === "task") {
     if ("main" in route && route.main) {
@@ -288,7 +301,7 @@ export function current(route: Route, state: ClawtrateState): Route {
     const tasks = state.tasksByBot[route.botId];
     // Tasks still loading keep the chat open; a task the list dropped goes back to it.
     if (tasks && state.discovery.status === "ready" && !tasks.some((t) => t.key === route.key))
-      return { name: "bot", botId: route.botId };
+      return back(route);
   }
   return route;
 }
@@ -326,8 +339,7 @@ export function newTask(now: Route, botId: string): Route {
  * from only. One that ends later never replaces a screen the person has opened since.
  */
 export function created(from: Route, key: string): (now: Route) => Route {
-  return (now) =>
-    now === from && from.name === "new" ? { name: "new", botId: from.botId, key } : now;
+  return (now) => (now === from && from.name === "new" ? { ...from, key } : now);
 }
 
 /**
@@ -342,16 +354,18 @@ export function panesFor(
   split: boolean,
   searching = false,
 ): {
-  list: "home" | "search" | "bot" | null;
+  list: "home" | "search" | "bot" | "all" | null;
   chat: "task" | "routines" | "profile" | "none" | null;
 } {
   const home = searching ? "search" : "home";
   const list =
-    route.name === "home"
-      ? home
-      : route.name === "task" && route.from === "search" && !route.main
+    route.name === "all"
+      ? "all"
+      : route.name === "home"
         ? home
-        : "bot";
+        : route.name === "task" && route.from === "search" && !route.main
+          ? home
+          : "bot";
   const chat = route.name === "task" || route.name === "new";
   if (route.name === "routines" || route.name === "profile") {
     const profile = route.name === "profile" ? route : route.profile;
@@ -444,4 +458,8 @@ export function keptMismatch(
 /** The app is past the connection screens. */
 export function inShell(state: ClawtrateState, mismatch: ConnectionError | null): boolean {
   return !mismatch && screenFor(state) === "shell";
+}
+
+export function recentVisits(previous: string[], key: string): string[] {
+  return [key, ...previous.filter((other) => other !== key)].slice(0, 6);
 }
