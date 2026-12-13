@@ -908,7 +908,7 @@ describe("a named subscription's sign-in is of its own folder", () => {
    * The agents' work with a stand-in Claude Code whose look answers what `answer` holds, and a
    * named subscription on a folder of its own; the record checks that folder as it does for runs.
    */
-  function named() {
+  function named(options: { device?: boolean | "held" } = {}) {
     const cwd = realpathSync(tempDir("named-home-"));
     const record = testRecord(recordPath(), {
       deciders: subscriptionDeciders({ engineHome: cwd }),
@@ -917,6 +917,13 @@ describe("a named subscription's sign-in is of its own folder", () => {
     const state = {
       answer: { found: true, signedIn: false } as Record<string, unknown>,
       looks: 0,
+      /** How many times the device way's sign-in was started, and its program stopped. */
+      deviceStarts: 0,
+      deviceStops: 0,
+      /** With `device: "held"`, each start answers when this is called, and says it started. */
+      startDevice: () => {},
+      /** Resolves once a held device start has begun. */
+      deviceBegun: Promise.resolve(),
       /** Each look takes the first of these, when there is one, and answers when it is let go. */
       held: [] as Promise<Record<string, unknown>>[],
     };
@@ -927,7 +934,37 @@ describe("a named subscription's sign-in is of its own folder", () => {
         return (await state.held.shift()) ?? state.answer;
       },
       signInLaunch: async () => undefined,
+      ...(options.device === true && {
+        deviceSignIn: async () => {
+          state.deviceStarts += 1;
+          return { failed: "could-not-start" };
+        },
+      }),
+      ...(options.device === "held" && {
+        deviceSignIn: () => {
+          state.deviceStarts += 1;
+          begun();
+          return new Promise((resolve) => {
+            state.startDevice = () => {
+              let ended = () => {};
+              resolve({
+                started: {
+                  url: "https://example.invalid/device",
+                  code: "MADE-UP",
+                  ended: new Promise((done) => (ended = () => done("stopped"))),
+                  stop: async () => {
+                    state.deviceStops += 1;
+                    ended();
+                  },
+                },
+              });
+            };
+          });
+        },
+      }),
     } as unknown as AgentAdapter;
+    let begun = () => {};
+    state.deviceBegun = new Promise<void>((resolve) => (begun = resolve));
     const work = createAgentWork({
       record,
       agents: new Map([["claude", adapter]]),
@@ -1117,6 +1154,191 @@ describe("a named subscription's sign-in is of its own folder", () => {
     expect(record.shell(clock.now()).bots.find((bot) => bot.id === "ada")?.model).toBe(
       "alpha-model",
     );
+  });
+
+  for (const order of [
+    "the old folder's look answers first",
+    "the new folder's look answers first",
+  ]) {
+    it(`every caller that joined a look of the folder replaced gets the same checked answer, and nothing starts: ${order}`, async () => {
+      for (const signedIn of [true, false]) {
+        const e = named({ device: true });
+        const answerA = e.hold();
+        // Two looks and a sign-in from another computer, all waiting on the old folder's one look.
+        const a1 = e.look();
+        const a2 = e.look();
+        const away = e.signInAway();
+        await e.replace();
+        const answerB = e.hold();
+        const b1 = e.look();
+        const b2 = e.look();
+        const sayA = () =>
+          answerA({ ...(signedIn ? readyOn("model-a") : unknownOn("model-a")), signedIn });
+        const sayB = () => answerB(unknownOn("model-b"));
+        if (order.startsWith("the old")) {
+          sayA();
+          await a1;
+          sayB();
+        } else {
+          sayB();
+          await b1;
+          sayA();
+        }
+        for (const caller of [a1, a2]) {
+          const answer = (await caller) as { value: { state: string; plan?: string } };
+          expect(answer.value.state, `${order}, A ${signedIn ? "ready" : "signed out"}`).toBe(
+            "unchecked",
+          );
+          expect(answer.value.plan).toBeUndefined();
+        }
+        expect(await away).toEqual({ value: { result: "failed", reason: "could-not-start" } });
+        expect(e.state.deviceStarts).toBe(0);
+        // The new folder's two callers shared its one look.
+        expect(await b1).toMatchObject({ value: { state: "unknown" } });
+        expect(await b2).toMatchObject({ value: { state: "unknown" } });
+        expect(e.state.looks).toBe(2);
+        expect(listed(e.models())).toEqual(["model-b"]);
+        expect(e.signIn()).toMatchObject({ state: "unknown" });
+      }
+    });
+  }
+
+  it("a sign-in whose look's folder is replaced before it answers starts nothing, and the change is recorded", async () => {
+    const e = named({ device: true });
+    const answer = e.hold();
+    const away = e.signInAway();
+    // Nothing else reads the subscription: only the sign-in's own check can find the change.
+    renameSync(e.home, `${e.home}-prior`);
+    mkdirSync(e.home);
+    answer({ found: true, signedIn: false });
+    expect(await away).toEqual({ value: { result: "failed", reason: "could-not-start" } });
+    expect(e.state.deviceStarts).toBe(0);
+    expect(e.row().homeChanged).toBe(true);
+    expect(e.signIn()).toMatchObject({ signingIn: false, lastSignIn: null });
+  });
+
+  for (const confirmed of [false, true]) {
+    it(`a device sign-in begun on a folder replaced before it answers is stopped, its place given back${confirmed ? ", the new folder confirmed" : ""}`, async () => {
+      const e = named({ device: "held" });
+      e.state.answer = { found: true, signedIn: false };
+      const away = e.signInAway();
+      await e.state.deviceBegun;
+      renameSync(e.home, `${e.home}-prior`);
+      mkdirSync(e.home);
+      if (confirmed) {
+        expect(await e.look()).toMatchObject({
+          refused: expect.stringMatching(/moved or changed/),
+        });
+        e.record.commit({
+          id: "confirm-during",
+          kind: "subscription.home.confirm",
+          payload: { subscriptionId: e.id },
+          at: 2,
+        });
+      }
+      e.state.startDevice();
+      expect(await away).toEqual({ value: { result: "failed", reason: "could-not-start" } });
+      expect([e.state.deviceStarts, e.state.deviceStops]).toEqual([1, 1]);
+      expect(e.signIn()).toMatchObject({ signingIn: false, lastSignIn: null });
+    });
+  }
+
+  it("a device sign-in on a folder that did not change starts as before", async () => {
+    const e = named({ device: "held" });
+    e.state.answer = { found: true, signedIn: false };
+    const away = e.signInAway();
+    await e.state.deviceBegun;
+    e.state.startDevice();
+    expect(await away).toMatchObject({ value: { result: "started", way: "device" } });
+    expect(e.state.deviceStops).toBe(0);
+    expect(e.signIn()).toMatchObject({ signingIn: true });
+  });
+
+  it("callers of a replaced folder's look get nothing of either folder when the new one answered first", async () => {
+    const e = named();
+    const answerA = e.hold();
+    const a1 = e.look();
+    const a2 = e.look();
+    await e.replace();
+    const answerB = e.hold();
+    const b = e.look();
+    answerB(unknownOn("model-b"));
+    expect(await b).toMatchObject({ value: { state: "unknown" } });
+    answerA(readyOn("model-a"));
+    for (const caller of [a1, a2]) {
+      expect(await caller).toEqual({
+        value: {
+          subscription: e.id,
+          agent: "claude",
+          state: "unchecked",
+          checkFailed: "could-not-look",
+          models: [],
+          modelsListed: false,
+          modelsAt: null,
+          signingIn: false,
+          lastSignIn: null,
+        },
+      });
+    }
+  });
+
+  it("a folder confirmed in place of another with no look between: its models are not the other's", async () => {
+    const e = named();
+    e.state.answer = readyOn("model-a");
+    await e.look();
+    expect(listed(e.models())).toEqual(["model-a"]);
+    renameSync(e.home, `${e.home}-prior`);
+    mkdirSync(e.home);
+    e.record.commit({
+      id: "confirm-direct",
+      kind: "subscription.home.confirm",
+      payload: { subscriptionId: e.id },
+      at: 2,
+    });
+    expect(e.models()).toBeNull();
+    expect(e.signIn()).toEqual({ state: "unchecked", signingIn: false, lastSignIn: null });
+    e.state.answer = {
+      found: true,
+      signedIn: true,
+      plan: "max",
+      models: [{ id: "model-b", name: "b" }],
+    };
+    expect(await e.look()).toMatchObject({ value: { state: "ready", plan: "max" } });
+    expect(listed(e.models())).toEqual(["model-b"]);
+  });
+
+  it("a folder confirmed in place of another that answers the same is told once", async () => {
+    const e = named();
+    e.state.answer = { found: true, signedIn: true, plan: "max" };
+    await e.look();
+    renameSync(e.home, `${e.home}-prior`);
+    mkdirSync(e.home);
+    e.record.commit({
+      id: "confirm-direct",
+      kind: "subscription.home.confirm",
+      payload: { subscriptionId: e.id },
+      at: 2,
+    });
+    const before = e.told();
+    expect(await e.look()).toMatchObject({ value: { state: "ready", plan: "max" } });
+    expect(e.told()).toBe(before + 1);
+    expect(e.signIn()).toMatchObject({ state: "ready", plan: "max" });
+  });
+
+  it("the same folder confirmed again keeps its models and its look, and tells nothing", async () => {
+    const e = named();
+    e.state.answer = readyOn("model-a");
+    await e.look();
+    const before = e.told();
+    e.record.commit({
+      id: "confirm-same",
+      kind: "subscription.home.confirm",
+      payload: { subscriptionId: e.id },
+      at: 2,
+    });
+    expect(listed(e.models())).toEqual(["model-a"]);
+    expect(e.signIn()).toMatchObject({ state: "ready", plan: "max" });
+    expect(e.told()).toBe(before);
   });
 
   it("a second look of the new folder while its first runs shares it", async () => {

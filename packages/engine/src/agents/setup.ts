@@ -574,6 +574,16 @@ const NO_CODE_WAITED = { refused: "No sign-in of yours is waiting for a code." }
  * the folder now there, and nothing is started on it.
  */
 const STALE_LOOK = { state: "unchecked", checkFailed: "could-not-look", finished: false } as const;
+/** What `agents.look` answers for such a look: not looked at, no models, no sign-in of its own. */
+const STALE_ANSWER = {
+  state: "unchecked",
+  checkFailed: "could-not-look",
+  models: [],
+  modelsListed: false,
+  modelsAt: null,
+  signingIn: false,
+  lastSignIn: null,
+} as const;
 const NOT_A_CODE = { refused: "That is not a code the sign-in can take." };
 const NOT_YOURS = { refused: "No sign-in of yours is running." };
 const AWAY_ELSEWHERE = { refused: "A sign-in from another computer is agent.sign-in.away." };
@@ -617,9 +627,43 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   /** What shares a look: a default by its id; a named one by its id and the folder it is of. */
   const lookKey = (target: Target): string =>
     target.home === undefined ? target.id : `${target.id}\u0000${target.identity ?? ""}`;
-  /** A named target whose folder is no longer the one it was checked on. */
-  const stale = (target: Target): boolean =>
-    target.home !== undefined && currentFolder(target.id)?.identity !== (target.identity ?? null);
+  /** How a check of a subscription's folder reports what it found, in the record. */
+  const reportHome = (id: string) => (payload: Record<string, unknown>) => {
+    try {
+      record.commit({
+        id: `${REPORT_ID_PREFIX}home:${id}:${randomUUID()}`,
+        kind: "subscription.home",
+        payload,
+        at: clock.now(),
+      });
+    } catch {
+      // The record is closed: this process is ending.
+    }
+  };
+  /**
+   * A named target whose folder is no longer the one it was checked on: by the record, or by the
+   * folder now at its path, which is checked again here and a change recorded as any check does.
+   */
+  const stale = (target: Target): boolean => {
+    if (target.home === undefined) return false;
+    if (currentFolder(target.id)?.identity !== (target.identity ?? null)) return true;
+    const subscription = record.view((state) => state.subscription(target.id));
+    if (subscription === undefined) return true;
+    return !checkHome(subscription, reportHome(target.id));
+  };
+  /**
+   * A sign-in of a folder replaced while it ran: ended, its program stopped and its place given
+   * back, with nothing of it said of the folder now there.
+   */
+  const dropStale = (target: Target, signIn: SignIn): void => {
+    signIn.over = true;
+    signIn.stop();
+    for (const cancel of signIn.cancel) cancel();
+    signIn.cancel = [];
+    if (signIns.get(target.id) === signIn) signIns.delete(target.id);
+    void signIn.child?.end();
+    changed();
+  };
   const looks = new Map<string, Promise<LookResult>>();
   /** Defaults with a look under way that a client asked for: they show `looking`. */
   const showing = new Set<BotAgent>();
@@ -731,6 +775,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
           namedSeen(id)?.state,
           namedSeen(id)?.plan,
           namedSeen(id)?.signedOutBecause,
+          // The folder it is of: another folder's answer is news even when it reads the same.
+          namedSeen(id)?.identity,
           signIns.get(id)?.child !== undefined,
           lastSignIns.get(id),
         ]),
@@ -840,10 +886,13 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         closing.signal.removeEventListener("abort", stop);
       }
     })();
-    looks.set(key, looking);
+    // Every caller of this key, the first and any that join while it runs, gets this one answer:
+    // checked against the folder when it comes, never the raw one.
+    const guarded = looking.then((result) => (stale(target) ? STALE_LOOK : result));
+    looks.set(key, guarded);
     void looking.then(({ finished, models, read, facts, chosen, ...looked }) => {
       // Only its own: a look of a folder confirmed since may be under way under another key.
-      if (looks.get(key) === looking) looks.delete(key);
+      if (looks.get(key) === guarded) looks.delete(key);
       if (closed) return;
       // A named one's folder replaced while it looked: nothing of it is kept, its models included.
       if (stale(target)) return changed();
@@ -869,7 +918,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     });
     // Its answer is of the folder it began on: once another is confirmed, its caller learns only
     // that the folder is not the one it looked at.
-    return looking.then((result) => (stale(target) ? STALE_LOOK : result));
+    return guarded;
   };
 
   const keepModels = (
@@ -904,19 +953,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         : "That subscription does not exist.";
     if (subscription.home === null) return defaultTarget(subscription.agent);
     // The program never starts on a home that is no longer the folder that was added.
-    const report = (payload: Record<string, unknown>) => {
-      try {
-        record.commit({
-          id: `${REPORT_ID_PREFIX}home:${id}:${randomUUID()}`,
-          kind: "subscription.home",
-          payload,
-          at: clock.now(),
-        });
-      } catch {
-        // The record is closed: this process is ending.
-      }
-    };
-    if (!checkHome(subscription, report)) return homeChangedLine(subscription.name);
+    if (!checkHome(subscription, reportHome(id))) return homeChangedLine(subscription.name);
     // The identity the check left in the record: what this look is of.
     const identity = currentFolder(id)?.identity ?? null;
     return { id, agent: subscription.agent, home: subscription.home, identity };
@@ -1067,7 +1104,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     for (const cancel of signIn.cancel) cancel();
     signIn.cancel = [];
     if (signIns.get(target.id) === signIn) signIns.delete(target.id);
-    if (signIn.child !== undefined) lastSignIns.set(target.id, end);
+    // How a sign-in of a folder since replaced ended is not said of the one now there.
+    if (signIn.child !== undefined && !stale(target)) lastSignIns.set(target.id, end);
     changed();
     void signIn.child?.end().then(() => {
       if (!looked && !closed) void look(target);
@@ -1100,6 +1138,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       if (signIn.over) return;
       signIn.cancel.push(
         clock.after(SIGN_IN_LOOK_MS, () => {
+          if (stale(target)) return dropStale(target, signIn);
           void look(target).then((looked) => {
             if (signIn.over) return;
             if (looked.finished && looked.state === "ready")
@@ -1186,6 +1225,11 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         ? { result: "already" }
         : { result: "failed", reason: "not-found" };
     }
+    // Checked again once the look is in: nothing is started on a folder other than the one asked.
+    if (stale(target)) {
+      release();
+      return { result: "failed", reason: "could-not-start" };
+    }
     const adapter = agents.get(target.agent)!;
     const input = { env, cwd, signal: closing.signal };
     const given = target.home === undefined ? input : { ...input, home: target.home };
@@ -1232,6 +1276,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     try {
       await checkSignIn(target, launch, true);
       if (going.over || closed) return { result: "failed", reason: "could-not-start" };
+      if (stale(target)) {
+        release();
+        return { result: "failed", reason: "could-not-start" };
+      }
       child = (setUp!.startAway ?? spawnAwayProgram)(launch, claudeSignInAddress);
     } catch {
       release();
@@ -1249,6 +1297,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     const url = await Promise.race([child.address, late, over]);
     cancel();
     if (going.over || closed) return { result: "failed", reason: "could-not-start" };
+    if (stale(target)) {
+      dropStale(target, going);
+      return { result: "failed", reason: "could-not-start" };
+    }
     if (url === undefined) {
       endSignIn(target, going, "failed", false);
       return { result: "failed", reason: "no-address" };
@@ -1279,6 +1331,11 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     const device = answer.started;
     if (going.over || closed) {
       void device.stop();
+      return { result: "failed", reason: "could-not-start" };
+    }
+    if (stale(target)) {
+      void device.stop();
+      dropStale(target, going);
       return { result: "failed", reason: "could-not-start" };
     }
     going.child = { exited: device.ended, end: () => device.stop() };
@@ -1363,6 +1420,16 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         if (held !== undefined) return { value: subscriptionLook(target, held) };
         const looked = await look(target, true, true);
         if (closed) return CLOSING;
+        // A look of a folder replaced while it ran: nothing of either folder is said.
+        if (looked === STALE_LOOK) {
+          return {
+            value: {
+              subscription: target.id,
+              agent: target.agent,
+              ...STALE_ANSWER,
+            },
+          };
+        }
         const {
           finished: _,
           models: _models,

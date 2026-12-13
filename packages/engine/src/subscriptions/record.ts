@@ -681,6 +681,14 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
 
 const idOf = (payload: Payload): string => String(payload.subscriptionId);
 
+/** A subscription's saved models and what was read of them, cleared. */
+function clearModels(db: DatabaseSync, id: string): void {
+  db.prepare(
+    `UPDATE subscription_state SET models_json = NULL, models_at = NULL, models_seen_json = NULL
+     WHERE subscription_id = ?`,
+  ).run(id);
+}
+
 export const SUBSCRIPTION_PROJECTORS: Record<string, Projector> = {
   "subscription.added"(db, event) {
     const { id, agent, name, home, homeIdentity, homeMade, madeIdentity, createdAt } = event.payload
@@ -710,16 +718,19 @@ export const SUBSCRIPTION_PROJECTORS: Record<string, Projector> = {
     db.prepare("UPDATE subscriptions SET home_changed = 1 WHERE id = ?").run(idOf(event.payload));
     // The models it offered were the folder's that is gone: neither a confirm of the one now
     // there nor a restart gives them back. A bot's own choice of model is its own, and stays.
-    db.prepare(
-      `UPDATE subscription_state SET models_json = NULL, models_at = NULL, models_seen_json = NULL
-       WHERE subscription_id = ?`,
-    ).run(idOf(event.payload));
+    clearModels(db, idOf(event.payload));
   },
   "subscription.home.confirmed"(db, event) {
+    const id = idOf(event.payload);
+    const identity = String(event.payload.identity);
+    const before = db.prepare("SELECT home_identity FROM subscriptions WHERE id = ?").get(id);
     db.prepare("UPDATE subscriptions SET home_identity = ?, home_changed = 0 WHERE id = ?").run(
-      String(event.payload.identity),
-      idOf(event.payload),
+      identity,
+      id,
     );
+    // Another folder confirmed in its place, whether or not a check found it first: the models
+    // the one before offered go. The same folder confirmed again keeps them.
+    if (before !== undefined && before.home_identity !== identity) clearModels(db, id);
   },
   "subscription.renamed"(db, event) {
     db.prepare("UPDATE subscriptions SET name = ? WHERE id = ?").run(
