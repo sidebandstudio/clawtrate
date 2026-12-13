@@ -3160,8 +3160,9 @@ describe.runIf(WINDOWS)("a task's files and a bot's folder on Windows", () => {
   });
 
   it("names a path by another name of the bot's folder outside in its title, detail and list once another folder takes that name, and reads no file by it", async () => {
-    // Made first, so it goes once the engine is closed.
-    const real = tempDir("engine-task-files-real-");
+    // Made first, so it goes once the engine is closed. Named as the system names it, since the
+    // temporary folder may come in a short (8.3) spelling the system never gives back.
+    const real = realpathSync.native(tempDir("engine-task-files-real-"));
     const e = await engine();
     const logged = logs();
     const { botId, folder } = await newBot(e);
@@ -3276,8 +3277,9 @@ describe.runIf(WINDOWS)("a task's files and a bot's folder on Windows", () => {
   });
 
   it("names a path by the bot's folder outside for its item in its title, detail and list once the item gave it by another name that leads elsewhere now, in either order, and reads no file by it", async () => {
-    // Made first, so it goes once the engine is closed.
-    const real = tempDir("engine-task-files-real-");
+    // Made first, so it goes once the engine is closed. Named as the system names it, since the
+    // temporary folder may come in a short (8.3) spelling the system never gives back.
+    const real = realpathSync.native(tempDir("engine-task-files-real-"));
     const e = await engine();
     const logged = logs();
     const { botId, folder } = await newBot(e);
