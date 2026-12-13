@@ -60,7 +60,7 @@ Many design documents were written for the gateway path and still name its facts
 - [Addresses handed to the client](research/remote-content.md): every picture, link, file, page and sign-in address the app can be handed, and what Electron, the browser and iOS can enforce.
 - [The model list](research/model-catalog.md): where the gateway's model list came from and how it got newer.
 
-The research and designs for the gateway path alone (setting up and connecting to OpenClaw, its plugins, its settings, the development gateway) were removed from `docs/` once the app ran on its engine. Git history keeps them.
+The research and designs for the gateway path alone (setting up and connecting to OpenClaw, its plugins, its settings, the development gateway) were removed from `docs/` once the app ran on its engine. Git history keeps them. Clawtrate is an independent project and is not affiliated with OpenClaw.
 
 ## Writing docs
 
