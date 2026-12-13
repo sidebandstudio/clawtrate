@@ -28,18 +28,6 @@ type Sheet = {
   options: { title?: string; message?: string; options: string[]; cancelButtonIndex?: number };
   choose: (index: number) => void;
 };
-/** A touch as React Native's responder reports it. */
-type Touch = { nativeEvent: { pageX: number; pageY: number; timestamp: number } };
-type Handlers = {
-  onStartShouldSetResponderCapture: (touch: Touch) => boolean;
-  onMoveShouldSetResponder: (touch: Touch) => boolean;
-  onResponderGrant: (touch: Touch) => void;
-  onResponderMove: (touch: Touch) => void;
-  onResponderRelease: (touch: Touch) => void;
-};
-const touch = (pageX: number, pageY: number, timestamp: number): Touch => ({
-  nativeEvent: { pageX, pageY, timestamp },
-});
 const native = vi.hoisted(() => ({
   window: { width: 390, height: 844, fontScale: 1, scale: 3 },
   announced: [] as string[],

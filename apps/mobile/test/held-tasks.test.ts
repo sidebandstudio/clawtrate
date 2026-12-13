@@ -392,7 +392,6 @@ const one = (drawn: Drawn, id: string) => {
   return found[0]!;
 };
 const row = (drawn: Drawn, key: string) => one(drawn, `${drawn.prefix}${key}`);
-const titleOf = (drawn: Drawn, key: string) => textOf(one(drawn, `task-title-${key}`));
 /** The time a row shows, which VoiceOver reads after its title and state (#1901). */
 const timeOf = (drawn: Drawn, key: string) => textOf(one(drawn, `task-time-${key}`));
 /** Waits, a turn of React at a time so each update is drawn, until `check` passes. */
