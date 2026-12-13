@@ -1,8 +1,17 @@
 // Plain fixtures of core's run model for the phone's presentation tests: a task as the screens
-// list it, and a transcript with its items, built in their own shapes, with no client and no
-// gateway history or session row to read them from.
+// list it, a transcript with its items, and a run with its steps, built in their own shapes, with
+// no client and no gateway history, session row or agent event to read them from.
 
-import { emptyActivity, type Task, type Transcript, type TranscriptItem } from "@clawtrate/core";
+import {
+  emptyActivity,
+  newRun,
+  type Run,
+  type Step,
+  type StepText,
+  type Task,
+  type Transcript,
+  type TranscriptItem,
+} from "@clawtrate/core";
 
 /** A task of `botId` at `key`, idle and read, named by its key's last part unless `title` says. */
 export function task(fields: Pick<Task, "key" | "botId"> & Partial<Task>): Task {
@@ -52,6 +61,45 @@ export function transcript(
     interSession: [],
     mcpTools: {},
     loadedAt: null,
+    ...fields,
+  };
+}
+
+/** A run of `id`, running and bound to its task, as a client follows one. */
+export function run(id: string, fields: Partial<Run> = {}): Run {
+  return newRun(
+    id,
+    { state: "running", origin: "gateway", bound: true, ...fields },
+    fields.startedAt ?? null,
+  );
+}
+
+/** A step's text, whole. */
+export const stepText = (text: string): StepText => ({ text, totalChars: text.length });
+
+/** A call `callId` of `tool`, running, titled as core titles it unless `fields` says. */
+export function toolStep(callId: string, tool: string, fields: Partial<Step> = {}): Step {
+  return {
+    id: `tool:${callId}`,
+    kind: "tool",
+    title: tool.charAt(0).toUpperCase() + tool.slice(1),
+    toolName: tool,
+    toolCallId: callId,
+    status: "running",
+    startedAt: null,
+    endedAt: null,
+    argsText: null,
+    output: null,
+    result: null,
+    error: null,
+    approvalId: null,
+    failureKind: null,
+    truncated: false,
+    replaceable: false,
+    correction: 0,
+    continuation: null,
+    raw: null,
+    rawSize: null,
     ...fields,
   };
 }
